@@ -96,6 +96,11 @@
   },
   {
     "kind": "write",
+    "name": "set_category",
+    "route": "POST /v1/transactions/category"
+  },
+  {
+    "kind": "write",
     "name": "transfer",
     "route": "POST /v1/transfers"
   },

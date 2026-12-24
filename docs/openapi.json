@@ -1688,6 +1688,14 @@
               }
             ],
             "description": "Up to and with this day."
+          },
+          "transaction": {
+            "description": "One transaction by its number, deleted or not and in any account. Nothing else is looked at.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "title": "FindTransactionsInput",
@@ -1742,6 +1750,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "deleted": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "months": {
             "description": "Newest first.",
             "items": {
@@ -1786,6 +1799,7 @@
           "all",
           "needs_category",
           "not_cleared",
+          "deleted",
           "months",
           "transactions"
         ],
@@ -2966,6 +2980,10 @@
           "month": {
             "$ref": "#/components/schemas/Month"
           },
+          "name": {
+            "description": "\"December\", and with its year when that is another one.",
+            "type": "string"
+          },
           "title": {
             "description": "\"December 2026\".",
             "type": "string"
@@ -2974,6 +2992,7 @@
         "required": [
           "month",
           "title",
+          "name",
           "count"
         ],
         "type": "object"
@@ -3255,12 +3274,19 @@
           "assigned": {
             "$ref": "#/components/schemas/Amount"
           },
+          "cleared": {
+            "$ref": "#/components/schemas/Amount",
+            "description": "The part of it the banks have."
+          },
           "in_accounts": {
             "$ref": "#/components/schemas/Amount",
             "description": "What the accounts of the budget hold together."
           },
           "month": {
             "$ref": "#/components/schemas/Month"
+          },
+          "not_cleared": {
+            "$ref": "#/components/schemas/Amount"
           },
           "pinned": {
             "description": "The categories pinned to Home.",
@@ -3292,7 +3318,9 @@
           "to_do",
           "pinned",
           "accounts",
-          "in_accounts"
+          "in_accounts",
+          "cleared",
+          "not_cleared"
         ],
         "title": "Overview",
         "type": "object"
@@ -3817,6 +3845,64 @@
           "payees"
         ],
         "title": "SearchResults",
+        "type": "object"
+      },
+      "SetCategoryInput": {
+        "additionalProperties": false,
+        "properties": {
+          "based_on": {
+            "default": null,
+            "description": "The version you had seen. The write is refused when what it touches changed since.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "category": {
+            "$ref": "#/components/schemas/Named"
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Work out the effect and change nothing.",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "default": null,
+            "description": "A text you choose, for a write you may send again. The same key a second time answers with\nthe first result and changes nothing.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "patch": {
+            "default": false,
+            "description": "Answer with the records it changed too, for a client that holds the budget.",
+            "type": "boolean"
+          },
+          "reason": {
+            "default": null,
+            "description": "Why, in a few words. It is kept with the change.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transactions": {
+            "description": "The numbers of the transactions.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "transactions",
+          "category"
+        ],
+        "title": "SetCategoryInput",
         "type": "object"
       },
       "SetGoalInput": {
@@ -4987,6 +5073,10 @@
             "description": "\"Tue 8 Dec\".",
             "type": "string"
           },
+          "day_text": {
+            "description": "\"Tue 8\", for a list where a heading names the month.",
+            "type": "string"
+          },
           "deleted": {
             "anyOf": [
               {
@@ -5056,6 +5146,7 @@
           "id",
           "date",
           "date_text",
+          "day_text",
           "title",
           "account",
           "amount",
@@ -7197,6 +7288,20 @@
               ],
               "description": "Up to and with this day."
             }
+          },
+          {
+            "description": "One transaction by its number, deleted or not and in any account. Nothing else is looked at.",
+            "in": "query",
+            "name": "transaction",
+            "required": false,
+            "schema": {
+              "description": "One transaction by its number, deleted or not and in any account. Nothing else is looked at.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
           }
         ],
         "responses": {
@@ -7251,6 +7356,42 @@
         "summary": "Add a transaction",
         "x-input": {
           "$ref": "#/components/schemas/AddTransactionInput"
+        },
+        "x-kind": "write"
+      }
+    },
+    "/v1/transactions/category": {
+      "post": {
+        "description": "Puts transactions in one category, in one change. The ones that are split, and the ones that take no category, are left as they are.",
+        "operationId": "set_category",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCategoryInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WriteResult"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Give a category",
+        "x-input": {
+          "$ref": "#/components/schemas/SetCategoryInput"
         },
         "x-kind": "write"
       }

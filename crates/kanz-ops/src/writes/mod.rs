@@ -18,7 +18,7 @@ pub use setup::{
 };
 pub use transactions::{
     AddTransactionInput, DeleteTransactionInput, Direction, EditTransactionInput, MarkClearedInput,
-    RestoreTransactionInput, SplitInput, TransferInput,
+    RestoreTransactionInput, SetCategoryInput, SplitInput, TransferInput,
 };
 
 /// Every write that needs no file but to be written. Undo and redo need the change log.
@@ -28,6 +28,7 @@ pub static ALL: &[Write] = &[
     transactions::DELETE_TRANSACTION,
     transactions::RESTORE_TRANSACTION,
     transactions::MARK_CLEARED,
+    transactions::SET_CATEGORY,
     transactions::TRANSFER,
     money::ASSIGN,
     money::MOVE_MONEY,

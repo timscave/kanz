@@ -237,6 +237,12 @@ impl<'a> Inputs<'a> {
                 input = json!({"transactions": [self.transaction(), self.transaction()]});
                 self.some(&mut input, 4, "cleared", |_| json!(false));
             }
+            "set_category" => {
+                input = json!({
+                    "transactions": [self.transaction(), self.transaction()],
+                    "category": self.place()
+                });
+            }
             "transfer" => {
                 input = json!({
                     "from": self.account(), "to": self.account(), "amount": self.amount()

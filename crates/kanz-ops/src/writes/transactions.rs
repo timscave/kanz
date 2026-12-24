@@ -917,6 +917,88 @@ fn mark_cleared(input: MarkClearedInput, context: &Context<'_>) -> Result<Plan, 
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct SetCategoryInput {
+    /// The numbers of the transactions.
+    pub transactions: Vec<Id>,
+    pub category: Named,
+}
+
+define_write!(
+    SET_CATEGORY = set_category(SetCategoryInput),
+    Post "/transactions/category",
+    Write,
+    "Give a category",
+    "Puts transactions in one category, in one change. The ones that are split, and the ones that \
+     take no category, are left as they are."
+);
+
+fn set_category(input: SetCategoryInput, context: &Context<'_>) -> Result<Plan, Problem> {
+    let category = counts(place(context.budget, &input.category)?);
+    let name = place_name(category, context);
+    let mut changes = Vec::new();
+    let mut month = context.this_month();
+    let mut seen = std::collections::BTreeSet::new();
+    let (mut split, mut without) = (0, 0);
+    let mut only = None;
+    for id in input.transactions {
+        if !seen.insert(id) {
+            continue;
+        }
+        let (one, _) = sides(id, context)?;
+        not_deleted(&one)?;
+        match one.lines.as_slice() {
+            [] => without += 1,
+            [line] if line.category == category => {}
+            [line] => {
+                let lines = vec![Line {
+                    category,
+                    ..line.clone()
+                }];
+                let after = Transaction {
+                    lines,
+                    ..one.clone()
+                };
+                month = one.date.month();
+                only = Some(edited(&one, &after, None, context));
+                changes.push(Change::replace(one, after));
+            }
+            _ => split += 1,
+        }
+    }
+    let did = match (changes.len(), only) {
+        (0, _) | (_, None) => {
+            return Err(nothing_to_do(format!("None of them can be put in {name}.")));
+        }
+        (1, Some(only)) => only,
+        (several, _) => format!("Put {several} transactions in {name}"),
+    };
+    let notes = [
+        (split, "is split and stays", "are split and stay"),
+        (
+            without,
+            "takes no category and stays",
+            "take no category and stay",
+        ),
+    ]
+    .into_iter()
+    .filter(|&(number, ..)| number > 0)
+    .map(|(number, one, several)| {
+        let one = format!("transaction {one}");
+        let several = format!("transactions {several}");
+        format!("{} as before.", count(number, &one, &several))
+    });
+    Ok(Plan {
+        changes,
+        did,
+        area: Area::Transactions,
+        month,
+        record: None,
+        notes: notes.collect(),
+    })
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TransferInput {
     /// The account the money leaves.
     pub from: Named,

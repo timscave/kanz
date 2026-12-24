@@ -370,6 +370,8 @@ export interface FindTransactionsInput {
   readonly text?: string | null;
   /** Up to and with this day. */
   readonly to?: Date | null;
+  /** One transaction by its number, deleted or not and in any account. Nothing else is looked at. */
+  readonly transaction?: number | null;
 }
 
 /** The first account of a budget. */
@@ -386,6 +388,7 @@ export interface Found {
   readonly all: number;
   /** How many there are in all. */
   readonly count: number;
+  readonly deleted: number;
   /** Newest first. */
   readonly months: readonly MonthCount[];
   readonly needs_category: number;
@@ -693,6 +696,8 @@ export type Month = string;
 export interface MonthCount {
   readonly count: number;
   readonly month: Month;
+  /** "December", and with its year when that is another one. */
+  readonly name: string;
   /** "December 2026". */
   readonly title: string;
 }
@@ -769,9 +774,12 @@ export type OpenBackupsInput = Readonly<Record<string, never>>;
 export interface Overview {
   readonly accounts: readonly AccountView[];
   readonly assigned: Amount;
+  /** The part of it the banks have. */
+  readonly cleared: Amount;
   /** What the accounts of the budget hold together. */
   readonly in_accounts: Amount;
   readonly month: Month;
+  readonly not_cleared: Amount;
   /** The categories pinned to Home. */
   readonly pinned: readonly CategoryView[];
   readonly ready_to_assign: Amount;
@@ -889,6 +897,12 @@ export interface SearchResults {
   readonly accounts: readonly AccountView[];
   readonly categories: readonly FoundCategory[];
   readonly payees: readonly SetupPayee[];
+}
+
+export interface SetCategoryInput {
+  readonly category: Named;
+  /** The numbers of the transactions. */
+  readonly transactions: readonly number[];
 }
 
 export interface SetGoalInput {
@@ -1138,6 +1152,8 @@ export interface TransactionView {
   readonly date: Date;
   /** "Tue 8 Dec". */
   readonly date_text: string;
+  /** "Tue 8", for a list where a heading names the month. */
+  readonly day_text: string;
   /** The day it was deleted. It can be restored for 30 days. */
   readonly deleted?: Date | null;
   readonly id: number;
@@ -1254,6 +1270,7 @@ export interface Writes {
   record_loan_payment: RecordLoanPaymentInput;
   redo: RedoInput;
   restore_transaction: RestoreTransactionInput;
+  set_category: SetCategoryInput;
   set_goal: SetGoalInput;
   set_loan: SetLoanInput;
   set_note: SetNoteInput;
@@ -1317,6 +1334,7 @@ export const ROUTES: Readonly<
   restore_transaction: { method: "POST", path: "/v1/transactions/{transaction}/restore" },
   revoke_connection: { method: "DELETE", path: "/v1/admin/connections/{connection}" },
   search: { method: "GET", path: "/v1/search" },
+  set_category: { method: "POST", path: "/v1/transactions/category" },
   set_goal: { method: "PUT", path: "/v1/categories/{category}/goal" },
   set_loan: { method: "PATCH", path: "/v1/loans/{loan}" },
   set_note: { method: "PUT", path: "/v1/note" },

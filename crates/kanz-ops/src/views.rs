@@ -116,6 +116,8 @@ pub struct TransactionView {
     pub date: Date,
     /// "Tue 8 Dec".
     pub date_text: String,
+    /// "Tue 8", for a list where a heading names the month.
+    pub day_text: String,
     /// The payee, or what stands for one: "To Savings", "Interest", "Payment from Savings".
     pub title: String,
     pub payee: Option<Reference>,
@@ -319,6 +321,7 @@ impl Context<'_> {
             id: transaction.id,
             date: transaction.date,
             date_text: kanz_core::list_day(transaction.date, self.today),
+            day_text: kanz_core::month_day(transaction.date, self.today),
             title: title(
                 transaction,
                 payee.as_ref(),

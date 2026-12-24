@@ -50,7 +50,9 @@ alone, and checks the two sides of each transfer.
   leaves 150.
 - A payee made by the change stays when other transactions use it.
 - When a later change replaced the same field, or uses a record this one made, the undo is refused
-  with those changes, and the caller chooses:
+  with those changes, and the caller chooses. A later change that gave the old value back is one of
+  them: a transaction that was deleted and restored would be deleted again when both are undone, the
+  delete first. The choices:
   - **undo those too**: each is an application of its own, the newest first. Undoing them can bring
     back a record that leans on this change and is older than it, such as a transaction that was in
     a category before the category was put back. The change that made that record goes too;

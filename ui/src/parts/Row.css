@@ -1,0 +1,99 @@
+:root {
+  --row-name: 166px;
+  --row-figure: 80px;
+}
+@media (max-width: 1220px) {
+  :root {
+    --row-name: 154px;
+    --row-figure: 64px;
+  }
+}
+.row {
+  position: relative;
+  height: 31px;
+  border-top: 1px solid var(--line);
+  /* A row that is selected is kept clear of the edges of the list. */
+  scroll-margin: 79px 0;
+}
+.row.same {
+  border-top-color: transparent;
+}
+.row.selected {
+  background: var(--side);
+  margin: 0 -10px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border-top-color: transparent;
+}
+.row.selected + .row,
+li:has(> .row.selected) + li > .row {
+  border-top-color: transparent;
+}
+.row-button {
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+}
+.row-button:focus-visible {
+  outline-offset: -2px;
+}
+.row:not(.selected) > .row-button:focus-visible {
+  inset: 0 -10px;
+}
+.row-cells {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--row-name) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  white-space: nowrap;
+}
+/* A click goes through to the button under the cells, except on what has a use of its own. */
+.row.opens > .row-cells {
+  pointer-events: none;
+}
+.row.opens > .row-cells :is(button, input, a) {
+  pointer-events: auto;
+}
+.row-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  font-size: 16.5px;
+  font-weight: 500;
+}
+.row.selected .row-name {
+  font-weight: 700;
+}
+.row-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14.5px;
+  color: var(--slate);
+}
+.row-words.need {
+  color: var(--needs);
+}
+.row-figure {
+  font-size: 16.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: var(--row-figure);
+}
+.row-figure.zero {
+  font-weight: 400;
+  color: var(--faint);
+}
+.row-figure.debt {
+  font-weight: 400;
+  color: var(--slate);
+}
+.row-figure.need {
+  color: var(--needs);
+}
+.row-figure.bad {
+  color: var(--red);
+}

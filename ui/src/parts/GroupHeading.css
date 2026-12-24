@@ -1,0 +1,72 @@
+.group-heading {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 15px 0 6px;
+  font-size: 15px;
+  color: var(--slate);
+  white-space: nowrap;
+}
+.group-heading h2,
+.group-heading h2 button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.group-heading .icon {
+  color: var(--faint);
+}
+.group-words,
+.group-figure {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.group-figure,
+.group-action {
+  margin-left: auto;
+}
+.group-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block: -3px;
+}
+/* A folded group reads like a row, with the bar of the group. */
+.group-heading.folded {
+  display: grid;
+  grid-template-columns: var(--row-name) minmax(0, 1fr) auto;
+  gap: 10px;
+  height: 39px;
+  padding: 0 0 7px;
+  align-items: end;
+  border-bottom: 1px solid var(--line);
+}
+.group-track {
+  align-self: center;
+  margin-bottom: -2px;
+}
+.folded .group-figure {
+  min-width: var(--row-figure);
+  text-align: right;
+}
+.group-heading.columns {
+  display: grid;
+  align-items: end;
+}
+.column-title {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+}
+.column-head {
+  font-size: 13px;
+  font-weight: 600;
+}
+.column-head.end {
+  text-align: right;
+}

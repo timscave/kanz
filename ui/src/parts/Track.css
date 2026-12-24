@@ -1,0 +1,50 @@
+/* In a narrow window every bar is shorter by the same share, so they still compare. */
+:root {
+  --track-zoom: 1;
+}
+@media (max-width: 1220px) {
+  :root {
+    --track-zoom: 0.6;
+  }
+}
+.track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.track-bar {
+  position: relative;
+  flex: none;
+  height: 12px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--h) 26%, var(--bg));
+}
+.track-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 2px;
+  background: var(--h);
+}
+.track-bar u {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  border-radius: 0 2px 2px 0;
+  background: var(--red);
+}
+.track-bar.goal {
+  flex: 0 1 84px;
+  min-width: 0;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--h) 60%, var(--bg));
+}
+.track-words {
+  white-space: nowrap;
+  font-size: 14px;
+  color: var(--slate);
+}
+.track-words.need {
+  color: var(--needs);
+}

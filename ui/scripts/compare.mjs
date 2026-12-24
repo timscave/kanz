@@ -1,0 +1,169 @@
+// Lays the app over the mocks: `node scripts/compare.mjs [--scene | --frame] <mock> …`.
+//
+//   (nothing)  the screen the mock shows, with the sample budget
+//   --scene    the same mock made of the shared parts, from the gallery
+//   --frame    the screen, with the page area left out
+//
+// Both are drawn at 1280x800 and scale 1.5 by the same Chromium (`KANZ_CHROMIUM`, or
+// /usr/bin/chromium) with the bundled font. `ui/compare/` gets `<mock>.app.png`, `<mock>.mock.png`,
+// `<mock>.diff.png` with the pixels that differ in red, and the share of them is printed.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { extname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { chromium } from "playwright-core";
+import { build } from "vite";
+
+const UI = fileURLToPath(new URL("..", import.meta.url));
+const MOCKS = join(UI, "../docs/design/mocks");
+const OUT = join(UI, "compare");
+const APP = join(OUT, "app");
+const WINDOW = { width: 1280, height: 800 };
+const SIDEBAR = 240;
+
+/** The address of the screen of a mock, by the first word of its name. */
+const SCREENS = {
+  home: "/",
+  budget: "/budget/2026-12",
+  search: "/budget/2026-12",
+  spending: "/spending",
+  goals: "/goals",
+  reports: "/reports",
+  history: "/history",
+  account: "/accounts/1",
+  loan: "/accounts/4",
+  settings: "/settings",
+};
+
+/** What a person did to reach the state of a mock. */
+const STEPS = {
+  "spending-add": (page) => page.getByRole("combobox", { name: "Payee" }).fill("Caf"),
+};
+
+const args = process.argv.slice(2);
+const names = args.filter((arg) => !arg.startsWith("--"));
+const scene = args.includes("--scene");
+const frame = args.includes("--frame");
+if (names.length === 0) {
+  console.error("Name the mocks to compare, such as: node scripts/compare.mjs home budget");
+  process.exit(2);
+}
+
+const TYPES = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".css": "text/css",
+  ".woff2": "font/woff2",
+};
+const fontCss = [400, 500, 600, 700]
+  .map((weight) => {
+    const name = `barlow-semi-condensed-latin-${weight}-normal.woff2`;
+    const file = join(UI, "node_modules/@fontsource/barlow-semi-condensed/files", name);
+    const data = readFileSync(file).toString("base64");
+    return `@font-face{font-family:"Barlow Semi Condensed";font-weight:${weight};src:url(data:font/woff2;base64,${data})}`;
+  })
+  .join("\n");
+
+/** The app and the mocks from the disk, the mocks' font from the bundled one, and nothing else. */
+async function serve(route) {
+  const url = new URL(route.request().url());
+  if (url.protocol === "file:") return route.continue();
+  if (url.host === "app") {
+    const path = url.pathname === "/" ? "/index.html" : url.pathname;
+    try {
+      const body = readFileSync(join(APP, path));
+      return route.fulfill({ body, contentType: TYPES[extname(path)] ?? "image/svg+xml" });
+    } catch {
+      return route.fulfill({ status: 404, body: "" });
+    }
+  }
+  if (url.host === "fonts.googleapis.com") {
+    return route.fulfill({ body: fontCss, contentType: "text/css" });
+  }
+  console.error(`a request left the machine: ${url}`);
+  return route.abort();
+}
+
+/** Compares two pictures in the browser, which can read them already. */
+const compare = async ([one, two, until]) => {
+  const pixels = async (data) => {
+    const image = await createImageBitmap(await (await fetch(data)).blob());
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    return { canvas, context, image: context.getImageData(0, 0, image.width, image.height) };
+  };
+  const [a, b] = [await pixels(one), await pixels(two)];
+  const { width, height } = a.image;
+  const out = a.context.createImageData(width, height);
+  let different = 0;
+  let all = 0;
+  for (let at = 0; at < a.image.data.length; at += 4) {
+    const x = (at / 4) % width;
+    if (x >= until) continue;
+    all += 1;
+    const far = [0, 1, 2].some((c) => Math.abs(a.image.data[at + c] - b.image.data[at + c]) > 24);
+    if (far) different += 1;
+    const pale = 255 - (255 - b.image.data[at + 1]) / 5;
+    out.data.set(far ? [220, 20, 20, 255] : [pale, pale, pale, 255], at);
+  }
+  a.context.putImageData(out, 0, 0);
+  const blob = await a.canvas.convertToBlob({ type: "image/png" });
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return { share: different / all, picture: btoa(binary) };
+};
+
+await build({
+  root: UI,
+  mode: "mock",
+  logLevel: "error",
+  build: { outDir: APP, emptyOutDir: true },
+});
+mkdirSync(OUT, { recursive: true });
+
+const browser = await chromium.launch({
+  executablePath: process.env.KANZ_CHROMIUM ?? "/usr/bin/chromium",
+});
+try {
+  const context = await browser.newContext({ viewport: WINDOW, deviceScaleFactor: 1.5 });
+  await context.route("**/*", serve);
+
+  const shoot = async (address, file, step) => {
+    const page = await context.newPage();
+    page.on("pageerror", (error) => console.error(`the page failed: ${error}`));
+    await page.goto(address);
+    await page.locator("h1").first().waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    await step?.(page);
+    // Two frames: what measures itself has drawn again.
+    await page.evaluate(
+      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+    );
+    const picture = await page.screenshot({ path: join(OUT, file), caret: "hide" });
+    await page.close();
+    return `data:image/png;base64,${picture.toString("base64")}`;
+  };
+
+  const lay = async (name) => {
+    const at = scene ? `/gallery/${name}` : SCREENS[name.split("-")[0]];
+    if (at === undefined) throw new Error(`No screen is known for the mock ${name}`);
+    const app = await shoot(`http://app/#${at}`, `${name}.app.png`, STEPS[name]);
+    const mock = await shoot(pathToFileURL(join(MOCKS, `${name}.html`)).href, `${name}.mock.png`);
+    const page = await context.newPage();
+    const until = (frame ? SIDEBAR : WINDOW.width) * 1.5;
+    const { share, picture } = await page.evaluate(compare, [app, mock, until]);
+    await page.close();
+    writeFileSync(join(OUT, `${name}.diff.png`), Buffer.from(picture, "base64"));
+    console.log(`${name}: ${(share * 100).toFixed(2)} % of the pixels differ`);
+  };
+
+  // A few at a time, so that the machine has something left.
+  const waiting = [...names];
+  const lane = async () => {
+    for (let name = waiting.shift(); name; name = waiting.shift()) await lay(name);
+  };
+  await Promise.all([lane(), lane(), lane()]);
+} finally {
+  await browser.close();
+}

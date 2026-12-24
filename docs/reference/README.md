@@ -20,6 +20,7 @@ does not**: that is in [`../design/`](../design/DESIGN.md). Open `index.html` in
 | Adding offline, changes "waiting to send" | Not built. The change model can carry it: writes have idempotency keys and versions. |
 | The command line opens the database, MCP is a second door | The HTTP API is the only way to the budget. Only the admin commands that work with no server open the file, under the server's lock. |
 | Transactions are cleared, then reconciled and locked; an account has a cleared, an uncleared and a working balance | A transaction counts from the moment it is entered, and an account has one balance. Reconcile compares it with the real one and locks nothing. |
+| A transaction has a payee, which is a record, and a memo | It has one title, which is any text. Titles used before are suggested, with their usual category. |
 
 The Connected app and Sign-in machines in `flows.js` are there for the same later clients: only
 revoking a connection applies now.

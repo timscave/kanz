@@ -200,7 +200,7 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
             (Step::Buy, "Reached") => {
                 let saved = milli(&goal.view()["available"]) / 1000;
                 let input = json!({
-                    "amount": saved, "account": "Current", "payee": "Camera shop",
+                    "amount": saved, "account": "Current", "title": "Camera shop",
                     "category": "Camera"
                 });
                 bought = Some((write("add_transaction", input), this_month));

@@ -62,7 +62,7 @@ function person(page) {
       if (kind) await form.getByRole("radio", { name: kind }).check({ force: true });
       await self.type("Amount", amount, form);
       for (const [field, value] of Object.entries(fields)) {
-        if (field === "Memo") await self.type(field, value, form);
+        if (field === "Title") await self.type(field, value, form);
         else await self.choose(field, value, form);
       }
       await self.press("Add", form);
@@ -116,7 +116,7 @@ async function payday(me) {
     "Car payment",
   );
 
-  await me.spend("1850", { Payee: "Employer", Memo: "March pay" }, "Income");
+  await me.spend("1850", { Title: "March pay" }, "Income");
 
   await me.go("Budget");
   await me.heading("March 2027");
@@ -138,7 +138,7 @@ async function payday(me) {
   await goal.waitFor({ state: "detached" });
   await me.press(/^Fund targets/);
 
-  await me.spend("700", { Payee: "Landlord", Category: "Rent", Account: "Current account" });
+  await me.spend("700", { Title: "Landlord", Category: "Rent", Account: "Current account" });
   await me.spend("100", { From: "Current account", To: "Cash" }, "Transfer");
 }
 
@@ -150,11 +150,11 @@ async function middle(me) {
   await me.reads("Payment from Current account");
 
   const current = { Account: "Current account" };
-  await me.spend("62.40+18.10", { Payee: "Supermarket", Category: "Groceries", ...current });
+  await me.spend("62.40+18.10", { Title: "Supermarket", Category: "Groceries", ...current });
   await me.press("Add transaction");
   const form = me.band("New transaction");
   await me.type("Amount", "90", form);
-  await me.choose("Payee", "Supermarket", form);
+  await me.type("Title", "Supermarket", form);
   await me.choose("Account", "Current account", form);
   await me.press("Split over categories", form);
   await me.choose("Category 1", "Groceries", form);
@@ -163,8 +163,8 @@ async function middle(me) {
   await me.type("Amount 2", "20", form);
   await me.press("Add", form);
   await form.waitFor({ state: "detached" });
-  await me.spend("55", { Payee: "Café", Category: "Eating out", Account: "Cash" });
-  await me.spend("12", { Payee: "Kiosk", ...current });
+  await me.spend("55", { Title: "Café", Category: "Eating out", Account: "Cash" });
+  await me.spend("12", { Title: "Kiosk", ...current });
 
   await me.go("Home");
   await me.press(/^Kiosk/);
@@ -179,7 +179,7 @@ async function middle(me) {
   await me.press("Check", me.band("Savings"));
   await me.has("Undo: Reconciled Savings at 800.00");
 
-  await me.spend("500", { Payee: "Landlord", Category: "Rent", ...current });
+  await me.spend("500", { Title: "Landlord", Category: "Rent", ...current });
   await me.press("Undo", me.page.getByRole("status"));
 
   await me.account(/^Current account/);
@@ -235,10 +235,9 @@ const ASKED = {
       {
         amount: 1850,
         direction: "received",
-        payee: "Employer",
+        title: "March pay",
         category: "Ready to assign",
         account: "Current account",
-        memo: "March pay",
       },
     ],
     ...Object.entries(ASSIGNED).map(([category, amount]) => ["assign", { category, amount }]),
@@ -246,7 +245,7 @@ const ASKED = {
     ["fund_targets", {}],
     [
       "add_transaction",
-      { amount: 700, payee: "Landlord", category: "Rent", account: "Current account" },
+      { amount: 700, title: "Landlord", category: "Rent", account: "Current account" },
     ],
     ["transfer", { from: "Current account", to: "Cash", amount: 100 }],
   ],
@@ -256,7 +255,7 @@ const ASKED = {
       "add_transaction",
       {
         amount: "62.40+18.10",
-        payee: "Supermarket",
+        title: "Supermarket",
         category: "Groceries",
         account: "Current account",
       },
@@ -265,7 +264,7 @@ const ASKED = {
       "add_transaction",
       {
         amount: 90,
-        payee: "Supermarket",
+        title: "Supermarket",
         account: "Current account",
         splits: [
           { category: "Groceries", amount: 70 },
@@ -273,14 +272,14 @@ const ASKED = {
         ],
       },
     ],
-    ["add_transaction", { amount: 55, payee: "Café", category: "Eating out", account: "Cash" }],
-    ["add_transaction", { amount: 12, payee: "Kiosk", account: "Current account" }],
+    ["add_transaction", { amount: 55, title: "Café", category: "Eating out", account: "Cash" }],
+    ["add_transaction", { amount: 12, title: "Kiosk", account: "Current account" }],
     ["set_category", (_, last) => ({ transactions: [last], category: "Transport" })],
     ["cover_overspending", { category: "Eating out", from: "Ready to assign" }],
     ["reconcile", { account: "Savings", balance: 800 }],
     [
       "add_transaction",
-      { amount: 500, payee: "Landlord", category: "Rent", account: "Current account" },
+      { amount: 500, title: "Landlord", category: "Rent", account: "Current account" },
     ],
     ["undo", {}],
     ["reconcile", { account: "Current account", balance: "1867.50" }],

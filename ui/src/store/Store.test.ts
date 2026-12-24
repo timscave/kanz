@@ -86,9 +86,9 @@ test("a form opened before somebody else's change is refused, and one after its 
 });
 
 test("the paths, the queries and the months of the operations", () => {
-  expect(route("edit_transaction", { transaction: 8, payee: null })).toEqual({
+  expect(route("edit_transaction", { transaction: 8, title: "" })).toEqual({
     path: "/v1/transactions/8",
-    rest: { payee: null },
+    rest: { title: "" },
   });
   expect(route("get_category", { category: "Food & more" }).path).toBe(
     "/v1/categories/Food%20%26%20more",

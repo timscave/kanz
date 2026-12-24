@@ -120,7 +120,6 @@ fn select(known: &Known, which: Which) -> Vec<Transaction> {
     let fits = |one: &&Transaction| match which {
         Which::Naming(id) => {
             one.account == id
-                || one.payee == Some(id)
                 || one.transfer.is_some_and(|other| other.account == id)
                 || counts_in(one, id)
         }

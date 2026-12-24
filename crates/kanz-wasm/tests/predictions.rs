@@ -161,7 +161,7 @@ fn the_page_refuses_what_does_not_fit_an_account_as_the_server_does() {
 }
 
 #[test]
-fn a_new_transaction_keeps_its_number_when_another_makes_its_payee() {
+fn a_new_transaction_keeps_its_number_when_another_is_written_first() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("kanz.db");
     let commands =
@@ -174,9 +174,9 @@ fn a_new_transaction_keeps_its_number_when_another_makes_its_payee() {
     let sent = Arc::clone(&published);
     commands.follow(move |one| sent.lock().unwrap().push(over_the_wire(&*one)));
 
-    let spend = |payee: &str| Call {
+    let spend = |title: &str| Call {
         name: "add_transaction".to_owned(),
-        input: json!({"amount": 20, "payee": payee, "category": null}),
+        input: json!({"amount": 20, "title": title, "category": null}),
     };
     let shown = page.write("1".to_owned(), spend("Market")).unwrap();
     let other = spend("Market");

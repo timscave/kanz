@@ -226,7 +226,7 @@ fn a_dry_run_tells_the_effect_and_changes_nothing() {
 fn a_write_sent_twice_with_its_key_happens_once() {
     let budget = Budget::sample();
     let coffee = json!({
-        "amount": 25, "payee": "Café du coin", "account": "Cash", "idempotency_key": "one"
+        "amount": 25, "title": "Café du coin", "account": "Cash", "idempotency_key": "one"
     });
     let first = budget.done("add_transaction", coffee.clone());
     assert_eq!(first, budget.done("add_transaction", coffee));
@@ -284,30 +284,35 @@ fn names_are_found_or_come_back_with_candidates() {
 }
 
 #[test]
-fn a_payee_brings_its_usual_category() {
+fn a_title_brings_its_usual_category() {
     let budget = Budget::sample();
     let result = budget.done(
         "add_transaction",
-        json!({"amount": "120+35.50", "payee": "marche central", "account": "Cash"}),
+        json!({"amount": "120+35.50", "title": "marche central", "account": "Cash"}),
     );
-    assert_eq!(did(&result), "Added −155.50 at Marché central in Groceries");
+    assert_eq!(
+        did(&result),
+        "Added −155.50 for marche central in Groceries"
+    );
     let new = budget.done(
         "add_transaction",
-        json!({"amount": 18, "payee": "Kiosque", "account": "Cash"}),
+        json!({"amount": 18, "title": "Kiosque", "account": "Cash"}),
     );
-    assert_eq!(did(&new), "Added −18.00 at Kiosque, with no category yet");
+    assert_eq!(did(&new), "Added −18.00 for Kiosque, with no category yet");
     assert_eq!(budget.done("get_overview", json!({}))["to_do"]["count"], 10);
-    // Undoing takes the new payee away too.
-    budget.done("undo", json!({"change": new["change"]}));
-    let found = budget.done("search", json!({"text": "kiosque"}));
-    assert_eq!(found["payees"], json!([]));
+    // However it is written, and what was typed last is what is offered.
+    let known = budget.done("list_titles", json!({"text": "MARCHE", "limit": 1}));
+    assert_eq!(known["titles"][0]["title"], "marche central");
+    assert_eq!(known["titles"][0]["usual_category"]["name"], "Groceries");
+    let kiosk = budget.done("list_titles", json!({"text": "kiosque"}));
+    assert_eq!(kiosk["titles"][0]["usual_category"], Value::Null);
 }
 
 #[test]
 fn a_split_has_to_add_up() {
     let budget = Budget::sample();
     let splits = |second: i64| {
-        json!({"amount": 100, "payee": "Supermarché", "account": "Cash", "splits": [
+        json!({"amount": 100, "title": "Supermarché", "account": "Cash", "splits": [
             {"category": "Groceries", "amount": 60}, {"category": "Household", "amount": second}
         ]})
     };
@@ -365,7 +370,7 @@ fn several_transactions_get_a_category_in_one_change() {
         "set_category",
         json!({"transactions": [waiting], "category": "Pharmacy"}),
     );
-    assert_eq!(did(&one), "Put −85.00 at Pharmacie Atlas in Pharmacy");
+    assert_eq!(did(&one), "Put −85.00 for Pharmacie Atlas in Pharmacy");
 }
 
 #[test]
@@ -790,12 +795,12 @@ fn a_change_that_others_need_can_be_balanced() {
         let changes = budget.done("list_changes", json!({"text": text, "limit": 1}));
         changes["changes"][0]["id"].clone()
     };
-    let fuel = of("300.00 at Station service");
+    let fuel = of("300.00 for Station service");
     let found = budget.done("find_transactions", json!({"text": "station", "limit": 1}));
     let id = &found["transactions"][0]["id"];
     let noted = change(&budget.done(
         "edit_transaction",
-        json!({"transaction": id, "memo": "Half a tank"}),
+        json!({"transaction": id, "title": "Half a tank"}),
     ));
     let paid = json!({"transaction": id, "date": "2026-12-11"});
     budget.done("edit_transaction", paid);
@@ -984,7 +989,7 @@ fn a_client_that_lost_its_connection_gets_what_it_missed() {
     budget.done("assign", json!({"category": "Fuel", "add": 50}));
     budget.done(
         "add_transaction",
-        json!({"amount": 12, "account": "Cash", "payee": "Parking"}),
+        json!({"amount": 12, "account": "Cash", "title": "Parking"}),
     );
     budget.done("undo", json!({}));
     for one in budget.commands.missed(seen).unwrap().unwrap() {
@@ -998,26 +1003,7 @@ fn a_client_that_lost_its_connection_gets_what_it_missed() {
 // What the random walks in `tests/lifecycles` found, in the fewest steps that show it.
 
 fn lunch() -> Value {
-    json!({"amount": 80, "account": "Current", "payee": "Bakery", "category": "Food"})
-}
-
-#[test]
-fn a_new_payee_comes_back_with_its_transaction() {
-    let budget = Budget::small();
-    let added = change(&budget.done("add_transaction", lunch()));
-    budget.undo(added);
-    budget.done("redo", json!({ "change": added }));
-    assert_eq!(budget.balance("Current"), "9 920.00");
-
-    let mut other = lunch();
-    other["payee"] = json!("Bakkery");
-    budget.done("add_transaction", other);
-    let merged = budget.setup(json!({
-        "action": "merge", "what": "payee", "target": "Bakkery", "into": "Bakery"
-    }));
-    budget.undo(merged);
-    let setup = budget.done("get_setup", json!({}));
-    assert_eq!(setup["payees"].as_array().unwrap().len(), 2);
+    json!({"amount": 80, "account": "Current", "title": "Bakery", "category": "Food"})
 }
 
 #[test]
@@ -1223,7 +1209,7 @@ fn an_undo_leaves_what_changed_since_in_other_fields() {
         change(&budget.done("edit_transaction", input))
     };
     let amount = edit("amount", "90");
-    edit("memo", "With a friend");
+    edit("title", "Lunch with a friend");
     budget.undo(amount);
     assert_eq!(budget.balance("Current"), "9 920.00");
     let found = budget.done("find_transactions", json!({"text": "With a friend"}));

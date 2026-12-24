@@ -98,18 +98,16 @@ export const accounts = sample.accounts.map(({ name, balance }, index) => ({
 export interface MockTransaction {
   readonly id: number;
   readonly day: number;
-  readonly payee: string;
+  readonly title: string;
   readonly category?: MockCategory;
   /** In place of a category: a split or a transfer. */
   readonly between?: { readonly words: string; readonly icon: "split" | "swap" };
-  readonly memo?: string;
   readonly account: string;
   readonly amount: Amount;
 }
 
 type SampleTransaction = Omit<(typeof sample.transactions)[number], "category"> & {
   readonly category: string | null;
-  readonly memo?: string;
   readonly split?: readonly unknown[];
   readonly transferTo?: string;
 };
@@ -120,7 +118,7 @@ function between(one: SampleTransaction): MockTransaction["between"] {
   return { words: `Transfer ${one.amount < 0 ? "to" : "from"} ${one.transferTo}`, icon: "swap" };
 }
 
-const payee = ({ payee: name, transferTo, amount: moved }: SampleTransaction): string =>
+const title = ({ title: name, transferTo, amount: moved }: SampleTransaction): string =>
   transferTo ? `${moved < 0 ? "To" : "From"} ${name}` : name;
 
 export const transactions: readonly MockTransaction[] = (
@@ -128,10 +126,9 @@ export const transactions: readonly MockTransaction[] = (
 ).map((one, index) => ({
   id: index + 1,
   day: one.day,
-  payee: payee(one),
+  title: title(one),
   category: categories.find((category) => category.name === one.category && !one.transferTo),
   between: between(one),
-  memo: one.memo,
   account: one.account,
   amount: amount(one.amount),
 }));

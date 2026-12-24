@@ -13,7 +13,7 @@ const undo = (did: string) => async (user: ReturnType<typeof userEvent.setup>) =
 };
 
 test("an account shows what it holds, and what it held after each transaction", async () => {
-  const { router } = await openApp("/accounts/1?open=547");
+  const { router } = await openApp("/accounts/1?open=502");
   await screen.findByText("13 transactions");
   expect(header()).toContain("1\u202f750.00 balance");
   expect(header()).toContain("Last reconciled 3 Dec");

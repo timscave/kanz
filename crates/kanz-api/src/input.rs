@@ -159,10 +159,10 @@ mod tests {
                     ("account", "3"),
                     ("limit", "20"),
                     ("text", "12"),
-                    ("payee", "Marché")
+                    ("category", "Marché")
                 ]
             ),
-            json!({"account": 3, "limit": 20, "text": "12", "payee": "Marché"})
+            json!({"account": 3, "limit": 20, "text": "12", "category": "Marché"})
         );
         assert_eq!(
             read(

@@ -81,11 +81,11 @@ test("a category that opens in the band", async () => {
 
 test("a letter in the search of Spending", async () => {
   await open("/spending");
-  const field = await screen.findByRole("searchbox", { name: /^Search payee/ });
+  const field = await screen.findByRole("searchbox", { name: /^Search title/ });
   await withinBudget("A letter in the search of Spending", FRAME, async () => {
     const times = Array.from({ length: 35 }, (_, at) => {
       const before = performance.now();
-      fireEvent.change(field, { target: { value: "payee 12".slice(0, (at % 8) + 1) } });
+      fireEvent.change(field, { target: { value: "title 12".slice(0, (at % 8) + 1) } });
       return performance.now() - before;
     });
     return median(times.slice(5));

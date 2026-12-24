@@ -14,7 +14,7 @@ const WRITE = 100;
 /** One frame. */
 const KEY = 16;
 const TIMES = 3;
-const PAYEE = "marché central";
+const TITLE = "marché central";
 
 /** A busy machine gets the loose bound. CI asks for the strict one. */
 const isStrict = process.env.KANZ_REQUIRE_TIME_BUDGETS !== undefined;
@@ -88,11 +88,11 @@ const letter = (page, text) =>
 /** The middle one of the letters of a word, typed at the pace of a person. */
 async function typing(page) {
   const all = [];
-  for (const one of PAYEE) {
+  for (const one of TITLE) {
     all.push(await letter(page, one));
     await page.waitForTimeout(40);
   }
-  assert.equal(await page.evaluate(() => document.activeElement.value), PAYEE);
+  assert.equal(await page.evaluate(() => document.activeElement.value), TITLE);
   await page.keyboard.press("Control+a");
   await page.keyboard.press("Delete");
   return middle(all);
@@ -135,8 +135,8 @@ export async function times() {
     await page.getByRole("searchbox").focus();
     hold("a letter in the search of Spending", await best(() => typing(page)), KEY);
     await page.getByRole("button", { name: "Add transaction" }).click();
-    await page.getByRole("combobox", { name: "Payee" }).focus();
-    hold("a letter of a payee", await best(() => typing(page)), KEY);
+    await page.getByRole("combobox", { name: "Title" }).focus();
+    hold("a letter of a title", await best(() => typing(page)), KEY);
     await quit(app);
   } catch (error) {
     console.error(large.log());

@@ -163,7 +163,7 @@ function ThisMonth({ category, month }: Omit<CategoryProps, "settle">) {
 
 /** A transaction that needs a category. Choosing one settles it. */
 function Sort({ one, settle }: { readonly one: TransactionView; readonly settle: Settle }) {
-  const { id, title, amount, account, lines, transfer, memo } = one;
+  const { id, title, amount, account, lines, transfer } = one;
   const day = useDay(one.date)?.short;
   const run = useWrite();
   const options = useCategoryOptions(!transfer, one);
@@ -171,7 +171,7 @@ function Sort({ one, settle }: { readonly one: TransactionView; readonly settle:
   return (
     <>
       <About kind="Needs a category" name={title} figure={amount}>
-        {[day, account.name, memo].filter(Boolean).join(" · ")}
+        {`${day} · ${account.name}`}
       </About>
       <div className="home-do">
         <div>

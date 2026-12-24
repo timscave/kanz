@@ -46,9 +46,8 @@ CREATE TABLE payees (
     name TEXT NOT NULL,
     hidden INTEGER NOT NULL
 ) STRICT;
-INSERT INTO payees VALUES(8,'Market',0);
+INSERT INTO payees VALUES(8,'Central market',0);
 INSERT INTO payees VALUES(10,'Bakery',0);
-INSERT INTO payees VALUES(15,'Kiosk',0);
 CREATE TABLE loans (
     account_id INTEGER PRIMARY KEY REFERENCES accounts DEFERRABLE INITIALLY DEFERRED,
     kind TEXT NOT NULL,
@@ -97,14 +96,16 @@ CREATE TABLE transactions (
 ) STRICT;
 INSERT INTO transactions VALUES(2,'2026-12-15',1,NULL,'',5000000,'reconciled','opening',NULL,NULL,NULL);
 INSERT INTO transactions VALUES(4,'2026-12-15',3,NULL,'',200000,'reconciled','opening',NULL,NULL,NULL);
-INSERT INTO transactions VALUES(9,'2026-12-10',1,8,'',-120000,'reconciled','normal',NULL,NULL,NULL);
-INSERT INTO transactions VALUES(11,'2026-12-15',1,10,'',-65000,'reconciled','normal',NULL,NULL,NULL);
+INSERT INTO transactions VALUES(9,'2026-12-10',1,8,unistr('Fruit\u000afor the week'),-120000,'reconciled','normal',NULL,NULL,NULL);
+INSERT INTO transactions VALUES(11,'2026-12-15',1,10,'Bread',-65000,'reconciled','normal',NULL,NULL,NULL);
 INSERT INTO transactions VALUES(12,'2026-12-15',1,8,'',-75000,'reconciled','normal',NULL,NULL,NULL);
 INSERT INTO transactions VALUES(13,'2026-12-15',1,NULL,'',-100000,'reconciled','normal',14,3,NULL);
 INSERT INTO transactions VALUES(14,'2026-12-15',3,NULL,'',100000,'reconciled','normal',13,1,NULL);
-INSERT INTO transactions VALUES(16,'2026-12-15',3,15,'',-10000,'uncleared','normal',NULL,NULL,NULL);
+INSERT INTO transactions VALUES(16,'2026-12-15',3,10,'Bakery',-10000,'uncleared','normal',NULL,NULL,NULL);
 INSERT INTO transactions VALUES(17,'2026-12-15',3,NULL,'',-10000,'reconciled','adjustment',NULL,NULL,NULL);
 INSERT INTO transactions VALUES(18,'2026-12-15',1,8,'',-30000,'uncleared','normal',NULL,NULL,NULL);
+INSERT INTO transactions VALUES(19,'2026-12-15',1,NULL,'For the bakery',-20000,'uncleared','normal',20,3,NULL);
+INSERT INTO transactions VALUES(20,'2026-12-15',3,NULL,'For the bakery',20000,'uncleared','normal',19,1,NULL);
 CREATE TABLE transaction_lines (
     transaction_id INTEGER NOT NULL REFERENCES transactions DEFERRABLE INITIALLY DEFERRED,
     position INTEGER NOT NULL,
@@ -152,8 +153,8 @@ CREATE TABLE account_months (
     money_out INTEGER NOT NULL,
     PRIMARY KEY (account_id, month)
 ) STRICT, WITHOUT ROWID;
-INSERT INTO account_months VALUES(1,'2026-12',5000000,-390000);
-INSERT INTO account_months VALUES(3,'2026-12',300000,-20000);
+INSERT INTO account_months VALUES(1,'2026-12',5000000,-410000);
+INSERT INTO account_months VALUES(3,'2026-12',320000,-20000);
 CREATE TABLE balances (
     account_id INTEGER PRIMARY KEY,
     working INTEGER NOT NULL,
@@ -161,8 +162,8 @@ CREATE TABLE balances (
     uncleared INTEGER NOT NULL,
     to_reconcile INTEGER NOT NULL
 ) STRICT;
-INSERT INTO balances VALUES(1,4610000,4640000,1,0);
-INSERT INTO balances VALUES(3,280000,290000,1,0);
+INSERT INTO balances VALUES(1,4590000,4640000,2,0);
+INSERT INTO balances VALUES(3,300000,290000,2,0);
 CREATE TABLE changes (
     id INTEGER PRIMARY KEY,
     -- Seconds since 1970.
@@ -205,6 +206,12 @@ INSERT INTO changes VALUES(18,1797375989,'reconcile','accounts','Reconciled Curr
 INSERT INTO changes VALUES(19,1797375989,'reconcile','accounts','Reconciled Cash at 290.00',NULL,0,'cli',NULL,'reconciled cash at 290.00',1,21);
 INSERT INTO changes VALUES(20,1797375989,'edit_transaction','transactions','Changed −130.00 at Market in Groceries, it was −120.00',NULL,0,'cli',NULL,'changed −130.00 at market in groceries, it was −120.00',0,23);
 INSERT INTO changes VALUES(21,1797375989,'add_transaction','transactions','Added −30.00 at Market in Groceries',NULL,0,'cli',NULL,'added −30.00 at market in groceries',1,24);
+INSERT INTO changes VALUES(22,1797377107,'edit_transaction','transactions','Changed −120.00 at Market in Groceries',NULL,0,'cli',NULL,'changed −120.00 at market in groceries',1,25);
+INSERT INTO changes VALUES(23,1797377107,'manage_setup','budget','Renamed Market to Central market',NULL,0,'cli',NULL,'renamed market to central market',1,26);
+INSERT INTO changes VALUES(24,1797377107,'manage_setup','budget','Merged Kiosk into Bakery',NULL,0,'cli',NULL,'merged kiosk into bakery',1,27);
+INSERT INTO changes VALUES(25,1797377107,'transfer','transactions','Transferred 20.00 from Current account to Cash',NULL,0,'cli',NULL,'transferred 20.00 from current account to cash',1,28);
+INSERT INTO changes VALUES(26,1797377107,'edit_transaction','transactions','Changed −65.00 at Bakery in Eating out',NULL,0,'cli',NULL,'changed −65.00 at bakery in eating out',1,29);
+INSERT INTO changes VALUES(27,1797377107,'edit_transaction','transactions','Changed −10.00 at Bakery, with no category yet',NULL,0,'cli',NULL,'changed −10.00 at bakery, with no category yet',1,30);
 CREATE TABLE applications (
     version INTEGER PRIMARY KEY,
     change_id INTEGER NOT NULL REFERENCES changes,
@@ -242,6 +249,12 @@ INSERT INTO applications VALUES(21,19,'do',1797375989,NULL,3,'{"month":"2026-12"
 INSERT INTO applications VALUES(22,20,'do',1797375989,NULL,9,'{"month":"2026-12","ready_to_assign":{"before":{"milli":4090000,"text":"4 090.00"},"after":{"milli":4090000,"text":"4 090.00"}},"categories":[{"id":6,"name":"Groceries","before":{"milli":630000,"text":"630.00"},"after":{"milli":620000,"text":"620.00"}}],"accounts":[{"id":1,"name":"Current account","before":{"milli":4640000,"text":"4 640.00"},"after":{"milli":4630000,"text":"4 630.00"}}],"notes":[]}',NULL,NULL);
 INSERT INTO applications VALUES(23,20,'undo',1797375989,NULL,9,'{"month":"2026-12","ready_to_assign":{"before":{"milli":4090000,"text":"4 090.00"},"after":{"milli":4090000,"text":"4 090.00"}},"categories":[{"id":6,"name":"Groceries","before":{"milli":620000,"text":"620.00"},"after":{"milli":630000,"text":"630.00"}}],"accounts":[{"id":1,"name":"Current account","before":{"milli":4630000,"text":"4 630.00"},"after":{"milli":4640000,"text":"4 640.00"}}],"notes":[]}',NULL,NULL);
 INSERT INTO applications VALUES(24,21,'do',1797375989,NULL,18,'{"month":"2026-12","ready_to_assign":{"before":{"milli":4090000,"text":"4 090.00"},"after":{"milli":4090000,"text":"4 090.00"}},"categories":[{"id":6,"name":"Groceries","before":{"milli":630000,"text":"630.00"},"after":{"milli":600000,"text":"600.00"}}],"accounts":[{"id":1,"name":"Current account","before":{"milli":4640000,"text":"4 640.00"},"after":{"milli":4610000,"text":"4 610.00"}}],"notes":[]}',NULL,NULL);
+INSERT INTO applications VALUES(25,22,'do',1797377107,NULL,9,'{"month":"2026-12","ready_to_assign":{"before":{"milli":4090000,"text":"4 090.00"},"after":{"milli":4090000,"text":"4 090.00"}},"categories":[],"accounts":[],"notes":[]}',NULL,NULL);
+INSERT INTO applications VALUES(26,23,'do',1797377107,NULL,8,'{"month":"2026-12","ready_to_assign":{"before":{"milli":4090000,"text":"4 090.00"},"after":{"milli":4090000,"text":"4 090.00"}},"categories":[],"accounts":[],"notes":[]}',NULL,NULL);
+INSERT INTO applications VALUES(27,24,'do',1797377107,NULL,15,'{"month":"2026-12","ready_to_assign":{"before":{"milli":4090000,"text":"4 090.00"},"after":{"milli":4090000,"text":"4 090.00"}},"categories":[],"accounts":[],"notes":[]}',NULL,NULL);
+INSERT INTO applications VALUES(28,25,'do',1797377107,NULL,19,'{"month":"2026-12","ready_to_assign":{"before":{"milli":4090000,"text":"4 090.00"},"after":{"milli":4090000,"text":"4 090.00"}},"categories":[],"accounts":[{"id":1,"name":"Current account","before":{"milli":4610000,"text":"4 610.00"},"after":{"milli":4590000,"text":"4 590.00"}},{"id":3,"name":"Cash","before":{"milli":280000,"text":"280.00"},"after":{"milli":300000,"text":"300.00"}}],"notes":[]}',NULL,NULL);
+INSERT INTO applications VALUES(29,26,'do',1797377107,NULL,11,'{"month":"2026-12","ready_to_assign":{"before":{"milli":4090000,"text":"4 090.00"},"after":{"milli":4090000,"text":"4 090.00"}},"categories":[],"accounts":[],"notes":[]}',NULL,NULL);
+INSERT INTO applications VALUES(30,27,'do',1797377107,NULL,16,'{"month":"2026-12","ready_to_assign":{"before":{"milli":4090000,"text":"4 090.00"},"after":{"milli":4090000,"text":"4 090.00"}},"categories":[],"accounts":[],"notes":[]}',NULL,NULL);
 CREATE TABLE application_rows (
     version INTEGER NOT NULL REFERENCES applications,
     position INTEGER NOT NULL,
@@ -292,6 +305,14 @@ INSERT INTO application_rows VALUES(21,3,'account',3,'{"added":"2026-12-15","clo
 INSERT INTO application_rows VALUES(22,0,'transaction',9,'{"account":1,"amount":-120000,"cleared":"reconciled","date":"2026-12-10","deleted":null,"id":9,"kind":"normal","lines":[{"amount":-120000,"category":6}],"memo":"","payee":8,"transfer":null}','{"account":1,"amount":-130000,"cleared":"cleared","date":"2026-12-10","deleted":null,"id":9,"kind":"normal","lines":[{"amount":-130000,"category":6}],"memo":"","payee":8,"transfer":null}');
 INSERT INTO application_rows VALUES(23,0,'transaction',9,'{"account":1,"amount":-130000,"cleared":"cleared","date":"2026-12-10","deleted":null,"id":9,"kind":"normal","lines":[{"amount":-130000,"category":6}],"memo":"","payee":8,"transfer":null}','{"account":1,"amount":-120000,"cleared":"reconciled","date":"2026-12-10","deleted":null,"id":9,"kind":"normal","lines":[{"amount":-120000,"category":6}],"memo":"","payee":8,"transfer":null}');
 INSERT INTO application_rows VALUES(24,0,'transaction',18,NULL,'{"account":1,"amount":-30000,"cleared":"uncleared","date":"2026-12-15","deleted":null,"id":18,"kind":"normal","lines":[{"amount":-30000,"category":6}],"memo":"","payee":8,"transfer":null}');
+INSERT INTO application_rows VALUES(25,0,'transaction',9,'{"account":1,"amount":-120000,"cleared":"reconciled","date":"2026-12-10","deleted":null,"id":9,"kind":"normal","lines":[{"amount":-120000,"category":6}],"memo":"","payee":8,"transfer":null}','{"account":1,"amount":-120000,"cleared":"reconciled","date":"2026-12-10","deleted":null,"id":9,"kind":"normal","lines":[{"amount":-120000,"category":6}],"memo":"Fruit\nfor the week","payee":8,"transfer":null}');
+INSERT INTO application_rows VALUES(26,0,'payee',8,'{"hidden":false,"id":8,"name":"Market"}','{"hidden":false,"id":8,"name":"Central market"}');
+INSERT INTO application_rows VALUES(27,0,'transaction',16,'{"account":3,"amount":-10000,"cleared":"uncleared","date":"2026-12-15","deleted":null,"id":16,"kind":"normal","lines":[{"amount":-10000,"category":null}],"memo":"","payee":15,"transfer":null}','{"account":3,"amount":-10000,"cleared":"uncleared","date":"2026-12-15","deleted":null,"id":16,"kind":"normal","lines":[{"amount":-10000,"category":null}],"memo":"","payee":10,"transfer":null}');
+INSERT INTO application_rows VALUES(27,1,'payee',15,'{"hidden":false,"id":15,"name":"Kiosk"}',NULL);
+INSERT INTO application_rows VALUES(28,0,'transaction',19,NULL,'{"account":1,"amount":-20000,"cleared":"uncleared","date":"2026-12-15","deleted":null,"id":19,"kind":"normal","lines":[],"memo":"For the bakery","payee":null,"transfer":{"account":3,"transaction":20}}');
+INSERT INTO application_rows VALUES(28,1,'transaction',20,NULL,'{"account":3,"amount":20000,"cleared":"uncleared","date":"2026-12-15","deleted":null,"id":20,"kind":"normal","lines":[],"memo":"For the bakery","payee":null,"transfer":{"account":1,"transaction":19}}');
+INSERT INTO application_rows VALUES(29,0,'transaction',11,'{"account":1,"amount":-65000,"cleared":"reconciled","date":"2026-12-15","deleted":null,"id":11,"kind":"normal","lines":[{"amount":-65000,"category":7}],"memo":"","payee":10,"transfer":null}','{"account":1,"amount":-65000,"cleared":"reconciled","date":"2026-12-15","deleted":null,"id":11,"kind":"normal","lines":[{"amount":-65000,"category":7}],"memo":"Bread","payee":10,"transfer":null}');
+INSERT INTO application_rows VALUES(30,0,'transaction',16,'{"account":3,"amount":-10000,"cleared":"uncleared","date":"2026-12-15","deleted":null,"id":16,"kind":"normal","lines":[{"amount":-10000,"category":null}],"memo":"","payee":10,"transfer":null}','{"account":3,"amount":-10000,"cleared":"uncleared","date":"2026-12-15","deleted":null,"id":16,"kind":"normal","lines":[{"amount":-10000,"category":null}],"memo":"Bakery","payee":10,"transfer":null}');
 CREATE TABLE connections (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,

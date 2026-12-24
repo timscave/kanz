@@ -57,8 +57,6 @@ impl Store {
             "SELECT 1 + max(coalesce((SELECT max(record_id) FROM application_rows
                  WHERE entity = 'transaction'), 0),
                  coalesce((SELECT max(record_id) FROM application_rows
-                 WHERE entity = 'payee'), 0),
-                 coalesce((SELECT max(record_id) FROM application_rows
                  WHERE entity = 'category'), 0),
                  coalesce((SELECT max(record_id) FROM application_rows
                  WHERE entity = 'group'), 0),
@@ -152,11 +150,7 @@ impl Store {
         let own_number = |change: &&Change| {
             matches!(
                 change.entity(),
-                Entity::Account
-                    | Entity::Group
-                    | Entity::Category
-                    | Entity::Payee
-                    | Entity::Transaction
+                Entity::Account | Entity::Group | Entity::Category | Entity::Transaction
             )
         };
         let highest = changes

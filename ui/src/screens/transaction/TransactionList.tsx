@@ -111,7 +111,7 @@ export function TransactionList(props: TransactionListProps) {
           name={month?.name ?? ""}
           words={month && countOf(month.count, "transaction")}
           columns={COLUMNS}
-          span={4}
+          span={3}
           heads={[
             balance ? { name: "Balance", end: true } : { name: "Account" },
             { name: "Amount", end: true },
@@ -222,7 +222,6 @@ const TransactionRow = memo(function TransactionRow(props: TransactionRowProps) 
         ) : (
           <Where one={one} />
         )}
-        <RowWords>{one.memo}</RowWords>
         {balance ? (
           <span className="transaction-balance">{one.balance?.text}</span>
         ) : (
@@ -271,8 +270,8 @@ function Parts({ one }: { readonly one: TransactionView }) {
       {one.lines.map((line, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: the parts have no number of their own
         <li key={index} style={{ gridTemplateColumns: COLUMNS }}>
-          <Category line={line} />
           <RowWords>{line.memo}</RowWords>
+          <Category line={line} />
           <span className="transaction-part">{line.amount.text}</span>
         </li>
       ))}

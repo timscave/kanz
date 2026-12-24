@@ -227,8 +227,8 @@ impl World {
         }
         for read in &mut reads {
             // A suggestion, which is kept when what it came from is undone.
-            for payee in read["payees"].as_array_mut().into_iter().flatten() {
-                payee["usual_category"] = Value::Null;
+            if let Some(titles) = read.get_mut("titles") {
+                *titles = Value::Null;
             }
         }
         Value::Array(reads)
@@ -265,7 +265,7 @@ impl World {
 
     /// Opened again, the file holds the budget that was in memory.
     pub fn opens_the_same(self) {
-        // What a payee was last used with is worked out again from the transactions there are.
+        // What a title was last used with is worked out again from the transactions there are.
         let facts = |snapshot: Snapshot| Snapshot {
             last_uses: vec![],
             ..snapshot

@@ -48,8 +48,8 @@ test("the books are checked, everything can be taken out, and a refusal is told"
 
 test("the sections are chosen from the bar", async () => {
   const { user, router } = await open();
-  await user.click(button("Payees"));
-  expect(router.state.location.pathname).toBe("/settings/payees");
+  await user.click(button("Accounts"));
+  expect(router.state.location.pathname).toBe("/settings/accounts");
   await user.click(button("General"));
   expect(router.state.location.pathname).toBe("/settings");
 });
@@ -134,20 +134,6 @@ test("a category is dragged to a place in another group, and a group to another 
   ).toEqual(["Electricity and water", "Fuel", "Internet and phone"]);
   drag(place("Everyday"), place("Bills"));
   expect(groups()[0]?.name).toBe("Everyday");
-});
-
-test("a payee is found and merged into another", async () => {
-  const { user, setup } = await open("payees");
-  const answer = setup();
-  const [one, other] = answer === "unknown" ? [] : (answer.ok?.payees ?? []);
-  if (!one || !other) throw new Error("The sample has payees");
-  await user.type(screen.getByRole("searchbox"), one.name);
-  await user.click(button(new RegExp(`^${one.name}`)));
-  await user.click(field("Put its transactions with"));
-  await user.keyboard(`${other.name}{Enter}`);
-  await user.click(button("Merge"));
-  await screen.findByText(`Merged ${one.name} into ${other.name}`);
-  await screen.findByText("No payee has this name.");
 });
 
 test("an account is renamed and put in another place, and one that holds money stays open", async () => {

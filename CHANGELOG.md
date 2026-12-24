@@ -9,6 +9,9 @@ Every release, newest first. The notes are for the person who uses the app.
 - Reconcile compares that balance with the real one, and no longer locks anything. An account that
   did not change since is not asked about again.
 - A payment split over several categories opens in the list, with a line for each category.
+- A transaction has one title, in your own words, in place of a payee and a memo. Titles you used
+  before are suggested as you type, with their usual category. The ones you have keep both: "Market"
+  with the memo "Fruit" is now "Market: Fruit".
 
 ## 0.1.0
 

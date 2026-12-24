@@ -672,28 +672,28 @@
  "transactions": [
   {
    "day": 15,
-   "payee": "Marché central",
+   "title": "Marché central",
    "amount": -120,
    "account": "Cash",
    "category": "Groceries"
   },
   {
    "day": 14,
-   "payee": "Pharmacie Atlas",
+   "title": "Pharmacie Atlas",
    "amount": -85,
    "account": "Cash",
    "category": null
   },
   {
    "day": 13,
-   "payee": "Café du coin",
+   "title": "Café du coin",
    "amount": -64,
    "account": "Cash",
    "category": "Eating out"
   },
   {
    "day": 12,
-   "payee": "Supermarché",
+   "title": "Supermarché",
    "amount": -642.5,
    "account": "Current account",
    "category": null,
@@ -710,37 +710,35 @@
   },
   {
    "day": 12,
-   "payee": "Station service",
+   "title": "Station service",
    "amount": -300,
    "account": "Current account",
-   "category": "Fuel",
-   "memo": "Full tank"
+   "category": "Fuel"
   },
   {
    "day": 12,
-   "payee": "Parking",
+   "title": "Parking",
    "amount": -14,
    "account": "Cash",
    "category": "Parking and tolls"
   },
   {
    "day": 11,
-   "payee": "Eau et électricité",
+   "title": "Eau et électricité",
    "amount": -312,
    "account": "Current account",
-   "category": "Electricity and water",
-   "memo": "November bill"
+   "category": "Electricity and water"
   },
   {
    "day": 11,
-   "payee": "Boulangerie",
+   "title": "Boulangerie",
    "amount": -38,
    "account": "Cash",
    "category": "Groceries"
   },
   {
    "day": 10,
-   "payee": "Savings",
+   "title": "Savings",
    "amount": -2000,
    "account": "Current account",
    "category": null,
@@ -748,43 +746,42 @@
   },
   {
    "day": 10,
-   "payee": "Animalerie",
+   "title": "Animalerie",
    "amount": -120,
    "account": "Cash",
    "category": "Pet food"
   },
   {
    "day": 9,
-   "payee": "Pizzeria Roma",
+   "title": "Pizzeria Roma",
    "amount": -210,
    "account": "Current account",
-   "category": "Eating out",
-   "memo": "Dinner for four"
+   "category": "Eating out"
   },
   {
    "day": 8,
-   "payee": "Librairie",
+   "title": "Librairie",
    "amount": -45,
    "account": "Cash",
    "category": "Books"
   },
   {
    "day": 7,
-   "payee": "Opérateur télécom",
+   "title": "Opérateur télécom",
    "amount": -349,
    "account": "Current account",
    "category": "Internet and phone"
   },
   {
    "day": 6,
-   "payee": "Sandwich bar",
+   "title": "Sandwich bar",
    "amount": -46,
    "account": "Cash",
    "category": "Eating out"
   },
   {
    "day": 5,
-   "payee": "Car loan",
+   "title": "Car loan",
    "amount": -1450,
    "account": "Current account",
    "category": "Car loan payment",
@@ -792,7 +789,7 @@
   },
   {
    "day": 5,
-   "payee": "Current account",
+   "title": "Current account",
    "amount": 1500,
    "account": "Cash",
    "category": null,
@@ -800,7 +797,7 @@
   },
   {
    "day": 5,
-   "payee": "Cash",
+   "title": "Cash",
    "amount": -1500,
    "account": "Current account",
    "category": null,
@@ -808,43 +805,42 @@
   },
   {
    "day": 4,
-   "payee": "Marché central",
+   "title": "Marché central",
    "amount": -210,
    "account": "Cash",
    "category": "Groceries"
   },
   {
    "day": 3,
-   "payee": "Taxi",
+   "title": "Taxi",
    "amount": -50,
    "account": "Cash",
    "category": "Outings"
   },
   {
    "day": 2,
-   "payee": "Café du coin",
+   "title": "Café du coin",
    "amount": -100,
    "account": "Cash",
    "category": "Eating out"
   },
   {
    "day": 1,
-   "payee": "Employeur",
+   "title": "Employeur",
    "amount": 21000,
    "account": "Current account",
-   "category": "Ready to assign",
-   "memo": "December pay"
+   "category": "Ready to assign"
   },
   {
    "day": 1,
-   "payee": "Propriétaire",
+   "title": "Propriétaire",
    "amount": -4500,
    "account": "Current account",
    "category": "Rent"
   },
   {
    "day": 1,
-   "payee": "Association",
+   "title": "Association",
    "amount": -200,
    "account": "Cash",
    "category": "Charity"

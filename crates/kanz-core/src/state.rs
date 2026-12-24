@@ -6,6 +6,7 @@
 //! Transactions are the one record it does not keep, since there may be tens of thousands. It keeps
 //! what they add up to, and the few that still need a category.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -14,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Account, AccountKind, Assignment, Category, CategoryMonth, CategoryTarget, Change, Counts,
     Date, Delta, Entity, Format, Group, Id, Identity, Loan, LoanKind, Money, Month, MonthFlow,
-    Note, Owed, Payee, ReadyToAssign, Record, Settings, TargetStatus, Transaction, ready_to_assign,
+    Note, Owed, ReadyToAssign, Record, Settings, TargetStatus, Transaction, TransactionKind, fold,
+    ready_to_assign,
 };
 
 /// What went in and out of an account in a month.
@@ -31,13 +33,15 @@ impl AccountMonth {
     }
 }
 
-/// How a payee was last used: the category that is suggested for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// How a title was last used, and the category that is suggested for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LastUse {
+    /// As it was last written.
+    pub title: String,
     pub date: Date,
     pub transaction: Id,
-    /// A category, or [`crate::READY_TO_ASSIGN`].
-    pub category: Id,
+    /// The one category it last had, or [`crate::READY_TO_ASSIGN`].
+    pub category: Option<Id>,
 }
 
 /// Every record and total of a budget at one version, as it is stored and as the page loads it.
@@ -48,7 +52,6 @@ pub struct Snapshot {
     pub accounts: Vec<Account>,
     pub groups: Vec<Group>,
     pub categories: Vec<Category>,
-    pub payees: Vec<Payee>,
     pub loans: Vec<Loan>,
     pub targets: Vec<CategoryTarget>,
     pub notes: Vec<Note>,
@@ -59,8 +62,9 @@ pub struct Snapshot {
     pub balances: Vec<(Id, Money)>,
     /// The transactions that need a category.
     pub needs_category: Vec<Transaction>,
-    pub last_uses: Vec<(Id, LastUse)>,
-    /// How many transactions name each account, payee and category, deleted ones included.
+    /// The titles used before, by name.
+    pub last_uses: Vec<LastUse>,
+    /// How many transactions name each account and category, deleted ones included.
     pub uses: Vec<(Id, u32)>,
 }
 
@@ -71,7 +75,6 @@ pub struct Budget {
     accounts: BTreeMap<Id, Account>,
     groups: BTreeMap<Id, Group>,
     categories: BTreeMap<Id, Category>,
-    payees: BTreeMap<Id, Payee>,
     loans: BTreeMap<Id, Loan>,
     targets: BTreeMap<Id, CategoryTarget>,
     notes: BTreeMap<Month, Note>,
@@ -82,7 +85,8 @@ pub struct Budget {
     account_months: BTreeMap<(Id, Month), AccountMonth>,
     balances: BTreeMap<Id, Money>,
     needs_category: BTreeMap<Id, Transaction>,
-    last_uses: BTreeMap<Id, LastUse>,
+    /// By the title, folded.
+    last_uses: BTreeMap<String, LastUse>,
     uses: BTreeMap<Id, u32>,
     /// The categories to work out again, from their first month touched.
     dirty: BTreeMap<Id, Month>,
@@ -190,10 +194,6 @@ impl Budget {
         self.categories.get(&id)
     }
 
-    pub fn payee(&self, id: Id) -> Option<&Payee> {
-        self.payees.get(&id)
-    }
-
     pub fn loan(&self, account: Id) -> Option<&Loan> {
         self.loans.get(&account)
     }
@@ -236,10 +236,6 @@ impl Budget {
     /// Whether a category is put away, by itself or with its group.
     pub fn is_hidden(&self, category: &Category) -> bool {
         category.hidden || self.group(category.group).is_some_and(|group| group.hidden)
-    }
-
-    pub fn payees(&self) -> impl Iterator<Item = &Payee> {
-        self.payees.values()
     }
 
     pub fn loans(&self) -> impl Iterator<Item = &Loan> {
@@ -312,8 +308,14 @@ impl Budget {
         self.needs_category.values()
     }
 
-    pub fn last_use(&self, payee: Id) -> Option<&LastUse> {
-        self.last_uses.get(&payee)
+    /// How this title was last used, however it is written.
+    pub fn last_use(&self, title: &str) -> Option<&LastUse> {
+        self.last_uses.get(&fold(title))
+    }
+
+    /// The titles used before, by name.
+    pub fn last_uses(&self) -> impl Iterator<Item = &LastUse> {
+        self.last_uses.values()
     }
 
     /// Whether any transaction names it, deleted ones included.
@@ -512,12 +514,6 @@ impl Budget {
                 }
                 swap(&mut self.categories, id, entity, delta)?;
             }
-            Change::Payee(delta) => {
-                if delta.after.is_none() && self.is_used(id) {
-                    return Err(Broken::InUse(entity, id));
-                }
-                swap(&mut self.payees, id, entity, delta)?;
-            }
             Change::Loan(delta) => {
                 if let Some(after) = &delta.after {
                     let account = self.accounts.get(&after.account);
@@ -622,12 +618,6 @@ impl Budget {
         let Some(account) = self.accounts.get(&transaction.account) else {
             return Some(Broken::Missing(entity, id, "account"));
         };
-        if transaction
-            .payee
-            .is_some_and(|payee| !self.payees.contains_key(&payee))
-        {
-            return Some(Broken::Missing(entity, id, "payee"));
-        }
         let mut within = false;
         if let Some(transfer) = transaction.transfer {
             let Some(other) = self.accounts.get(&transfer.account) else {
@@ -669,10 +659,7 @@ impl Budget {
                 Counts::Category(category) => Some(category),
                 _ => None,
             });
-        for id in categories
-            .chain([transaction.account])
-            .chain(transaction.payee)
-        {
+        for id in categories.chain([transaction.account]) {
             self.count_use(id, add);
         }
         if transaction.deleted.is_some() {
@@ -744,23 +731,37 @@ impl Budget {
         }
     }
 
-    /// Keeps the category a payee was last used with. It is a suggestion: it is not taken back when
-    /// the transaction is.
+    /// Keeps a title that was typed, with the category it had. It is a suggestion: it is not taken
+    /// back when the transaction is.
     fn remember(&mut self, transaction: &Transaction) {
-        let (Some(payee), [line]) = (transaction.payee, transaction.lines.as_slice()) else {
+        let is_plain =
+            transaction.kind == TransactionKind::Normal && transaction.transfer.is_none();
+        if transaction.title.is_empty() || !is_plain {
             return;
+        }
+        let category = match transaction.lines.as_slice() {
+            [line] => crate::to_number(line.category),
+            _ => None,
         };
-        let Some(category) = crate::to_number(line.category) else {
-            return;
-        };
-        let use_now = LastUse {
+        let now = LastUse {
+            title: transaction.title.clone(),
             date: transaction.date,
             transaction: transaction.id,
             category,
         };
-        let last = self.last_uses.entry(payee).or_insert(use_now);
-        if (use_now.date, use_now.transaction) >= (last.date, last.transaction) {
-            *last = use_now;
+        match self.last_uses.entry(fold(&transaction.title)) {
+            Entry::Vacant(new) => {
+                new.insert(now);
+            }
+            Entry::Occupied(mut known) => {
+                let last = known.get_mut();
+                if (now.date, now.transaction) >= (last.date, last.transaction) {
+                    let category = now.category.or(last.category);
+                    *last = LastUse { category, ..now };
+                } else if last.category.is_none() {
+                    last.category = category;
+                }
+            }
         }
     }
 
@@ -829,7 +830,6 @@ impl Budget {
             accounts: self.accounts.values().cloned().collect(),
             groups: self.groups.values().cloned().collect(),
             categories: self.categories.values().cloned().collect(),
-            payees: self.payees.values().cloned().collect(),
             loans: self.loans.values().cloned().collect(),
             targets: self.targets.values().cloned().collect(),
             notes: self.notes.values().cloned().collect(),
@@ -854,11 +854,7 @@ impl Budget {
                 .map(|(&id, &balance)| (id, balance))
                 .collect(),
             needs_category: self.needs_category.values().cloned().collect(),
-            last_uses: self
-                .last_uses
-                .iter()
-                .map(|(&id, &last)| (id, last))
-                .collect(),
+            last_uses: self.last_uses.values().cloned().collect(),
             uses: self.uses.iter().map(|(&id, &uses)| (id, uses)).collect(),
         }
     }
@@ -878,7 +874,6 @@ impl From<Snapshot> for Budget {
             accounts: by_id(from.accounts),
             groups: by_id(from.groups),
             categories: by_id(from.categories),
-            payees: by_id(from.payees),
             loans: by_id(from.loans),
             targets: by_id(from.targets),
             notes: from
@@ -901,7 +896,11 @@ impl From<Snapshot> for Budget {
                 .collect(),
             balances: from.balances.into_iter().collect(),
             needs_category: by_id(from.needs_category),
-            last_uses: from.last_uses.into_iter().collect(),
+            last_uses: from
+                .last_uses
+                .into_iter()
+                .map(|last| (fold(&last.title), last))
+                .collect(),
             uses: from.uses.into_iter().collect(),
             dirty: BTreeMap::new(),
             touched: Touched::default(),
@@ -1009,8 +1008,7 @@ mod tests {
             id,
             date: date.parse().unwrap(),
             account,
-            payee: None,
-            memo: String::new(),
+            title: String::new(),
             amount,
             kind: TransactionKind::Normal,
             transfer: None,
@@ -1126,25 +1124,24 @@ mod tests {
     }
 
     #[test]
-    fn the_category_a_payee_was_last_used_with_is_remembered() {
+    fn the_category_a_title_was_last_used_with_is_remembered() {
         let mut budget = set_up();
-        let payee = Payee {
-            id: 50,
-            name: "Marché central".into(),
-            hidden: false,
-        };
-        budget.apply(&[Change::new(payee)]).unwrap();
-        for (id, date, category) in [
-            (100, "2026-12-01", FUN),
-            (101, "2026-12-03", FOOD),
-            (102, "2026-11-01", FUN),
+        for (id, date, category, title) in [
+            (100, "2026-12-01", Some(FUN), "Marché central"),
+            (101, "2026-12-03", Some(FOOD), "marché central"),
+            (102, "2026-11-01", Some(FUN), "Marché central"),
+            (103, "2026-12-05", None, "Marche Central"),
         ] {
-            let mut one = spent(id, date, Some(category), -10);
-            one.payee = Some(50);
+            let mut one = spent(id, date, category, -10);
+            one.title = title.into();
             budget.apply(&[Change::new(one)]).unwrap();
         }
-        assert_eq!(budget.last_use(50).unwrap().category, FOOD);
-        assert_eq!(budget.uses(50), 3);
+        let last = budget.last_use("MARCHÉ CENTRAL").unwrap();
+        assert_eq!(
+            (last.title.as_str(), last.category),
+            ("Marche Central", Some(FOOD))
+        );
+        assert_eq!(budget.last_uses().count(), 1);
     }
 
     /// A step of a random walk: a transaction added, replaced or taken away, or an assignment.

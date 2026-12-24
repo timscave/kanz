@@ -92,7 +92,7 @@ test("a list with nothing says so in a sentence", async () => {
 });
 
 test("one that is not in the list opens too, and one that does not exist says so", async () => {
-  const { router } = await openApp("/spending?show=needs_category&open=547");
+  const { router } = await openApp("/spending?show=needs_category&open=502");
   await screen.findByRole("region", { name: "Café du coin" });
   expect(await rows()).toHaveLength(1);
   await router.navigate("/spending?open=99999");
@@ -106,7 +106,7 @@ test("Enter opens a line, Esc closes it and the focus is back on it", async () =
   await user.keyboard("{ArrowDown}");
   await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
   await screen.findByRole("region", { name: "Café du coin" });
-  expect(router.state.location.search).toBe("?open=547");
+  expect(router.state.location.search).toBe("?open=502");
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
   expect(document.activeElement).toBe(await row(/^Sun 13.*Café du coin/));
@@ -175,7 +175,7 @@ test("several are chosen from the keyboard and get a category in one change", as
 
 test("several are chosen with the pointer and get a category", async () => {
   const user = userEvent.setup();
-  await openApp("/spending?open=547");
+  await openApp("/spending?open=502");
   await screen.findByRole("region", { name: "Café du coin" });
   await user.click(await screen.findByRole("checkbox", { name: /Pharmacie Atlas/ }));
   await user.keyboard("{Shift>}");

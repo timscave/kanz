@@ -10,7 +10,7 @@ job, categories roll over, and goals and loans are part of the budget.
 - **Budget** shows a month as bars or as figures.
 - **Goals** says what each one needs every month, and when a loan is paid off.
 - **History** keeps every change, and each one can be undone.
-- **Everything works from the keyboard.** Ctrl K finds any screen, category, payee or action.
+- **Everything works from the keyboard.** Ctrl K finds any screen, category, account or action.
 
 There is no account to make and nothing to sign in to. The budget is a file on your computer, and the
 app works without the internet.

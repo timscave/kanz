@@ -113,9 +113,10 @@ pub struct TransactionView {
     pub date_text: String,
     /// "Tue 8", for a list where a heading names the month.
     pub day_text: String,
-    /// The payee, or what stands for one: "To Savings", "Interest", "Payment from Savings".
+    /// What was typed, or what stands for it: "To Savings", "Interest", "Payment from Savings".
     pub title: String,
-    pub payee: Option<Reference>,
+    /// Nothing was typed.
+    pub untitled: bool,
     pub account: Reference,
     /// The account on the other side of a transfer.
     pub transfer: Option<Reference>,
@@ -123,7 +124,6 @@ pub struct TransactionView {
     pub other_side: Option<Id>,
     /// Below zero when money left the account.
     pub amount: Amount,
-    pub memo: String,
     pub kind: TransactionKind,
     pub needs_category: bool,
     /// Where it counts: one line, or several when it is split.
@@ -307,10 +307,6 @@ impl Context<'_> {
         let budget = self.budget;
         let account =
             |id: Id| Reference::new(id, budget.account(id).map_or("", |account| &account.name));
-        let payee = transaction
-            .payee
-            .and_then(|id| budget.payee(id))
-            .map(|payee| Reference::new(payee.id, &payee.name));
         let transfer = transaction.transfer.map(|other| account(other.account));
         TransactionView {
             id: transaction.id,
@@ -319,16 +315,14 @@ impl Context<'_> {
             day_text: kanz_core::month_day(transaction.date, self.today),
             title: title(
                 transaction,
-                payee.as_ref(),
                 transfer.as_ref(),
                 budget.loan(transaction.account),
             ),
-            payee,
+            untitled: transaction.title.is_empty(),
             account: account(transaction.account),
             transfer,
             other_side: transaction.transfer.map(|other| other.transaction),
             amount: self.amount(transaction.amount),
-            memo: transaction.memo.clone(),
             kind: transaction.kind,
             needs_category: transaction.needs_category(),
             lines: transaction
@@ -368,12 +362,10 @@ impl Context<'_> {
 }
 
 /// What a transaction is called in a list.
-fn title(
-    transaction: &Transaction,
-    payee: Option<&Reference>,
-    transfer: Option<&Reference>,
-    loan: Option<&Loan>,
-) -> String {
+fn title(transaction: &Transaction, transfer: Option<&Reference>, loan: Option<&Loan>) -> String {
+    if !transaction.title.is_empty() {
+        return transaction.title.clone();
+    }
     let out = transaction.amount.is_negative();
     if let (Some(other), Some(loan)) = (transfer, loan) {
         let way = match (loan.kind == LoanKind::Lent, out) {
@@ -388,9 +380,9 @@ fn title(
         let way = if out { "To" } else { "From" };
         return format!("{way} {}", other.name);
     }
-    match (transaction.kind, payee) {
-        (TransactionKind::Interest, _) => "Interest".to_owned(),
-        (TransactionKind::Opening, _) => match loan {
+    match transaction.kind {
+        TransactionKind::Interest => "Interest".to_owned(),
+        TransactionKind::Opening => match loan {
             // A loan that was partly paid when it was added begins with what was left.
             Some(loan) if transaction.amount.abs() == loan.original => {
                 let lent = loan.kind == LoanKind::Lent;
@@ -398,9 +390,8 @@ fn title(
             }
             _ => "Opening balance".to_owned(),
         },
-        (TransactionKind::Adjustment, None) => "Adjustment".to_owned(),
-        (_, Some(payee)) => payee.name.clone(),
-        (_, None) => "No payee".to_owned(),
+        TransactionKind::Adjustment => "Adjustment".to_owned(),
+        TransactionKind::Normal => "No title".to_owned(),
     }
 }
 

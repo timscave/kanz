@@ -106,7 +106,7 @@ function Deleting({ transaction }: { readonly transaction: number }) {
 
 test("a preview the page cannot work out comes from the server", async () => {
   // The latest one, which has its category: the budget in memory does not hold it.
-  await renderOnSample(<Deleting transaction={550} />);
+  await renderOnSample(<Deleting transaction={504} />);
   expect(text("Preview")).toBe("…");
   await waitFor(() => expect(text("Preview")).toMatch(/^Deleted .*Marché central/));
 });

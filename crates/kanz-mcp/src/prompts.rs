@@ -48,8 +48,8 @@ make a change only when I agree with it.",
         asks: &[],
         text: "Clear the to-dos of my budget with me.
 
-get_overview lists them. For a transaction without a category, look at how I filed that payee before \
-and suggest that category. For an overspent category, suggest where the money can come from. For \
+get_overview lists them. For a transaction without a category, look with list_titles at how I \
+filed that title before and suggest that category. For an overspent category, suggest where the money can come from. For \
 targets, say what they still need and whether Ready to assign covers it. For an account to \
 reconcile, ask me for its real balance.
 

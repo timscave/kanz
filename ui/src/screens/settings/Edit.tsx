@@ -45,13 +45,11 @@ interface DeleteProps extends OneOf {
   readonly label: string;
   /** Without them it can only be deleted while it holds nothing. */
   readonly others?: readonly SelectOption[];
-  /** The word on the button. A payee that goes into another is merged. */
-  readonly word?: (into: boolean) => string;
   readonly onDone: () => void;
 }
 
 /** Deletes one, and says where what it holds goes. The notice says why it was not done. */
-export function Delete({ what, id, label, others, word, onDone }: DeleteProps) {
+export function Delete({ what, id, label, others, onDone }: DeleteProps) {
   const [into, setInto] = useState<SelectOption["id"] | null>(null);
   const run = useWrite();
   const remove = async () => {
@@ -72,7 +70,7 @@ export function Delete({ what, id, label, others, word, onDone }: DeleteProps) {
       )}
       <Actions>
         <Button look="red" onClick={remove}>
-          {word?.(into !== null) ?? "Delete"}
+          Delete
         </Button>
       </Actions>
     </>

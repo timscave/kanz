@@ -281,7 +281,6 @@ const SCREENS = [
   ["Settings", "/settings", "Escape", "Tab to Settings", "Enter"],
   ["Settings, accounts", "/settings/accounts", "Tab to Accounts", "Enter"],
   ["Settings, categories", "/settings/categories", "Tab to Groups and categories", "Enter"],
-  ["Settings, payees", "/settings/payees", "Tab to Payees", "Enter"],
   ["Settings, connected apps", "/settings/apps", "Tab to Connected apps", "Enter"],
 ];
 

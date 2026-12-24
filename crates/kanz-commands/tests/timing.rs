@@ -96,7 +96,7 @@ fn every_operation_is_fast_on_five_years() {
             call(name, input);
         });
     }
-    let add = |date: &str| json!({"amount": 12, "payee": "Market North", "account": "Cash", "category": food, "date": date});
+    let add = |date: &str| json!({"amount": 12, "title": "Market North", "account": "Cash", "category": food, "date": date});
     for (name, input) in [
         ("add_transaction", add("2026-12-15")),
         ("add_transaction", add("2022-01-09")),

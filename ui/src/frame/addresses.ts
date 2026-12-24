@@ -21,16 +21,15 @@ export interface SpendingPlace {
   readonly show?: "needs_category" | "deleted";
   readonly category?: number;
   readonly group?: number;
-  readonly payee?: number;
   /**
-   * `2026-12`, or `all`. Left out it is this month, or every month when a category, a group or a
-   * payee is given.
+   * `2026-12`, or `all`. Left out it is this month, or every month when a category or a group
+   * is given.
    */
   readonly month?: string;
 }
 export const spendingAt = (place: SpendingPlace = {}) => {
-  const { open, show, category, group, payee, month } = place;
-  return withQuery("/spending", { open, show, category, group, payee, month });
+  const { open, show, category, group, month } = place;
+  return withQuery("/spending", { open, show, category, group, month });
 };
 
 /** Goals, with the one of a category open. */

@@ -11,9 +11,7 @@ interface Found extends Hit {
   readonly transactions: string;
 }
 
-const times = (uses: number) => (uses === 1 ? "1 transaction" : `${uses} transactions`);
-
-/** Ctrl K, from any screen: a category, an account or a payee by a part of its name. */
+/** Ctrl K, from any screen: a category or an account by a part of its name. */
 export function Search({ onClose }: OverProps) {
   const [text, setText] = useState("");
   const navigate = useNavigate();
@@ -43,16 +41,6 @@ export function Search({ onClose }: OverProps) {
           figure: account.balance,
           at: accountAt(account.id),
           transactions: accountAt(account.id),
-        })),
-      },
-      {
-        title: "Payees",
-        hits: data.payees.map(({ id, name, uses }) => ({
-          id: `payee ${id}`,
-          name,
-          words: times(uses),
-          at: spendingAt({ payee: id }),
-          transactions: spendingAt({ payee: id }),
         })),
       },
     ];

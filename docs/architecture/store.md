@@ -53,7 +53,6 @@ alone, and checks the two sides of each transfer.
   keeps the note.
 - Amounts assigned go back by their **difference**: undoing "Assigned 300" when 450 is assigned now
   leaves 150.
-- A payee made by the change stays when other transactions use it.
 - When a later change replaced the same field, or uses a record this one made, the undo is refused
   with those changes, and the caller chooses. A later change that gave the old value back is one of
   them: a transaction that was deleted and restored would be deleted again when both are undone, the

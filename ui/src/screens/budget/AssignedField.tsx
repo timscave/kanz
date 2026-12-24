@@ -23,7 +23,8 @@ interface AssignedFieldProps {
 
 /**
  * What is assigned to a category, typed in place. Enter, Tab and Down save it and go to the next
- * amount, Shift and Up to the one before, Esc puts back what it was.
+ * amount, Shift and Up to the one before. Esc puts back what it was, and then goes to the category,
+ * where the keys of a list are.
  */
 export function AssignedField({ category, month }: AssignedFieldProps) {
   const { id, name, assigned } = category;
@@ -56,9 +57,10 @@ export function AssignedField({ category, month }: AssignedFieldProps) {
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Escape" && typed !== undefined) {
+    if (event.key === "Escape") {
       event.preventDefault();
-      leave();
+      if (typed !== undefined) return leave();
+      event.currentTarget.closest("li")?.querySelector<HTMLElement>("[data-row]")?.focus();
       return;
     }
     const way = wayOf(event);

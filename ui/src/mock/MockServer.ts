@@ -3,6 +3,7 @@ import {
   type ChangeDetail,
   type ChangeList,
   type ChangeView,
+  type Found,
   type LaterChange,
   ROUTES,
   type WriteResult,
@@ -80,6 +81,10 @@ export class MockServer implements Server {
     if (isAdmin(name)) return this.#owner.answer(name, input);
     const key = asked(name, input);
     if (name in LISTS || name === "get_change" || name === "explain") {
+      if (input.transaction) {
+        const found = this.#transaction(Number(input.transaction));
+        if (found) return { result: found };
+      }
       if (this.#recorded.has(key)) {
         return { result: page(name, input, this.#marked(this.#recorded.get(key))) };
       }
@@ -144,6 +149,17 @@ export class MockServer implements Server {
     return answer;
   }
 
+  /** One transaction, from the first recorded list that has it. */
+  #transaction(id: number): Found | undefined {
+    for (const answer of this.#recorded.values()) {
+      if (!isFound(answer)) continue;
+      const one = answer.transactions.find((line) => line.id === id);
+      if (one)
+        return { ...answer, count: 1, next: null, transactions: [{ ...one, balance: null }] };
+    }
+    return undefined;
+  }
+
   #publish() {
     for (const one of this.#followers) {
       const missed = this.#rules.must<readonly { readonly version: number }[]>({
@@ -170,3 +186,6 @@ function page(name: string, input: Input, answer: unknown): unknown {
   const to = from + Number(input.limit ?? 50);
   return { ...whole, [list]: lines.slice(from, to), next: to < lines.length ? to : null };
 }
+
+const isFound = (answer: unknown): answer is Found =>
+  Array.isArray((answer as Found | null)?.transactions);

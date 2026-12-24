@@ -200,11 +200,13 @@ async function shell() {
   console.log("smoke: the page is confined, events stream, exports are saved, one instance runs");
 }
 
-/** The text of the page laid over the app's, or null. */
+/** The text of the page laid over the app's, or null, also while that page is only being drawn. */
 const covering = (app) =>
   app.evaluate(({ BrowserWindow }) => {
     const [cover] = BrowserWindow.getAllWindows()[0].contentView.children;
-    return cover ? cover.webContents.executeJavaScript("document.body.innerText") : null;
+    return cover
+      ? cover.webContents.executeJavaScript("document.body.innerText").catch(() => null)
+      : null;
   });
 
 const tryAgain = (app) =>

@@ -32,7 +32,11 @@ const SCREENS = {
   account: "/accounts/1",
   loan: "/accounts/4",
   settings: "/settings",
+  first: "/",
 };
+
+/** The mocks of a budget that was not started. */
+const NEW = new Set(["first-run"]);
 
 /** What a person did to reach the state of a mock. */
 const STEPS = {
@@ -149,7 +153,11 @@ try {
   const lay = async (name) => {
     const at = scene ? `/gallery/${name}` : SCREENS[name.split("-")[0]];
     if (at === undefined) throw new Error(`No screen is known for the mock ${name}`);
-    const app = await shoot(`http://app/#${at}`, `${name}.app.png`, STEPS[name]);
+    const app = await shoot(
+      `http://app/${NEW.has(name) ? "?new" : ""}#${at}`,
+      `${name}.app.png`,
+      STEPS[name],
+    );
     const mock = await shoot(pathToFileURL(join(MOCKS, `${name}.html`)).href, `${name}.mock.png`);
     const page = await context.newPage();
     const until = (frame ? SIDEBAR : WINDOW.width) * 1.5;

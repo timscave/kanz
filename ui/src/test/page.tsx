@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { createMemoryRouter, MemoryRouter } from "react-router";
 import { onTestFinished } from "vitest";
 import { App } from "../App";
+import { NO_BUDGET } from "../mock/empty";
 import type { MockServer } from "../mock/MockServer";
 import { sampleStore } from "../mock/sample";
 import { routes } from "../routes";
@@ -25,16 +26,17 @@ interface Sample {
   readonly server: MockServer;
 }
 
-/** The store of the mock mode, on a sample budget of its own. */
-export async function openSample(): Promise<Sample> {
-  const sample = await sampleStore(await mockModule());
+/** The store of the mock mode, on a sample budget of its own, or on one that was not started. */
+export async function openSample(budget: "sample" | "new" = "sample"): Promise<Sample> {
+  const empty = { start: NO_BUDGET, transactions: [], changes: [] };
+  const sample = await sampleStore(await mockModule(), budget === "new" ? empty : undefined);
   onTestFinished(() => sample.store.close());
   return sample;
 }
 
-/** The whole app at an address, on the sample budget. */
-export async function openApp(at: string) {
-  const sample = await openSample();
+/** The whole app at an address, on the sample budget or on one that was not started. */
+export async function openApp(at: string, budget: "sample" | "new" = "sample") {
+  const sample = await openSample(budget);
   const router = createMemoryRouter(routes, { initialEntries: [at] });
   return { ...sample, router, ...render(<App router={router} store={sample.store} />) };
 }

@@ -123,7 +123,7 @@ out of date. `Reads` and `Writes` map the name of an operation to its input and 
 | Command in `ui/` | Shows |
 |---|---|
 | `npm run dev` | the budget of the `kanz serve` that runs. `/v1` is passed on to it with the token of its `server.json`, looked for in `KANZ_DATA_DIR` or the usual place |
-| `npm run dev:mock` | the sample budget, without a server |
+| `npm run dev:mock` | the sample budget, without a server. At `/?new`, a budget that was not started |
 
 Every script builds the rules first when they are missing or older than their sources. It needs cargo;
 `rust-toolchain.toml` brings the target. The module is a file of its own, so it compiles while it

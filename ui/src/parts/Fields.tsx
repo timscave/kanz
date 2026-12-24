@@ -3,20 +3,22 @@ import { classes } from "./classes";
 import { Icon } from "./Icon";
 import "./Fields.css";
 
-/** A label over a field. The text of `error` is read with it. */
+/** A label over a field, or before it in a `row` of a list. The text of `error` is read with it. */
 export function Labelled({
   label,
   htmlFor,
   error,
+  row,
   children,
 }: {
   readonly label: string;
   readonly htmlFor: string;
   readonly error?: string;
+  readonly row?: boolean;
   readonly children: ReactNode;
 }) {
   return (
-    <div className="labelled">
+    <div className={classes("labelled", row && "row-of-form")}>
       <label htmlFor={htmlFor}>{label}</label>
       {children}
       {error !== undefined && (
@@ -42,13 +44,15 @@ interface TextFieldProps {
   readonly disabled?: boolean;
   /** What is wrong with it, in a sentence. */
   readonly error?: string;
+  /** `row` has its label before it, in a list of settings. */
+  readonly look?: "labelled" | "row";
 }
 
 export function TextField(props: TextFieldProps) {
-  const { label, value, onChange, placeholder, autoFocus, disabled, error } = props;
+  const { label, value, onChange, placeholder, autoFocus, disabled, error, look } = props;
   const id = useId();
   return (
-    <Labelled label={label} htmlFor={id} error={error}>
+    <Labelled label={label} htmlFor={id} error={error} row={look === "row"}>
       <span className="field">
         <input
           id={id}
@@ -58,6 +62,8 @@ export function TextField(props: TextFieldProps) {
           autoFocus={autoFocus}
           disabled={disabled}
           autoComplete="off"
+          // A value that was filled in for a person is replaced by typing.
+          onFocus={look === "row" ? (event) => event.target.select() : undefined}
           onChange={(event) => onChange(event.target.value)}
           {...described(id, error)}
         />
@@ -66,23 +72,24 @@ export function TextField(props: TextFieldProps) {
   );
 }
 
-interface AmountFieldProps extends Omit<TextFieldProps, "placeholder"> {
+interface AmountFieldProps extends Omit<TextFieldProps, "placeholder" | "look"> {
   /** What is after the figure: the currency, or what is available. */
   readonly unit?: string;
   /** `line` stands in a row of buttons, `big` is the amount of a transaction. Both hide the label. */
-  readonly look?: "labelled" | "line" | "big";
+  readonly look?: "labelled" | "row" | "line" | "big";
 }
 
 /** An amount as it is typed, sums included. `kanz-core` reads the text: this only holds it. */
 export function AmountField(props: AmountFieldProps) {
   const { label, value, onChange, unit, look = "labelled", autoFocus, disabled, error } = props;
   const id = useId();
+  const isLabelled = look === "labelled" || look === "row";
   const field = (
     <span className={classes("field", "amount", `look-${look}`)}>
       <input
         id={id}
         value={value}
-        aria-label={look === "labelled" ? undefined : label}
+        aria-label={isLabelled ? undefined : label}
         inputMode="decimal"
         // biome-ignore lint/a11y/noAutofocus: a form that was just opened starts at its first field
         autoFocus={autoFocus}
@@ -95,9 +102,9 @@ export function AmountField(props: AmountFieldProps) {
       {unit !== undefined && <span className="field-unit">{unit}</span>}
     </span>
   );
-  if (look === "labelled") {
+  if (isLabelled) {
     return (
-      <Labelled label={label} htmlFor={id} error={error}>
+      <Labelled label={label} htmlFor={id} error={error} row={look === "row"}>
         {field}
       </Labelled>
     );

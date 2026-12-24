@@ -17,6 +17,12 @@
   white-space: nowrap;
   box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 22%, transparent);
 }
+/* Over the band when one is open, so that it never covers a form. */
+@supports (bottom: anchor(top)) {
+  .notice {
+    bottom: calc(anchor(--band top, 0px) + 18px);
+  }
+}
 .notice > span {
   overflow: hidden;
   text-overflow: ellipsis;

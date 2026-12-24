@@ -19,3 +19,6 @@
 .page.with-band {
   padding-bottom: 12px;
 }
+.band-place:not([hidden]) {
+  display: contents;
+}

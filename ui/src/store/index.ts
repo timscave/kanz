@@ -23,3 +23,4 @@ export {
   useWrite,
 } from "./hooks";
 export type { CalendarMonth, Outcome, Seen, Sent, WriteOptions } from "./Store";
+export { type Draft, useDraft } from "./useDraft";

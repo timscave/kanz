@@ -1,4 +1,5 @@
 .band {
+  anchor-name: --band;
   position: relative;
   flex: none;
   display: grid;

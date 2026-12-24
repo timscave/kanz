@@ -28,6 +28,8 @@ export interface FrameData {
   readonly notice?: FrameNotice;
   /** What is open over the page, such as Search. */
   readonly over?: ReactNode;
+  /** A `Band` that opens on any screen, such as Add transaction. It hides the screen's own. */
+  readonly band?: ReactNode;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onDismissNotice: () => void;

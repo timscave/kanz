@@ -21,3 +21,28 @@ with plain values, and the same code runs in the server and, compiled to WebAsse
 
 Property tests: an amount written in any format reads back the same, a sum is the sum of its parts,
 no text makes the reader panic, dates agree with a count of days.
+
+## A month
+
+`budget.rs`, decisions D7 to D9.
+
+```
+Available        = carried + Assigned + Activity          (spending is negative)
+carried          = Available of the month before, or zero when it was below zero
+Ready to assign  = left from before - overspent in the month before
+                   + income - Assigned - held for later
+```
+
+- **`CategoryMonth`** is one category in one month, **`MonthFlow`** what a month adds to the whole
+  budget. The store keeps a row of each. A row says all that the months after it need, so a read of a
+  month takes the rows of that month and the flows of the budget's months, never its transactions.
+- **Held for later.** Money assigned in January leaves less to assign in December, unless January's
+  own income pays for it. That is what keeps an old month from looking overdrawn because of what
+  later months assigned out of later income.
+- **`work_out`** builds every month from the lines and the assignments alone. It is the slow way and
+  the truth: `kanz check` compares the kept rows with it, and so do the store's tests.
+- **`Identity`** is the balance identity (D8). A transaction that needs a category is a term of its
+  own, since it has left the account and no category yet.
+
+Property tests: the identity holds for every generated budget and at every month, moving money
+between categories changes no total, a month follows from the one before it alone.

@@ -86,3 +86,14 @@ between categories changes no total, a month follows from the one before it alon
   reported and not looped over.
 - A loan without interest is a schedule at a rate of zero, or a `PayOff` target when it has a date.
   Money lent to someone needs no maths: it is what was lent less what came back.
+
+## Reports and the strip
+
+`report.rs`.
+
+- `parts` cuts a month: groups that hold at least a twentieth of it get a part, biggest first and six
+  at most, and the rest share one. The strip, the stacked columns and their legends all use it.
+- A `Window` is the months of a report. Averages are over its **full** months: not the one that is
+  still running, and none before the budget began. They do not change when another month is chosen.
+- `spending` turns activity into amounts spent. Money that came back takes from them, so a month can
+  be below zero.

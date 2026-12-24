@@ -23,6 +23,8 @@ function person(page) {
     press: (name, within) => button(name, within).click(),
     type: (field, text, within = page) =>
       within.getByRole("textbox", { name: field, exact: true }).fill(text),
+    /** Typed whole, whatever is suggested. */
+    title: (text, within) => within.getByRole("combobox", { name: "Title" }).fill(text),
     async choose(field, name, within = page) {
       // Typed over what is there, as fill() is no change when it is the same.
       await within.getByRole("combobox", { name: field, exact: true }).selectText();
@@ -62,7 +64,7 @@ function person(page) {
       if (kind) await form.getByRole("radio", { name: kind }).check({ force: true });
       await self.type("Amount", amount, form);
       for (const [field, value] of Object.entries(fields)) {
-        if (field === "Title") await self.type(field, value, form);
+        if (field === "Title") await self.title(value, form);
         else await self.choose(field, value, form);
       }
       await self.press("Add", form);
@@ -154,7 +156,7 @@ async function middle(me) {
   await me.press("Add transaction");
   const form = me.band("New transaction");
   await me.type("Amount", "90", form);
-  await me.type("Title", "Supermarket", form);
+  await me.title("Supermarket", form);
   await me.choose("Account", "Current account", form);
   await me.press("Split over categories", form);
   await me.choose("Category 1", "Groceries", form);

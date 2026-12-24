@@ -1,0 +1,226 @@
+/**
+ * Finding the `kanz serve` of a data directory, or starting one. The contract is in
+ * docs/architecture/server.md.
+ */
+import { type ChildProcess, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { get } from "node:http";
+import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+export interface ServerInfo {
+  readonly pid: number;
+  readonly url: string;
+  readonly token: string;
+}
+
+export interface Server {
+  readonly info: ServerInfo;
+  /** Whether this app started it, and so stops it. */
+  readonly owned: boolean;
+  /** Calls `listener` with the server's last words when it ends, if this process started it. */
+  onExit(listener: (said: string) => void): void;
+  /** Whether its process is no longer there. */
+  gone(): boolean;
+  /** Stops an owned server and waits for it to end. Leaves any other alone. */
+  stop(): Promise<void>;
+}
+
+export interface Options {
+  readonly binary: string;
+  readonly data: string;
+  /** Where a started server's stderr goes. */
+  readonly log: string;
+  /**
+   * Holds the hash of the last started server's token, so that a server left behind by an app that
+   * was killed is known as the app's own and stopped by the next one.
+   */
+  readonly record: string;
+  readonly startMs?: number;
+  readonly stopMs?: number;
+}
+
+const START_MS = 30_000;
+const STOP_MS = 5_000;
+const POLL_MS = 15;
+/** `kanz serve` found another server on the data directory. */
+const ALREADY_SERVED = 3;
+
+export function readServerInfo(data: string): ServerInfo | null {
+  try {
+    const info = JSON.parse(readFileSync(join(data, "server.json"), "utf8")) as ServerInfo;
+    const complete =
+      Number.isInteger(info.pid) &&
+      info.pid > 0 &&
+      typeof info.url === "string" &&
+      typeof info.token === "string" &&
+      info.token !== "";
+    return complete ? info : null;
+  } catch {
+    return null;
+  }
+}
+
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // Another user's process, which is alive.
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Whether a Kanz server answers there. */
+export async function healthy(info: ServerInfo, timeoutMs = 2000): Promise<boolean> {
+  if (!alive(info.pid)) return false;
+  return new Promise((resolve) => {
+    const no = () => resolve(false);
+    try {
+      get(`${info.url}/health`, { signal: AbortSignal.timeout(timeoutMs) }, (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          text += chunk;
+        });
+        response.on("error", no);
+        response.on("end", () => {
+          try {
+            resolve(response.statusCode === 200 && JSON.parse(text).app === "kanz");
+          } catch {
+            no();
+          }
+        });
+      }).on("error", no);
+    } catch {
+      no();
+    }
+  });
+}
+
+const hash = (token: string) => createHash("sha256").update(token).digest("hex");
+
+function read(path: string): string {
+  try {
+    return readFileSync(path, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+const lastWords = (log: string) => read(log).slice(-2000);
+
+function found(info: ServerInfo, owned: boolean, stopMs: number): Server {
+  return {
+    info,
+    owned,
+    onExit: () => {},
+    gone: () => !alive(info.pid),
+    async stop() {
+      // Asked first: once the server is gone its pid may belong to another program.
+      if (!owned || !(await healthy(info))) return;
+      try {
+        process.kill(info.pid, "SIGTERM");
+        const deadline = Date.now() + stopMs;
+        while (alive(info.pid) && Date.now() < deadline) await sleep(POLL_MS);
+        if (alive(info.pid)) process.kill(info.pid, "SIGKILL");
+      } catch {
+        // It ended between the question and the signal.
+      }
+    },
+  };
+}
+
+interface Child {
+  readonly process: ChildProcess;
+  readonly ended: Promise<void>;
+  over: boolean;
+  failure?: string;
+}
+
+/**
+ * Closes what the server would inherit, then becomes the server, with the same pid. Chromium leaves
+ * its pipes and sockets open to a new process, and a server that outlives an app that was killed
+ * would hold them, so the app's helper processes would never see it go.
+ */
+const LAUNCH = `for fd in /proc/self/fd/*; do
+  fd=\${fd##*/}; [ "$fd" -gt 2 ] && eval "exec $fd>&-"
+done
+exec "$0" "$@"`;
+
+function launch({ binary, data, log }: Options): Child {
+  mkdirSync(dirname(log), { recursive: true });
+  const stderr = openSync(log, "w", 0o600);
+  const started = spawn("bash", ["-c", LAUNCH, binary, "serve", "--data-dir", data], {
+    stdio: ["ignore", "ignore", stderr],
+  });
+  closeSync(stderr);
+  const child: Child = {
+    process: started,
+    over: false,
+    ended: new Promise((resolve) => {
+      started.once("exit", () => {
+        child.over = true;
+        resolve();
+      });
+      started.once("error", (error) => {
+        child.failure = error.message;
+        child.over = true;
+        resolve();
+      });
+    }),
+  };
+  return child;
+}
+
+async function terminate(child: Child, stopMs: number): Promise<void> {
+  if (child.over) return;
+  child.process.kill("SIGTERM");
+  const kill = setTimeout(() => child.process.kill("SIGKILL"), stopMs);
+  await child.ended;
+  clearTimeout(kill);
+}
+
+/** The running server of the data directory, or a new one. Throws with a message for a person. */
+export async function ensureServer(options: Options): Promise<Server> {
+  const startMs = options.startMs ?? START_MS;
+  const stopMs = options.stopMs ?? STOP_MS;
+  const deadline = Date.now() + startMs;
+  /** What an attempt said when another server had the data directory. */
+  let held = "";
+  for (;;) {
+    const running = readServerInfo(options.data);
+    if (running && (await healthy(running))) {
+      return found(running, read(options.record) === hash(running.token), stopMs);
+    }
+    const child = launch(options);
+    while (!child.over) {
+      const info = readServerInfo(options.data);
+      if (info && info.pid === child.process.pid && (await healthy(info))) {
+        writeFileSync(options.record, `${hash(info.token)}\n`, { mode: 0o600 });
+        return {
+          info,
+          owned: true,
+          onExit: (listener) => void child.ended.then(() => listener(lastWords(options.log))),
+          gone: () => child.over,
+          stop: () => terminate(child, stopMs),
+        };
+      }
+      if (Date.now() > deadline) {
+        await terminate(child, stopMs);
+        throw new Error(
+          `The server did not answer within ${startMs / 1000} seconds.\n${lastWords(options.log) || held}`,
+        );
+      }
+      await sleep(POLL_MS);
+    }
+    const said = child.failure ?? lastWords(options.log);
+    // The other server is starting or stopping, so its server.json is about to appear or go.
+    if (child.process.exitCode !== ALREADY_SERVED || Date.now() > deadline) {
+      throw new Error(`The server stopped while starting.\n${said}`);
+    }
+    held = said;
+    await sleep(100);
+  }
+}

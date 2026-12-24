@@ -1,0 +1,194 @@
+/** Against the stand-in for `kanz serve`, as real processes. */
+import { type ChildProcess, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  alive,
+  ensureServer,
+  healthy,
+  type Options,
+  readServerInfo,
+  type Server,
+} from "../src/server.ts";
+
+const binary = resolve(import.meta.dirname, "../fake/kanz.mjs");
+
+let root: string;
+let options: Options;
+const servers: Server[] = [];
+const others: ChildProcess[] = [];
+
+const ensure = async (changes: Partial<Options> = {}) => {
+  const server = await ensureServer({ ...options, ...changes });
+  servers.push(server);
+  return server;
+};
+
+function serveApart(): ChildProcess {
+  const other = spawn(binary, ["serve", "--data-dir", options.data], { stdio: "ignore" });
+  others.push(other);
+  return other;
+}
+
+function script(name: string, text: string): string {
+  const path = join(root, name);
+  writeFileSync(path, `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+  return path;
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "kanz-desktop-"));
+  const data = join(root, "data");
+  mkdirSync(data);
+  options = { binary, data, log: join(root, "app/serve.log"), record: join(root, "app/record") };
+});
+
+afterEach(async () => {
+  for (const server of servers.splice(0)) await server.stop();
+  for (const other of others.splice(0)) other.kill("SIGKILL");
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("a server the app starts", () => {
+  it("answers, and is stopped", async () => {
+    const server = await ensure();
+    expect(server.owned).toBe(true);
+    expect(await healthy(server.info)).toBe(true);
+    await server.stop();
+    expect(alive(server.info.pid)).toBe(false);
+    expect(readServerInfo(options.data)).toBeNull();
+  });
+
+  it("replaces one that was killed and left its server.json behind", async () => {
+    const first = await ensure();
+    const ended = new Promise((done) => first.onExit(done));
+    process.kill(first.info.pid, "SIGKILL");
+    await ended;
+    expect(first.gone()).toBe(true);
+    expect(readServerInfo(options.data)?.pid).toBe(first.info.pid);
+    const second = await ensure();
+    expect(second.info.token).not.toBe(first.info.token);
+  });
+
+  it("is killed when it does not stop in time", async () => {
+    // Ends its own life only by force.
+    const stubborn = join(root, "stubborn.mjs");
+    writeFileSync(
+      stubborn,
+      `#!/usr/bin/env node
+await import(${JSON.stringify(binary)});
+process.removeAllListeners("SIGTERM");
+process.on("SIGTERM", () => {});\n`,
+      { mode: 0o755 },
+    );
+    const server = await ensure({ binary: stubborn, stopMs: 200 });
+    await server.stop();
+    expect(alive(server.info.pid)).toBe(false);
+  });
+
+  it("is still the app's to stop after the app that started it was killed", async () => {
+    const first = await ensure();
+    const again = await ensure();
+    expect(again.info).toEqual(first.info);
+    expect(again.owned).toBe(true);
+    await again.stop();
+    expect(alive(first.info.pid)).toBe(false);
+  });
+
+  it("inherits none of the app's open files", async () => {
+    // As Chromium does, and Node does not: a descriptor that a new process gets.
+    const app = spawn(
+      "bash",
+      [
+        "-c",
+        `exec 42</dev/null; exec "$0" "$@"`,
+        process.execPath,
+        "--input-type=module",
+        "-e",
+      ].concat(
+        `import { ensureServer } from ${JSON.stringify(resolve(import.meta.dirname, "../src/server.ts"))};
+         const { info } = await ensureServer(${JSON.stringify(options)});
+         console.log(info.pid);
+         process.exit();`,
+      ),
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    const [pid] = await app.stdout.toArray();
+    const open = readdirSync(`/proc/${Number(pid)}/fd`);
+    await ensure();
+    expect(open).toContain("2");
+    expect(open).not.toContain("42");
+  });
+
+  it("writes its log and its record for the owner only", async () => {
+    await ensure();
+    expect(statSync(options.record).mode & 0o077).toBe(0);
+    expect(statSync(options.log).mode & 0o077).toBe(0);
+  });
+});
+
+describe("a server that somebody else started", () => {
+  it("is used and left running", async () => {
+    const other = serveApart();
+    await expect.poll(() => readServerInfo(options.data)?.pid, { timeout: 5000 }).toBe(other.pid);
+    const server = await ensure();
+    expect(server.owned).toBe(false);
+    expect(server.info.pid).toBe(other.pid);
+    await server.stop();
+    expect(await healthy(server.info)).toBe(true);
+  });
+
+  it("is waited for when it holds the data directory and is not ready", async () => {
+    writeFileSync(join(options.data, "slow"), "");
+    const other = serveApart();
+    await expect
+      .poll(() => statSync(join(options.data, "kanz.lock"), { throwIfNoEntry: false }))
+      .toBeDefined();
+    // Its own attempt exits with 3.
+    const server = await ensure();
+    expect(server.info.pid).toBe(other.pid);
+    expect(server.owned).toBe(false);
+  });
+});
+
+describe("server.json", () => {
+  const write = (info: unknown) =>
+    writeFileSync(
+      join(options.data, "server.json"),
+      typeof info === "string" ? info : JSON.stringify(info),
+    );
+
+  it("counts only when it is whole", () => {
+    for (const text of ["", '{"pid": 1', "null", '{"pid": 1, "url": "u", "token": ""}']) {
+      write(text);
+      expect(readServerInfo(options.data)).toBeNull();
+    }
+  });
+
+  it("is not believed when its process is gone or something else answers there", async () => {
+    const running = await ensure();
+    expect(await healthy({ ...running.info, pid: 2 ** 22 + 1 })).toBe(false);
+    expect(await healthy({ ...running.info, url: `${running.info.url}/v1` })).toBe(false);
+    expect(await healthy({ ...running.info, url: "nonsense" })).toBe(false);
+  });
+});
+
+describe("a server that does not start", () => {
+  it("is reported in its own words", async () => {
+    writeFileSync(join(options.data, "broken"), "");
+    await expect(ensure()).rejects.toThrow("broken on purpose");
+    await expect(ensure({ binary: join(root, "missing") })).rejects.toThrow("No such file");
+  });
+
+  it("is given up on when it never answers", async () => {
+    const silent = script("silent", "exec sleep 60");
+    await expect(ensure({ binary: silent, startMs: 200 })).rejects.toThrow("did not answer");
+  });
+
+  it("is given up on when another holds the directory and never answers", async () => {
+    const refused = script("refused", "echo 'held by pid 1' >&2; exit 3");
+    await expect(ensure({ binary: refused, startMs: 200 })).rejects.toThrow("held by pid 1");
+  });
+});

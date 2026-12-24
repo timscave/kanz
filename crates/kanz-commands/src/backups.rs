@@ -6,11 +6,11 @@ use std::path::{Path, PathBuf};
 
 use kanz_core::Date;
 use kanz_ops::Problem;
-use kanz_store::{Store, copy_file};
+use kanz_store::{Store, connections, copy_file};
 
 use crate::admin::{Backup, Backups};
 use crate::commands::held;
-use crate::{Commands, problem};
+use crate::{Commands, Now, problem};
 
 const KEPT: usize = 30;
 
@@ -82,6 +82,77 @@ pub(crate) fn make(commands: &Commands, again: bool) -> Result<(), Problem> {
         fs::remove_file(folder.join(old.name)).map_err(fault)?;
     }
     Ok(())
+}
+
+/// What putting a copy back did.
+#[derive(Clone, Debug)]
+pub struct Restored {
+    /// Where the budget that was there went.
+    pub kept: Option<PathBuf>,
+    /// The connected apps that have to be connected again.
+    pub cut: Vec<String>,
+}
+
+/// The file of a budget and the ones SQLite has beside it.
+fn with_its_log(path: &Path) -> [PathBuf; 3] {
+    ["", "-wal", "-shm"].map(|ending| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(ending);
+        name.into()
+    })
+}
+
+/// Puts a copy in the place of the budget at `path`, which nothing may have open. The copy stays,
+/// and so does the budget it replaces, whatever state that one is in.
+pub fn restore(path: &Path, copy: &Path, now: Now) -> Result<Restored, Problem> {
+    let making = path.with_extension("db.making");
+    for file in with_its_log(&making) {
+        let _ = fs::remove_file(file);
+    }
+    copy_file(copy, &making).map_err(problem)?;
+    let mut cut = Vec::new();
+    {
+        let store = Store::open(&making).map_err(problem)?;
+        let report = store.check().map_err(problem)?;
+        if let Some(wrong) = report.problems.first() {
+            return Err(
+                Problem::refused(format!("The copy does not add up: {wrong}"))
+                    .next("Take another one. Nothing was changed."),
+            );
+        }
+        // An app that was revoked since the copy was made stays out.
+        let allowed: Vec<_> = kanz_store::open_reader(path)
+            .and_then(|reader| connections(&reader))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|one| one.revoked.is_none())
+            .map(|one| (one.id, one.created))
+            .collect();
+        for one in connections(store.connection()).map_err(problem)? {
+            if one.revoked.is_none() && !allowed.contains(&(one.id, one.created)) {
+                store.revoke_connection(one.id, now.at).map_err(problem)?;
+                cut.push(one.name);
+            }
+        }
+        let name = copy.file_name().unwrap_or_default().to_string_lossy();
+        store
+            .log_admin(now.at, &format!("Put back the copy {name}"))
+            .map_err(problem)?;
+    }
+    let mut kept = None;
+    if path.exists() {
+        let folder = path.with_file_name("backups");
+        fs::create_dir_all(&folder).map_err(fault)?;
+        let place = folder.join(format!("replaced-{}-{}.db", now.today, now.at));
+        for (from, to) in with_its_log(path).iter().zip(with_its_log(&place)) {
+            if from.exists() {
+                fs::rename(from, to).map_err(fault)?;
+            }
+        }
+        kept = Some(place);
+    }
+    fs::rename(&making, path).map_err(fault)?;
+    Ok(Restored { kept, cut })
 }
 
 impl Commands {

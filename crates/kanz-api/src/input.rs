@@ -1,10 +1,14 @@
 //! Puts the path, the query and the body of a request together into the input of an operation. A
-//! path and a query hold only text, so the schema says what a value there is.
+//! path and a query hold only text, so the schema says what a value there is. The command line has
+//! only text too.
 
 use std::collections::BTreeMap;
 
 use kanz_ops::Problem;
 use serde_json::{Map, Value};
+
+/// In the place of a month in a path: the month it is.
+pub(crate) const CURRENT: &str = "current";
 
 /// What a text may stand for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -12,11 +16,15 @@ struct Kinds {
     number: bool,
     truth: bool,
     list: bool,
+    /// A list whose parts may be numbers.
+    numbers: bool,
+    object: bool,
     text: bool,
 }
 
+/// What each field of an operation is, by its schema.
 #[derive(Clone, Debug)]
-pub(crate) struct Fields(BTreeMap<String, Kinds>);
+pub struct Fields(BTreeMap<String, Kinds>);
 
 fn look(schema: &Value, root: &Value, kinds: &mut Kinds) {
     if let Some(name) = schema["$ref"].as_str() {
@@ -40,7 +48,13 @@ fn look(schema: &Value, root: &Value, kinds: &mut Kinds) {
         match one {
             "integer" | "number" => kinds.number = true,
             "boolean" => kinds.truth = true,
-            "array" => kinds.list = true,
+            "array" => {
+                kinds.list = true;
+                let mut part = Kinds::default();
+                look(&schema["items"], root, &mut part);
+                kinds.numbers |= part.number;
+            }
+            "object" => kinds.object = true,
             "string" => kinds.text = true,
             _ => {}
         }
@@ -57,18 +71,25 @@ impl Kinds {
         match text.as_str() {
             "true" if self.truth => Value::Bool(true),
             "false" if self.truth => Value::Bool(false),
-            _ if self.list && !self.text => Value::Array(
-                text.split(',')
-                    .map(|one| Value::String(one.trim().to_owned()))
-                    .collect(),
-            ),
+            _ if self.list || self.object => match serde_json::from_str(&text) {
+                Ok(value @ (Value::Array(_) | Value::Object(_))) => value,
+                _ if self.list && !self.text => Value::Array(
+                    text.split(',')
+                        .map(|one| match one.trim().parse() {
+                            Ok(number) if self.numbers => Value::Number(number),
+                            _ => Value::String(one.trim().to_owned()),
+                        })
+                        .collect(),
+                ),
+                _ => Value::String(text),
+            },
             _ => Value::String(text),
         }
     }
 }
 
 impl Fields {
-    pub(crate) fn of(schema: &Value) -> Self {
+    pub fn of(schema: &Value) -> Self {
         let fields = schema["properties"].as_object().into_iter().flatten();
         Self(
             fields
@@ -79,6 +100,11 @@ impl Fields {
                 })
                 .collect(),
         )
+    }
+
+    /// What a text given for a field stands for.
+    pub fn value(&self, name: &str, text: String) -> Value {
+        self.0.get(name).copied().unwrap_or_default().read(text)
     }
 
     /// The body first, then the query, then the path, which has the last word.
@@ -99,8 +125,12 @@ impl Fields {
             }
         };
         for (name, text) in texts {
-            let kinds = self.0.get(&name).copied().unwrap_or_default();
-            input.insert(name, kinds.read(text));
+            // A path has to say something where the operation has a default.
+            if name == "month" && text == CURRENT {
+                continue;
+            }
+            let value = self.value(&name, text);
+            input.insert(name, value);
         }
         Ok(Value::Object(input))
     }
@@ -140,6 +170,19 @@ mod tests {
                 &[("transaction", "8"), ("dry_run", "true")]
             ),
             json!({"transaction": 8, "dry_run": true})
+        );
+        assert_eq!(
+            read("get_month", &[("month", "current")]),
+            json!({}),
+            "the month it is"
+        );
+        assert_eq!(
+            read("mark_cleared", &[("transactions", "[4, 5]")]),
+            read("mark_cleared", &[("transactions", "4, 5")]),
+        );
+        assert_eq!(
+            read("mark_cleared", &[("transactions", "4,5")]),
+            json!({"transactions": [4, 5]})
         );
     }
 

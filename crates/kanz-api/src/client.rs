@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ureq::http::Request;
 
+use crate::input::CURRENT;
+
 /// What `kanz serve` writes in `server.json`: how to reach it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Address {
@@ -128,6 +130,7 @@ impl Client {
                 Some(name) => {
                     let value = input.remove(name).map(|value| in_words(&value));
                     let value = value
+                        .or_else(|| (name == "month").then(|| CURRENT.to_owned()))
                         .filter(|value| !value.is_empty())
                         .ok_or_else(|| Problem::invalid(format!("Say which {name}.")))?;
                     path.push_str(&escape(&value));

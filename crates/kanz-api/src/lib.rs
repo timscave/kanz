@@ -23,6 +23,7 @@ mod operations;
 mod page;
 mod refusal;
 
+pub use input::Fields;
 pub use openapi::document;
 
 /// What every request works with.
@@ -123,21 +124,31 @@ impl Api {
             .with_state(self.state.clone())
     }
 
-    /// Answers until `until` is over, then ends the event streams and finishes what was asked.
+    /// Answers until `until` is over, then ends the event streams and finishes what was asked. Does
+    /// what is due once a day too.
     pub async fn serve(
         self,
         listener: TcpListener,
         until: impl Future<Output = ()> + Send + 'static,
     ) -> std::io::Result<()> {
+        let days = tokio::spawn(events::days(self.state.clone()));
+        let served = self.answer(listener, until).await;
+        days.abort();
+        served
+    }
+
+    /// Only answers, for a command that needs the budget for a moment.
+    pub async fn answer(
+        self,
+        listener: TcpListener,
+        until: impl Future<Output = ()> + Send + 'static,
+    ) -> std::io::Result<()> {
         let router = self.router();
-        let days = tokio::spawn(events::days(self.state));
-        let served = axum::serve(listener, router)
+        axum::serve(listener, router)
             .with_graceful_shutdown(async move {
                 until.await;
                 let _ = self.stop.send(true);
             })
-            .await;
-        days.abort();
-        served
+            .await
     }
 }

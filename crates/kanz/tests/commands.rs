@@ -1,0 +1,246 @@
+//! The command line, on its own and beside a server.
+
+mod common;
+
+use std::os::unix::fs::PermissionsExt;
+
+use common::{Kanz, ask_to_stop, wait};
+use kanz_commands::ALL;
+use serde_json::{Value, json};
+
+#[test]
+fn every_operation_is_a_command() {
+    let kanz = Kanz::empty();
+    let help = kanz.run(&["--help"]).out;
+    let commands: Vec<_> = help
+        .lines()
+        .filter_map(|line| line.strip_prefix("  ")?.split_whitespace().next())
+        .collect();
+    for operation in ALL.iter() {
+        let name = operation.name().replace('_', "-");
+        assert!(commands.contains(&name.as_str()), "there is no {name}");
+        let help = kanz.run(&["help", operation.name()]);
+        assert_eq!(help.code, 0, "{name}: {}", help.err);
+        let schema = operation.input_schema();
+        for (field, _) in schema["properties"].as_object().into_iter().flatten() {
+            let shown = field.to_uppercase();
+            let ways = [
+                format!("--{}", field.replace('_', "-")),
+                format!("[{shown}]"),
+                format!("<{shown}>"),
+            ];
+            let has = ways.iter().any(|way| help.out.contains(way));
+            assert!(has, "{name} does not take {field}:\n{}", help.out);
+        }
+    }
+}
+
+#[test]
+fn a_command_answers_the_same_with_and_without_a_server() {
+    let kanz = Kanz::with_the_sample();
+    let alone = kanz.ask(&["get-month", "2026-12"]);
+    assert_eq!(alone["ready_to_assign"]["amount"]["milli"], 1_250_000);
+    assert!(!kanz.file("server.json").exists(), "nothing is left behind");
+    let serving = kanz.serve();
+    assert_eq!(kanz.ask(&["get-month", "2026-12"]), alone);
+    assert_eq!(kanz.ask(&["get-month"]), alone, "the month it is");
+    drop(serving);
+    // It was killed: what it left behind does not stand in the way.
+    assert!(kanz.file("server.json").exists());
+    assert_eq!(kanz.ask(&["get-month"]), alone);
+}
+
+#[test]
+fn a_write_reads_in_history_and_can_be_taken_back() {
+    let kanz = Kanz::with_the_sample();
+    let tried = kanz.ask(&[
+        "assign",
+        "--category",
+        "Groceries",
+        "--add",
+        "50",
+        "--dry-run",
+    ]);
+    assert_eq!(tried["dry_run"], true);
+    let made = kanz.ask(&["assign", "--category", "Groceries", "--add", "40+10"]);
+    assert_eq!(made["did"], tried["did"]);
+    let listed = kanz.ask(&["log", "--limit", "1"]);
+    assert_eq!(listed["changes"][0]["did"], made["did"]);
+    let undone = kanz.run(&["undo"]);
+    let says = "Undone: Assigned 50.00 to Groceries\n";
+    assert!(undone.out.starts_with(says), "{undone:?}");
+
+    let splits = json!([
+        {"category": "Groceries", "amount": 10},
+        {"category": "Fuel", "amount": 5},
+    ]);
+    let split = kanz.ask(&[
+        "add-transaction",
+        "--amount",
+        "15",
+        "--account",
+        "Cash",
+        "--splits",
+        &splits.to_string(),
+        "--cleared=no",
+    ]);
+    assert_eq!(split["effect"]["categories"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_refusal_has_its_own_exit_code_and_goes_to_the_standard_error() {
+    let kanz = Kanz::with_the_sample();
+    let refused = kanz.run(&["get-category", "Grocries"]);
+    assert_eq!((refused.code, refused.out.as_str()), (1, ""));
+    assert!(
+        refused.err.contains("Groceries, in Everyday"),
+        "{refused:?}"
+    );
+    let refused = kanz.run(&["get-category", "Grocries", "--json"]);
+    let problem: Value = serde_json::from_str(&refused.err).unwrap();
+    assert_eq!(problem["code"], "not_found");
+    assert_eq!(kanz.run(&["get-month", "December"]).code, 2);
+    assert_eq!(kanz.run(&["transfer"]).code, 2);
+    assert_eq!(kanz.run(&["nothing"]).code, 2);
+}
+
+#[test]
+fn without_a_budget_nothing_is_made() {
+    let kanz = Kanz::empty();
+    let refused = kanz.run(&["get-overview"]);
+    assert_eq!(refused.code, 1);
+    assert!(refused.err.contains("kanz init"), "{refused:?}");
+    assert!(!kanz.data().exists());
+
+    let made = kanz.run(&["init"]);
+    assert!(made.out.starts_with("Made an empty budget"), "{made:?}");
+    let mode = std::fs::metadata(kanz.data()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    let again = kanz.run(&["init"]);
+    assert!(again.out.contains("left as it is"), "{again:?}");
+    let refused = kanz.run(&["get-overview", "--json"]);
+    assert!(refused.err.contains("not_set_up"), "{refused:?}");
+    kanz.ask(&["start-budget", "--currency", "MAD"]);
+    assert_eq!(kanz.ask(&["get-settings"])["currency"], "MAD");
+    assert_eq!(kanz.run(&["seed"]).code, 1, "there is a budget already");
+}
+
+#[test]
+fn one_server_has_a_data_directory() {
+    let kanz = Kanz::with_the_sample();
+    let mut serving = kanz.serve();
+    let pid = serving.0.id().to_string();
+    let address = kanz.address();
+    let file = std::fs::metadata(kanz.file("server.json")).unwrap();
+    assert_eq!(file.permissions().mode() & 0o777, 0o600);
+
+    let second = kanz.run(&["serve"]);
+    assert_eq!(second.code, 3);
+    assert!(second.err.contains(&pid), "{second:?}");
+    assert!(second.err.contains(address["url"].as_str().unwrap()));
+    kanz.ask(&["backups", "make"]);
+    assert_eq!(kanz.run(&["backups", "restore", "2026-12-15"]).code, 3);
+    assert_eq!(kanz.run(&["migrate"]).code, 3);
+    assert_eq!(
+        kanz.ask(&["status"])["server"]["process"],
+        serving.0.id(),
+        "it says who has it"
+    );
+
+    ask_to_stop(&pid);
+    assert!(serving.0.wait().unwrap().success());
+    assert!(!kanz.file("server.json").exists());
+    assert!(!kanz.file("kanz.db-wal").exists(), "the file is whole");
+}
+
+#[test]
+fn everything_can_be_taken_out() {
+    let kanz = Kanz::with_the_sample();
+    let to = kanz.file("all.json");
+    let to = to.to_str().unwrap();
+    kanz.ask(&["export", "--to", to]);
+    let all: Value = serde_json::from_str(&std::fs::read_to_string(to).unwrap()).unwrap();
+    let count = kanz.ask(&["find-transactions"])["count"].as_u64().unwrap();
+    let count = usize::try_from(count).unwrap();
+    assert!(all["transactions"].as_array().unwrap().len() >= count);
+    let refused = kanz.run(&["export", "--to", to]);
+    assert_eq!(refused.code, 1, "never over a file that is there");
+    let mut csv = kanz.command(&["export", "--format", "csv", "--to", "-"]);
+    assert_eq!(&csv.output().unwrap().stdout[..2], b"PK");
+    let log = kanz.ask(&["log", "--admin"]);
+    assert_eq!(log[0]["did"], "Exported everything as CSV");
+}
+
+#[test]
+fn the_books_are_checked() {
+    let kanz = Kanz::with_the_sample();
+    assert_eq!(kanz.ask(&["check"])["fine"], true);
+    let file = rusqlite::Connection::open(kanz.file("kanz.db")).unwrap();
+    let changed = file.execute(
+        "UPDATE category_months SET assigned = assigned + 1000
+         WHERE (category_id, month) IN
+         (SELECT category_id, month FROM category_months WHERE assigned > 0 LIMIT 1)",
+        [],
+    );
+    assert_eq!(changed.unwrap(), 1);
+    drop(file);
+    let wrong = kanz.run(&["check"]);
+    assert_eq!(wrong.code, 4, "{wrong:?}");
+    assert!(wrong.out.contains("Problems"), "{wrong:?}");
+}
+
+#[test]
+fn a_copy_is_put_back() {
+    let kanz = Kanz::with_the_sample();
+    let kept = kanz.ask(&["tokens", "create", "Kept"]);
+    let cut = kanz.ask(&["tokens", "create", "Cut"]);
+    let copies = kanz.ask(&["backups", "make"]);
+    assert_eq!(copies["copies"][0]["name"], "kanz-2026-12-15.db");
+    let before = kanz.ask(&["get-month"]);
+    kanz.ask(&["assign", "--category", "Groceries", "--add", "50"]);
+    kanz.ask(&["tokens", "revoke", &cut["id"].to_string()]);
+    assert_ne!(kanz.ask(&["get-month"]), before);
+
+    let restored = kanz.ask(&["backups", "restore", "2026-12-15"]);
+    assert_eq!(restored["connect_again"], json!(["Cut"]));
+    let replaced = restored["replaced"].as_str().unwrap();
+    assert!(std::path::Path::new(replaced).exists());
+    assert_eq!(kanz.ask(&["get-month"]), before);
+    assert_eq!(kanz.ask(&["check"])["fine"], true);
+    let tokens = kanz.ask(&["tokens", "list"]);
+    for one in tokens.as_array().unwrap() {
+        let stands = one["revoked"].is_null();
+        assert_eq!(stands, one["id"] == kept["id"], "{one}");
+    }
+
+    // The budget is lost, and the copy is there.
+    std::fs::remove_file(kanz.file("kanz.db")).unwrap();
+    let copies = kanz.ask(&["backups", "list"]);
+    assert_eq!(copies.as_array().unwrap().len(), 1);
+    kanz.ask(&["backups", "restore", "2026-12-15"]);
+    assert_eq!(kanz.ask(&["get-month"]), before);
+}
+
+#[test]
+fn the_limits_are_those_of_the_file() {
+    let kanz = Kanz::with_the_sample();
+    std::fs::write(kanz.file("kanz.toml"), "[limits]\namount = 99.5\n").unwrap();
+    assert_eq!(kanz.ask(&["limits"])["amount"]["milli"], 99_500);
+    std::fs::write(kanz.file("kanz.toml"), "[limits]\namounts = 5\n").unwrap();
+    let refused = kanz.run(&["limits"]);
+    assert_eq!(refused.code, 2);
+    assert!(refused.err.contains("kanz.toml"), "{refused:?}");
+}
+
+#[test]
+fn a_server_that_is_starting_is_waited_for() {
+    let kanz = Kanz::with_the_sample();
+    let mut serve = kanz.command(&["serve"]);
+    let serving = serve.stdout(std::process::Stdio::null()).spawn().unwrap();
+    let mut serving = common::Serving(serving);
+    kanz.ask(&["get-overview"]);
+    wait(|| {
+        // The command may have had the budget first: then the server gave way.
+        kanz.file("server.json").exists() || serving.0.try_wait().unwrap().is_some()
+    });
+}

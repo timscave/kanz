@@ -87,10 +87,11 @@ pub struct Commands {
     path: PathBuf,
     clock: Clock,
     limits: RwLock<Limits>,
+    /// Before the store, so that it is the last to close: SQLite then moves its log into the file.
+    readers: Mutex<Vec<Connection>>,
     store: Mutex<Store>,
     /// The latest version, for reads while a write runs.
     latest: RwLock<Latest>,
-    readers: Mutex<Vec<Connection>>,
     follower: OnceLock<Follower>,
     /// The day interest was last looked at.
     looked: Mutex<Option<Date>>,

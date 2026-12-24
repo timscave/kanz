@@ -23,7 +23,7 @@ pub mod sample;
 mod token;
 mod transactions;
 
-pub use backups::copies;
+pub use backups::{Restored, copies, restore};
 pub use clock::{Clock, Now};
 pub use commands::{Caller, Commands, Next, Published, Start};
 pub use details::Detail;

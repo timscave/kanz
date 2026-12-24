@@ -63,8 +63,8 @@ pub(crate) async fn check(
         Ok(Some(caller)) => caller,
         Ok(None) => {
             return Refusal(
-                Problem::new(Code::Unauthorized, "This needs the token of the budget.")
-                    .next("Send it as Authorization: Bearer <token>."),
+                Problem::new(Code::Unauthorized, "This needs a token of the budget.")
+                    .next("Send it as Authorization: Bearer <token>. One that was revoked is made again in Settings."),
             )
             .into_response();
         }

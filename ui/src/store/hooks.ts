@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   Amount,
   Problem,
@@ -223,6 +223,12 @@ export function useOpened(): Seen {
   const store = useStore();
   return useState(() => store.seen())[0];
 }
+
+/** The same, for a form that is always on the screen: call it when the typing starts. */
+export const useSeen = (): (() => Seen) => {
+  const store = useStore();
+  return useCallback(() => store.seen(), [store]);
+};
 
 export type Typed =
   | { readonly amount: Amount; readonly problem?: undefined }

@@ -112,3 +112,16 @@ test("a refusal is an answer, and a proxy without a server is a lost connection"
   answers.mockResolvedValueOnce(new Response("No server", { status: 502 }));
   await expect(httpServer.call("undo", {})).rejects.toThrow();
 });
+
+test("what a write did not change stays the same object", async () => {
+  const { store } = await open();
+  const category = (name: string) => {
+    const answer = store.read("get_month", { month: "2026-12" });
+    if (answer === "unknown" || !answer.ok) throw new Error("There is no such month.");
+    return answer.ok.groups.flatMap((group) => group.categories).find((one) => one.name === name);
+  };
+  const [groceries, rent] = [category("Groceries"), category("Rent")];
+  store.run("assign", { category: "Groceries", add: 10, month: "2026-12" });
+  expect(category("Groceries")).not.toEqual(groceries);
+  expect(category("Rent")).toBe(rent);
+});

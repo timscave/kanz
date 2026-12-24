@@ -6,6 +6,7 @@ mod date;
 mod format;
 mod loan;
 mod money;
+mod report;
 mod target;
 
 pub use amount::{AmountError, read_amount};
@@ -19,4 +20,5 @@ pub use format::{
 };
 pub use loan::{Instalment, NeverPaidOff, Schedule, monthly_interest};
 pub use money::Money;
+pub use report::{IncomeAndSpending, Parts, Spent, Window, average, parts};
 pub use target::{Owed, Target, TargetState, TargetStatus, each_month, fund};

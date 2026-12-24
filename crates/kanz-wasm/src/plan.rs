@@ -12,6 +12,7 @@ use crate::at_hand::AtHand;
 #[derive(Clone, Debug, Serialize)]
 pub struct WriteResult {
     pub did: String,
+    pub leaves: Option<String>,
     pub effect: Effect,
     pub undo: Option<NextStep>,
     pub change: Option<Id>,
@@ -81,6 +82,7 @@ pub fn plan(
         budget: after,
         result: WriteResult {
             did: plan.did,
+            leaves: effect.leaves(),
             effect,
             undo: None,
             change: None,

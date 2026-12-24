@@ -361,6 +361,7 @@ impl Commands {
         if envelope.dry_run {
             return to_value(&WriteResult {
                 did: plan.did,
+                leaves: effect.leaves(),
                 effect,
                 undo: None,
                 change: None,
@@ -388,6 +389,7 @@ impl Commands {
         drop(store);
         to_value(&WriteResult {
             did: entry.did,
+            leaves: effect.leaves(),
             effect,
             undo: Some(NextStep {
                 operation: "undo".to_owned(),
@@ -478,6 +480,7 @@ impl Commands {
         let record = first.and_then(|first| first.record);
         let mut answer = WriteResult {
             did: said(kind, &head.did),
+            leaves: effect.leaves(),
             effect,
             undo: None,
             change: None,
@@ -753,6 +756,7 @@ fn again(
         .ok_or_else(|| Problem::new(Code::Internal, "The first result cannot be read."))?;
     Ok(Some(WriteResult {
         did: said(done.kind, &done.change.did),
+        leaves: effect.leaves(),
         effect,
         undo: back(done.kind, &done.change),
         change: Some(done.change.id),

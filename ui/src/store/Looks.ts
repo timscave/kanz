@@ -17,6 +17,8 @@ interface Entry {
   /** The state of the budget it was asked at. */
   stamp: string | undefined;
   asking: boolean;
+  /** How often it was asked for anew, whatever the budget is. */
+  turn: number;
   tries: number;
   readers: number;
   ask: () => Promise<Reply>;
@@ -43,12 +45,16 @@ export class Looks {
     return this.#entries.get(key)?.look ?? NOTHING_YET;
   }
 
-  /** Keeps a question answered while somebody shows it. */
-  open(key: string, ask: () => Promise<Reply>): () => void {
+  /**
+   * Keeps a question answered while somebody shows it. A `fresh` one is asked each time it is shown:
+   * its answer changes when the budget does not.
+   */
+  open(key: string, ask: () => Promise<Reply>, fresh = false): () => void {
     const entry: Entry = this.#entries.get(key) ?? {
       look: NOTHING_YET,
       stamp: undefined,
       asking: false,
+      turn: 0,
       tries: 0,
       readers: 0,
       ask,
@@ -58,6 +64,7 @@ export class Looks {
     this.#entries.set(key, entry);
     entry.ask = ask;
     entry.readers += 1;
+    if (fresh) this.#anew(entry);
     this.#refresh(entry);
     this.#drop();
     return () => {
@@ -72,6 +79,19 @@ export class Looks {
     for (const entry of this.#entries.values()) this.#refresh(entry);
   }
 
+  /** Something else than the budget changed what this one answers. */
+  again(key: string) {
+    const entry = this.#entries.get(key);
+    if (!entry) return;
+    this.#anew(entry);
+    this.#refresh(entry);
+  }
+
+  #anew(entry: Entry) {
+    entry.stamp = undefined;
+    entry.turn += 1;
+  }
+
   /** The server is there again. */
   retry() {
     for (const entry of this.#entries.values()) this.#refresh(entry);
@@ -81,12 +101,13 @@ export class Looks {
     if (entry.readers === 0 || entry.asking || entry.stamp === this.#stamp) return;
     entry.asking = true;
     const stamp = this.#stamp;
+    const { turn } = entry;
     if (!entry.look.waiting) this.#show(entry, { ...entry.look, waiting: true });
     try {
       const { result, problem } = await entry.ask();
-      entry.stamp = stamp;
+      entry.stamp = turn === entry.turn ? stamp : undefined;
       entry.tries = 0;
-      this.#show(entry, { data: result, problem, waiting: stamp !== this.#stamp });
+      this.#show(entry, { data: result, problem, waiting: entry.stamp !== this.#stamp });
     } catch {
       entry.tries += 1;
       setTimeout(() => this.#refresh(entry), waitBefore(entry.tries));

@@ -107,6 +107,8 @@ const save = async () => {
 | `useAmount(text)` | the amount in a field, or what is wrong with it |
 | `useDay(date)`, `useMonth(month)` | a date in words; a month in words, with the ones around it |
 | `useToday()`, `useSettings()` | today by the server's clock; the currency and the formats |
+| `useStatus()` | the file, the connected apps, the limits, the last check and the copies. Asked each time it is shown |
+| `useAdmin()` | `run(name, input)` for what only the owner can do, under `/v1/admin`. It is not in History. A refusal is in the notice |
 | `useConnection()` | whether the server is there, and how many writes wait for it |
 
 The notice says the `did` of each write, or why it was refused and what to do. A screen shows nothing
@@ -116,7 +118,7 @@ of its own for it. `get_category` and `get_loan` have no `transactions` in the p
 ### The types
 
 `npm run types` writes `src/api/generated.ts` from `docs/openapi.json`, and the lint fails when it is
-out of date. `Reads` and `Writes` map the name of an operation to its input and result.
+out of date. `Reads`, `Writes` and `Admin` map the name of an operation to its input and result.
 
 ## Running it
 

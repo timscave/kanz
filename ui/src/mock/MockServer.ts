@@ -1,5 +1,7 @@
+import { type Admin, ROUTES } from "../api/generated";
 import type { Rules } from "../store/rules";
 import type { Follower, Input, Operation, Reply, Server } from "../store/server";
+import { Owner } from "./Owner";
 
 /** A read of the file as `crates/kanz-wasm/tests/recorded.rs` recorded it. */
 export interface RecordedRead {
@@ -13,6 +15,9 @@ export interface Sample {
   readonly transactions: readonly object[];
   readonly changes: readonly object[];
 }
+
+const isAdmin = (name: Operation): name is keyof Admin =>
+  ROUTES[name].path.startsWith("/v1/admin/");
 
 const LISTS: Readonly<Record<string, string>> = {
   find_transactions: "transactions",
@@ -38,6 +43,7 @@ function asked(name: string, input: Input): string {
 export class MockServer implements Server {
   readonly #rules: Rules;
   readonly #recorded: ReadonlyMap<string, unknown>;
+  readonly #owner = new Owner();
   readonly #followers = new Set<{ after: number; readonly follower: Follower }>();
 
   constructor(rules: Rules, sample: Sample, recorded: readonly RecordedRead[]) {
@@ -61,6 +67,7 @@ export class MockServer implements Server {
   };
 
   readonly call = async (name: Operation, input: Input): Promise<Reply> => {
+    if (isAdmin(name)) return this.#owner.answer(name, input);
     const key = asked(name, input);
     if (name in LISTS || name === "get_change" || name === "explain") {
       if (this.#recorded.has(key)) return { result: page(name, input, this.#recorded.get(key)) };

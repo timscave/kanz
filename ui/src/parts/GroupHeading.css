@@ -18,6 +18,14 @@
   text-transform: uppercase;
   color: var(--ink);
 }
+.group-heading h2,
+.group-heading h2 button {
+  min-width: 0;
+}
+.group-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .group-heading .icon {
   color: var(--faint);
 }
@@ -52,6 +60,20 @@
 }
 .folded .group-figure {
   min-width: var(--row-figure);
+  text-align: right;
+}
+/* One with several figures keeps its height when it is folded. */
+.group-heading.figures {
+  display: grid;
+  gap: 8px;
+}
+.group-heading.figures.folded {
+  height: auto;
+  padding: 15px 0 6px;
+  align-items: center;
+}
+.figures .group-figure {
+  min-width: 0;
   text-align: right;
 }
 .group-heading.columns {

@@ -14,6 +14,7 @@
 }
 .band > :not(.band-close) {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 9px;
   align-content: start;
   min-width: 0;
@@ -39,10 +40,25 @@
   font-weight: 700;
   line-height: 1.1;
 }
+.band-title > * {
+  white-space: nowrap;
+}
 .band-title span {
+  flex: 0 1000 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 14.5px;
   font-weight: 500;
   color: var(--slate);
+}
+.band-title .band-name {
+  /* Room for what hangs under the line, which would be cut off too. */
+  margin-bottom: -4px;
+  padding-bottom: 4px;
+  flex-shrink: 1;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
 }
 .band-title b {
   margin-left: auto;

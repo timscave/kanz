@@ -331,7 +331,8 @@ that compares it with the bank. The operations say the difference and what to do
 - `*.timing.test.tsx`: a keystroke in a select list, in a list of 30 000 lines, in the search of
   History, in the transaction form and in a form with a preview takes less than 16 ms. So does a step
   of the scroll of 30 000 transactions, and showing a write on a budget of five years, on Budget too.
-  A read of the page takes less than 5 ms. They run one at a time, with the loose bound unless
+  Going to another screen and opening the band take less than 100 ms on the same budget. A read of
+  the page takes less than 5 ms. They run one at a time, with the loose bound unless
   `KANZ_REQUIRE_TIME_BUDGETS=1`.
 - `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and
   no address outside.

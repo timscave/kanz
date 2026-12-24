@@ -45,7 +45,8 @@ that takes `onClose`; Esc closes it too. Before the budget is started, `screens/
 place of the frame.
 
 A screen is a `Page` with a `PageHeader` in it. A `Band` goes in the `band` of the `Page`: it stays
-at the bottom while the rest scrolls.
+at the bottom while the rest scrolls. A band that opens over any screen is the `band` of `FrameData`,
+as Add transaction is. The screen's own waits behind it with what was typed in it.
 
 ## The store
 
@@ -105,6 +106,7 @@ const save = async () => {
 | `usePreview(name, input)` | the `result` of a write that is not done, or its `problem`. Nothing without an input |
 | `useOpened()` | what had been seen when the form opened: with it as `basedOn`, a change of the same thing by another since then refuses the write |
 | `useSeen()` | a function that gives the same at a moment of your choice, for a field that is typed in place |
+| `useDraft(name)` | what is `typed` in a form, kept when it closes until `clear`. Only the fields a person touched, so the others follow the budget |
 | `useAmount(text)` | the amount in a field, or what is wrong with it |
 | `useDay(date)`, `useMonth(month)` | a date in words, `short` without the weekday; a month in words, with the ones around it |
 | `useMonths(count, from)` | months in a row, for a calendar or a list to choose from |
@@ -145,7 +147,8 @@ stand-in for the server in it, and a build for use has only the first.
 The same store, with `mock/MockServer.ts` in the place of HTTP. Writes are planned and applied by the
 rules, so they are real, and are gone when the page is loaded again. The answers that need the file
 are recorded from the real operations on the sample budget, on 2026-12-15. A write changes one thing
-in them: a change of History that is undone or redone says so.
+in them: a change of History that is undone or redone says so. One transaction, asked by its number,
+is found in any recorded list.
 
 To record one more, add the call to a file of your screen in `mock/calls/`, then write the answers:
 
@@ -279,6 +282,31 @@ letter by letter.
 - Undo in a line is out of the tab order, which would stop at thousands of them. From the keyboard,
   Enter opens the change, where the same button is.
 
+### Transactions
+
+`screens/transaction/` is shared by Spending and by an account: the list, the form, and the page
+around them.
+
+- `Transactions.tsx` is the page: the bar, the list and the band. `usePlace.ts` reads and changes the
+  address, `/spending?open=&show=&text=&account=&month=&category=&group=&payee=`. Without `month` it
+  is this month, or every month when a category, a group or a payee is given. Those three have no
+  field of their own, so the bar says them, with a button that takes them off.
+- `TransactionList.tsx` draws the lines in view. A date is written once for its day, and a screen
+  reader is told it on every line. A line is chosen with the square before it, with Space, or with
+  Shift and the arrows, and the band then has what can be done with all of them. The focus stays in
+  the list.
+- `OpenTransaction.tsx` asks for one transaction by its number when it is not among the lines that
+  are loaded. A deleted one shows what it was, and Restore.
+- `TransactionForm.tsx` adds and edits. A reconciled transaction has its amount, date, account and
+  cleared mark locked until Unlock. `frame/over/AddTransaction.tsx` opens it on every screen, and it
+  closes when something is opened in the screen under it.
+
+### An account
+
+`/accounts/:id` is the same list with the balance after each line, and `?open=reconcile` the band
+that compares it with the bank. The operations say the difference and what to do about it. A loan is
+`screens/loan/`.
+
 ## Tests
 
 - Beside each part: its keys, its focus and what a screen reader is told, in jsdom.
@@ -290,8 +318,9 @@ letter by letter.
 - `crates/kanz-wasm/tests/predictions.rs`: every write of the sample budget, planned as the page does,
   says and changes what the server did.
 - `*.timing.test.tsx`: a keystroke in a select list, in a list of 30 000 lines, in the search of
-  History and in a form with a preview takes less than 16 ms, and so does showing a write on a budget
-  of five years, on Budget too; a read of the page takes less than 5 ms. They run one at a time, with
-  the loose bound unless `KANZ_REQUIRE_TIME_BUDGETS=1`.
+  History, in the transaction form and in a form with a preview takes less than 16 ms. So does a step
+  of the scroll of 30 000 transactions, and showing a write on a budget of five years, on Budget too.
+  A read of the page takes less than 5 ms. They run one at a time, with the loose bound unless
+  `KANZ_REQUIRE_TIME_BUDGETS=1`.
 - `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and
   no address outside.

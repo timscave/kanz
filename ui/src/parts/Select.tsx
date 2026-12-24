@@ -36,6 +36,8 @@ interface SelectProps {
   readonly newWords?: (typed: string) => string;
   /** The new name, until it is one of the options. */
   readonly newName?: string;
+  /** For a choice that can be taken away: called when the field is left empty. */
+  readonly onClear?: () => void;
   /**
    * `bar` is as wide as its text and stands in a bar, `line` in a row of buttons. `row` has its label
    * before it, in a list of settings.
@@ -71,6 +73,7 @@ function placeUnder(field: DOMRect): CSSProperties {
  */
 export function Select(props: SelectProps) {
   const { label, options, value, onChange, placeholder = "Choose one", onNew, newName } = props;
+  const { onClear } = props;
   const { newWords = (typed) => `Add “${typed}”`, look = "labelled" } = props;
   const { minWidth, autoFocus, disabled, error } = props;
   const id = useId();
@@ -134,6 +137,17 @@ export function Select(props: SelectProps) {
     hide();
   };
 
+  /** A new name that was typed whole is not lost when the field is left with the pointer. */
+  const leave = () => {
+    if (typed !== undefined && wanted === "") onClear?.();
+    else if (typed !== undefined && onNew) {
+      const same = options[names.indexOf(plain(wanted))];
+      if (same) onChange(same.id);
+      else onNew(wanted);
+    }
+    hide();
+  };
+
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -183,8 +197,7 @@ export function Select(props: SelectProps) {
         spellCheck={false}
         onFocus={(event) => event.target.select()}
         onClick={show}
-        // A new name that was typed is not lost with a click elsewhere.
-        onBlur={() => (open && onNew && wanted !== "" && count > 0 ? take(lit) : hide())}
+        onBlur={leave}
         onKeyDown={onKeyDown}
         onChange={(event) => {
           setOpen(true);
@@ -232,7 +245,11 @@ export function Select(props: SelectProps) {
               onTake={() => take(drawn.length)}
             />
           )}
-          {count === 0 && <p className="options-none">Nothing has this name.</p>}
+          {count === 0 && (
+            <p className="options-none">
+              {options.length === 0 ? "There is nothing to choose yet." : "Nothing has this name."}
+            </p>
+          )}
           {found.length > DRAWN && <p className="options-none">Type to find the others.</p>}
         </div>
       )}

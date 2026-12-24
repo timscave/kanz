@@ -11,6 +11,8 @@ interface BandProps {
   readonly onClose: () => void;
   /** The widths of the three columns, as `grid-template-columns` takes them. */
   readonly columns?: string;
+  /** It opens while a person goes on in the list, so it leaves the focus there. */
+  readonly beside?: boolean;
   /** Three children, one a column: what it is, what you can do, what is behind it. */
   readonly children: ReactNode;
 }
@@ -20,20 +22,22 @@ interface BandProps {
  * another starts again. The focus goes to the field that asks for it with `autoFocus`, else to the
  * band, and back to where it was when it closes.
  */
-export function Band({ label, onClose, columns, children }: BandProps) {
+export function Band({ label, onClose, columns, beside = false, children }: BandProps) {
   const band = useRef<HTMLElement>(null);
   const [opener] = useState(() => document.activeElement);
   useKeys({ close: onClose });
 
   useLayoutEffect(() => {
     const open = band.current;
-    if (open && !open.contains(document.activeElement)) open.focus({ preventScroll: true });
+    if (open && !beside && !open.contains(document.activeElement)) {
+      open.focus({ preventScroll: true });
+    }
     return () => {
       const focused = document.activeElement;
       if (focused !== document.body && !open?.contains(focused)) return;
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
-  }, [opener]);
+  }, [opener, beside]);
 
   return (
     <section

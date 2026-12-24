@@ -329,6 +329,9 @@ async function settle(page) {
 /** Runs `walk` with the app open on a data directory of its own, and closes it. */
 async function onAnApp(prepare, walk) {
   const here = place({ KANZ_TODAY: TODAY });
+  // Keys come here faster than from a person, and the page would still be on its way to an earlier
+  // place when the next one is looked at.
+  here.args.push("--disable-smooth-scrolling");
   try {
     prepare(here.data);
     const { app, page, complaints } = await here.open(() => document.querySelector("h1"));

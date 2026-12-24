@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Opens the packages of desktop/out on a clean Ubuntu 24.04 container, on a virtual display and with
-# no network: the .deb with only what it declares, then the AppImage.
+# no network: the .deb with only what it declares, and the AppImage. Each has a month of budgeting, and
+# the .deb is held to the time budgets.
 #
 #   desktop/scripts/package-smoke.sh
 #
@@ -21,7 +22,7 @@ case "${1:-}" in
     trap 'docker rm -f "$name" >/dev/null 2>&1' EXIT
     docker run --detach --init --shm-size=1g --name "$name" -v "$desktop:/desktop:ro" \
       -v "$(node -p 'process.execPath'):/usr/local/bin/node:ro" "$image" sleep infinity >/dev/null
-    inside() { docker exec "$name" /desktop/scripts/package-smoke.sh "$@"; }
+    inside() { docker exec --env KANZ_REQUIRE_TIME_BUDGETS "$name" /desktop/scripts/package-smoke.sh "$@"; }
     # Installing needs the network. The apps then open without one.
     inside --install
     docker network disconnect bridge "$name"
@@ -29,6 +30,7 @@ case "${1:-}" in
     deb=$!
     inside --appimage
     wait "$deb"
+    inside --times
     ;;
   --install)
     export DEBIAN_FRONTEND=noninteractive
@@ -37,7 +39,7 @@ case "${1:-}" in
     apt-get install -y -qq --no-install-recommends xvfb xauth libatomic1 /desktop/out/*.deb >/dev/null
     useradd --create-home tester
     ;;
-  --deb | --appimage)
+  --deb | --appimage | --times)
     [ "$(ls /sys/class/net)" = lo ] || { echo "there is a network" >&2; exit 1; }
     app=/opt/Kanz/kanz-desktop
     display=98
@@ -52,7 +54,13 @@ case "${1:-}" in
     echo "== $app"
     # Chromium's sandbox needs user namespaces, which a container refuses.
     export KANZ_APP="$app" KANZ_APP_ARGS=--no-sandbox KANZ_SMOKE_DISPLAY=1
-    su tester -c "xvfb-run -n $display node /desktop/scripts/smoke.mjs"
+    # `kanz` on the PATH is the one of the .deb, which is the same.
+    if [ "$1" = --times ]; then
+      su tester -c "xvfb-run -n $display node /desktop/scripts/e2e.mjs times"
+    else
+      su tester -c "xvfb-run -n $display node /desktop/scripts/smoke.mjs"
+      su tester -c "xvfb-run -n $display node /desktop/scripts/e2e.mjs month"
+    fi
     ;;
   *)
     echo "usage: desktop/scripts/package-smoke.sh" >&2

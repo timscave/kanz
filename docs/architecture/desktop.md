@@ -82,7 +82,15 @@ A package reads only the last one.
   the protocol, the token across any split of a stream, the window's place.
 - `npm run smoke`: the app from the source tree, or a package. With `--fake` it also covers the
   restart, the Try again page, the second launch, streams and downloads, against `desktop/fake`.
-- `npm run e2e`: the app with the real server and the sample budget, on its own day. `keyboard.mjs`
-  goes over every screen with the keys alone: Tab and the arrows reach all that can be used, what has
-  the focus shows it and has a name, and no text is under the contrast of WCAG AA. Amounts that are
-  zero and what cannot be used are left out. A new screen is added to its table.
+- `npm run e2e`: the app with the real server, used as a person does. Its parts can be asked for by
+  name, as in `node desktop/scripts/e2e.mjs month`.
+  - `keyboard.mjs` goes over every screen with the keys alone: Tab and the arrows reach all that can
+    be used, what has the focus shows it and has a name, and no text is under the contrast of WCAG AA.
+    Amounts that are zero and what cannot be used are left out. A new screen is added to its table.
+  - `month.mjs` is a month of budgeting from an empty budget, over three days, with nothing but what
+    is on the screen. `assistant.mjs` asks for the same through `kanz mcp`, and both end with the same
+    figures.
+  - `times.mjs` holds the budgets of `docs/plan.md` that a person feels: the start, a write and a key,
+    on five years of transactions.
+- `package-smoke.sh` does the month on the .deb and on the AppImage, in a container with no network,
+  and measures the .deb.

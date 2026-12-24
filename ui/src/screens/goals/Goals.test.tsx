@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
-import { openApp, openNew } from "../../test/page";
+import { openApp } from "../../test/page";
 
 /** A figure as the format writes it: with a narrow space for the thousands. */
 const n = (text: string) => text.replaceAll(/(\d) (?=\d{3})/g, "$1\u202f");
@@ -233,7 +233,7 @@ test("with nothing ready to assign, a goal says so and is not funded", async () 
 
 test("a new budget has no goals, and is asked for a group first", async () => {
   const user = userEvent.setup();
-  const { router } = await openApp("/goals", openNew());
+  const { router } = await openApp("/goals", "started");
   expect(await screen.findByText("There are no goals yet.")).toBeTruthy();
   await user.click(screen.getAllByRole("button", { name: "New goal" })[0] as HTMLElement);
   expect(screen.getByText("A goal is in a group, and there are no groups yet.")).toBeTruthy();

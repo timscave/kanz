@@ -36,7 +36,7 @@ export async function openSample(budget: Budget = "sample"): Promise<Sample> {
   onTestFinished(() => sample.store.close());
   if (budget === "started") {
     const account = { name: "Current account", kind: "current", balance: 5000 } as const;
-    await sample.store.write("start_budget", { currency: "MAD", account });
+    await sample.store.run("start_budget", { currency: "MAD", account });
   }
   return sample;
 }

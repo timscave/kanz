@@ -63,7 +63,9 @@ interface BandTitleProps {
 export function BandTitle({ title, words, figure, bad }: BandTitleProps) {
   return (
     <h2 className="band-title">
-      {title}
+      <span className="band-name" title={title}>
+        {title}
+      </span>
       {words !== undefined && <span>{words}</span>}
       {figure !== undefined && <b className={classes(bad && "bad")}>{figure}</b>}
     </h2>

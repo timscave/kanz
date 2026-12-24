@@ -104,6 +104,7 @@ const save = async () => {
 | `useWrite()` | `run(name, input, { basedOn, quiet })`. `quiet` leaves the notice out, or answers for a problem whether to |
 | `usePreview(name, input)` | the `result` of a write that is not done, or its `problem`. Nothing without an input |
 | `useOpened()` | what had been seen when the form opened: with it as `basedOn`, a change of the same thing by another since then refuses the write |
+| `useSeen()` | a function that gives the same at a moment of your choice, for a field that is typed in place |
 | `useAmount(text)` | the amount in a field, or what is wrong with it |
 | `useDay(date)`, `useMonth(month)` | a date in words, `short` without the weekday; a month in words, with the ones around it |
 | `useMonths(count, from)` | months in a row, for a calendar or a list to choose from |
@@ -111,6 +112,12 @@ const save = async () => {
 | `useStatus()` | the file, the connected apps, the limits, the last check and the copies. Asked each time it is shown |
 | `useAdmin()` | `run(name, input)` for what only the owner can do, under `/v1/admin`. It is not in History. A refusal is in the notice |
 | `useConnection()` | whether the server is there, and how many writes wait for it |
+
+A `result` has two sentences for a person: `did`, for the notice, and `leaves`, for a form: "Leaves
+6 080.00 in Vacation and 0.00 in Eating out."
+
+An answer keeps the objects of the parts that a write did not change. A row in `memo` that takes its
+category as it came is only drawn when that category changed.
 
 The notice says the `did` of each write, or why it was refused and what to do. A screen shows nothing
 of its own for it. `get_category` and `get_loan` have no `transactions` in the page: ask
@@ -204,7 +211,25 @@ A mock longer than the window has Settings lower than the page, which keeps it i
 
 ## The screens
 
-What is open or chosen is in the address, and what is typed is not.
+What is open or chosen is in the address, so Back works and other screens can link to it. What is
+typed is not.
+
+### Budget
+
+`screens/budget/`, at `/budget/2026-12?show=overspent&open=14`: the month, the filter and the category
+in the band.
+
+- `Budget.tsx` has the header, the strip, the bar of filters and the two columns. `columns.ts` cuts
+  the groups where the columns are nearest to the same height.
+- `Groups.tsx` draws a category as a bar or as three figures. The length of a bar is what was
+  assigned, and goes on to what was spent when money of the months before paid for it. Red is what
+  nothing paid for.
+- `AssignedField.tsx` is the amount typed in place. The next field is found by its category, after
+  the write: that can move the groups to other columns.
+- `CategoryBand.tsx` and `forms.tsx` are the band with its two forms. The page asks `get_category`
+  what covers the category and what happens when it is left as it is.
+- `kept.ts` remembers the view and the folded groups on this computer, in `localStorage`. A test
+  clears it first.
 
 ### Goals
 
@@ -266,7 +291,7 @@ letter by letter.
   says and changes what the server did.
 - `*.timing.test.tsx`: a keystroke in a select list, in a list of 30 000 lines, in the search of
   History and in a form with a preview takes less than 16 ms, and so does showing a write on a budget
-  of five years; a read of the page takes less than 5 ms. They run one at a time, with the loose bound
-  unless `KANZ_REQUIRE_TIME_BUDGETS=1`.
+  of five years, on Budget too; a read of the page takes less than 5 ms. They run one at a time, with
+  the loose bound unless `KANZ_REQUIRE_TIME_BUDGETS=1`.
 - `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and
   no address outside.

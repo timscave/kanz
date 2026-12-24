@@ -110,8 +110,12 @@ export interface CategoryDetail {
   readonly cover_from: readonly CategoryView[];
   /** The months in which something was assigned or happened, newest first, a year at most. */
   readonly history: readonly PastMonth[];
+  /** For an overspent category, where the money comes from when nobody covers it. */
+  readonly if_left?: string | null;
   readonly month: Month;
   readonly note: string;
+  /** What it takes to cover it, above zero. Zero when it is not overspent. */
+  readonly overspent: Amount;
   /** Its transactions of the month, newest first. Left out where they are not at hand. */
   readonly transactions?: readonly TransactionView[] | null;
 }
@@ -1204,6 +1208,8 @@ export interface WriteResult {
   readonly did: string;
   readonly dry_run: boolean;
   readonly effect: Effect;
+  /** What is left where it gave and where it took, in a sentence. */
+  readonly leaves?: string | null;
   /** What it did to each record, when it was asked for. */
   readonly patch?: readonly unknown[] | null;
   /** The record it made or changed. */

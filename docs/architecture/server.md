@@ -61,6 +61,7 @@ It answers:
 ```json
 {
   "did": "Assigned 500.00 to Groceries",
+  "leaves": "Leaves 750.00 ready to assign and 840.00 in Groceries.",
   "change": 812,
   "version": 812,
   "dry_run": false,

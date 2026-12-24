@@ -9,11 +9,14 @@ const SCALE = 4_500_000;
 const share = (part: number, whole: number): number =>
   whole > 0 ? Math.min(100, Math.max(0, (part / whole) * 100)) : 0;
 
+/** A bar is as long as an amount, and does not write it. */
+type Length = Pick<Amount, "milli">;
+
 interface TrackProps {
   /** What the category had. The length of the bar. */
-  readonly had: Amount;
+  readonly had: Length;
   /** What was spent, above zero. The dark part, and red past the end of the bar. */
-  readonly spent: Amount;
+  readonly spent: Length;
   /** The amount 150 px stand for, for a budget in larger or smaller figures. */
   readonly scale?: number;
   readonly colour?: string;
@@ -30,7 +33,10 @@ export function Track({ had, spent, scale = SCALE, colour, children }: TrackProp
   const over = spent.milli - had.milli;
   return (
     <div className="track" style={hue(colour)}>
-      <div className="track-bar" style={{ width: pixels(had.milli) }}>
+      <div
+        className="track-bar"
+        style={{ width: pixels(had.milli), marginRight: over > 0 ? pixels(over) : undefined }}
+      >
         <i style={{ width: `${over > 0 ? 100 : share(spent.milli, had.milli)}%` }} />
         {over > 0 && <u style={{ width: pixels(over) }} />}
       </div>
@@ -59,7 +65,10 @@ export function GoalTrack({ saved, wanted, colour, children }: GoalTrackProps) {
   );
 }
 
-/** The words after a bar: "643.00 more needed", or "of 1 440.00" for a goal. */
+/**
+ * The words after a bar: "643.00 more needed", or "of 1 440.00" for a goal. Without room for all of
+ * them they break where a common space is, and the first line shows.
+ */
 export function TrackWords({
   need,
   children,

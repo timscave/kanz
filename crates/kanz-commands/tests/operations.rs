@@ -133,6 +133,11 @@ fn did(result: &Value) -> String {
     result["did"].as_str().unwrap().replace('\u{202f}', " ")
 }
 
+fn said_left(result: &Value) -> String {
+    let leaves = result["leaves"].as_str().unwrap_or_default();
+    leaves.replace('\u{202f}', " ")
+}
+
 fn said(problem: &Problem) -> String {
     problem.to_string().replace('\u{202f}', " ")
 }
@@ -145,6 +150,10 @@ fn a_write_says_what_it_did_and_how_to_take_it_back() {
         json!({"from": "vacation", "to": "eating out", "amount": 120, "patch": true}),
     );
     assert_eq!(did(&result), "Moved 120.00 from Vacation to Eating out");
+    assert_eq!(
+        said_left(&result),
+        "Leaves 6 080.00 in Vacation and 0.00 in Eating out."
+    );
     let effect = &result["effect"];
     assert_eq!(
         effect["ready_to_assign"]["before"],
@@ -197,6 +206,15 @@ fn a_dry_run_tells_the_effect_and_changes_nothing() {
     assert_eq!(
         text(&result["effect"]["ready_to_assign"]["after"]),
         "1 130.00"
+    );
+    assert_eq!(
+        said_left(&result),
+        "Leaves 1 130.00 ready to assign and 0.00 in Eating out."
+    );
+    let all = json!({"like": "nothing", "dry_run": true});
+    assert_eq!(
+        said_left(&budget.done("assign", all)),
+        "Leaves 26 539.00 ready to assign."
     );
     let undo = budget.done("undo", json!({"dry_run": true}));
     assert_eq!(text(&undo["effect"]["accounts"][0]["after"]), "1 870.00");
@@ -364,6 +382,12 @@ fn fund_targets_never_gives_more_than_there_is() {
 #[test]
 fn overspending_is_covered_from_where_it_is_said() {
     let budget = Budget::sample();
+    let one = budget.done("get_category", json!({"category": "Eating out"}));
+    assert_eq!(text(&one["overspent"]), "120.00");
+    assert_eq!(
+        one["if_left"],
+        "Left as it is, it comes out of January’s Ready to assign."
+    );
     budget.done(
         "cover_overspending",
         json!({"category": "Eating out", "from": "Vacation"}),

@@ -34,6 +34,36 @@ pub struct Effect {
     pub notes: Vec<String>,
 }
 
+/// How many categories a sentence can name.
+const NAMED: usize = 2;
+
+impl Effect {
+    /// "Leaves 6 080.00 in Vacation and 0.00 in Eating out." What gives is named before what gets.
+    /// The categories are left out when there are more than two.
+    pub fn leaves(&self) -> Option<String> {
+        let ready = &self.ready_to_assign;
+        let mut left = Vec::new();
+        if ready.before != ready.after {
+            let words = format!("{} ready to assign", ready.after.text);
+            left.push((ready.after.milli - ready.before.milli, words));
+        }
+        if self.categories.len() <= NAMED {
+            left.extend(self.categories.iter().map(|one| {
+                let words = format!("{} in {}", one.after.text, one.name);
+                (one.after.milli - one.before.milli, words)
+            }));
+        }
+        left.sort_by_key(|&(by, _)| by > 0);
+        let mut words: Vec<_> = left.into_iter().map(|(_, words)| words).collect();
+        let last = words.pop()?;
+        Some(if words.is_empty() {
+            format!("Leaves {last}.")
+        } else {
+            format!("Leaves {} and {last}.", words.join(", "))
+        })
+    }
+}
+
 /// Compares two budgets in a month.
 pub fn effect(before: &Budget, after: &Budget, month: Month, notes: Vec<String>) -> Effect {
     let format = after.format();

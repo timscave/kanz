@@ -62,6 +62,8 @@ pub struct NextStep {
 pub struct WriteResult {
     /// What it did, in a sentence. History says the same.
     pub did: String,
+    /// What is left where it gave and where it took, in a sentence.
+    pub leaves: Option<String>,
     pub effect: Effect,
     /// How to take it back. Nothing for a dry run, or when interest is put back.
     pub undo: Option<NextStep>,

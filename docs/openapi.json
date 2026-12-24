@@ -523,11 +523,22 @@
             },
             "type": "array"
           },
+          "if_left": {
+            "description": "For an overspent category, where the money comes from when nobody covers it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "month": {
             "$ref": "#/components/schemas/Month"
           },
           "note": {
             "type": "string"
+          },
+          "overspent": {
+            "$ref": "#/components/schemas/Amount",
+            "description": "What it takes to cover it, above zero. Zero when it is not overspent."
           },
           "transactions": {
             "description": "Its transactions of the month, newest first. Left out where they are not at hand.",
@@ -545,6 +556,7 @@
           "month",
           "note",
           "history",
+          "overspent",
           "cover_from"
         ],
         "title": "CategoryDetail",
@@ -5366,6 +5378,13 @@
           },
           "effect": {
             "$ref": "#/components/schemas/Effect"
+          },
+          "leaves": {
+            "description": "What is left where it gave and where it took, in a sentence.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "patch": {
             "description": "What it did to each record, when it was asked for.",

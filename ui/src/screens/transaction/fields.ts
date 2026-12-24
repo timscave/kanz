@@ -33,8 +33,6 @@ export interface Fields {
   /** The account a transfer goes to. */
   readonly to: number | null;
   readonly memo: string;
-  readonly cleared: boolean;
-  readonly unlock: boolean;
 }
 
 /** An amount without its sign, which the kind already tells. */
@@ -66,8 +64,6 @@ export function fieldsOf(one: TransactionView): Fields {
     account: one.transfer && !out ? other : one.account.id,
     to: one.transfer ? (out ? other : one.account.id) : null,
     memo: one.memo,
-    cleared: one.cleared !== "uncleared",
-    unlock: false,
   };
 }
 
@@ -93,11 +89,11 @@ export const leavesBudget = (from?: AccountView, to?: AccountView): boolean =>
 
 /** The write that adds what was typed. */
 export function addOf(now: Fields, from?: AccountView, to?: AccountView): Write {
-  const { amount, date, memo, cleared, category } = now;
+  const { amount, date, memo, category } = now;
   if (now.kind === "transfer") {
     const named = leavesBudget(from, to) && category !== null && { category };
     const accounts = { from: now.account ?? "", to: now.to ?? "" };
-    return { name: "transfer", input: { amount, ...accounts, date, memo, cleared, ...named } };
+    return { name: "transfer", input: { amount, ...accounts, date, memo, ...named } };
   }
   const place = !from?.on_budget ? {} : now.parts ? { splits: splitsOf(now.parts) } : { category };
   return {
@@ -109,7 +105,6 @@ export function addOf(now: Fields, from?: AccountView, to?: AccountView): Write 
       ...(now.payee !== null && { payee: now.payee }),
       date,
       memo,
-      cleared,
       ...place,
     },
   };
@@ -132,10 +127,8 @@ export function editOf(
     ...(now.payee !== before.payee && { payee: now.payee }),
     ...(now.date !== before.date && { date: now.date }),
     ...(now.memo !== before.memo && { memo: now.memo }),
-    ...(now.cleared !== before.cleared && { cleared: now.cleared }),
     ...(onBudget && splitAgain && now.parts && { splits: splitsOf(now.parts) }),
     ...(onBudget && onePlace && { category: now.category }),
-    ...(now.unlock && { unlock: true }),
   };
   if (Object.keys(changes).length === 0) return undefined;
   return { name: "edit_transaction", input: { transaction: one.id, ...changes } };

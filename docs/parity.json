@@ -91,11 +91,6 @@
   },
   {
     "kind": "write",
-    "name": "mark_cleared",
-    "route": "POST /v1/transactions/cleared"
-  },
-  {
-    "kind": "write",
     "name": "set_category",
     "route": "POST /v1/transactions/category"
   },

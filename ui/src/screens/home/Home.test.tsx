@@ -90,11 +90,11 @@ test("an account is reconciled in place", async () => {
   const open = within(await pane("Cash"));
   const real = () => open.getByRole("textbox", { name: "Real balance" });
   await user.type(real(), "1920{Enter}");
-  await open.findByText("It differs by 35.00");
-  open.getByRole("button", { name: "Add an adjustment, −35.00" });
+  await open.findByText("It differs by 170.00");
+  open.getByRole("button", { name: "Add an adjustment, 170.00" });
   await user.click(open.getByRole("button", { name: "Check again" }));
   await user.clear(real());
-  await user.type(real(), "1955{Enter}");
+  await user.type(real(), "1750{Enter}");
   await waitFor(() => expect(toDo().queryByRole("button", { name: /^Cash/ })).toBeNull());
   expect(current()).not.toBe("Cash");
   expect(document.activeElement?.getAttribute("aria-label")).toBe(current());

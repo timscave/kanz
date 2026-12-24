@@ -12,24 +12,10 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Account, AccountKind, Assignment, Category, CategoryMonth, CategoryTarget, Change, Cleared,
-    Counts, Date, Delta, Entity, Format, Group, Id, Identity, Loan, LoanKind, Money, Month,
-    MonthFlow, Note, Owed, Payee, ReadyToAssign, Record, Settings, TargetStatus, Transaction,
-    ready_to_assign,
+    Account, AccountKind, Assignment, Category, CategoryMonth, CategoryTarget, Change, Counts,
+    Date, Delta, Entity, Format, Group, Id, Identity, Loan, LoanKind, Money, Month, MonthFlow,
+    Note, Owed, Payee, ReadyToAssign, Record, Settings, TargetStatus, Transaction, ready_to_assign,
 };
-
-/// What an account holds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Balance {
-    /// Everything entered.
-    pub working: Money,
-    /// What the bank has: cleared and reconciled transactions.
-    pub cleared: Money,
-    /// How many transactions are not cleared.
-    pub uncleared: u32,
-    /// How many are cleared and not reconciled yet.
-    pub to_reconcile: u32,
-}
 
 /// What went in and out of an account in a month.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +56,7 @@ pub struct Snapshot {
     pub category_months: Vec<(Id, Month, Money, Money, Money)>,
     pub months: Vec<(Month, MonthFlow)>,
     pub account_months: Vec<(Id, Month, AccountMonth)>,
-    pub balances: Vec<(Id, Balance)>,
+    pub balances: Vec<(Id, Money)>,
     /// The transactions that need a category.
     pub needs_category: Vec<Transaction>,
     pub last_uses: Vec<(Id, LastUse)>,
@@ -94,7 +80,7 @@ pub struct Budget {
     category_months: BTreeMap<(Id, Month), CategoryMonth>,
     months: BTreeMap<Month, MonthFlow>,
     account_months: BTreeMap<(Id, Month), AccountMonth>,
-    balances: BTreeMap<Id, Balance>,
+    balances: BTreeMap<Id, Money>,
     needs_category: BTreeMap<Id, Transaction>,
     last_uses: BTreeMap<Id, LastUse>,
     uses: BTreeMap<Id, u32>,
@@ -264,13 +250,13 @@ impl Budget {
         self.targets.values()
     }
 
-    pub fn balance(&self, account: Id) -> Balance {
+    pub fn balance(&self, account: Id) -> Money {
         self.balances.get(&account).copied().unwrap_or_default()
     }
 
     /// What was paid on a loan above what was owed, or paid back above what was lent.
     fn overpaid(&self, account: Id) -> Money {
-        let balance = self.balance(account).working;
+        let balance = self.balance(account);
         match self.loan(account).map(|loan| loan.kind) {
             None => Money::ZERO,
             Some(LoanKind::Lent) => (-balance).or_zero(),
@@ -290,7 +276,7 @@ impl Budget {
         });
         accounts.into_iter().find_map(|id| {
             let closed = self.account(id).is_some_and(|account| account.closed);
-            if closed && !self.balance(id).working.is_zero() {
+            if closed && !self.balance(id).is_zero() {
                 Some((id, Unfit::Closed))
             } else if self.overpaid(id) > before.overpaid(id) {
                 Some((id, Unfit::Overpaid))
@@ -693,25 +679,10 @@ impl Budget {
             return Ok(());
         }
         let signed = |amount: Money| if add { amount } else { -amount };
-        let step = |count: &mut u32| {
-            *count = if add {
-                *count + 1
-            } else {
-                count.saturating_sub(1)
-            };
-        };
 
         let balance = self.balances.entry(transaction.account).or_default();
-        balance.working += signed(transaction.amount);
-        match transaction.cleared {
-            Cleared::Uncleared => step(&mut balance.uncleared),
-            Cleared::Cleared => step(&mut balance.to_reconcile),
-            Cleared::Reconciled => {}
-        }
-        if transaction.cleared != Cleared::Uncleared {
-            balance.cleared += signed(transaction.amount);
-        }
-        if *balance == Balance::default() {
+        *balance += signed(transaction.amount);
+        if balance.is_zero() {
             self.balances.remove(&transaction.account);
         }
         self.touched.balances.insert(transaction.account);
@@ -977,6 +948,7 @@ mod tests {
             closed: false,
             added: Date::new(2026, 1, 1).unwrap(),
             reconciled: None,
+            matched: None,
         }
     }
 
@@ -1040,7 +1012,6 @@ mod tests {
             payee: None,
             memo: String::new(),
             amount,
-            cleared: Cleared::Uncleared,
             kind: TransactionKind::Normal,
             transfer: None,
             deleted: None,
@@ -1093,8 +1064,8 @@ mod tests {
             ])
             .unwrap();
         let december = month("2026-12");
-        assert_eq!(budget.balance(CASH).working, units(2500));
-        assert_eq!(budget.balance(LOAN).working, units(-1500));
+        assert_eq!(budget.balance(CASH), units(2500));
+        assert_eq!(budget.balance(LOAN), units(-1500));
         let owed = budget.owed(LOAN, december);
         assert_eq!((owed.at_start, owed.now), (units(2000), units(1500)));
         assert_eq!(budget.category_month(DEBT, december).available, units(100));
@@ -1182,7 +1153,6 @@ mod tests {
         Add {
             day: i32,
             lines: Vec<(Option<Id>, i64)>,
-            cleared: Cleared,
         },
         Replace {
             which: usize,
@@ -1210,15 +1180,10 @@ mod tests {
             Just(Some(FUN)),
             Just(Some(DEBT)),
         ];
-        let cleared = prop_oneof![
-            Just(Cleared::Uncleared),
-            Just(Cleared::Cleared),
-            Just(Cleared::Reconciled)
-        ];
         let line = (category, -200_000i64..200_000);
         prop_oneof![
-            4 => (0i32..200, prop::collection::vec(line, 1..4), cleared)
-                .prop_map(|(day, lines, cleared)| Step::Add { day, lines, cleared }),
+            4 => (0i32..200, prop::collection::vec(line, 1..4))
+                .prop_map(|(day, lines)| Step::Add { day, lines }),
             2 => (any::<usize>(), 0i32..200, -200_000i64..200_000)
                 .prop_map(|(which, day, amount)| Step::Replace { which, day, amount }),
             1 => any::<usize>().prop_map(|which| Step::Delete { which }),
@@ -1242,16 +1207,11 @@ mod tests {
             (!list.is_empty()).then(|| list.values().nth(which % list.len()).unwrap().clone())
         };
         Some(match step {
-            Step::Add {
-                day: at,
-                lines,
-                cleared,
-            } => {
+            Step::Add { day: at, lines } => {
                 let id = 100 + list.last_key_value().map_or(0, |(id, _)| *id);
                 let total = lines.iter().map(|&(_, amount)| amount).sum();
                 let mut new = transaction(id, "2026-10-01", CASH, Money::from_milli(total));
                 new.date = day(at);
-                new.cleared = cleared;
                 new.lines = lines
                     .into_iter()
                     .map(|(category, amount)| Line {
@@ -1360,11 +1320,7 @@ mod tests {
                 budget.needs_category().map(|one| one.id).collect::<Vec<_>>(),
                 list.values().filter(|one| one.needs_category()).map(|one| one.id).collect::<Vec<_>>()
             );
-            let cleared = live().filter(|one| one.cleared != Cleared::Uncleared);
-            prop_assert_eq!(
-                budget.balance(CASH).cleared,
-                cleared.map(|one| one.amount).sum::<Money>()
-            );
+            prop_assert_eq!(budget.balance(CASH), live().map(|one| one.amount).sum::<Money>());
 
             // Written and read, it is the same budget.
             prop_assert_eq!(&Budget::from(budget.snapshot()), &budget);

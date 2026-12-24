@@ -1,5 +1,4 @@
 import { type KeyboardEvent, memo, useCallback, useMemo, useRef } from "react";
-import { ClearedMark } from "../../parts/ClearedMark";
 import { classes } from "../../parts/classes";
 import { ColumnHeading } from "../../parts/GroupHeading";
 import { Icon } from "../../parts/Icon";
@@ -11,7 +10,6 @@ import { countOf } from "./fields";
 import "./transaction.css";
 
 const COLUMNS = "var(--transaction-columns)";
-const MARKS = { uncleared: "no", cleared: "yes", reconciled: "reconciled" } as const;
 const MONTH = "2026-12".length;
 const monthOf = (one: TransactionView) => one.date.slice(0, MONTH);
 const startsMonth = (one: TransactionView, before: TransactionView | undefined) =>
@@ -84,7 +82,7 @@ export function TransactionList(props: TransactionListProps) {
           name={month?.name ?? ""}
           words={month && countOf(month.count, "transaction")}
           columns={COLUMNS}
-          span={5}
+          span={4}
           heads={[
             balance ? { name: "Balance", end: true } : { name: "Account" },
             { name: "Amount", end: true },
@@ -170,7 +168,6 @@ const TransactionRow = memo(function TransactionRow(props: TransactionRowProps) 
           </span>
           {!isSameDay && <span aria-hidden="true">{one.day_text}</span>}
         </span>
-        <ClearedMark cleared={MARKS[one.cleared]} />
         <RowName>
           <span className="transaction-name">{one.title}</span>
         </RowName>

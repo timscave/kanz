@@ -105,7 +105,6 @@ export interface MockTransaction {
   readonly memo?: string;
   readonly account: string;
   readonly amount: Amount;
-  readonly cleared: "no" | "yes" | "reconciled";
 }
 
 type SampleTransaction = Omit<(typeof sample.transactions)[number], "category"> & {
@@ -135,7 +134,6 @@ export const transactions: readonly MockTransaction[] = (
   memo: one.memo,
   account: one.account,
   amount: amount(one.amount),
-  cleared: one.cleared as MockTransaction["cleared"],
 }));
 
 const DAYS = ["Tue", "Wed", "Thu", "Fri", "Sat", "Sun", "Mon"];

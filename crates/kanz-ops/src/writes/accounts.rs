@@ -1,7 +1,7 @@
 //! Matching an account to its real balance, and paying loans.
 
 use kanz_core::{
-    Account, AccountKind, Change, Cleared, Counts, Date, Id, Line, Loan, LoanKind, Money, Month,
+    Account, AccountKind, Change, Counts, Date, Id, Line, Loan, LoanKind, Money, Month,
     Transaction, TransactionKind, monthly_interest,
 };
 use schemars::JsonSchema;
@@ -28,21 +28,21 @@ define_write!(
     Post "/accounts/{account}/reconcile",
     Write,
     "Reconcile an account",
-    "Compares what the bank has with the cleared transactions. When they match, those transactions \
-     are locked. When they differ it says by how much and changes nothing, unless `adjust` is set: \
-     then the difference is added as an adjustment, to or from Ready to assign."
+    "Compares what is really in an account with its balance. When they match, the day is kept. When \
+     they differ it says by how much and changes nothing, unless `adjust` is set: then the \
+     difference is added as an adjustment, to or from Ready to assign."
 );
 
 fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let account = account(context.budget, &input.account)?;
     let real = input.balance.read(context.format())?;
-    let has = context.budget.balance(account.id).cleared;
+    let has = context.budget.balance(account.id);
     let difference = real - has;
     if !difference.is_zero() && !input.adjust {
         return Err(Problem::new(
             Code::Differs,
             format!(
-                "It differs by {}. You have {}, and the budget has {} cleared.",
+                "It differs by {}. You have {}, and the budget has {}.",
                 context.text(difference.abs()),
                 context.text(real),
                 context.text(has)
@@ -50,19 +50,7 @@ fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Probl
         )
         .next("Find the missing or wrong transaction and check again, or add an adjustment."));
     }
-    let mut changes: Vec<_> = context
-        .select(Which::ToReconcile(account.id))?
-        .into_iter()
-        .map(|one| {
-            Change::replace(
-                one.clone(),
-                Transaction {
-                    cleared: Cleared::Reconciled,
-                    ..one
-                },
-            )
-        })
-        .collect();
+    let mut changes = Vec::new();
     let mut notes = Vec::new();
     if !difference.is_zero() {
         changes.push(Change::new(Transaction {
@@ -72,7 +60,6 @@ fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Probl
             payee: None,
             memo: String::new(),
             amount: difference,
-            cleared: Cleared::Reconciled,
             kind: TransactionKind::Adjustment,
             transfer: None,
             deleted: None,
@@ -93,6 +80,7 @@ fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Probl
     }
     let after = Account {
         reconciled: Some(context.today),
+        matched: Some(real),
         ..account.clone()
     };
     if after != *account {
@@ -159,7 +147,7 @@ fn record_loan_payment(
     let budget = context.budget;
     let (account, loan) = the_loan(&input.loan, context)?;
     let lent = loan.kind == LoanKind::Lent;
-    let balance = budget.balance(account.id).working;
+    let balance = budget.balance(account.id);
     let left = if lent { balance } else { -balance }.or_zero();
     if left.is_zero() {
         return Err(nothing_to_do(format!("{} is paid off.", account.name)));
@@ -193,7 +181,6 @@ fn record_loan_payment(
         date,
         memo: input.memo.trim(),
         category: None,
-        cleared: false,
     }
     .changes(context)?;
     let mut notes = Vec::new();
@@ -452,7 +439,6 @@ fn added_interest(id: Id, account: Id, month: Month, amount: Money) -> Transacti
         payee: None,
         memo: String::new(),
         amount: -amount,
-        cleared: Cleared::Cleared,
         kind: TransactionKind::Interest,
         transfer: None,
         deleted: None,

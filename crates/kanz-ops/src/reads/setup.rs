@@ -101,12 +101,7 @@ fn get_setup(_: Nothing, context: &Context<'_>) -> Result<Setup, Problem> {
     payees.sort_by(|(a, _), (b, _)| a.cmp(b));
     let accounts = budget.accounts();
     Ok(Setup {
-        net_worth: context.amount(
-            accounts
-                .iter()
-                .map(|one| budget.balance(one.id).working)
-                .sum(),
-        ),
+        net_worth: context.amount(accounts.iter().map(|one| budget.balance(one.id)).sum()),
         accounts: accounts
             .into_iter()
             .map(|one| context.account_view(one))

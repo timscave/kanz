@@ -64,7 +64,7 @@ earlier month is undone, the interest it saved is added on the next day.
 
 ## The samples
 
-`sample/budget.json` is the budget of the mocks as 670 operations, each at its day and time.
+`sample/budget.json` is the budget of the mocks as 640 operations, each at its day and time.
 `sample::seed` runs them. A test holds the result against every figure the mocks show, except those
 of [#57](https://github.com/timscave/kanz/issues/57).
 

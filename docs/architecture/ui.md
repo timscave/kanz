@@ -153,7 +153,7 @@ is found in any recorded list.
 To record one more, add the call to a file of your screen in `mock/calls/`, then write the answers:
 
 ```json
-[{ "name": "find_transactions", "input": { "show": "not_cleared" } },
+[{ "name": "find_transactions", "input": { "show": "deleted" } },
  { "name": "find_transactions", "input": {}, "each": "account" }]
 ```
 
@@ -309,9 +309,8 @@ around them.
   the list.
 - `OpenTransaction.tsx` asks for one transaction by its number when it is not among the lines that
   are loaded. A deleted one shows what it was, and Restore.
-- `TransactionForm.tsx` adds and edits. A reconciled transaction has its amount, date, account and
-  cleared mark locked until Unlock. `frame/over/AddTransaction.tsx` opens it on every screen, and it
-  closes when something is opened in the screen under it.
+- `TransactionForm.tsx` adds and edits. `frame/over/AddTransaction.tsx` opens it on every screen, and
+  it closes when something is opened in the screen under it.
 
 ### An account
 

@@ -7,5 +7,5 @@
   { "name": "list_changes", "input": { "text": "clothing" } },
   { "name": "list_changes", "input": { "text": "nothing has this" } },
   { "name": "get_change", "input": {}, "each": "change" },
-  { "name": "get_change", "input": { "change": 632 } }
+  { "name": "get_change", "input": { "change": 603 } }
 ]

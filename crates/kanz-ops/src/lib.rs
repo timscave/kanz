@@ -38,8 +38,6 @@ pub trait Ledger {
 /// Which transactions to select, newest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
-    /// Cleared in an account and not reconciled yet.
-    ToReconcile(Id),
     /// Every one that names an account, a category or a payee, deleted ones included.
     Naming(Id),
     /// The latest of a category in a month.

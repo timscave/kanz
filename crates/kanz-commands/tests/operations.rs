@@ -317,28 +317,20 @@ fn a_split_has_to_add_up() {
 }
 
 #[test]
-fn a_reconciled_transaction_is_locked_until_it_is_unlocked() {
+fn a_transaction_can_change_after_its_account_was_reconciled() {
     let budget = Budget::sample();
     let found = budget.done("find_transactions", json!({"text": "station", "limit": 1}));
     let id = &found["transactions"][0]["id"];
-    assert_eq!(found["transactions"][0]["cleared"], "reconciled");
-    let locked = budget.refused(
+    let edited = change(&budget.done(
         "edit_transaction",
         json!({"transaction": id, "amount": 310}),
-    );
-    assert_eq!(locked.code, Code::Locked);
-    let locked = budget.refused("delete_transaction", json!({"transaction": id}));
-    assert_eq!(locked.code, Code::Locked);
-    // What does not move money can change.
-    budget.done(
-        "edit_transaction",
-        json!({"transaction": id, "memo": "Half a tank"}),
-    );
-    budget.done(
-        "edit_transaction",
-        json!({"transaction": id, "amount": 310, "unlock": true}),
-    );
+    ));
     assert_eq!(budget.balance("Current account"), "14 310.00");
+    let deleted = change(&budget.done("delete_transaction", json!({"transaction": id})));
+    assert_eq!(budget.balance("Current account"), "14 620.00");
+    budget.undo(deleted);
+    budget.undo(edited);
+    assert_eq!(budget.balance("Current account"), "14 320.00");
 }
 
 #[test]
@@ -399,7 +391,6 @@ fn an_account_has_its_running_balance_in_any_month_and_filter() {
     for some in [
         json!({"account": "Cash", "month": "2026-11", "limit": 500}),
         json!({"account": "Cash", "text": "caf", "offset": 1}),
-        json!({"account": "Cash", "show": "not_cleared"}),
     ] {
         let found = budget.done("find_transactions", some);
         let found = found["transactions"].as_array().unwrap();
@@ -674,14 +665,14 @@ fn a_reconcile_that_differs_asks_and_undoes_in_one_step() {
     let budget = Budget::sample();
     let differs = budget.refused("reconcile", json!({"account": "Cash", "balance": 1920}));
     assert_eq!(differs.code, Code::Differs);
-    assert!(said(&differs).contains("35.00"), "{differs}");
+    assert!(said(&differs).contains("170.00"), "{differs}");
     let result = budget.done(
         "reconcile",
         json!({"account": "Cash", "balance": 1920, "adjust": true}),
     );
     assert_eq!(did(&result), "Reconciled Cash at 1 920.00");
-    assert_eq!(budget.ready(), 1215);
-    assert_eq!(budget.balance("Cash"), "1 715.00");
+    assert_eq!(budget.ready(), 1420);
+    assert_eq!(budget.balance("Cash"), "1 920.00");
     let count = |budget: &Budget| {
         let of_cash = json!({"account": "Cash", "month": "2026-12"});
         budget.done("find_transactions", of_cash)["count"].clone()
@@ -693,11 +684,6 @@ fn a_reconcile_that_differs_asks_and_undoes_in_one_step() {
         (budget.ready(), budget.balance("Cash").as_str()),
         (1250, "1 750.00")
     );
-    let found = budget.done(
-        "find_transactions",
-        json!({"text": "librairie", "limit": 1}),
-    );
-    assert_eq!(found["transactions"][0]["cleared"], "cleared");
 }
 
 #[test]
@@ -798,13 +784,21 @@ fn a_change_later_ones_depend_on_asks_what_to_do() {
 }
 
 #[test]
-fn a_transaction_that_was_reconciled_can_be_balanced() {
+fn a_change_that_others_need_can_be_balanced() {
     let budget = Budget::sample();
     let of = |text: &str| {
         let changes = budget.done("list_changes", json!({"text": text, "limit": 1}));
         changes["changes"][0]["id"].clone()
     };
     let fuel = of("300.00 at Station service");
+    let found = budget.done("find_transactions", json!({"text": "station", "limit": 1}));
+    let id = &found["transactions"][0]["id"];
+    let noted = change(&budget.done(
+        "edit_transaction",
+        json!({"transaction": id, "memo": "Half a tank"}),
+    ));
+    let paid = json!({"transaction": id, "date": "2026-12-11"});
+    budget.done("edit_transaction", paid);
     let detail = budget.done("get_change", json!({"change": fuel}));
     let would: Vec<_> = detail["choices"]
         .as_array()
@@ -825,10 +819,10 @@ fn a_transaction_that_was_reconciled_can_be_balanced() {
         budget.done("redo", json!({"change": undone["change"]}));
         assert_eq!(budget.available("Fuel"), 190);
     }
-    // What is only marked has no money to give back.
-    let marked = budget.done("get_change", json!({"change": of("Marked 6")}));
+    // A note has no money to give back.
+    let noted = budget.done("get_change", json!({"change": noted}));
     assert!(
-        marked["choices"]
+        noted["choices"]
             .as_array()
             .unwrap()
             .iter()
@@ -1027,32 +1021,14 @@ fn a_new_payee_comes_back_with_its_transaction() {
 }
 
 #[test]
-fn a_restored_transaction_is_not_cleared() {
+fn a_change_from_before_a_reconcile_can_be_undone() {
     let budget = Budget::small();
     let one = budget.done("add_transaction", lunch())["record"].clone();
-    budget.done("mark_cleared", json!({"transactions": [one]}));
-    budget.done("reconcile", json!({"account": "Current", "balance": 9920}));
-    budget.done(
-        "delete_transaction",
-        json!({"transaction": one, "unlock": true}),
-    );
-    budget.done("restore_transaction", json!({ "transaction": one }));
-    let found = budget.done("find_transactions", json!({"text": "Bakery"}));
-    assert_eq!(found["transactions"][0]["cleared"], "uncleared");
-}
-
-#[test]
-fn what_was_reconciled_does_not_change_under_it() {
-    let budget = Budget::small();
-    let mut cleared = lunch();
-    cleared["cleared"] = json!(true);
-    let one = budget.done("add_transaction", cleared)["record"].clone();
     let edit = json!({"transaction": one, "amount": 90});
     let edited = change(&budget.done("edit_transaction", edit));
     budget.done("reconcile", json!({"account": "Current", "balance": 9910}));
-    let problem = budget.refused("undo", json!({ "change": edited }));
-    assert_eq!(problem.code, Code::NeedsChoice);
-    assert!(problem.changes[0].did.starts_with("Reconciled Current"));
+    budget.undo(edited);
+    assert_eq!(budget.balance("Current"), "9 920.00");
 }
 
 #[test]
@@ -1273,18 +1249,32 @@ fn what_was_done_again_is_in_the_way_of_a_redo() {
     assert_eq!(budget.balance("Current"), "10 000.00");
 }
 
+/// How many accounts Home asks to reconcile.
+fn asks(budget: &Budget) -> usize {
+    let overview = budget.done("get_overview", json!({}));
+    overview["to_do"]["reconcile"].as_array().unwrap().len()
+}
+
 #[test]
 fn a_new_account_waits_a_week_before_it_asks_to_be_reconciled() {
     let budget = Budget::small();
-    let asks = || {
-        let overview = budget.done("get_overview", json!({}));
-        overview["to_do"]["reconcile"].as_array().unwrap().len()
-    };
-    assert_eq!(asks(), 0, "its balance was typed today");
+    assert_eq!(asks(&budget), 0, "its balance was typed today");
     budget.go_to("2026-12-21");
-    assert_eq!(asks(), 0);
+    assert_eq!(asks(&budget), 0);
     budget.go_to("2026-12-22");
-    assert_eq!(asks(), 1);
+    assert_eq!(asks(&budget), 1);
+}
+
+#[test]
+fn an_account_that_did_not_move_does_not_ask_to_be_reconciled() {
+    let budget = Budget::small();
+    budget.done("reconcile", json!({"account": "Current", "balance": 10000}));
+    budget.go_to("2027-01-15");
+    assert_eq!(asks(&budget), 0, "it still has what it matched");
+    let paid = change(&budget.done("add_transaction", lunch()));
+    assert_eq!(asks(&budget), 1);
+    budget.undo(paid);
+    assert_eq!(asks(&budget), 0);
 }
 
 #[test]

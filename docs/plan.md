@@ -120,7 +120,7 @@ requirement or what it waits for. "Web app" in the reference is the desktop app 
 | FR-W4 | Quick add with a keypad that adds up sums, spending or income, suggested category from the payee; works offline and sends later | must | #33; adding offline waits for a phone client |
 | FR-W5 | Settings: currency and formats, passkeys, recovery code, connected apps, export | must | #40; passkeys and the recovery code wait for a browser client |
 | FR-W6 | Reminders for overspending and accounts to reconcile | later | later |
-| FR-W7 | Spending: every transaction by day with category, memo and cleared mark; search; clear, recategorise and delete, each undoable | must | #13, #34 |
+| FR-W7 | Spending: every transaction by day with category and memo; search; recategorise and delete, each undoable | must | #13, #34 |
 | FR-W8 | Reports: one spending explorer that drills from all spending to a group, a category and its transactions, with a monthly trend and average at each level; income against spending | should | #8, #17, #38 |
 | FR-W9 | Budget: tabs for overspent, underfunded and money available; a category opens in place under its row, with a status line; Undo and Redo beside the title | must | #30, #31 |
 
@@ -161,8 +161,8 @@ requirement or what it waits for. "Web app" in the reference is the desktop app 
 | ID | Requirement | Priority | Where |
 |---|---|---|---|
 | FR-A1 | Accounts: create, rename, close, reopen; cash, checking, savings, loan; on budget or tracking | must | #9, #15 |
-| FR-A2 | Cleared, uncleared and working balance per account | must | #9, #12 |
-| FR-A3 | Reconcile with adjustment to Ready to Assign; lock reconciled transactions | must | #15, #35 |
+| FR-A2 | One balance per account: a transaction counts from the moment it is entered | must | #9, #12, #92 |
+| FR-A3 | Reconcile: compare the balance with the real one, with an adjustment to Ready to Assign. It locks nothing | must | #15, #35, #92 |
 | FR-C1 | Category groups and categories: create, rename, reorder, hide, delete with their transactions and assigned amounts moved | must | #9, #15, #40 |
 | FR-C2 | Month view with Assigned, Activity, Available and Ready to Assign | must | #5, #12 |
 | FR-C3 | Assign in any month, including future months; move money between categories and Ready to Assign | must | #5, #14 |

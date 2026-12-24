@@ -6,7 +6,7 @@ import { usePreview, useWrite } from "../../store";
 import { countOf } from "./fields";
 import { useCategoryOptions } from "./useOptions";
 
-const COLUMNS = "minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1.1fr)";
+const COLUMNS = "minmax(0, 0.8fr) minmax(0, 2.1fr)";
 
 interface ChosenBandProps {
   readonly chosen: readonly number[];
@@ -27,7 +27,6 @@ export function ChosenBand({ chosen, takesCategory, onClose }: ChosenBandProps) 
   const send = async (sent: ReturnType<typeof run>) => {
     if (sent.predicted || (await sent).result) onClose();
   };
-  const mark = (cleared: boolean) => send(run("mark_cleared", { transactions: chosen, cleared }));
   const notes = result?.effect.notes ?? [];
   return (
     <Band label="Chosen transactions" columns={COLUMNS} beside onClose={onClose}>
@@ -37,13 +36,7 @@ export function ChosenBand({ chosen, takesCategory, onClose }: ChosenBandProps) 
         </div>
       </div>
       <div>
-        <Actions>
-          <Button onClick={() => mark(true)}>Mark cleared</Button>
-          <Button onClick={() => mark(false)}>Mark not cleared</Button>
-        </Actions>
-      </div>
-      <div>
-        {takesCategory && (
+        {takesCategory ? (
           <>
             <Actions>
               <Select
@@ -68,6 +61,8 @@ export function ChosenBand({ chosen, takesCategory, onClose }: ChosenBandProps) 
               notes.map((note) => <Hint key={note}>{note}</Hint>)
             )}
           </>
+        ) : (
+          <Hint>They are beside the budget, so they take no category.</Hint>
         )}
       </div>
     </Band>

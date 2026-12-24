@@ -82,7 +82,7 @@ fn a_write_reads_in_history_and_can_be_taken_back() {
         "Cash",
         "--splits",
         &splits.to_string(),
-        "--cleared=no",
+        "--dry-run=no",
     ]);
     assert_eq!(split["effect"]["categories"].as_array().unwrap().len(), 2);
 }

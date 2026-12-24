@@ -26,12 +26,7 @@
         "description": "What a person did with an account, and what is in it.",
         "properties": {
           "balance": {
-            "$ref": "#/components/schemas/Amount",
-            "description": "Everything entered."
-          },
-          "cleared": {
-            "$ref": "#/components/schemas/Amount",
-            "description": "What the bank has."
+            "$ref": "#/components/schemas/Amount"
           },
           "closed": {
             "type": "boolean"
@@ -57,14 +52,6 @@
           "name": {
             "type": "string"
           },
-          "not_cleared": {
-            "$ref": "#/components/schemas/Amount"
-          },
-          "not_cleared_count": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
           "on_budget": {
             "description": "Whether its money is in the budget.",
             "type": "boolean"
@@ -84,7 +71,7 @@
             "type": "string"
           },
           "to_reconcile": {
-            "description": "It has transactions since it was last reconciled or added, a week ago or more.",
+            "description": "Its balance is not the one it was last matched at, a week ago or more.",
             "type": "boolean"
           }
         },
@@ -95,9 +82,6 @@
           "on_budget",
           "closed",
           "balance",
-          "cleared",
-          "not_cleared",
-          "not_cleared_count",
           "reconciled_text",
           "to_reconcile"
         ],
@@ -209,11 +193,6 @@
               }
             ],
             "description": "Left out: the payee's usual category, or Ready to assign for money that came in. Null: none\nyet, and it waits on Home."
-          },
-          "cleared": {
-            "default": false,
-            "description": "Whether the bank has it already.",
-            "type": "boolean"
           },
           "date": {
             "anyOf": [
@@ -903,26 +882,6 @@
         ],
         "type": "object"
       },
-      "Cleared": {
-        "oneOf": [
-          {
-            "enum": [
-              "uncleared"
-            ],
-            "type": "string"
-          },
-          {
-            "const": "cleared",
-            "description": "The bank has it.",
-            "type": "string"
-          },
-          {
-            "const": "reconciled",
-            "description": "Checked against the real balance, and locked.",
-            "type": "string"
-          }
-        ]
-      },
       "Code": {
         "description": "What kind of refusal it is. A program reads this; a person reads the message.",
         "oneOf": [
@@ -944,11 +903,6 @@
           {
             "const": "refused",
             "description": "The budget does not allow it.",
-            "type": "string"
-          },
-          {
-            "const": "locked",
-            "description": "The transaction was reconciled. It has to be unlocked first.",
             "type": "string"
           },
           {
@@ -1255,10 +1209,6 @@
             "description": "The number of the transaction.",
             "format": "int64",
             "type": "integer"
-          },
-          "unlock": {
-            "description": "Deletes a reconciled one too.",
-            "type": "boolean"
           }
         },
         "required": [
@@ -1362,12 +1312,6 @@
             ],
             "description": "One category in place of what there is, a split included. Null leaves it without one."
           },
-          "cleared": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "date": {
             "anyOf": [
               {
@@ -1442,10 +1386,6 @@
             "description": "The number of the transaction.",
             "format": "int64",
             "type": "integer"
-          },
-          "unlock": {
-            "description": "Unlocks a reconciled transaction. The account no longer matches the balance it was\nreconciled at.",
-            "type": "boolean"
           }
         },
         "required": [
@@ -1781,11 +1721,6 @@
               "null"
             ]
           },
-          "not_cleared": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
           "total": {
             "$ref": "#/components/schemas/Amount",
             "description": "What they add up to."
@@ -1803,7 +1738,6 @@
           "total",
           "all",
           "needs_category",
-          "not_cleared",
           "deleted",
           "months",
           "transactions"
@@ -2892,65 +2826,6 @@
         "title": "ManageSetupInput",
         "type": "object"
       },
-      "MarkClearedInput": {
-        "additionalProperties": false,
-        "properties": {
-          "based_on": {
-            "default": null,
-            "description": "The version you had seen. The write is refused when what it touches changed since.",
-            "format": "uint64",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
-          },
-          "cleared": {
-            "default": true,
-            "description": "False marks them not cleared.",
-            "type": "boolean"
-          },
-          "dry_run": {
-            "default": false,
-            "description": "Work out the effect and change nothing.",
-            "type": "boolean"
-          },
-          "idempotency_key": {
-            "default": null,
-            "description": "A text you choose, for a write you may send again. The same key a second time answers with\nthe first result and changes nothing.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "patch": {
-            "default": false,
-            "description": "Answer with the records it changed too, for a client that holds the budget.",
-            "type": "boolean"
-          },
-          "reason": {
-            "default": null,
-            "description": "Why, in a few words. It is kept with the change.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "transactions": {
-            "description": "The numbers of the transactions.",
-            "items": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "transactions"
-        ],
-        "title": "MarkClearedInput",
-        "type": "object"
-      },
       "Moment": {
         "description": "A moment, as a sentence has it: \"today at 09:12\", \"yesterday at 19:30\", \"2 Dec at 08:00\".",
         "properties": {
@@ -3279,19 +3154,12 @@
           "assigned": {
             "$ref": "#/components/schemas/Amount"
           },
-          "cleared": {
-            "$ref": "#/components/schemas/Amount",
-            "description": "The part of it the banks have."
-          },
           "in_accounts": {
             "$ref": "#/components/schemas/Amount",
             "description": "What the accounts of the budget hold together."
           },
           "month": {
             "$ref": "#/components/schemas/Month"
-          },
-          "not_cleared": {
-            "$ref": "#/components/schemas/Amount"
           },
           "pinned": {
             "description": "The categories pinned to Home.",
@@ -3323,9 +3191,7 @@
           "to_do",
           "pinned",
           "accounts",
-          "in_accounts",
-          "cleared",
-          "not_cleared"
+          "in_accounts"
         ],
         "title": "Overview",
         "type": "object"
@@ -4413,8 +4279,7 @@
           {
             "enum": [
               "all",
-              "needs_category",
-              "not_cleared"
+              "needs_category"
             ],
             "type": "string"
           },
@@ -5068,9 +4933,6 @@
             ],
             "description": "What the account held after it, in a list of one account."
           },
-          "cleared": {
-            "$ref": "#/components/schemas/Cleared"
-          },
           "date": {
             "$ref": "#/components/schemas/Date"
           },
@@ -5156,7 +5018,6 @@
           "account",
           "amount",
           "memo",
-          "cleared",
           "kind",
           "needs_category",
           "lines"
@@ -5189,10 +5050,6 @@
               }
             ],
             "description": "The category the money comes out of, when it goes to an account beside the budget. A loan\nhas its own."
-          },
-          "cleared": {
-            "default": false,
-            "type": "boolean"
           },
           "date": {
             "anyOf": [
@@ -5542,7 +5399,7 @@
   "paths": {
     "/v1/accounts/{account}/reconcile": {
       "post": {
-        "description": "Compares what the bank has with the cleared transactions. When they match, those transactions are locked. When they differ it says by how much and changes nothing, unless `adjust` is set: then the difference is added as an adjustment, to or from Ready to assign.",
+        "description": "Compares what is really in an account with its balance. When they match, the day is kept. When they differ it says by how much and changes nothing, unless `adjust` is set: then the difference is added as an adjustment, to or from Ready to assign.",
         "operationId": "reconcile",
         "parameters": [
           {
@@ -7401,42 +7258,6 @@
         "x-kind": "write"
       }
     },
-    "/v1/transactions/cleared": {
-      "post": {
-        "description": "Marks transactions as in the bank, or not yet, in one change. Reconciled ones are left as they are.",
-        "operationId": "mark_cleared",
-        "parameters": [],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MarkClearedInput"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WriteResult"
-                }
-              }
-            },
-            "description": "What it answers."
-          },
-          "4XX": {
-            "$ref": "#/components/responses/Refused"
-          }
-        },
-        "summary": "Mark cleared",
-        "x-input": {
-          "$ref": "#/components/schemas/MarkClearedInput"
-        },
-        "x-kind": "write"
-      }
-    },
     "/v1/transactions/{transaction}": {
       "delete": {
         "description": "Takes a transaction out of the budget, both sides when it is a transfer. It can be restored for 30 days, and undone from History at any time.",
@@ -7485,7 +7306,7 @@
         "x-kind": "destructive"
       },
       "patch": {
-        "description": "Changes what is given and keeps the rest. Giving a category settles a transaction that needs one. A reconciled transaction is locked: its category, payee and memo can change, and anything else needs `unlock`.",
+        "description": "Changes what is given and keeps the rest. Giving a category settles a transaction that needs one.",
         "operationId": "edit_transaction",
         "parameters": [
           {
@@ -7533,7 +7354,7 @@
     },
     "/v1/transactions/{transaction}/restore": {
       "post": {
-        "description": "Brings back a transaction that was deleted in the last 30 days, not cleared.",
+        "description": "Brings back a transaction that was deleted in the last 30 days.",
         "operationId": "restore_transaction",
         "parameters": [
           {

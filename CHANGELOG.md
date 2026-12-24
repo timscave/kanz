@@ -2,6 +2,13 @@
 
 Every release, newest first. The notes are for the person who uses the app.
 
+## Unreleased
+
+- A transaction counts from the moment you enter it. The cleared marks are gone, and an account has
+  one balance.
+- Reconcile compares that balance with the real one, and no longer locks anything. An account that
+  did not change since is not asked about again.
+
 ## 0.1.0
 
 The first release: a budget on your own computer, for Linux on x64. There is no account to make, and

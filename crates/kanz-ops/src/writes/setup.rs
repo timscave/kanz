@@ -1,8 +1,8 @@
 //! The accounts, groups, categories and payees of a budget, its settings and its start.
 
 use kanz_core::{
-    Account, AccountKind, Category, CategoryTarget, Change, Cleared, Counts, DateFormat, Group, Id,
-    Line, Loan, LoanKind, Money, Month, NumberFormat, Payee, Settings, TargetKind, Transaction,
+    Account, AccountKind, Category, CategoryTarget, Change, Counts, DateFormat, Group, Id, Line,
+    Loan, LoanKind, Money, Month, NumberFormat, Payee, Settings, TargetKind, Transaction,
     TransactionKind, Weekday, fold,
 };
 use schemars::JsonSchema;
@@ -366,6 +366,7 @@ fn new_account(
         closed: false,
         added: context.today,
         reconciled: None,
+        matched: None,
     }))
 }
 
@@ -384,7 +385,6 @@ fn open_with(
             payee: None,
             memo: String::new(),
             amount,
-            cleared: Cleared::Cleared,
             kind: TransactionKind::Opening,
             transfer: None,
             deleted: None,
@@ -457,7 +457,7 @@ fn change_account(
             )
         }
         Action::Close => {
-            let balance = budget.balance(id).working;
+            let balance = budget.balance(id);
             if !balance.is_zero() {
                 return Err(Problem::refused(format!(
                     "{old} still holds {}.",

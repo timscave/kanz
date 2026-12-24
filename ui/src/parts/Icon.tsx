@@ -21,7 +21,6 @@ export const ICONS = [
   "down",
   "grip",
   "home",
-  "lock",
   "piggy",
   "plus",
   "receipt",

@@ -10,7 +10,7 @@ use crate::world::{World, milli, same};
 
 #[derive(Clone, Debug)]
 enum Step {
-    /// Starts over, or enters the real balance: what the budget has cleared, and this much more.
+    /// Starts over, or enters the real balance: what the budget has, and this much more.
     Enter(i64),
     /// Enters a transaction the bank has, which was missing.
     Fix,
@@ -19,7 +19,7 @@ enum Step {
     Confirm,
     Cancel,
     Undo,
-    /// The bank goes on: something else clears there.
+    /// The bank goes on: something else is paid there.
     Later(u8),
 }
 
@@ -37,13 +37,13 @@ fn step() -> impl Strategy<Value = Step> {
 }
 
 /// The account in units, as the bank would say it.
-fn cleared(world: &World) -> i64 {
-    milli(&world.account("Current")["cleared"]) / 1000
+fn held(world: &World) -> i64 {
+    milli(&world.account("Current")["balance"]) / 1000
 }
 
 fn spend(world: &World, amount: i64, payee: &str) {
     let input = json!({
-        "amount": amount, "account": "Current", "payee": payee, "category": "Food", "cleared": true
+        "amount": amount, "account": "Current", "payee": payee, "category": "Food"
     });
     world.done("add_transaction", input);
 }
@@ -54,16 +54,6 @@ fn ask(world: &World, balance: i64, adjust: bool) -> Result<Value, Problem> {
         "account": "Current", "balance": balance, "adjust": adjust, "dry_run": true
     });
     world.call("reconcile", input)
-}
-
-/// How many transactions of the account are cleared or reconciled.
-fn count(world: &World, state: &str) -> usize {
-    let found = world.done(
-        "find_transactions",
-        json!({"account": "Current", "limit": 500}),
-    );
-    let all = found["transactions"].as_array().unwrap();
-    all.iter().filter(|one| one["cleared"] == state).count()
 }
 
 fn walk(diagram: &Diagram, steps: &[Step]) {
@@ -78,8 +68,8 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
     for step in steps {
         let from = state;
         match (step, state) {
-            (Step::Enter(more), OUTSIDE | "Enter" | "Locked") => {
-                if from == "Locked" {
+            (Step::Enter(more), OUTSIDE | "Enter" | "Done") => {
+                if from == "Done" {
                     // Another day, another balance. There is something new to match.
                     spend(&world, 15, "Shop");
                     before = world.figures();
@@ -87,7 +77,7 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
                 if from != "Enter" {
                     diagram.take(OUTSIDE, "Enter", "start");
                 }
-                real = cleared(&world) + more;
+                real = held(&world) + more;
                 state = match ask(&world, real, false) {
                     Ok(answer) => {
                         assert_eq!(*more, 0);
@@ -104,13 +94,13 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
                 };
             }
             (Step::Fix, "Differs") => {
-                let has = cleared(&world);
+                let has = held(&world);
                 if real < has {
                     spend(&world, has - real, "Forgotten");
                 } else {
                     let input = json!({
                         "amount": real - has, "account": "Current", "payee": "Refund",
-                        "direction": "received", "cleared": true
+                        "direction": "received"
                     });
                     world.done("add_transaction", input);
                 }
@@ -122,7 +112,7 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
             }
             (Step::AddAdjustment, "Differs") => {
                 let answer = ask(&world, real, true).unwrap();
-                let difference = (real - cleared(&world)) * 1000;
+                let difference = (real - held(&world)) * 1000;
                 let moved = &answer["effect"]["accounts"][0];
                 assert_eq!(
                     milli(&moved["after"]) - milli(&moved["before"]),
@@ -140,16 +130,15 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
             (Step::Confirm, "Match" | "Adjust") => {
                 let adjust = from == "Adjust";
                 let ready = world.ready();
-                let difference = (real - cleared(&world)) * 1000;
+                let difference = (real - held(&world)) * 1000;
                 let input = json!({"account": "Current", "balance": real, "adjust": adjust});
                 confirmed = Some(world.change("reconcile", input).unwrap());
-                diagram.take(from, "Locked", "confirm");
-                state = "Locked";
+                diagram.take(from, "Done", "confirm");
+                state = "Done";
                 let account = world.account("Current");
-                assert_eq!(milli(&account["cleared"]), real * 1000);
+                assert_eq!(milli(&account["balance"]), real * 1000);
                 assert_eq!(account["reconciled"], json!(world.today()));
                 assert_eq!(account["to_reconcile"], false);
-                assert_eq!(count(&world, "cleared"), 0, "every one is locked");
                 assert_eq!(
                     world.ready() - ready,
                     difference,
@@ -166,12 +155,12 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
                 diagram.take(from, OUTSIDE, "cancel");
                 state = OUTSIDE;
             }
-            (Step::Undo, "Locked") => {
+            (Step::Undo, "Done") => {
                 let change = confirmed.expect("it was confirmed");
                 world.change("undo", json!({"change": change})).unwrap();
-                diagram.take("Locked", "Enter", "undo the reconcile");
+                diagram.take("Done", "Enter", "undo the reconcile");
                 state = "Enter";
-                // In one step: unlocked, and without the adjustment.
+                // In one step, with the adjustment.
                 same(&before, &world.figures(), "undoing a reconcile");
             }
             (Step::Later(days), OUTSIDE) => {
@@ -181,7 +170,7 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
             }
             _ => continue,
         }
-        if state != "Locked" {
+        if state != "Done" {
             same(&before, &world.figures(), "asking");
         }
     }

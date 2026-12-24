@@ -3,8 +3,8 @@
 use std::time::{Duration, Instant};
 
 use kanz_core::{
-    Account, AccountKind, Category, Change, Cleared, Group, Id, Line, Money, Month, Payee,
-    READY_TO_ASSIGN, Transaction, TransactionKind, from_number,
+    Account, AccountKind, Category, Change, Group, Id, Line, Money, Month, Payee, READY_TO_ASSIGN,
+    Transaction, TransactionKind, from_number,
 };
 use kanz_store::{Act, Area, Entry, Store};
 
@@ -40,7 +40,6 @@ fn transaction(id: Id, offset: i32, category: Id, amount: i64) -> Transaction {
             String::new()
         },
         amount,
-        cleared: Cleared::Reconciled,
         kind: TransactionKind::Normal,
         transfer: None,
         deleted: None,
@@ -64,6 +63,7 @@ fn fill(store: &mut Store) {
                 closed: false,
                 added: "2026-01-01".parse().unwrap(),
                 reconciled: None,
+                matched: None,
             })
         })
         .collect();

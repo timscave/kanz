@@ -183,19 +183,9 @@ test("one that needs a category opens at that field", async () => {
   await undo(did);
 });
 
-test("a reconciled one is unlocked before its amount, date, account or mark change", async () => {
+test("one of before its account was reconciled is deleted like any other", async () => {
   const { user, undo } = await open(`/spending?open=${SUPERMARCHE}`);
-  const form = within(await band("Supermarché"));
-  const locked = ["Amount", "Date", "Account", "Cleared"];
-  for (const name of locked) {
-    const [one] = form.getAllByLabelText<HTMLInputElement>(name);
-    expect(one?.disabled).toBe(true);
-  }
-  expect(field("Memo").disabled).toBe(false);
-  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
-  expect(screen.getByText(/Its amount, date, account and cleared mark are locked/)).toBeDefined();
-
-  await user.click(button("Unlock"));
+  await band("Supermarché");
   expect(field("Amount").disabled).toBe(false);
   await user.click(button("Delete"));
   const did = "Deleted −642.50 at Supermarché, split over Groceries and Household";
@@ -203,7 +193,7 @@ test("a reconciled one is unlocked before its amount, date, account or mark chan
   await undo(did);
 });
 
-test("the category of a reconciled one changes without unlocking it", async () => {
+test("a split is put in one category", async () => {
   const { user, undo } = await open(`/spending?open=${SUPERMARCHE}`);
   await band("Supermarché");
   await user.click(button("Use one category"));

@@ -33,7 +33,7 @@ enum Step {
 }
 
 /// The writes whose changes lean on each other, the ones that do so most first.
-const MAKES: [&str; 14] = [
+const MAKES: [&str; 13] = [
     "add_transaction",
     "manage_setup",
     "edit_transaction",
@@ -43,7 +43,6 @@ const MAKES: [&str; 14] = [
     "restore_transaction",
     "transfer",
     "reconcile",
-    "mark_cleared",
     "set_goal",
     "set_loan",
     "record_loan_payment",

@@ -2,9 +2,9 @@
 //! so that a caller repeats figures and never works one out or looks a number up.
 
 use kanz_core::{
-    Account, AccountKind, Category, CategoryTarget, Cleared, Counts, Date, Group, Id, Loan,
-    LoanKind, Money, Month, TargetKind, TargetState, TargetStatus, Transaction, TransactionKind,
-    long_day, month_and_year, short_month_and_year,
+    Account, AccountKind, Category, CategoryTarget, Counts, Date, Group, Id, Loan, LoanKind, Money,
+    Month, TargetKind, TargetState, TargetStatus, Transaction, TransactionKind, long_day,
+    month_and_year, short_month_and_year,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -86,16 +86,11 @@ pub struct AccountView {
     /// Whether its money is in the budget.
     pub on_budget: bool,
     pub closed: bool,
-    /// Everything entered.
     pub balance: Amount,
-    /// What the bank has.
-    pub cleared: Amount,
-    pub not_cleared: Amount,
-    pub not_cleared_count: u32,
     pub reconciled: Option<Date>,
     /// "Last reconciled 3 Dec", or that it never was.
     pub reconciled_text: String,
-    /// It has transactions since it was last reconciled or added, a week ago or more.
+    /// Its balance is not the one it was last matched at, a week ago or more.
     pub to_reconcile: bool,
     /// What kind of loan it is, when it is one.
     pub loan: Option<LoanKind>,
@@ -129,7 +124,6 @@ pub struct TransactionView {
     /// Below zero when money left the account.
     pub amount: Amount,
     pub memo: String,
-    pub cleared: Cleared,
     pub kind: TransactionKind,
     pub needs_category: bool,
     /// Where it counts: one line, or several when it is split.
@@ -284,26 +278,27 @@ impl Context<'_> {
 
     pub fn account_view(&self, account: &Account) -> AccountView {
         let balance = self.budget.balance(account.id);
-        let waiting = balance.uncleared + balance.to_reconcile > 0;
+        let moved = match account.reconciled {
+            // Without the balance of that day there is no telling, so it is asked for again.
+            Some(_) => account.matched != Some(balance),
+            None => !balance.is_zero(),
+        };
         // What was in a new account was typed on the day it was added.
-        let matched = account.reconciled.unwrap_or(account.added);
-        let long_ago = self.today.days_since_epoch() - matched.days_since_epoch() >= RECONCILE_DAYS;
+        let since = account.reconciled.unwrap_or(account.added);
+        let long_ago = self.today.days_since_epoch() - since.days_since_epoch() >= RECONCILE_DAYS;
         AccountView {
             id: account.id,
             name: account.name.clone(),
             kind: account.kind,
             on_budget: account.on_budget,
             closed: account.closed,
-            balance: self.amount(balance.working),
-            cleared: self.amount(balance.cleared),
-            not_cleared: self.amount(balance.working - balance.cleared),
-            not_cleared_count: balance.uncleared,
+            balance: self.amount(balance),
             reconciled: account.reconciled,
             reconciled_text: match account.reconciled {
                 Some(date) => format!("Last reconciled {}", kanz_core::day_and_month(date)),
                 None => "Not reconciled yet".to_owned(),
             },
-            to_reconcile: account.on_budget && !account.closed && waiting && long_ago,
+            to_reconcile: account.on_budget && !account.closed && moved && long_ago,
             loan: self.budget.loan(account.id).map(|loan| loan.kind),
         }
     }
@@ -334,7 +329,6 @@ impl Context<'_> {
             other_side: transaction.transfer.map(|other| other.transaction),
             amount: self.amount(transaction.amount),
             memo: transaction.memo.clone(),
-            cleared: transaction.cleared,
             kind: transaction.kind,
             needs_category: transaction.needs_category(),
             lines: transaction

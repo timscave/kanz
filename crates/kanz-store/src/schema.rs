@@ -7,7 +7,10 @@ use rusqlite::{Connection, OpenFlags};
 use crate::{Result, StoreError};
 
 /// Each brings the file from the version before it. One that was released is never edited.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_budget.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_budget.sql"),
+    include_str!("../migrations/0002_no_cleared.sql"),
+];
 
 /// The version of the file this program writes.
 pub const FILE_VERSION: usize = MIGRATIONS.len();

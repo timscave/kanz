@@ -204,7 +204,6 @@ impl<'a> Inputs<'a> {
                     input["splits"] = self.splits();
                 }
                 self.some(&mut input, 3, "date", |s| json!(s.date()));
-                self.some(&mut input, 3, "cleared", |_| json!(true));
             }
             "edit_transaction" => {
                 input = json!({"transaction": self.transaction()});
@@ -221,21 +220,13 @@ impl<'a> Inputs<'a> {
                 });
                 self.some(&mut input, 4, "date", |s| json!(s.date()));
                 self.some(&mut input, 4, "memo", Self::name);
-                self.some(&mut input, 4, "cleared", |s| json!(s.one(&[true, false])));
-                self.some(&mut input, 3, "unlock", |_| json!(true));
                 if self.rarely(8) {
                     input["amount"] = json!(10);
                     input["splits"] = self.splits();
                 }
             }
-            "delete_transaction" => {
+            "delete_transaction" | "restore_transaction" => {
                 input = json!({"transaction": self.transaction()});
-                self.some(&mut input, 3, "unlock", |_| json!(true));
-            }
-            "restore_transaction" => input = json!({"transaction": self.transaction()}),
-            "mark_cleared" => {
-                input = json!({"transactions": [self.transaction(), self.transaction()]});
-                self.some(&mut input, 4, "cleared", |_| json!(false));
             }
             "set_category" => {
                 input = json!({
@@ -249,7 +240,6 @@ impl<'a> Inputs<'a> {
                 });
                 self.some(&mut input, 3, "date", |s| json!(s.date()));
                 self.some(&mut input, 5, "category", Self::place);
-                self.some(&mut input, 3, "cleared", |_| json!(true));
             }
             "assign" => {
                 match self.roll(6) {
@@ -310,9 +300,7 @@ impl<'a> Inputs<'a> {
             "reconcile" => {
                 let account = self.account();
                 let budget = self.world.commands.budget();
-                let has = account
-                    .as_i64()
-                    .map_or(0, |id| budget.balance(id).cleared.milli());
+                let has = account.as_i64().map_or(0, |id| budget.balance(id).milli());
                 // What the budget has, or something else.
                 let real = has + self.one(&[0, 0, 12_500, -3_000]);
                 let sign = if real < 0 { "-" } else { "" };

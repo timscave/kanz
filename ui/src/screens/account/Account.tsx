@@ -33,9 +33,7 @@ function Books({ account }: { readonly account: AccountView }) {
       title={account.name}
       account={account}
       figures={[
-        { value: account.balance.text, words: "working balance" },
-        { value: account.cleared.text, words: "cleared" },
-        { value: account.not_cleared.text, words: "not cleared yet" },
+        { value: account.balance.text, words: "balance" },
         { words: account.closed ? "Closed" : account.reconciled_text },
         ...(account.on_budget ? [] : [{ words: "Beside the budget" }]),
       ]}

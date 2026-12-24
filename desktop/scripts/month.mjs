@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { kanz, place, quit, stop, until } from "./app.mjs";
+import { kanz, place, quit, stop } from "./app.mjs";
 import { assistant } from "./assistant.mjs";
 
 const PAYDAY = "2027-03-01";
@@ -36,17 +36,6 @@ function person(page) {
     reads: (text, within = main) => within.getByText(text, { exact: true }).first().waitFor(),
     has: (name) => button(name, main).waitFor(),
     heading: (name) => page.getByRole("heading", { level: 1, name, exact: true }).waitFor(),
-    /** Marks all that is on the screen of an account and is not cleared yet. */
-    async markCleared() {
-      const show = page.getByRole("group", { name: "Show" });
-      const filter = show.getByRole("button", { name: /^Not cleared \d/ });
-      const count = Number((await filter.innerText()).match(/\d+/)[0]);
-      await filter.click();
-      const lines = page.getByRole("checkbox", { name: /^Choose/ });
-      await until(`${count} lines`, async () => (await lines.count()) === count);
-      for (const line of await lines.all()) await line.click();
-      await self.press("Mark cleared");
-    },
     async reconcile(name, balance, adjust) {
       await self.press("Reconcile");
       const form = band(`Reconcile ${name}`);
@@ -194,10 +183,8 @@ async function middle(me) {
   await me.press("Undo", me.page.getByRole("status"));
 
   await me.account(/^Current account/);
-  await me.markCleared();
   await me.reconcile("Current account", "1867.50");
   await me.account(/^Cash/);
-  await me.markCleared();
   await me.reconcile("Cash", "103", "Add an adjustment, −2.00");
   await me.go("Home");
   await me.reads("Nothing waits for you.");
@@ -212,12 +199,6 @@ async function next(me) {
   await me.go("Reports");
   await me.heading("Reports");
 }
-
-/** An input with every transaction of an account that is not cleared yet. */
-const notCleared = (account) => async (session) => {
-  const found = await session.call("find_transactions", { account, show: "not_cleared" });
-  return { transactions: found.transactions.map(({ id }) => id) };
-};
 
 /**
  * The same as an assistant asks for it, day by day. An input that needs what was done before is made
@@ -302,9 +283,7 @@ const ASKED = {
       { amount: 500, payee: "Landlord", category: "Rent", account: "Current account" },
     ],
     ["undo", {}],
-    ["mark_cleared", notCleared("Current account")],
     ["reconcile", { account: "Current account", balance: "1867.50" }],
-    ["mark_cleared", notCleared("Cash")],
     ["reconcile", { account: "Cash", balance: 103, adjust: true }],
   ],
   [NEXT]: [["assign", { like: "last_month" }]],

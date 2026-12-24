@@ -1,7 +1,7 @@
 import { useSearchParams } from "react-router";
 import type { Show } from "../../store";
 
-const SHOWS: readonly string[] = ["needs_category", "not_cleared", "deleted"];
+const SHOWS: readonly string[] = ["needs_category", "deleted"];
 const NARROWS = ["category", "group", "payee"] as const;
 export type Narrow = (typeof NARROWS)[number];
 

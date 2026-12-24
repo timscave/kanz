@@ -177,11 +177,11 @@ mod tests {
             "the month it is"
         );
         assert_eq!(
-            read("mark_cleared", &[("transactions", "[4, 5]")]),
-            read("mark_cleared", &[("transactions", "4, 5")]),
+            read("set_category", &[("transactions", "[4, 5]")]),
+            read("set_category", &[("transactions", "4, 5")]),
         );
         assert_eq!(
-            read("mark_cleared", &[("transactions", "4,5")]),
+            read("set_category", &[("transactions", "4,5")]),
             json!({"transactions": [4, 5]})
         );
     }

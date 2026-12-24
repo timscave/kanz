@@ -4,24 +4,19 @@ export type AccountKind = "cash" | "current" | "savings" | "loan";
 
 /** What a person did with an account, and what is in it. */
 export interface AccountView {
-  /** Everything entered. */
   readonly balance: Amount;
-  /** What the bank has. */
-  readonly cleared: Amount;
   readonly closed: boolean;
   readonly id: number;
   readonly kind: AccountKind;
   /** What kind of loan it is, when it is one. */
   readonly loan?: LoanKind | null;
   readonly name: string;
-  readonly not_cleared: Amount;
-  readonly not_cleared_count: number;
   /** Whether its money is in the budget. */
   readonly on_budget: boolean;
   readonly reconciled?: Date | null;
   /** "Last reconciled 3 Dec", or that it never was. */
   readonly reconciled_text: string;
-  /** It has transactions since it was last reconciled or added, a week ago or more. */
+  /** Its balance is not the one it was last matched at, a week ago or more. */
   readonly to_reconcile: boolean;
 }
 
@@ -39,8 +34,6 @@ export interface AddTransactionInput {
   readonly amount: AmountInput;
   /** Left out: the payee's usual category, or Ready to assign for money that came in. Null: none yet, and it waits on Home. */
   readonly category?: Named | null;
-  /** Whether the bank has it already. */
-  readonly cleared?: boolean;
   /** Today when left out. */
   readonly date?: Date | null;
   /** Spent when left out. */
@@ -223,10 +216,8 @@ export interface ChoiceView {
   readonly would: string;
 }
 
-export type Cleared = "uncleared" | "cleared" | "reconciled";
-
 /** What kind of refusal it is. A program reads this; a person reads the message. */
-export type Code = "invalid_input" | "not_found" | "ambiguous" | "refused" | "locked" | "differs" | "stale" | "needs_choice" | "over_limit" | "not_set_up" | "key_reused" | "unauthorized" | "internal";
+export type Code = "invalid_input" | "not_found" | "ambiguous" | "refused" | "differs" | "stale" | "needs_choice" | "over_limit" | "not_set_up" | "key_reused" | "unauthorized" | "internal";
 
 /** A part of a month's column. */
 export interface ColumnPart {
@@ -276,8 +267,6 @@ export type DateFormat = "15 Dec 2026" | "15/12/2026" | "12/15/2026" | "2026-12-
 export interface DeleteTransactionInput {
   /** The number of the transaction. */
   readonly transaction: number;
-  /** Deletes a reconciled one too. */
-  readonly unlock?: boolean;
 }
 
 /** One field of one record that a change set. */
@@ -303,7 +292,6 @@ export interface EditTransactionInput {
   readonly amount?: AmountInput | null;
   /** One category in place of what there is, a split included. Null leaves it without one. */
   readonly category?: Named | null;
-  readonly cleared?: boolean | null;
   readonly date?: Date | null;
   readonly direction?: Direction | null;
   readonly memo?: string | null;
@@ -313,8 +301,6 @@ export interface EditTransactionInput {
   readonly splits?: readonly SplitInput[];
   /** The number of the transaction. */
   readonly transaction: number;
-  /** Unlocks a reconciled transaction. The account no longer matches the balance it was reconciled at. */
-  readonly unlock?: boolean;
 }
 
 export interface Effect {
@@ -396,7 +382,6 @@ export interface Found {
   readonly needs_category: number;
   /** The offset of the next page. Nothing on the last one. */
   readonly next?: number | null;
-  readonly not_cleared: number;
   /** What they add up to. */
   readonly total: Amount;
   /** Newest first. */
@@ -677,13 +662,6 @@ export interface ManageSetupInput {
   readonly what: What;
 }
 
-export interface MarkClearedInput {
-  /** False marks them not cleared. */
-  readonly cleared?: boolean;
-  /** The numbers of the transactions. */
-  readonly transactions: readonly number[];
-}
-
 /** A moment, as a sentence has it: "today at 09:12", "yesterday at 19:30", "2 Dec at 08:00". */
 export interface Moment {
   /** Seconds since 1970. */
@@ -776,12 +754,9 @@ export type OpenBackupsInput = Readonly<Record<string, never>>;
 export interface Overview {
   readonly accounts: readonly AccountView[];
   readonly assigned: Amount;
-  /** The part of it the banks have. */
-  readonly cleared: Amount;
   /** What the accounts of the budget hold together. */
   readonly in_accounts: Amount;
   readonly month: Month;
-  readonly not_cleared: Amount;
   /** The categories pinned to Home. */
   readonly pinned: readonly CategoryView[];
   readonly ready_to_assign: Amount;
@@ -1008,7 +983,7 @@ export interface SetupPayee {
 }
 
 /** Which transactions a list keeps. */
-export type Show = "all" | "needs_category" | "not_cleared" | "deleted";
+export type Show = "all" | "needs_category" | "deleted";
 
 export interface SpendingReport {
   readonly category?: Reference | null;
@@ -1150,7 +1125,6 @@ export interface TransactionView {
   readonly amount: Amount;
   /** What the account held after it, in a list of one account. */
   readonly balance?: Amount | null;
-  readonly cleared: Cleared;
   readonly date: Date;
   /** "Tue 8 Dec". */
   readonly date_text: string;
@@ -1177,7 +1151,6 @@ export interface TransferInput {
   readonly amount: AmountInput;
   /** The category the money comes out of, when it goes to an account beside the budget. A loan has its own. */
   readonly category?: Named | null;
-  readonly cleared?: boolean;
   /** Today when left out. */
   readonly date?: Date | null;
   /** The account the money leaves. */
@@ -1265,7 +1238,6 @@ export interface Writes {
   edit_transaction: EditTransactionInput;
   fund_targets: FundTargetsInput;
   manage_setup: ManageSetupInput;
-  mark_cleared: MarkClearedInput;
   move_money: MoveMoneyInput;
   pin_category: PinCategoryInput;
   reconcile: ReconcileInput;
@@ -1326,7 +1298,6 @@ export const ROUTES: Readonly<
   list_goals: { method: "GET", path: "/v1/goals" },
   make_backup: { method: "POST", path: "/v1/admin/backups" },
   manage_setup: { method: "POST", path: "/v1/setup" },
-  mark_cleared: { method: "POST", path: "/v1/transactions/cleared" },
   move_money: { method: "POST", path: "/v1/move-money" },
   open_backups: { method: "POST", path: "/v1/admin/backups/open" },
   pin_category: { method: "PUT", path: "/v1/categories/{category}/pin" },

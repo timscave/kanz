@@ -1,8 +1,8 @@
 //! What was spent, what came in, and what moved between accounts.
 
 use kanz_core::{
-    Account, Change, Cleared, Counts, Date, Id, Line, LoanKind, Money, Payee, READY_TO_ASSIGN,
-    Transaction, TransactionKind, Transfer, fold, from_number,
+    Account, Change, Counts, Date, Id, Line, LoanKind, Money, Payee, READY_TO_ASSIGN, Transaction,
+    TransactionKind, Transfer, fold, from_number,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -89,9 +89,6 @@ pub struct AddTransactionInput {
     pub date: Option<Date>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub memo: String,
-    /// Whether the bank has it already.
-    #[serde(default)]
-    pub cleared: bool,
 }
 
 define_write!(
@@ -165,11 +162,6 @@ fn add_transaction(input: AddTransactionInput, context: &Context<'_>) -> Result<
         payee,
         memo: input.memo.trim().to_owned(),
         amount,
-        cleared: if input.cleared {
-            Cleared::Cleared
-        } else {
-            Cleared::Uncleared
-        },
         kind: TransactionKind::Normal,
         transfer: None,
         deleted: None,
@@ -420,12 +412,6 @@ pub struct EditTransactionInput {
     pub date: Option<Date>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cleared: Option<bool>,
-    /// Unlocks a reconciled transaction. The account no longer matches the balance it was
-    /// reconciled at.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unlock: bool,
 }
 
 define_write!(
@@ -434,8 +420,7 @@ define_write!(
     Write,
     "Edit a transaction",
     "Changes what is given and keeps the rest. Giving a category settles a transaction that needs \
-     one. A reconciled transaction is locked: its category, payee and memo can change, and anything \
-     else needs `unlock`."
+     one."
 );
 
 /// A transaction that is there and not deleted, with the other side of a transfer.
@@ -454,20 +439,6 @@ fn not_deleted(transaction: &Transaction) -> Result<(), Problem> {
         return Ok(());
     }
     Err(Problem::refused("This transaction is deleted.").next("Restore it first."))
-}
-
-fn locked(context: &Context<'_>, transaction: &Transaction) -> Problem {
-    let name = context
-        .budget
-        .account(transaction.account)
-        .map_or("", |account| &account.name);
-    Problem::new(
-        Code::Locked,
-        format!("This transaction was checked when {name} was reconciled, so it is locked."),
-    )
-    .next(format!(
-        "Unlock it to change it. {name} will then differ from the balance it was reconciled at."
-    ))
 }
 
 fn edit_transaction(input: EditTransactionInput, context: &Context<'_>) -> Result<Plan, Problem> {
@@ -520,28 +491,8 @@ fn edit_transaction(input: EditTransactionInput, context: &Context<'_>) -> Resul
         }
     }
     edit_lines(&input, &before, &mut after, context)?;
-    if input.unlock && before.cleared == Cleared::Reconciled {
-        after.cleared = Cleared::Cleared;
-    }
-    if let Some(cleared) = input.cleared {
-        let same = (before.cleared != Cleared::Uncleared) == cleared && !input.unlock;
-        if !same {
-            after.cleared = if cleared {
-                Cleared::Cleared
-            } else {
-                Cleared::Uncleared
-            };
-        }
-    }
-
     let figures = |one: &Transaction| (one.amount, one.date, one.account);
     let moved = figures(&before) != figures(&after);
-    if before.cleared == Cleared::Reconciled
-        && !input.unlock
-        && (moved || after.cleared != before.cleared)
-    {
-        return Err(locked(context, &before));
-    }
     if let Some(other) = other
         && (moved || after.memo != before.memo)
     {
@@ -553,12 +504,6 @@ fn edit_transaction(input: EditTransactionInput, context: &Context<'_>) -> Resul
         };
         if let [line] = mirrored.lines.as_mut_slice() {
             line.amount = mirrored.amount;
-        }
-        if other.cleared == Cleared::Reconciled && moved {
-            if !input.unlock {
-                return Err(locked(context, &other));
-            }
-            mirrored.cleared = Cleared::Cleared;
         }
         owed_allows(&other, &mirrored, context)?;
         changes.push(Change::replace(other, mirrored));
@@ -653,17 +598,6 @@ fn edited(
 ) -> String {
     let same_but = |changed: Transaction| changed == *after;
     if same_but(Transaction {
-        cleared: after.cleared,
-        ..before.clone()
-    }) {
-        let what = describe(before, None, context);
-        return match (before.cleared, after.cleared) {
-            (Cleared::Reconciled, _) => format!("Unlocked {what}"),
-            (_, Cleared::Uncleared) => format!("Marked {what} not cleared"),
-            _ => format!("Marked {what} cleared"),
-        };
-    }
-    if same_but(Transaction {
         lines: after.lines.clone(),
         ..before.clone()
     }) && let [Line { category, .. }] = after.lines.as_slice()
@@ -710,7 +644,7 @@ fn paying(account: Id, amount: Money, was: Money, context: &Context<'_>) -> Resu
     let Some(loan) = context.budget.loan(account) else {
         return Ok(());
     };
-    let balance = context.budget.balance(account).working;
+    let balance = context.budget.balance(account);
     let (pays, was, owed, whose) = if loan.kind == LoanKind::Lent {
         (-amount, -was, balance, "you are owed")
     } else {
@@ -730,9 +664,6 @@ fn paying(account: Id, amount: Money, was: Money, context: &Context<'_>) -> Resu
 pub struct DeleteTransactionInput {
     /// The number of the transaction.
     pub transaction: Id,
-    /// Deletes a reconciled one too.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unlock: bool,
 }
 
 define_write!(
@@ -751,11 +682,6 @@ fn delete_transaction(
     let (one, other) = sides(input.transaction, context)?;
     if one.deleted.is_some() {
         return Err(nothing_to_do("It is deleted already."));
-    }
-    for side in [Some(&one), other.as_ref()].into_iter().flatten() {
-        if side.cleared == Cleared::Reconciled && !input.unlock {
-            return Err(locked(context, side));
-        }
     }
     let did = format!("Deleted {}", describe(&one, None, context));
     let deleted = Some(context.today);
@@ -800,7 +726,7 @@ define_write!(
     Post "/transactions/{transaction}/restore",
     Write,
     "Restore a transaction",
-    "Brings back a transaction that was deleted in the last 30 days, not cleared."
+    "Brings back a transaction that was deleted in the last 30 days."
 );
 
 fn restore_transaction(
@@ -818,101 +744,10 @@ fn restore_transaction(
         );
     }
     let did = format!("Restored {}", describe(&one, None, context));
-    // Not cleared: the account may have been matched to its real balance without it since.
     Ok(both(one, other, did, |side| Transaction {
         deleted: None,
-        cleared: Cleared::Uncleared,
         ..side
     }))
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct MarkClearedInput {
-    /// The numbers of the transactions.
-    pub transactions: Vec<Id>,
-    /// False marks them not cleared.
-    #[serde(default = "yes")]
-    pub cleared: bool,
-}
-
-fn yes() -> bool {
-    true
-}
-
-define_write!(
-    MARK_CLEARED = mark_cleared(MarkClearedInput),
-    Post "/transactions/cleared",
-    Write,
-    "Mark cleared",
-    "Marks transactions as in the bank, or not yet, in one change. Reconciled ones are left as \
-     they are."
-);
-
-fn mark_cleared(input: MarkClearedInput, context: &Context<'_>) -> Result<Plan, Problem> {
-    let state = if input.cleared {
-        Cleared::Cleared
-    } else {
-        Cleared::Uncleared
-    };
-    let mut changes = Vec::new();
-    let mut accounts: Vec<Id> = Vec::new();
-    let mut locked = 0;
-    let mut month = context.this_month();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut only = None;
-    for id in input.transactions {
-        if !seen.insert(id) {
-            continue;
-        }
-        let (one, _) = sides(id, context)?;
-        not_deleted(&one)?;
-        if one.cleared == Cleared::Reconciled {
-            locked += 1;
-        } else if one.cleared != state {
-            if !accounts.contains(&one.account) {
-                accounts.push(one.account);
-            }
-            month = one.date.month();
-            only = Some(one.clone());
-            changes.push(Change::replace(
-                one.clone(),
-                Transaction {
-                    cleared: state,
-                    ..one
-                },
-            ));
-        }
-    }
-    let word = if input.cleared {
-        "cleared"
-    } else {
-        "not cleared"
-    };
-    let did = match (changes.len(), only) {
-        (0, _) | (_, None) => return Err(nothing_to_do(format!("They are {word} already."))),
-        (1, Some(only)) => format!("Marked {} {word}", describe(&only, None, context)),
-        (several, _) => {
-            let name = |id: &Id| context.budget.account(*id).map_or("", |one| &one.name);
-            let names: Vec<_> = accounts.iter().map(name).collect();
-            format!("Marked {several} transactions {word} in {}", list(&names))
-        }
-    };
-    let notes = (locked > 0)
-        .then(|| {
-            let what = count(locked, "transaction is", "transactions are");
-            format!("{what} reconciled and stays locked.")
-        })
-        .into_iter()
-        .collect();
-    Ok(Plan {
-        changes,
-        did,
-        area: Area::Transactions,
-        month,
-        record: None,
-        notes,
-    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -1014,8 +849,6 @@ pub struct TransferInput {
     /// has its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<Named>,
-    #[serde(default)]
-    pub cleared: bool,
 }
 
 define_write!(
@@ -1041,7 +874,6 @@ fn transfer(input: TransferInput, context: &Context<'_>) -> Result<Plan, Problem
         date: input.date.unwrap_or(context.today),
         memo: input.memo.trim(),
         category: input.category.as_ref(),
-        cleared: input.cleared,
     }
     .changes(context)?;
     let did = format!(
@@ -1065,7 +897,6 @@ pub(super) struct Pair<'a> {
     pub date: Date,
     pub memo: &'a str,
     pub category: Option<&'a Named>,
-    pub cleared: bool,
 }
 
 impl Pair<'_> {
@@ -1106,11 +937,6 @@ impl Pair<'_> {
             payee: None,
             memo: self.memo.to_owned(),
             amount,
-            cleared: if self.cleared {
-                Cleared::Cleared
-            } else {
-                Cleared::Uncleared
-            },
             kind: TransactionKind::Normal,
             transfer: Some(Transfer {
                 transaction: other,

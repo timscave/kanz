@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use kanz_core::{
-    Assignment, Budget, Change, Cleared, Counts, Date, Delta, Entity, Id, Line, Loan, Money,
-    Record, Transaction, TransactionKind, Transfer, Unfit,
+    Assignment, Budget, Change, Counts, Date, Delta, Entity, Id, Line, Loan, Money, Record,
+    Transaction, TransactionKind, Transfer, Unfit,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -217,18 +217,7 @@ impl Working<'_> {
             }
             Change::Transaction(delta) => {
                 let now = self.transaction(id)?;
-                let locked = |one: &Option<Transaction>| {
-                    one.as_ref()
-                        .is_some_and(|one| one.cleared == Cleared::Reconciled)
-                };
-                let locked = locked(&now) && !locked(&delta.after);
-                let change = back(delta, now, blocks)?;
-                // It was reconciled since: what the account was matched with does not change
-                // under it.
-                if locked && change.as_ref().is_some_and(moves) {
-                    return Err(Conflict::Replaced);
-                }
-                Ok(change)
+                back(delta, now, blocks)
             }
         }
     }
@@ -683,7 +672,6 @@ impl Store {
                         amount,
                         payee: model.payee.filter(|&id| working.budget.payee(id).is_some()),
                         memo: "Balancing change".to_owned(),
-                        cleared: Cleared::Uncleared,
                         kind: TransactionKind::Adjustment,
                         deleted: None,
                         lines,
@@ -793,19 +781,6 @@ fn names(transaction: &Transaction) -> Blocked {
         .chain(payee)
         .chain(categories)
         .collect()
-}
-
-/// Whether a change to a transaction changes what its account holds, or when.
-fn moves(change: &Change) -> bool {
-    let Change::Transaction(Delta { before, after }) = change else {
-        return false;
-    };
-    let figures = |one: &Option<Transaction>| {
-        one.as_ref()
-            .filter(|one| one.deleted.is_none())
-            .map(|one| (one.account, one.date, one.amount))
-    };
-    figures(before) != figures(after)
 }
 
 /// What a transaction moved in its account.

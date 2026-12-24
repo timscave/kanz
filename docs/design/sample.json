@@ -675,24 +675,21 @@
    "payee": "Marché central",
    "amount": -120,
    "account": "Cash",
-   "category": "Groceries",
-   "cleared": "no"
+   "category": "Groceries"
   },
   {
    "day": 14,
    "payee": "Pharmacie Atlas",
    "amount": -85,
    "account": "Cash",
-   "category": null,
-   "cleared": "no"
+   "category": null
   },
   {
    "day": 13,
    "payee": "Café du coin",
    "amount": -64,
    "account": "Cash",
-   "category": "Eating out",
-   "cleared": "yes"
+   "category": "Eating out"
   },
   {
    "day": 12,
@@ -700,7 +697,6 @@
    "amount": -642.5,
    "account": "Current account",
    "category": null,
-   "cleared": "reconciled",
    "split": [
     [
      "Groceries",
@@ -718,7 +714,6 @@
    "amount": -300,
    "account": "Current account",
    "category": "Fuel",
-   "cleared": "reconciled",
    "memo": "Full tank"
   },
   {
@@ -726,8 +721,7 @@
    "payee": "Parking",
    "amount": -14,
    "account": "Cash",
-   "category": "Parking and tolls",
-   "cleared": "yes"
+   "category": "Parking and tolls"
   },
   {
    "day": 11,
@@ -735,7 +729,6 @@
    "amount": -312,
    "account": "Current account",
    "category": "Electricity and water",
-   "cleared": "reconciled",
    "memo": "November bill"
   },
   {
@@ -743,8 +736,7 @@
    "payee": "Boulangerie",
    "amount": -38,
    "account": "Cash",
-   "category": "Groceries",
-   "cleared": "yes"
+   "category": "Groceries"
   },
   {
    "day": 10,
@@ -752,7 +744,6 @@
    "amount": -2000,
    "account": "Current account",
    "category": null,
-   "cleared": "reconciled",
    "transferTo": "Savings"
   },
   {
@@ -760,8 +751,7 @@
    "payee": "Animalerie",
    "amount": -120,
    "account": "Cash",
-   "category": "Pet food",
-   "cleared": "yes"
+   "category": "Pet food"
   },
   {
    "day": 9,
@@ -769,7 +759,6 @@
    "amount": -210,
    "account": "Current account",
    "category": "Eating out",
-   "cleared": "reconciled",
    "memo": "Dinner for four"
   },
   {
@@ -777,24 +766,21 @@
    "payee": "Librairie",
    "amount": -45,
    "account": "Cash",
-   "category": "Books",
-   "cleared": "yes"
+   "category": "Books"
   },
   {
    "day": 7,
    "payee": "Opérateur télécom",
    "amount": -349,
    "account": "Current account",
-   "category": "Internet and phone",
-   "cleared": "reconciled"
+   "category": "Internet and phone"
   },
   {
    "day": 6,
    "payee": "Sandwich bar",
    "amount": -46,
    "account": "Cash",
-   "category": "Eating out",
-   "cleared": "yes"
+   "category": "Eating out"
   },
   {
    "day": 5,
@@ -802,7 +788,6 @@
    "amount": -1450,
    "account": "Current account",
    "category": "Car loan payment",
-   "cleared": "reconciled",
    "transferTo": "Car loan"
   },
   {
@@ -811,7 +796,6 @@
    "amount": 1500,
    "account": "Cash",
    "category": null,
-   "cleared": "yes",
    "transferTo": "Current account"
   },
   {
@@ -820,7 +804,6 @@
    "amount": -1500,
    "account": "Current account",
    "category": null,
-   "cleared": "reconciled",
    "transferTo": "Cash"
   },
   {
@@ -828,24 +811,21 @@
    "payee": "Marché central",
    "amount": -210,
    "account": "Cash",
-   "category": "Groceries",
-   "cleared": "yes"
+   "category": "Groceries"
   },
   {
    "day": 3,
    "payee": "Taxi",
    "amount": -50,
    "account": "Cash",
-   "category": "Outings",
-   "cleared": "reconciled"
+   "category": "Outings"
   },
   {
    "day": 2,
    "payee": "Café du coin",
    "amount": -100,
    "account": "Cash",
-   "category": "Eating out",
-   "cleared": "reconciled"
+   "category": "Eating out"
   },
   {
    "day": 1,
@@ -853,7 +833,6 @@
    "amount": 21000,
    "account": "Current account",
    "category": "Ready to assign",
-   "cleared": "reconciled",
    "memo": "December pay"
   },
   {
@@ -861,16 +840,14 @@
    "payee": "Propriétaire",
    "amount": -4500,
    "account": "Current account",
-   "category": "Rent",
-   "cleared": "reconciled"
+   "category": "Rent"
   },
   {
    "day": 1,
    "payee": "Association",
    "amount": -200,
    "account": "Cash",
-   "category": "Charity",
-   "cleared": "reconciled"
+   "category": "Charity"
   }
  ]
 }

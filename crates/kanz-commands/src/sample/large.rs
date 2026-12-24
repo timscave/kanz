@@ -128,7 +128,6 @@ pub fn seed_large(path: &Path, zone: TimeZone) -> Result<Commands, Problem> {
                 "account": if dice.below(3) == 0 { "Cash" } else { "Current account" },
                 "payee": format!("{shop} {place}"),
                 "category": category(number),
-                "cleared": day + 20 < DAYS,
             });
             if dice.below(4) == 0 {
                 with["memo"] = json!(format!("Receipt {}", dice.below(10_000)));
@@ -191,7 +190,7 @@ fn new_month(maker: &mut Maker) -> Result<(), Problem> {
     maker.does(
         "add_transaction",
         json!({"amount": 38_000, "direction": "received", "account": "Current account",
-            "payee": "Employer", "category": "Ready to assign", "cleared": true}),
+            "payee": "Employer", "category": "Ready to assign"}),
     )?;
     maker.does("fund_targets", json!({}))?;
     for number in
@@ -207,6 +206,6 @@ fn new_month(maker: &mut Maker) -> Result<(), Problem> {
     }
     maker.does(
         "transfer",
-        json!({"from": "Current account", "to": "Cash", "amount": 7000, "cleared": true}),
+        json!({"from": "Current account", "to": "Cash", "amount": 7000}),
     )
 }

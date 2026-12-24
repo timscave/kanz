@@ -26,11 +26,6 @@ impl Ledger for SqlLedger<'_> {
             )
         };
         let found = match which {
-            Which::ToReconcile(account) => some(
-                "WHERE t.account_id = ?1 AND t.cleared = 'cleared' AND t.deleted IS NULL
-                 ORDER BY t.date DESC, t.id DESC",
-                params![account],
-            ),
             Which::Naming(id) => some(
                 "WHERE t.id IN (
                      SELECT id FROM transactions WHERE account_id = ?1 OR payee_id = ?1

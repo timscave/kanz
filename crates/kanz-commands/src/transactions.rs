@@ -1,7 +1,7 @@
 //! Finding transactions: in the register, then the ones to show from the file.
 
 use kanz_core::{
-    Cleared, Date, Id, Money, Month, NumberFormat, fold, month_and_year, month_in_year, read_amount,
+    Date, Id, Money, Month, NumberFormat, fold, month_and_year, month_in_year, read_amount,
 };
 use kanz_ops::views::TransactionView;
 use kanz_ops::{Amount, Code, Named, Problem, account, category, group, payee};
@@ -20,7 +20,6 @@ pub enum Show {
     #[default]
     All,
     NeedsCategory,
-    NotCleared,
     /// The ones deleted, which can be restored for 30 days.
     Deleted,
 }
@@ -82,7 +81,6 @@ pub struct Found {
     /// How many of them each filter would leave, whatever `show` is.
     pub all: u32,
     pub needs_category: u32,
-    pub not_cleared: u32,
     pub deleted: u32,
     /// Newest first.
     pub months: Vec<MonthCount>,
@@ -218,10 +216,10 @@ pub fn find_transactions(
     let limit = input.limit.unwrap_or(50).min(500);
     let offset = input.offset.unwrap_or(0);
     let mut months: Vec<(Month, u32)> = Vec::new();
-    let (mut count, mut all, mut needs_category, mut not_cleared, mut deleted) = (0, 0, 0, 0, 0);
+    let (mut count, mut all, mut needs_category, mut deleted) = (0, 0, 0, 0);
     let mut total = Money::ZERO;
     // What the account held after the line the loop is at.
-    let mut held = of_account.map(|account| budget.balance(account.id).working);
+    let mut held = of_account.map(|account| budget.balance(account.id));
     let mut shown = Vec::new();
     let mut balances = Vec::new();
     for row in reading.register.newest_first() {
@@ -232,16 +230,13 @@ pub fn find_transactions(
             continue;
         }
         let needs = needing.binary_search(&row.id).is_ok();
-        let uncleared = !row.deleted && row.cleared == Cleared::Uncleared;
         all += u32::from(!row.deleted);
         deleted += u32::from(row.deleted);
         needs_category += u32::from(needs);
-        not_cleared += u32::from(uncleared);
         let kept = match input.show {
             _ if input.transaction.is_some() => true,
             Show::All => !row.deleted,
             Show::NeedsCategory => needs,
-            Show::NotCleared => uncleared,
             Show::Deleted => row.deleted,
         };
         if !kept {
@@ -283,7 +278,6 @@ pub fn find_transactions(
         total: context.amount(total),
         all,
         needs_category,
-        not_cleared,
         deleted,
         months: months
             .into_iter()

@@ -18,7 +18,7 @@ export const budgetAt = (month?: string, open?: number) =>
 export interface SpendingPlace {
   /** The transaction that is open. */
   readonly open?: number;
-  readonly show?: "needs_category" | "not_cleared" | "deleted";
+  readonly show?: "needs_category" | "deleted";
   readonly category?: number;
   readonly group?: number;
   readonly payee?: number;

@@ -7,15 +7,7 @@ export function Spending() {
   return (
     <Transactions
       title="Spending"
-      figures={
-        all
-          ? [
-              { value: all.in_accounts.text, words: "in the budget accounts" },
-              { value: all.cleared.text, words: "cleared" },
-              { value: all.not_cleared.text, words: "not cleared yet" },
-            ]
-          : []
-      }
+      figures={all ? [{ value: all.in_accounts.text, words: "in the budget accounts" }] : []}
     />
   );
 }

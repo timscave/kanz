@@ -41,12 +41,8 @@ impl Budget {
 
     fn call(&self, name: &str, input: Value) -> Result<Value, Problem> {
         let answer = self.commands.call(name, input, Caller::OWNER);
-        let report = self.commands.store().check().unwrap();
-        assert!(
-            report.problems.is_empty(),
-            "after {name}: {:?}",
-            report.problems
-        );
+        let problems = self.commands.check().unwrap();
+        assert!(problems.is_empty(), "after {name}: {problems:?}");
         answer
     }
 

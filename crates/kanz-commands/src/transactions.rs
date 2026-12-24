@@ -1,14 +1,14 @@
-//! Finding transactions. They stay in the file, so this read is SQL.
+//! Finding transactions: in the register, then the ones to show from the file.
 
-use kanz_core::{Date, Id, Money, Month, NumberFormat, fold, month_and_year, read_amount};
+use kanz_core::{Cleared, Date, Id, Money, Month, NumberFormat, fold, month_and_year, read_amount};
 use kanz_ops::views::TransactionView;
 use kanz_ops::{Amount, Named, Problem, account, category, group, payee};
-use kanz_store::{TRANSACTION, log::like, read_transactions};
-use rusqlite::types::Value as Sql;
+use kanz_store::{TRANSACTION, read_transactions};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::problem;
+use crate::register::Row;
 use crate::registry::Reading;
 
 /// Which transactions a list keeps.
@@ -84,28 +84,61 @@ pub struct Found {
     pub next: Option<u32>,
 }
 
-/// The conditions of a query, and what they are given.
-#[derive(Default)]
-struct Conditions {
-    sql: Vec<String>,
-    values: Vec<Sql>,
+/// A text looked for: the records whose names have it, and what it is itself.
+struct Text {
+    folded: String,
+    payees: Vec<Id>,
+    accounts: Vec<Id>,
+    categories: Vec<Id>,
+    amount: Option<Money>,
 }
 
-impl Conditions {
-    /// The place of a value in the query.
-    fn value(&mut self, value: impl Into<Sql>) -> String {
-        self.values.push(value.into());
-        format!("?{}", self.values.len())
+impl Text {
+    fn new(typed: Option<&str>, reading: &Reading<'_>) -> Option<Self> {
+        let folded = fold(typed.unwrap_or_default());
+        if folded.is_empty() {
+            return None;
+        }
+        let budget = reading.context.budget;
+        let has = |name: &str| fold(name).contains(&folded);
+        let mut payees: Vec<_> = budget
+            .payees()
+            .filter(|one| has(&one.name))
+            .map(|one| one.id)
+            .collect();
+        payees.sort_unstable();
+        let named = budget.accounts().into_iter().filter(|one| has(&one.name));
+        let accounts = named.map(|one| one.id).collect();
+        let named = budget.categories().into_iter();
+        let named = named.filter(|one| has(&one.name));
+        let income = has("Ready to assign").then_some(kanz_core::READY_TO_ASSIGN);
+        let categories = named.map(|one| one.id).chain(income).collect();
+        let numbers = reading.context.format().numbers;
+        let amount = read_amount(&folded, numbers)
+            .or_else(|_| read_amount(&folded, NumberFormat::SpaceDot))
+            .ok()
+            .map(Money::abs);
+        Some(Self {
+            folded,
+            payees,
+            accounts,
+            categories,
+            amount,
+        })
     }
 
-    fn ids(&mut self, ids: impl IntoIterator<Item = Id>) -> String {
-        let ids: Vec<_> = ids.into_iter().map(|id| id.to_string()).collect();
-        let list = self.value(format!("[{}]", ids.join(",")));
-        format!("(SELECT value FROM json_each({list}))")
-    }
-
-    fn all(&self) -> String {
-        self.sql.join(" AND ")
+    fn is_in(&self, row: &Row) -> bool {
+        row.payee
+            .is_some_and(|payee| self.payees.binary_search(&payee).is_ok())
+            || row
+                .transfer
+                .is_some_and(|account| self.accounts.contains(&account))
+            || row
+                .categories
+                .iter()
+                .any(|one| self.categories.contains(one))
+            || self.amount == Some(row.amount.abs())
+            || row.memo.contains(&self.folded)
     }
 }
 
@@ -115,217 +148,135 @@ pub fn find_transactions(
 ) -> Result<Found, Problem> {
     let context = &reading.context;
     let budget = context.budget;
-    let mut wanted = Conditions::default();
-    wanted.sql.push(
-        if input.show == Show::Deleted {
-            "t.deleted IS NOT NULL"
-        } else {
-            "t.deleted IS NULL"
-        }
-        .to_owned(),
-    );
-    let mut alone = input.show == Show::All;
     let of_account = input
         .account
         .as_ref()
         .map(|named| account(budget, named))
         .transpose()?;
-    if let Some(account) = of_account {
-        let id = wanted.value(account.id);
-        wanted.sql.push(format!("t.account_id = {id}"));
-    } else {
-        let beside = budget.accounts().into_iter().filter(|one| !one.on_budget);
-        let ids = wanted.ids(beside.map(|one| one.id));
-        wanted.sql.push(format!("t.account_id NOT IN {ids}"));
-    }
-    let mut categories = Vec::new();
-    if let Some(named) = &input.category {
-        let id = match named {
-            Named::Id(kanz_core::READY_TO_ASSIGN) => kanz_core::READY_TO_ASSIGN,
-            named => category(budget, named)?.id,
-        };
-        categories.push(vec![id]);
-    }
-    if let Some(named) = &input.group {
-        let group = group(budget, named)?.id;
-        let of_group = budget
-            .categories()
-            .into_iter()
-            .filter(|one| one.group == group);
-        categories.push(of_group.map(|one| one.id).collect());
-    }
-    for some in categories {
-        alone = false;
-        let ids = wanted.ids(some);
-        wanted.sql.push(format!(
-            "t.id IN (SELECT transaction_id FROM transaction_lines WHERE category_id IN {ids})"
-        ));
-    }
-    if let Some(named) = &input.payee {
-        alone = false;
-        let id = wanted.value(payee(budget, named)?.id);
-        wanted.sql.push(format!("t.payee_id = {id}"));
-    }
-    let month = input.month;
-    let from = input.from.max(month.map(Month::first_day));
-    let to = match (input.to, month.map(Month::last_day)) {
+    let accounts: Vec<Id> = match of_account {
+        Some(account) => vec![account.id],
+        None => {
+            let of_budget = budget.accounts().into_iter().filter(|one| one.on_budget);
+            of_budget.map(|one| one.id).collect()
+        }
+    };
+    let of_category = match &input.category {
+        Some(Named::Id(kanz_core::READY_TO_ASSIGN)) => Some(kanz_core::READY_TO_ASSIGN),
+        Some(named) => Some(category(budget, named)?.id),
+        None => None,
+    };
+    let of_group: Option<Vec<Id>> = match &input.group {
+        Some(named) => {
+            let group = group(budget, named)?.id;
+            let categories = budget.categories().into_iter();
+            let of_group = categories.filter(|one| one.group == group);
+            Some(of_group.map(|one| one.id).collect())
+        }
+        None => None,
+    };
+    let of_payee = match &input.payee {
+        Some(named) => Some(payee(budget, named)?.id),
+        None => None,
+    };
+    let from = input.from.max(input.month.map(Month::first_day));
+    let to = match (input.to, input.month.map(Month::last_day)) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     };
-    if let Some(from) = from {
-        let from = wanted.value(from.to_string());
-        wanted.sql.push(format!("t.date >= {from}"));
-    }
-    if let Some(to) = to {
-        alone = false;
-        let to = wanted.value(to.to_string());
-        wanted.sql.push(format!("t.date <= {to}"));
-    }
-    let typed = fold(input.text.as_deref().unwrap_or_default());
-    if !typed.is_empty() {
-        alone = false;
-        matching(&typed, reading, &mut wanted);
-    }
-
-    let needing = wanted.ids(budget.needs_category().map(|one| one.id));
-    let needs = format!("t.id IN {needing}");
-    let kept = match input.show {
-        Show::All | Show::Deleted => "TRUE",
-        Show::NeedsCategory => &needs,
-        Show::NotCleared => "t.cleared = 'uncleared'",
+    let text = Text::new(input.text.as_deref(), reading);
+    let wanted = |row: &Row| {
+        row.deleted == (input.show == Show::Deleted)
+            && from.is_none_or(|from| row.date >= from)
+            && to.is_none_or(|to| row.date <= to)
+            && accounts.contains(&row.account)
+            && of_payee.is_none_or(|payee| row.payee == Some(payee))
+            && of_category.is_none_or(|category| row.categories.contains(&category))
+            && of_group
+                .as_ref()
+                .is_none_or(|group| row.categories.iter().any(|one| group.contains(one)))
+            && text.as_ref().is_none_or(|text| text.is_in(row))
     };
-    let mut found = Found {
-        count: 0,
-        total: context.amount(Money::ZERO),
-        all: 0,
-        needs_category: 0,
-        not_cleared: 0,
-        months: Vec::new(),
-        transactions: Vec::new(),
-        next: None,
-    };
-    let mut total = Money::ZERO;
-    let sql = reading.sql;
-    let fault = |error: rusqlite::Error| problem(error.into());
-    let mut months = sql
-        .prepare_cached(&format!(
-            "SELECT substr(t.date, 1, 7) AS month, count(*), total(t.cleared = 'uncleared'),
-                 total({needs}), total({kept}), sum(iif({kept}, t.amount, 0))
-             FROM transactions t WHERE {} GROUP BY month ORDER BY month DESC",
-            wanted.all()
-        ))
-        .map_err(fault)?;
-    let mut rows = months
-        .query(rusqlite::params_from_iter(&wanted.values))
-        .map_err(fault)?;
-    while let Some(row) = rows.next().map_err(fault)? {
-        let number = |index: usize| -> Result<u32, Problem> {
-            // SQLite's total() is a real number, and these are small.
-            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            Ok(row.get::<_, f64>(index).map_err(fault)? as u32)
-        };
-        found.all += row.get::<_, u32>(1).map_err(fault)?;
-        found.not_cleared += number(2)?;
-        found.needs_category += number(3)?;
-        let count = number(4)?;
-        found.count += count;
-        total += Money::from_milli(row.get(5).map_err(fault)?);
-        let month: Month = row
-            .get::<_, String>(0)
-            .map_err(fault)?
-            .parse()
-            .map_err(|_| Problem::invalid("The file has a month that is none."))?;
-        if count > 0 {
-            found.months.push(MonthCount {
-                month,
-                title: month_and_year(month),
-                count,
-            });
-        }
-    }
-    found.total = context.amount(total);
 
+    let mut needing: Vec<_> = budget.needs_category().map(|one| one.id).collect();
+    needing.sort_unstable();
     let limit = input.limit.unwrap_or(50).min(500);
     let offset = input.offset.unwrap_or(0);
-    wanted.sql.push(kept.to_owned());
-    let (take, skip) = (wanted.value(limit), wanted.value(offset));
+    let mut months: Vec<(Month, u32)> = Vec::new();
+    let (mut count, mut all, mut needs_category, mut not_cleared) = (0, 0, 0, 0);
+    let (mut total, mut newer) = (Money::ZERO, Money::ZERO);
+    let mut shown = Vec::new();
+    for row in reading.register.newest_first().filter(|row| wanted(row)) {
+        let needs = needing.binary_search(&row.id).is_ok();
+        let uncleared = row.cleared == Cleared::Uncleared;
+        all += 1;
+        needs_category += u32::from(needs);
+        not_cleared += u32::from(uncleared);
+        let kept = match input.show {
+            Show::All | Show::Deleted => true,
+            Show::NeedsCategory => needs,
+            Show::NotCleared => uncleared,
+        };
+        if !kept {
+            continue;
+        }
+        if count < offset {
+            newer += row.amount;
+        } else if count - offset < limit {
+            shown.push(row.id);
+        }
+        count += 1;
+        total += row.amount;
+        let month = row.date.month();
+        match months.last_mut() {
+            Some((last, count)) if *last == month => *count += 1,
+            _ => months.push((month, 1)),
+        }
+    }
+
+    let numbers = serde_json::to_string(&shown).unwrap_or_default();
     let transactions = read_transactions(
-        sql,
+        reading.sql,
         &format!(
-            "SELECT {TRANSACTION} FROM transactions t WHERE {}
-             ORDER BY t.date DESC, t.id DESC LIMIT {take} OFFSET {skip}",
-            wanted.all()
+            "SELECT {TRANSACTION} FROM transactions t WHERE t.id IN (SELECT value FROM json_each(?1))
+             ORDER BY t.date DESC, t.id DESC"
         ),
-        rusqlite::params_from_iter(&wanted.values),
+        [numbers],
     )
     .map_err(problem)?;
-    let shown = u32::try_from(transactions.len()).unwrap_or(u32::MAX);
-    let next = offset.saturating_add(shown);
-    found.next = (shown > 0 && next < found.count).then_some(next);
-    found.transactions = transactions
+    let mut views: Vec<_> = transactions
         .iter()
         .map(|one| context.transaction_view(one))
         .collect();
-
     // What the account held after each, when nothing is left out of the list before them.
+    let alone = input.show == Show::All
+        && of_category.is_none()
+        && of_group.is_none()
+        && of_payee.is_none()
+        && to.is_none()
+        && text.is_none();
     if let (Some(account), true) = (of_account, alone) {
-        let newer: i64 = sql
-            .prepare_cached(
-                "SELECT coalesce(sum(amount), 0) FROM (SELECT amount FROM transactions
-                     WHERE account_id = ?1 AND deleted IS NULL
-                     ORDER BY date DESC, id DESC LIMIT ?2)",
-            )
-            .and_then(|mut newer| {
-                newer.query_row(rusqlite::params![account.id, offset], |row| row.get(0))
-            })
-            .map_err(fault)?;
-        let mut balance = budget.balance(account.id).working - Money::from_milli(newer);
-        for (view, transaction) in found.transactions.iter_mut().zip(&transactions) {
+        let mut balance = budget.balance(account.id).working - newer;
+        for (view, transaction) in views.iter_mut().zip(&transactions) {
             view.balance = Some(context.amount(balance));
             balance -= transaction.amount;
         }
     }
-    Ok(found)
-}
-
-/// Keeps the transactions that have a text in a name or a memo, or its amount.
-fn matching(typed: &str, reading: &Reading<'_>, wanted: &mut Conditions) {
-    let budget = reading.context.budget;
-    let has = |name: &str| fold(name).contains(typed);
-    let payees = budget
-        .payees()
-        .filter(|one| has(&one.name))
-        .map(|one| one.id);
-    let payees = wanted.ids(payees.collect::<Vec<_>>());
-    let named: Vec<_> = budget
-        .accounts()
-        .into_iter()
-        .filter(|one| has(&one.name))
-        .map(|one| one.id)
-        .collect();
-    let accounts = wanted.ids(named);
-    let mut named: Vec<_> = budget
-        .categories()
-        .into_iter()
-        .filter(|one| has(&one.name))
-        .map(|one| one.id)
-        .collect();
-    if has("Ready to assign") {
-        named.push(kanz_core::READY_TO_ASSIGN);
-    }
-    let categories = wanted.ids(named);
-    let memo = wanted.value(format!("%{}%", like(typed)));
-    let mut any = format!(
-        "t.payee_id IN {payees} OR t.transfer_account_id IN {accounts}
-         OR t.search LIKE {memo} ESCAPE '\\'
-         OR t.id IN (SELECT transaction_id FROM transaction_lines WHERE category_id IN {categories})"
-    );
-    let format = reading.context.format();
-    let amount =
-        read_amount(typed, format.numbers).or_else(|_| read_amount(typed, NumberFormat::SpaceDot));
-    if let Ok(amount) = amount {
-        let amount = wanted.value(amount.abs().milli());
-        any.push_str(&format!(" OR abs(t.amount) = {amount}"));
-    }
-    wanted.sql.push(format!("({any})"));
+    let next = offset.saturating_add(u32::try_from(views.len()).unwrap_or(u32::MAX));
+    Ok(Found {
+        count,
+        total: context.amount(total),
+        all,
+        needs_category,
+        not_cleared,
+        months: months
+            .into_iter()
+            .map(|(month, count)| MonthCount {
+                month,
+                title: month_and_year(month),
+                count,
+            })
+            .collect(),
+        next: (!views.is_empty() && next < count).then_some(next),
+        transactions: views,
+    })
 }

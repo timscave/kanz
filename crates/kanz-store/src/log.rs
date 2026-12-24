@@ -374,36 +374,65 @@ pub struct AreaCounts {
     pub accounts: u32,
 }
 
+impl AreaCounts {
+    fn add(&mut self, area: Area, count: u32) {
+        *match area {
+            Area::Transactions => &mut self.transactions,
+            Area::Budget => &mut self.budget,
+            Area::Accounts => &mut self.accounts,
+        } += count;
+    }
+}
+
 /// Changes, newest first, with how many of each area the text and the connection leave.
 pub fn list(sql: &Connection, listing: &Listing) -> Result<(Vec<ChangeHead>, AreaCounts)> {
-    let text = format!("%{}%", like(&fold(&listing.text)));
-    let kept = "(?1 = '%%' OR c.search LIKE ?1 ESCAPE '\\')
-        AND (?2 IS NULL OR c.connection_id = ?2)";
+    let read = |row: &Row<'_>, index| Area::read(row.get_ref(index)?.as_str().unwrap_or_default());
     let mut counts = AreaCounts::default();
-    let mut statement = sql.prepare_cached(&format!(
-        "SELECT c.area, count(*) FROM changes c WHERE {kept} GROUP BY c.area"
-    ))?;
-    let mut rows = statement.query(params![text, listing.connection])?;
+    let text = fold(&listing.text);
+    if text.is_empty() && listing.connection.is_none() {
+        let mut statement =
+            sql.prepare_cached("SELECT area, count(*) FROM changes GROUP BY area")?;
+        let mut rows = statement.query([])?;
+        while let Some(row) = rows.next()? {
+            counts.add(read(row, 0)?, row.get(1)?);
+        }
+        let found = heads(
+            sql,
+            "WHERE ?1 IS NULL OR c.area = ?1 ORDER BY c.id DESC LIMIT ?2 OFFSET ?3",
+            params![listing.area.map(Area::word), listing.limit, listing.offset],
+        )?;
+        return Ok((found, counts));
+    }
+    // Once over the log, for the counts and the page together.
+    let mut statement = sql.prepare_cached(
+        "SELECT id, area, search FROM changes
+         WHERE ?1 IS NULL OR connection_id = ?1 ORDER BY id DESC",
+    )?;
+    let words = memchr::memmem::Finder::new(&text);
+    let mut rows = statement.query([listing.connection])?;
+    let (mut seen, mut page) = (0, Vec::<Id>::new());
     while let Some(row) = rows.next()? {
-        let count = row.get(1)?;
-        match Area::read(row.get_ref(0)?.as_str().unwrap_or_default())? {
-            Area::Transactions => counts.transactions = count,
-            Area::Budget => counts.budget = count,
-            Area::Accounts => counts.accounts = count,
+        // SQLite's own search takes three times as long.
+        if words
+            .find(row.get_ref(2)?.as_bytes().unwrap_or_default())
+            .is_none()
+        {
+            continue;
+        }
+        let area = read(row, 1)?;
+        counts.add(area, 1);
+        if listing.area.is_none_or(|wanted| wanted == area) {
+            if (listing.offset..listing.offset.saturating_add(listing.limit)).contains(&seen) {
+                page.push(row.get(0)?);
+            }
+            seen += 1;
         }
     }
+    let page = serde_json::to_string(&page).unwrap_or_default();
     let found = heads(
         sql,
-        &format!(
-            "WHERE {kept} AND (?3 IS NULL OR c.area = ?3) ORDER BY c.id DESC LIMIT ?4 OFFSET ?5"
-        ),
-        params![
-            text,
-            listing.connection,
-            listing.area.map(Area::word),
-            listing.limit,
-            listing.offset
-        ],
+        "WHERE c.id IN (SELECT value FROM json_each(?1)) ORDER BY c.id DESC",
+        [page],
     )?;
     Ok((found, counts))
 }
@@ -416,18 +445,6 @@ pub fn latest(sql: &Connection, applied: bool) -> Result<Option<ChangeHead>> {
         "WHERE c.applied = 0 ORDER BY c.version DESC LIMIT 1"
     };
     Ok(heads(sql, rest, [])?.pop())
-}
-
-/// A text as the middle of a LIKE pattern, with `\` before what LIKE would read.
-pub fn like(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for letter in text.chars() {
-        if matches!(letter, '%' | '_' | '\\') {
-            escaped.push('\\');
-        }
-        escaped.push(letter);
-    }
-    escaped
 }
 
 /// The changes that touched one of these records after a version, newest first.

@@ -90,15 +90,12 @@ CREATE TABLE transactions (
     kind TEXT NOT NULL,
     transfer_id INTEGER REFERENCES transactions DEFERRABLE INITIALLY DEFERRED,
     transfer_account_id INTEGER REFERENCES accounts DEFERRABLE INITIALLY DEFERRED,
-    deleted TEXT,
-    -- The memos, folded for search. NULL when there is none.
-    search TEXT
+    deleted TEXT
 ) STRICT;
 
 CREATE INDEX transactions_by_date ON transactions (date, id) WHERE deleted IS NULL;
 CREATE INDEX transactions_by_account ON transactions (account_id, date, id) WHERE deleted IS NULL;
 CREATE INDEX transactions_by_payee ON transactions (payee_id, date, id) WHERE deleted IS NULL;
-CREATE INDEX transactions_by_memo ON transactions (search, id) WHERE search IS NOT NULL;
 CREATE INDEX transactions_to_clear ON transactions (account_id, cleared, date, id)
     WHERE deleted IS NULL AND cleared <> 'reconciled';
 CREATE INDEX transactions_deleted ON transactions (deleted, id) WHERE deleted IS NOT NULL;

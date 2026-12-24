@@ -2,7 +2,7 @@
 
 use kanz_core::{
     AccountMonth, Balance, Budget, Change, Entity, Id, LastUse, Line, Money, MonthFlow, Snapshot,
-    Touched, Transaction, Transfer, fold, from_number, to_number,
+    Touched, Transaction, Transfer, from_number, to_number,
 };
 use rusqlite::types::{Value as Sql, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -301,22 +301,16 @@ fn write_transaction(
     transaction: &Transaction,
     before: Option<&Transaction>,
 ) -> Result<()> {
-    let memos: Vec<&str> = std::iter::once(transaction.memo.as_str())
-        .chain(transaction.lines.iter().map(|line| line.memo.as_str()))
-        .filter(|memo| !memo.is_empty())
-        .collect();
-    let search = (!memos.is_empty()).then(|| fold(&memos.join(" ")));
     connection
         .prepare_cached(
             "INSERT INTO transactions (id, date, account_id, payee_id, memo, amount, cleared, kind,
-                 transfer_id, transfer_account_id, deleted, search)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 transfer_id, transfer_account_id, deleted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT (id) DO UPDATE SET date = excluded.date, account_id = excluded.account_id,
                  payee_id = excluded.payee_id, memo = excluded.memo, amount = excluded.amount,
                  cleared = excluded.cleared, kind = excluded.kind,
                  transfer_id = excluded.transfer_id,
-                 transfer_account_id = excluded.transfer_account_id, deleted = excluded.deleted,
-                 search = excluded.search",
+                 transfer_account_id = excluded.transfer_account_id, deleted = excluded.deleted",
         )?
         .execute(params![
             transaction.id,
@@ -330,7 +324,6 @@ fn write_transaction(
             transaction.transfer.map(|other| other.transaction),
             transaction.transfer.map(|other| other.account),
             transaction.deleted.map(|date| date.to_string()),
-            search,
         ])?;
     let same_lines = before.is_some_and(|before| {
         before.lines == transaction.lines

@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::details::details;
 use crate::log::{ChangeDetail, Choice, GetChangeInput, RedoInput, UndoInput, store_area, view};
+use crate::register::Register;
 use crate::registry::{Reading, Run, operation};
 use crate::{Clock, Door, Envelope, Limits, NextStep, SqlLedger, WriteResult, problem};
 
@@ -58,12 +59,19 @@ pub struct Commands {
     clock: Clock,
     limits: RwLock<Limits>,
     store: Mutex<Store>,
-    /// The budget of the latest version, for reads while a write runs.
-    budget: RwLock<Arc<Budget>>,
+    /// The latest version, for reads while a write runs.
+    latest: RwLock<Latest>,
     readers: Mutex<Vec<Connection>>,
     follower: OnceLock<Follower>,
     /// The day interest was last looked at.
     looked: Mutex<Option<Date>>,
+}
+
+/// The budget and its register at one version.
+#[derive(Clone)]
+struct Latest {
+    budget: Arc<Budget>,
+    register: Arc<Register>,
 }
 
 /// More are opened when more reads run at once, and closed after.
@@ -92,7 +100,10 @@ impl Commands {
             path: path.to_owned(),
             clock,
             limits: RwLock::new(limits),
-            budget: RwLock::new(store.budget()),
+            latest: RwLock::new(Latest {
+                budget: store.budget(),
+                register: Arc::new(Register::load(store.connection()).map_err(problem)?),
+            }),
             store: Mutex::new(store),
             readers: Mutex::new(Vec::new()),
             follower: OnceLock::new(),
@@ -118,13 +129,30 @@ impl Commands {
     }
 
     pub fn budget(&self) -> Arc<Budget> {
-        Arc::clone(&self.budget.read().unwrap_or_else(PoisonError::into_inner))
+        self.latest().budget
+    }
+
+    fn latest(&self) -> Latest {
+        self.latest
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The store, for what is no operation: connections, copies and checks. No write runs while it
     /// is held.
     pub fn store(&self) -> impl std::ops::DerefMut<Target = Store> + '_ {
         held(&self.store)
+    }
+
+    /// Everything wrong with the books: the file against its log, and the memory against the file.
+    pub fn check(&self) -> Result<Vec<String>, Problem> {
+        let store = held(&self.store);
+        let mut problems = store.check().map_err(problem)?.problems;
+        if *self.latest().register != Register::load(store.connection()).map_err(problem)? {
+            problems.push("The register in memory is not what the file says.".to_owned());
+        }
+        Ok(problems)
     }
 
     pub fn start(&self) -> Result<Start, Problem> {
@@ -210,15 +238,15 @@ impl Commands {
         sql: &Connection,
         read: impl FnOnce(&Reading<'_>) -> Result<T, Problem>,
     ) -> Result<T, Problem> {
-        let budget = loop {
+        let Latest { budget, register } = loop {
             sql.execute_batch("BEGIN").map_err(sql_problem)?;
             let version: i64 = sql
                 .prepare_cached("SELECT coalesce(max(version), 0) FROM applications")
                 .and_then(|mut version| version.query_row([], |row| row.get(0)))
                 .map_err(sql_problem)?;
-            let budget = self.budget();
-            if u64::try_from(version) == Ok(budget.version) {
-                break budget;
+            let latest = self.latest();
+            if u64::try_from(version) == Ok(latest.budget.version) {
+                break latest;
             }
             // A write is between the file and the memory.
             sql.execute_batch("COMMIT").map_err(sql_problem)?;
@@ -234,6 +262,7 @@ impl Commands {
                 next_id: 0,
             },
             sql,
+            register: &register,
             clock: &self.clock,
         })
     }
@@ -428,7 +457,11 @@ impl Commands {
     /// Makes what was written the budget everyone reads, and tells the follower.
     fn publish(&self, applied: Vec<Applied>, did: &str) {
         for one in applied {
-            *self.budget.write().unwrap_or_else(PoisonError::into_inner) = one.budget;
+            {
+                let mut latest = self.latest.write().unwrap_or_else(PoisonError::into_inner);
+                Arc::make_mut(&mut latest.register).apply(&one.changes);
+                latest.budget = one.budget;
+            }
             if let Some(follower) = self.follower.get() {
                 follower(Arc::new(Published {
                     version: one.version,

@@ -9,6 +9,7 @@ use schemars::Schema;
 use serde_json::Value;
 
 use crate::envelope::Envelope;
+use crate::register::Register;
 use crate::transactions::{FindTransactionsInput, Found, find_transactions};
 use crate::{Clock, WriteResult, log};
 
@@ -16,6 +17,7 @@ use crate::{Clock, WriteResult, log};
 pub struct Reading<'a> {
     pub context: Context<'a>,
     pub sql: &'a Connection,
+    pub register: &'a Register,
     pub clock: &'a Clock,
 }
 

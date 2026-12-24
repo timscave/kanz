@@ -101,11 +101,11 @@ const save = async () => {
 |---|---|
 | `useRead(name, input)` | `data` or `problem`. Of the file, also `waiting`, and no `data` at first |
 | `useLines(name, input)` | the `lines` of `find_transactions` or `list_changes`, and `more` for the `onEnd` of a `VirtualList` |
-| `useWrite()` | `run(name, input, { basedOn, quiet })`. `quiet` leaves the notice out |
+| `useWrite()` | `run(name, input, { basedOn, quiet })`. `quiet` leaves the notice out, or answers for a problem whether to |
 | `usePreview(name, input)` | the `result` of a write that is not done, or its `problem`. Nothing without an input |
 | `useOpened()` | what had been seen when the form opened: with it as `basedOn`, a change of the same thing by another since then refuses the write |
 | `useAmount(text)` | the amount in a field, or what is wrong with it |
-| `useDay(date)`, `useMonth(month)` | a date in words; a month in words, with the ones around it |
+| `useDay(date)`, `useMonth(month)` | a date in words, `short` without the weekday; a month in words, with the ones around it |
 | `useMonths(count, from)` | months in a row, for a calendar or a list to choose from |
 | `useToday()`, `useSettings()` | today by the server's clock; the currency and the formats |
 | `useStatus()` | the file, the connected apps, the limits, the last check and the copies. Asked each time it is shown |
@@ -137,8 +137,8 @@ stand-in for the server in it, and a build for use has only the first.
 
 The same store, with `mock/MockServer.ts` in the place of HTTP. Writes are planned and applied by the
 rules, so they are real, and are gone when the page is loaded again. The answers that need the file
-are recorded from the real operations on the sample budget, on 2026-12-15. They do not change after a
-write.
+are recorded from the real operations on the sample budget, on 2026-12-15. A write changes one thing
+in them: a change of History that is undone or redone says so.
 
 To record one more, add the call to a file of your screen in `mock/calls/`, then write the answers:
 
@@ -151,9 +151,9 @@ To record one more, add the call to a file of your screen in `mock/calls/`, then
 KANZ_WRITE=1 cargo test -p kanz-wasm --test recorded
 ```
 
-`each` makes the call once for every `account`, `category` or `change`. A list is recorded whole and
-the mock cuts the pages, so leave `limit` and `offset` out. Without `KANZ_WRITE` the test fails when a
-recording is not what the server answers.
+`each` makes the call once for every `account`, `group`, `category` or `change`. A list is recorded
+whole and the mock cuts the pages, so leave `limit` and `offset` out. Without `KANZ_WRITE` the test
+fails when a recording is not what the server answers.
 
 ## Parts
 
@@ -165,7 +165,7 @@ the gallery shows every one in every state.
   part takes it as `colour` and its CSS reads it as `var(--h)`.
 - **Rows.** `Row` is a line of any list. A button under the whole line opens it, so that a row can
   also hold a field or another button: say so with `holds`, or a screen reader will not find it.
-  `RowName`, `RowWords` and `RowFigure` are its usual cells.
+  `RowName`, `RowWords` and `RowFigure` are its usual cells. With `to` it is a link instead.
 - **Lists.** `List` is for rows that are all drawn, headings among them. `VirtualList` is for long
   ones, and draws only the lines in view. In both, Tab stops once, and Up, Down, Home and End walk.
 - **The band** takes the focus when it opens and gives it back when it closes. Give it the `key` of
@@ -198,6 +198,8 @@ differences in red.
 | `npm run compare -- --frame budget` | the sidebar alone |
 | `npm run compare -- --scene budget-open` | the mock made of the shared parts, from the gallery |
 
+`scripts/compare.mjs` has the address of each mock, and what a person did to reach its state.
+
 A mock longer than the window has Settings lower than the page, which keeps it in view.
 
 ## The screens
@@ -224,6 +226,34 @@ one. `?show=needed` leaves what needs more this month.
 - A line of the plan that can be changed is a button over the whole line.
 - A payment links to its `other_side`: the transaction of the budget account, which Spending lists.
 
+### Reports
+
+`/reports?group=` and `?category=` are the levels, `?show=income` the second tab, `?month=` the month
+that is chosen and `?last=` the last month of the six. An address with none of them is this month at
+the top. `spending_report` and `income_report` are computed in the page; only the transactions wait
+for the server.
+
+- The sentences under the figure are the `said` of the reports, one for each month, and the periods to
+  choose from their `periods`. The page only draws heights from `milli`.
+- The rows keep their order when another month is chosen, so that nothing moves under the pointer.
+- The columns are buttons that lie over a drawing. What the chart and the small bars show is also a
+  table for a screen reader. The chart of the second tab is one picture: its list has every figure.
+- Another level takes away the row that was used. The focus goes to the name of the new level, and on
+  the way up to the row one came from.
+
+### History
+
+`?show=`, `?text=` and `?month=` narrow the list, and `?open=` is the change in the band. What is typed
+goes to the address a moment after the last key, in the same entry, so Back does not go through it
+letter by letter.
+
+- `get_change` has all the words of the band: `title` and `words` are the sentence in two, `taking_back`
+  says what Undo or Redo does, and `choices` what each choice does when later changes need this one.
+- Undo in a line runs at once. When the answer is `needs_choice` there is no notice: the change opens,
+  and the band has the choice.
+- Undo in a line is out of the tab order, which would stop at thousands of them. From the keyboard,
+  Enter opens the change, where the same button is.
+
 ## Tests
 
 - Beside each part: its keys, its focus and what a screen reader is told, in jsdom.
@@ -234,9 +264,9 @@ one. `?show=needed` leaves what needs more this month.
   writer, in any order, end in the budget the server has, and never show a change twice.
 - `crates/kanz-wasm/tests/predictions.rs`: every write of the sample budget, planned as the page does,
   says and changes what the server did.
-- `*.timing.test.tsx`: a keystroke in a select list, in a list of 30 000 lines and in a form with a
-  preview takes less than 16 ms, and so does showing a write on a budget of five years; a read of the
-  page takes less than 5 ms. They run one at a time, with the loose bound unless
-  `KANZ_REQUIRE_TIME_BUDGETS=1`.
+- `*.timing.test.tsx`: a keystroke in a select list, in a list of 30 000 lines, in the search of
+  History and in a form with a preview takes less than 16 ms, and so does showing a write on a budget
+  of five years; a read of the page takes less than 5 ms. They run one at a time, with the loose bound
+  unless `KANZ_REQUIRE_TIME_BUDGETS=1`.
 - `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and
   no address outside.

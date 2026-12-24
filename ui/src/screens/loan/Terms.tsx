@@ -1,20 +1,19 @@
-import { type FormEvent, type ReactNode, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { Actions, Band, BandTitle, Facts, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { type LoanFields, LoanTerms, termsOf } from "../../parts/LoanTerms";
 import { MONTHS_AHEAD, MonthField } from "../../parts/MonthField";
 import { Says } from "../../parts/Says";
-import { Select } from "../../parts/Select";
 import {
   type LoanView,
   type Preview,
   useMonths,
   useOpened,
   usePreview,
-  useRead,
   useSettings,
   useWrite,
 } from "../../store";
+import { PaidFrom } from "./PaidFrom";
 
 const COLUMNS =
   "clamp(150px, 28.6vw - 136px, 230px) minmax(0, 1fr) clamp(180px, 25vw - 70px, 250px)";
@@ -30,15 +29,6 @@ export function TermsBand({ view, onClose }: FormProps) {
   const { currency } = useSettings();
   const opened = useOpened();
   const run = useWrite();
-  const groups = useRead("get_month", {}).data?.groups;
-  const categories = useMemo(
-    () =>
-      groups
-        ?.flatMap((group) => group.categories)
-        .filter((one) => !one.hidden || one.id === loan.category?.id)
-        .map(({ id, name, colour }) => ({ id, name, colour })) ?? [],
-    [groups, loan],
-  );
   const [before] = useState<LoanFields>({
     kind: loan.kind,
     rate: rate_text?.replace("%", "") ?? "",
@@ -77,17 +67,7 @@ export function TermsBand({ view, onClose }: FormProps) {
         startAt={fields.kind === "interest" ? "payment" : "who"}
       />
       {fields.kind !== "lent" && (
-        <Actions>
-          <span className="loan-words">Payments come out of</span>
-          <Select
-            look="line"
-            label="Category"
-            options={categories}
-            value={category ?? null}
-            placeholder="No category yet"
-            onChange={(id) => setCategory(Number(id))}
-          />
-        </Actions>
+        <PaidFrom value={category} onChange={setCategory} now={loan.category?.id} />
       )}
     </FormBand>
   );

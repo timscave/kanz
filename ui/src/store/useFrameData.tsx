@@ -8,9 +8,9 @@ import { useFromStore, useStore } from "./context";
 import { useRead } from "./hooks";
 
 type Opens = Readonly<Record<string, ComponentType<OverProps>>>;
-const OVER = { search: Search, account: AddAccount } satisfies Opens;
+const OVER = { search: Search } satisfies Opens;
 /** In the band of the screen that is shown. */
-const IN_BAND = { transaction: AddTransaction } satisfies Opens;
+const IN_BAND = { transaction: AddTransaction, account: AddAccount } satisfies Opens;
 
 /** What the frame shows and does, from the store. */
 export function useFrameData(): FrameData {

@@ -1,0 +1,618 @@
+//! The operations as every door calls them: what they refuse, what they answer, and that nothing
+//! they do is a dead end.
+
+use jiff::tz::TimeZone;
+use kanz_commands::{Caller, Clock, Commands, Door, Limits, sample};
+use kanz_core::Date;
+use kanz_ops::{Code, Problem};
+use serde_json::{Value, json};
+
+struct Budget {
+    commands: Commands,
+    _folder: tempfile::TempDir,
+}
+
+const AGENT: Caller = Caller {
+    door: Door::Mcp,
+    connection: Some(1),
+};
+
+impl Budget {
+    fn sample() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let commands = sample::seed(&folder.path().join("kanz.db"), TimeZone::UTC).unwrap();
+        Self {
+            commands,
+            _folder: folder,
+        }
+    }
+
+    fn empty() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let clock = Clock::fixed(TimeZone::UTC, 0);
+        clock.set("2026-12-15".parse().unwrap(), 9, 0);
+        let commands =
+            Commands::open(&folder.path().join("kanz.db"), clock, Limits::default()).unwrap();
+        Self {
+            commands,
+            _folder: folder,
+        }
+    }
+
+    fn call(&self, name: &str, input: Value) -> Result<Value, Problem> {
+        let answer = self.commands.call(name, input, Caller::OWNER);
+        let report = self.commands.store().check().unwrap();
+        assert!(
+            report.problems.is_empty(),
+            "after {name}: {:?}",
+            report.problems
+        );
+        answer
+    }
+
+    fn done(&self, name: &str, input: Value) -> Value {
+        self.call(name, input)
+            .unwrap_or_else(|problem| panic!("{name}: {problem}"))
+    }
+
+    fn refused(&self, name: &str, input: Value) -> Problem {
+        let before = self.commands.budget().version;
+        let problem = self.call(name, input).unwrap_err();
+        assert_eq!(
+            self.commands.budget().version,
+            before,
+            "a refusal writes nothing"
+        );
+        problem
+    }
+
+    fn available(&self, category: &str) -> i64 {
+        let one = self.done("get_category", json!({ "category": category }));
+        one["category"]["available"]["milli"].as_i64().unwrap() / 1000
+    }
+
+    fn ready(&self) -> i64 {
+        self.done("get_overview", json!({}))["ready_to_assign"]["milli"]
+            .as_i64()
+            .unwrap()
+            / 1000
+    }
+
+    fn balance(&self, account: &str) -> String {
+        let setup = self.done("get_setup", json!({}));
+        let all = setup["accounts"].as_array().unwrap();
+        let one = all.iter().find(|one| one["name"] == account).unwrap();
+        text(&one["balance"])
+    }
+}
+
+fn text(value: &Value) -> String {
+    value["text"]
+        .as_str()
+        .unwrap_or_default()
+        .replace('\u{202f}', " ")
+}
+
+fn did(result: &Value) -> String {
+    result["did"].as_str().unwrap().replace('\u{202f}', " ")
+}
+
+fn said(problem: &Problem) -> String {
+    problem.to_string().replace('\u{202f}', " ")
+}
+
+#[test]
+fn a_write_says_what_it_did_and_how_to_take_it_back() {
+    let budget = Budget::sample();
+    let result = budget.done(
+        "move_money",
+        json!({"from": "vacation", "to": "eating out", "amount": 120, "patch": true}),
+    );
+    assert_eq!(did(&result), "Moved 120.00 from Vacation to Eating out");
+    let effect = &result["effect"];
+    assert_eq!(
+        effect["ready_to_assign"]["before"],
+        effect["ready_to_assign"]["after"]
+    );
+    let moved: Vec<_> = effect["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| {
+            (
+                one["name"].as_str().unwrap(),
+                text(&one["before"]),
+                text(&one["after"]),
+            )
+        })
+        .collect();
+    assert_eq!(
+        moved,
+        [
+            ("Eating out", "−120.00".to_owned(), "0.00".to_owned()),
+            ("Vacation", "6 200.00".to_owned(), "6 080.00".to_owned()),
+        ]
+    );
+    assert_eq!(effect["accounts"], json!([]));
+    assert_eq!(result["patch"].as_array().unwrap().len(), 2);
+    assert_eq!(result["undo"]["operation"], "undo");
+
+    let undone = budget.done("undo", json!({"change": result["undo"]["change"]}));
+    assert_eq!(
+        did(&undone),
+        "Undone: Moved 120.00 from Vacation to Eating out"
+    );
+    assert_eq!(undone["undo"]["operation"], "redo");
+    assert_eq!(budget.available("Vacation"), 6200);
+    budget.done("redo", json!({}));
+    assert_eq!(budget.available("Vacation"), 6080);
+}
+
+#[test]
+fn a_dry_run_tells_the_effect_and_changes_nothing() {
+    let budget = Budget::sample();
+    let before = budget.commands.budget();
+    let result = budget.done(
+        "cover_overspending",
+        json!({"category": "Eating out", "dry_run": true}),
+    );
+    assert_eq!(result["dry_run"], true);
+    assert_eq!(result["change"], Value::Null);
+    assert_eq!(
+        text(&result["effect"]["ready_to_assign"]["after"]),
+        "1 130.00"
+    );
+    let undo = budget.done("undo", json!({"dry_run": true}));
+    assert_eq!(text(&undo["effect"]["accounts"][0]["after"]), "1 870.00");
+    assert_eq!(budget.commands.budget().version, before.version);
+    assert_eq!(budget.commands.budget().snapshot(), before.snapshot());
+}
+
+#[test]
+fn a_write_sent_twice_with_its_key_happens_once() {
+    let budget = Budget::sample();
+    let coffee = json!({
+        "amount": 25, "payee": "Café du coin", "account": "Cash", "idempotency_key": "one"
+    });
+    let first = budget.done("add_transaction", coffee.clone());
+    assert_eq!(first, budget.done("add_transaction", coffee));
+    assert_eq!(budget.balance("Cash"), "1 725.00");
+    let other = budget.refused(
+        "add_transaction",
+        json!({"amount": 30, "account": "Cash", "idempotency_key": "one"}),
+    );
+    assert_eq!(other.code, Code::KeyReused);
+
+    let undo = json!({"change": first["change"], "idempotency_key": "two"});
+    let undone = budget.done("undo", undo.clone());
+    assert_eq!(undone, budget.done("undo", undo));
+    assert_eq!(budget.balance("Cash"), "1 750.00");
+}
+
+#[test]
+fn a_write_based_on_an_old_version_is_refused_with_what_changed() {
+    let budget = Budget::sample();
+    let seen = budget.commands.budget().version;
+    budget.done("assign", json!({"category": "Fuel", "add": 50}));
+    // Another category: nothing in the way.
+    budget.done(
+        "assign",
+        json!({"category": "Books", "add": 5, "based_on": seen}),
+    );
+    let stale = budget.refused(
+        "assign",
+        json!({"category": "Fuel", "add": 10, "based_on": seen}),
+    );
+    assert_eq!(stale.code, Code::Stale);
+    assert_eq!(stale.changes[0].did, "Assigned 50.00 to Fuel");
+}
+
+#[test]
+fn names_are_found_or_come_back_with_candidates() {
+    let budget = Budget::sample();
+    let result = budget.done("assign", json!({"category": "GROCERIES", "add": 1}));
+    assert_eq!(did(&result), "Assigned 1.00 to Groceries");
+    let several = budget.refused("assign", json!({"category": "insurance", "add": 1}));
+    assert_eq!(several.code, Code::Ambiguous);
+    let names: Vec<_> = several
+        .candidates
+        .iter()
+        .map(|one| one.name.as_str())
+        .collect();
+    assert_eq!(names, ["Home insurance", "Car insurance"]);
+    let none = budget.refused("assign", json!({"category": "Grocries", "add": 1}));
+    assert_eq!(none.code, Code::NotFound);
+    assert_eq!(none.candidates[0].name, "Groceries");
+    let missing = budget.refused("move_money", json!({"from": "Fuel", "to": "Books"}));
+    assert_eq!(missing.message, "\"amount\" is missing.");
+    let unknown = budget.refused("assign", json!({"category": "Fuel", "addd": 1}));
+    assert_eq!(unknown.code, Code::InvalidInput);
+}
+
+#[test]
+fn a_payee_brings_its_usual_category() {
+    let budget = Budget::sample();
+    let result = budget.done(
+        "add_transaction",
+        json!({"amount": "120+35.50", "payee": "marche central", "account": "Cash"}),
+    );
+    assert_eq!(did(&result), "Added −155.50 at Marché central in Groceries");
+    let new = budget.done(
+        "add_transaction",
+        json!({"amount": 18, "payee": "Kiosque", "account": "Cash"}),
+    );
+    assert_eq!(did(&new), "Added −18.00 at Kiosque, with no category yet");
+    assert_eq!(budget.done("get_overview", json!({}))["to_do"]["count"], 10);
+    // Undoing takes the new payee away too.
+    budget.done("undo", json!({"change": new["change"]}));
+    let found = budget.done("search", json!({"text": "kiosque"}));
+    assert_eq!(found["payees"], json!([]));
+}
+
+#[test]
+fn a_split_has_to_add_up() {
+    let budget = Budget::sample();
+    let splits = |second: i64| {
+        json!({"amount": 100, "payee": "Supermarché", "account": "Cash", "splits": [
+            {"category": "Groceries", "amount": 60}, {"category": "Household", "amount": second}
+        ]})
+    };
+    budget.refused("add_transaction", splits(30));
+    budget.done("add_transaction", splits(40));
+    assert_eq!(budget.available("Household"), 30);
+}
+
+#[test]
+fn a_reconciled_transaction_is_locked_until_it_is_unlocked() {
+    let budget = Budget::sample();
+    let found = budget.done("find_transactions", json!({"text": "station", "limit": 1}));
+    let id = &found["transactions"][0]["id"];
+    assert_eq!(found["transactions"][0]["cleared"], "reconciled");
+    let locked = budget.refused(
+        "edit_transaction",
+        json!({"transaction": id, "amount": 310}),
+    );
+    assert_eq!(locked.code, Code::Locked);
+    let locked = budget.refused("delete_transaction", json!({"transaction": id}));
+    assert_eq!(locked.code, Code::Locked);
+    // What does not move money can change.
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": id, "memo": "Half a tank"}),
+    );
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": id, "amount": 310, "unlock": true}),
+    );
+    assert_eq!(budget.balance("Current account"), "14 310.00");
+}
+
+#[test]
+fn a_deleted_transaction_can_be_restored_for_thirty_days() {
+    let budget = Budget::sample();
+    let found = budget.done(
+        "find_transactions",
+        json!({"text": "librairie", "limit": 1}),
+    );
+    let id = found["transactions"][0]["id"].clone();
+    budget.done("delete_transaction", json!({"transaction": id}));
+    assert_eq!(budget.available("Books"), 80);
+    let deleted = budget.done("find_transactions", json!({"show": "deleted"}));
+    assert_eq!(deleted["count"], 1);
+    budget.done("restore_transaction", json!({"transaction": id}));
+    assert_eq!(budget.available("Books"), 35);
+
+    budget.done("delete_transaction", json!({"transaction": id}));
+    budget
+        .commands
+        .clock()
+        .set(Date::new(2027, 1, 20).unwrap(), 9, 0);
+    // The new year's interest first.
+    budget.done("get_overview", json!({}));
+    budget.refused("restore_transaction", json!({"transaction": id}));
+}
+
+#[test]
+fn fund_targets_never_gives_more_than_there_is() {
+    let budget = Budget::sample();
+    budget.done("assign", json!({"category": "Vacation", "add": 750}));
+    assert_eq!(budget.ready(), 500);
+    let result = budget.done("fund_targets", json!({}));
+    assert_eq!(text(&result["effect"]["ready_to_assign"]["after"]), "0.00");
+    // Overspent categories are covered, not funded.
+    assert_eq!(budget.available("Eating out"), -120);
+    let nothing = budget.refused("fund_targets", json!({}));
+    assert_eq!(nothing.code, Code::Refused);
+}
+
+#[test]
+fn overspending_is_covered_from_where_it_is_said() {
+    let budget = Budget::sample();
+    budget.done(
+        "cover_overspending",
+        json!({"category": "Eating out", "from": "Vacation"}),
+    );
+    assert_eq!(
+        (budget.available("Vacation"), budget.available("Eating out")),
+        (6080, 0)
+    );
+    let result = budget.done("cover_overspending", json!({}));
+    assert_eq!(
+        did(&result),
+        "Covered Software subscriptions with 66.00 from Ready to assign"
+    );
+    assert_eq!(budget.ready(), 1250 - 66);
+}
+
+#[test]
+fn a_goal_is_set_changed_paused_and_removed() {
+    let budget = Budget::sample();
+    let target = |budget: &Budget| {
+        budget.done("get_category", json!({"category": "New laptop"}))["category"]["target"].clone()
+    };
+    assert_eq!(text(&target(&budget)["monthly"]), "600.00");
+    let result = budget.done(
+        "set_goal",
+        json!({"category": "New laptop", "amount": 9200, "by": "2028-05"}),
+    );
+    assert_eq!(
+        did(&result),
+        "Changed the New laptop goal to 9 200.00 by May 2028"
+    );
+    assert_eq!(text(&target(&budget)["monthly"]), "400.00");
+    budget.done(
+        "set_goal",
+        json!({"category": "New laptop", "paused": true}),
+    );
+    assert_eq!(target(&budget)["state"], "paused");
+    budget.done(
+        "set_goal",
+        json!({"category": "New laptop", "paused": false}),
+    );
+    budget.done(
+        "set_goal",
+        json!({"category": "New laptop", "remove": true}),
+    );
+    assert_eq!(target(&budget), Value::Null);
+    assert_eq!(budget.available("New laptop"), 2400);
+    let new = json!({"category": "Bicycle", "group": "Goals", "amount": 1200, "by": "2027-06"});
+    budget.done("set_goal", new);
+    assert_eq!(budget.available("Bicycle"), 0);
+}
+
+#[test]
+fn a_reconcile_that_differs_asks_and_undoes_in_one_step() {
+    let budget = Budget::sample();
+    let differs = budget.refused("reconcile", json!({"account": "Cash", "balance": 1920}));
+    assert_eq!(differs.code, Code::Differs);
+    assert!(said(&differs).contains("35.00"), "{differs}");
+    let result = budget.done(
+        "reconcile",
+        json!({"account": "Cash", "balance": 1920, "adjust": true}),
+    );
+    assert_eq!(did(&result), "Reconciled Cash at 1 920.00");
+    assert_eq!(budget.ready(), 1215);
+    assert_eq!(budget.balance("Cash"), "1 715.00");
+    let count = |budget: &Budget| {
+        let of_cash = json!({"account": "Cash", "month": "2026-12"});
+        budget.done("find_transactions", of_cash)["count"].clone()
+    };
+    assert_eq!(count(&budget), 14);
+    budget.done("undo", json!({}));
+    assert_eq!(count(&budget), 13);
+    assert_eq!(
+        (budget.ready(), budget.balance("Cash").as_str()),
+        (1250, "1 750.00")
+    );
+    let found = budget.done(
+        "find_transactions",
+        json!({"text": "librairie", "limit": 1}),
+    );
+    assert_eq!(found["transactions"][0]["cleared"], "cleared");
+}
+
+#[test]
+fn a_loan_is_paid_from_its_category_and_never_too_much() {
+    let budget = Budget::sample();
+    let more = budget.refused(
+        "record_loan_payment",
+        json!({"loan": "Family loan", "amount": 15001}),
+    );
+    assert_eq!(
+        said(&more),
+        "That is more than you owe. Enter 15 000.00 or less."
+    );
+    let result = budget.done(
+        "record_loan_payment",
+        json!({"loan": "Family loan", "amount": 1500}),
+    );
+    assert_eq!(
+        did(&result),
+        "Recorded a payment of 1 500.00 on Family loan"
+    );
+    assert_eq!(budget.available("Family loan"), 0);
+    assert_eq!(budget.balance("Family loan"), "−13 500.00");
+    // What a friend pays back can be given a job.
+    budget.done(
+        "record_loan_payment",
+        json!({"loan": "Lent to a friend", "amount": 1000}),
+    );
+    assert_eq!(budget.ready(), 2250);
+}
+
+#[test]
+fn interest_is_added_on_the_first_by_itself() {
+    let budget = Budget::sample();
+    budget
+        .commands
+        .clock()
+        .set(Date::new(2027, 2, 3).unwrap(), 8, 0);
+    let changes = budget.done("list_changes", json!({"text": "interest", "limit": 2}));
+    let first = &changes["changes"][0];
+    assert_eq!(first["automatic"], true);
+    assert_eq!(first["can_undo"], false);
+    // January and February, one change each: 48 500.00 at 6.5% a year.
+    assert_eq!(
+        did(&changes["changes"][1]),
+        "Interest of 262.71 added to Car loan"
+    );
+    budget.refused("undo", json!({"change": first["id"]}));
+}
+
+#[test]
+fn deleting_a_category_moves_what_it_has() {
+    let budget = Budget::sample();
+    let delete = json!({"action": "delete", "what": "category", "target": "Fuel"});
+    let where_to = budget.refused("manage_setup", delete);
+    assert!(where_to.next.is_some());
+    budget.done(
+        "manage_setup",
+        json!({"action": "delete", "what": "category", "target": "Fuel", "into": "Parking and tolls"}),
+    );
+    assert_eq!(budget.available("Parking and tolls"), 36 + 190);
+    budget.done("undo", json!({}));
+    assert_eq!(
+        (
+            budget.available("Parking and tolls"),
+            budget.available("Fuel")
+        ),
+        (36, 190)
+    );
+}
+
+#[test]
+fn a_change_later_ones_depend_on_asks_what_to_do() {
+    let budget = Budget::sample();
+    let made = budget.done(
+        "manage_setup",
+        json!({"action": "add", "what": "category", "name": "Bicycle", "group": "Fun"}),
+    );
+    budget.done("assign", json!({"category": "Bicycle", "add": 100}));
+    let one = json!({"change": made["change"]});
+    let detail = budget.done("get_change", one.clone());
+    assert_eq!(detail["depends"][0]["did"], "Assigned 100.00 to Bicycle");
+    let choose = budget.refused("undo", one);
+    assert_eq!(choose.code, Code::NeedsChoice);
+    let undone = budget.done(
+        "undo",
+        json!({"change": made["change"], "choice": "undo_later"}),
+    );
+    assert_eq!(
+        undone["effect"]["notes"][0],
+        "Also undone: Assigned 100.00 to Bicycle."
+    );
+    assert_eq!(budget.ready(), 1250);
+}
+
+#[test]
+fn history_tells_what_a_change_did() {
+    let budget = Budget::sample();
+    let changes = budget.done("list_changes", json!({"area": "budget", "limit": 1}));
+    let detail = budget.done("get_change", json!({"change": changes["changes"][0]["id"]}));
+    let moved = &detail["effect"]["categories"][0];
+    assert_eq!(moved["name"], "Groceries");
+    assert_eq!(
+        (text(&moved["before"]), text(&moved["after"])),
+        ("160.00".into(), "460.00".into())
+    );
+    assert_eq!(
+        detail["taking_back"]
+            .as_str()
+            .unwrap()
+            .replace('\u{202f}', " "),
+        "Undoing puts 300.00 back in Eating out. Nothing after it depends on it."
+    );
+    assert_eq!(detail["details"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_figure_is_explained_by_parts_that_add_up() {
+    let budget = Budget::sample();
+    for input in [
+        json!({}),
+        json!({"category": "Groceries"}),
+        json!({"account": "Cash"}),
+    ] {
+        let explained = budget.done("explain", input);
+        let sum: i64 = explained["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|part| part["amount"]["milli"].as_i64().unwrap())
+            .sum();
+        assert_eq!(
+            sum,
+            explained["amount"]["milli"].as_i64().unwrap(),
+            "{explained}"
+        );
+    }
+}
+
+#[test]
+fn a_connected_app_has_limits_and_the_owner_none() {
+    let budget = Budget::sample();
+    let big = json!({"amount": 6000, "account": "Current account", "category": "Vacation"});
+    let over = budget
+        .commands
+        .call("add_transaction", big.clone(), AGENT)
+        .unwrap_err();
+    assert_eq!(over.code, Code::OverLimit);
+    assert_eq!(over.next.as_deref(), Some("Make the change in the app."));
+    for _ in 0..120 {
+        budget
+            .commands
+            .call("assign", json!({"category": "Fuel", "add": 1}), AGENT)
+            .unwrap();
+    }
+    let one = json!({"category": "Fuel", "add": 1});
+    let often = budget
+        .commands
+        .call("assign", one.clone(), AGENT)
+        .unwrap_err();
+    assert_eq!(often.code, Code::OverLimit);
+    budget.done("assign", one);
+    budget.done("add_transaction", big);
+    let clock = budget.commands.clock();
+    clock.set("2026-12-15".parse().unwrap(), 11, 0);
+    budget
+        .commands
+        .call("assign", json!({"category": "Fuel", "add": 1}), AGENT)
+        .unwrap();
+}
+
+#[test]
+fn a_new_budget_starts_with_a_currency_and_an_account() {
+    let budget = Budget::empty();
+    let settings = budget.done("get_settings", json!({}));
+    assert_eq!(settings["started"], false);
+    assert_eq!(
+        budget.refused("get_overview", json!({})).code,
+        Code::NotSetUp
+    );
+    budget.refused("start_budget", json!({"currency": "dirham"}));
+    budget.done(
+        "start_budget",
+        json!({"currency": "MAD", "account": {"name": "Current account", "balance": 14320}}),
+    );
+    assert_eq!(budget.ready(), 14320);
+    budget.refused("start_budget", json!({"currency": "EUR"}));
+}
+
+#[test]
+fn a_client_that_lost_its_connection_gets_what_it_missed() {
+    let budget = Budget::sample();
+    let mut own = kanz_core::Budget::from(budget.commands.start().unwrap().snapshot);
+    let seen = budget.commands.budget().version;
+    budget.done("assign", json!({"category": "Fuel", "add": 50}));
+    budget.done(
+        "add_transaction",
+        json!({"amount": 12, "account": "Cash", "payee": "Parking"}),
+    );
+    budget.done("undo", json!({}));
+    for one in budget.commands.missed(seen).unwrap().unwrap() {
+        own.apply(&one.patch).unwrap();
+        own.version = one.version;
+    }
+    assert_eq!(own.snapshot(), budget.commands.budget().snapshot());
+    assert!(budget.commands.missed(0).unwrap().is_none(), "too long ago");
+}

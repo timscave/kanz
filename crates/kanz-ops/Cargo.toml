@@ -1,0 +1,18 @@
+[package]
+name = "kanz-ops"
+description = "What a budget can be asked and told: every operation that needs no file"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kanz-core = { workspace = true, features = ["schema"] }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

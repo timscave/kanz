@@ -16,7 +16,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-use crate::log::{self, ApplicationKind};
+use crate::log::{self, Act, ApplicationKind};
 use crate::{Applied, ChangeHead, Pending, Result, Store, StoreError, records, write_all};
 
 /// How to undo a change that later ones depend on.
@@ -42,6 +42,15 @@ impl<E: Into<StoreError>> From<E> for Conflict {
     fn from(error: E) -> Self {
         Self::Fault(error.into())
     }
+}
+
+/// What an undo or a redo would do.
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    pub budget: Budget,
+    /// The changes it takes back or puts back, in order. The one that was named is the last.
+    pub heads: Vec<ChangeHead>,
+    pub changes: Vec<Change>,
 }
 
 /// The records that stand in the way of taking a change back.
@@ -272,24 +281,24 @@ impl Working<'_> {
 impl Store {
     /// Undoes a change. With [`How::WithLater`], the ones that depend on it go first, and each is
     /// an application of its own.
-    pub fn undo(&mut self, change: Id, how: How, at: i64) -> Result<Vec<Applied>> {
+    pub fn undo(&mut self, change: Id, how: How, act: &Act) -> Result<Vec<Applied>> {
         let steps = self.plan_undo(change, how)?;
-        self.run(steps, at)
+        self.run(steps, act)
     }
 
     /// What an undo would leave, and the changes it would take back. Nothing is written.
-    pub fn preview_undo(&self, change: Id, how: How) -> Result<(Budget, Vec<ChangeHead>)> {
+    pub fn preview_undo(&self, change: Id, how: How) -> Result<Outcome> {
         self.outcome(self.plan_undo(change, how)?)
     }
 
     /// Puts back a change that was undone.
-    pub fn redo(&mut self, change: Id, at: i64) -> Result<Vec<Applied>> {
+    pub fn redo(&mut self, change: Id, act: &Act) -> Result<Vec<Applied>> {
         let steps = self.plan_redo(change)?;
-        self.run(steps, at)
+        self.run(steps, act)
     }
 
     /// What a redo would leave. Nothing is written.
-    pub fn preview_redo(&self, change: Id) -> Result<(Budget, Vec<ChangeHead>)> {
+    pub fn preview_redo(&self, change: Id) -> Result<Outcome> {
         self.outcome(self.plan_redo(change)?)
     }
 
@@ -302,14 +311,20 @@ impl Store {
         }
     }
 
-    fn outcome(&self, steps: Vec<Step>) -> Result<(Budget, Vec<ChangeHead>)> {
+    fn outcome(&self, steps: Vec<Step>) -> Result<Outcome> {
         let mut budget = Budget::clone(&self.budget);
         let mut heads = Vec::new();
+        let mut changes = Vec::new();
         for step in steps {
             budget.apply(&step.changes)?;
             heads.push(log::head(&self.connection, step.change)?);
+            changes.extend(step.changes);
         }
-        Ok((budget, heads))
+        Ok(Outcome {
+            budget,
+            heads,
+            changes,
+        })
     }
 
     fn plan_undo(&self, change: Id, how: How) -> Result<Vec<Step>> {
@@ -476,20 +491,28 @@ impl Store {
     }
 
     /// Writes the steps of an undo or a redo in one go.
-    fn run(&mut self, steps: Vec<Step>, at: i64) -> Result<Vec<Applied>> {
+    fn run(&mut self, steps: Vec<Step>, act: &Act) -> Result<Vec<Applied>> {
         let mut budget = Budget::clone(&self.budget);
         let mut applied = Vec::new();
         let sql = self.connection.transaction()?;
-        for Step {
-            change,
-            kind,
-            changes,
-        } in steps
-        {
+        let last = steps.len().saturating_sub(1);
+        // What the whole act did is told with its last step, which is the change that was named.
+        let part = Act {
+            at: act.at,
+            connection: act.connection,
+            ..Act::default()
+        };
+        for (at, step) in steps.into_iter().enumerate() {
+            let Step {
+                change,
+                kind,
+                changes,
+            } = step;
+            let act = if at == last { act } else { &part };
             let version = budget.version + 1;
             let touched = budget.apply(&changes)?;
             budget.version = version;
-            log::write_application(&sql, version, change, kind, at, &changes)?;
+            log::write_application(&sql, version, change, kind, act, &changes)?;
             log::write_state(&sql, change, kind == ApplicationKind::Redo, version)?;
             write_all(&sql, &budget, &changes, &touched)?;
             let budget = Arc::new(budget.clone());

@@ -12,7 +12,8 @@ first change.**
 |---|---|---|
 | `crates/kanz-core` | the rules: money, dates, months, targets, loans, report maths, the formatter | files, the clock, SQL, HTTP |
 | `crates/kanz-store` | the SQLite file, migrations, the change log, undo and redo | HTTP, the words shown to a person |
-| `crates/kanz-commands` | the registry: every operation once, its input, result and words | HTTP, MCP |
+| `crates/kanz-ops` | what each operation asks for, checks, changes, answers and says, from the budget in memory | files, the clock, SQL, HTTP |
+| `crates/kanz-commands` | the registry: every operation once, dry runs, retries, limits, undo | HTTP, MCP |
 | `crates/kanz-api` | routes made from the registry, the event stream, the token, OpenAPI, the embedded page | what an operation means |
 | `crates/kanz-mcp` | MCP tools made from the registry, calling the routes | the store |
 | `crates/kanz` | the binary: `serve`, `mcp`, the admin commands | the rules |

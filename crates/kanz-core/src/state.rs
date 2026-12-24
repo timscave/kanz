@@ -576,6 +576,8 @@ impl Budget {
     }
 
     fn mark(&mut self, category: Id, month: Month) {
+        // Even when its Available ends as it was: what was assigned and spent may both differ.
+        self.touched.category_months.insert((category, month));
         let first = self.dirty.entry(category).or_insert(month);
         *first = month.min(*first);
     }
@@ -765,8 +767,6 @@ impl Budget {
                     }
                     self.touched.category_months.insert(key);
                     *cell = settled;
-                } else if key.1 == first {
-                    self.touched.category_months.insert(key);
                 }
                 if nothing {
                     empty.push(key);

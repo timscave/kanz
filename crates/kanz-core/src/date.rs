@@ -18,6 +18,7 @@ pub struct Date {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum Weekday {
     Monday,
     Tuesday,
@@ -260,6 +261,29 @@ macro_rules! as_text {
     )*};
 }
 as_text!(Date, Month);
+
+#[cfg(feature = "schema")]
+macro_rules! text_schema {
+    ($($kind:ty, $name:literal, $pattern:literal, $description:literal;)*) => {$(
+        impl schemars::JsonSchema for $kind {
+            fn schema_name() -> std::borrow::Cow<'static, str> {
+                $name.into()
+            }
+            fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+                schemars::json_schema!({
+                    "type": "string",
+                    "pattern": $pattern,
+                    "description": $description,
+                })
+            }
+        }
+    )*};
+}
+#[cfg(feature = "schema")]
+text_schema! {
+    Date, "Date", r"^\d{4}-\d{2}-\d{2}$", "A day, as 2026-12-15.";
+    Month, "Month", r"^\d{4}-\d{2}$", "A month, as 2026-12.";
+}
 
 #[cfg(test)]
 mod tests {

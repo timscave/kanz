@@ -174,15 +174,13 @@ CREATE TABLE changes (
     -- Which way it came: app, api, mcp, cli.
     door TEXT NOT NULL,
     connection_id INTEGER,
-    -- Of a write that may be sent again, and what it asked.
-    idempotency_key TEXT,
-    request TEXT,
+    -- What it did and why, folded for search.
+    search TEXT NOT NULL,
     applied INTEGER NOT NULL,
     -- The version of its latest application.
     version INTEGER NOT NULL
 ) STRICT;
 
-CREATE UNIQUE INDEX changes_by_key ON changes (idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE INDEX changes_by_area ON changes (area, id);
 
 -- Each time a change was applied, undone or redone. It takes the next version.
@@ -190,10 +188,21 @@ CREATE TABLE applications (
     version INTEGER PRIMARY KEY,
     change_id INTEGER NOT NULL REFERENCES changes,
     kind TEXT NOT NULL,
-    at INTEGER NOT NULL
+    at INTEGER NOT NULL,
+    connection_id INTEGER,
+    -- The record it made or changed, and what it did to the balances, as JSON.
+    record_id INTEGER,
+    effect TEXT,
+    -- Of a write that may be sent again, and what it asked.
+    idempotency_key TEXT,
+    request TEXT
 ) STRICT;
 
 CREATE INDEX applications_by_change ON applications (change_id, version);
+CREATE INDEX applications_by_connection ON applications (connection_id, at)
+    WHERE connection_id IS NOT NULL;
+CREATE UNIQUE INDEX applications_by_key ON applications (idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
 
 -- What an application did to each record, as JSON, before and after.
 CREATE TABLE application_rows (

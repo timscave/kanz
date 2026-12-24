@@ -19,8 +19,8 @@ pub use budget::{
 pub use date::{Date, Month, NotADate, Weekday};
 pub use fold::fold;
 pub use format::{
-    DateFormat, Format, NumberFormat, day_and_month, list_day, long_day, month_and_year,
-    month_name, percent, short_month, short_month_and_year,
+    DateFormat, Format, NumberFormat, day_and_month, history_day, list_day, long_day,
+    month_and_year, month_name, percent, short_month, short_month_and_year,
 };
 pub use loan::{Instalment, NeverPaidOff, Schedule, monthly_interest};
 pub use money::Money;

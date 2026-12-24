@@ -11,18 +11,20 @@ use kanz_core::{Budget, Change, Entity, Id, Touched, Transaction};
 use rusqlite::Connection;
 
 mod check;
+mod connections;
 mod error;
-mod log;
+pub mod log;
 mod records;
 mod schema;
 mod undo;
 
 pub use check::Report;
+pub use connections::{AdminEntry, Connected, admin_log, connections, find_connection};
 pub use error::{Result, StoreError};
-pub use log::{Application, ApplicationKind, Area, ChangeHead, Entry};
+pub use log::{Act, Application, ApplicationHead, ApplicationKind, Area, ChangeHead, Entry, Keyed};
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use schema::{FILE_VERSION, copy_before_migration, file_version, open_reader};
-pub use undo::How;
+pub use undo::{How, Outcome};
 
 pub struct Store {
     connection: Connection,
@@ -107,6 +109,7 @@ impl Store {
     pub fn commit(
         &mut self,
         entry: &Entry,
+        act: &Act,
         changes: Vec<Change>,
         based_on: Option<u64>,
     ) -> Result<Applied> {
@@ -127,15 +130,8 @@ impl Store {
         budget.version = version;
 
         let sql = self.connection.transaction()?;
-        let change = log::write_entry(&sql, entry, version)?;
-        log::write_application(
-            &sql,
-            version,
-            change,
-            ApplicationKind::Do,
-            entry.at,
-            &changes,
-        )?;
+        let change = log::write_entry(&sql, entry, act, version)?;
+        log::write_application(&sql, version, change, ApplicationKind::Do, act, &changes)?;
         write_all(&sql, &budget, &changes, &touched)?;
         sql.commit()?;
 
@@ -190,12 +186,6 @@ impl Store {
             }
         }
         Ok(())
-    }
-
-    /// A change that was made with this key, for a write that is sent again. With it, what the
-    /// write asked.
-    pub fn by_key(&self, key: &str) -> Result<Option<(ChangeHead, String)>> {
-        log::by_key(&self.connection, key)
     }
 
     /// Copies the file, whole and consistent, while it is in use.

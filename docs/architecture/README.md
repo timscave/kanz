@@ -8,5 +8,7 @@ tested.
 |---|---|
 | [core.md](core.md) | the rules: money, dates, months, targets, loans, reports, and the budget in memory |
 | [store.md](store.md) | the file: records, kept totals, the change log, undo and `check` |
+| [commands.md](commands.md) | the operations: the registry, what a write takes and answers, limits, the sample budget |
+| [server.md](server.md) | how clients reach the budget: routes, the token, writes, the snapshot and the event stream |
 
 A file appears with the first issue that builds its area.

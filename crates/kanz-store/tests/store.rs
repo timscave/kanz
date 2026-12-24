@@ -8,7 +8,7 @@ use kanz_core::{
     DateFormat, Group, Id, Line, Money, Month, Note, NumberFormat, Payee, READY_TO_ASSIGN,
     Settings, Snapshot, TargetKind, Transaction, TransactionKind, Transfer, Weekday, from_number,
 };
-use kanz_store::{Area, Entry, How, Store, StoreError};
+use kanz_store::{Act, Area, Entry, How, Outcome, Store, StoreError};
 use proptest::prelude::*;
 
 const CASH: Id = 1;
@@ -26,16 +26,12 @@ struct Budgeted {
 
 fn entry(did: &str) -> Entry {
     Entry {
-        at: 1_797_321_600,
         operation: "test".into(),
         area: Area::Budget,
         did: did.into(),
         reason: None,
         automatic: false,
         door: "app".into(),
-        connection: None,
-        key: None,
-        request: None,
     }
 }
 
@@ -140,7 +136,7 @@ impl Budgeted {
             }),
         ];
         store
-            .commit(&entry("Started the budget"), changes, None)
+            .commit(&entry("Started the budget"), &Act::default(), changes, None)
             .unwrap();
         assert_eq!(store.next_id(), FIRST_FREE);
         Self {
@@ -151,7 +147,7 @@ impl Budgeted {
 
     fn make(&mut self, did: &str, changes: Vec<Change>) -> Id {
         self.store
-            .commit(&entry(did), changes, None)
+            .commit(&entry(did), &Act::default(), changes, None)
             .unwrap()
             .change
     }
@@ -174,7 +170,7 @@ impl Budgeted {
     }
 
     fn undo(&mut self, change: Id, how: How) -> Result<(), StoreError> {
-        self.store.undo(change, how, 0).map(|_| ())
+        self.store.undo(change, how, &Act::default()).map(|_| ())
     }
 
     fn sound(&self) {
@@ -261,7 +257,7 @@ fn what_does_not_add_up_leaves_nothing_behind() {
     let [alone, _] = transfer(10, "2026-12-10", units(200));
     let refused = one
         .store
-        .commit(&entry("Half"), vec![alone], None)
+        .commit(&entry("Half"), &Act::default(), vec![alone], None)
         .unwrap_err();
     assert!(
         matches!(refused, StoreError::Broken(Broken::Identity(..))),
@@ -272,7 +268,12 @@ fn what_does_not_add_up_leaves_nothing_behind() {
     let ghost = spent(10, "2026-12-10", Some(FOOD), units(-5));
     let refused = one
         .store
-        .commit(&entry("Ghost"), vec![Change::remove(ghost)], None)
+        .commit(
+            &entry("Ghost"),
+            &Act::default(),
+            vec![Change::remove(ghost)],
+            None,
+        )
         .unwrap_err();
     assert!(matches!(refused, StoreError::Broken(Broken::Moved(..))));
     one.sound();
@@ -285,10 +286,10 @@ fn undoing_an_assignment_keeps_the_later_one() {
     one.assign(FOOD, 450);
     one.undo(first, How::Alone).unwrap();
     assert_eq!(one.available(FOOD), units(150));
-    one.store.redo(first, 0).unwrap();
+    one.store.redo(first, &Act::default()).unwrap();
     assert_eq!(one.available(FOOD), units(450));
     assert!(matches!(
-        one.store.redo(first, 0),
+        one.store.redo(first, &Act::default()),
         Err(StoreError::NotUndone(_))
     ));
     one.sound();
@@ -364,7 +365,7 @@ fn an_undo_that_later_changes_depend_on_is_a_choice() {
     assert_eq!(two.budget().balance(CASH).working, units(-6));
     assert_eq!(two.budget().balance(CASH).cleared, units(-70));
     two.sound();
-    two.store.redo(added, 0).unwrap();
+    two.store.redo(added, &Act::default()).unwrap();
     assert_eq!(two.available(FUN), units(-70));
     two.sound();
 }
@@ -385,7 +386,11 @@ fn a_category_that_is_used_since_goes_with_what_uses_it() {
         one.undo(made, How::Balance(date("2026-12-15"))),
         Err(StoreError::NoBalance)
     ));
-    let (after, undone) = one.store.preview_undo(made, How::WithLater).unwrap();
+    let Outcome {
+        budget: after,
+        heads: undone,
+        ..
+    } = one.store.preview_undo(made, How::WithLater).unwrap();
     assert_eq!(undone.len(), 3);
     one.undo(made, How::WithLater).unwrap();
     assert_eq!(facts(&one.budget()), facts(&after));
@@ -410,7 +415,7 @@ fn a_payee_that_others_use_stays_when_its_first_transaction_goes() {
     one.undo(first, How::Alone).unwrap();
     assert!(one.budget().payee(30).is_some());
     one.undo(second, How::Alone).unwrap();
-    one.store.redo(first, 0).unwrap();
+    one.store.redo(first, &Act::default()).unwrap();
     assert_eq!(one.available(FUN), units(-5));
     one.sound();
 }
@@ -437,7 +442,12 @@ fn a_write_based_on_an_old_version_is_refused_only_for_what_it_touches() {
         .assignment(FUN, month("2026-12"), units(20))
         .unwrap();
     one.store
-        .commit(&entry("Elsewhere"), vec![elsewhere], Some(seen))
+        .commit(
+            &entry("Elsewhere"),
+            &Act::default(),
+            vec![elsewhere],
+            Some(seen),
+        )
         .unwrap();
     let same = one
         .budget()
@@ -445,7 +455,7 @@ fn a_write_based_on_an_old_version_is_refused_only_for_what_it_touches() {
         .unwrap();
     let refused = one
         .store
-        .commit(&entry("Same"), vec![same], Some(seen))
+        .commit(&entry("Same"), &Act::default(), vec![same], Some(seen))
         .unwrap_err();
     assert_eq!(names(refused), ["Assigned 300"]);
 }
@@ -625,7 +635,7 @@ proptest! {
         }
         prop_assert_eq!(&facts(&one.budget()), &start);
         for &change in &made {
-            one.store.redo(change, 0).unwrap();
+            one.store.redo(change, &Act::default()).unwrap();
         }
         prop_assert_eq!(&facts(&one.budget()), &end);
 

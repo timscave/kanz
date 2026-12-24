@@ -1,0 +1,19 @@
+.gallery-section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 0 14px;
+  border-top: 1px solid var(--line);
+}
+.gallery-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: start;
+  gap: 12px;
+  width: 100%;
+}
+.gallery-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

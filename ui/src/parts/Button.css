@@ -1,0 +1,88 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  border: 1px solid var(--ink);
+  border-radius: 5px;
+  color: var(--ink);
+  padding: 4px 12px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.button-figure {
+  font-weight: 400;
+  color: var(--slate);
+  font-variant-numeric: tabular-nums;
+}
+.button.main {
+  height: 36px;
+  padding: 0 15px;
+  border: 0;
+  background: var(--blue);
+  color: var(--bg);
+  font-size: 16.5px;
+}
+.button.dark {
+  background: var(--ink);
+  color: var(--bg);
+}
+.button.quiet,
+.button.red {
+  border-color: transparent;
+  padding-left: 4px;
+  padding-right: 4px;
+  color: var(--slate);
+  font-weight: 500;
+}
+.button.red {
+  color: var(--red);
+}
+.button:disabled {
+  color: var(--off);
+  border-color: var(--off);
+}
+.button.main:disabled,
+.button.dark:disabled {
+  color: var(--bg);
+  background: var(--off);
+}
+.button.quiet:disabled,
+.button.red:disabled {
+  border-color: transparent;
+}
+.button.plain:hover:enabled {
+  background: var(--side);
+}
+.button.main:hover:enabled {
+  background: color-mix(in srgb, var(--blue) 88%, var(--ink));
+}
+.button.dark:hover:enabled {
+  background: color-mix(in srgb, var(--ink) 86%, var(--bg));
+}
+.button.quiet:hover:enabled {
+  color: var(--ink);
+}
+.button.red:hover:enabled {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.icon-button {
+  display: grid;
+  place-items: center;
+  color: inherit;
+  border-radius: 5px;
+}
+.icon-button:disabled {
+  color: var(--off);
+}
+.word-button {
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--off);
+  text-underline-offset: 3px;
+}
+.word-button:hover {
+  text-decoration-color: currentColor;
+}

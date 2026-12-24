@@ -1,0 +1,55 @@
+.bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 18px 0 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ink);
+}
+.strip + .bar {
+  margin-top: 20px;
+}
+.bar-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.filters {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.filters button {
+  display: inline-flex;
+  gap: 5px;
+  white-space: nowrap;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--slate);
+}
+.filters button:hover {
+  color: var(--ink);
+}
+.filters button[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
+}
+@media (max-width: 1220px) {
+  .bar {
+    column-gap: 10px;
+  }
+  .filters {
+    gap: 12px;
+  }
+  .bar .segmented {
+    margin-right: 0;
+  }
+  .bar .button {
+    padding-inline: 8px;
+  }
+}

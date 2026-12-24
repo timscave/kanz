@@ -1,0 +1,13 @@
+.virtual-list {
+  position: relative;
+}
+.virtual-list > li {
+  position: absolute;
+  left: 0;
+  right: 0;
+  scroll-margin: 79px 0;
+}
+.virtual-list .group-heading {
+  height: 39.75px;
+  overflow: hidden;
+}

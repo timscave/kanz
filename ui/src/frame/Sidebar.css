@@ -1,0 +1,137 @@
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 20px 12px 12px;
+  background: var(--side);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 16px 10px;
+  font-size: 21px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+.find {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 16px;
+  color: var(--slate);
+}
+.find:hover {
+  border-color: color-mix(in srgb, var(--ink) 34%, transparent);
+}
+.find kbd {
+  margin-left: auto;
+  font: inherit;
+  font-size: 13px;
+}
+.screens {
+  display: grid;
+  gap: 1px;
+}
+.place {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  height: 33px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 17.5px;
+  font-weight: 500;
+  color: var(--slate);
+}
+.place:hover {
+  color: var(--ink);
+}
+.place[aria-current] {
+  background: var(--bg);
+  color: var(--ink);
+  font-weight: 700;
+}
+/* The dot of the icon is blue on the current screen. */
+.place[aria-current] .icon circle {
+  fill: var(--blue);
+}
+.place b {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 18px;
+}
+.sidebar-title {
+  margin: 18px 10px 8px;
+  padding-top: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--slate);
+}
+.accounts {
+  display: grid;
+  gap: 7px;
+  padding: 0 10px;
+}
+.accounts a,
+.accounts button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 16px;
+  white-space: nowrap;
+}
+.accounts a {
+  margin: -4px -10px;
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+.account-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account-balance,
+.account-debt {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.account-debt {
+  color: var(--slate);
+  font-weight: 400;
+}
+.accounts a[aria-current] {
+  background: var(--bg);
+  font-weight: 700;
+}
+.accounts a[aria-current] > :last-child {
+  color: var(--ink);
+  font-weight: 600;
+}
+.accounts button {
+  margin-top: 3px;
+  color: var(--slate);
+}
+.accounts button:hover {
+  color: var(--ink);
+}
+.settings-place {
+  margin-top: auto;
+  padding-top: 12px;
+}

@@ -1,0 +1,132 @@
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { useKeys } from "../frame/keys";
+import { IconButton } from "./Button";
+import { classes } from "./classes";
+import "./Band.css";
+
+interface BandProps {
+  /** Its name for a screen reader: what is open in it. */
+  readonly label: string;
+  readonly onClose: () => void;
+  /** The widths of the three columns, as `grid-template-columns` takes them. */
+  readonly columns?: string;
+  /** Three children, one a column: what it is, what you can do, what is behind it. */
+  readonly children: ReactNode;
+}
+
+/**
+ * Where things open, at the bottom of the page. Give it the `key` of what is open, so that opening
+ * another starts again. The focus goes to the field that asks for it with `autoFocus`, else to the
+ * band, and back to where it was when it closes.
+ */
+export function Band({ label, onClose, columns, children }: BandProps) {
+  const band = useRef<HTMLElement>(null);
+  const [opener] = useState(() => document.activeElement);
+  useKeys({ close: onClose });
+
+  useLayoutEffect(() => {
+    const open = band.current;
+    if (open && !open.contains(document.activeElement)) open.focus({ preventScroll: true });
+    return () => {
+      const focused = document.activeElement;
+      if (focused !== document.body && !open?.contains(focused)) return;
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, [opener]);
+
+  return (
+    <section
+      ref={band}
+      className="band"
+      tabIndex={-1}
+      aria-label={label}
+      style={{ gridTemplateColumns: columns }}
+    >
+      {children}
+      <div className="band-close">
+        <IconButton icon="plus" turned size={16} label="Close" onClick={onClose} />
+      </div>
+    </section>
+  );
+}
+
+interface BandTitleProps {
+  readonly title: string;
+  /** Its group, or a few words. */
+  readonly words?: string;
+  readonly figure?: string;
+  /** Overspent. */
+  readonly bad?: boolean;
+}
+
+export function BandTitle({ title, words, figure, bad }: BandTitleProps) {
+  return (
+    <h2 className="band-title">
+      {title}
+      {words !== undefined && <span>{words}</span>}
+      {figure !== undefined && <b className={classes(bad && "bad")}>{figure}</b>}
+    </h2>
+  );
+}
+
+/** Figures with their name before them: "Assigned 300.00". */
+export function Facts({ facts }: { readonly facts: readonly (readonly [string, string])[] }) {
+  return (
+    <div className="facts">
+      {facts.map(([name, value]) => (
+        <span key={name}>
+          {name} <b>{value}</b>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** The words over a field or a row of buttons. */
+export function Lead({ children }: { readonly children: ReactNode }) {
+  return <p className="lead">{children}</p>;
+}
+
+/** A sentence that explains, in smaller type. */
+export function Hint({ children }: { readonly children: ReactNode }) {
+  return <p className="hint">{children}</p>;
+}
+
+/** Buttons and fields on one line, that go on to the next when there is no room. */
+export function Actions({ children }: { readonly children: ReactNode }) {
+  return <div className="actions">{children}</div>;
+}
+
+export interface Line {
+  readonly id: string | number;
+  readonly name: string;
+  readonly words?: string;
+  readonly figure: string;
+}
+
+interface LinesProps {
+  readonly title: string;
+  readonly words?: string;
+  readonly lines: readonly Line[];
+}
+
+/** The short list of the third column: this month's transactions, or what went in. */
+export function Lines({ title, words, lines }: LinesProps) {
+  return (
+    <div>
+      <h3 className="lines-title">
+        {title}
+        {words !== undefined && <span>{words}</span>}
+      </h3>
+      <ul className="lines">
+        {lines.map((line) => (
+          <li key={line.id}>
+            {line.name}
+            <span>{line.words}</span>
+            <b>{line.figure}</b>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

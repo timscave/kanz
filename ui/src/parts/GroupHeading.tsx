@@ -17,6 +17,10 @@ interface GroupHeadingProps {
   readonly onOpen?: () => void;
   /** It can be dragged to another place. */
   readonly grip?: boolean;
+  /** Several of them, in the columns of the rows under it. */
+  readonly figures?: readonly string[];
+  /** The widths of those columns, the name's first, as `grid-template-columns` takes them. */
+  readonly columns?: string;
   /** A click on the name folds the group or opens it again. */
   readonly onFold?: () => void;
   readonly folded?: boolean;
@@ -28,18 +32,21 @@ interface GroupHeadingProps {
 
 /** The small capital heading a section starts with. */
 export function GroupHeading(props: GroupHeadingProps) {
-  const { name, colour, words, figure, onOpen, grip, track, action } = props;
-  const { onFold, folded = false } = props;
+  const { name, colour, words, figure, figures, columns, onOpen, grip } = props;
+  const { onFold, folded = false, track, action } = props;
   const title = (
     <>
       {grip && <Icon name="grip" size={14} stroke={2.4} />}
       {colour && <Square colour={colour} size={grip ? 11 : 10} />}
-      {name}
+      <span className="group-name">{name}</span>
       {folded && <Icon name="chevR" size={13} stroke={2.2} />}
     </>
   );
   return (
-    <div className={classes("group-heading", folded && "folded")} style={hue(colour)}>
+    <div
+      className={classes("group-heading", folded && "folded", figures && "figures")}
+      style={{ ...hue(colour), gridTemplateColumns: columns }}
+    >
       <h2>
         {onFold ? (
           <button type="button" aria-expanded={!folded} onClick={onFold}>
@@ -54,8 +61,14 @@ export function GroupHeading(props: GroupHeadingProps) {
         )}
       </h2>
       {words !== undefined && <span className="group-words">{words}</span>}
-      {folded && <div className="group-track">{track}</div>}
+      {folded && track && <div className="group-track">{track}</div>}
       {figure !== undefined && <span className="group-figure">{figure}</span>}
+      {figures?.map((one, column) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a figure is known by its column
+        <span key={column} className="group-figure">
+          {one}
+        </span>
+      ))}
       {action && <div className="group-action">{action}</div>}
     </div>
   );

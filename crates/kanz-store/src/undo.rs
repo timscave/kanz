@@ -73,6 +73,16 @@ struct Taken<'a> {
     stuck: Option<Id>,
 }
 
+impl Taken<'_> {
+    /// Those of these records that the steps so far changed.
+    fn brought_back(&self, records: &[(Entity, Id)]) -> Blocked {
+        let changes = self.steps.iter().flat_map(|step| &step.changes);
+        let changed: BTreeSet<_> = changes.map(|one| (one.entity(), one.id())).collect();
+        let records = records.iter().copied();
+        records.filter(|one| changed.contains(one)).collect()
+    }
+}
+
 /// What one change needs to be undone or redone.
 struct Step {
     change: Id,
@@ -489,9 +499,16 @@ impl Store {
                     Err(blocked) => blocked,
                 };
                 let seen = &taken.seen;
-                let later = self.later(&blocked, head.id, version, |one| {
+                let stands = |one: &ChangeHead| {
                     Ok(!seen.contains(&one.id) && (one.applied || self.is_balanced(one)?))
-                })?;
+                };
+                let mut later = self.later(&blocked, head.id, version, stands)?;
+                if later.is_empty() {
+                    // What went already may have brought back an older record that leans on it: a
+                    // transaction that was in another category while this one was put back.
+                    let brought_back = taken.brought_back(&blocked);
+                    later = self.later(&brought_back, head.id, 0, stands)?;
+                }
                 let Some(next) = later.first() else {
                     // Nothing leans on it: what it needs was undone since.
                     let undone = self.later(&blocked, head.id, version, |one| {

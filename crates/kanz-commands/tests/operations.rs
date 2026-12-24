@@ -987,6 +987,35 @@ fn a_loan_that_was_paid_from_two_categories_goes_with_both() {
 }
 
 #[test]
+fn a_category_that_was_put_back_goes_with_what_comes_back_to_it() {
+    let budget = Budget::small();
+    let books = budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let mut novel = lunch();
+    novel["category"] = json!("Books");
+    let novel = budget.done("add_transaction", novel)["record"].clone();
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": novel, "category": "Food"}),
+    );
+    // Nothing is in Books any more. Put back, it is newer than the transaction that was in it.
+    budget.undo(books);
+    budget.done("redo", json!({ "change": books }));
+
+    let all = budget.done("list_changes", json!({"limit": 100}));
+    let mut all = all["changes"].as_array().unwrap().iter();
+    let daily = all
+        .find(|one| one["did"] == "Added the group Daily")
+        .unwrap();
+    let input = json!({"change": daily["id"], "choice": "undo_later"});
+    budget.done("undo", input);
+    assert_eq!(budget.balance("Current"), "10 000.00");
+    let setup = budget.done("get_setup", json!({}));
+    assert!(!setup.to_string().contains("Books"));
+}
+
+#[test]
 fn a_goal_that_is_put_away_gets_nothing() {
     let budget = Budget::small();
     budget.done(

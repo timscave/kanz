@@ -53,6 +53,7 @@ fn table(entity: Entity) -> Option<Table> {
                 ("on_budget", "on_budget", Flag),
                 ("position", "position", Plain),
                 ("closed", "closed", Flag),
+                ("added", "added", Plain),
                 ("reconciled", "reconciled", Plain),
             ],
         },

@@ -17,6 +17,7 @@ CREATE TABLE accounts (
     on_budget INTEGER NOT NULL,
     position INTEGER NOT NULL,
     closed INTEGER NOT NULL,
+    added TEXT NOT NULL,
     reconciled TEXT
 ) STRICT;
 

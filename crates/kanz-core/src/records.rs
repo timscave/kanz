@@ -56,6 +56,8 @@ pub struct Account {
     pub on_budget: bool,
     pub position: i64,
     pub closed: bool,
+    /// The day it was added.
+    pub added: Date,
     /// The day it last matched the real balance.
     pub reconciled: Option<Date>,
 }

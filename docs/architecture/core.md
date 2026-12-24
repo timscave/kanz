@@ -46,3 +46,26 @@ Ready to assign  = left from before - overspent in the month before
 
 Property tests: the identity holds for every generated budget and at every month, moving money
 between categories changes no total, a month follows from the one before it alone.
+
+## Targets
+
+`target.rs`, decision D14.
+
+| Kind | This month asks for |
+|---|---|
+| `Monthly` | the amount, whatever is left from before |
+| `Refill` | the amount less what was carried in |
+| `ByDate` | (amount less what was carried in) / the months left, this one included |
+| `PayOff` | (what was owed when the month began, less what was carried in) / the months left |
+
+- The result is rounded up to a whole unit, and is never more than what is left.
+- It is worked out when it is asked for and never stored, so a month that got less makes the later
+  ones larger by itself, and one that got more makes them smaller.
+- It counts from the start of the month. Assigning, or paying a loan, does not change what the month
+  asks for, only what is **more needed**.
+- A yearly goal starts again in the month after it is due. A date that has passed asks for all of it.
+- The figures shown while a goal is being changed are the status of the changed target: there is no
+  second way to work them out.
+- `at_this_pace` is the month it ends if later months get what this one got.
+- `fund` shares Ready to assign over the targets in order, and stops when it runs out. A category
+  below zero is not funded: it is covered first.

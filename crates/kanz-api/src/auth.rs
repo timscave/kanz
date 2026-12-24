@@ -1,8 +1,9 @@
 //! Who asks. Each launch has a token for the owner, and a connected app has one of its own.
 
+use axum::body::to_bytes;
 use axum::extract::{Request, State as Extract};
-use axum::http::HeaderMap;
-use axum::http::header::AUTHORIZATION;
+use axum::http::header::{AUTHORIZATION, CONNECTION};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use kanz_commands::{Caller, Door, token_hash};
@@ -14,6 +15,21 @@ use crate::refusal::Refusal;
 
 /// A client says with it which door it is: `cli` or `mcp`.
 const DOOR: &str = "kanz-door";
+
+/// What is read of a request that is refused.
+const REFUSED: usize = 64 * 1024;
+
+/// Refuses a request once its body is read, so that its connection can carry the next one: the
+/// server closes one that has a body nobody read, and says so to nobody.
+async fn refuse(request: Request, refusal: impl IntoResponse) -> Response {
+    let whole = to_bytes(request.into_body(), REFUSED).await.is_ok();
+    let mut response = refusal.into_response();
+    if !whole {
+        let close = HeaderValue::from_static("close");
+        response.headers_mut().insert(CONNECTION, close);
+    }
+    response
+}
 
 async fn caller(state: &State, headers: &HeaderMap) -> Result<Option<Caller>, Problem> {
     let header = |name| headers.get(name)?.to_str().ok();
@@ -62,18 +78,16 @@ pub(crate) async fn check(
     let caller = match caller(&state, request.headers()).await {
         Ok(Some(caller)) => caller,
         Ok(None) => {
-            return Refusal(
-                Problem::new(Code::Unauthorized, "This needs a token of the budget.")
-                    .next("Send it as Authorization: Bearer <token>. One that was revoked is made again in Settings."),
-            )
-            .into_response();
+            let refused = Problem::new(Code::Unauthorized, "This needs a token of the budget.")
+                .next("Send it as Authorization: Bearer <token>. One that was revoked is made again in Settings.");
+            return refuse(request, Refusal(refused)).await;
         }
-        Err(refused) => return Refusal(refused).into_response(),
+        Err(refused) => return refuse(request, Refusal(refused)).await,
     };
     if admin && caller.connection.is_some() {
         let refused = Problem::new(Code::Unauthorized, "A connected app cannot do this.")
             .next("Do it in the app, or with kanz on the computer that has the budget.");
-        return (axum::http::StatusCode::FORBIDDEN, axum::Json(refused)).into_response();
+        return refuse(request, (StatusCode::FORBIDDEN, axum::Json(refused))).await;
     }
     state.idle.asked();
     request.extensions_mut().insert(caller);

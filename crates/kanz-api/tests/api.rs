@@ -2,7 +2,10 @@
 
 mod common;
 
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::thread;
+use std::time::Duration;
 
 use common::{Server, TOKEN};
 use kanz_commands::{ALL, Caller};
@@ -180,6 +183,46 @@ fn a_connected_app_has_its_own_token_and_the_limits() {
     assert_eq!(assign(10).0, 401);
     let latest = &server.get("/v1/changes?limit=1")["changes"][0];
     assert_eq!(latest["did"], "Assigned 10.00 to Groceries");
+}
+
+#[test]
+fn a_refused_write_leaves_its_connection_open() {
+    let server = Server::with_the_sample();
+    let address = server.url.strip_prefix("http://").unwrap();
+    let mut connection = TcpStream::connect(address).unwrap();
+    let mut answers = BufReader::new(connection.try_clone().unwrap());
+    let mut status = |body: &str| {
+        let head = format!(
+            "POST /v1/undo HTTP/1.1\r\nhost: kanz\r\nauthorization: Bearer none\r\n\
+             content-length: {}\r\n\r\n",
+            body.len()
+        );
+        connection.write_all(head.as_bytes()).unwrap();
+        // The body comes after the server has seen that the token is no good.
+        thread::sleep(Duration::from_millis(50));
+        connection.write_all(body.as_bytes()).unwrap();
+        let mut line = || {
+            let mut line = String::new();
+            let read = answers.read_line(&mut line).unwrap();
+            assert!(read > 0, "the server closed the connection");
+            line.trim_end().to_owned()
+        };
+        let status = line();
+        let mut length = 0;
+        loop {
+            match line().split_once(": ") {
+                Some(("content-length", bytes)) => length = bytes.parse().unwrap(),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        let mut answer = vec![0; length];
+        answers.read_exact(&mut answer).unwrap();
+        status
+    };
+    for _ in 0..3 {
+        assert_eq!(status("{}"), "HTTP/1.1 401 Unauthorized");
+    }
 }
 
 /// Applies what a stream says to a budget that started from the snapshot, as the page does.

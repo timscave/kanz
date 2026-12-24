@@ -14,6 +14,7 @@ import { Select } from "../../parts/Select";
 import { Square } from "../../parts/Square";
 import { VirtualList } from "../../parts/VirtualList";
 import { accounts, categories, dayText, type MockTransaction, transactions } from "../sample";
+import "../../screens/transaction/transaction.css";
 import "./scenes.css";
 
 const COLUMNS = "64px 12px 186px 210px minmax(0, 1fr) 124px 92px";

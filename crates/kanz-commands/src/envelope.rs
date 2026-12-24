@@ -63,7 +63,7 @@ pub struct WriteResult {
     /// What it did, in a sentence. History says the same.
     pub did: String,
     pub effect: Effect,
-    /// How to take it back. Nothing for a dry run.
+    /// How to take it back. Nothing for a dry run, or when interest is put back.
     pub undo: Option<NextStep>,
     /// The number of the change in History. Nothing for a dry run.
     pub change: Option<Id>,

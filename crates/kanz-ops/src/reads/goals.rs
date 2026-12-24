@@ -164,18 +164,25 @@ fn summary(loan: &Loan, context: &Context<'_>) -> LoanSummary {
     }
 }
 
+/// Whether there was a payment this month. What a friend pays back goes out of the loan's account.
+fn paid_this_month(loan: &Loan, context: &Context<'_>) -> bool {
+    let through = context
+        .budget
+        .account_month(loan.account, context.this_month());
+    if loan.kind == LoanKind::Lent {
+        through.money_out.is_negative()
+    } else {
+        through.money_in.is_positive()
+    }
+}
+
 /// The payments still to make when `payment` is paid every month.
 ///
 /// A loan with interest goes on this month when its payment is not made yet, and its interest of
 /// this month is on it already. One without starts the month after.
 fn schedule(loan: &Loan, payment: Money, context: &Context<'_>) -> Result<Schedule, NeverPaidOff> {
     let month = context.this_month();
-    let paid = context
-        .budget
-        .account_month(loan.account, month)
-        .money_in
-        .is_positive();
-    let now = loan.kind == LoanKind::Interest && !paid;
+    let now = loan.kind == LoanKind::Interest && !paid_this_month(loan, context);
     let first = if now { month } else { month.next() };
     Schedule::new(owed(loan, context), loan.rate, payment, first, now)
 }
@@ -330,10 +337,7 @@ fn get_loan(input: GetLoanInput, context: &Context<'_>) -> Result<LoanView, Prob
             .category
             .and_then(|id: Id| budget.category(id))
             .map(|one| context.category_view(one, month)),
-        paid_this_month: budget
-            .account_month(account.id, month)
-            .money_in
-            .is_positive(),
+        paid_this_month: paid_this_month(loan, context),
         plan: plan.map(|plan| plan_view(loan.payment, &plan, context)),
         what_if,
         history,

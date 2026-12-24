@@ -348,7 +348,18 @@ define_write!(
 
 fn set_loan(input: SetLoanInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let (account, before) = the_loan(&input.loan, context)?;
-    let after = input.terms.over(before.clone(), context)?;
+    let mut after = input.terms.over(before.clone(), context)?;
+    let lent = |loan: &Loan| loan.kind == LoanKind::Lent;
+    if lent(before) != lent(&after) {
+        return Err(
+            Problem::refused("What you owe and what you lent are not the same loan.")
+                .next("Add another account for it."),
+        );
+    }
+    if after.kind == LoanKind::Interest && before.kind != LoanKind::Interest {
+        // From next month on: the months before had none.
+        after.interest_through = Some(context.this_month());
+    }
     if after == *before {
         return Err(nothing_to_do("Nothing changes."));
     }

@@ -197,7 +197,7 @@ pub fn category<'a>(budget: &'a Budget, given: &Named) -> Result<&'a Category, P
                 id: category.id,
                 name: &category.name,
                 within: group.map(|group| group.name.as_str()),
-                away: category.hidden || group.is_some_and(|group| group.hidden),
+                away: budget.is_hidden(category),
             }
         })
         .collect();

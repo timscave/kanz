@@ -13,8 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Account, AccountKind, Assignment, Category, CategoryMonth, CategoryTarget, Change, Cleared,
-    Counts, Date, Delta, Entity, Format, Group, Id, Identity, Loan, Money, Month, MonthFlow, Note,
-    Owed, Payee, ReadyToAssign, Record, Settings, TargetStatus, Transaction, ready_to_assign,
+    Counts, Date, Delta, Entity, Format, Group, Id, Identity, Loan, LoanKind, Money, Month,
+    MonthFlow, Note, Owed, Payee, ReadyToAssign, Record, Settings, TargetStatus, Transaction,
+    ready_to_assign,
 };
 
 /// What an account holds.
@@ -109,6 +110,15 @@ pub struct Touched {
     pub months: BTreeSet<Month>,
     pub account_months: BTreeSet<(Id, Month)>,
     pub balances: BTreeSet<Id>,
+}
+
+/// Why an account may not be left as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unfit {
+    /// It is closed, and there is money in it.
+    Closed,
+    /// It is a loan, and more was paid than was owed.
+    Overpaid,
 }
 
 /// A change that does not fit the budget. An operation that checks what it is given never causes
@@ -237,6 +247,11 @@ impl Budget {
         categories
     }
 
+    /// Whether a category is put away, by itself or with its group.
+    pub fn is_hidden(&self, category: &Category) -> bool {
+        category.hidden || self.group(category.group).is_some_and(|group| group.hidden)
+    }
+
     pub fn payees(&self) -> impl Iterator<Item = &Payee> {
         self.payees.values()
     }
@@ -251,6 +266,38 @@ impl Budget {
 
     pub fn balance(&self, account: Id) -> Balance {
         self.balances.get(&account).copied().unwrap_or_default()
+    }
+
+    /// What was paid on a loan above what was owed, or paid back above what was lent.
+    fn overpaid(&self, account: Id) -> Money {
+        let balance = self.balance(account).working;
+        match self.loan(account).map(|loan| loan.kind) {
+            None => Money::ZERO,
+            Some(LoanKind::Lent) => (-balance).or_zero(),
+            Some(_) => balance.or_zero(),
+        }
+    }
+
+    /// The first account that these changes, made to `before`, leave as it may not be.
+    pub fn unfit(&self, before: &Self, changes: &[Change]) -> Option<(Id, Unfit)> {
+        let accounts = changes.iter().flat_map(|change| match change {
+            Change::Account(_) | Change::Loan(_) => vec![change.id()],
+            Change::Transaction(delta) => {
+                let sides = delta.before.iter().chain(&delta.after);
+                sides.map(|one| one.account).collect()
+            }
+            _ => vec![],
+        });
+        accounts.into_iter().find_map(|id| {
+            let closed = self.account(id).is_some_and(|account| account.closed);
+            if closed && !self.balance(id).working.is_zero() {
+                Some((id, Unfit::Closed))
+            } else if self.overpaid(id) > before.overpaid(id) {
+                Some((id, Unfit::Overpaid))
+            } else {
+                None
+            }
+        })
     }
 
     /// What an account held at the end of a month.

@@ -20,8 +20,10 @@ pub enum StoreError {
     Broken(Broken),
     /// Something the write touches changed since the version it was based on.
     Stale(Vec<ChangeHead>),
-    /// Later changes depend on the one to undo or redo.
+    /// Later changes depend on the one to undo.
     Depends(Vec<ChangeHead>),
+    /// Changes made or undone since stand in the way of an undo or a redo, newest first.
+    InTheWay(Vec<ChangeHead>),
     /// A balancing change cannot take back what this one did.
     NoBalance,
     UnknownChange(Id),
@@ -44,6 +46,7 @@ impl fmt::Display for StoreError {
             Self::Broken(broken) => write!(f, "the change does not fit the budget: {broken}"),
             Self::Stale(_) => write!(f, "it changed in the meantime"),
             Self::Depends(_) => write!(f, "later changes depend on it"),
+            Self::InTheWay(_) => write!(f, "changes made since are in the way"),
             Self::NoBalance => write!(f, "a balancing change cannot take it back"),
             Self::UnknownChange(id) => write!(f, "there is no change {id}"),
             Self::AlreadyUndone(_) => write!(f, "it is undone already"),

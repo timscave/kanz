@@ -222,13 +222,8 @@ fn search(input: SearchInput, context: &Context<'_>) -> Result<SearchResults, Pr
         });
     }
     let month = context.this_month();
-    let hidden = |category: &Category| {
-        category.hidden
-            || budget
-                .group(category.group)
-                .is_some_and(|group| group.hidden)
-    };
-    let categories = budget.categories().into_iter().filter(|one| !hidden(one));
+    let categories = budget.categories().into_iter();
+    let categories = categories.filter(|one| !budget.is_hidden(one));
     let accounts = budget.accounts().into_iter().filter(|one| !one.closed);
     let payees = budget.payees().filter(|one| !one.hidden);
     let mut payees = best(&typed, usize::MAX, payees, |one: &Payee| &one.name);

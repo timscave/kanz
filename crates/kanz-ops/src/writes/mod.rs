@@ -1,6 +1,6 @@
 //! Every write: what it asks for, what it checks, what it changes and what it says.
 
-use kanz_core::{Change, Id, Money, Month};
+use kanz_core::{Budget, Change, Id, LoanKind, Money, Month, Unfit};
 
 use crate::{Context, Plan, Problem, Write};
 
@@ -66,6 +66,28 @@ macro_rules! define_write {
     };
 }
 use define_write;
+
+/// Refuses changes that put money in a closed account, or pay more on a loan than was owed. An
+/// edit, a deletion or a restore can do so as well as a payment.
+pub fn fits(before: &Budget, after: &Budget, changes: &[Change]) -> Result<(), Problem> {
+    let Some((account, unfit)) = after.unfit(before, changes) else {
+        return Ok(());
+    };
+    let name = after.account(account).map_or("", |account| &account.name);
+    Err(match unfit {
+        Unfit::Closed => Problem::refused(format!("{name} is closed.")).next("Reopen it first."),
+        Unfit::Overpaid => {
+            let lent = |loan: &kanz_core::Loan| loan.kind == LoanKind::Lent;
+            let whose = if after.loan(account).is_some_and(lent) {
+                "you are owed"
+            } else {
+                "you owe"
+            };
+            Problem::refused(format!("That would be more than {whose} on {name}."))
+                .next("Change or delete a payment made since first.")
+        }
+    })
+}
 
 /// The numbers new records get.
 struct Ids(Id);

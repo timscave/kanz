@@ -30,5 +30,5 @@ pub use records::{
     Transaction, TransactionKind, Transfer, from_number, to_number,
 };
 pub use report::{IncomeAndSpending, Parts, Spent, Window, average, parts};
-pub use state::{AccountMonth, Balance, Broken, Budget, LastUse, Snapshot, Touched};
+pub use state::{AccountMonth, Balance, Broken, Budget, LastUse, Snapshot, Touched, Unfit};
 pub use target::{Owed, Target, TargetState, TargetStatus, each_month, fund};

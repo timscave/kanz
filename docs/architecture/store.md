@@ -56,7 +56,15 @@ alone, and checks the two sides of each transfer.
     everything after stays. It is the undo of the change, so Redo takes them out again. It exists
     only for changes that moved money in transactions or assigned it;
   - **keep it**.
-- **Redo** is the inverse of the undo, by the same rules.
+- A transaction that was reconciled since keeps its account, date and amount: undoing what set them
+  depends on the reconcile.
+- An account cannot be left with money when it is closed, nor a loan with more paid than was owed
+  (`Budget::unfit`). The closing, or the payments since, are then what the undo depends on.
+- When a balancing change uses a record that has to go, it is taken out and its change is undone the
+  usual way.
+- **Redo** is the inverse of the undo, by the same rules, but has no choice. When a later change is
+  in the way, or an undo needs a record whose own change was undone since, it is refused with those
+  changes: the first is the one to undo or redo first.
 
 ## Tests
 

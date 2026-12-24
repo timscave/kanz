@@ -15,6 +15,10 @@ step() {
 step cargo fmt --all --check
 step cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 step cargo test --workspace --locked
+# The strict time budgets are for a release build: CI, and anyone who asks.
+if [ -n "${KANZ_REQUIRE_TIME_BUDGETS:-}" ]; then
+  step cargo test --workspace --locked --release --test timing -- --nocapture --test-threads 1
+fi
 
 # The page and the shell join as their issues create them.
 for dir in ui desktop; do

@@ -97,3 +97,22 @@ between categories changes no total, a month follows from the one before it alon
   still running, and none before the budget began. They do not change when another month is chosen.
 - `spending` turns activity into amounts spent. Money that came back takes from them, so a month can
   be below zero.
+
+## Records, changes and the budget in memory
+
+`records.rs`, `state.rs`, decisions D9, D12 and D13.
+
+- A **record** is something a person changes: an account, a category, a target, an assignment, a
+  transaction. Everything else is worked out.
+- A **`Change`** is one record before and after. Without a before it is new, without an after it is
+  gone. Its inverse swaps the two. The log keeps these, the patches carry them, and undo is made of
+  them.
+- **`Budget`** holds every record but the transactions, and the totals worked out from all of them:
+  category months, months, account months, balances. It keeps the few transactions that still need a
+  category.
+- `Budget::apply` takes changes, all or none. It refuses one that does not fit (a record that moved, a
+  category that is not there, lines that do not add up), carries each category forward from its
+  first month touched, and proves the balance identity in every month that changed.
+- Only months in which something happened have a row. The others follow from the one before.
+- The server and the page run this same code. A page that applied the same patches has the same
+  figures.

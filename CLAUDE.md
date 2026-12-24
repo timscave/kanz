@@ -38,6 +38,7 @@ first change.**
 | `scripts/install-hooks.sh` | Installs the pre-push hook that runs it |
 | `scripts/secrets.sh` | gitleaks over the history (needs `gitleaks`) |
 | `cargo test --workspace` | The Rust tests; the toolchain is pinned in `rust-toolchain.toml` |
+| `KANZ_REQUIRE_TIME_BUDGETS=1 cargo test --workspace --release --test timing` | The strict time budgets |
 
 A new crate under `crates/` is picked up with no change to the scripts. New commands are listed here
 by the issues that create them.

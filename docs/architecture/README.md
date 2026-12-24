@@ -6,6 +6,7 @@ tested.
 
 | File | Area |
 |---|---|
-| [core.md](core.md) | the rules: money, dates, months, targets, loans, reports |
+| [core.md](core.md) | the rules: money, dates, months, targets, loans, reports, and the budget in memory |
+| [store.md](store.md) | the file: records, kept totals, the change log, undo and `check` |
 
 A file appears with the first issue that builds its area.

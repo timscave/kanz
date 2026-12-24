@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { Amount, Problem, Reads, SettingsView, WriteResult, Writes } from "../api/generated";
+import type {
+  Amount,
+  Problem,
+  Reads,
+  SettingsView,
+  Status,
+  WriteResult,
+  Writes,
+} from "../api/generated";
 import { useFromStore, useStore } from "./context";
 import type { Look } from "./Looks";
 import type { RulesAnswer } from "./rules";
@@ -7,6 +15,7 @@ import {
   type DayNames,
   type FileRead,
   isFileRead,
+  type LookOptions,
   type MemoryRead,
   type MonthNames,
   type Seen,
@@ -44,13 +53,13 @@ const NOTHING: Look = { data: undefined, problem: undefined, waiting: false };
 function useLook(
   name: Operation,
   input: Input | undefined,
-  { keeps, ask }: { readonly keeps: boolean; readonly ask?: Server["call"] },
+  { keeps, ...options }: LookOptions & { readonly keeps: boolean },
 ): Look {
   const store = useStore();
   const key = input && JSON.stringify(input);
   const look = useFromStore((from) => (input ? from.look(name, input) : NOTHING));
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is the input, and `ask` its door
-  useEffect(() => (input ? store.openLook(name, input, ask) : undefined), [store, name, key]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is the input
+  useEffect(() => (input ? store.openLook(name, input, options) : undefined), [store, name, key]);
 
   const last = useRef<Look>(NOTHING);
   useEffect(() => {
@@ -200,6 +209,13 @@ export function usePreview<Name extends WriteName>(
  *     if (sent.predicted || (await sent).result) close();
  */
 export const useWrite = (): Store["run"] => useStore().run;
+
+/** The file, the connected apps, the limits and the copies. Asked each time it is shown. */
+export const useStatus = (): Asked<Status> =>
+  useLook("get_status", {}, { keeps: true, fresh: true }) as Asked<Status>;
+
+/** Does what only the owner can. `useStatus` shows what became of it. */
+export const useAdmin = (): Store["admin"] => useStore().admin;
 
 /** What had been seen when the form was opened, for the `basedOn` of its write. */
 export function useOpened(): Seen {

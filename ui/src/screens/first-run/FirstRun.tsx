@@ -2,6 +2,7 @@ import { type FormEvent, useMemo, useState } from "react";
 import { Button } from "../../parts/Button";
 import { currencies } from "../../parts/currencies";
 import { AmountField, TextField } from "../../parts/Fields";
+import { DATES, NUMBERS } from "../../parts/formats";
 import { GroupHeading } from "../../parts/GroupHeading";
 import { Mark } from "../../parts/Mark";
 import { Select } from "../../parts/Select";
@@ -14,11 +15,6 @@ import {
   useWrite,
 } from "../../store";
 import "./FirstRun.css";
-
-// Each format is named by an example of it.
-const options = <Id extends string>(ids: readonly Id[]) => ids.map((id) => ({ id, name: id }));
-const NUMBERS = options<NumberFormat>(["1 234.56", "1 234,56", "1,234.56", "1.234,56"]);
-const DATES = options<DateFormat>(["15 Dec 2026", "15/12/2026", "12/15/2026", "2026-12-15"]);
 
 const sentence = ({ message, next }: Problem) => (next ? `${message} ${next}` : message);
 

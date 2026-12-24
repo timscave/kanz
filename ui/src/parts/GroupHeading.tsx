@@ -13,6 +13,10 @@ interface GroupHeadingProps {
   readonly words?: string;
   /** The figure on the right. */
   readonly figure?: string;
+  /** A click on the name opens the group itself. It is one of the rows of its `List`. */
+  readonly onOpen?: () => void;
+  /** It can be dragged to another place. */
+  readonly grip?: boolean;
   /** A click on the name folds the group or opens it again. */
   readonly onFold?: () => void;
   readonly folded?: boolean;
@@ -24,10 +28,12 @@ interface GroupHeadingProps {
 
 /** The small capital heading a section starts with. */
 export function GroupHeading(props: GroupHeadingProps) {
-  const { name, colour, words, figure, onFold, folded = false, track, action } = props;
+  const { name, colour, words, figure, onOpen, grip, track, action } = props;
+  const { onFold, folded = false } = props;
   const title = (
     <>
-      {colour && <Square colour={colour} size={10} />}
+      {grip && <Icon name="grip" size={14} stroke={2.4} />}
+      {colour && <Square colour={colour} size={grip ? 11 : 10} />}
       {name}
       {folded && <Icon name="chevR" size={13} stroke={2.2} />}
     </>
@@ -37,6 +43,10 @@ export function GroupHeading(props: GroupHeadingProps) {
       <h2>
         {onFold ? (
           <button type="button" aria-expanded={!folded} onClick={onFold}>
+            {title}
+          </button>
+        ) : onOpen ? (
+          <button type="button" data-row="" onClick={onOpen}>
             {title}
           </button>
         ) : (

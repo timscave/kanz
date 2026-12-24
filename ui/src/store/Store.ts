@@ -1,8 +1,23 @@
-import type { Amount, Problem, Reads, UndoInput, WriteResult, Writes } from "../api/generated";
+import type {
+  Admin,
+  Amount,
+  Problem,
+  Reads,
+  UndoInput,
+  WriteResult,
+  Writes,
+} from "../api/generated";
 import { Answers } from "./Answers";
 import { type Look, Looks } from "./Looks";
 import type { Rules, RulesAnswer, Status } from "./rules";
-import { type Input, type Operation, type Server, waitBefore, withMonth } from "./server";
+import {
+  type Input,
+  type Operation,
+  type Reply,
+  type Server,
+  waitBefore,
+  withMonth,
+} from "./server";
 
 /** The reads that look into the file or the change log. The module answers all the others. */
 export type FileRead = "find_transactions" | "list_changes" | "get_change" | "explain";
@@ -16,6 +31,7 @@ const FILE_READS: ReadonlySet<string> = new Set<FileRead>([
 export const isFileRead = (name: keyof Reads): name is FileRead => FILE_READS.has(name);
 
 export type WriteName = keyof Writes;
+export type AdminWrite = Exclude<keyof Admin, "get_status" | "get_admin_log">;
 
 /** What became of a write. */
 export type Outcome =
@@ -40,6 +56,13 @@ export interface WriteOptions {
   readonly basedOn?: Seen;
   /** The form tells a refusal itself, so the notice does not. */
   readonly quiet?: boolean;
+}
+
+export interface LookOptions {
+  /** Asked in place of the server. */
+  readonly ask?: Server["call"];
+  /** Ask again each time it is shown. */
+  readonly fresh?: boolean;
 }
 
 export interface StoreNotice {
@@ -186,13 +209,18 @@ export class Store {
   }
 
   /** Keeps `look` answered until the function it gives back is called. */
-  openLook(name: Operation, input: Input, ask: Server["call"] = this.call): () => void {
-    return this.#looks.open(lookKey(name, input), async () => {
+  openLook(
+    name: Operation,
+    input: Input,
+    { ask = this.call, fresh }: LookOptions = {},
+  ): () => void {
+    const answer = async () => {
       const real = this.#rules.ask<Input>({ real: { input } });
       if (real === "unknown") throw new Error("There is no input.");
       if (real.problem) return { problem: real.problem };
       return ask(name, real.ok);
-    });
+    };
+    return this.#looks.open(lookKey(name, input), answer, fresh);
   }
 
   #answer<T>(question: object): RulesAnswer<T> {
@@ -224,6 +252,32 @@ export class Store {
     this.#tell();
     this.#send();
     return Object.assign(sent, { predicted: predicted ?? undefined });
+  };
+
+  /**
+   * Does what only the owner can: connecting an app, checking the books. It is not in History and
+   * cannot be undone. Nothing comes back when it was not done, and the notice says why.
+   */
+  readonly admin = async <Name extends AdminWrite>(
+    name: Name,
+    input: Admin[Name]["input"],
+  ): Promise<Admin[Name]["result"] | undefined> => {
+    this.#writes += 1;
+    const id = this.#writes;
+    let reply: Reply;
+    try {
+      reply = await this.#server.call(name, input as Input);
+    } catch {
+      reply = {
+        problem: { code: "internal", message: "Kanz did not answer.", next: "Try again." },
+      };
+    }
+    if (reply.problem) {
+      this.#notice = { id, text: told(reply.problem), refused: true, undo: undefined };
+      this.#tell();
+    }
+    this.#looks.again(lookKey("get_status", {}));
+    return reply.result as Admin[Name]["result"] | undefined;
   };
 
   /** Undoes a change, or the latest one. */

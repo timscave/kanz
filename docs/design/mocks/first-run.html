@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>First run</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>:root{--bg:#FFFFFF;--side:#EEF3FD;--line:#E4E6EA;--ink:#1E2430;--slate:#5F6675;--blue:#2F6BF0;--red:#D13A2A;--needs:#8A5A00;--cond:"Barlow Semi Condensed",system-ui,sans-serif}body{color:var(--ink);font-family:var(--cond);font-size:15.5px;line-height:1.25}.g{display:flex;align-items:center;gap:9px;padding-bottom:6px;font-size:15px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}.pick{display:inline-flex;align-items:center;gap:6px;border:1px solid color-mix(in srgb,var(--ink) 30%,transparent);border-radius:5px;padding:4px 9px 4px 11px;font-size:16px;font-weight:500;white-space:nowrap}.pick .ic{color:var(--slate)}.field{display:inline-flex;align-items:center;gap:8px;border:1px solid color-mix(in srgb,var(--ink) 34%,transparent);border-radius:5px;padding:4px 10px;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}.field.on{border:1.5px solid var(--blue)}.field span{font-weight:400;font-size:13.5px;color:var(--slate)}.add{white-space:nowrap;align-items:center;gap:6px;height:38px;padding:0 18px;border-radius:5px;background:var(--blue);color:#fff;font-weight:600;font-size:17px}*{box-sizing:border-box}html,body{margin:0}p,h1,h2,h3,ul,figure{margin:0}ul{padding:0;list-style:none}button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}.ic{flex:none;display:block}
+
+body{background:var(--bg)}
+.fr{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
+.fr aside{background:var(--side);padding:20px 22px}
+.fr .brand{display:flex;align-items:center;gap:9px;font-size:21px;font-weight:700}
+.fr main{padding:86px 0 0 96px;max-width:660px}
+.fr h1{font-size:32px;font-weight:700;line-height:1.1}
+.fr p{margin-top:10px;font-size:17px;color:var(--slate);line-height:1.4}
+.fr .g{padding-top:26px}
+.set{display:grid;grid-template-columns:190px minmax(0,1fr);align-items:center;gap:14px;min-height:44px;border-top:1px solid var(--line);font-size:16.5px;white-space:nowrap}
+.set>span:first-child{font-weight:500}
+.set .pick,.set .field{justify-self:start;min-width:250px;justify-content:space-between}
+.fr .add{display:inline-flex;margin-top:26px}
+</style></head><body><div class="fr"><aside><div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" role="img" aria-label="Scale"><path d="M11 39L53 27" fill="none" stroke="#1E2430" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="47" cy="13" r="7" fill="#2F6BF0"/><circle cx="32" cy="51" r="7" fill="#1E2430"/></svg>Kanz</div></aside><main><h1>Set up your budget</h1><p>Three choices and one account. Everything here can be changed later in Settings.</p>
+    <div class="g">Formats</div><div class="set"><span>Currency</span><span class="pick">MAD, Moroccan dirham<svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></div><div class="set"><span>Numbers</span><span class="pick">1 234.56<svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></div><div class="set"><span>Dates</span><span class="pick">15 Dec 2026<svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></div>
+    <div class="g">Your first account</div><div class="set"><span>Name</span><span class="field on">Current account<span></span></span></div><div class="set"><span>What is in it today</span><span class="field">14 320.00<span>MAD</span></span></div>
+    <button class="add">Start budgeting</button></main></div></body></html>

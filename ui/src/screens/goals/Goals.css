@@ -1,0 +1,117 @@
+.goal-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 16.5px;
+  font-weight: 500;
+}
+.row.selected .goal-name {
+  font-weight: 700;
+}
+.goal-monthly {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  font-size: 15.5px;
+  font-variant-numeric: tabular-nums;
+}
+.goal-months {
+  display: grid;
+  grid-template-columns: repeat(13, minmax(0, 1fr));
+  justify-items: center;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.goal-months .year {
+  font-weight: 700;
+  color: var(--ink);
+}
+.goal-line {
+  position: relative;
+  height: 100%;
+  background: repeating-linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--line) 62%, var(--bg)) 0 1px,
+    transparent 1px calc(100% / 13)
+  );
+}
+.goal-bar {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--h) 24%, var(--bg));
+}
+.goal-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: var(--h);
+}
+/* The month it is due. */
+.goal-bar u {
+  position: absolute;
+  right: -5px;
+  top: -3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 2.5px var(--h);
+}
+.goal-bar.far {
+  width: 100%;
+  border-radius: 3px 0 0 3px;
+  mask-image: linear-gradient(90deg, var(--ink) 80%, transparent);
+}
+.goal-words {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 5px;
+  background: var(--bg);
+  font-size: 14px;
+  color: var(--slate);
+}
+.row.selected .goal-words {
+  background: var(--side);
+}
+.goal-words .need {
+  color: var(--needs);
+}
+.goal-words.before {
+  padding: 0 8px;
+}
+.goal-words.end .need {
+  margin-right: 4px;
+}
+.goal-words.end {
+  right: 0;
+  padding-right: 0;
+}
+.goal-words.start {
+  left: 0;
+  padding-left: 0;
+}
+.goal-what .hint {
+  line-height: 1.35;
+}
+.goal-form {
+  display: grid;
+  gap: 9px;
+}
+.goal-says {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  max-width: 420px;
+}
+.goal-says .checkbox {
+  flex: none;
+  margin-block: -1px;
+  font-size: 14.5px;
+}

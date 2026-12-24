@@ -1,14 +1,7 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
 import { expect, test } from "vitest";
-import { StoreContext } from "../../store/context";
-import { Rules } from "../../store/rules";
-import { Store } from "../../store/Store";
-import { NO_BUDGET } from "../../test/large";
-import { Network } from "../../test/Network";
-import { mockModule, openApp } from "../../test/page";
-import { Reports } from "./Reports";
+import { openApp } from "../../test/page";
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const link = (name: string | RegExp) => screen.findByRole("link", { name });
@@ -140,27 +133,8 @@ test("an address of a group that is not there says so", async () => {
 });
 
 test("a budget without categories says so, on both tabs", async () => {
-  const newRules = async () => Rules.start(await mockModule());
-  const network = new Network(await newRules(), NO_BUDGET);
-  network.write("start_budget", {
-    currency: "MAD",
-    account: { name: "Current", kind: "current", balance: 1000 },
-  });
-  const store = new Store(await newRules(), network, network.bytes());
-  const at = (address: string) =>
-    render(
-      <StoreContext value={store}>
-        <MemoryRouter initialEntries={[address]}>
-          <Reports />
-        </MemoryRouter>
-      </StoreContext>,
-    );
-  const { unmount } = at("/reports");
-  expect(
-    screen.getByText("There are no categories yet, so there is no spending to show."),
-  ).toBeTruthy();
-  unmount();
-  at("/reports?show=income");
+  const { router } = await openApp("/reports", "started");
+  await screen.findByText("There are no categories yet, so there is no spending to show.");
+  await act(() => router.navigate("/reports?show=income"));
   expect(within(await list("Months")).getAllByRole("link").length).toBeGreaterThan(0);
-  store.close();
 });

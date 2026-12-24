@@ -156,7 +156,7 @@ impl Context<'_> {
             name: category.name.clone(),
             group: Reference::new(category.group, group.map_or("", |group| &group.name)),
             colour: group.map(|group| group.colour.clone()).unwrap_or_default(),
-            hidden: category.hidden || group.is_some_and(|group| group.hidden),
+            hidden: self.budget.is_hidden(category),
             pinned: category.pinned.is_some(),
             carried: self.amount(cell.carried),
             assigned: self.amount(cell.assigned),

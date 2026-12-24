@@ -239,7 +239,10 @@ fn fund_targets(input: FundTargetsInput, context: &Context<'_>) -> Result<Plan, 
     let budget = context.budget;
     let month = input.month.unwrap_or_else(|| context.this_month());
     let categories = if input.categories.is_empty() {
-        budget.categories()
+        // One that is put away asks for nothing, unless it is named.
+        let mut shown = budget.categories();
+        shown.retain(|category| !budget.is_hidden(category));
+        shown
     } else {
         let mut named = Vec::new();
         for name in &input.categories {

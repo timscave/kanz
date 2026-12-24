@@ -692,36 +692,37 @@ fn edited(
     }
 }
 
-/// Refuses to pay a loan more than is owed on it.
+/// Refuses to make a payment on a loan more than is owed on it.
 fn owed_allows(
     before: &Transaction,
     after: &Transaction,
     context: &Context<'_>,
 ) -> Result<(), Problem> {
-    if after.amount <= before.amount || after.transfer.is_none() {
+    if after.transfer.is_none() {
         return Ok(());
     }
-    paying(
-        after.account,
-        after.amount - before.amount,
-        before.amount,
-        context,
-    )
+    paying(after.account, after.amount, before.amount, context)
 }
 
-/// Refuses a payment into a loan that is more than what is owed. `paid` is what the payment is
-/// already, when it is being changed.
-fn paying(account: Id, more: Money, paid: Money, context: &Context<'_>) -> Result<(), Problem> {
-    let owes = context
-        .budget
-        .loan(account)
-        .is_some_and(|loan| loan.kind != LoanKind::Lent);
-    let owed = (-context.budget.balance(account).working).or_zero();
-    if !owes || more <= owed {
+/// Refuses a payment on a loan that is more than what is owed, whoever owes it. `amount` is what
+/// it does in the account of the loan, and `was` is what it did there before it is changed.
+fn paying(account: Id, amount: Money, was: Money, context: &Context<'_>) -> Result<(), Problem> {
+    let Some(loan) = context.budget.loan(account) else {
+        return Ok(());
+    };
+    let balance = context.budget.balance(account).working;
+    let (pays, was, owed, whose) = if loan.kind == LoanKind::Lent {
+        (-amount, -was, balance, "you are owed")
+    } else {
+        (amount, was, -balance, "you owe")
+    };
+    let most = owed.or_zero() + was;
+    // Money that is borrowed or lent goes the other way.
+    if was.is_negative() || pays <= most {
         return Ok(());
     }
-    Err(Problem::refused("That is more than you owe.")
-        .next(format!("Enter {} or less.", context.text(owed + paid))))
+    Err(Problem::refused(format!("That is more than {whose}."))
+        .next(format!("Enter {} or less.", context.text(most))))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -799,7 +800,7 @@ define_write!(
     Post "/transactions/{transaction}/restore",
     Write,
     "Restore a transaction",
-    "Brings back a transaction that was deleted in the last 30 days."
+    "Brings back a transaction that was deleted in the last 30 days, not cleared."
 );
 
 fn restore_transaction(
@@ -817,8 +818,10 @@ fn restore_transaction(
         );
     }
     let did = format!("Restored {}", describe(&one, None, context));
+    // Not cleared: the account may have been matched to its real balance without it since.
     Ok(both(one, other, did, |side| Transaction {
         deleted: None,
+        cleared: Cleared::Uncleared,
         ..side
     }))
 }
@@ -994,6 +997,7 @@ impl Pair<'_> {
             date,
             ..
         } = self;
+        paying(from.id, -amount, Money::ZERO, context)?;
         paying(to.id, amount, Money::ZERO, context)?;
         let crosses = from.on_budget != to.on_budget;
         let category = if !crosses {

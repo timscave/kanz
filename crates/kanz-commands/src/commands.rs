@@ -353,6 +353,7 @@ impl Commands {
             plan
         };
         let after = store.preview(&plan.changes).map_err(problem)?;
+        kanz_ops::writes::fits(&before, &after, &plan.changes)?;
         let effect = effect(&before, &after, plan.month, plan.notes);
         if envelope.dry_run {
             return to_value(&WriteResult {

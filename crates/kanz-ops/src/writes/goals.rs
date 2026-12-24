@@ -2,7 +2,7 @@
 
 use kanz_core::{
     Category, CategoryTarget, Change, LoanKind, Money, Month, Note, Record, TargetKind,
-    short_month_and_year,
+    TargetState, short_month_and_year,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -92,13 +92,50 @@ fn set_goal(input: SetGoalInput, context: &Context<'_>) -> Result<Plan, Problem>
         return Err(nothing_to_do("Nothing changes."));
     }
     let did = sentence(before.as_ref(), &after, name, context);
+    let notes = asks(before.as_ref(), &after, context);
     changes.push(match before {
         Some(before) => Change::replace(before, after),
         None => Change::new(after),
     });
     let mut plan = Plan::budget(month, did, changes);
     plan.record = Some(category.id);
+    plan.notes.extend(notes);
     Ok(plan)
+}
+
+/// What a target with an end will ask for each month, against what it asks for now.
+fn asks(
+    before: Option<&CategoryTarget>,
+    after: &CategoryTarget,
+    context: &Context<'_>,
+) -> Option<String> {
+    let month = context.this_month();
+    let status = context.budget.status_of(after, month)?;
+    let due = status.due?;
+    if status.state == TargetState::Paused {
+        return Some("It asks for nothing until you resume it.".to_owned());
+    }
+    if status.state == TargetState::Reached {
+        return Some("All of it is there already.".to_owned());
+    }
+    let monthly = context.text(status.monthly);
+    if due <= month {
+        return Some(format!("{monthly} this month."));
+    }
+    let was = before
+        .and_then(|before| context.budget.status_of(before, month))
+        .filter(|was| was.due.is_some() && was.state != TargetState::Paused);
+    Some(match was {
+        Some(was) if was.monthly == status.monthly => format!("{monthly} a month, as now."),
+        Some(was) => format!(
+            "{monthly} a month instead of {}.",
+            context.text(was.monthly)
+        ),
+        None => format!(
+            "{monthly} a month from now to {}.",
+            short_month_and_year(due)
+        ),
+    })
 }
 
 /// The target as it will be: what is given, over what there is.

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::transactions::Pair;
 use super::{Ids, define_write, nothing_to_do};
+use crate::reads::{ending, schedule};
 use crate::{AmountInput, Area, Code, Context, Named, Plan, Problem, Which, account, category};
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -200,7 +201,8 @@ fn record_loan_payment(
         let has = budget.category_month(category.id, date.month()).available;
         if has < amount {
             notes.push(format!(
-                "{} has {}, so it is overspent until you cover it.",
+                "{} has {}. The payment still goes through, and the category is overspent until you \
+                 cover it.",
                 category.name,
                 context.text(has)
             ));
@@ -376,13 +378,27 @@ fn set_loan(input: SetLoanInput, context: &Context<'_>) -> Result<Plan, Problem>
     } else {
         format!("Changed the terms of {name}")
     };
+    let plan = |loan: &Loan| {
+        let pays = loan.payment.is_positive() && loan.kind == LoanKind::Interest;
+        pays.then(|| schedule(loan, loan.payment, context))
+    };
+    let notes = plan(&after)
+        .map(|new| {
+            let old = plan(before);
+            format!(
+                "{}.",
+                ending(&after, after.payment, &new, old.as_ref(), context).trim_end_matches('.')
+            )
+        })
+        .into_iter()
+        .collect();
     Ok(Plan {
         changes: vec![Change::replace(before.clone(), after)],
         did,
         area: Area::Accounts,
         month: context.this_month(),
         record: Some(account.id),
-        notes: Vec::new(),
+        notes,
     })
 }
 

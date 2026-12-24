@@ -32,7 +32,8 @@ Every `/v1` route asks for `Authorization: Bearer <token>` and answers 401 witho
 app the main process adds the header, so the page never sees the token (D4).
 
 Fields in the path and the query are merged with the JSON body into the operation's input. A path and
-a query hold only text, so the schema of the operation says which are numbers. A read answers with
+a query hold only text, so the schema of the operation says which are numbers. `current` stands for
+the month it is, in the place of `{month}`. A read answers with
 its result. A write answers with the result all writes share.
 
 The owner's token has no limits. A client that holds it says which door it is with the header
@@ -108,3 +109,52 @@ loads the snapshot again. `event: day` says that the date changed: `{"today": "2
 interest of that day came before it, as changes.
 
 When the server stops, it ends the streams and finishes the requests it has.
+
+## What only the owner can do
+
+`ADMIN` in `kanz-commands` lists these. They are not in the registry, so there is no tool for them,
+and the routes under `/v1/admin` refuse a connected app.
+
+| Route | What |
+|---|---|
+| `GET /v1/admin/status` | The file, the connected apps, the limits, the last check, the copies |
+| `POST /v1/admin/connections` | A token for a script. It is shown once |
+| `DELETE /v1/admin/connections/{connection}` | Cuts an app off at once. What it changed stays |
+| `POST /v1/admin/assistant` | A token for `kanz mcp`, in `assistant.json`. The one before it stops working |
+| `POST /v1/admin/check` | Works every month out again and compares |
+| `POST /v1/admin/backups`, `…/open` | Makes today's copy again; opens the folder |
+| `GET /v1/admin/export?format=json` or `csv` | Every record, as one JSON or as a zip of CSV files |
+| `GET /v1/admin/log` | What was done here. It is apart from History and cannot be undone |
+
+Nothing deletes the budget.
+
+## Limits
+
+`kanz.toml` in the data directory has them, and the server reads it when it starts. It makes the file
+when there is none.
+
+```toml
+[limits]
+amount = 5000          # the most money one change may move
+lines = 50             # the most transactions and assignments one change may touch
+changes_an_hour = 120
+```
+
+They hold for connected apps and the assistant. The owner's own app and command line have none. Over
+one, the answer is `over_limit` and says to make the change in the app.
+
+## The copies
+
+Once a day, while it runs, the server copies the budget to `backups/kanz-<date>.db`. The copy is
+opened and checked before it takes its name, which is also the daily check of the books. The last 30
+are kept. `kanz backups restore <date>` puts one back when no server runs. The budget it replaces goes
+to `backups/replaced-…`, and an app that was revoked since the copy was made stays out.
+
+## Tests
+
+- `crates/kanz-api/tests/api.rs`: every route and its token, the document, two clients that follow
+  each other, a stale write, limits, export, copies.
+- `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample. On the machine
+  this was written on, reads take 0.1 to 3.7 ms, writes 1 to 2.3 ms, a six-month report 0.9 ms, the
+  snapshot 4.8 ms and opening the file 150 ms.
+- `crates/kanz/tests/commands.rs`: the lock, stopping, a server that was killed.

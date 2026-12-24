@@ -88,6 +88,13 @@ fn padded(text: &str, to: usize, right: bool) -> String {
     }
 }
 
+struct Column {
+    title: String,
+    cells: Vec<String>,
+    /// Figures stand at the right.
+    right: bool,
+}
+
 /// Rows of objects as columns, without the ones that are empty in every row.
 fn table(rows: &[&Map<String, Value>], margin: &str, out: &mut String) {
     let mut names: Vec<&String> = Vec::new();
@@ -113,20 +120,23 @@ fn table(rows: &[&Map<String, Value>], margin: &str, out: &mut String) {
             continue;
         }
         let right = values.iter().flatten().any(|value| is_figure(value));
-        let title = heading(name);
-        let wide = cells.iter().map(|cell| width(cell)).max().unwrap_or(0);
-        columns.push((title.clone(), cells, right, wide.max(width(&title))));
+        columns.push(Column {
+            title: heading(name),
+            cells,
+            right,
+        });
     }
-    let mut line = |cell: &dyn Fn(&(String, Vec<String>, bool, usize)) -> String| {
-        let cells: Vec<_> = columns
-            .iter()
-            .map(|column| padded(&cell(column), column.3, column.2))
-            .collect();
-        let _ = writeln!(out, "{margin}{}", cells.join("  ").trim_end());
-    };
-    line(&|column| column.0.clone());
-    for at in 0..rows.len() {
-        line(&|column| column.1[at].clone());
+    let mut lines = vec![String::new(); rows.len() + 1];
+    for column in columns {
+        let cells = || std::iter::once(&column.title).chain(&column.cells);
+        let wide = cells().map(|cell| width(cell)).max().unwrap_or(0);
+        for (line, cell) in lines.iter_mut().zip(cells()) {
+            line.push_str(&padded(cell, wide, column.right));
+            line.push_str("  ");
+        }
+    }
+    for line in lines {
+        let _ = writeln!(out, "{margin}{}", line.trim_end());
     }
 }
 

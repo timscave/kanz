@@ -77,6 +77,7 @@ fn every_operation_is_fast_on_five_years() {
         ("find_transactions", json!({"text": "nothing has this"})),
         ("find_transactions", json!({"category": food})),
         ("list_changes", json!({})),
+        ("list_changes", json!({"month": "2024-03"})),
         ("list_changes", json!({"text": "market"})),
         ("list_changes", json!({"text": "nothing has this"})),
         ("get_change", json!({"change": 20_000})),

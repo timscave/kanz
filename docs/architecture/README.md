@@ -10,5 +10,6 @@ tested.
 | [store.md](store.md) | the file: records, kept totals, the change log, undo and `check` |
 | [commands.md](commands.md) | the operations: the registry, what a write takes and answers, limits, the sample budget |
 | [server.md](server.md) | how clients reach the budget: routes, the token, writes, the snapshot and the event stream |
+| [ui.md](ui.md) | the page: the frame, the shared parts, the keys, and how to compare a screen with its mock |
 
 A file appears with the first issue that builds its area.

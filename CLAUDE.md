@@ -40,6 +40,9 @@ first change.**
 | `scripts/secrets.sh` | gitleaks over the history (needs `gitleaks`) |
 | `cargo test --workspace` | The Rust tests; the toolchain is pinned in `rust-toolchain.toml` |
 | `KANZ_REQUIRE_TIME_BUDGETS=1 cargo test --workspace --release --test timing` | The strict time budgets |
+| `cd ui && npm run dev:mock` | The page with the sample budget, no server; every part is at `#/gallery` |
+| `cd ui && npm run lint`, `typecheck`, `test`, `build` | The page's checks, and its build in `ui/dist` |
+| `cd ui && npm run compare -- budget` | Lays a screen over its mock (needs Chromium): see `docs/architecture/ui.md` |
 
 A new crate under `crates/` is picked up with no change to the scripts. New commands are listed here
 by the issues that create them.

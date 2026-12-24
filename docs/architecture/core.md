@@ -69,3 +69,20 @@ between categories changes no total, a month follows from the one before it alon
 - `at_this_pace` is the month it ends if later months get what this one got.
 - `fund` shares Ready to assign over the targets in order, and stops when it runs out. A category
   below zero is not funded: it is covered first.
+
+## Loans
+
+`loan.rs`. Amounts owed are positive here.
+
+- Interest is `owed * rate / 12`, to the nearest hundredth, added on the first of the month. Payments
+  come after it.
+- `Schedule::new` walks the payments to the last one, which is only as large as what is left. It
+  gives the month it ends, the interest still to pay and the balance after each payment, which is
+  the dotted line of the loan's curve.
+- **What if I paid more** is a second schedule, and `saves` compares the two.
+- When this month's payment is still to be made, its interest is on the account already
+  (`interest_added`), so it is not counted twice.
+- A payment that does not cover the interest, or that would take more than a hundred years, is
+  reported and not looped over.
+- A loan without interest is a schedule at a rate of zero, or a `PayOff` target when it has a date.
+  Money lent to someone needs no maths: it is what was lent less what came back.

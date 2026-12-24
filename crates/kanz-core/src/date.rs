@@ -44,6 +44,10 @@ impl std::error::Error for NotADate {}
 const YEARS: std::ops::RangeInclusive<i32> = 1900..=2999;
 
 impl Month {
+    /// The first and the last month a budget may reach.
+    pub const FIRST: Self = Self(*YEARS.start() * 12);
+    pub const LAST: Self = Self(*YEARS.end() * 12 + 11);
+
     /// `month` from 1 to 12.
     pub fn new(year: i32, month: u8) -> Option<Self> {
         (YEARS.contains(&year) && (1..=12).contains(&month))
@@ -62,9 +66,11 @@ impl Month {
     /// The month `months` later, or earlier when it is negative. Stays within the years a budget
     /// may reach.
     pub fn plus(self, months: i32) -> Self {
-        let first = YEARS.start() * 12;
-        let last = YEARS.end() * 12 + 11;
-        Self(self.0.saturating_add(months).clamp(first, last))
+        Self(
+            self.0
+                .saturating_add(months)
+                .clamp(Self::FIRST.0, Self::LAST.0),
+        )
     }
 
     pub fn next(self) -> Self {

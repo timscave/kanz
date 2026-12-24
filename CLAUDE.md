@@ -39,6 +39,7 @@ first change.**
 | `scripts/checks.sh` | The fast tier: the pre-push check and CI's `CI passed` |
 | `scripts/install-hooks.sh` | Installs the pre-push hook that runs it |
 | `scripts/secrets.sh` | gitleaks over the history (needs `gitleaks`) |
+| `scripts/release.sh X.Y.Z prepare`, `branch`, `tag` | The steps of a release: see `docs/RELEASING.md` |
 | `cargo test --workspace` | The Rust tests; the toolchain is pinned in `rust-toolchain.toml` |
 | `KANZ_REQUIRE_TIME_BUDGETS=1 cargo test --workspace --release --test timing` | The strict time budgets |
 | `cd ui && npm run dev` | The page with the budget of the `kanz serve` that runs |

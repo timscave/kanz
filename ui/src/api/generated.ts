@@ -27,6 +27,11 @@ export interface AccountView {
 
 export type Action = "add" | "rename" | "move" | "hide" | "show" | "recolour" | "close" | "reopen" | "delete" | "merge";
 
+export interface AddConnectionInput {
+  /** What to call it: "Spreadsheet script". */
+  readonly name: string;
+}
+
 export interface AddTransactionInput {
   /** The account it went through. It can be left out when there is only one. */
   readonly account?: Named | null;
@@ -61,6 +66,8 @@ export type AmountInput = number | string;
 /** What History can be filtered by. */
 export type Area = "transactions" | "budget" | "accounts";
 
+export type Array_of_LogEntry = readonly LogEntry[];
+
 export interface AssignInput {
   /** An amount to add to what is assigned now. Below zero, it takes away. */
   readonly add?: AmountInput | null;
@@ -72,6 +79,21 @@ export interface AssignInput {
   readonly like?: Like | null;
   /** This month when left out. A later month sets money aside ahead. */
   readonly month?: Month | null;
+}
+
+export interface Backup {
+  readonly bytes: number;
+  readonly date: Date;
+  /** The name of the file. */
+  readonly name: string;
+}
+
+export interface Backups {
+  /** The newest first. */
+  readonly copies: readonly Backup[];
+  readonly folder: string;
+  /** How many are kept. */
+  readonly kept: number;
 }
 
 /** Something a name may have meant. */
@@ -157,6 +179,17 @@ export interface ChangeView {
   readonly undone: boolean;
 }
 
+export type CheckBooksInput = Readonly<Record<string, never>>;
+
+export interface Checked {
+  readonly fine: boolean;
+  /** What is wrong, each in a sentence. */
+  readonly problems: readonly string[];
+  /** "Checked today at 09:00, everything adds up". */
+  readonly text: string;
+  readonly when: Moment;
+}
+
 /** What to do with the later changes that depend on the one to undo. */
 export type Choice = "undo_later" | "balance";
 
@@ -173,6 +206,19 @@ export interface ColumnPart {
   /** Nothing for the part the smaller ones share. */
   readonly of?: Reference | null;
   readonly spent: Amount;
+}
+
+export type ConnectAssistantInput = Readonly<Record<string, never>>;
+
+export interface Connection {
+  readonly created: Moment;
+  readonly id: number;
+  /** `mcp` for an assistant, `token` for a script. */
+  readonly kind: string;
+  readonly last_used?: Moment | null;
+  readonly name: string;
+  /** When it was cut off. It cannot come back: connect it again. */
+  readonly revoked?: Moment | null;
 }
 
 /** How many categories each filter of Budget shows. */
@@ -216,6 +262,10 @@ export interface Detail {
 
 /** Which way the money went. */
 export type Direction = "spent" | "received";
+
+export interface Done {
+  readonly did: string;
+}
 
 export interface EditTransactionInput {
   readonly account?: Named | null;
@@ -335,6 +385,8 @@ export interface FundTargetsInput {
   readonly month?: Month | null;
 }
 
+export type GetAdminLogInput = Readonly<Record<string, never>>;
+
 export interface GetCategoryInput {
   readonly category: Named;
   /** This month when left out. */
@@ -368,6 +420,8 @@ export type GetSettingsInput = Readonly<Record<string, never>>;
 
 /** The input of an operation that asks for nothing. */
 export type GetSetupInput = Readonly<Record<string, never>>;
+
+export type GetStatusInput = Readonly<Record<string, never>>;
 
 export interface Goals {
   /** How many need more this month. */
@@ -432,6 +486,14 @@ export interface LaterChange {
 
 /** Assigning a month in one go. */
 export type Like = "last_month" | "nothing";
+
+export interface LimitsView {
+  /** The most money one change may move. */
+  readonly amount: Amount;
+  readonly changes_an_hour: number;
+  /** The most transactions and assignments one change may touch. */
+  readonly lines: number;
+}
 
 export interface LineView {
   readonly amount: Amount;
@@ -536,6 +598,13 @@ export interface LoanView {
   readonly what_if?: WhatIf | null;
 }
 
+export interface LogEntry {
+  readonly did: string;
+  readonly when: Moment;
+}
+
+export type MakeBackupInput = Readonly<Record<string, never>>;
+
 export interface ManageSetupInput {
   readonly action: Action;
   /** What is in a new account today. For a loan, what is still owed. */
@@ -566,6 +635,13 @@ export interface MarkClearedInput {
   readonly cleared?: boolean;
   /** The numbers of the transactions. */
   readonly transactions: readonly number[];
+}
+
+/** A moment, as a sentence has it: "today at 09:12", "yesterday at 19:30", "2 Dec at 08:00". */
+export interface Moment {
+  /** Seconds since 1970. */
+  readonly at: number;
+  readonly text: string;
 }
 
 /** A month, as 2026-12. */
@@ -629,6 +705,13 @@ export interface Moved {
 /** A record, by its number or its name. */
 export type Named = number | string;
 
+export interface NewConnection {
+  readonly id: number;
+  readonly name: string;
+  /** Shown this once: the budget keeps only its hash. */
+  readonly token: string;
+}
+
 /** The operation that takes a change back, or puts it back. */
 export interface NextStep {
   readonly change: number;
@@ -638,6 +721,8 @@ export interface NextStep {
 
 /** How numbers are written, named by an example. */
 export type NumberFormat = "1 234.56" | "1 234,56" | "1,234.56" | "1.234,56";
+
+export type OpenBackupsInput = Readonly<Record<string, never>>;
 
 export interface Overview {
   readonly accounts: readonly AccountView[];
@@ -737,6 +822,11 @@ export interface Reference {
 export interface RestoreTransactionInput {
   /** The number of the transaction. */
   readonly transaction: number;
+}
+
+export interface RevokeConnectionInput {
+  /** Its number. */
+  readonly connection: number;
 }
 
 export interface SearchInput {
@@ -910,6 +1000,25 @@ export interface StartBudgetInput {
   readonly week_starts?: Weekday | null;
 }
 
+export interface Status {
+  readonly backups: Backups;
+  readonly bytes: number;
+  /** How many times the budget changed. */
+  readonly changes: number;
+  /** The last check of the books. A copy is checked each day. */
+  readonly checked?: Checked | null;
+  /** The newest first, revoked ones included. */
+  readonly connections: readonly Connection[];
+  readonly file: string;
+  /** Of the file's tables. */
+  readonly file_version: number;
+  /** The latest change, in a sentence. */
+  readonly last_change?: string | null;
+  readonly limits: LimitsView;
+  /** Of Kanz. */
+  readonly version: string;
+}
+
 /** One part of the month's strip. */
 export interface StripPart {
   readonly assigned: Amount;
@@ -1052,6 +1161,7 @@ export interface WriteResult {
 export interface Reads {
   explain: { input: ExplainInput; result: Explained };
   find_transactions: { input: FindTransactionsInput; result: Found };
+  get_admin_log: { input: GetAdminLogInput; result: Array_of_LogEntry };
   get_category: { input: GetCategoryInput; result: CategoryDetail };
   get_change: { input: GetChangeInput; result: ChangeDetail };
   get_loan: { input: GetLoanInput; result: LoanView };
@@ -1059,6 +1169,7 @@ export interface Reads {
   get_overview: { input: GetOverviewInput; result: Overview };
   get_settings: { input: GetSettingsInput; result: SettingsView };
   get_setup: { input: GetSetupInput; result: Setup };
+  get_status: { input: GetStatusInput; result: Status };
   income_report: { input: IncomeReportInput; result: IncomeReport };
   list_changes: { input: ListChangesInput; result: ChangeList };
   list_goals: { input: ListGoalsInput; result: Goals };
@@ -1068,20 +1179,26 @@ export interface Reads {
 
 /** Every write and what it is asked. All of them answer with a `WriteResult`. */
 export interface Writes {
+  add_connection: AddConnectionInput;
   add_transaction: AddTransactionInput;
   assign: AssignInput;
+  check_books: CheckBooksInput;
+  connect_assistant: ConnectAssistantInput;
   cover_overspending: CoverOverspendingInput;
   delete_transaction: DeleteTransactionInput;
   edit_transaction: EditTransactionInput;
   fund_targets: FundTargetsInput;
+  make_backup: MakeBackupInput;
   manage_setup: ManageSetupInput;
   mark_cleared: MarkClearedInput;
   move_money: MoveMoneyInput;
+  open_backups: OpenBackupsInput;
   pin_category: PinCategoryInput;
   reconcile: ReconcileInput;
   record_loan_payment: RecordLoanPaymentInput;
   redo: RedoInput;
   restore_transaction: RestoreTransactionInput;
+  revoke_connection: RevokeConnectionInput;
   set_goal: SetGoalInput;
   set_loan: SetLoanInput;
   set_note: SetNoteInput;
@@ -1095,14 +1212,18 @@ export interface Writes {
 export const ROUTES: Readonly<
   Record<keyof Reads | keyof Writes, { readonly method: string; readonly path: string }>
 > = {
+  add_connection: { method: "POST", path: "/v1/admin/connections" },
   add_transaction: { method: "POST", path: "/v1/transactions" },
   assign: { method: "POST", path: "/v1/assign" },
+  check_books: { method: "POST", path: "/v1/admin/check" },
+  connect_assistant: { method: "POST", path: "/v1/admin/assistant" },
   cover_overspending: { method: "POST", path: "/v1/months/{month}/cover-overspending" },
   delete_transaction: { method: "DELETE", path: "/v1/transactions/{transaction}" },
   edit_transaction: { method: "PATCH", path: "/v1/transactions/{transaction}" },
   explain: { method: "GET", path: "/v1/explain" },
   find_transactions: { method: "GET", path: "/v1/transactions" },
   fund_targets: { method: "POST", path: "/v1/months/{month}/fund-targets" },
+  get_admin_log: { method: "GET", path: "/v1/admin/log" },
   get_category: { method: "GET", path: "/v1/categories/{category}" },
   get_change: { method: "GET", path: "/v1/changes/{change}" },
   get_loan: { method: "GET", path: "/v1/loans/{loan}" },
@@ -1110,17 +1231,21 @@ export const ROUTES: Readonly<
   get_overview: { method: "GET", path: "/v1/overview" },
   get_settings: { method: "GET", path: "/v1/settings" },
   get_setup: { method: "GET", path: "/v1/setup" },
+  get_status: { method: "GET", path: "/v1/admin/status" },
   income_report: { method: "GET", path: "/v1/reports/income" },
   list_changes: { method: "GET", path: "/v1/changes" },
   list_goals: { method: "GET", path: "/v1/goals" },
+  make_backup: { method: "POST", path: "/v1/admin/backups" },
   manage_setup: { method: "POST", path: "/v1/setup" },
   mark_cleared: { method: "POST", path: "/v1/transactions/cleared" },
   move_money: { method: "POST", path: "/v1/move-money" },
+  open_backups: { method: "POST", path: "/v1/admin/backups/open" },
   pin_category: { method: "PUT", path: "/v1/categories/{category}/pin" },
   reconcile: { method: "POST", path: "/v1/accounts/{account}/reconcile" },
   record_loan_payment: { method: "POST", path: "/v1/loans/{loan}/payments" },
   redo: { method: "POST", path: "/v1/redo" },
   restore_transaction: { method: "POST", path: "/v1/transactions/{transaction}/restore" },
+  revoke_connection: { method: "DELETE", path: "/v1/admin/connections/{connection}" },
   search: { method: "GET", path: "/v1/search" },
   set_goal: { method: "PUT", path: "/v1/categories/{category}/goal" },
   set_loan: { method: "PATCH", path: "/v1/loans/{loan}" },

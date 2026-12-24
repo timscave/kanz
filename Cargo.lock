@@ -752,7 +752,7 @@ dependencies = [
 name = "kanz-wasm"
 version = "0.0.0"
 dependencies = [
- "jiff",
+ "jiff 0.2.46",
  "kanz-commands",
  "kanz-core",
  "kanz-ops",

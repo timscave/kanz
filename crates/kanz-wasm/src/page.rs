@@ -161,15 +161,19 @@ impl Names {
                 },
                 _ => true,
             },
-            // Every one of them, even after one that has none.
-            Value::Array(all) => all
-                .iter_mut()
-                .fold(true, |found, one| self.put(one, version) && found),
-            Value::Object(fields) => fields
-                .values_mut()
-                .fold(true, |found, one| self.put(one, version) && found),
+            Value::Array(all) => self.put_each(all.iter_mut(), version),
+            Value::Object(fields) => self.put_each(fields.values_mut(), version),
             _ => true,
         }
+    }
+
+    /// Every one of them, even after one that has none.
+    fn put_each<'a>(&self, all: impl Iterator<Item = &'a mut Value>, version: u64) -> bool {
+        let mut found = true;
+        for one in all {
+            found &= self.put(one, version);
+        }
+        found
     }
 }
 

@@ -57,10 +57,41 @@ const choose = async (page, name, text) => {
 const payMore = (page) => page.getByRole("textbox", { name: "Pay more each month" }).fill("500.00");
 
 /** What a person did to reach the state of a mock. */
+const eatingOut = (page) => page.getByRole("button", { name: /^Eating out/ });
+/** As with Tab: a browser that is asked to focus a row brings it to the middle first. */
+const onEatingOut = (page) => eatingOut(page).evaluate((row) => row.focus({ preventScroll: true }));
 const STEPS = {
   search: async (page) => {
     await page.keyboard.press("Control+k");
     await page.keyboard.type("ca");
+  },
+  "budget-open": (page) => eatingOut(page).click(),
+  "budget-assign": async (page) => {
+    await onEatingOut(page);
+    await page.keyboard.press("a");
+    await page.getByRole("textbox", { name: "Amount to assign" }).press("End");
+  },
+  "budget-move": async (page) => {
+    await onEatingOut(page);
+    await page.keyboard.press("m");
+    await page.getByRole("combobox").fill("Vacation");
+    await page.keyboard.press("Enter");
+  },
+  "budget-overspent": (page) => page.getByRole("button", { name: /^Overspent/ }).click(),
+  "budget-folded": async (page) => {
+    const folded = "Health,Car,Home,Subscriptions,Giving,Education,Parents,Pets,Taxes,Tech";
+    for (const name of folded.split(",")) {
+      await page.getByRole("button", { name, exact: true, expanded: true }).click();
+    }
+    await page.evaluate(() => {
+      document.activeElement.blur();
+      document.querySelector(".page").scrollTop = 0;
+    });
+  },
+  "budget-figures": async (page) => {
+    await page.getByRole("radio", { name: "Figures" }).check({ force: true });
+    await page.getByRole("textbox", { name: "Assigned to Groceries" }).focus();
+    await page.keyboard.press("End");
   },
   "spending-add": (page) => page.getByRole("combobox", { name: "Payee" }).fill("Caf"),
   "goals-change": (page) => choose(page, "Due", "Feb 2028"),
@@ -167,11 +198,15 @@ const browser = await chromium.launch({
   executablePath: process.env.KANZ_CHROMIUM ?? "/usr/bin/chromium",
 });
 try {
-  const context = await browser.newContext({ viewport: WINDOW, deviceScaleFactor: 1.5 });
-  await context.route("**/*", serve);
+  /** Each picture has a browser of its own: what one screen remembers is not there for the next. */
+  const open = async () => {
+    const context = await browser.newContext({ viewport: WINDOW, deviceScaleFactor: 1.5 });
+    await context.route("**/*", serve);
+    return context.newPage();
+  };
 
   const shoot = async (address, file, step) => {
-    const page = await context.newPage();
+    const page = await open();
     page.on("pageerror", (error) => console.error(`the page failed: ${error}`));
     await page.goto(address);
     await page.locator("h1").first().waitFor();
@@ -182,7 +217,7 @@ try {
       () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
     );
     const picture = await page.screenshot({ path: join(OUT, file), caret: "hide" });
-    await page.close();
+    await page.context().close();
     return `data:image/png;base64,${picture.toString("base64")}`;
   };
 
@@ -195,10 +230,10 @@ try {
       STEPS[name],
     );
     const mock = await shoot(pathToFileURL(join(MOCKS, `${name}.html`)).href, `${name}.mock.png`);
-    const page = await context.newPage();
+    const page = await open();
     const until = (frame ? SIDEBAR : WINDOW.width) * 1.5;
     const { share, picture } = await page.evaluate(compare, [app, mock, until]);
-    await page.close();
+    await page.context().close();
     writeFileSync(join(OUT, `${name}.diff.png`), Buffer.from(picture, "base64"));
     console.log(`${name}: ${(share * 100).toFixed(2)} % of the pixels differ`);
   };

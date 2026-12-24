@@ -32,7 +32,7 @@ const current = () =>
 
 test.each([
   ["/", "Home", "Home9 to do"],
-  ["/budget/2026-12", "Budget", "Budget"],
+  ["/budget/2026-12", "December 2026", "Budget"],
   ["/spending", "Spending", "Spending"],
   ["/goals", "Goals", "Goals"],
   ["/reports", "Reports", "Reports"],
@@ -68,7 +68,7 @@ test("G and a letter go to a screen, and the other keys do what the buttons do",
   const calls = { onSearch: vi.fn(), onAddTransaction: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() };
   await open("/", { ...calls, undo: "Assigned 500.00 to Groceries" });
   await user.keyboard("gb");
-  await title("Budget");
+  await title("December 2026");
   await user.keyboard("gy");
   await title("History");
   await user.keyboard("n{Control>}kz{Shift>}z{/Shift}{/Control}");

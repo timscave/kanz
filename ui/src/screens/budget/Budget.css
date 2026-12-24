@@ -1,0 +1,136 @@
+:root {
+  --budget-figures: minmax(0, 1fr) repeat(3, 88px);
+}
+.budget-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 44px;
+  align-items: start;
+}
+/* With room for what hangs under the line, which would be cut off too. */
+.category-name {
+  margin-bottom: -4px;
+  padding-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.figure-heads {
+  display: grid;
+  gap: 8px;
+  margin-bottom: -6px;
+  padding-top: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+  color: var(--slate);
+}
+.figure {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.figure.available {
+  font-weight: 600;
+}
+.figure.zero {
+  font-weight: 400;
+  color: var(--faint);
+}
+.figure.bad {
+  color: var(--red);
+}
+/* The field is around the amount, which stays in line with the others. */
+.assigned {
+  position: relative;
+  justify-self: end;
+  width: 100%;
+  margin-right: -7px;
+}
+.assigned input {
+  display: block;
+  width: 100%;
+  padding: 2.5px 7px;
+  border: 0;
+  border-radius: 4px;
+  outline: 0;
+  background: none;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  text-align: right;
+}
+.assigned input.zero {
+  color: var(--faint);
+}
+.assigned input:hover {
+  box-shadow: inset 0 0 0 1px var(--off);
+}
+.assigned input:focus {
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+  background: var(--bg);
+  color: var(--ink);
+}
+.assigned input[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--needs);
+}
+.assigned-error {
+  position: absolute;
+  z-index: 1;
+  top: 100%;
+  right: 0;
+  padding: 2px 7px;
+  border: 1px solid var(--needs);
+  border-radius: 4px;
+  background: var(--bg);
+  font-size: 13px;
+  color: var(--needs);
+}
+.budget-form .lead {
+  align-self: center;
+}
+.budget-form .field.select.look-line {
+  width: auto;
+  min-width: 170px;
+  max-width: 100%;
+}
+.budget-form .field.select.look-line input {
+  width: auto;
+  max-width: 200px;
+  field-sizing: content;
+}
+.month-lines {
+  height: 133.25px;
+}
+.month-lines > div {
+  display: grid;
+  gap: 9px;
+}
+/* Four lines, and the others under them. */
+.month-lines .lines {
+  max-height: 108px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.nothing-assigned {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding-top: 12px;
+  font-size: 16px;
+  color: var(--slate);
+}
+/* The lines go on under the cross, so that the name of an account fits. */
+@media (min-width: 1221px) {
+  .month-lines {
+    margin-right: -24px;
+  }
+}
+@media (max-width: 1180px) {
+  .budget-columns.figures {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .budget-columns.figures > :nth-child(2) > .figure-heads {
+    display: none;
+  }
+}

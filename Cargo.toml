@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/timscave/kanz"
+publish = false
+
+[workspace.dependencies]
+
+[workspace.lints.rust]
+# `deny`, not `forbid`: a documented unsafe block may need a local `allow`.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+undocumented_unsafe_blocks = "warn"
+
+# SQLite is C: unoptimised it is several times slower, and the time budgets have a guard in debug.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

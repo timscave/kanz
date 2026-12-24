@@ -1,0 +1,43 @@
+# Kanz
+
+A personal budgeting app for one person, in the style of envelope budgeting: every amount gets a
+job, categories roll over, goals and loans are part of the budget. A Rust server holds the budget; a
+React page in an Electron window, an MCP server and a command line are its clients. The design is in
+[`docs/plan.md`](docs/plan.md) and the workflow in [`AGENTS.md`](AGENTS.md). **Read both before your
+first change.**
+
+## The layers, and what each may not know
+
+| Layer | Owns | Must not know |
+|---|---|---|
+| `crates/kanz-core` | the rules: money, dates, months, targets, loans, report maths, the formatter | files, the clock, SQL, HTTP |
+| `crates/kanz-store` | the SQLite file, migrations, the change log, undo and redo | HTTP, the words shown to a person |
+| `crates/kanz-commands` | the registry: every operation once, its input, result and words | HTTP, MCP |
+| `crates/kanz-api` | routes made from the registry, the event stream, the token, OpenAPI, the embedded page | what an operation means |
+| `crates/kanz-mcp` | MCP tools made from the registry, calling the routes | the store |
+| `crates/kanz` | the binary: `serve`, `mcp`, the admin commands | the rules |
+| `ui/` | the React page and its store | the disk, Electron, whether the server is on this machine |
+| `desktop/` | Electron: start the server, the `kanz://` protocol, the window | anything about budgets |
+
+## Rules that matter most
+
+- **Every figure comes from `kanz-core`.** No other layer works out an amount, a balance or a date.
+- **The HTTP API is the only way to the budget.** Only `init`, `migrate`, `check`, `export`,
+  `backups` and `seed` open the file, under the server's lock.
+- **Every write is one transaction, one change set, and can be undone.** The balance identity is
+  checked before it commits.
+- **Parity:** one definition of an operation makes its route, its MCP tool and its command.
+- **Fast is tested.** The time budgets in `docs/plan.md` are held by tests in CI.
+- **Offline:** nothing at run time needs the network.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `scripts/checks.sh` | The fast tier: the pre-push check and CI's `CI passed` |
+| `scripts/install-hooks.sh` | Installs the pre-push hook that runs it |
+| `scripts/secrets.sh` | gitleaks over the history (needs `gitleaks`) |
+| `cargo test --workspace` | The Rust tests; the toolchain is pinned in `rust-toolchain.toml` |
+
+A new crate under `crates/` is picked up with no change to the scripts. New commands are listed here
+by the issues that create them.

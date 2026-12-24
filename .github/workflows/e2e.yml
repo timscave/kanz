@@ -1,0 +1,56 @@
+# Opens the app from the source tree on a virtual display: first the shell against its stand-ins
+# (desktop/fake), then the app with the real server and page.
+name: e2e
+
+on:
+  pull_request:
+    branches: [develop, main, "release/**", "hotfix/**"]
+  merge_group:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KANZ_SMOKE_DISPLAY: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the pinned Rust toolchain
+        run: rustup toolchain install # reads rust-toolchain.toml
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+
+      - name: Make a display and Chromium's sandbox available
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb
+          # Ubuntu 24.04 and later forbid unprivileged user namespaces through AppArmor.
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      - name: Smoke test of the shell
+        run: xvfb-run -a npm run smoke --prefix desktop -- --fake
+
+      - name: Smoke test of the app
+        run: xvfb-run -a npm run smoke --prefix desktop

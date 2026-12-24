@@ -6,7 +6,7 @@ use kanz_core::{
     Account, AccountKind, Category, Change, Cleared, Group, Id, Line, Money, Month, Payee,
     READY_TO_ASSIGN, Transaction, TransactionKind, from_number,
 };
-use kanz_store::{Area, Entry, Store};
+use kanz_store::{Act, Area, Entry, Store};
 
 const TRANSACTIONS: Id = 30_000;
 const PAYEES: Id = 200;
@@ -14,16 +14,12 @@ const CATEGORIES: Id = 60;
 
 fn entry() -> Entry {
     Entry {
-        at: 0,
         operation: "test".into(),
         area: Area::Transactions,
         did: "Added a transaction".into(),
         reason: None,
         automatic: false,
         door: "app".into(),
-        connection: None,
-        key: None,
-        request: None,
     }
 }
 
@@ -95,7 +91,9 @@ fn fill(store: &mut Store) {
             hidden: false,
         })
     }));
-    store.commit(&entry(), set_up, None).unwrap();
+    store
+        .commit(&entry(), &Act::default(), set_up, None)
+        .unwrap();
     let first: Month = "2022-01".parse().unwrap();
     for month in 0..60 {
         let assigned = (0..CATEGORIES)
@@ -105,7 +103,9 @@ fn fill(store: &mut Store) {
                     .assignment(20 + n, first.plus(month), Money::units(300))
             })
             .collect();
-        store.commit(&entry(), assigned, None).unwrap();
+        store
+            .commit(&entry(), &Act::default(), assigned, None)
+            .unwrap();
     }
     let all: Vec<_> = (0..TRANSACTIONS)
         .map(|n| {
@@ -118,7 +118,9 @@ fn fill(store: &mut Store) {
         })
         .collect();
     for some in all.chunks(500) {
-        store.commit(&entry(), some.to_vec(), None).unwrap();
+        store
+            .commit(&entry(), &Act::default(), some.to_vec(), None)
+            .unwrap();
     }
 }
 
@@ -166,7 +168,7 @@ fn a_large_budget_opens_and_writes_in_time() {
             let id = store.next_id();
             let new = transaction(id, offset, 25, -12_500);
             store
-                .commit(&entry(), vec![Change::new(new)], None)
+                .commit(&entry(), &Act::default(), vec![Change::new(new)], None)
                 .unwrap();
         });
     }

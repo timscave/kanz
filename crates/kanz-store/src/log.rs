@@ -1,7 +1,7 @@
 //! The change log: what was done, when, by which door, and what it did to each record.
 
-use kanz_core::{Change, Entity, Id};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use kanz_core::{Change, Entity, Id, fold};
+use rusqlite::{Connection, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -38,19 +38,47 @@ impl Area {
 /// What the log keeps about a change beside its rows.
 #[derive(Clone, Debug)]
 pub struct Entry {
-    /// Seconds since 1970.
-    pub at: i64,
     pub operation: String,
     pub area: Area,
     pub did: String,
     pub reason: Option<String>,
     pub automatic: bool,
+    /// Which way it came: app, api, mcp, cli.
     pub door: String,
+}
+
+/// One time a change is applied, undone or redone.
+#[derive(Clone, Debug, Default)]
+pub struct Act {
+    /// Seconds since 1970.
+    pub at: i64,
+    /// The connected app that asked for it.
     pub connection: Option<Id>,
-    /// Of a write that may be sent again.
-    pub key: Option<String>,
-    /// What the write asked, to know a retry from another write with the same key.
+    /// The record it made or changed.
+    pub record: Option<Id>,
+    /// What it did to the balances, as JSON.
+    pub effect: Option<String>,
+    pub keyed: Option<Keyed>,
+}
+
+/// The key of a write that may be sent again, and what the write asked, to know a retry from
+/// another write with the same key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Keyed {
+    pub key: String,
+    pub request: String,
+}
+
+/// An application as it was logged, without what it did to each record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApplicationHead {
+    pub version: u64,
+    pub kind: ApplicationKind,
+    pub at: i64,
+    pub record: Option<Id>,
+    pub effect: Option<String>,
     pub request: Option<String>,
+    pub change: ChangeHead,
 }
 
 /// A change as History lists it.
@@ -87,6 +115,15 @@ impl ApplicationKind {
             Self::Redo => "redo",
         }
     }
+
+    fn read(word: &str) -> Result<Self> {
+        match word {
+            "do" => Ok(Self::Do),
+            "undo" => Ok(Self::Undo),
+            "redo" => Ok(Self::Redo),
+            other => Err(StoreError::Unreadable(format!("the application {other}"))),
+        }
+    }
 }
 
 /// One application of a change, with what it did.
@@ -94,6 +131,7 @@ impl ApplicationKind {
 pub struct Application {
     pub version: u64,
     pub change: Id,
+    pub kind: ApplicationKind,
     pub changes: Vec<Change>,
 }
 
@@ -106,23 +144,26 @@ fn read_version(row: &Row<'_>, index: usize) -> rusqlite::Result<u64> {
         .map(|version| u64::try_from(version).unwrap_or(0))
 }
 
-pub fn write_entry(sql: &Connection, entry: &Entry, version: u64) -> Result<Id> {
+pub fn write_entry(sql: &Connection, entry: &Entry, act: &Act, version: u64) -> Result<Id> {
+    let search = match &entry.reason {
+        Some(reason) => fold(&format!("{} {reason}", entry.did)),
+        None => fold(&entry.did),
+    };
     sql.prepare_cached(
         "INSERT INTO changes (at, operation, area, did, reason, automatic, door, connection_id,
-             idempotency_key, request, applied, version)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11)",
+             search, applied, version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10)",
     )?
     .execute(params![
-        entry.at,
+        act.at,
         entry.operation,
         entry.area.word(),
         entry.did,
         entry.reason,
         entry.automatic,
         entry.door,
-        entry.connection,
-        entry.key,
-        entry.request,
+        act.connection,
+        search,
         number(version),
     ])?;
     Ok(sql.last_insert_rowid())
@@ -133,13 +174,25 @@ pub fn write_application(
     version: u64,
     change: Id,
     kind: ApplicationKind,
-    at: i64,
+    act: &Act,
     changes: &[Change],
 ) -> Result<()> {
     sql.prepare_cached(
-        "INSERT INTO applications (version, change_id, kind, at) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO applications (version, change_id, kind, at, connection_id, record_id, effect,
+             idempotency_key, request)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
     )?
-    .execute(params![number(version), change, kind.word(), at])?;
+    .execute(params![
+        number(version),
+        change,
+        kind.word(),
+        act.at,
+        act.connection,
+        act.record,
+        act.effect,
+        act.keyed.as_ref().map(|keyed| &keyed.key),
+        act.keyed.as_ref().map(|keyed| &keyed.request),
+    ])?;
     let mut insert = sql.prepare_cached(
         "INSERT INTO application_rows (version, position, entity, record_id, before, after)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -242,14 +295,139 @@ pub fn head(sql: &Connection, change: Id) -> Result<ChangeHead> {
         .ok_or(StoreError::UnknownChange(change))
 }
 
-pub fn by_key(sql: &Connection, key: &str) -> Result<Option<(ChangeHead, String)>> {
-    let found: Option<(Id, Option<String>)> = sql
-        .prepare_cached("SELECT id, request FROM changes WHERE idempotency_key = ?1")?
-        .query_row([key], |row| Ok((row.get(0)?, row.get(1)?)))
-        .optional()?;
-    found
-        .map(|(id, request)| Ok((head(sql, id)?, request.unwrap_or_default())))
-        .transpose()
+/// Applications from the rest of a query, after `FROM applications a`.
+fn application_heads(
+    sql: &Connection,
+    rest: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<ApplicationHead>> {
+    let mut statement = sql.prepare_cached(&format!(
+        "SELECT {HEAD}, a.version, a.kind, a.at, a.record_id, a.effect, a.request
+         FROM applications a JOIN changes c ON c.id = a.change_id {rest}"
+    ))?;
+    let mut rows = statement.query(params)?;
+    let mut heads = Vec::new();
+    while let Some(row) = rows.next()? {
+        heads.push(ApplicationHead {
+            change: read_head(row)?,
+            version: read_version(row, 11)?,
+            kind: ApplicationKind::read(row.get_ref(12)?.as_str().unwrap_or_default())?,
+            at: row.get(13)?,
+            record: row.get(14)?,
+            effect: row.get(15)?,
+            request: row.get(16)?,
+        });
+    }
+    Ok(heads)
+}
+
+/// What was done with a key, for a write that is sent again.
+pub fn by_key(sql: &Connection, key: &str) -> Result<Option<ApplicationHead>> {
+    Ok(application_heads(sql, "WHERE a.idempotency_key = ?1", [key])?.pop())
+}
+
+/// The first time a change was applied.
+pub fn first_of(sql: &Connection, change: Id) -> Result<Option<ApplicationHead>> {
+    Ok(application_heads(
+        sql,
+        "WHERE a.change_id = ?1 ORDER BY a.version LIMIT 1",
+        [change],
+    )?
+    .pop())
+}
+
+/// The applications after a version, oldest first, as far as there are at most `limit`. `None`
+/// when there are more.
+pub fn after(sql: &Connection, version: u64, limit: u32) -> Result<Option<Vec<ApplicationHead>>> {
+    let heads = application_heads(
+        sql,
+        "WHERE a.version > ?1 ORDER BY a.version LIMIT ?2",
+        params![number(version), limit + 1],
+    )?;
+    let fits = u32::try_from(heads.len()).is_ok_and(|count| count <= limit);
+    Ok(fits.then_some(heads))
+}
+
+/// How many changes a connected app made since a moment.
+pub fn made_since(sql: &Connection, connection: Id, at: i64) -> Result<u32> {
+    Ok(sql
+        .prepare_cached("SELECT count(*) FROM applications WHERE connection_id = ?1 AND at > ?2")?
+        .query_row(params![connection, at], |row| row.get(0))?)
+}
+
+/// Which changes to list.
+#[derive(Clone, Debug, Default)]
+pub struct Listing {
+    pub area: Option<Area>,
+    /// Words of the sentence or the reason.
+    pub text: String,
+    pub connection: Option<Id>,
+    pub limit: u32,
+    pub offset: u32,
+}
+
+/// How many changes there are of each area.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AreaCounts {
+    pub transactions: u32,
+    pub budget: u32,
+    pub accounts: u32,
+}
+
+/// Changes, newest first, with how many of each area the text and the connection leave.
+pub fn list(sql: &Connection, listing: &Listing) -> Result<(Vec<ChangeHead>, AreaCounts)> {
+    let text = format!("%{}%", like(&fold(&listing.text)));
+    let kept = "(?1 = '%%' OR c.search LIKE ?1 ESCAPE '\\')
+        AND (?2 IS NULL OR c.connection_id = ?2)";
+    let mut counts = AreaCounts::default();
+    let mut statement = sql.prepare_cached(&format!(
+        "SELECT c.area, count(*) FROM changes c WHERE {kept} GROUP BY c.area"
+    ))?;
+    let mut rows = statement.query(params![text, listing.connection])?;
+    while let Some(row) = rows.next()? {
+        let count = row.get(1)?;
+        match Area::read(row.get_ref(0)?.as_str().unwrap_or_default())? {
+            Area::Transactions => counts.transactions = count,
+            Area::Budget => counts.budget = count,
+            Area::Accounts => counts.accounts = count,
+        }
+    }
+    let found = heads(
+        sql,
+        &format!(
+            "WHERE {kept} AND (?3 IS NULL OR c.area = ?3) ORDER BY c.id DESC LIMIT ?4 OFFSET ?5"
+        ),
+        params![
+            text,
+            listing.connection,
+            listing.area.map(Area::word),
+            listing.limit,
+            listing.offset
+        ],
+    )?;
+    Ok((found, counts))
+}
+
+/// The change an undo takes back when none is named, or the one a redo puts back.
+pub fn latest(sql: &Connection, applied: bool) -> Result<Option<ChangeHead>> {
+    let rest = if applied {
+        "WHERE c.applied = 1 AND c.automatic = 0 ORDER BY c.id DESC LIMIT 1"
+    } else {
+        "WHERE c.applied = 0 ORDER BY c.version DESC LIMIT 1"
+    };
+    Ok(heads(sql, rest, [])?.pop())
+}
+
+/// A text as the middle of a LIKE pattern, with `\` before what LIKE would read.
+pub fn like(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for letter in text.chars() {
+        if matches!(letter, '%' | '_' | '\\') {
+            escaped.push('\\');
+        }
+        escaped.push(letter);
+    }
+    escaped
 }
 
 /// The changes that touched one of these records after a version, newest first.
@@ -297,13 +475,14 @@ pub fn applications(
     mut each: impl FnMut(Application) -> Result<()>,
 ) -> Result<()> {
     let mut statement =
-        sql.prepare("SELECT version, change_id FROM applications ORDER BY version")?;
+        sql.prepare("SELECT version, change_id, kind FROM applications ORDER BY version")?;
     let mut found = statement.query([])?;
     while let Some(row) = found.next()? {
         let version = read_version(row, 0)?;
         each(Application {
             version,
             change: row.get(1)?,
+            kind: ApplicationKind::read(row.get_ref(2)?.as_str().unwrap_or_default())?,
             changes: rows(sql, version)?,
         })?;
     }

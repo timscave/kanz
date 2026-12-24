@@ -209,6 +209,22 @@ pub fn list_day(date: Date, today: Date) -> String {
     }
 }
 
+/// The day of a change in History: `Today`, `Yesterday`, `Sun 13 Dec`, and the year when it is
+/// another one.
+pub fn history_day(date: Date, today: Date) -> String {
+    let days = today.days_since_epoch() - date.days_since_epoch();
+    if (0..=1).contains(&days) {
+        return list_day(date, today);
+    }
+    let weekday = &WEEKDAYS[date.weekday() as usize][..3];
+    let day = day_and_month(date);
+    if date.year() == today.year() {
+        format!("{weekday} {day}")
+    } else {
+        format!("{weekday} {day} {}", date.year())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;

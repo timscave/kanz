@@ -1,0 +1,434 @@
+//! Matching an account to its real balance, and paying loans.
+
+use kanz_core::{
+    Account, AccountKind, Change, Cleared, Counts, Date, Id, Line, Loan, LoanKind, Money, Month,
+    Transaction, TransactionKind, monthly_interest,
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use super::transactions::Pair;
+use super::{Ids, define_write, nothing_to_do};
+use crate::{AmountInput, Area, Code, Context, Named, Plan, Problem, Which, account, category};
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReconcileInput {
+    pub account: Named,
+    /// What is really in the account.
+    pub balance: AmountInput,
+    /// Adds what is missing or too much as an adjustment, when the balance differs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub adjust: bool,
+}
+
+define_write!(
+    RECONCILE = reconcile(ReconcileInput),
+    Post "/accounts/{account}/reconcile",
+    Write,
+    "Reconcile an account",
+    "Compares what the bank has with the cleared transactions. When they match, those transactions \
+     are locked. When they differ it says by how much and changes nothing, unless `adjust` is set: \
+     then the difference is added as an adjustment, to or from Ready to assign."
+);
+
+fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Problem> {
+    let account = account(context.budget, &input.account)?;
+    let real = input.balance.read(context.format())?;
+    let has = context.budget.balance(account.id).cleared;
+    let difference = real - has;
+    if !difference.is_zero() && !input.adjust {
+        return Err(Problem::new(
+            Code::Differs,
+            format!(
+                "It differs by {}. You have {}, and the budget has {} cleared.",
+                context.text(difference.abs()),
+                context.text(real),
+                context.text(has)
+            ),
+        )
+        .next("Find the missing or wrong transaction and check again, or add an adjustment."));
+    }
+    let mut changes: Vec<_> = context
+        .select(Which::ToReconcile(account.id))?
+        .into_iter()
+        .map(|one| {
+            Change::replace(
+                one.clone(),
+                Transaction {
+                    cleared: Cleared::Reconciled,
+                    ..one
+                },
+            )
+        })
+        .collect();
+    let mut notes = Vec::new();
+    if !difference.is_zero() {
+        changes.push(Change::new(Transaction {
+            id: context.next_id,
+            date: context.today,
+            account: account.id,
+            payee: None,
+            memo: String::new(),
+            amount: difference,
+            cleared: Cleared::Reconciled,
+            kind: TransactionKind::Adjustment,
+            transfer: None,
+            deleted: None,
+            lines: if account.on_budget {
+                vec![Line {
+                    category: Counts::ReadyToAssign,
+                    amount: difference,
+                    memo: String::new(),
+                }]
+            } else {
+                vec![]
+            },
+        }));
+        notes.push(format!(
+            "An adjustment of {} was added.",
+            context.text(difference)
+        ));
+    }
+    let after = Account {
+        reconciled: Some(context.today),
+        ..account.clone()
+    };
+    if after != *account {
+        changes.push(Change::replace(account.clone(), after));
+    }
+    if changes.is_empty() {
+        return Err(nothing_to_do(format!(
+            "{} was reconciled today.",
+            account.name
+        )));
+    }
+    Ok(Plan {
+        changes,
+        did: format!("Reconciled {} at {}", account.name, context.text(real)),
+        area: Area::Accounts,
+        month: context.this_month(),
+        record: Some(account.id),
+        notes,
+    })
+}
+
+/// A loan and its account.
+fn the_loan<'a>(named: &Named, context: &Context<'a>) -> Result<(&'a Account, &'a Loan), Problem> {
+    let account = account(context.budget, named)?;
+    let loan = context
+        .budget
+        .loan(account.id)
+        .ok_or_else(|| Problem::invalid(format!("{} is not a loan.", account.name)))?;
+    Ok((account, loan))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordLoanPaymentInput {
+    /// The loan, by the name or number of its account.
+    pub loan: Named,
+    /// The loan's payment when left out, or what is still owed when that is less.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount: Option<AmountInput>,
+    /// The budget account it is paid from, or paid back into for money you lent. The one used last
+    /// when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<Named>,
+    /// Today when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<Date>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub memo: String,
+}
+
+define_write!(
+    RECORD_LOAN_PAYMENT = record_loan_payment(RecordLoanPaymentInput),
+    Post "/loans/{loan}/payments",
+    Write,
+    "Record a payment",
+    "Pays a loan from a budget account, out of the loan's category. For money you lent, records \
+     what came back, which goes to Ready to assign. A payment above what is owed is refused."
+);
+
+fn record_loan_payment(
+    input: RecordLoanPaymentInput,
+    context: &Context<'_>,
+) -> Result<Plan, Problem> {
+    let budget = context.budget;
+    let (account, loan) = the_loan(&input.loan, context)?;
+    let lent = loan.kind == LoanKind::Lent;
+    let balance = budget.balance(account.id).working;
+    let left = if lent { balance } else { -balance }.or_zero();
+    if left.is_zero() {
+        return Err(nothing_to_do(format!("{} is paid off.", account.name)));
+    }
+    let amount = match &input.amount {
+        Some(amount) => amount.above_zero(context.format())?,
+        None if loan.payment.is_positive() => loan.payment.min(left),
+        None => return Err(Problem::invalid("Enter an amount above zero.")),
+    };
+    if amount > left {
+        let whose = if lent { "you are owed" } else { "you owe" };
+        return Err(Problem::refused(format!("That is more than {whose}."))
+            .next(format!("Enter {} or less.", context.text(left))));
+    }
+    let own = match &input.account {
+        Some(named) => crate::account(budget, named)?,
+        None => usual_account(account, context)?,
+    };
+    if !own.on_budget {
+        return Err(
+            Problem::invalid(format!("{} is beside the budget.", own.name))
+                .next("Choose an account of the budget."),
+        );
+    }
+    let date = input.date.unwrap_or(context.today);
+    let (from, to) = if lent { (account, own) } else { (own, account) };
+    let plan = Pair {
+        from,
+        to,
+        amount,
+        date,
+        memo: input.memo.trim(),
+        category: None,
+        cleared: false,
+    }
+    .changes(context)?;
+    let mut notes = Vec::new();
+    if !lent && let Some(category) = loan.category.and_then(|id| budget.category(id)) {
+        let has = budget.category_month(category.id, date.month()).available;
+        if has < amount {
+            notes.push(format!(
+                "{} has {}, so it is overspent until you cover it.",
+                category.name,
+                context.text(has)
+            ));
+        }
+    }
+    let left = left - amount;
+    notes.push(if left.is_zero() {
+        format!("{} is paid off.", account.name)
+    } else {
+        format!("{} is left.", context.text(left))
+    });
+    Ok(Plan {
+        did: format!(
+            "Recorded a payment of {} on {}",
+            context.text(amount),
+            account.name
+        ),
+        area: Area::Accounts,
+        notes,
+        ..plan
+    })
+}
+
+/// The account the last payment of a loan went through, or the first current account.
+fn usual_account<'a>(loan: &Account, context: &Context<'a>) -> Result<&'a Account, Problem> {
+    let budget = context.budget;
+    let last = context
+        .ledger
+        .select(Which::InAccount(loan.id))?
+        .into_iter()
+        .flatten()
+        .find_map(|one| one.transfer);
+    let open: Vec<_> = budget
+        .accounts()
+        .into_iter()
+        .filter(|account| account.on_budget && !account.closed)
+        .collect();
+    open.iter()
+        .find(|account| last.is_some_and(|last| last.account == account.id))
+        .or_else(|| {
+            open.iter()
+                .find(|account| account.kind == AccountKind::Current)
+        })
+        .or(open.first())
+        .copied()
+        .ok_or_else(|| Problem::refused("There is no account to pay from.").next("Add one first."))
+}
+
+/// The terms of a loan. What is left out stays as it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct LoanTerms {
+    /// With interest, without, or money you lent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<LoanKind>,
+    /// What was borrowed at first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<AmountInput>,
+    /// The rate of a year in percent: 6.5 is 6.5%.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<AmountInput>,
+    /// What is paid each month. 0 for no set payment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment: Option<AmountInput>,
+    /// The day of the month it is paid, from 1 to 31.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_day: Option<u8>,
+    /// The category its payments come out of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<Named>,
+    /// Who it is owed to, or by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
+}
+
+impl LoanTerms {
+    /// These terms over those there are.
+    pub(super) fn over(&self, loan: Loan, context: &Context<'_>) -> Result<Loan, Problem> {
+        let format = context.format();
+        let not_below_zero = |amount: &AmountInput| {
+            let amount = amount.read(format)?;
+            if amount.is_negative() {
+                return Err(Problem::invalid("Enter an amount above zero."));
+            }
+            Ok(amount)
+        };
+        let mut after = loan;
+        if let Some(kind) = self.kind {
+            after.kind = kind;
+        }
+        if let Some(original) = &self.original {
+            after.original = not_below_zero(original)?;
+        }
+        if let Some(rate) = &self.rate {
+            // 6.5 is read as 6 500 thousandths, and kept as 650 hundredths of a percent.
+            let rate = not_below_zero(rate)?.milli();
+            after.rate = u32::try_from(rate / 10)
+                .ok()
+                .filter(|&rate| rate <= 10_000)
+                .ok_or_else(|| Problem::invalid("A rate is between 0 and 100 percent."))?;
+        }
+        if let Some(payment) = &self.payment {
+            after.payment = not_below_zero(payment)?;
+        }
+        if let Some(day) = self.payment_day {
+            if !(1..=31).contains(&day) {
+                return Err(Problem::invalid("The payment day is between 1 and 31."));
+            }
+            after.payment_day = Some(day);
+        }
+        if let Some(named) = &self.category {
+            after.category = Some(category(context.budget, named)?.id);
+        }
+        if let Some(who) = &self.who {
+            who.trim().clone_into(&mut after.who);
+        }
+        if after.kind == LoanKind::Interest {
+            if after.rate == 0 {
+                return Err(Problem::invalid("Enter the rate of the loan.")
+                    .next("A loan without interest is a flexible one."));
+            }
+        } else {
+            after.rate = 0;
+        }
+        Ok(after)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+pub struct SetLoanInput {
+    /// The loan, by the name or number of its account.
+    pub loan: Named,
+    #[serde(flatten)]
+    pub terms: LoanTerms,
+}
+
+define_write!(
+    SET_LOAN = set_loan(SetLoanInput),
+    Patch "/loans/{loan}",
+    Write,
+    "Change a loan",
+    "Changes the terms of a loan: its payment, payment day, rate, category or who it is with. The \
+     payoff plan is worked out again. `get_loan` shows what a payment would change before you make it."
+);
+
+fn set_loan(input: SetLoanInput, context: &Context<'_>) -> Result<Plan, Problem> {
+    let (account, before) = the_loan(&input.loan, context)?;
+    let after = input.terms.over(before.clone(), context)?;
+    if after == *before {
+        return Err(nothing_to_do("Nothing changes."));
+    }
+    let name = &account.name;
+    let did = if (Loan {
+        payment: after.payment,
+        ..before.clone()
+    }) == after
+    {
+        format!(
+            "Changed the payment of {name} to {} a month",
+            context.text(after.payment)
+        )
+    } else {
+        format!("Changed the terms of {name}")
+    };
+    Ok(Plan {
+        changes: vec![Change::replace(before.clone(), after)],
+        did,
+        area: Area::Accounts,
+        month: context.this_month(),
+        record: Some(account.id),
+        notes: Vec::new(),
+    })
+}
+
+/// The interest that is due on a loan for its earliest month without it, up to this month. The
+/// budget adds it by itself on the first, so it is no operation. Call it until there is none.
+pub fn interest(loan: &Loan, context: &Context<'_>) -> Option<Plan> {
+    if loan.kind != LoanKind::Interest || loan.rate == 0 {
+        return None;
+    }
+    let account = context.budget.account(loan.account)?;
+    let from = loan.interest_through?.next();
+    let this_month = context.this_month();
+    if from > this_month || account.closed {
+        return None;
+    }
+    let owed = |month: Month| -context.budget.balance_at(loan.account, month.previous());
+    let (month, amount) = from
+        .through(this_month)
+        .map(|month| (month, monthly_interest(owed(month), loan.rate)))
+        .find(|(_, amount)| amount.is_positive())?;
+    let mut ids = Ids::new(context);
+    let id = ids.next();
+    Some(Plan {
+        changes: vec![
+            Change::new(added_interest(id, loan.account, month, amount)),
+            Change::replace(
+                loan.clone(),
+                Loan {
+                    interest_through: Some(month),
+                    ..loan.clone()
+                },
+            ),
+        ],
+        did: format!(
+            "Interest of {} added to {}",
+            context.text(amount),
+            account.name
+        ),
+        area: Area::Accounts,
+        month,
+        record: Some(id),
+        notes: Vec::new(),
+    })
+}
+
+fn added_interest(id: Id, account: Id, month: Month, amount: Money) -> Transaction {
+    Transaction {
+        id,
+        date: month.first_day(),
+        account,
+        payee: None,
+        memo: String::new(),
+        amount: -amount,
+        cleared: Cleared::Cleared,
+        kind: TransactionKind::Interest,
+        transfer: None,
+        deleted: None,
+        lines: vec![],
+    }
+}

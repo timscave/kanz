@@ -11,7 +11,11 @@ repository = "https://github.com/timscave/kanz"
 publish = false
 
 [workspace.dependencies]
+jiff = { version = "0.2", features = ["serde"] }
+kanz-commands = { path = "crates/kanz-commands" }
 kanz-core = { path = "crates/kanz-core" }
+kanz-ops = { path = "crates/kanz-ops" }
+kanz-store = { path = "crates/kanz-store" }
 proptest = "1.12"
 rusqlite = { version = "0.44", features = ["bundled"] }
 schemars = "1"

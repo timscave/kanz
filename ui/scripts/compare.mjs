@@ -42,6 +42,10 @@ const NEW = new Set(["first-run"]);
 
 /** What a person did to reach the state of a mock. */
 const STEPS = {
+  search: async (page) => {
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type("ca");
+  },
   "spending-add": (page) => page.getByRole("combobox", { name: "Payee" }).fill("Caf"),
 };
 

@@ -15,24 +15,24 @@ export interface Hit {
   readonly figure?: Amount;
 }
 
-export interface HitSection {
+export interface HitSection<Found extends Hit = Hit> {
   readonly title: string;
-  readonly hits: readonly Hit[];
+  readonly hits: readonly Found[];
 }
 
-interface SearchDialogProps {
+interface SearchDialogProps<Found extends Hit> {
   readonly text: string;
   readonly onText: (text: string) => void;
   /** What was found, in sections. One with no hits is not drawn. */
-  readonly sections: readonly HitSection[];
-  readonly onOpen: (hit: Hit) => void;
+  readonly sections: readonly HitSection<Found>[];
+  readonly onOpen: (hit: Found) => void;
   /** Ctrl Enter. */
-  readonly onTransactions: (hit: Hit) => void;
+  readonly onTransactions: (hit: Found) => void;
   readonly onClose: () => void;
 }
 
 /** Ctrl K: categories, accounts and payees as you type, with their figure. */
-export function SearchDialog(props: SearchDialogProps) {
+export function SearchDialog<Found extends Hit>(props: SearchDialogProps<Found>) {
   const { text, onText, sections, onOpen, onTransactions, onClose } = props;
   const id = useId();
   const list = useRef<HTMLDivElement>(null);

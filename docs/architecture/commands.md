@@ -56,7 +56,8 @@ candidates or changes it is about.
 ## By itself
 
 On the first use of a day the budget adds the interest that is due on its loans, a change for each
-loan and month. These changes cannot be undone.
+loan and month. These changes cannot be undone, but go with a loan that is. When a payment of an
+earlier month is undone, the interest it saved is added on the next day.
 
 ## The samples
 
@@ -67,6 +68,25 @@ of [#57](https://github.com/timscave/kanz/issues/57).
 `sample::seed_large` makes the budget of the time limits, also by operations and the same every time:
 five years, 30 000 transactions, 60 categories in 20 groups, 15 goals and three loans.
 `tests/timing.rs` holds every read to 5 ms and every write to 10 ms on it.
+
+## Random walks
+
+`tests/lifecycles` walks at random through the five lifecycles the reference draws for a change, a
+transaction, a reconcile, a goal and a loan. A sixth walk mixes every write with any input, valid or
+not, and undo and redo.
+
+- The transitions are read out of `docs/reference/flows.js`. One that is drawn and never taken fails
+  the test, and so does one that is taken and not drawn. The few that this release does not have
+  (what belongs to a phone, and conflicts) are listed in the walk with the reason.
+- After each write: `check` finds nothing, a closed account is empty, no loan is overpaid, and a
+  client that started once and applied every patch holds the same budget as the server.
+- After each change: undo gives back every figure there was, and redo brings back every figure there
+  was after it. Whole reads are compared. A refused undo or redo names what comes first, and doing
+  that in turn gets there.
+- A walk that fails is made as short as it can be, then told call by call. Put its steps in
+  `tests/operations.rs` with the fix.
+
+`PROPTEST_CASES=1000 cargo test -p kanz-commands --test lifecycles` walks longer.
 
 ## Parity
 

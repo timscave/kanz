@@ -1,0 +1,26 @@
+# Changelog
+
+Every release, newest first. The notes are for the person who uses the app.
+
+## 0.1.0
+
+The first release: a budget on your own computer, for Linux on x64. There is no account to make, and
+it works without the internet.
+
+- **Budget**: give every amount a job, month by month, as bars or as figures. Money left in a category
+  goes on to the next month. Targets are funded, and overspending is covered, in one step.
+- **Home**: what needs doing today, settled there one after the other.
+- **Spending**: every transaction, with search and filters. Income, transfers, and one payment split
+  over several categories.
+- **Accounts**: cash, current, savings and loans, in the budget or only followed, and reconciled with
+  the bank.
+- **Goals and loans**: what a goal needs each month, when a loan is paid off, and what paying more
+  would change. Also money you lent.
+- **Reports**: where the money went, and income against spending.
+- **History**: every change, with Undo and Redo.
+- **From the keyboard**: every screen, and Ctrl K for everything else.
+- **With an assistant**: `kanz mcp` gives one the same budget, with limits and with Undo.
+- **Your data**: a copy each day, and an export as JSON or CSV.
+
+Not there yet: credit cards, another computer or a phone, transactions that repeat, importing a CSV
+from a bank, and updates from inside the app.

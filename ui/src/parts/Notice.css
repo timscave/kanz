@@ -1,0 +1,46 @@
+/* In the middle of the page, which starts after the sidebar. */
+.notice {
+  position: fixed;
+  left: calc(var(--sidebar) + (100vw - var(--sidebar)) / 2);
+  transform: translateX(-50%);
+  bottom: 18px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - var(--sidebar) - 40px);
+  padding: 8px 10px 8px 14px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 16px;
+  white-space: nowrap;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 22%, transparent);
+}
+/* Over the band when one is open, so that it never covers a form. */
+@supports (bottom: anchor(top)) {
+  .notice {
+    bottom: calc(anchor(--band top, 0px) + 18px);
+  }
+}
+.notice > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* What to do next has to be read whole. */
+.notice.refused {
+  width: max-content;
+  max-width: min(620px, calc(100vw - var(--sidebar) - 40px));
+  white-space: normal;
+}
+.notice .icon {
+  color: var(--ondark);
+}
+.notice :focus-visible {
+  outline-color: var(--bg);
+}
+.notice-undo {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

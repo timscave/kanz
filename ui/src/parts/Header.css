@@ -1,0 +1,77 @@
+.header-top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.header-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.header-title h1 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.005em;
+  line-height: 1;
+  /* Room for the tails of the letters, which would be cut off. */
+  padding-block: 5px;
+  margin-block: -5px;
+}
+.header-title .icon-button {
+  color: var(--slate);
+}
+.header-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.header-tools .icon-button {
+  width: 34px;
+  height: 34px;
+}
+.header-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 24px;
+  margin-top: 10px;
+  font-size: 16px;
+  color: var(--slate);
+  white-space: nowrap;
+}
+/* The gap is the space between a figure and its words. */
+.header-figures > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+.header.months .header-figures {
+  margin-left: 30px;
+}
+.header-figures b {
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.header-figures .bad,
+.header-figures .bad b {
+  color: var(--red);
+}
+.header-figures .need,
+.header-figures .need b {
+  color: var(--needs);
+}
+.header-figures .ready,
+.header-figures .ready b {
+  color: var(--blue);
+  font-weight: 600;
+}
+.header-figures .ready b {
+  font-size: 19px;
+  font-weight: 700;
+}

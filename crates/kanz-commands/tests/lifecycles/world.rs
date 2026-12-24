@@ -1,0 +1,352 @@
+//! A budget to walk in, with a client that follows it as the page does.
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use jiff::tz::TimeZone;
+use kanz_commands::{Caller, Clock, Commands, Limits, Published};
+use kanz_core::{Budget, Date, Id, LoanKind, Snapshot};
+use kanz_ops::{Code, Problem};
+use serde_json::{Value, json};
+
+thread_local! {
+    static TELLS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// From here on, every call of this test is printed.
+pub fn tell() {
+    TELLS.set(true);
+}
+
+pub struct World {
+    pub commands: Commands,
+    /// What was published and not applied to the page yet.
+    heard: Arc<Mutex<Vec<Arc<Published>>>>,
+    /// The budget of a client that started once and applied every patch since.
+    page: RefCell<Budget>,
+    /// The changes that were applied, undone or redone, in order.
+    told: RefCell<Vec<Arc<Published>>>,
+    /// The changes that were last undone by a balancing change.
+    balanced: RefCell<BTreeSet<Id>>,
+    folder: tempfile::TempDir,
+}
+
+impl World {
+    /// Nothing yet, on 5 January 2027.
+    pub fn empty() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let clock = Clock::fixed(TimeZone::UTC, 0);
+        clock.set("2027-01-05".parse().unwrap(), 9, 0);
+        let path = folder.path().join("kanz.db");
+        let commands = Commands::open(&path, clock, Limits::default()).unwrap();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let page = RefCell::new(Budget::from(commands.start().unwrap().snapshot));
+        let hears = Arc::clone(&heard);
+        commands.follow(move |one| hears.lock().unwrap().push(one));
+        Self {
+            commands,
+            heard,
+            page,
+            told: RefCell::default(),
+            balanced: RefCell::default(),
+            folder,
+        }
+    }
+
+    /// A budget with 10 000.00 in a current account, some in cash, and four categories.
+    pub fn started() -> Self {
+        let world = Self::empty();
+        let make = |name: &str, input: Value| {
+            let answer = world.commands.call(name, input, Caller::OWNER);
+            answer.unwrap_or_else(|problem| panic!("{name}: {problem}"));
+        };
+        make(
+            "start_budget",
+            json!({"currency": "MAD", "account": {"name": "Current", "balance": 10_000}}),
+        );
+        make(
+            "manage_setup",
+            json!({"action": "add", "what": "account", "kind": "cash", "name": "Cash", "balance": 500}),
+        );
+        make(
+            "manage_setup",
+            json!({"action": "add", "what": "group", "name": "Daily"}),
+        );
+        for name in ["Food", "Fun", "Camera", "Debt"] {
+            make(
+                "manage_setup",
+                json!({"action": "add", "what": "category", "name": name, "group": "Daily"}),
+            );
+        }
+        world.sound();
+        world
+    }
+
+    pub fn today(&self) -> Date {
+        self.commands.clock().now().today
+    }
+
+    /// Comes back another day. What is due by itself is done.
+    pub fn go_to(&self, day: Date) {
+        if TELLS.get() {
+            eprintln!("on {day}");
+        }
+        self.commands.clock().set(day, 9, 0);
+        self.commands.new_day().unwrap();
+        self.sound();
+    }
+
+    pub fn wait(&self, days: u8) {
+        self.go_to(self.today().plus_days(days.into()).unwrap());
+    }
+
+    pub fn call(&self, name: &str, input: Value) -> Result<Value, Problem> {
+        if TELLS.get() {
+            eprintln!("{name} {input}");
+        }
+        let version = self.commands.budget().version;
+        let balances = input["choice"] == "balance";
+        let answer = self.commands.call(name, input, Caller::OWNER);
+        if let ("undo", Ok(answer)) = (name, &answer)
+            && let Some(change) = answer["change"].as_i64()
+        {
+            let mut balanced = self.balanced.borrow_mut();
+            if balances {
+                balanced.insert(change);
+            } else {
+                balanced.remove(&change);
+            }
+        }
+        if let Err(problem) = &answer {
+            if TELLS.get() {
+                eprintln!("  refused: {problem}");
+            }
+            assert_ne!(problem.code, Code::Internal, "{name}: {problem}");
+            assert_eq!(
+                self.commands.budget().version,
+                version,
+                "{name} is refused and writes nothing"
+            );
+        }
+        if self.commands.budget().version != version {
+            self.sound();
+        }
+        answer
+    }
+
+    /// Does what cannot be refused.
+    pub fn done(&self, name: &str, input: Value) -> Value {
+        self.call(name, input)
+            .unwrap_or_else(|problem| panic!("{name}: {problem}"))
+    }
+
+    pub fn refused(&self, name: &str, input: Value) -> Problem {
+        match self.call(name, input) {
+            Err(problem) => problem,
+            Ok(answer) => panic!("{name} is not refused: {}", answer["did"]),
+        }
+    }
+
+    /// Writes, takes it back, and puts it back: every figure is as it was before, then as it was
+    /// after. Answers with the number of the change.
+    pub fn change(&self, name: &str, input: Value) -> Result<Id, Problem> {
+        // A balancing change is made anew each time, so only the figures are the same after.
+        let balances = input["choice"] == "balance";
+        let before = self.figures();
+        let answer = self.call(name, input.clone())?;
+        let mut after = self.figures();
+        let change = answer["change"].as_i64().expect("a change");
+        let Some(back) = answer["undo"]["operation"].as_str() else {
+            let head = &self.done("get_change", json!({"change": change}))["change"];
+            assert_eq!(head["automatic"], true, "a way back from {}", head["did"]);
+            return Ok(change);
+        };
+        let forth = if back == "undo" { "redo" } else { "undo" };
+        let was_balanced = name == "redo" && self.balanced.borrow().contains(&change);
+        match self.call(back, json!({"change": change})) {
+            Ok(_) => {}
+            // The balance was lifted, and there is the same choice again.
+            Err(problem) if was_balanced => {
+                assert_eq!(problem.code, Code::NeedsChoice, "{problem}");
+                return Ok(change);
+            }
+            Err(problem) => panic!("{back} of {name}: {problem}"),
+        }
+        if was_balanced {
+            // Undone for good this time.
+            self.done(forth, json!({"change": change}));
+            return Ok(change);
+        }
+        same(&before, &self.figures(), &format!("{back} of {name}"));
+        let input = if balances {
+            input
+        } else {
+            json!({"change": change})
+        };
+        self.done(forth, input);
+        let mut again = self.figures();
+        if balances {
+            forget_transactions(&mut after);
+            forget_transactions(&mut again);
+        }
+        same(&after, &again, &format!("{forth} of {name}"));
+        Ok(change)
+    }
+
+    /// Everything a person can see but History.
+    pub fn figures(&self) -> Value {
+        let mut reads = vec![];
+        let month = self.today().month();
+        for (name, input) in [
+            ("get_overview", json!({})),
+            ("get_month", json!({"month": month.previous()})),
+            ("get_month", json!({"month": month})),
+            ("get_month", json!({"month": month.next()})),
+            ("list_goals", json!({})),
+            ("get_setup", json!({})),
+            ("get_settings", json!({})),
+            ("find_transactions", json!({"limit": 500})),
+            (
+                "find_transactions",
+                json!({"limit": 500, "show": "deleted"}),
+            ),
+        ] {
+            match self.commands.call(name, input, Caller::OWNER) {
+                Ok(answer) => reads.push(answer),
+                Err(problem) => assert_eq!(problem.code, Code::NotSetUp, "{name}: {problem}"),
+            }
+        }
+        for loan in self.commands.budget().loans() {
+            let input = json!({"loan": loan.account});
+            reads.push(
+                self.commands
+                    .call("get_loan", input, Caller::OWNER)
+                    .unwrap(),
+            );
+        }
+        for read in &mut reads {
+            // A suggestion, which is kept when what it came from is undone.
+            for payee in read["payees"].as_array_mut().into_iter().flatten() {
+                payee["usual_category"] = Value::Null;
+            }
+        }
+        Value::Array(reads)
+    }
+
+    /// Nothing is wrong with the books, and the client that followed holds the same budget.
+    pub fn sound(&self) {
+        let problems = self.commands.check().unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        let budget = self.commands.budget();
+        for account in budget.accounts() {
+            let held = budget.balance(account.id).working;
+            assert!(!account.closed || held.is_zero(), "closed with {held:?}");
+            if let Some(loan) = budget.loan(account.id) {
+                let lent = loan.kind == LoanKind::Lent;
+                let owed = if lent { held } else { -held };
+                assert!(!owed.is_negative(), "{} is overpaid", account.name);
+            }
+        }
+        let mut page = self.page.borrow_mut();
+        for one in self.heard.lock().unwrap().drain(..) {
+            assert_eq!(one.version, page.version + 1, "in order, none missing");
+            page.apply(&one.patch).unwrap();
+            page.version = one.version;
+            self.told.borrow_mut().push(one);
+        }
+        assert_eq!(page.snapshot(), self.commands.budget().snapshot());
+    }
+
+    /// The changes that were applied, undone or redone since this was last asked, in order.
+    pub fn told(&self) -> Vec<Arc<Published>> {
+        self.told.take()
+    }
+
+    /// Opened again, the file holds the budget that was in memory.
+    pub fn opens_the_same(self) {
+        // What a payee was last used with is worked out again from the transactions there are.
+        let facts = |snapshot: Snapshot| Snapshot {
+            last_uses: vec![],
+            ..snapshot
+        };
+        let kept = facts(self.commands.budget().snapshot());
+        drop(self.commands);
+        let clock = Clock::fixed(TimeZone::UTC, 0);
+        let path = self.folder.path().join("kanz.db");
+        let again = Commands::open(&path, clock, Limits::default()).unwrap();
+        assert_eq!(facts(again.budget().snapshot()), kept);
+    }
+
+    /// An account of the setup, by its name.
+    pub fn account(&self, name: &str) -> Value {
+        self.done("get_setup", json!({}))["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["name"] == name)
+            .cloned()
+            .unwrap()
+    }
+
+    /// A transaction, deleted or not.
+    pub fn transaction(&self, id: Id) -> Value {
+        ["all", "deleted"]
+            .into_iter()
+            .flat_map(|show| {
+                let found = self.done("find_transactions", json!({"limit": 500, "show": show}));
+                found["transactions"].as_array().unwrap().clone()
+            })
+            .find(|one| one["id"] == id)
+            .unwrap_or_else(|| panic!("no transaction {id}"))
+    }
+
+    pub fn ready(&self) -> i64 {
+        milli(&self.done("get_overview", json!({}))["ready_to_assign"])
+    }
+}
+
+pub fn milli(amount: &Value) -> i64 {
+    amount["milli"].as_i64().unwrap()
+}
+
+fn forget_transactions(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            for (name, field) in fields {
+                match name.as_str() {
+                    "transactions" | "needs_category" => *field = Value::Null,
+                    _ => forget_transactions(field),
+                }
+            }
+        }
+        Value::Array(values) => values.iter_mut().for_each(forget_transactions),
+        _ => {}
+    }
+}
+
+/// Compares two reads and says where they part, since a whole one fills the screen.
+pub fn same(one: &Value, other: &Value, when: &str) {
+    fn parts(one: &Value, other: &Value, path: &str) -> Option<String> {
+        let within = |keys: Vec<String>, get: &dyn Fn(&Value, &str) -> Value| {
+            keys.iter()
+                .find_map(|key| parts(&get(one, key), &get(other, key), &format!("{path}/{key}")))
+        };
+        match (one, other) {
+            _ if one == other => None,
+            (Value::Object(some), Value::Object(_)) => {
+                within(some.keys().cloned().collect(), &|value, key| {
+                    value[key].clone()
+                })
+            }
+            (Value::Array(some), Value::Array(others)) if some.len() == others.len() => within(
+                (0..some.len()).map(|at| at.to_string()).collect(),
+                &|value, key| value[key.parse::<usize>().unwrap()].clone(),
+            ),
+            _ => Some(format!("{path}: {one} became {other}")),
+        }
+    }
+    if let Some(part) = parts(one, other, "") {
+        panic!("{when} is not exact: {part}");
+    }
+}

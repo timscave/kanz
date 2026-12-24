@@ -1,0 +1,151 @@
+.band {
+  anchor-name: --band;
+  position: relative;
+  flex: none;
+  display: grid;
+  grid-template-columns: clamp(250px, 23.44vw, 300px) minmax(0, 1fr) clamp(210px, 19.54vw, 250px);
+  gap: 0 28px;
+  align-items: start;
+  padding: 14px 36px 16px 28px;
+  border-top: 1px solid var(--ink);
+  background: var(--bg);
+}
+.band:focus-visible {
+  outline: 0;
+}
+.band > :not(.band-close) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  align-content: start;
+  min-width: 0;
+}
+.band .button {
+  font-size: 15px;
+  padding: 3px 9px;
+}
+.band .button.red {
+  padding-inline: 4px;
+}
+.band-close {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  color: var(--slate);
+}
+.band-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.band-title > * {
+  white-space: nowrap;
+}
+.band-title span {
+  flex: 0 1000 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--slate);
+}
+.band-title .band-name {
+  /* Room for what hangs under the line, which would be cut off too. */
+  margin-bottom: -4px;
+  padding-bottom: 4px;
+  flex-shrink: 1;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+}
+.band-title b {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.band-title .bad {
+  color: var(--red);
+}
+.facts {
+  display: flex;
+  gap: 20px;
+  font-size: 15.5px;
+  color: var(--slate);
+  white-space: nowrap;
+}
+.facts span {
+  display: inline-flex;
+  gap: 4px;
+}
+.facts b {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.lead,
+.hint {
+  font-size: 14.5px;
+  color: var(--slate);
+}
+.hint b {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.lead.need {
+  color: var(--needs);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.lines-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--slate);
+}
+.lines-title span {
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  margin-left: 6px;
+}
+.lines li,
+.lines a {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+}
+.lines a:hover {
+  background: var(--side);
+}
+.lines a:focus-visible {
+  outline-offset: -2px;
+}
+.lines li {
+  height: 27px;
+  border-top: 1px solid var(--line);
+  font-size: 15.5px;
+  white-space: nowrap;
+}
+.lines span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--slate);
+  font-size: 14px;
+}
+.lines b {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,468 @@
+import type {
+  Admin,
+  Amount,
+  Problem,
+  Reads,
+  UndoInput,
+  WriteResult,
+  Writes,
+} from "../api/generated";
+import { Answers } from "./Answers";
+import { type Look, Looks } from "./Looks";
+import type { Rules, RulesAnswer, Status } from "./rules";
+import {
+  type Input,
+  type Operation,
+  type Reply,
+  type Server,
+  waitBefore,
+  withMonth,
+} from "./server";
+
+/** The reads that look into the file or the change log. The module answers all the others. */
+export type FileRead = "find_transactions" | "list_changes" | "get_change" | "explain";
+export type MemoryRead = Exclude<keyof Reads, FileRead>;
+const FILE_READS: ReadonlySet<string> = new Set<FileRead>([
+  "find_transactions",
+  "list_changes",
+  "get_change",
+  "explain",
+]);
+export const isFileRead = (name: keyof Reads): name is FileRead => FILE_READS.has(name);
+
+export type WriteName = keyof Writes;
+export type AdminWrite = Exclude<keyof Admin, "get_status" | "get_admin_log">;
+
+/** What became of a write. */
+export type Outcome =
+  | { readonly result: WriteResult; readonly problem?: undefined }
+  | { readonly problem: Problem; readonly result?: undefined };
+
+/** A write on its way: the server's word, and before it what the page expects. */
+export interface Sent extends Promise<Outcome> {
+  /** Nothing when the page cannot tell, and then the server will in a few milliseconds. */
+  readonly predicted: WriteResult | undefined;
+}
+
+/** What a person had seen when a form was opened. */
+export interface Seen {
+  readonly version: number;
+  /** How many writes of the page were in it. */
+  readonly writes: number;
+}
+
+export interface WriteOptions {
+  /** Refuse it when what it touches changed since. From `useOpened`. */
+  readonly basedOn?: Seen;
+  /** The form tells a refusal itself, so the notice does not. Of some alone, as a function. */
+  readonly quiet?: boolean | ((problem: Problem) => boolean);
+}
+
+export interface LookOptions {
+  /** Asked in place of the server. */
+  readonly ask?: Server["call"];
+  /** Ask again each time it is shown. */
+  readonly fresh?: boolean;
+}
+
+export interface StoreNotice {
+  readonly id: number;
+  readonly text: string;
+  readonly refused: boolean;
+  /** Takes back what the notice is about. */
+  readonly undo: (() => void) | undefined;
+}
+
+/** A month in words, and the ones beside it. */
+export interface MonthNames {
+  readonly month: string;
+  /** "December 2026". */
+  readonly title: string;
+  /** "December", and with its year when that is another one. */
+  readonly name: string;
+  readonly previous: string;
+  readonly next: string;
+}
+
+/** A month of a calendar, or of a list to choose from. */
+export interface CalendarMonth {
+  readonly month: string;
+  /** "Dec 2026". */
+  readonly text: string;
+  /** "Dec". */
+  readonly name: string;
+  readonly year: number;
+  /** It starts its year. */
+  readonly first: boolean;
+}
+
+/** A day in words. */
+export interface DayNames {
+  /** "Today", "Sun 13" or "Sun 13 Nov". */
+  readonly text: string;
+  /** "13 Nov", and "13 Nov 2025" in another year. */
+  readonly short: string;
+  /** In the format of Settings. */
+  readonly full: string;
+}
+
+interface Waiting {
+  readonly number: number;
+  readonly key: string;
+  readonly name: WriteName;
+  readonly input: Input;
+  readonly options: WriteOptions;
+  /** Whether the notice told what it would do. */
+  readonly told: boolean;
+  readonly done: (outcome: Outcome) => void;
+}
+
+/** How many own writes are remembered for forms that were opened before them. */
+const OWN = 200;
+
+function newKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+const lookKey = (name: Operation, input: Input) => `${name} ${JSON.stringify(input)}`;
+const told = ({ message, next }: Problem): string => (next ? `${message} ${next}` : message);
+
+/**
+ * The budget as the page shows it, and the way to change it. The module holds the budget, and this
+ * carries what comes and goes between it, the server and the screens.
+ */
+export class Store {
+  readonly #rules: Rules;
+  readonly #server: Server;
+  readonly #listeners = new Set<() => void>();
+  readonly #answers: Answers;
+  readonly #looks: Looks;
+  readonly #queue: Waiting[] = [];
+  /** The versions the page's own writes took. */
+  #own: { readonly number: number; readonly version: number }[] = [];
+  #writes = 0;
+  #sending = false;
+  #status: Status;
+  #connected = false;
+  #notice: StoreNotice | undefined;
+  #unfollow: (() => void) | undefined;
+  #loading = false;
+  #closed = false;
+  /** What waits for its next try. */
+  readonly #pauses = new Set<() => void>();
+
+  constructor(rules: Rules, server: Server, snapshot: Uint8Array) {
+    this.#rules = rules;
+    this.#answers = new Answers(rules);
+    this.#server = server;
+    this.#looks = new Looks(() => this.#tell());
+    this.#status = rules.load(snapshot);
+    this.#looks.moved(this.#stamp());
+    this.#follow();
+  }
+
+  close() {
+    this.#closed = true;
+    this.#unfollow?.();
+    this.#wake();
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  readonly status = (): Status => this.#status;
+  readonly connected = (): boolean => this.#connected;
+  readonly notice = (): StoreNotice | undefined => this.#notice;
+  /** How many writes wait for the server. */
+  readonly waiting = (): number => this.#queue.length;
+
+  readonly dismissNotice = () => {
+    this.#notice = undefined;
+    this.#tell();
+  };
+
+  seen(): Seen {
+    return { version: this.#status.version, writes: this.#writes };
+  }
+
+  // ---- Reading ----
+
+  /** What the budget in memory answers, now. The same object until the answer is another one. */
+  read<Name extends MemoryRead>(
+    name: Name,
+    input: Reads[Name]["input"],
+  ): RulesAnswer<Reads[Name]["result"]> {
+    return this.#answer({ read: { name, input } });
+  }
+
+  /** What a write would do. `unknown` when only the server can tell. */
+  preview<Name extends WriteName>(name: Name, input: Writes[Name]): RulesAnswer<WriteResult> {
+    return this.#answer({ preview: { name, input } });
+  }
+
+  amount(text: string): RulesAnswer<Amount> {
+    return this.#answer({ amount: { text } });
+  }
+
+  day(date: string): RulesAnswer<DayNames> {
+    return this.#answer({ date_text: { date } });
+  }
+
+  month(month: string | undefined): RulesAnswer<MonthNames> {
+    return this.#answer({ month: { month } });
+  }
+
+  /** Months in a row, from this one when none is given. */
+  months(count: number, from: string | undefined): RulesAnswer<readonly CalendarMonth[]> {
+    return this.#answer({ months: { from, count } });
+  }
+
+  /** Asks the server, for what is no write. */
+  readonly call: Server["call"] = (name, input) =>
+    this.#server.call(name, withMonth(name, input, this.#status.today));
+
+  /** What the server answered last, from the file. */
+  look(name: Operation, input: Input): Look {
+    return this.#looks.get(lookKey(name, input));
+  }
+
+  /** Keeps `look` answered until the function it gives back is called. */
+  openLook(
+    name: Operation,
+    input: Input,
+    { ask = this.call, fresh }: LookOptions = {},
+  ): () => void {
+    const answer = async () => {
+      const real = this.#rules.ask<Input>({ real: { input } });
+      if (real === "unknown") throw new Error("There is no input.");
+      if (real.problem) return { problem: real.problem };
+      return ask(name, real.ok);
+    };
+    return this.#looks.open(lookKey(name, input), answer, fresh);
+  }
+
+  #answer<T>(question: object): RulesAnswer<T> {
+    return this.#answers.get(question, this.#status.turn);
+  }
+
+  // ---- Writing ----
+
+  /** Shows a write at once when it can be told what it does, and sends it. */
+  readonly run = <Name extends WriteName>(
+    name: Name,
+    input: Writes[Name],
+    options: WriteOptions = {},
+  ): Sent => {
+    this.#writes += 1;
+    const number = this.#writes;
+    const key = newKey();
+    const call = { name, input: withMonth(name, input as Input, this.#status.today) };
+    const { predicted, status } = this.#rules.must<{
+      predicted: WriteResult | null;
+      status: Status;
+    }>({ write: { key, call } });
+    this.#status = status;
+    const sent = new Promise<Outcome>((done) => {
+      const told = predicted !== null;
+      this.#queue.push({ number, key, ...call, options, told, done });
+    });
+    if (predicted) this.#say(number, name, predicted, sent);
+    this.#tell();
+    this.#send();
+    return Object.assign(sent, { predicted: predicted ?? undefined });
+  };
+
+  /**
+   * Does what only the owner can: connecting an app, checking the books. It is not in History and
+   * cannot be undone. Nothing comes back when it was not done, and the notice says why.
+   */
+  readonly admin = async <Name extends AdminWrite>(
+    name: Name,
+    input: Admin[Name]["input"],
+  ): Promise<Admin[Name]["result"] | undefined> => {
+    this.#writes += 1;
+    const id = this.#writes;
+    let reply: Reply;
+    try {
+      reply = await this.#server.call(name, input as Input);
+    } catch {
+      reply = {
+        problem: { code: "internal", message: "Kanz did not answer.", next: "Try again." },
+      };
+    }
+    if (reply.problem) {
+      this.#notice = { id, text: told(reply.problem), refused: true, undo: undefined };
+      this.#tell();
+    }
+    this.#looks.again(lookKey("get_status", {}));
+    return reply.result as Admin[Name]["result"] | undefined;
+  };
+
+  /** Undoes a change, or the latest one. */
+  readonly undo = (input: UndoInput = this.#next("undo")): Sent => this.run("undo", input);
+  readonly redo = (): Sent => this.run("redo", this.#next("redo"));
+
+  /**
+   * The change the button names. While something is on its way the page does not know the latest one,
+   * and the server, which gets the two in their order, does.
+   */
+  #next(which: "undo" | "redo"): { readonly change?: number } {
+    const { next_is_known, [which]: next } = this.#status;
+    return next && next_is_known && this.#queue.length === 0 ? { change: next.change } : {};
+  }
+
+  /** The notice of a write. It has Undo, unless it is an undo itself: that one has Redo above. */
+  #say(id: number, name: WriteName, result: WriteResult, sent: Promise<Outcome>) {
+    const back = async () => {
+      const change = (await sent).result?.change;
+      if (change) this.undo({ change });
+    };
+    const undo = name === "undo" || name === "redo" ? undefined : back;
+    this.#notice = { id, text: result.did, refused: false, undo };
+  }
+
+  /** Sends what waits, one at a time and in order. */
+  async #send() {
+    if (this.#sending) return;
+    this.#sending = true;
+    for (let one = this.#queue[0]; one && !this.#closed; one = this.#queue[0]) {
+      const outcome = await this.#deliver(one);
+      if (!outcome) break;
+      this.#queue.shift();
+      one.done(outcome);
+      this.#settle(one, outcome);
+    }
+    this.#sending = false;
+  }
+
+  /** The server's answer to a write, however often it has to be asked. */
+  async #deliver(one: Waiting): Promise<Outcome | undefined> {
+    const sent = this.#rules.ask<Input>({ send: { key: one.key } });
+    if (sent === "unknown") throw new Error("There is no such write.");
+    if (sent.problem) return { problem: sent.problem };
+    const input = {
+      ...sent.ok,
+      patch: true,
+      idempotency_key: one.key,
+      ...(one.options.basedOn && { based_on: this.#basedOn(one.options.basedOn) }),
+    };
+    for (let tries = 1; !this.#closed; tries += 1) {
+      try {
+        return (await this.#server.call(one.name, input)) as Outcome;
+      } catch {
+        await this.#pause(tries);
+      }
+    }
+    return undefined;
+  }
+
+  #settle(one: Waiting, outcome: Outcome) {
+    const { result, problem } = outcome;
+    if (problem) {
+      this.#status = this.#rules.must({ refused: { key: one.key } });
+      if (this.#notice?.id === one.number) this.#notice = undefined;
+      const { quiet = false } = one.options;
+      if (!(typeof quiet === "function" ? quiet(problem) : quiet)) {
+        this.#notice = { id: one.number, text: told(problem), refused: true, undo: undefined };
+      }
+    } else {
+      const { version, patch } = result;
+      this.#own = [...this.#own.slice(-OWN), { number: one.number, version }];
+      // Undoing later changes too takes a version for each. The stream has them one by one.
+      const several = one.input.choice === "undo_later";
+      this.#status = this.#rules.must({
+        answer: { key: one.key, version, patch: several ? undefined : patch },
+      });
+      // One that was closed, or followed by another, does not come back.
+      if (this.#notice?.id === one.number || (!one.told && one.number === this.#writes)) {
+        this.#say(one.number, one.name, result, Promise.resolve(outcome));
+      }
+    }
+    this.#moved();
+  }
+
+  /** The version a form was opened on. The page's own writes that it showed are no surprise. */
+  #basedOn({ version, writes }: Seen): number {
+    const shown = this.#own.filter(({ number }) => number <= writes);
+    return Math.max(version, ...shown.map((one) => one.version));
+  }
+
+  // ---- Following ----
+
+  #follow() {
+    this.#unfollow?.();
+    this.#unfollow = this.#server.follow(this.#status.follow, {
+      connected: (is) => {
+        if (is === this.#connected) return;
+        this.#connected = is;
+        if (is) {
+          this.#wake();
+          this.#looks.retry();
+        }
+        this.#tell();
+      },
+      change: (data) => {
+        this.#status = this.#rules.must(`{"event":${data}}`);
+        this.#moved();
+      },
+      day: (today) => {
+        this.#status = this.#rules.must({ day: { today } });
+        this.#moved();
+      },
+      restart: () => this.#reload(),
+    });
+  }
+
+  async #reload() {
+    if (this.#loading) return;
+    this.#loading = true;
+    this.#unfollow?.();
+    for (let tries = 1; !this.#closed; tries += 1) {
+      try {
+        const snapshot = await this.#server.snapshot();
+        if (this.#closed) break;
+        this.#status = this.#rules.load(snapshot);
+        this.#follow();
+        break;
+      } catch {
+        await this.#pause(tries);
+      }
+    }
+    this.#loading = false;
+    this.#moved();
+  }
+
+  /** Until the next try, or until the connection is back. */
+  #pause(tries: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        this.#pauses.delete(done);
+        resolve();
+      };
+      const timer = setTimeout(done, waitBefore(tries));
+      this.#pauses.add(done);
+    });
+  }
+
+  #wake() {
+    for (const done of [...this.#pauses]) done();
+  }
+
+  #stamp(): string {
+    return `${this.#status.version} ${this.#status.today}`;
+  }
+
+  #moved() {
+    if (this.#status.lost) this.#reload();
+    this.#tell();
+    this.#looks.moved(this.#stamp());
+  }
+
+  #tell() {
+    for (const listener of [...this.#listeners]) listener();
+  }
+}

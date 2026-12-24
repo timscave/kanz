@@ -1,0 +1,118 @@
+.field.select {
+  position: relative;
+  padding: 0;
+}
+.field.select input {
+  padding: 5px 32px 5px 10px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.field.select > .icon {
+  position: absolute;
+  right: 10px;
+  pointer-events: none;
+}
+.field.select > .square {
+  position: absolute;
+  left: 11px;
+  pointer-events: none;
+}
+.field.select.coloured input {
+  padding-left: 27px;
+}
+.field.select.look-bar {
+  height: auto;
+  border-color: color-mix(in srgb, var(--ink) 30%, transparent);
+  font-size: 15.5px;
+}
+.field.select.look-bar:focus-within {
+  border-color: var(--blue);
+}
+.field.select.look-bar input {
+  flex: none;
+  width: auto;
+  field-sizing: content;
+  max-width: 220px;
+  padding: 3px 29px 3px 11px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.field.select.look-bar > .icon {
+  right: 9px;
+}
+.field.select.look-line {
+  height: 28px;
+  width: 200px;
+  font-size: 16px;
+}
+.field.select.look-line input {
+  font-weight: 600;
+  color: var(--ink);
+}
+/* As wide as its text, from a width of its own. */
+.field.select.fits {
+  width: auto;
+}
+.field.select.fits input {
+  width: auto;
+  field-sizing: content;
+  max-width: 220px;
+}
+.field.select.look-line > .field-unit {
+  flex: none;
+  margin-right: 10px;
+  pointer-events: none;
+}
+.field.select.look-line:has(> .field-unit) input {
+  padding-right: 8px;
+}
+.options {
+  position: fixed;
+  z-index: 6;
+  width: 330px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 4px;
+  border: 1px solid var(--ink);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--ink) 16%, transparent);
+}
+.option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 31px;
+  padding: 0 9px;
+  border-radius: 4px;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.option[aria-selected="true"],
+.option:hover {
+  background: var(--side);
+}
+.option > span {
+  margin-left: auto;
+  font-size: 14.5px;
+  font-weight: 400;
+  color: var(--slate);
+  font-variant-numeric: tabular-nums;
+}
+.option.fresh {
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 4px 4px;
+  color: var(--slate);
+  font-weight: 400;
+}
+.option.fresh:first-child {
+  border-top: 0;
+}
+.options-none {
+  padding: 6px 9px;
+  font-size: 15px;
+  color: var(--slate);
+}

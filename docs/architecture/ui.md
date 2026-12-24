@@ -1,0 +1,339 @@
+# The page
+
+`ui/`: React, TypeScript and Vite (D2). The page draws the budget and passes on what a person does.
+It never touches the disk or Electron for data (D1), and it works out no amount, balance or date:
+those come from `kanz-core` (D13), as an `Amount` with its text already written.
+
+## Folders
+
+| Path | What it holds |
+|---|---|
+| `src/main.tsx`, `src/App.tsx`, `src/routes.tsx` | the start, the providers, the routes |
+| `src/frame/` | the sidebar, the page area, the header with its data, the keys |
+| `src/parts/` | the parts every screen shares |
+| `src/screens/<name>/` | one folder a screen |
+| `src/store/` | the budget in the page: reads, writes and previews. A screen imports `src/store` alone |
+| `src/api/generated.ts` | the types and addresses of the operations, made from `docs/openapi.json` |
+| `src/styles/` | the tokens, the font, the base styles |
+| `src/mock/`, `src/gallery/` | the mock mode and the gallery, left out of a build for use |
+| `src/test/` | the helpers of the tests |
+| `scripts/` | the build of the rules, the types, the way to `kanz serve`, the colour check, the comparison |
+| `wasm/` | the rules, built by `scripts/wasm.mjs`. Not checked in |
+
+The routes are in the hash and the paths of the files are relative, so one build works from the
+server and under `kanz://`. Home is in the first file; the other screens are loaded when they are
+opened.
+
+| Address | Screen |
+|---|---|
+| `/` | Home |
+| `/budget/:month?` | Budget, in a month written `2026-12` |
+| `/spending`, `/goals`, `/reports`, `/history` | the screens of those names |
+| `/accounts/:id` | an account, or a loan |
+| `/settings/:section?` | Settings |
+
+`frame/addresses.ts` is the one source for a link to them.
+
+## The frame
+
+`Frame` is around every screen. What it shows and what its buttons do comes from the context
+`FrameData` (`useFrame`): the accounts, the count of things to do, what Undo and Redo are about, the
+notice, and a callback for each button. `store/useFrameData.tsx` gives it, from the store.
+
+Search, Add transaction and Add account open over any screen. Each is one component in `frame/over/`
+that takes `onClose`; Esc closes it too. Before the budget is started, `screens/first-run/` is in the
+place of the frame.
+
+A screen is a `Page` with a `PageHeader` in it. A `Band` goes in the `band` of the `Page`: it stays
+at the bottom while the rest scrolls. A band that opens over any screen is the `band` of `FrameData`,
+as Add transaction is. The screen's own waits behind it with what was typed in it.
+
+## The store
+
+The page holds the whole budget but the transactions, and runs the same rules on it as the server
+(D13). `crates/kanz-wasm` is `kanz-core` and `kanz-ops` built for the page: questions and answers in
+JSON through three plain functions, and no unsafe code but the names of those three.
+
+It holds the **confirmed** budget at its version, the writes that wait, and the **shown** budget,
+which is the first with the second on top. Reads and previews are answered from the shown one.
+
+| Read | Where it is answered |
+|---|---|
+| `find_transactions`, `list_changes`, `get_change`, `explain` | the server, over HTTP: they need the file. Asked again when the version changes; the last answer stays until the next one is there |
+| every other | the page, at once. The answer is kept until the budget changes, and an answer that is the same draws nothing |
+
+A **write** is planned in the page and shown before anything is sent. Then it goes to the server with
+a key of its own, one at a time, in the order they were made. Its answer has the patch of what really
+changed, which takes the place of the plan. A refused write is taken away and the notice says why. A
+lost connection sends it again with the same key, so nothing is done twice. A write that needs
+transactions the page does not have is only shown when its answer is there.
+
+While a write has no answer, what the event stream brings is kept and not yet taken in. It may be that
+very write, and would show twice.
+
+A record made in the page has a number below zero until the server gives it one. The store changes
+the number in what is sent later and in what is asked, so a screen can use it at once.
+
+### The hooks
+
+A read is typed by the name of the operation. So is a write, and its input.
+
+```tsx
+import { useAmount, useOpened, usePreview, useRead, useWrite } from "../../store";
+
+const { data, problem } = useRead("get_month", { month: "2026-12" });
+```
+
+A form that says what it would do, then does it:
+
+```tsx
+const { amount, problem } = useAmount(typed); // "120+35.50", as it was typed
+const { result } = usePreview("assign", amount && { category, amount: typed });
+const opened = useOpened();
+const run = useWrite();
+
+const save = async () => {
+  const sent = run("assign", { category, amount: typed }, { basedOn: opened });
+  if (sent.predicted || (await sent).result) close();
+};
+```
+
+| Hook | What it gives |
+|---|---|
+| `useRead(name, input)` | `data` or `problem`. Of the file, also `waiting`, and no `data` at first |
+| `useLines(name, input)` | the `lines` of `find_transactions` or `list_changes`, and `more` for the `onEnd` of a `VirtualList` |
+| `useWrite()` | `run(name, input, { basedOn, quiet })`. `quiet` leaves the notice out, or answers for a problem whether to |
+| `usePreview(name, input)` | the `result` of a write that is not done, or its `problem`. Nothing without an input |
+| `useOpened()` | what had been seen when the form opened: with it as `basedOn`, a change of the same thing by another since then refuses the write |
+| `useSeen()` | a function that gives the same at a moment of your choice, for a field that is typed in place |
+| `useDraft(name)` | what is `typed` in a form, kept when it closes until `clear`. Only the fields a person touched, so the others follow the budget |
+| `useAmount(text)` | the amount in a field, or what is wrong with it |
+| `useDay(date)`, `useMonth(month)` | a date in words, `short` without the weekday; a month in words, with the ones around it |
+| `useMonths(count, from)` | months in a row, for a calendar or a list to choose from |
+| `useToday()`, `useSettings()` | today by the server's clock; the currency and the formats |
+| `useStatus()` | the file, the connected apps, the limits, the last check and the copies. Asked each time it is shown |
+| `useAdmin()` | `run(name, input)` for what only the owner can do, under `/v1/admin`. It is not in History. A refusal is in the notice |
+| `useConnection()` | whether the server is there, and how many writes wait for it |
+
+A `result` has two sentences for a person: `did`, for the notice, and `leaves`, for a form: "Leaves
+6 080.00 in Vacation and 0.00 in Eating out."
+
+An answer keeps the objects of the parts that a write did not change. A row in `memo` that takes its
+category as it came is only drawn when that category changed.
+
+The notice says the `did` of each write, or why it was refused and what to do. A screen shows nothing
+of its own for it. `get_category` and `get_loan` have no `transactions` in the page: ask
+`find_transactions` for them.
+
+### The types
+
+`npm run types` writes `src/api/generated.ts` from `docs/openapi.json`, and the lint fails when it is
+out of date. `Reads`, `Writes` and `Admin` map the name of an operation to its input and result.
+
+## Running it
+
+| Command in `ui/` | Shows |
+|---|---|
+| `npm run dev` | the budget of the `kanz serve` that runs. `/v1` is passed on to it with the token of its `server.json`, looked for in `KANZ_DATA_DIR` or the usual place |
+| `npm run dev:mock` | the sample budget, without a server. At `/?new`, a budget that was not started |
+
+Every script builds the rules first when they are missing or older than their sources. It needs cargo;
+`rust-toolchain.toml` brings the target. The module is a file of its own, so it compiles while it
+loads, beside the first snapshot. There is a second one for the mock mode and the tests, with a
+stand-in for the server in it, and a build for use has only the first.
+
+## The mock mode
+
+The same store, with `mock/MockServer.ts` in the place of HTTP. Writes are planned and applied by the
+rules, so they are real, and are gone when the page is loaded again. The answers that need the file
+are recorded from the real operations on the sample budget, on 2026-12-15. A write changes one thing
+in them: a change of History that is undone or redone says so. One transaction, asked by its number,
+is found in any recorded list.
+
+To record one more, add the call to a file of your screen in `mock/calls/`, then write the answers:
+
+```json
+[{ "name": "find_transactions", "input": { "show": "not_cleared" } },
+ { "name": "find_transactions", "input": {}, "each": "account" }]
+```
+
+```sh
+KANZ_WRITE=1 cargo test -p kanz-wasm --test recorded
+```
+
+`each` makes the call once for every `account`, `group`, `category` or `change`. A list is recorded
+whole and the mock cuts the pages, so leave `limit` and `offset` out. Without `KANZ_WRITE` the test
+fails when a recording is not what the server answers.
+
+## Parts
+
+Each part takes plain props and fetches nothing. `docs/design/DESIGN.md` says what each is for, and
+the gallery shows every one in every state.
+
+- **Colours.** Only `src/styles/tokens.css`, a copy of the design's, has colours in it: the lint
+  fails on any other, and a test on a copy that differs. A group's colour comes with the budget: a
+  part takes it as `colour` and its CSS reads it as `var(--h)`.
+- **Rows.** `Row` is a line of any list. A button under the whole line opens it, so that a row can
+  also hold a field or another button: say so with `holds`, or a screen reader will not find it.
+  `RowName`, `RowWords` and `RowFigure` are its usual cells. With `to` it is a link instead.
+- **Lists.** `List` is for rows that are all drawn, headings among them. `VirtualList` is for long
+  ones, and draws only the lines in view. In both, Tab stops once, and Up, Down, Home and End walk.
+- **The band** takes the focus when it opens and gives it back when it closes. Give it the `key` of
+  what is open.
+- **Fields.** An `AmountField` holds the text as it was typed; `kanz-core` reads it. A `DateField`
+  draws the text it is given and uses the browser's date field for typing and picking. `Select`
+  finds an option by typing, and its list opens above the field when there is no room under it. One
+  that takes new names keeps what was typed when the focus leaves it. `MonthField` is a month to come,
+  and `LoanTerms` the terms of a loan, new or not.
+- **Before saving.** `Says` is the line of a form with what a write would do, or why it would be
+  refused: the `notes` of a preview, or its `problem`.
+
+## Keys
+
+`frame/keys.ts` has every key in one table. `useKeys({ assign: …, close: … })` answers to them while a
+component is on the screen, and the newest one that answers is the one used: the band, then the
+screen, then the frame. While a person types in a field only Esc, Enter and the Ctrl keys answer. A
+key that a part has used, and every key under an open dialog, goes no further.
+
+## Comparing with the mocks
+
+`npm run compare -- <mock> …` in `ui/` builds the page with the sample budget, and draws it and the
+mock at 1280x800 in Chromium (`KANZ_CHROMIUM`, or `/usr/bin/chromium`). It prints the share of pixels
+that differ and leaves three pictures for each in `ui/compare/`: the page's, the mock's, and the
+differences in red.
+
+| Call | What is compared |
+|---|---|
+| `npm run compare -- budget` | the screen of the mock |
+| `npm run compare -- --frame budget` | the sidebar alone |
+| `npm run compare -- --scene budget-open` | the mock made of the shared parts, from the gallery |
+
+`scripts/compare.mjs` has the address of each mock, and what a person did to reach its state.
+
+A mock longer than the window has Settings lower than the page, which keeps it in view.
+
+## The screens
+
+What is open or chosen is in the address, so Back works and other screens can link to it. What is
+typed is not.
+
+### Home
+
+`/?open=cover-18` is what there is to do, with one thing open: `sort-` and a transaction, `cover-` or
+`fund-` and a category, `reconcile-` and an account.
+
+- `things.ts` puts the lists of `get_overview` in one, and remembers the place of what is open. When it
+  is settled, by a person or by another writer, what comes next takes its place.
+- `ToSettle.tsx` has the forms, which are those of the other screens: Cover, Fund and Move money are
+  Budget's, and the real balance is the one of an account.
+- The focus goes to the part beside the list when the button that was pressed goes away.
+
+### Budget
+
+`screens/budget/`, at `/budget/2026-12?show=overspent&open=14`: the month, the filter and the category
+in the band.
+
+- `Budget.tsx` has the header, the strip, the bar of filters and the two columns. `columns.ts` cuts
+  the groups where the columns are nearest to the same height.
+- `Groups.tsx` draws a category as a bar or as three figures. The length of a bar is what was
+  assigned, and goes on to what was spent when money of the months before paid for it. Red is what
+  nothing paid for.
+- `AssignedField.tsx` is the amount typed in place. The next field is found by its category, after
+  the write: that can move the groups to other columns. Esc goes from an amount to its category,
+  where the arrows, Enter, A and M are, and Shift Tab to the group.
+- `CategoryBand.tsx` and `forms.tsx` are the band with its two forms. The page asks `get_category`
+  what covers the category and what happens when it is left as it is.
+- `kept.ts` remembers the view and the folded groups on this computer, in `localStorage`. A test
+  clears it first.
+
+### Goals
+
+`/goals?open=<category>` opens the band of a goal, with `&change=yes` its form, and `?open=new` a new
+one. `?show=needed` leaves what needs more this month.
+
+- A line is as long as the months to its goal, of the thirteen from `useMonths`, and is filled by the
+  share saved. The page works out those lengths and nothing else: how a goal gets there is the
+  `outlook` of its target, and what a change would ask for is a note of the preview of `set_goal`.
+- Fund targets names the categories in the order they are due, so what there is goes to the soonest.
+
+### A loan
+
+`screens/loan/` is what `/accounts/:id` shows for a loan. `?open=payment` opens the form of a payment,
+`?open=terms` and `?open=target` a band, and `?all=yes` lists every payment.
+
+- The curve is the `history` and the `plan` of `get_loan`, and the blue line its `what_if`. A table
+  beside it has the start, each January, today and the end for a screen reader.
+- A line of the plan that can be changed is a button over the whole line.
+- A payment links to its `other_side`: the transaction of the budget account, which Spending lists.
+
+### Reports
+
+`/reports?group=` and `?category=` are the levels, `?show=income` the second tab, `?month=` the month
+that is chosen and `?last=` the last month of the six. An address with none of them is this month at
+the top. `spending_report` and `income_report` are computed in the page; only the transactions wait
+for the server.
+
+- The sentences under the figure are the `said` of the reports, one for each month, and the periods to
+  choose from their `periods`. The page only draws heights from `milli`.
+- The rows keep their order when another month is chosen, so that nothing moves under the pointer.
+- The columns are buttons that lie over a drawing. What the chart and the small bars show is also a
+  table for a screen reader. The chart of the second tab is one picture: its list has every figure.
+- Another level takes away the row that was used. The focus goes to the name of the new level, and on
+  the way up to the row one came from.
+
+### History
+
+`?show=`, `?text=` and `?month=` narrow the list, and `?open=` is the change in the band. What is typed
+goes to the address a moment after the last key, in the same entry, so Back does not go through it
+letter by letter.
+
+- `get_change` has all the words of the band: `title` and `words` are the sentence in two, `taking_back`
+  says what Undo or Redo does, and `choices` what each choice does when later changes need this one.
+- Undo in a line runs at once. When the answer is `needs_choice` there is no notice: the change opens,
+  and the band has the choice.
+- Undo in a line is out of the tab order, which would stop at thousands of them. From the keyboard,
+  Enter opens the change, where the same button is.
+
+### Transactions
+
+`screens/transaction/` is shared by Spending and by an account: the list, the form, and the page
+around them.
+
+- `Transactions.tsx` is the page: the bar, the list and the band. `usePlace.ts` reads and changes the
+  address, `/spending?open=&show=&text=&account=&month=&category=&group=&payee=`. Without `month` it
+  is this month, or every month when a category, a group or a payee is given. Those three have no
+  field of their own, so the bar says them, with a button that takes them off.
+- `TransactionList.tsx` draws the lines in view. A date is written once for its day, and a screen
+  reader is told it on every line. A line is chosen with the square before it, with Space, or with
+  Shift and the arrows, and the band then has what can be done with all of them. The focus stays in
+  the list.
+- `OpenTransaction.tsx` asks for one transaction by its number when it is not among the lines that
+  are loaded. A deleted one shows what it was, and Restore.
+- `TransactionForm.tsx` adds and edits. A reconciled transaction has its amount, date, account and
+  cleared mark locked until Unlock. `frame/over/AddTransaction.tsx` opens it on every screen, and it
+  closes when something is opened in the screen under it.
+
+### An account
+
+`/accounts/:id` is the same list with the balance after each line, and `?open=reconcile` the band
+that compares it with the bank. The operations say the difference and what to do about it. A loan is
+`screens/loan/`.
+
+## Tests
+
+- Beside each part: its keys, its focus and what a screen reader is told, in jsdom.
+- **A screen**: `renderOnSample(<Screen />)` of `src/test/page.tsx` draws it on the sample budget with
+  the store of the mock mode, and `openApp("/budget/2026-12")` draws the whole app at an address. Both
+  also give the `store`. A write shows in the same step; `await` what `run` gives for its answer.
+- `store/store.property.test.ts`: writes, refusals, lost connections, reordered messages and another
+  writer, in any order, end in the budget the server has, and never show a change twice.
+- `crates/kanz-wasm/tests/predictions.rs`: every write of the sample budget, planned as the page does,
+  says and changes what the server did.
+- `*.timing.test.tsx`: a keystroke in a select list, in a list of 30 000 lines, in the search of
+  History, in the transaction form and in a form with a preview takes less than 16 ms. So does a step
+  of the scroll of 30 000 transactions, and showing a write on a budget of five years, on Budget too.
+  Going to another screen and opening the band take less than 100 ms on the same budget. A read of
+  the page takes less than 5 ms. They run one at a time, with the loose bound unless
+  `KANZ_REQUIRE_TIME_BUDGETS=1`.
+- `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and
+  no address outside.

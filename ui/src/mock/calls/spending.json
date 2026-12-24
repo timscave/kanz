@@ -1,0 +1,16 @@
+[
+  { "name": "find_transactions", "input": {} },
+  { "name": "find_transactions", "input": { "show": "needs_category" } },
+  { "name": "find_transactions", "input": { "show": "not_cleared" } },
+  { "name": "find_transactions", "input": { "show": "deleted" } },
+  { "name": "find_transactions", "input": { "text": "caf" } },
+  { "name": "find_transactions", "input": { "text": "nothing has this" } },
+  { "name": "find_transactions", "input": { "month": "2026-12" } },
+  { "name": "find_transactions", "input": { "month": "2026-12", "show": "needs_category" } },
+  { "name": "find_transactions", "input": { "month": "2026-12", "show": "not_cleared" } },
+  { "name": "find_transactions", "input": { "month": "2026-12", "show": "deleted" } },
+  { "name": "find_transactions", "input": { "month": "2026-12", "text": "caf" } },
+  { "name": "find_transactions", "input": { "month": "2026-12", "text": "nothing has this" } },
+  { "name": "find_transactions", "input": { "month": "2026-11" } },
+  { "name": "find_transactions", "input": {}, "each": "category" }
+]

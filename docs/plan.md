@@ -1,0 +1,203 @@
+# The plan
+
+## What Kanz is
+
+A personal budgeting app for one person. Every amount gets a job, what a category does not spend
+stays in it, and goals and loans are part of the budget. The first release is a desktop app for
+Linux.
+
+One user, no members, no sharing. Agents use the budget through MCP and are invisible in the
+interface: a change is a change, whoever made it, and it can be undone.
+
+## Decisions
+
+| ID | Decision |
+|---|---|
+| D1 | **One server, many clients.** `kanz serve` owns the budget. The desktop app, `kanz mcp` and the command line are clients of the same versioned HTTP API (`/v1`). The page never touches the disk or Electron for data, so it can run against a server on another machine later, and a phone app can use the same contract. |
+| D2 | **Rust for the server, React and TypeScript for the page, Electron for the window.** Packages: AppImage and .deb. |
+| D3 | **One registry of operations.** Each operation is declared once, with its name, route, input, result and description: in `kanz-ops` when the budget in memory is enough, which is most, and in `kanz-commands` when it reads the file or the change log. The routes, the OpenAPI document, the MCP tools and the commands are made from it. Schemas come from the Rust types through `schemars`, for every door. |
+| D4 | **No login on the machine that holds the budget.** The server makes a token at each launch and writes it to `server.json`, readable by the owner only. Electron adds it to each request, so the page's code never sees it. |
+| D5 | **SQLite, one file, one writer.** WAL, `synchronous = NORMAL`. A lock file keeps one server per data directory. |
+| D6 | **Money is an `i64` of milliunits** (a thousandth of a unit). Dates are plain calendar dates. An amount on the wire is `{"milli": 120000, "text": "120.00"}` in results and may be typed as a number or a text in inputs. |
+| D7 | **Ready to assign** in a month is what the months before left, plus the income of the month, less what is assigned in it, less what the month before overspent, less what is **held for later**: the amounts assigned in later months that their own income does not pay for. A category that ends a month below zero starts the next at zero. Ready to assign may go below zero, and says so: assigning is not refused. |
+| D8 | **The balance identity**, checked before every commit: at the end of a month, the balances of the budget accounts = Ready to assign + held for later + everything available + the transactions that still need a category. |
+| D9 | **Kept totals, and the budget in memory.** The file keeps a row for each category and month with its Assigned, Activity and Available, and totals for each month and account. The server holds them and every record but the transactions in memory (`Budget` in `kanz-core`), so a read of a month touches no file. A change is applied to a copy, proved, written, and then the copy takes the place of the budget. |
+| D10 | **The change log is the history.** Every write is a change set with the rows it touched, before and after. Undo applies the inverse, and is logged too. Replaying the log from the start gives the same budget: that is what `kanz check` compares. Amounts assigned are undone by their difference, so a later assignment to the same category stays. |
+| D11 | **Versions.** Every applied change, undo or redo takes the next version. A write says the version it was based on, and is refused when something it touches has changed since. A change elsewhere does not refuse it. |
+| D12 | **A write answers with its patch**, the records it changed, before and after, and the event stream sends the same patch to the other clients. A client holds the same `Budget` and applies patches in order of version, so it never has to read again. |
+| D13 | **The rules run in the page too.** `kanz-core` and `kanz-ops` are compiled to WebAssembly. The page holds a `Budget`, runs the same operations on it as the server, shows a change before it is confirmed, formats amounts and reads a typed sum with the same code as the server, so no rule is written twice. The server's answer replaces the prediction. |
+| D14 | **A target's monthly amount** is what is left divided by the months left, this one included, rounded up to a whole unit. A category that is overspent is listed as overspent and not as underfunded: covering it comes first. |
+| D15 | **Today** comes from the server's clock. `KANZ_TODAY` fixes it, for tests, demos and pictures. |
+
+## Time budgets
+
+Medians in a release build, on the large sample (five years, about 30 000 transactions, 20 groups, 60
+categories, 15 goals, 3 loans), held by tests in CI.
+
+| What | Budget |
+|---|---|
+| Cold start to Home drawn with its figures, on an empty budget and on the large sample | 1.5 s |
+| A keystroke in any field, in Ctrl K and in the Spending search | 16 ms |
+| Each read on the server | 5 ms (25 ms in a debug build) |
+| One write on the server, with its balance check | 10 ms |
+| A write, from the key press to the confirmed result on screen | 100 ms; the change itself is drawn in the next frame |
+| Opening the budget and answering the first request | 250 ms |
+| A six-month spending report | 50 ms |
+| Lists of transactions and changes | only the lines in view are drawn |
+
+A timing test passes when one of three tries is within its budget. On a machine that is busy it uses
+the loose bound; `KANZ_REQUIRE_TIME_BUDGETS=1`, which CI sets, asks for the strict one. It prints what
+it measured.
+
+## Words
+
+One word per thing, in the interface, the API, MCP and the command line.
+
+| Thing | Word | In the API | Not |
+|---|---|---|---|
+| Money not yet given a job | Ready to assign | `ready_to_assign` | to be budgeted, unassigned |
+| What a category can still spend | Available | `available` | balance, remaining |
+| Giving money a job | Assign | `assign` | budget, allocate |
+| Moving between categories | Move money; Cover when it fixes overspending | `move_money` | reallocate, transfer |
+| Topping up targets | Fund targets | `fund_targets` | fill, auto-assign |
+| Entering a transaction | Add transaction | `add_transaction` | record, log, create |
+| Between two accounts | Transfer | `transfer` | send, move between accounts |
+| What a category needs this month | Target | `target` | budget, goal amount |
+| An amount wanted by a date | Goal | `set_goal`, `goal` | savings plan, objective |
+| Paying a loan | Record a payment | `record_loan_payment` | pay, repay |
+| One thing that changed | Change, in History | `change`, `list_changes` | event, activity, entry |
+| Taking a change back | Undo, Redo | `undo`, `redo` | revert, rollback |
+| An app allowed to reach the budget | Connected app | `connection` | integration, client, agent |
+
+## Waves
+
+| Wave | What |
+|---|---|
+| 0 · Ground | The repository, the design and the reference |
+| 1 · Rules | `kanz-core` |
+| 2 · Store and operations | SQLite, change sets, the registry and every operation |
+| 3 · Doors | The HTTP API, the event stream, MCP, the command line, limits |
+| 4 · The app's frame | The page's skeleton and store, the shared parts, the desktop shell |
+| 5 · Screens | Every screen, compared with its mocks |
+| 6 · Finish | End to end, timing, accessibility, release 0.1.0 |
+| After 0.1.0 | Another machine as a client |
+
+## Requirements
+
+The list of the reference ([`reference/doc.js`](reference/doc.js)), with the issues that cover each
+requirement or what it waits for. "Web app" in the reference is the desktop app here.
+
+### Agent interface (MCP)
+
+| ID | Requirement | Priority | Where |
+|---|---|---|---|
+| FR-M1 | MCP server with rmcp: Streamable HTTP with OAuth 2.1 for cloud agents, stdio for agents on the same machine | must | #21; over HTTP with OAuth waits for a phone or cloud client |
+| FR-M2 | Twenty-two intent-level operations; payee, category and account names are fuzzy-matched; ambiguity returns the candidates | must | #11, #12 |
+| FR-M3 | Every write returns what it did, its effect on balances, Available and Ready to Assign, and how to undo it | must | #11 |
+| FR-M4 | Every write accepts dry_run and an idempotency key | must | #11 |
+| FR-M5 | Text from outside (memos, payees, imported descriptions) is returned in marked data fields | must | #21 |
+| FR-M6 | Agents are invisible in the app: no agent screens, labels or approvals; their changes are ordinary changes in History | must | #21, #39 |
+| FR-M7 | Resources for the overview, a month and the setup; prompts for monthly review, weekly check-in, clearing to-dos, can I afford | should | #21 |
+| FR-M8 | explain: break any computed number into the transactions and assignments behind it | should | #12 |
+
+### Guardrails
+
+| ID | Requirement | Priority | Where |
+|---|---|---|---|
+| FR-G1 | Every change is a change set with its inverse; any change can be undone and redone | must | #10 |
+| FR-G2 | Some actions are never possible through MCP or an API token: passkeys, recovery code, connections, tokens, full export, deleting the budget. They are not in the command registry; only the signed-in web app and the admin CLI have them | must | #23 |
+| FR-G3 | Limits in kanz.toml: amount per call, rows per bulk change, calls per hour; over a limit the agent is told to use the app | must | #23 |
+| FR-G4 | Connections can be revoked from Settings → Security or with kanz connections revoke | must | #23, #40 |
+| FR-G5 | Every workflow passes the state machine checks: no dead ends, a way back from every risky change, no state only an agent can leave | must | #16 |
+
+### Web app
+
+| ID | Requirement | Priority | Where |
+|---|---|---|---|
+| FR-W1 | One responsive web app: sidebar from 900px wide, with Ctrl K to jump to an account or a category; below it five tabs (Home, Budget, Spending, Accounts, Reports), an Add transaction button within thumb reach and 44px controls; installable; French and English; screen reader and large text | must | #26, #41, #44; the phone layout, installing and French wait |
+| FR-W2 | Home: Ready to assign and a to-do list (needs a category, overspent, targets to fund, accounts to reconcile) that opens in place, then one goal, pinned categories and the latest changes. Nothing else | must | #32 |
+| FR-W3 | History: every change, newest first, with Undo and Redo | must | #39 |
+| FR-W4 | Quick add with a keypad that adds up sums, spending or income, suggested category from the payee; works offline and sends later | must | #33; adding offline waits for a phone client |
+| FR-W5 | Settings: currency and formats, passkeys, recovery code, connected apps, export | must | #40; passkeys and the recovery code wait for a browser client |
+| FR-W6 | Reminders for overspending and accounts to reconcile | later | later |
+| FR-W7 | Spending: every transaction by day with category, memo and cleared mark; search; clear, recategorise and delete, each undoable | must | #13, #34 |
+| FR-W8 | Reports: one spending explorer that drills from all spending to a group, a category and its transactions, with a monthly trend and average at each level; income against spending | should | #8, #17, #38 |
+| FR-W9 | Budget: tabs for overspent, underfunded and money available; a category opens in place under its row, with a status line; Undo and Redo beside the title | must | #30, #31 |
+
+### Parity and consistency
+
+| ID | Requirement | Priority | Where |
+|---|---|---|---|
+| FR-P1 | One command registry in Rust; the HTTP API routes and the MCP tools are generated from it with the same names (operationId equals tool name), inputs and results | must | #11, #19, #21 |
+| FR-P2 | A parity test lists the registry, the OpenAPI document and the MCP tool list, and fails the build on any difference | must | #11, #21 |
+| FR-P3 | The API and MCP share dry_run, idempotency keys, limits, error codes and the result shape: did, effect, undo | must | #11, #23 |
+| FR-P4 | Every write runs in one SQLite transaction; the balance identity is checked before commit, and a write that would break it is refused | must | #10 |
+| FR-P5 | Open screens update live from the change stream, so a phone and a laptop never show different numbers; a write based on an old version is refused with what changed | must | #20, #25 |
+| FR-P6 | One glossary: the same word for a thing in the app, the API, MCP and the CLI; the notice after a change is the result's did text | must | #11, #33 |
+| FR-P7 | One format for amounts and dates everywhere, from Settings; results carry raw milliunits and the formatted text | must | #4, #25 |
+
+### Admin CLI
+
+| ID | Requirement | Priority | Where |
+|---|---|---|---|
+| FR-K1 | kanz init, serve, mcp, status and migrate: set up and run the server | must | #19, #21, #22 |
+| FR-K2 | kanz tokens, connections, passkey and recovery-code: create, list and revoke access | must | #22; passkey and recovery-code wait for a browser client |
+| FR-K3 | kanz check: recompute every month and verify the balance identity, linked transfers and change-set inverses; non-zero exit on a problem | must | #10, #22 |
+| FR-K4 | kanz export and kanz log; every admin command prints a table, or JSON with --json, and is written to an admin log shown in Settings → Security | should | #22, #40 |
+
+### Stack and hosting
+
+| ID | Requirement | Priority | Where |
+|---|---|---|---|
+| FR-H1 | Rust backend as a Cargo workspace: core, store, commands, api, mcp and the binary | must | #1 |
+| FR-H2 | TypeScript web app with React and Vite; its API types are generated from the server's OpenAPI document | must | #25 |
+| FR-H3 | One binary serves the web app, the API and /mcp on one port, in one container | must | #19; MCP is over stdio and there is no container yet |
+| FR-H4 | One user: passkey sign-in and a recovery code; no members or roles | must | one user stands; sign-in waits for a browser client |
+| FR-H5 | Web app private over Tailscale; only /mcp public, behind OAuth, when cloud agents are used | must | #47, with tokens on a private network |
+| FR-H6 | Install with one container and a first-run page: passkey, recovery code, currency, date format | should | #28, #29: a package instead of a container |
+
+### Budgeting core
+
+| ID | Requirement | Priority | Where |
+|---|---|---|---|
+| FR-A1 | Accounts: create, rename, close, reopen; cash, checking, savings, loan; on budget or tracking | must | #9, #15 |
+| FR-A2 | Cleared, uncleared and working balance per account | must | #9, #12 |
+| FR-A3 | Reconcile with adjustment to Ready to Assign; lock reconciled transactions | must | #15, #35 |
+| FR-C1 | Category groups and categories: create, rename, reorder, hide, delete with their transactions and assigned amounts moved | must | #9, #15, #40 |
+| FR-C2 | Month view with Assigned, Activity, Available and Ready to Assign | must | #5, #12 |
+| FR-C3 | Assign in any month, including future months; move money between categories and Ready to Assign | must | #5, #14 |
+| FR-C4 | Rollover of leftovers; cash overspending taken from next month's Ready to Assign | must | #5 |
+| FR-C5 | Quick assign: fill underfunded targets, last month's amounts, reset | must | #14, #30 |
+| FR-C6 | Month and category notes | should | #14 |
+
+### Goals and loans
+
+| ID | Requirement | Priority | Where |
+|---|---|---|---|
+| FR-L1 | A goal is a category target with an amount and a date (or yearly); its monthly amount is worked out again each month from what is left and the months to go | must | #6 |
+| FR-L2 | Goals screen: every goal with saved, to go, monthly amount and status (on track, behind this month, reached, paused); add, change, pause and resume, each undoable | must | #14, #36 |
+| FR-L3 | Changing a goal's amount or date shows the new monthly amount before saving; the current pace gives an expected finish date | must | #6, #36 |
+| FR-L4 | Loans as accounts with terms: with interest (rate, payment, payment day), flexible (no interest, a pay-off date), and money you lent | must | #7, #37 |
+| FR-L5 | A loan payment is a transfer from a budget account, taken from the loan's payment category; interest is posted on the 1st; payments above the balance are refused | must | #15, #37 |
+| FR-L6 | Payoff plan: payoff month, payments left and interest still to pay; a what-if for paying more, which can become the new payment | must | #7, #37 |
+| FR-L7 | Paid-off loans can be closed and reopened; money a friend pays back goes to Ready to assign; net worth is one line on Accounts | should | #15, #37, #40 |
+
+### Budgeting core
+
+| ID | Requirement | Priority | Where |
+|---|---|---|---|
+| FR-T1 | Monthly, yearly and by-date spending targets, set aside or refill, with needed, underfunded and on-track status | must | #6, #14 |
+| FR-T2 | Savings-balance and monthly-savings targets | later | later |
+| FR-X1 | Transactions with splits and transfers; search and filter; bulk edit | must | #9, #13, #34 |
+| FR-X2 | Payees: rename, merge, suggested category from history | must | #13, #15, #40 |
+| FR-X3 | Recurring transactions created when due | later | later |
+| FR-R1 | Spending by category, group or payee over a date range | must | #8, #17, #38 |
+| FR-R2 | Income vs expense, net worth, age of money | later | income against spending in #17 and #38; net worth and age of money later |
+| FR-E1 | Export everything as JSON and CSV | should | #22 |
+| FR-N1 | Money as integer milliunits; dates as plain calendar dates; budget rules in one pure, fully tested crate | must | #4 |
+
+## Not in this release
+
+A phone or browser client, sign-in pages, MCP over HTTP, adding offline, updates from inside the app,
+macOS and Windows, recurring transactions, loans that change rate, reminders, CSV import, net worth
+over time, age of money, French.

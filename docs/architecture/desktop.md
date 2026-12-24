@@ -1,0 +1,96 @@
+# The desktop shell
+
+`desktop/`: an Electron window onto the server (D1, D2, D4). It starts `kanz serve`, shows the page
+and knows nothing about budgets.
+
+## Starting
+
+The main process looks for the server and opens the window at the same time. The page's files come
+from the shell, so the page draws before the server is ready, and its first requests wait for it.
+
+1. `server.json` in the data directory names a server. If its process is there and `GET /health`
+   answers `app: kanz`, that server is used.
+2. Otherwise the shell runs `kanz serve --data-dir <directory>` and looks for its `server.json` every
+   15 ms.
+3. Exit code 3 means that another server holds the directory: back to 1.
+
+After 30 seconds it gives up and says so.
+
+A server the shell started is stopped when the app quits: SIGTERM, then SIGKILL after 5 seconds. One
+that was already running is left alone. When the app itself was killed, its server stays. The hash of
+that server's token is in `server-record`, so the next launch knows it as its own and stops it on
+quitting.
+
+## Losing the server
+
+The shell notices at once when a server it started ends, and within 2 seconds when it did not start
+it. It tries again after 250 ms and after 1 s. If the server is lost once more, a page over the window
+says what happened, with the server's last words and a Try again button. The app's page stays under
+it with what was typed. A server that ran for a minute gets both attempts again.
+
+Requests made in the meantime wait. One that was under way fails with the code `server_unreachable`.
+
+## `kanz://app`
+
+| Address | Answer |
+|---|---|
+| `/v1/…` | The server's answer. The token is added in the main process. |
+| a file of the page | The file, with the content policy |
+| any other path without an extension | `index.html`: it is one of the page's routes |
+
+- **The token.** The page's own `Authorization` header is dropped. Should an answer hold the token, in
+  a header or in the body, it is overwritten with stars.
+- **Streams** pass through as they arrive. When the page goes away, its event stream is closed on the
+  server.
+- **The content policy** is the app's own origin and `wasm-unsafe-eval`. There are no inline scripts or
+  styles and no `data:` addresses.
+- **Everything else is refused**: requests to other addresses, new windows, leaving `kanz://app`, and
+  every permission but writing to the clipboard.
+
+The page has no Node, no preload and no Electron. To save an export it makes a link with `download`
+to an address under `/v1` or to a blob, and Electron asks where to keep the file.
+
+## The window
+
+One instance: a second launch brings the first window forward. Size, place and whether it was
+maximised are in `window.json`. A place that no screen shows any more is forgotten. The menu is not
+drawn and has no Edit menu, so Ctrl Z and Ctrl Shift Z reach the page.
+
+`window.json`, `server-record` and `serve.log` are in Electron's profile, `~/.config/Kanz`.
+
+## The packages
+
+`npm run package` makes an AppImage and a .deb for x64. Both hold the binary in `resources/bin/kanz`
+and the page in `resources/ui`. The .deb also puts `kanz` on the PATH. The AppImage does not.
+
+The binary needs the glibc of the machine that built it, so `package.yml` builds on the oldest
+Ubuntu that GitHub has.
+
+## In development
+
+| Variable | What |
+|---|---|
+| `KANZ_BINARY` | The server. Without it: `target/release/kanz`, then `target/debug/kanz`. |
+| `KANZ_UI` | The built page. Without it: `ui/dist`. |
+| `KANZ_DATA_DIR` | The data directory, as for the server |
+
+A package reads only the last one.
+
+## Tests
+
+- `desktop/test`: the life of the connection as a state machine, finding and stopping real processes,
+  the protocol, the token across any split of a stream, the window's place.
+- `npm run smoke`: the app from the source tree, or a package. With `--fake` it also covers the
+  restart, the Try again page, the second launch, streams and downloads, against `desktop/fake`.
+- `npm run e2e`: the app with the real server, used as a person does. Its parts can be asked for by
+  name, as in `node desktop/scripts/e2e.mjs month`.
+  - `keyboard.mjs` goes over every screen with the keys alone: Tab and the arrows reach all that can
+    be used, what has the focus shows it and has a name, and no text is under the contrast of WCAG AA.
+    Amounts that are zero and what cannot be used are left out. A new screen is added to its table.
+  - `month.mjs` is a month of budgeting from an empty budget, over three days, with nothing but what
+    is on the screen. `assistant.mjs` asks for the same through `kanz mcp`, and both end with the same
+    figures.
+  - `times.mjs` holds the budgets of `docs/plan.md` that a person feels: the start, a write and a key,
+    on five years of transactions.
+- `package-smoke.sh` does the month on the .deb and on the AppImage, in a container with no network,
+  and measures the .deb.

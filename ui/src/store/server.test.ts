@@ -1,0 +1,77 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { type Follower, httpServer } from "./server";
+
+/** The browser's event stream, as far as the page uses it. */
+class Stream extends EventTarget {
+  static readonly CLOSED = 2;
+  static opened: Stream[] = [];
+  readyState = 1;
+  onopen?: () => void;
+  onerror?: () => void;
+
+  constructor(readonly address: string) {
+    super();
+    Stream.opened.push(this);
+  }
+  close() {
+    this.readyState = Stream.CLOSED;
+  }
+  send(name: string, data: string, lastEventId = "") {
+    this.dispatchEvent(new MessageEvent(name, { data, lastEventId }));
+  }
+  /** The connection ended with an answer that is no stream, after which a browser gives up. */
+  fail() {
+    this.close();
+    this.onerror?.();
+  }
+}
+
+const latest = () => Stream.opened.at(-1) as Stream;
+const follower = () =>
+  ({ connected: vi.fn(), change: vi.fn(), day: vi.fn(), restart: vi.fn() }) satisfies Follower;
+
+beforeEach(() => {
+  Stream.opened = [];
+  vi.useFakeTimers();
+  vi.stubGlobal("EventSource", Stream);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+test("a lost stream is opened again after the last change that came, later each time", () => {
+  const heard = follower();
+  const stop = httpServer.follow(7, heard);
+  expect(latest().address).toBe("/v1/events?after=7");
+  latest().onopen?.();
+  expect(heard.connected).toHaveBeenLastCalledWith(true);
+  latest().send("change", '{"version":8}', "8");
+  expect(heard.change).toHaveBeenCalledWith('{"version":8}');
+
+  latest().fail();
+  expect(heard.connected).toHaveBeenLastCalledWith(false);
+  vi.advanceTimersByTime(250);
+  expect(Stream.opened).toHaveLength(2);
+  expect(latest().address).toBe("/v1/events?after=8");
+  latest().fail();
+  vi.advanceTimersByTime(250);
+  expect(Stream.opened).toHaveLength(2);
+  vi.advanceTimersByTime(250);
+  expect(Stream.opened).toHaveLength(3);
+
+  latest().fail();
+  stop();
+  vi.advanceTimersByTime(60_000);
+  expect(Stream.opened).toHaveLength(3);
+});
+
+test("a new day is told, and a restart ends the stream", () => {
+  const heard = follower();
+  httpServer.follow(7, heard);
+  latest().send("day", '{"today":"2026-12-16"}');
+  expect(heard.day).toHaveBeenCalledWith("2026-12-16");
+  latest().send("restart", "{}");
+  expect(heard.restart).toHaveBeenCalledOnce();
+  expect(latest().readyState).toBe(Stream.CLOSED);
+});

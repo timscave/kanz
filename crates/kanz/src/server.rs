@@ -1,0 +1,124 @@
+//! `kanz serve`: one server for a data directory, until it is asked to stop.
+
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use kanz_api::Api;
+use kanz_api::client::Address;
+use kanz_commands::admin::write_private;
+use kanz_commands::{Clock, Commands, new_token};
+use kanz_core::Date;
+use kanz_ops::Problem;
+use tokio::net::TcpListener;
+use tokio::runtime::Runtime;
+use tokio::signal::unix::{SignalKind, signal};
+
+use crate::place::{Lock, Place};
+use crate::settings;
+use crate::stop::{Stop, failed};
+
+/// How long a server that was started for an assistant stays without anyone asking.
+const UNUSED: Duration = Duration::from_secs(600);
+
+/// The computer's clock, on the day of `KANZ_TODAY` when that is set.
+pub(crate) fn clock() -> Result<Clock, Problem> {
+    let Some(today) = std::env::var_os("KANZ_TODAY").filter(|today| !today.is_empty()) else {
+        return Ok(Clock::system());
+    };
+    let date: Option<Date> = today.to_str().and_then(|today| today.parse().ok());
+    date.map(Clock::on)
+        .ok_or_else(|| Problem::invalid("KANZ_TODAY is not a date like 2026-12-15."))
+}
+
+/// A budget this process has, and the address it can be reached at.
+pub(crate) struct Opened {
+    pub(crate) api: Api,
+    pub(crate) listener: TcpListener,
+    pub(crate) address: Address,
+    pub(crate) lock: Lock,
+}
+
+pub(crate) fn runtime() -> Result<Runtime, Problem> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|error| failed("The server cannot start", error))
+}
+
+/// Opens the budget, and an address only this computer reaches. Port 0 is any that is free.
+pub(crate) fn open(
+    place: &Place,
+    lock: Lock,
+    port: u16,
+    runtime: &Runtime,
+) -> Result<Opened, Problem> {
+    let commands = Commands::open(&place.budget(), clock()?, settings::limits(place)?)?;
+    let token = new_token();
+    let at = |error| failed(format!("Port {port} cannot be used"), error);
+    let listener = runtime
+        .block_on(TcpListener::bind(("127.0.0.1", port)))
+        .map_err(at)?;
+    let port = listener.local_addr().map_err(at)?.port();
+    Ok(Opened {
+        api: Api::new(Arc::new(commands), token.clone()),
+        listener,
+        address: Address {
+            pid: std::process::id(),
+            port,
+            url: format!("http://127.0.0.1:{port}"),
+            token,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        },
+        lock,
+    })
+}
+
+/// Ends when the system asks this process to.
+fn asked_to_stop() -> std::io::Result<impl Future<Output = ()> + Send> {
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    let mut hangup = signal(SignalKind::hangup())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+            _ = hangup.recv() => {}
+        }
+    })
+}
+
+pub(crate) fn serve(place: &Place, port: u16, quit_when_unused: bool) -> Result<(), Stop> {
+    place.make()?;
+    let lock = place.lock()?;
+    let runtime = runtime()?;
+    // Before the file is there: whoever reads it may ask to stop at once.
+    let asked = runtime
+        .block_on(async { asked_to_stop() })
+        .map_err(|error| failed("The signals cannot be followed", error))?;
+    let opened = open(place, lock, port, &runtime)?;
+    let unused = opened.api.unused_for(UNUSED);
+    let until = async move {
+        tokio::select! {
+            () = asked => {}
+            () = unused, if quit_when_unused => {}
+        }
+    };
+    let written = serde_json::to_string(&opened.address)
+        .map_err(|error| failed("The address cannot be written", error))?;
+    let file = place.address_file();
+    write_private(&file, &written)
+        .map_err(|error| failed(format!("{} cannot be written", file.display()), error))?;
+    println!(
+        "Kanz has the budget in {} at {}. Ctrl C stops it.",
+        place.folder().display(),
+        opened.address.url
+    );
+    let served = runtime.block_on(opened.api.serve(opened.listener, until));
+    let _ = std::fs::remove_file(&file);
+    // What was being written ends before another server may have the file.
+    drop(runtime);
+    drop(opened.lock);
+    served.map_err(|error| failed("The server stopped", error).into())
+}

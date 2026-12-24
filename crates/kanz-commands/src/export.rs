@@ -1,0 +1,327 @@
+//! Everything in the budget, to take away: one JSON file, or CSV files in one archive.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+use kanz_core::{Budget, Counts, Id, Loan, Money, Transaction};
+use kanz_ops::Problem;
+use kanz_ops::reads::Setup;
+use kanz_store::{TRANSACTION, log, read_transactions};
+use serde_json::json;
+
+use crate::{Caller, Commands, problem};
+
+struct Everything {
+    transactions: Vec<Transaction>,
+    changes: Vec<log::ChangeHead>,
+}
+
+fn read(commands: &Commands) -> Result<(std::sync::Arc<Budget>, Everything), Problem> {
+    let mut everything = Everything {
+        transactions: Vec::new(),
+        changes: Vec::new(),
+    };
+    let budget = commands.reading(|reading| {
+        everything.transactions = read_transactions(
+            reading.sql,
+            &format!("SELECT {TRANSACTION} FROM transactions t ORDER BY t.date, t.id"),
+            [],
+        )
+        .map_err(problem)?;
+        let listing = log::Listing {
+            limit: u32::MAX,
+            ..log::Listing::default()
+        };
+        everything.changes = log::list(reading.sql, &listing).map_err(problem)?.0;
+        Ok(commands.budget())
+    })?;
+    Ok((budget, everything))
+}
+
+/// Every record as it is, amounts in thousandths, and the change log.
+pub fn json(commands: &Commands) -> Result<Vec<u8>, Problem> {
+    let (budget, everything) = read(commands)?;
+    let snapshot = budget.snapshot();
+    let whole = json!({
+        "app": "kanz",
+        "app_version": env!("CARGO_PKG_VERSION"),
+        "version": snapshot.version,
+        "amounts": "thousandths of a unit",
+        "settings": snapshot.settings,
+        "accounts": snapshot.accounts,
+        "groups": snapshot.groups,
+        "categories": snapshot.categories,
+        "payees": snapshot.payees,
+        "loans": snapshot.loans,
+        "targets": snapshot.targets,
+        "notes": snapshot.notes,
+        "months": snapshot.category_months.iter().map(|(category, month, carried, assigned, activity)| json!({
+            "category": category, "month": month, "carried": carried, "assigned": assigned,
+            "activity": activity,
+        })).collect::<Vec<_>>(),
+        "transactions": everything.transactions,
+        "changes": everything.changes.iter().map(|one| json!({
+            "id": one.id, "at": one.at, "did": one.did, "reason": one.reason, "applied": one.applied,
+        })).collect::<Vec<_>>(),
+    });
+    serde_json::to_vec_pretty(&whole)
+        .map_err(|error| Problem::new(kanz_ops::Code::Internal, error.to_string()))
+}
+
+/// A decimal number any spreadsheet reads.
+fn decimal(money: Money) -> String {
+    let milli = money.abs().milli();
+    let sign = if money.is_negative() { "-" } else { "" };
+    let text = format!("{sign}{}.{:03}", milli / 1000, milli % 1000);
+    text.strip_suffix('0').map_or(text.clone(), str::to_owned)
+}
+
+/// The word a record has on the wire.
+fn word(value: &impl serde::Serialize) -> String {
+    let value = serde_json::to_value(value).unwrap_or_default();
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+fn yes(is: bool) -> &'static str {
+    if is { "yes" } else { "no" }
+}
+
+#[derive(Default)]
+struct Table(String);
+
+impl Table {
+    fn row<const N: usize>(&mut self, cells: [&str; N]) {
+        for (at, cell) in cells.into_iter().enumerate() {
+            if at > 0 {
+                self.0.push(',');
+            }
+            // A spreadsheet would run a text that starts like a formula.
+            let guard = if cell.starts_with(['=', '+', '@', '\t', '\r'])
+                || cell.starts_with('-') && cell.parse::<f64>().is_err()
+            {
+                "'"
+            } else {
+                ""
+            };
+            if guard.is_empty() && !cell.contains([',', '"', '\n', '\r']) {
+                self.0.push_str(cell);
+            } else {
+                let _ = write!(self.0, "\"{guard}{}\"", cell.replace('"', "\"\""));
+            }
+        }
+        self.0.push_str("\r\n");
+    }
+}
+
+/// The tables, by the names of their files.
+pub fn csv(commands: &Commands) -> Result<Vec<(&'static str, Vec<u8>)>, Problem> {
+    let (budget, everything) = read(commands)?;
+    let snapshot = budget.snapshot();
+    let accounts: BTreeMap<Id, &str> = snapshot
+        .accounts
+        .iter()
+        .map(|one| (one.id, one.name.as_str()))
+        .collect();
+    let groups: BTreeMap<Id, &str> = snapshot
+        .groups
+        .iter()
+        .map(|one| (one.id, one.name.as_str()))
+        .collect();
+    let categories: BTreeMap<Id, (&str, &str)> = snapshot
+        .categories
+        .iter()
+        .map(|one| {
+            let group = groups.get(&one.group).copied().unwrap_or_default();
+            (one.id, (group, one.name.as_str()))
+        })
+        .collect();
+    let payees: BTreeMap<Id, &str> = snapshot
+        .payees
+        .iter()
+        .map(|one| (one.id, one.name.as_str()))
+        .collect();
+
+    let mut transactions = Table::default();
+    transactions.row([
+        "transaction",
+        "date",
+        "account",
+        "payee",
+        "transfer_account",
+        "group",
+        "category",
+        "memo",
+        "amount",
+        "cleared",
+        "deleted",
+    ]);
+    for one in &everything.transactions {
+        let whole = [kanz_core::Line {
+            category: Counts::Uncategorised,
+            amount: one.amount,
+            memo: String::new(),
+        }];
+        let lines = if one.lines.is_empty() {
+            &whole[..]
+        } else {
+            &one.lines
+        };
+        for line in lines {
+            let (group, category) = match line.category {
+                Counts::ReadyToAssign => ("", "Ready to assign"),
+                Counts::Category(id) => categories.get(&id).copied().unwrap_or_default(),
+                Counts::Uncategorised => ("", ""),
+            };
+            let memo = if line.memo.is_empty() {
+                &one.memo
+            } else {
+                &line.memo
+            };
+            transactions.row([
+                &one.id.to_string(),
+                &one.date.to_string(),
+                accounts.get(&one.account).copied().unwrap_or_default(),
+                one.payee
+                    .and_then(|id| payees.get(&id).copied())
+                    .unwrap_or_default(),
+                one.transfer
+                    .and_then(|other| accounts.get(&other.account).copied())
+                    .unwrap_or_default(),
+                group,
+                category,
+                memo,
+                &decimal(line.amount),
+                &word(&one.cleared),
+                &one.deleted.map(|date| date.to_string()).unwrap_or_default(),
+            ]);
+        }
+    }
+
+    let mut months = Table::default();
+    months.row([
+        "month",
+        "group",
+        "category",
+        "assigned",
+        "activity",
+        "available",
+    ]);
+    for (category, month, carried, assigned, activity) in &snapshot.category_months {
+        let (group, name) = categories.get(category).copied().unwrap_or_default();
+        months.row([
+            &month.to_string(),
+            group,
+            name,
+            &decimal(*assigned),
+            &decimal(*activity),
+            &decimal(*carried + *assigned + *activity),
+        ]);
+    }
+
+    let loans: BTreeMap<Id, &Loan> = snapshot
+        .loans
+        .iter()
+        .map(|one| (one.account, one))
+        .collect();
+    let mut table = Table::default();
+    table.row([
+        "account",
+        "name",
+        "kind",
+        "in_the_budget",
+        "closed",
+        "balance",
+        "loan",
+        "original",
+        "rate_a_year",
+        "payment",
+        "payment_day",
+        "paid_from",
+        "who",
+    ]);
+    for one in &snapshot.accounts {
+        let loan = loans.get(&one.id);
+        let of_loan = |text: fn(&Loan) -> String| loan.map(|loan| text(loan)).unwrap_or_default();
+        table.row([
+            &one.id.to_string(),
+            &one.name,
+            &word(&one.kind),
+            yes(one.on_budget),
+            yes(one.closed),
+            &decimal(budget.balance(one.id).working),
+            &of_loan(|loan| word(&loan.kind)),
+            &of_loan(|loan| decimal(loan.original)),
+            &of_loan(|loan| format!("{}.{:02}", loan.rate / 100, loan.rate % 100)),
+            &of_loan(|loan| decimal(loan.payment)),
+            &of_loan(|loan| {
+                loan.payment_day
+                    .map(|day| day.to_string())
+                    .unwrap_or_default()
+            }),
+            loan.and_then(|loan| Some(categories.get(&loan.category?)?.1))
+                .unwrap_or_default(),
+            &of_loan(|loan| loan.who.clone()),
+        ]);
+    }
+
+    // The targets are written in words, as the app has them.
+    let setup: Setup = commands
+        .call("get_setup", json!({}), Caller::OWNER)
+        .and_then(kanz_ops::read_input)?;
+    let mut names = Table::default();
+    names.row([
+        "category",
+        "group",
+        "name",
+        "target",
+        "note",
+        "pinned",
+        "hidden",
+        "transactions",
+    ]);
+    for group in &setup.groups {
+        for one in &group.categories {
+            names.row([
+                &one.id.to_string(),
+                &group.name,
+                &one.name,
+                one.target.as_deref().unwrap_or_default(),
+                &one.note,
+                yes(one.pinned),
+                yes(one.hidden || group.hidden),
+                &one.uses.to_string(),
+            ]);
+        }
+    }
+    let mut people = Table::default();
+    people.row(["payee", "name", "hidden"]);
+    for one in &snapshot.payees {
+        people.row([&one.id.to_string(), &one.name, yes(one.hidden)]);
+    }
+    let mut notes = Table::default();
+    notes.row(["month", "note"]);
+    for one in &snapshot.notes {
+        notes.row([&one.month.to_string(), &one.text]);
+    }
+
+    let mut changes = Table::default();
+    changes.row(["change", "at", "did", "reason", "stands"]);
+    for one in &everything.changes {
+        changes.row([
+            &one.id.to_string(),
+            &one.at.to_string(),
+            &one.did,
+            one.reason.as_deref().unwrap_or_default(),
+            yes(one.applied),
+        ]);
+    }
+    Ok(vec![
+        ("transactions.csv", transactions.0.into_bytes()),
+        ("months.csv", months.0.into_bytes()),
+        ("accounts.csv", table.0.into_bytes()),
+        ("categories.csv", names.0.into_bytes()),
+        ("payees.csv", people.0.into_bytes()),
+        ("notes.csv", notes.0.into_bytes()),
+        ("changes.csv", changes.0.into_bytes()),
+    ])
+}

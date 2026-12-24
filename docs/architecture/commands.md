@@ -1,0 +1,98 @@
+# The operations
+
+An operation is declared once (D3). The routes, the OpenAPI document, the MCP tools and the commands
+are made from the list, so they have the same names, inputs, results and refusals.
+
+| Crate | Holds |
+|---|---|
+| `kanz-ops` | the operations the budget in memory can answer, as pure functions |
+| `kanz-commands` | the registry with all of them, and the ones that read the file or the change log |
+
+## One operation
+
+A definition has a name, a route, a kind (`read`, `write` or `destructive`), a title, a description
+and the types of its input and result, whose schemas come from `schemars`.
+
+- A **read** is a function from the input and the budget to an answer.
+- A **write** is a function from the input and the budget to a `Plan`: the records it changes, and
+  one sentence that says what it did. History, the notice in the app and every other door show that
+  sentence.
+
+Neither touches a file or a clock. The page runs the same functions on its own copy of the budget
+(D13, `crates/kanz-wasm`), so what it shows before the server answers is what the server will answer.
+The schemas are the `schema` feature of `kanz-ops`, which the page leaves out.
+
+`find_transactions`, `list_changes`, `get_change`, `explain`, `undo` and `redo` need the file, and
+live in `kanz-commands`.
+
+`find_transactions` looks through the **register**: every transaction in short, in memory, kept at
+the version of the budget. Only the ones to show are read from the file. That is what keeps a search
+of 30 000 at about a millisecond.
+
+`get_change` tells what taking the change back would do by planning it. A change that hundreds of
+later ones lean on is not planned past the first 25: the choices are there, without their figures.
+
+## Names
+
+Accounts, groups, categories and payees are named by their number or by what a person types. Case
+and accents do not count. A part of a name is enough when it fits one record. When it fits several,
+or none, the refusal has the candidates: nothing is guessed.
+
+## What a write goes through
+
+1. The fields every write takes (`dry_run`, `idempotency_key`, `reason`, `based_on`, `patch`) are
+   taken out of its input.
+2. A key that was used for the same request answers with the first result. For another request it is
+   refused.
+3. The write is planned. For a connected app the plan is held against the limits: 5 000.00 moved,
+   50 lines, 120 changes an hour. The owner has none.
+4. The budget with the plan applied is compared with the budget now. That is the `effect`: Ready to
+   assign, each category's Available and each account's balance, before and after.
+5. A dry run stops here. Otherwise the store commits it, and its followers get the patch.
+
+Writes run one at a time. Reads run beside them, on a read-only connection and the budget of the
+same version.
+
+A refusal is a `Problem`: a code for programs, a message for people, what to do next, and the
+candidates or changes it is about.
+
+## By itself
+
+On the first use of a day the budget adds the interest that is due on its loans, a change for each
+loan and month. These changes cannot be undone, but go with a loan that is. When a payment of an
+earlier month is undone, the interest it saved is added on the next day.
+
+## The samples
+
+`sample/budget.json` is the budget of the mocks as 670 operations, each at its day and time.
+`sample::seed` runs them. A test holds the result against every figure the mocks show, except those
+of [#57](https://github.com/timscave/kanz/issues/57).
+
+`sample::seed_large` makes the budget of the time limits, also by operations and the same every time:
+five years, 30 000 transactions, 60 categories in 20 groups, 15 goals and three loans.
+`tests/timing.rs` holds every read to 5 ms and every write to 10 ms on it.
+
+## Random walks
+
+`tests/lifecycles` walks at random through the five lifecycles the reference draws for a change, a
+transaction, a reconcile, a goal and a loan. A sixth walk mixes every write with any input, valid or
+not, and undo and redo.
+
+- The transitions are read out of `docs/reference/flows.js`. One that is drawn and never taken fails
+  the test, and so does one that is taken and not drawn. The few that this release does not have
+  (what belongs to a phone, and conflicts) are listed in the walk with the reason.
+- After each write: `check` finds nothing, a closed account is empty, no loan is overpaid, and a
+  client that started once and applied every patch holds the same budget as the server.
+- After each change: undo gives back every figure there was, and redo brings back every figure there
+  was after it. Whole reads are compared. A refused undo or redo names what comes first, and doing
+  that in turn gets there.
+- A walk that fails is made as short as it can be, then told call by call. Put its steps in
+  `tests/operations.rs` with the fix.
+
+`PROPTEST_CASES=1000 cargo test -p kanz-commands --test lifecycles` walks longer.
+
+## Parity
+
+`docs/parity.json` lists every operation with its route and its kind. A test compares it with the
+registry, and each door has a test that compares its own list with it. After adding an operation,
+write it again with `KANZ_WRITE=1 cargo test -p kanz-commands --test parity`.

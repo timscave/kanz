@@ -1,0 +1,15 @@
+//! Random walks over the lifecycles of the reference (`docs/reference/flows.js`), and one over every
+//! operation. After each step the books add up, a client that followed holds the same budget, and
+//! what was done can be taken back and put back exactly.
+//!
+//! `PROPTEST_CASES` sets how many walks each test makes.
+
+mod change;
+mod diagram;
+mod everything;
+mod goal;
+mod inputs;
+mod loan;
+mod reconcile;
+mod transaction;
+mod world;

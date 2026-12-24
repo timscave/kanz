@@ -1,0 +1,199 @@
+//! A walk over every operation of the registry, whatever the order and whether or not it makes
+//! sense, with undo and redo in it.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+
+use kanz_commands::ALL;
+use kanz_ops::Code;
+use proptest::prelude::*;
+use proptest::sample::Index;
+use serde_json::{Value, json};
+
+use crate::diagram::walk_until;
+use crate::inputs::{Inputs, Rolls, rolls};
+use crate::world::World;
+
+#[derive(Clone, Debug)]
+enum Step {
+    Write(Index, Rolls),
+    Setup(Rolls),
+    Undo(Rolls),
+    Wait(u8),
+}
+
+fn step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        12 => (any::<Index>(), rolls()).prop_map(|(at, rolls)| Step::Write(at, rolls)),
+        3 => rolls().prop_map(Step::Setup),
+        3 => rolls().prop_map(Step::Undo),
+        1 => (1..40_u8).prop_map(Step::Wait),
+    ]
+}
+
+/// A budget with something for every operation: loans, a goal, an overspent category.
+pub fn busy() -> World {
+    let world = World::started();
+    for (name, input) in [
+        (
+            "manage_setup",
+            json!({
+                "action": "add", "what": "account", "name": "Car loan", "balance": 5000,
+                "loan": {
+                    "kind": "interest", "rate": 6, "payment": 900, "payment_day": 15,
+                    "category": "Debt"
+                }
+            }),
+        ),
+        (
+            "manage_setup",
+            json!({
+                "action": "add", "what": "account", "name": "Lent to a friend", "balance": 800,
+                "loan": {"kind": "lent"}
+            }),
+        ),
+        (
+            "set_goal",
+            json!({"category": "Camera", "amount": 1200, "by": world.today().month().plus(5)}),
+        ),
+        (
+            "add_transaction",
+            json!({"amount": 80, "account": "Cash", "payee": "Bakery", "category": "Fun"}),
+        ),
+        ("assign", json!({"category": "Food", "amount": 400})),
+    ] {
+        world.done(name, input);
+    }
+    world
+}
+
+fn walk(done: &RefCell<BTreeSet<&'static str>>, fresh: bool, steps: &[Step]) {
+    let world = if fresh { World::empty() } else { busy() };
+    let writes: Vec<_> = ALL
+        .iter()
+        .filter(|one| one.writes())
+        .map(|one| one.name())
+        .collect();
+    for step in steps {
+        let (name, rolls) = match step {
+            Step::Write(at, rolls) => (*at.get(&writes), rolls),
+            Step::Setup(rolls) => ("manage_setup", rolls),
+            Step::Undo(rolls) => ("undo", rolls),
+            Step::Wait(days) => {
+                world.wait(*days);
+                continue;
+            }
+        };
+        let inputs = Inputs::new(&world, rolls);
+        let input = inputs.of(name);
+        if write(&world, &inputs, name, input) {
+            done.borrow_mut().insert(name);
+        }
+    }
+    read_everything(&world, &mut done.borrow_mut());
+    world.opens_the_same();
+}
+
+/// Whether the write was done and not refused.
+fn write(world: &World, inputs: &Inputs<'_>, name: &str, mut input: Value) -> bool {
+    let dry = inputs.rarely(3).then(|| {
+        let mut input = input.clone();
+        input["dry_run"] = json!(true);
+        let version = world.commands.budget().version;
+        let dry = world.call(name, input);
+        assert_eq!(world.commands.budget().version, version, "a dry run");
+        dry
+    });
+    // What is taken back and put back is exact, whatever it was. An undo of several is several
+    // changes, so it has no one way back.
+    let answer = if inputs.rarely(3) && input["choice"] != "undo_later" {
+        if let Err(problem) = world.change(name, input.clone()) {
+            Err(problem)
+        } else {
+            return true;
+        }
+    } else {
+        let twice = inputs.rarely(4);
+        if twice {
+            input["idempotency_key"] = json!(format!("{}", world.commands.budget().version));
+        }
+        let answer = world.call(name, input.clone());
+        if twice && answer.is_ok() {
+            let version = world.commands.budget().version;
+            assert_eq!(world.call(name, input), answer, "sent again");
+            assert_eq!(world.commands.budget().version, version, "done once");
+        }
+        answer
+    };
+    match (dry, &answer) {
+        (Some(Ok(dry)), Ok(answer)) => {
+            assert_eq!(
+                (&dry["did"], &dry["effect"]),
+                (&answer["did"], &answer["effect"]),
+                "a dry run tells what is done"
+            );
+        }
+        (Some(Err(dry)), Err(problem)) => assert_eq!(&dry, problem),
+        (Some(dry), _) => panic!("{name}: {answer:?}, and the dry run {dry:?}"),
+        (None, _) => {}
+    }
+    if let Ok(answer) = &answer {
+        world.done("get_change", json!({"change": answer["change"]}));
+    }
+    answer.is_ok()
+}
+
+/// Every read answers, whatever became of the budget.
+fn read_everything(world: &World, done: &mut BTreeSet<&'static str>) {
+    let budget = world.commands.budget();
+    let account = budget.accounts().first().map(|one| one.id);
+    let category = budget.categories().first().map(|one| one.id);
+    let loan = budget.loans().next().map(|one| one.account);
+    for one in ALL.iter().filter(|one| !one.writes()) {
+        let input = match one.name() {
+            "get_category" => json!({"category": category}),
+            "get_loan" => json!({"loan": loan, "extra": 50}),
+            "get_change" => json!({"change": 1}),
+            "search" => json!({"text": "o"}),
+            "explain" => json!({"account": account}),
+            _ => json!({}),
+        };
+        let there = match one.name() {
+            "get_category" => category.is_some(),
+            "get_loan" => loan.is_some(),
+            "get_change" => budget.version > 0,
+            _ => true,
+        };
+        if !there {
+            continue;
+        }
+        match world.call(one.name(), input) {
+            Ok(_) => {
+                done.insert(one.name());
+            }
+            Err(problem) => assert_eq!(problem.code, Code::NotSetUp, "{problem}"),
+        }
+    }
+}
+
+#[test]
+fn any_operations_in_any_order_leave_a_sound_budget() {
+    let done = RefCell::new(BTreeSet::new());
+    let missing = || {
+        ALL.iter()
+            .map(|one| one.name())
+            .filter(|name| !done.borrow().contains(name))
+            .map(str::to_owned)
+            .collect()
+    };
+    let steps = (
+        prop::bool::weighted(0.1),
+        prop::collection::vec(step(), 1..24),
+    );
+    walk_until(
+        200,
+        steps,
+        |(fresh, steps)| walk(&done, *fresh, steps),
+        missing,
+    );
+}

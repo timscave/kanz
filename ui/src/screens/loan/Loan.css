@@ -1,0 +1,219 @@
+.loan-chart {
+  margin-top: 10px;
+}
+/* The ring of today stands out of the drawing when it is at an edge. */
+.loan-chart svg {
+  display: block;
+  overflow: visible;
+}
+.loan-chart text {
+  font-size: 14px;
+  fill: var(--slate);
+}
+.loan-chart .figure {
+  fill: var(--ink);
+  font-weight: 600;
+}
+.loan-chart .other-words {
+  fill: var(--blue);
+  font-weight: 600;
+}
+.loan-chart line {
+  stroke: var(--faint);
+}
+.loan-chart .ground {
+  stroke: var(--line);
+}
+.loan-chart .today {
+  stroke-dasharray: 2 3;
+}
+.loan-chart polyline {
+  fill: none;
+  stroke: var(--h);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.loan-chart .was {
+  stroke-width: 3;
+}
+.loan-chart .plan {
+  stroke-dasharray: 1 5;
+}
+.loan-chart .other {
+  stroke: var(--blue);
+  stroke-linecap: butt;
+}
+.loan-chart circle {
+  fill: var(--h);
+}
+.loan-chart .other-end {
+  fill: var(--blue);
+}
+.loan-chart .now {
+  fill: var(--bg);
+  stroke: var(--h);
+  stroke-width: 3;
+}
+.loan-strip {
+  height: 30px;
+  margin-top: 16px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--h) 24%, var(--bg));
+}
+.loan-strip i {
+  display: block;
+  height: 100%;
+  background: var(--h);
+}
+.loan-key {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  font-size: 14.5px;
+  color: var(--slate);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.loan-key span {
+  display: inline-flex;
+  gap: 6px;
+}
+.loan-key b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.loan-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 0 44px;
+  align-items: start;
+  margin-top: 18px;
+  padding-top: 4px;
+  border-top: 1px solid var(--ink);
+}
+.loan-two .group-heading {
+  height: 44px;
+  padding: 0;
+}
+.loan-two .group-action .button {
+  font-size: 15px;
+  padding: 3px 10px;
+}
+.loan-term {
+  position: relative;
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  height: 38px;
+  border-top: 1px solid var(--line);
+  font-size: 16px;
+  white-space: nowrap;
+}
+.loan-term.wide {
+  grid-template-columns: 200px minmax(0, 1fr) auto;
+}
+.loan-term-name {
+  font-weight: 500;
+}
+.loan-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 400;
+  font-variant-numeric: normal;
+  color: var(--slate);
+}
+.loan-words.need {
+  color: var(--needs);
+}
+.loan-term b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* The button that opens it lies over the whole line. */
+.loan-term > button {
+  position: absolute;
+  inset: 0 -8px;
+  border-radius: 6px;
+}
+.loan-term > button:hover {
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+}
+.loan-term > button:focus-visible {
+  outline-offset: -2px;
+}
+.loan-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 16px;
+  line-height: 1.35;
+}
+.loan-result.first {
+  margin-top: 0;
+}
+.loan-result b {
+  font-weight: 700;
+}
+.loan-result .button {
+  flex: none;
+  font-size: 15px;
+}
+.loan-pay {
+  display: grid;
+  gap: 9px;
+  padding: 10px 0 14px;
+  border-top: 1px solid var(--line);
+}
+.payment-title {
+  font-size: 15.5px;
+}
+.payment-day {
+  font-size: 14px;
+  color: var(--slate);
+}
+.payment-amount {
+  font-size: 15.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.loan-more {
+  margin-top: 8px;
+  font-size: 15px;
+  color: var(--slate);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.loan-more:hover {
+  color: var(--ink);
+}
+.loan-about .hint {
+  line-height: 1.35;
+}
+@media (max-width: 1220px) {
+  .loan-two {
+    grid-template-columns: minmax(0, 1fr) 300px;
+    gap: 0 28px;
+  }
+  .loan-term {
+    grid-template-columns: 134px minmax(0, 1fr) auto;
+    height: auto;
+    min-height: 38px;
+    padding-block: 2px;
+  }
+  .loan-term .loan-words {
+    font-size: 14px;
+    line-height: 1.15;
+    white-space: normal;
+  }
+  .loan-term.wide {
+    grid-template-columns: 164px minmax(0, 1fr) auto;
+  }
+}

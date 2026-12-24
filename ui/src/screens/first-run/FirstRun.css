@@ -1,0 +1,36 @@
+.first-run {
+  display: grid;
+  grid-template-columns: var(--sidebar) minmax(0, 1fr);
+  min-height: 100%;
+}
+.first-run aside {
+  padding: 20px 22px;
+  background: var(--side);
+}
+.first-run .brand {
+  margin: 0;
+}
+.first-run main {
+  max-width: 660px;
+  padding: 86px 0 40px 96px;
+}
+.first-run h1 {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.first-run p {
+  margin-top: 10px;
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--slate);
+}
+.first-run .group-heading {
+  padding-top: 26px;
+}
+.first-run .button.main {
+  height: 38px;
+  margin-top: 26px;
+  padding: 0 18px;
+  font-size: 17px;
+}

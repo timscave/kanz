@@ -1,0 +1,849 @@
+//! Runs the operations on one budget: reads side by side, writes one at a time.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+
+use kanz_core::{Budget, Change, Date, Id, Snapshot};
+use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
+use kanz_store::log::{self, ApplicationHead};
+use kanz_store::{
+    Act, ApplicationKind, Applied, ChangeHead, Connected, Entry, How, Keyed, Outcome, Store,
+    StoreError, find_connection, open_reader,
+};
+use rusqlite::Connection;
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::details::details;
+use crate::log::{
+    ChangeDetail, Choice, ChoiceView, GetChangeInput, RedoInput, UndoInput, in_two, store_area,
+    view,
+};
+use crate::register::Register;
+use crate::registry::{Reading, Run, operation};
+use crate::{Clock, Door, Envelope, Limits, NextStep, SqlLedger, WriteResult, problem};
+
+/// Who asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caller {
+    pub door: Door,
+    /// The connected app. The limits hold for it. The owner has none.
+    pub connection: Option<Id>,
+}
+
+impl Caller {
+    pub const OWNER: Self = Self {
+        door: Door::App,
+        connection: None,
+    };
+}
+
+/// A change as the clients that follow get it: what it did to each record.
+#[derive(Clone, Debug, Serialize)]
+pub struct Published {
+    pub version: u64,
+    pub change: Id,
+    pub kind: ApplicationKind,
+    pub did: String,
+    pub patch: Vec<Change>,
+    #[serde(flatten)]
+    pub next: Next,
+}
+
+/// What Undo and Redo would do now when no change is named.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Next {
+    pub undo: Option<LaterChange>,
+    pub redo: Option<LaterChange>,
+}
+
+impl Next {
+    fn read(sql: &Connection) -> Result<Self, Problem> {
+        let latest = |applied| -> Result<_, Problem> {
+            Ok(log::latest(sql, applied)
+                .map_err(problem)?
+                .map(|head| LaterChange {
+                    change: head.id,
+                    did: head.did,
+                }))
+        };
+        Ok(Self {
+            undo: latest(true)?,
+            redo: latest(false)?,
+        })
+    }
+}
+
+/// What a client that holds the budget starts from.
+#[derive(Clone, Debug, Serialize)]
+pub struct Start {
+    pub version: u64,
+    pub today: Date,
+    pub snapshot: Snapshot,
+    #[serde(flatten)]
+    pub next: Next,
+}
+
+type Follower = Box<dyn Fn(Arc<Published>) + Send + Sync>;
+
+pub struct Commands {
+    path: PathBuf,
+    clock: Clock,
+    limits: RwLock<Limits>,
+    /// Before the store, so that it is the last to close: SQLite then moves its log into the file.
+    readers: Mutex<Vec<Connection>>,
+    store: Mutex<Store>,
+    /// The latest version, for reads while a write runs.
+    latest: RwLock<Latest>,
+    follower: OnceLock<Follower>,
+    /// The day interest was last looked at.
+    looked: Mutex<Option<Date>>,
+    /// One copy of the file is made at a time.
+    pub(crate) copying: Mutex<()>,
+}
+
+/// The budget and its register at one version.
+#[derive(Clone)]
+struct Latest {
+    budget: Arc<Budget>,
+    register: Arc<Register>,
+}
+
+/// More are opened when more reads run at once, and closed after.
+const READERS_KEPT: usize = 4;
+/// The most changes a client catches up on one by one.
+const MOST_MISSED: u32 = 500;
+const HOUR: i64 = 3600;
+
+pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn sql_problem(error: rusqlite::Error) -> Problem {
+    problem(error.into())
+}
+
+fn to_value(answer: &impl Serialize) -> Result<Value, Problem> {
+    serde_json::to_value(answer).map_err(|error| Problem::new(Code::Internal, error.to_string()))
+}
+
+impl Commands {
+    /// Opens the budget file, and makes it when there is none.
+    pub fn open(path: &Path, clock: Clock, limits: Limits) -> Result<Self, Problem> {
+        let store = Store::open(path).map_err(problem)?;
+        Ok(Self {
+            path: path.to_owned(),
+            clock,
+            limits: RwLock::new(limits),
+            latest: RwLock::new(Latest {
+                budget: store.budget(),
+                register: Arc::new(Register::load(store.connection()).map_err(problem)?),
+            }),
+            store: Mutex::new(store),
+            readers: Mutex::new(Vec::new()),
+            follower: OnceLock::new(),
+            looked: Mutex::new(None),
+            copying: Mutex::new(()),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
+    pub fn limits(&self) -> Limits {
+        *self.limits.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Tells about every change once, in the order of their versions. Only the first call counts.
+    pub fn follow(&self, follower: impl Fn(Arc<Published>) + Send + Sync + 'static) {
+        let _ = self.follower.set(Box::new(follower));
+    }
+
+    pub fn budget(&self) -> Arc<Budget> {
+        self.latest().budget
+    }
+
+    fn latest(&self) -> Latest {
+        self.latest
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The store, for what is no operation: connections, copies and checks. No write runs while it
+    /// is held.
+    pub fn store(&self) -> impl std::ops::DerefMut<Target = Store> + '_ {
+        held(&self.store)
+    }
+
+    /// Everything wrong with the books: the file against its log, and the memory against the file.
+    pub fn check(&self) -> Result<Vec<String>, Problem> {
+        let store = held(&self.store);
+        let mut problems = store.check().map_err(problem)?.problems;
+        if *self.latest().register != Register::load(store.connection()).map_err(problem)? {
+            problems.push("The register in memory is not what the file says.".to_owned());
+        }
+        Ok(problems)
+    }
+
+    /// The app that a token belongs to, by the token's hash. None for one that was revoked. Notes
+    /// that it was used, at most once a minute.
+    pub fn connected(&self, token_hash: &str) -> Result<Option<Connected>, Problem> {
+        let found =
+            self.reading(|reading| find_connection(reading.sql, token_hash).map_err(problem))?;
+        if let Some(one) = &found {
+            let now = self.clock.now().at;
+            if one.last_used.is_none_or(|at| now - at >= 60) {
+                self.store().use_connection(one.id, now).map_err(problem)?;
+            }
+        }
+        Ok(found)
+    }
+
+    pub fn start(&self) -> Result<Start, Problem> {
+        self.new_day()?;
+        self.reading(|reading| {
+            Ok(Start {
+                version: reading.context.budget.version,
+                today: reading.context.today,
+                snapshot: reading.context.budget.snapshot(),
+                next: Next::read(reading.sql)?,
+            })
+        })
+    }
+
+    /// The changes after a version, for a client that lost its connection. Nothing when they are
+    /// too many, or when the version is not of this budget.
+    pub fn missed(&self, version: u64) -> Result<Option<Vec<Published>>, Problem> {
+        self.reading(|reading| {
+            if version > reading.context.budget.version {
+                return Ok(None);
+            }
+            let Some(heads) = log::after(reading.sql, version, MOST_MISSED).map_err(problem)?
+            else {
+                return Ok(None);
+            };
+            let next = Next::read(reading.sql)?;
+            let missed = heads
+                .into_iter()
+                .map(|head| {
+                    Ok(Published {
+                        version: head.version,
+                        change: head.change.id,
+                        kind: head.kind,
+                        did: said(head.kind, &head.change.did),
+                        patch: log::rows(reading.sql, head.version).map_err(problem)?,
+                        next: next.clone(),
+                    })
+                })
+                .collect::<Result<_, Problem>>()?;
+            Ok(Some(missed))
+        })
+    }
+
+    /// Runs an operation. The input holds the fields of the envelope too, for a write.
+    pub fn call(&self, name: &str, input: Value, caller: Caller) -> Result<Value, Problem> {
+        let operation = operation(name).ok_or_else(|| {
+            Problem::new(Code::NotFound, format!("There is no operation {name}."))
+        })?;
+        self.new_day()?;
+        match operation.run {
+            Run::Read(answer) => {
+                // Most reads never look at the file, so they do not wait for it.
+                self.reading(|reading| answer(input, &reading.context))
+            }
+            Run::Look(answer) => self.reading(|reading| answer(input, reading)),
+            Run::GetChange => {
+                let input: GetChangeInput = kanz_ops::read_input(input)?;
+                to_value(&self.change(input.change)?)
+            }
+            Run::Write(plan) => self.write(name, input, caller, plan),
+            Run::Undo | Run::Redo => self.undo_or_redo(name, input, caller),
+        }
+    }
+
+    /// Runs a read on the file and the budget of one same version.
+    pub(crate) fn reading<T>(
+        &self,
+        read: impl FnOnce(&Reading<'_>) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
+        let kept = held(&self.readers).pop();
+        let sql = match kept {
+            Some(sql) => sql,
+            None => open_reader(&self.path).map_err(problem)?,
+        };
+        let answer = self.reading_with(&sql, read);
+        if sql.execute_batch("COMMIT").is_ok() {
+            let mut readers = held(&self.readers);
+            if readers.len() < READERS_KEPT {
+                readers.push(sql);
+            }
+        }
+        answer
+    }
+
+    fn reading_with<T>(
+        &self,
+        sql: &Connection,
+        read: impl FnOnce(&Reading<'_>) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
+        let Latest { budget, register } = loop {
+            sql.execute_batch("BEGIN").map_err(sql_problem)?;
+            let version: i64 = sql
+                .prepare_cached("SELECT coalesce(max(version), 0) FROM applications")
+                .and_then(|mut version| version.query_row([], |row| row.get(0)))
+                .map_err(sql_problem)?;
+            let latest = self.latest();
+            if u64::try_from(version) == Ok(latest.budget.version) {
+                break latest;
+            }
+            // A write is between the file and the memory.
+            sql.execute_batch("COMMIT").map_err(sql_problem)?;
+            std::thread::yield_now();
+        };
+        let ledger = SqlLedger(sql);
+        read(&Reading {
+            context: Context {
+                budget: &budget,
+                ledger: &ledger,
+                today: self.clock.now().today,
+                // Reads make nothing.
+                next_id: 0,
+            },
+            sql,
+            register: &register,
+            clock: &self.clock,
+        })
+    }
+
+    fn write(
+        &self,
+        name: &str,
+        mut input: Value,
+        caller: Caller,
+        plan: impl FnOnce(Value, &Context<'_>) -> Result<Plan, Problem>,
+    ) -> Result<Value, Problem> {
+        let envelope = Envelope::take(&mut input)?;
+        let request = format!("{name} {input}");
+        let mut store = held(&self.store);
+        if let Some(answer) = again(&store, &envelope, &request)? {
+            return to_value(&answer);
+        }
+        let now = self.clock.now();
+        let before = store.budget();
+        let plan = {
+            let ledger = SqlLedger(store.connection());
+            let context = Context {
+                budget: &before,
+                ledger: &ledger,
+                today: now.today,
+                next_id: store.next_id(),
+            };
+            let mut plan = plan(input, &context)?;
+            plan.changes.retain(|change| !change.changes_nothing());
+            if plan.changes.is_empty() {
+                return Err(Problem::refused("Nothing changes."));
+            }
+            if caller.connection.is_some() {
+                let made = made(&store, caller, now.at)?;
+                self.limits().check(&plan.changes, made, &context)?;
+            }
+            plan
+        };
+        let after = store.preview(&plan.changes).map_err(problem)?;
+        kanz_ops::writes::fits(&before, &after, &plan.changes)?;
+        let effect = effect(&before, &after, plan.month, plan.notes);
+        if envelope.dry_run {
+            return to_value(&WriteResult {
+                did: plan.did,
+                leaves: effect.leaves(),
+                effect,
+                undo: None,
+                change: None,
+                version: before.version,
+                dry_run: true,
+                record: plan.record,
+                patch: envelope.patch.then_some(plan.changes),
+            });
+        }
+        let entry = Entry {
+            operation: name.to_owned(),
+            area: store_area(plan.area),
+            did: plan.did,
+            reason: envelope.reason.clone(),
+            automatic: false,
+            door: caller.door.word().to_owned(),
+        };
+        let act = act(now.at, caller, &envelope, request, plan.record, &effect)?;
+        let applied = store
+            .commit(&entry, &act, plan.changes, envelope.based_on)
+            .map_err(problem)?;
+        let changes = envelope.patch.then(|| applied.changes.clone());
+        let (change, version) = (applied.change, applied.version);
+        self.publish(store.connection(), vec![applied], &entry.did);
+        drop(store);
+        to_value(&WriteResult {
+            did: entry.did,
+            leaves: effect.leaves(),
+            effect,
+            undo: Some(NextStep {
+                operation: "undo".to_owned(),
+                change,
+            }),
+            change: Some(change),
+            version,
+            dry_run: false,
+            record: plan.record,
+            patch: changes,
+        })
+    }
+
+    fn undo_or_redo(&self, name: &str, mut input: Value, caller: Caller) -> Result<Value, Problem> {
+        let undo = name == "undo";
+        let envelope = Envelope::take(&mut input)?;
+        let request = format!("{name} {input}");
+        let mut store = held(&self.store);
+        if let Some(answer) = again(&store, &envelope, &request)? {
+            return to_value(&answer);
+        }
+        let now = self.clock.now();
+        let (named, choice) = if undo {
+            let input: UndoInput = kanz_ops::read_input(input)?;
+            (input.change, input.choice)
+        } else {
+            let input: RedoInput = kanz_ops::read_input(input)?;
+            (input.change, None)
+        };
+        let id = match named {
+            Some(id) => id,
+            None => {
+                log::latest(store.connection(), undo)
+                    .map_err(problem)?
+                    .ok_or_else(|| Problem::refused(format!("There is nothing to {name}.")))?
+                    .id
+            }
+        };
+        let head = log::head(store.connection(), id).map_err(problem)?;
+        if head.automatic && head.applied && undo {
+            return Err(Problem::refused(format!(
+                "The budget made this change itself: {}.",
+                head.did
+            )));
+        }
+        let how = match choice {
+            None => How::Alone,
+            Some(Choice::UndoLater) => How::WithLater,
+            Some(Choice::Balance) => How::Balance(now.today),
+        };
+        let outcome = if undo {
+            store.preview_undo(id, how)
+        } else {
+            store.preview_redo(id)
+        }
+        .map_err(problem)?;
+        let before = store.budget();
+        if caller.connection.is_some() {
+            let made = made(&store, caller, now.at)?;
+            let ledger = SqlLedger(store.connection());
+            let context = Context {
+                budget: &before,
+                ledger: &ledger,
+                today: now.today,
+                next_id: store.next_id(),
+            };
+            self.limits().check(&outcome.changes, made, &context)?;
+        }
+        let mut notes = Vec::new();
+        let others = &outcome.heads[..outcome.heads.len().saturating_sub(1)];
+        for other in others {
+            notes.push(format!("Also undone: {}.", other.did));
+        }
+        if choice == Some(Choice::Balance) {
+            notes.push("The money went back with a balancing change.".to_owned());
+        }
+        let first = first(&store, &head)?;
+        let month = first
+            .as_ref()
+            .and_then(kept_effect)
+            .map_or(now.today.month(), |effect| effect.month);
+        let effect = effect(&before, &outcome.budget, month, notes);
+        let kind = if undo {
+            ApplicationKind::Undo
+        } else {
+            ApplicationKind::Redo
+        };
+        let record = first.and_then(|first| first.record);
+        let mut answer = WriteResult {
+            did: said(kind, &head.did),
+            leaves: effect.leaves(),
+            effect,
+            undo: None,
+            change: None,
+            version: before.version,
+            dry_run: true,
+            record,
+            patch: None,
+        };
+        if envelope.dry_run {
+            answer.patch = envelope.patch.then_some(outcome.changes);
+            return to_value(&answer);
+        }
+        let act = act(now.at, caller, &envelope, request, record, &answer.effect)?;
+        let applied = if undo {
+            store.undo(id, how, &act)
+        } else {
+            store.redo(id, &act)
+        }
+        .map_err(problem)?;
+        answer.change = Some(id);
+        answer.version = applied.last().map_or(before.version, |last| last.version);
+        answer.dry_run = false;
+        answer.undo = back(kind, &head);
+        answer.patch = envelope
+            .patch
+            .then(|| applied.iter().flat_map(|one| one.changes.clone()).collect());
+        self.publish_undo(&store, applied, &answer.did);
+        drop(store);
+        to_value(&answer)
+    }
+
+    /// Makes what was written the budget everyone reads, and tells the follower.
+    fn publish(&self, sql: &Connection, applied: Vec<Applied>, did: &str) {
+        for one in applied {
+            {
+                let mut latest = self.latest.write().unwrap_or_else(PoisonError::into_inner);
+                Arc::make_mut(&mut latest.register).apply(&one.changes);
+                latest.budget = one.budget;
+            }
+            if let Some(follower) = self.follower.get() {
+                follower(Arc::new(Published {
+                    version: one.version,
+                    change: one.change,
+                    kind: one.kind,
+                    did: did.to_owned(),
+                    patch: one.changes,
+                    // It is written by now, and this read is all that could fail.
+                    next: Next::read(sql).unwrap_or_default(),
+                }));
+            }
+        }
+    }
+
+    fn publish_undo(&self, store: &Store, applied: Vec<Applied>, did: &str) {
+        let last = applied.last().map(|one| one.change);
+        for one in applied {
+            let own = (Some(one.change) != last)
+                .then(|| log::head(store.connection(), one.change).ok())
+                .flatten()
+                .map(|head| said(one.kind, &head.did));
+            self.publish(store.connection(), vec![one], own.as_deref().unwrap_or(did));
+        }
+    }
+
+    /// On a new day, adds the interest that is due. The budget does it itself.
+    pub fn new_day(&self) -> Result<(), Problem> {
+        let now = self.clock.now();
+        let mut looked = held(&self.looked);
+        if *looked == Some(now.today) {
+            return Ok(());
+        }
+        let mut store = held(&self.store);
+        loop {
+            let budget = store.budget();
+            let plan = {
+                let ledger = SqlLedger(store.connection());
+                let context = Context {
+                    budget: &budget,
+                    ledger: &ledger,
+                    today: now.today,
+                    next_id: store.next_id(),
+                };
+                budget
+                    .loans()
+                    .find_map(|loan| kanz_ops::writes::interest(loan, &context))
+            };
+            let Some(plan) = plan else { break };
+            let after = store.preview(&plan.changes).map_err(problem)?;
+            let effect = effect(&budget, &after, plan.month, plan.notes);
+            let entry = Entry {
+                operation: "interest".to_owned(),
+                area: store_area(plan.area),
+                did: plan.did,
+                reason: None,
+                automatic: true,
+                door: Door::Budget.word().to_owned(),
+            };
+            let caller = Caller {
+                door: Door::Budget,
+                connection: None,
+            };
+            let envelope = Envelope::default();
+            let act = act(
+                now.at,
+                caller,
+                &envelope,
+                String::new(),
+                plan.record,
+                &effect,
+            )?;
+            let applied = store
+                .commit(&entry, &act, plan.changes, None)
+                .map_err(problem)?;
+            self.publish(store.connection(), vec![applied], &entry.did);
+        }
+        *looked = Some(now.today);
+        Ok(())
+    }
+
+    fn change(&self, id: Id) -> Result<ChangeDetail, Problem> {
+        let store = held(&self.store);
+        let sql = store.connection();
+        let head = log::head(sql, id).map_err(problem)?;
+        let first = first(&store, &head)?;
+        let now = self.clock.now();
+        let budget = store.budget();
+        let ledger = SqlLedger(sql);
+        let context = Context {
+            budget: &budget,
+            ledger: &ledger,
+            today: now.today,
+            next_id: 0,
+        };
+        let rows = match &first {
+            Some(first) => log::rows(sql, first.version).map_err(problem)?,
+            None => Vec::new(),
+        };
+        let effect = first.as_ref().and_then(kept_effect);
+        let month = effect
+            .as_ref()
+            .map_or(now.today.month(), |effect| effect.month);
+        let (outcome, depends) = if head.applied {
+            let depends = store.dependents(id).map_err(problem)?;
+            (store.preview_undo(id, How::Alone).ok(), depends)
+        } else {
+            (store.preview_redo(id).ok(), Vec::new())
+        };
+        let taking_back = taking_back(&head, &budget, outcome.as_ref(), &depends, month);
+        let choices = if depends.is_empty() {
+            Vec::new()
+        } else {
+            choices(&store, id, month, now.today)
+        };
+        let change = view(head, &self.clock, now.today);
+        let (title, rest) = in_two(&change.did);
+        let when = format!("{} at {}.", change.day, change.time);
+        let stayed = effect.as_ref().and_then(|effect| {
+            let ready = &effect.ready_to_assign;
+            let text = || format!("Ready to assign stayed at {}.", ready.after.text);
+            (ready.before == ready.after).then(text)
+        });
+        Ok(ChangeDetail {
+            title: title.to_owned(),
+            words: rest.map_or(when.clone(), |rest| format!("{rest} {when}")),
+            stayed,
+            choices,
+            effect,
+            details: details(&rows, &context),
+            taking_back,
+            depends: depends
+                .into_iter()
+                .map(|later| LaterChange {
+                    change: later.id,
+                    did: later.did,
+                })
+                .collect(),
+            change,
+        })
+    }
+}
+
+/// How often the connected app wrote in the last hour.
+fn made(store: &Store, caller: Caller, at: i64) -> Result<u32, Problem> {
+    caller.connection.map_or(Ok(0), |connection| {
+        log::made_since(store.connection(), connection, at - HOUR).map_err(problem)
+    })
+}
+
+/// What the log keeps about one time a change is applied.
+fn act(
+    at: i64,
+    caller: Caller,
+    envelope: &Envelope,
+    request: String,
+    record: Option<Id>,
+    effect: &Effect,
+) -> Result<Act, Problem> {
+    let effect = serde_json::to_string(effect)
+        .map_err(|error| Problem::new(Code::Internal, error.to_string()))?;
+    Ok(Act {
+        at,
+        connection: caller.connection,
+        record,
+        effect: Some(effect),
+        keyed: envelope
+            .idempotency_key
+            .clone()
+            .map(|key| Keyed { key, request }),
+    })
+}
+
+/// A change in a sentence, by what is done with it.
+fn said(kind: ApplicationKind, did: &str) -> String {
+    match kind {
+        ApplicationKind::Do => did.to_owned(),
+        ApplicationKind::Undo => format!("Undone: {did}"),
+        ApplicationKind::Redo => format!("Redone: {did}"),
+    }
+}
+
+/// How to reverse what was just done with a change. What the budget made itself is not undone.
+fn back(kind: ApplicationKind, head: &ChangeHead) -> Option<NextStep> {
+    let operation = match kind {
+        ApplicationKind::Undo => "redo",
+        _ if head.automatic => return None,
+        _ => "undo",
+    };
+    Some(NextStep {
+        operation: operation.to_owned(),
+        change: head.id,
+    })
+}
+
+fn kept_effect(head: &ApplicationHead) -> Option<Effect> {
+    serde_json::from_str(head.effect.as_deref()?).ok()
+}
+
+/// The first time a change was applied.
+fn first(store: &Store, head: &ChangeHead) -> Result<Option<ApplicationHead>, Problem> {
+    log::first_of(store.connection(), head.id).map_err(problem)
+}
+
+/// The answer to a write that was sent before with the same key.
+fn again(
+    store: &Store,
+    envelope: &Envelope,
+    request: &str,
+) -> Result<Option<WriteResult>, Problem> {
+    let Some(key) = envelope
+        .idempotency_key
+        .as_deref()
+        .filter(|_| !envelope.dry_run)
+    else {
+        return Ok(None);
+    };
+    let sql = store.connection();
+    let Some(done) = log::by_key(sql, key).map_err(problem)? else {
+        return Ok(None);
+    };
+    if done.request.as_deref() != Some(request) {
+        return Err(Problem::new(
+            Code::KeyReused,
+            "This idempotency key was used for another write.",
+        )
+        .next("Choose a new key."));
+    }
+    let patch = if envelope.patch {
+        Some(log::rows(sql, done.version).map_err(problem)?)
+    } else {
+        None
+    };
+    let effect = kept_effect(&done)
+        .ok_or_else(|| Problem::new(Code::Internal, "The first result cannot be read."))?;
+    Ok(Some(WriteResult {
+        did: said(done.kind, &done.change.did),
+        leaves: effect.leaves(),
+        effect,
+        undo: back(done.kind, &done.change),
+        change: Some(done.change.id),
+        version: done.version,
+        dry_run: false,
+        record: done.record,
+        patch,
+    }))
+}
+
+/// What a step from one budget to another does: "puts 300.00 back in Eating out".
+fn moves(before: &Budget, after: &Budget, month: kanz_core::Month) -> String {
+    let effect = effect(before, after, month, Vec::new());
+    let difference =
+        |one: &kanz_ops::Moved| (one.after.money() - one.before.money(), one.name.clone());
+    let moved: Vec<_> = effect
+        .categories
+        .iter()
+        .chain(&effect.accounts)
+        .map(difference)
+        .collect();
+    let more = moved
+        .iter()
+        .filter(|(by, _)| by.is_positive())
+        .max_by_key(|(by, _)| *by);
+    let less = moved.iter().min_by_key(|(by, _)| *by);
+    let format = before.format();
+    match (more, less) {
+        (Some((by, name)), _) => format!("puts {} back in {name}", format.money(*by)),
+        (None, Some((by, name))) => format!("takes {} out of {name}", format.money(by.abs())),
+        (None, None) => "moves no money".to_owned(),
+    }
+}
+
+/// The most changes that are tried out to say what undoing them would do.
+const TRIED: usize = 25;
+
+/// What can be done about the later changes that depend on one, and what each would do.
+fn choices(store: &Store, change: Id, month: kanz_core::Month, today: Date) -> Vec<ChoiceView> {
+    let budget = store.budget();
+    let try_out = |how| store.preview_undo_of(change, how, TRIED);
+    let mut choices = Vec::new();
+    let later = match try_out(How::WithLater) {
+        Ok(outcome) => {
+            let moves = moves(&budget, &outcome.budget, month);
+            Some(match outcome.heads.len().saturating_sub(1) {
+                1 => format!("One later change goes too. It {moves}."),
+                several => format!("{several} later changes go too. It {moves}."),
+            })
+        }
+        Err(StoreError::TooMany) => {
+            Some("Every later change that depends on it goes too.".to_owned())
+        }
+        Err(_) => None,
+    };
+    choices.extend(later.map(|would| ChoiceView {
+        choice: Choice::UndoLater,
+        would,
+    }));
+    if let Ok(outcome) = try_out(How::Balance(today)) {
+        let moves = moves(&budget, &outcome.budget, month);
+        choices.push(ChoiceView {
+            choice: Choice::Balance,
+            would: format!("The later changes stay. A new entry of today {moves}."),
+        });
+    }
+    choices
+}
+
+/// "Undoing puts 300.00 back in Eating out. Nothing after it depends on it."
+fn taking_back(
+    head: &ChangeHead,
+    budget: &Budget,
+    outcome: Option<&Outcome>,
+    depends: &[ChangeHead],
+    month: kanz_core::Month,
+) -> String {
+    let word = if head.applied { "Undoing" } else { "Redoing" };
+    if head.automatic && head.applied {
+        return "The budget made this change itself.".to_owned();
+    }
+    let first = outcome.map(|outcome| format!("{word} {}.", moves(budget, &outcome.budget, month)));
+    let second = match depends.len() {
+        0 if outcome.is_none() => "It cannot go back as things are.".to_owned(),
+        0 => "Nothing after it depends on it.".to_owned(),
+        1 => "A later change depends on it.".to_owned(),
+        several => format!("{several} later changes depend on it."),
+    };
+    first.map_or(second.clone(), |first| format!("{first} {second}"))
+}

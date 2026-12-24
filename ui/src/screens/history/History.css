@@ -1,0 +1,128 @@
+.history {
+  margin-top: 10px;
+}
+.change-day {
+  font-size: 15px;
+  color: var(--slate);
+}
+.change-day.today {
+  color: var(--ink);
+  font-weight: 500;
+}
+.change-did {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 16.5px;
+}
+.row.selected .change-did {
+  font-weight: 600;
+}
+.change-did.undone {
+  color: var(--slate);
+}
+.change-did i {
+  margin-left: 10px;
+  font-size: 14px;
+  font-style: normal;
+}
+.change-time {
+  font-size: 14.5px;
+  color: var(--slate);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.history .word-button {
+  justify-self: end;
+}
+.change-none {
+  grid-column: 1 / -1;
+  min-height: 134px;
+}
+.change-later {
+  min-width: 0;
+}
+/* What is long scrolls in its column, so that the band keeps its height. */
+.change-list,
+.change-figures {
+  max-height: 135px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.change-list li {
+  height: 25px;
+  overflow: hidden;
+  font-size: 15px;
+  color: var(--slate);
+}
+.change-list button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  line-height: 24px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--off);
+  text-underline-offset: 3px;
+}
+.change-list button:hover {
+  text-decoration-color: currentColor;
+}
+.change-list button:focus-visible {
+  outline-offset: -2px;
+}
+.change-figures li {
+  display: grid;
+  grid-template-columns: minmax(0, 150px) minmax(0, 1fr) auto 18px auto;
+  align-items: center;
+  gap: 10px;
+  height: 27px;
+  border-top: 1px solid var(--line);
+  font-size: 15.5px;
+  white-space: nowrap;
+}
+.change-figures li:first-child {
+  border-top: 0;
+}
+.change-figures strong,
+.change-figures span,
+.change-figures b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.change-figures strong {
+  font-weight: 400;
+}
+.change-figures span {
+  font-size: 14px;
+  color: var(--slate);
+}
+.change-figures b {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.change-figures .after {
+  grid-column: -2;
+}
+.change-figures .bad {
+  color: var(--red);
+}
+.change-figures .icon {
+  color: var(--faint);
+}
+.change-choice {
+  display: grid;
+  gap: 5px;
+  justify-items: start;
+}
+@media (max-width: 1240px) {
+  .change-figures li {
+    grid-template-columns: minmax(0, 1fr) auto 18px auto;
+  }
+  .change-figures .change-of {
+    display: none;
+  }
+}

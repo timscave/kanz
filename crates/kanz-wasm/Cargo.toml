@@ -1,0 +1,32 @@
+[package]
+name = "kanz-wasm"
+description = "The rules in the page: the budget it holds, and what is shown before the server answers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# A small stand-in for the server, for the mock mode and the tests of the page.
+stand-in = []
+
+[dependencies]
+kanz-core.workspace = true
+# Without the schemas, which are half of its size.
+kanz-ops = { path = "../kanz-ops", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+jiff.workspace = true
+kanz-commands.workspace = true
+kanz-store.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

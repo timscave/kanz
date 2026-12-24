@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Family loan, strip</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>*{box-sizing:border-box}html,body{margin:0}p,h1,h2,h3,ul,figure{margin:0}ul{padding:0;list-style:none}button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}.ic{flex:none;display:block}
+
+:root{
+  /* Split: the family's ink and blue, a pale blue sidebar on a white page, Barlow Semi Condensed.
+     Layout: a 240 px sidebar (screens with icons, then the accounts) and the page. */
+  --bg:#FFFFFF; --side:#EEF3FD; --line:#E4E6EA; --ink:#1E2430; --slate:#5F6675; --blue:#2F6BF0; --red:#CC3828; --needs:#8A5A00;
+  --cond:"Barlow Semi Condensed",system-ui,sans-serif;
+  color-scheme:light;
+}
+body{background:var(--bg);color:var(--ink);font-family:var(--cond);font-size:15.5px;line-height:1.25;min-height:100vh}
+.app{display:grid;grid-template-columns:240px minmax(0,1fr);min-height:100vh}
+.side{background:var(--side);padding:20px 12px 12px;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:9px;font-size:21px;font-weight:700;letter-spacing:.01em;margin:0 0 16px 10px}
+.find{display:flex;align-items:center;gap:10px;font-size:16px;color:var(--slate);margin:0 0 12px;padding:6px 10px;border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);border-radius:6px;background:var(--bg)}
+.find kbd{font:inherit;font-size:13px;margin-left:auto}
+.nav{display:grid;gap:1px}
+.nav a,.low{display:flex;align-items:center;gap:11px;height:33px;padding:0 10px;border-radius:6px;font-size:17.5px;font-weight:500;color:var(--slate)}
+.nav a.on{color:var(--ink);font-weight:700;background:var(--bg)}
+.nav a b{margin-left:auto;font-size:13px;font-weight:700;color:#fff;background:var(--ink);border-radius:9px;padding:0 6px;line-height:18px}
+.cap{font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--slate);margin:18px 10px 8px;padding-top:16px;border-top:1px solid color-mix(in srgb,var(--ink) 14%,transparent)}
+.acc{display:grid;gap:7px;padding:0 10px}
+.acc a{display:flex;align-items:center;gap:9px;font-size:16px;white-space:nowrap}
+.acc a span{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:500}
+.acc a span.neg{color:var(--slate);font-weight:400}
+.acc .new{color:var(--slate);margin-top:3px}
+.sp{flex:1}
+main{padding:20px 36px 28px 28px;min-width:0}
+/* page header: the title, undo and redo, the one blue button, then a line of figures */
+.head{display:flex;align-items:center;gap:16px}
+.month{display:flex;align-items:center;gap:6px}
+.month h1{white-space:nowrap;font-size:32px;font-weight:700;letter-spacing:-.005em;line-height:1}
+.month button{color:var(--slate)}
+.sums{display:flex;align-items:baseline;gap:24px;margin:10px 0 0;font-size:16px;color:var(--slate);white-space:nowrap}
+.sums b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;margin-right:5px}
+.sums .bad,.sums .bad b{color:var(--red)}
+.sums .rta,.sums .rta b{color:var(--blue);font-weight:600}
+.sums .rta b{font-size:19px;font-weight:700}
+.tools{margin-left:auto;display:flex;align-items:center;gap:6px}
+.ib{display:grid;place-items:center;width:34px;height:34px}
+.ib.off{color:#B4B9C2}
+.add{white-space:nowrap;display:flex;align-items:center;gap:6px;height:36px;padding:0 15px;border-radius:5px;background:var(--blue);color:#fff;font-weight:600;font-size:16.5px}
+.btn{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;border:1px solid var(--ink);border-radius:5px;color:var(--ink);padding:4px 12px;font-size:16px;font-weight:600}
+.btn span{font-weight:400;color:var(--slate);font-variant-numeric:tabular-nums}
+
+.sums{margin-left:0}
+.sums .need,.sums .need b{color:var(--needs)}
+.bar{display:flex;align-items:center;gap:18px;margin:18px 0 4px;padding-top:12px;border-top:1px solid var(--ink)}
+.bar a{font-size:16px;font-weight:500;color:var(--slate)}
+.bar a.on{color:var(--ink);font-weight:700;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:5px}
+.bar a i{font-style:normal;margin-left:5px}
+.bar .act{margin-left:auto;display:flex;gap:8px;align-items:center}
+.bar .act .btn{color:var(--ink);font-weight:600;text-decoration:none}
+.g{display:flex;align-items:center;gap:9px;padding:15px 0 6px;font-size:15px;font-weight:700;letter-spacing:.05em;text-transform:uppercase}
+.g>span{margin-left:auto;font-weight:500;letter-spacing:0;text-transform:none;color:var(--slate);font-variant-numeric:tabular-nums}
+.g>em{font-style:normal;font-weight:500;letter-spacing:0;text-transform:none;color:var(--slate)}
+.r{display:grid;align-items:center;gap:14px;height:31px;border-top:1px solid var(--line)}
+.r .n{font-size:16.5px;font-weight:500;white-space:nowrap}
+.r.sel{background:var(--side);margin:0 -10px;padding:0 10px;border-radius:6px;border-top-color:transparent}
+.r.sel .n{font-weight:700}
+.r.sel+.r{border-top-color:transparent}
+.r>b{font-size:16.5px;font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+.r>b.neg{font-weight:400;color:var(--slate)}
+.r .v{font-size:15.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.r .v.s{color:var(--slate)}
+.r .v.e{text-align:right}
+.r em{font-style:normal;font-size:14px;color:var(--needs);white-space:nowrap}
+.r em.q{color:var(--slate)}
+/* a track: the outline is the whole amount, the filled part is the share saved or paid */
+.b{position:relative;height:12px;border-radius:2px;flex:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--h) 60%,var(--bg))}
+.b i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:var(--h)}
+.btn.quiet{border-color:transparent;padding-left:4px;padding-right:4px;color:var(--slate);font-weight:500}
+.btn.go{background:var(--ink);color:#fff}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.hint{font-size:14.5px;color:var(--slate)}
+.hint b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.lbl{font-size:14.5px;color:var(--slate)}
+.lbl.need{color:var(--needs)}
+.field{display:inline-flex;align-items:center;gap:8px;border:1px solid color-mix(in srgb,var(--ink) 34%,transparent);border-radius:5px;padding:3px 10px;font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;min-width:130px;justify-content:space-between;white-space:nowrap}
+.field.on{border:1.5px solid var(--blue)}
+.field span{font-weight:400;font-size:13.5px;color:var(--slate)}
+.field .ic{color:var(--slate)}
+.figs{display:flex;gap:20px;font-size:15.5px;color:var(--slate);white-space:nowrap}
+.figs b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums;margin-left:4px}
+.cap2{font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--slate)}
+.cap2 span{font-weight:500;letter-spacing:0;text-transform:none;margin-left:6px}
+.tx{display:grid}
+.tx div{display:flex;align-items:center;gap:10px;height:27px;border-top:1px solid var(--line);font-size:15.5px;white-space:nowrap}
+.tx div span{flex:1;color:var(--slate);font-size:14px}
+.tx div b{font-weight:500;font-variant-numeric:tabular-nums}
+/* the band at the bottom of the window, as on Budget */
+.app.fixed{height:100vh;min-height:0}
+.app.fixed main{padding:0;display:flex;flex-direction:column;height:100vh}
+.app.fixed .scroll{flex:1;overflow:hidden;padding:20px 36px 12px 28px}
+.band{position:relative;border-top:1px solid var(--ink);padding:14px 36px 16px 28px;display:grid;grid-template-columns:300px minmax(0,1fr) 250px;gap:0 28px;align-items:start;background:var(--bg)}
+.band .btn{font-size:15px;padding:3px 9px}
+.band>div{display:grid;gap:9px;align-content:start}
+.band h2{display:flex;align-items:baseline;gap:10px;font-size:22px;font-weight:700;line-height:1.1}
+.band h2 span{font-size:14.5px;font-weight:500;color:var(--slate)}
+.band h2 b{margin-left:auto;font-variant-numeric:tabular-nums}
+.band .x{position:absolute;right:8px;top:8px;color:var(--slate)}
+/* an account selected in the sidebar */
+.acc a.on{background:var(--bg);margin:-4px -10px;padding:4px 10px;border-radius:6px;font-weight:700}
+.acc a.on span{font-weight:600;color:var(--ink)}
+
+.sums span.t b{margin:0 0 0 5px}
+.strip{display:flex;height:30px;margin-top:16px;border-radius:2px;overflow:hidden;background:color-mix(in srgb,var(--h) 24%,var(--bg))}
+.strip i{background:var(--h)}
+.key{display:flex;justify-content:space-between;margin-top:6px;font-size:14.5px;color:var(--slate);white-space:nowrap}
+.key b{color:var(--ink);font-weight:600;margin-right:6px}
+.key span{font-variant-numeric:tabular-nums}
+.chart{margin-top:10px;display:block}
+.chart text{font-family:var(--cond);font-size:14px;fill:var(--slate)}
+.chart .k{fill:var(--ink);font-weight:600}
+.chart text.bl{fill:var(--blue);font-weight:600}
+.two{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:0 44px;align-items:start;margin-top:18px;padding-top:4px;border-top:1px solid var(--ink)}
+.two .g{height:44px;padding:0;align-items:center}
+.two .g .btn{margin-left:auto;letter-spacing:0;text-transform:none;font-size:15px;padding:3px 10px}
+.set{display:grid;grid-template-columns:150px minmax(0,1fr) auto;align-items:center;gap:12px;height:38px;border-top:1px solid var(--line);font-size:16px;white-space:nowrap}
+.set.w{grid-template-columns:200px minmax(0,1fr) auto}
+.set>span:first-child{font-weight:500}
+.set .d{color:var(--slate);font-size:15px}
+.set .d.need{color:var(--needs)}
+.set>b{font-weight:600;font-variant-numeric:tabular-nums}
+.res{display:flex;align-items:center;gap:14px;margin-top:10px;padding:10px 0 0;border-top:1px solid var(--line);font-size:16px;line-height:1.35}
+.res b{font-weight:700}
+.res .hint{display:block}
+.res .btn{margin-left:auto;font-size:15px}
+.pay{display:grid;gap:9px;padding:10px 0 14px;border-top:1px solid var(--line)}
+.pay .hint.need{color:var(--needs)}
+.tx div{height:31px}
+.more{display:block;margin-top:8px;font-size:15px;color:var(--slate);text-decoration:underline;text-underline-offset:3px}
+</style></head><body><div class="app"><aside class="side">
+    <div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="24" height="24" role="img" aria-label="Scale"><path d="M11 39L53 27" fill="none" stroke="#1E2430" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="47" cy="13" r="7" fill="#2F6BF0"/><circle cx="32" cy="51" r="7" fill="#1E2430"/></svg>Kanz</div>
+    <div class="find"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></svg>Search<kbd>Ctrl K</kbd></div>
+    <nav class="nav"><a><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5"/><path d="M6.5 9.5V20h11V9.5"/><circle fill="currentColor" cx="12" cy="14.6" r="2" stroke="none"/></svg>Home<b>9</b></a><a><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h8"/><path d="M4 18h12"/><circle fill="currentColor" cx="16.6" cy="12" r="2" stroke="none"/></svg>Budget</a><a><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h12v17l-2-1.6-2 1.6-2-1.6-2 1.6-2-1.6-2 1.6z"/><path d="M9.5 8.3h5"/><circle fill="currentColor" cx="12" cy="13.1" r="2" stroke="none"/></svg>Spending</a><a><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle fill="currentColor" cx="12" cy="12" r="2.5" stroke="none"/></svg>Goals</a><a><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18.5 9.5 12l4 3 3.6-4.6"/><circle fill="currentColor" cx="19.2" cy="7" r="2" stroke="none"/></svg>Reports</a><a><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 8-8 8.6 8.6 0 0 0-5.9 2.4L4 8.5"/><path d="M4 4v4.5h4.5"/><circle fill="currentColor" cx="12" cy="12" r="2" stroke="none"/></svg>History</a></nav>
+    <div class="cap">Accounts</div>
+    <div class="acc"><a>Cash<span>1 750.00</span></a><a>Current account<span>14 320.00</span></a><a>Savings<span>32 000.00</span></a><a>Car loan<span class="neg">−48 500.00</span></a><a class="on">Family loan<span class="neg">−15 000.00</span></a><a>Lent to a friend<span>3 000.00</span></a><a class="new"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add account</a></div>
+    <div class="sp"></div>
+    <a class="low"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h8.5"/><path d="M11.5 16.5H20"/><circle fill="currentColor" cx="17.4" cy="7.5" r="2.1" stroke="none"/><circle cx="6.6" cy="16.5" r="2.1" fill="currentColor" stroke="none"/></svg>Settings</a>
+  </aside><main><div class="head"><div class="month"><h1>Family loan</h1></div><div class="tools"><button class="ib" aria-label="Undo"><svg class="ic" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg></button><button class="ib off" aria-label="Redo"><svg class="ic" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/></svg></button><button class="add"><svg class="ic" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>Add transaction</button></div></div>
+    <div class="sums"><span><b>15 000.00</b>still owed</span><span><b>5 000.00</b>paid of 20 000.00</span><span>no interest</span></div>
+    <div class="strip" style="--h:#BC4A22"><i style="width:25%"></i></div>
+  <div class="key"><span><b>Paid</b>5 000.00</span><span><b>Still owed</b>15 000.00</span></div>
+    <div class="two"><div><div class="g">Plan</div><div class="set"><span>Owed to</span><span class="d"></span><b>A relative</b></div><div class="set"><span>Target</span><span class="d">From Family loan, to finish by Jun 2027</span><b>2 143.00 a month</b></div><div class="set"><span>This month</span><span class="d">1 500.00 assigned</span><span class="d need">643.00 more needed</span></div><div class="set w"><span>Pay a set amount instead</span><span class="d">See when it would end</span><span class="field on" style="min-width:120px">3 000.00<span>MAD</span></span></div><div class="res"><div><b>Done May 2027</b><span class="hint">5 payments of 3 000.00</span></div></div></div>
+    <div><div class="g">Payments<a class="btn">Record a payment</a></div>
+      <div class="tx"><div data-item>Payment from Current account<span>2 Nov</span><b>5 000.00</b></div><div data-item>Borrowed<span>13 Oct</span><b>−20 000.00</b></div></div></div></div></main></div></body></html>

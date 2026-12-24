@@ -1,0 +1,318 @@
+<header class="band">
+  <div class="wrap">
+    <div class="meta">Product design · envelope budgeting app · December 2026</div>
+    <h1>A budget app built for you, with a hidden door for your agents</h1>
+    <p class="lead">One person, one budget, one always-on server written in Rust. You use a web app made for people, on your phone or any computer. Your agents reach the same server over MCP and never appear in the app. What they change shows up like any change you made, and you undo it the same way.</p>
+    <ul class="doors"><li><b>Web app</b> for you, on any device</li><li><b>MCP</b> for agents, not shown in the app</li><li><b>HTTP API</b> for scripts and shortcuts</li></ul>
+  </div>
+</header>
+
+<nav class="top" aria-label="Sections">
+  <a href="#web">Mockups</a><a href="#look">Design system</a><a href="#decide">Decisions</a><a href="#arch">Architecture</a><a href="#stack">Rust and TypeScript</a><a href="#mcp">Agent interface</a><a href="#tools">Operations</a><a href="#guard">Guardrails</a><a href="#flows">Workflows</a><a href="#consistency">Consistency</a><a href="#cli">Admin CLI</a><a href="#reach">Reaching it</a><a href="#model">Data model</a><a href="#build">Build order</a><a href="#reqs">Requirements</a>
+</nav>
+
+<main>
+<section class="band" id="web">
+  <div class="wrap">
+    <h2>The app, on a computer and on a phone</h2>
+    <p>These mockups work, and they share one budget. Open a row to cover overspending or give a transaction its category. Press Ctrl K to jump to an account. Add a transaction with a sum like 120+35.50, reconcile, change a goal's date, or type an extra amount on the car loan to see the new payoff date. Everything can be undone from the notice, the arrows by the title or History.</p>
+    <p class="mute small">Kanz is a working name, and the amounts are examples.</p>
+    <div class="trybar">
+      <label class="sw" for="offline"><input type="checkbox" id="offline" role="switch"> The phones are offline</label>
+      <button class="btnq" id="reset" type="button">Start the mockups again</button>
+    </div>
+    <div class="mocklabel"><h3>Desktop</h3></div>
+    <div class="deskscroll"><div class="k-browser">
+      <div class="k-chrome"><div class="k-dots"><i></i><i></i><i></i></div><div class="k-url" id="k-url"></div></div>
+      <div id="k-desk" data-frame="d"></div>
+    </div></div>
+    <div class="mocklabel"><h3>Phone</h3><span class="mute small">Each phone keeps its own screen, so you can compare them.</span></div>
+    <div class="phones">
+      <div><div class="k-ph"><div class="k-ps" id="k-p0" data-frame="p0"></div></div><div class="phonecap">Home: what to do, opened in place, then a goal and pins</div></div>
+      <div><div class="k-ph"><div class="k-ps" id="k-p1" data-frame="p1"></div></div><div class="phonecap">Budget: a line under every bar says what it means</div></div>
+      <div><div class="k-ph"><div class="k-ps" id="k-p2" data-frame="p2"></div></div><div class="phonecap">Add: a keypad that adds up receipts, and it works offline</div></div>
+      <div><div class="k-ph"><div class="k-ps" id="k-p3" data-frame="p3"></div></div><div class="phonecap">Reports: drill from all spending down to one transaction</div></div>
+      <div><div class="k-ph"><div class="k-ps" id="k-p4" data-frame="p4"></div></div><div class="phonecap">Goals: each one works out its own monthly amount; change the date and see it move</div></div>
+      <div><div class="k-ph"><div class="k-ps" id="k-p5" data-frame="p5"></div></div><div class="phonecap">Loans: what is left, the payoff date, and what paying more would save</div></div>
+    </div>
+      <details class="lean"><summary>What we took from YNAB, and what we left out</summary>
+      <div class="leancols"><div><h4>Kept, because it is used every day</h4><ul>
+        <li>Overspending on Home and as a tab in Budget, with Cover one tap away</li>
+        <li>A status line on every category bar: "Overspent: 420.00 of 300.00", "250.00 more needed by the 31st", "Fully spent"</li>
+        <li>Transactions grouped by day, with category, memo and a cleared mark</li>
+        <li>Cleared + uncleared = working balance above a register</li>
+        <li>Undo and Redo beside the page title, not only in a menu</li>
+        <li>A keypad for amounts on the phone, with sums</li>
+        <li>Spending you can drill into, with trends and an income line</li>
+        <li>Goals that work out their own monthly amount, and loans with a payoff date</li>
+      </ul></div><div><h4>Left out on purpose</h4><ul>
+        <li>Age of Money, and a net worth report tab: net worth is one line on Accounts</li>
+        <li>Referral and gift offers, tips, videos and a "For you" feed</li>
+        <li>Mascots and greetings on Home; Home is a to-do list</li>
+        <li>Seven quick-assign variants; two remain (fund targets, cover overspending)</li>
+        <li>Snoozed and overfunded filters, month notes, a donut chart</li>
+        <li>Bank connections, and with them the sync errors</li>
+      </ul></div></div>
+    </details>
+  </div>
+</section>
+
+<section class="band" id="look">
+  <div class="wrap">
+    <h2>What it takes from MoreCode</h2>
+    <p>The colours, fonts, corners and spacing are MoreCode's Paper theme, light and dark. The screens follow its rules too, so the two apps feel like one family.</p>
+    <div class="scroll"><table class="stack"><thead><tr><th>MoreCode</th><th>Here</th></tr></thead><tbody id="lookBody"></tbody></table></div>
+    <p class="mute small" style="margin-top:14px">MoreCode has no phone design, so the phone screens are my extension of it: the same rows on two lines, 44px targets, and a tab bar in the sidebar's colours.</p>
+  </div>
+</section>
+
+<section class="band" id="decide">
+  <div class="wrap">
+    <h2>Eight decisions shape everything else</h2>
+    <ul class="strips" id="decisions"></ul>
+  </div>
+</section>
+
+<section class="band" id="arch">
+  <div class="wrap">
+    <h2>Every door calls the same commands</h2>
+    <p>The web app, the MCP tools and the HTTP API are thin layers over one command layer in Rust, generated from one registry. The admin CLI sits beside them on the server, for running it rather than for budgeting. A tool is never its own code path, so an agent and the app can't disagree about what "move money" does. Every change goes through the same guardrails, budget rules and change log, whoever makes it.</p>
+    <div class="arch">
+      <div class="col"><h3>Where you are</h3>
+        <div class="box"><b>You, in a browser</b><span>Phone, laptop, work PC</span></div>
+        <div class="box"><b>Agent on your phone</b><span>An assistant’s app, through a remote connector</span></div>
+        <div class="box"><b>Agent on a computer</b><span>Coding agents, desktop assistants, scripts</span></div>
+        <div class="box"><b>You, on the server</b><span>A shell over SSH or on the machine itself</span></div>
+      </div>
+      <div class="arr" aria-hidden="true">→</div>
+      <div class="col"><h3>Doors</h3>
+        <div class="box"><b>Web app and HTTP API</b><span>Passkey sign-in; tokens for scripts</span></div>
+        <div class="box"><b>MCP, remote</b><span>Streamable HTTP at <code>/mcp</code>, OAuth 2.1</span></div>
+        <div class="box"><b>MCP, local</b><span>stdio, for agents on the same machine</span></div>
+        <div class="box"><b>Admin CLI</b><span><code>kanz</code> in a shell on the server; never on the network</span></div>
+      </div>
+      <div class="arr" aria-hidden="true">→</div>
+      <div class="col"><h3>One Rust binary</h3>
+        <div class="core">
+          <div><b>Guardrails</b><span>Limits per call, what MCP may never do</span></div>
+          <div><b>Command registry</b><span>add, assign, move, reconcile… each declared once; API routes and MCP tools are generated from it</span></div>
+          <div><b>Budget rules</b><span>Pure crate: Activity, Available, Ready to Assign, targets</span></div>
+          <div><b>SQLite</b><span>One file, money in i64 milliunits, change log</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="stack">
+  <div class="wrap">
+    <h2>Rust for the whole backend, TypeScript for the web app, the same layout as MoreCode</h2>
+    <p>MoreCode already has this split and has proved it: a Cargo workspace of crates with axum, rusqlite and rmcp, and a React and Vite app whose API types are generated from the server's OpenAPI document. Reusing it means the same tooling, the same Paper theme files and the same habits.</p>
+    <div class="two">
+      <div>
+        <h3>Backend, a Cargo workspace</h3>
+        <div class="scroll"><table class="stack"><thead><tr><th>Crate</th><th>What it holds</th></tr></thead><tbody id="crates"></tbody></table></div>
+      </div>
+      <div>
+        <h3>Frontend, <code>ui/</code></h3>
+        <div class="scroll"><table class="stack"><thead><tr><th>Piece</th><th>Choice</th></tr></thead><tbody id="front"></tbody></table></div>
+      </div>
+    </div>
+    <h3 style="margin-top:26px">How the two meet</h3>
+    <div class="phases" id="contract"></div>
+    <p class="mute small" style="margin-top:12px">Versions are the ones MoreCode pins today (axum 0.8, rusqlite 0.43 with bundled SQLite, rmcp 3.13, utoipa 6, React 19). Check them again when you start.</p>
+  </div>
+</section>
+
+<section class="band" id="mcp">
+  <div class="wrap">
+    <h2>The hidden door: an MCP interface designed for agents</h2>
+    <p>The app never shows it, but it is still designed with care. Most daily recording happens here.</p>
+    <div class="chatrow"><ul class="princ" id="principles"></ul>
+    <div class="chat" aria-label="Example conversation with an agent">
+        <div class="top"><span>Example conversation</span><span>Tue 15 Dec</span></div>
+        <div class="msg you">Paid 120 at Marché central for groceries, cash</div>
+        <div class="tool">add_transaction</div>
+        <div class="msg bot">Done. Groceries has 340 MAD left for December.</div>
+        <div class="msg you">Can I buy a 2 000 MAD jacket this month?</div>
+        <div class="tool">get_overview · get_category</div>
+        <div class="msg bot">Clothing has 450. Vacation has 6 200 and isn't due until August. Move 1 550 from Vacation?</div>
+        <div class="msg you">Yes</div>
+        <div class="tool">move_money</div>
+        <div class="msg bot">Moved. Vacation is at 4 650. If you change your mind, it's in History in the app.</div>
+    </div></div>
+  </div>
+</section>
+
+<section class="band" id="tools">
+  <div class="wrap">
+    <h2>Twenty-two operations, the same in the API and in MCP</h2>
+    <p>Each operation is declared once in the command registry. The MCP tool and the HTTP route are generated from it, so they have the same name, take the same input and return the same result. A script with a token and an agent over MCP can do exactly the same things. The annotation column is what the tool declares to agents: read tools say <code>readOnlyHint</code>, deletes say <code>destructiveHint</code>. Resources and prompts are MCP's way of serving text; each resource is also a GET route.</p>
+    <div class="scroll">
+    <table class="stack">
+      <thead><tr><th>Operation and MCP tool</th><th>HTTP API</th><th>What it does</th><th>Annotation</th></tr></thead>
+      <tbody id="toolBody"></tbody>
+    </table>
+    </div>
+    <div class="two" style="margin-top:30px">
+      <div>
+        <h3>Resources</h3>
+        <ul id="resList"></ul>
+        <h3 style="margin-top:18px">Prompts</h3>
+        <ul id="promptList"></ul>
+      </div>
+      <div>
+        <h3>What a write returns</h3>
+        <p class="small mute">Example result of <code>add_transaction</code>, the same from <code>POST /v1/transactions</code> and from the MCP tool. The agent repeats it as is and does no arithmetic of its own. The app's notice after a change shows the same <code>did</code> text.</p>
+        <button class="copy" id="copyJson">Copy</button>
+        <pre id="json">{
+  "status": "applied",
+  "change": "ch_01JF8Q2V",
+  "did": "Added −120.00 at Marché central in Groceries",
+  "matched": { "payee": "Marché central (exact)", "category": "Groceries (from payee history)" },
+  "effect": {
+    "Groceries": { "available": "460.00 → 340.00 MAD" },
+    "Cash": { "balance": "1 870.00 → 1 750.00 MAD" },
+    "ready_to_assign": "unchanged"
+  },
+  "undo": { "tool": "undo", "change": "ch_01JF8Q2V" }
+}</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="guard">
+  <div class="wrap">
+    <h2>No approvals: agents act, the server sets the limits, and you can undo</h2>
+    <p>Agents don't ask before they act, and nothing waits in the app for you to approve. Three things keep that safe. Every change can be undone. A short list of things is never possible through MCP. And limits are set in a config file, not on a screen.</p>
+    <div class="lanes">
+      <div class="lane"><h3><span class="pol auto">Through MCP</span></h3><ul><li>Record, edit, categorise, split, delete transactions</li><li>Transfer, assign, move money, fill targets</li><li>Reconcile, notes, targets, new categories</li><li>Undo and redo any change</li></ul></div>
+      <div class="lane"><h3><span class="pol ask">Limited in config</span></h3><ul><li>Up to 5 000 MAD per call</li><li>Up to 50 rows in one bulk change</li><li>120 calls an hour, then it slows down</li><li>Over a limit, the agent is told to ask you to do it in the app</li></ul></div>
+      <div class="lane"><h3><span class="pol never">Web app only</span></h3><ul><li>Passkeys, recovery code, sign-out</li><li>Connected apps: see and revoke</li><li>Export everything, delete the budget</li><li>Delete an account that has transactions</li></ul></div>
+    </div>
+    <div class="two" id="guardList"></div>
+  </div>
+</section>
+
+<section class="band" id="flows">
+  <div class="wrap">
+    <h2>Every workflow as a state machine: no dead ends, and a way back from every change</h2>
+    <p>Each thing you, or an agent through MCP, can change has a small state machine below. The page checks every machine for three things as it loads:</p>
+    <ul>
+      <li><b>No dead ends.</b> Every state has an exit you can take.</li>
+      <li><b>A way back.</b> Every transition that moves money, or that you could regret, has a path back.</li>
+      <li><b>No traps set by agents.</b> No state can only be left by an agent.</li>
+    </ul>
+    <p>The diagrams and the checks are drawn from the same definitions, so they cannot disagree. In the code, the same definitions become <code>proptest-state-machine</code> tests in the Rust crates.</p>
+    <div class="verdict" id="verdict"></div>
+    <div class="legend"><span><i style="background:var(--oksoft)"></i>in effect</span><span><i style="background:var(--warnsoft)"></i>waiting or in progress</span><span><i style="background:var(--badsoft)"></i>removed, can be brought back</span><span><i style="background:var(--card)"></i>neutral</span><span>Labels say who acts: you, an agent, or auto (a timer or the server)</span></div>
+    <div id="machines"></div>
+    <h3 style="margin-top:28px">Rules that come out of the analysis</h3>
+    <div class="two" id="flowrules"></div>
+  </div>
+</section>
+
+<section class="band" id="consistency">
+  <div class="wrap">
+    <h2>Consistency is a feature: same numbers, same words, same behaviour</h2>
+    <p>A budget is only useful if you trust it. Trust goes the first time the phone and the laptop disagree, or the app and an agent call the same thing by two names. These rules are written down, and tests check them.</p>
+    <div class="two">
+      <div><h3>The same numbers everywhere</h3><ul id="consNumbers"></ul></div>
+      <div><h3>The same behaviour after every change</h3><ul id="consBehave"></ul></div>
+    </div>
+    <h3 style="margin-top:26px">The same words everywhere</h3>
+    <p class="mute small">One glossary file in the repository. The app's labels, the operation names, the result fields and the CLI all use it, and a lint test fails on a word from the last column.</p>
+    <div class="scroll"><table class="stack"><thead><tr><th>Thing</th><th>In the app</th><th>API and MCP</th><th>Never called</th></tr></thead><tbody id="glossBody"></tbody></table></div>
+  </div>
+</section>
+
+<section class="band" id="cli">
+  <div class="wrap">
+    <h2>An admin CLI for running the server</h2>
+    <p>Budgeting happens in the app, the API and MCP. Running the server happens in a shell, with <code>kanz</code>. It opens the database directly, so it needs nothing from the network, and it is the way back in when every passkey is lost.</p>
+    <div class="scroll"><table class="stack"><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody id="cliBody"></tbody></table></div>
+    <ul class="princ" id="cliRules" style="margin-top:22px"></ul>
+  </div>
+</section>
+
+<section class="band" id="reach">
+  <div class="wrap">
+    <h2>Cloud agents need a public door; the app can stay private</h2>
+    <p>An agent in an app on your phone doesn't call the server from your phone. Its connector calls from the provider's servers, which can't see your Tailscale network. So only <code>/mcp</code> has to be reachable on the internet, behind OAuth. The web app can stay on Tailscale.</p>
+    <div class="scroll">
+    <table class="stack">
+      <thead><tr><th>Who connects</th><th>How</th><th>Exposure</th></tr></thead>
+      <tbody id="reachBody"></tbody>
+    </table>
+    </div>
+    <p class="small mute" style="margin-top:12px">Connecting a cloud agent opens one page from the server: sign in with your passkey and allow. That consent page is the only screen an agent ever causes. A tunnel such as Cloudflare Tunnel or Tailscale Funnel publishes <code>/mcp</code> without opening a port on your router.</p>
+  </div>
+</section>
+
+<section class="band" id="model">
+  <div class="wrap two">
+    <div>
+      <h2>Data model: one user, no approvals</h2>
+      <p>The budgeting entities stay as they were: Budget (one row), Account, DebtTerm, CategoryGroup, Category, Target, MonthBudget, CategoryMonth, Payee, Transaction, Subtransaction, ScheduledTransaction and Reconciliation. Money is <code>i64</code> milliunits, dates are plain calendar dates, and Activity and Available are computed on read.</p>
+      <h3 style="margin-top:20px">Removed</h3>
+      <ul class="dropped"><li>Member, Invite, roles <span>one user</span></li><li>Policy, per-agent limits <span>limits live in the config file</span></li><li>Pending, rejected and expired changes <span>no approvals</span></li><li>YnabSyncState, Device <span>from earlier plans</span></li></ul>
+    </div>
+    <div>
+      <h3>Added or changed</h3>
+      <div class="scroll">
+      <table class="stack">
+        <thead><tr><th>Entity</th><th>Main fields</th></tr></thead>
+        <tbody id="entBody"></tbody>
+      </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="build">
+  <div class="wrap">
+    <h2>Build order: useful through an agent from the second phase</h2>
+    <p>The budget rules come first, as a pure crate with property tests. Local MCP comes before any screen, so you can budget through an agent early. Then the HTTP API and the web app.</p>
+    <div class="phases" id="phaseList"></div>
+  </div>
+</section>
+
+<section class="band" id="reqs">
+  <div class="wrap">
+    <h2>Requirements, revised</h2>
+    <p class="mute">The budgeting core is kept. The agent interface, guardrails, web app and stack requirements are new or rewritten, and marked.</p>
+    <div class="filters" role="group" aria-label="Filter requirements">
+      <button class="chip" id="f-all" data-p="" aria-pressed="true">All</button>
+      <button class="chip" id="f-M" data-p="M" aria-pressed="false">Must</button>
+      <button class="chip" id="f-S" data-p="S" aria-pressed="false">Should</button>
+      <button class="chip" id="f-L" data-p="L" aria-pressed="false">Later</button>
+      <button class="chip" id="f-new" data-p="new" aria-pressed="false">New only</button>
+      <select id="area" aria-label="Area"><option value="">Every area</option></select>
+      <input type="search" id="q" placeholder="Search requirements" aria-label="Search requirements">
+    </div>
+    <div class="count" id="count"></div>
+    <div class="scroll">
+    <table class="stack">
+      <thead><tr><th>ID</th><th>Requirement</th><th>P</th></tr></thead>
+      <tbody id="frBody"></tbody>
+    </table>
+    </div>
+    <h3 style="margin-top:30px">Dropped</h3>
+    <ul class="dropped">
+      <li>Family members, roles, invites, personal budgets <span>one user for now</span></li>
+      <li>A shared server for many families with end-to-end encryption <span>not now</span></li>
+      <li>Agent approvals, the approval inbox, per-agent policies, the Agents screen <span>agents are invisible in the app</span></li>
+      <li>YNAB import, sync, comparison and compatible paths <span>from the first plan</span></li>
+      <li>Backup and restore drills <span>set aside for now</span></li>
+    </ul>
+  </div>
+</section>
+
+</main>
+<footer class="band">
+  <div class="wrap">
+    <p>One user, one budget, one Rust server. You use the web app; agents use MCP and stay out of sight. Every change, from either side, can be undone in History.</p>
+    <p class="mute small">The MCP features named here (Streamable HTTP, OAuth 2.1, tool annotations, structured output) come from the 2025 versions of the spec, and clients differ in what they support. The Rust and TypeScript choices follow the MoreCode repository on this machine.</p>
+  </div>
+</footer>

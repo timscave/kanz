@@ -4,38 +4,3 @@
   gap: 0 44px;
   align-items: start;
 }
-.transaction-day {
-  font-variant-numeric: tabular-nums;
-  font-size: 15px;
-  color: var(--slate);
-}
-.transaction-day.today {
-  color: var(--ink);
-  font-weight: 500;
-}
-.transaction-category {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 15.5px;
-}
-.transaction-category.other {
-  color: var(--slate);
-}
-.transaction-category .icon {
-  color: var(--faint);
-}
-.transaction-category.none {
-  color: var(--needs);
-  font-weight: 500;
-}
-.transaction-account {
-  font-size: 15px;
-  color: var(--slate);
-}
-.transaction-form {
-  display: grid;
-  grid-template-columns: 1.25fr 1.25fr 1fr;
-  gap: 8px 12px;
-}

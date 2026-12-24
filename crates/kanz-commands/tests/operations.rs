@@ -460,6 +460,7 @@ fn overspending_is_covered_from_where_it_is_said() {
     let budget = Budget::sample();
     let one = budget.done("get_category", json!({"category": "Eating out"}));
     assert_eq!(text(&one["overspent"]), "120.00");
+    assert_eq!(one["spent_text"], "420.00 spent of 300.00");
     assert_eq!(
         one["if_left"],
         "Left as it is, it comes out of January’s Ready to assign."

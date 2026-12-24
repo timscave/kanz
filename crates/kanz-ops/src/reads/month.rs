@@ -346,6 +346,8 @@ pub struct CategoryDetail {
     pub note: String,
     /// The months in which something was assigned or happened, newest first, a year at most.
     pub history: Vec<PastMonth>,
+    /// "420.00 spent of 300.00": of what was left from the month before and what was assigned.
+    pub spent_text: String,
     /// What it takes to cover it, above zero. Zero when it is not overspent.
     pub overspent: Amount,
     /// For an overspent category, where the money comes from when nobody covers it.
@@ -374,6 +376,14 @@ fn get_category(input: GetCategoryInput, context: &Context<'_>) -> Result<Catego
     let category = category(budget, &input.category)?;
     let view = context.category_view(category, month);
     let overspent = budget.category_month(category.id, month).overspent();
+    let had = view.carried.money() + view.assigned.money();
+    let spent_text = format!(
+        "{} spent of {}",
+        context
+            .amount((-view.activity.money()).max(Money::ZERO))
+            .text,
+        context.amount(had).text
+    );
     let if_left = overspent.is_positive().then(|| {
         let next = kanz_core::month_name(month.next());
         format!("Left as it is, it comes out of {next}’s Ready to assign.")
@@ -419,6 +429,7 @@ fn get_category(input: GetCategoryInput, context: &Context<'_>) -> Result<Catego
         month,
         note: category.note.clone(),
         history,
+        spent_text,
         overspent: context.amount(overspent),
         if_left,
         cover_from,

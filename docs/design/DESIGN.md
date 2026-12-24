@@ -125,3 +125,4 @@ Where the mocks leave a question open, or a mock cannot be right, the answer is 
 |---|---|
 | [#57](https://github.com/timscave/kanz/issues/57) | Savings holds 35 043.00 in the sample, so that the budget adds up, and December has more transactions than the mocks list. |
 | [#58](https://github.com/timscave/kanz/issues/58) | What a reconciled transaction lets change, which categories Cover suggests, moving more than a category has, the average month, what waits to be reconciled, and what a new budget starts with. |
+| [#66](https://github.com/timscave/kanz/issues/66) | What each screen does where the mocks say nothing. |

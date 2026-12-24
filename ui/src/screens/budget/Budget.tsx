@@ -10,7 +10,6 @@ import { EmptyState } from "../../parts/EmptyState";
 import { Segmented } from "../../parts/Fields";
 import type { HeaderFigure } from "../../parts/Header";
 import { List } from "../../parts/List";
-import { Strip } from "../../parts/Strip";
 import {
   type CategoryView,
   type GroupView,
@@ -27,6 +26,7 @@ import { inColumns } from "./columns";
 import { Leaves } from "./forms";
 import { FigureHeads, Group, type Look } from "./Groups";
 import { useKept } from "./kept";
+import { MonthStrip } from "./MonthStrip";
 import "./Budget.css";
 
 const SHOWN: Readonly<Record<Show, (category: CategoryView) => boolean>> = {
@@ -99,7 +99,7 @@ interface MonthProps {
 }
 
 function Month({ view, address }: MonthProps) {
-  const { month, groups, counts, strip, to_fund, overspent } = view;
+  const { month, groups, counts, to_fund, overspent } = view;
   const { show, open, go } = address;
   const names = useMonth(month);
   const navigate = useNavigate();
@@ -149,16 +149,6 @@ function Month({ view, address }: MonthProps) {
   const onOpen = useCallback((id: number) => void latest.current.openCategory(id), []);
   const onFold = useCallback((id: number) => latest.current.fold(id), []);
 
-  const parts = useMemo(
-    () =>
-      strip.map((part) => ({
-        name: part.group?.name ?? `${part.groups} smaller group${part.groups === 1 ? "" : "s"}`,
-        colour: part.colour ?? undefined,
-        had: part.assigned,
-        spent: part.spent,
-      })),
-    [strip],
-  );
   const covering = usePreview("cover_overspending", overspent.milli > 0 ? { month } : undefined);
   const funding = usePreview("fund_targets", to_fund.milli > 0 ? { month } : undefined);
 
@@ -216,7 +206,7 @@ function Month({ view, address }: MonthProps) {
         onNext={next}
         figures={figuresOf(view)}
       />
-      <Strip parts={parts} readyToAssign={view.ready_to_assign.amount} />
+      <MonthStrip month={view} />
       {isEmpty ? (
         <EmptyState
           sentence="There are no categories yet."

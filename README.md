@@ -3,4 +3,61 @@
 A personal budgeting app for the desktop, in the style of envelope budgeting: every amount gets a
 job, categories roll over, and goals and loans are part of the budget.
 
-It is being built. Nothing can be installed yet.
+![Home, with what there is to do and one overspent category open](docs/pictures/home.png)
+
+- **Home** lists what needs doing, and each thing is settled there: a transaction without a category,
+  a category that is overspent, a target to fund, an account to reconcile.
+- **Budget** shows a month as bars or as figures.
+- **Goals** says what each one needs every month, and when a loan is paid off.
+- **History** keeps every change, and each one can be undone.
+- **Everything works from the keyboard.** Ctrl K finds any screen, category, payee or action.
+
+There is no account to make and nothing to sign in to. The budget is a file on your computer, and the
+app works without the internet.
+
+| Budget | Goals |
+|---|---|
+| ![A month in Budget, as bars](docs/pictures/budget.png) | ![Goals and loans on a line of months](docs/pictures/goals.png) |
+
+## Install
+
+For Linux on x64. Download a package from the
+[latest release](https://github.com/timscave/kanz/releases/latest).
+
+**Ubuntu 22.04, Debian 12, or later:** the `.deb`.
+
+```sh
+sudo apt install ./Kanz-*-amd64.deb
+```
+
+**Another distribution:** the AppImage.
+
+```sh
+chmod +x Kanz-*-x86_64.AppImage
+./Kanz-*-x86_64.AppImage
+```
+
+`SHA256SUMS`, on the same page, is there to check a download with.
+
+There are no updates from inside the app yet: install the next version over this one, and the budget
+stays.
+
+## Your budget
+
+It is in `~/.local/share/kanz`. Each day the app is used, it keeps a copy in `backups/`, and the last
+30 stay. Settings opens that folder, and exports everything as JSON or CSV.
+
+## With an assistant
+
+The `.deb` also installs the command `kanz`. An assistant that speaks MCP can use the budget when it
+is given the command `kanz mcp`. It can do what the app can do, within limits that Settings shows, and
+its changes are in History, where they can be undone. Settings also cuts it off.
+
+`kanz --help` lists what the command does by itself.
+
+## Working on it
+
+[`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) say how, and
+[`docs/architecture`](docs/architecture/README.md) how it is made.
+
+[MIT](LICENSE)

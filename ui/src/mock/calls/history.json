@@ -3,5 +3,9 @@
   { "name": "list_changes", "input": { "area": "transactions" } },
   { "name": "list_changes", "input": { "area": "budget" } },
   { "name": "list_changes", "input": { "area": "accounts" } },
-  { "name": "get_change", "input": {}, "each": "change" }
+  { "name": "list_changes", "input": { "month": "2026-11" } },
+  { "name": "list_changes", "input": { "text": "clothing" } },
+  { "name": "list_changes", "input": { "text": "nothing has this" } },
+  { "name": "get_change", "input": {}, "each": "change" },
+  { "name": "get_change", "input": { "change": 632 } }
 ]

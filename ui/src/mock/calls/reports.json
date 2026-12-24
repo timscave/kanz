@@ -1,0 +1,5 @@
+[
+  { "name": "find_transactions", "input": { "month": "2026-12" }, "each": "group" },
+  { "name": "find_transactions", "input": { "month": "2026-11", "group": 15 } },
+  { "name": "find_transactions", "input": { "month": "2026-11", "category": 18 } }
+]

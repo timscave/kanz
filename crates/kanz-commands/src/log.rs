@@ -1,6 +1,6 @@
 //! History: listing changes, looking into one, and what is behind a figure.
 
-use kanz_core::{Date, Entity, Id, Month, history_day, month_and_year};
+use kanz_core::{Date, Entity, Id, Month, history_day, month_and_year, month_name};
 use kanz_ops::views::TransactionView;
 use kanz_ops::{Amount, Area, Effect, LaterChange, Ledger, Named, Place, Problem, Which, account};
 use kanz_store::ChangeHead;
@@ -71,12 +71,23 @@ pub struct ListChangesInput {
     /// Words of the sentence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Only changes made in this month.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month: Option<Month>,
     /// How many to answer with, 50 when left out and 500 at most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
     /// How many to skip, for the next page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<u32>,
+}
+
+/// A month that changes can be listed of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChangeMonth {
+    pub month: Month,
+    /// "December", or "December 2025" of another year.
+    pub title: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -86,6 +97,8 @@ pub struct ChangeList {
     pub transactions: u32,
     pub budget: u32,
     pub accounts: u32,
+    /// Every month since the first change, newest first.
+    pub months: Vec<ChangeMonth>,
     /// Newest first.
     pub changes: Vec<ChangeView>,
     /// The offset of the next page. Nothing on the last one.
@@ -97,6 +110,10 @@ pub fn list_changes(input: ListChangesInput, reading: &Reading<'_>) -> Result<Ch
     let listing = Listing {
         area: input.area.map(store_area),
         text: input.text.unwrap_or_default(),
+        between: input.month.map(|month| {
+            let start = |month: Month| reading.clock.moment(month.first_day(), 0, 0);
+            (start(month), start(month.next()))
+        }),
         connection: None,
         limit: input.limit.unwrap_or(50).min(500),
         offset,
@@ -116,12 +133,63 @@ pub fn list_changes(input: ListChangesInput, reading: &Reading<'_>) -> Result<Ch
         transactions: counts.transactions,
         budget: counts.budget,
         accounts: counts.accounts,
+        months: months(reading)?,
         changes: heads
             .into_iter()
             .map(|head| view(head, reading.clock, reading.context.today))
             .collect(),
         next: (shown > 0 && next < of_area).then_some(next),
     })
+}
+
+fn months(reading: &Reading<'_>) -> Result<Vec<ChangeMonth>, Problem> {
+    let Some(began) = log::began(reading.sql).map_err(problem)? else {
+        return Ok(Vec::new());
+    };
+    let this = reading.context.this_month();
+    let all = reading.clock.date(began).month().through(this);
+    Ok(all
+        .rev()
+        .map(|month| ChangeMonth {
+            month,
+            title: if month.year() == this.year() {
+                month_name(month).to_owned()
+            } else {
+                month_and_year(month)
+            },
+        })
+        .collect())
+}
+
+/// A change's sentence in two, for a title and the words under it: "Moved 300.00" and "From Eating
+/// out to Groceries." It is cut after its first amount, when something comes after that.
+pub fn in_two(did: &str) -> (&str, Option<String>) {
+    let is_amount = |word: &str| {
+        let digits = word.trim_start_matches('\u{2212}');
+        let decimals = digits.char_indices().rev().nth(2);
+        digits.starts_with(|first: char| first.is_ascii_digit())
+            && digits.ends_with(|last: char| last.is_ascii_digit())
+            && decimals.is_some_and(|(_, mark)| mark == '.' || mark == ',')
+    };
+    let mut end = 0;
+    for word in did.split(' ') {
+        end += word.len();
+        if is_amount(word) {
+            break;
+        }
+        end += 1;
+    }
+    let Some(rest) = did.get(end..).map(str::trim_start) else {
+        return (did, None);
+    };
+    let mut letters = rest.chars();
+    match letters.next() {
+        None => (did, None),
+        Some(first) => {
+            let first = first.to_uppercase();
+            (&did[..end], Some(format!("{first}{}.", letters.as_str())))
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, JsonSchema)]
@@ -134,14 +202,30 @@ pub struct GetChangeInput {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ChangeDetail {
     pub change: ChangeView,
+    /// The start of its sentence: "Moved 300.00".
+    pub title: String,
+    /// The rest of it, and when: "From Eating out to Groceries. Today at 08:40."
+    pub words: String,
     /// What it did to the figures when it was made.
     pub effect: Option<Effect>,
+    /// "Ready to assign stayed at 1 250.00." Nothing when it changed.
+    pub stayed: Option<String>,
     /// What it set on each record, 50 at most.
     pub details: Vec<Detail>,
     /// What undoing it does, or redoing it when it is undone, in a sentence.
     pub taking_back: String,
     /// The later changes that depend on it, newest first.
     pub depends: Vec<LaterChange>,
+    /// What can be done about those.
+    pub choices: Vec<ChoiceView>,
+}
+
+/// A way to undo a change that later ones depend on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChoiceView {
+    pub choice: Choice,
+    /// What it would do, in a sentence.
+    pub would: String,
 }
 
 /// What to do with the later changes that depend on the one to undo.
@@ -287,6 +371,36 @@ pub fn explain(input: ExplainInput, reading: &Reading<'_>) -> Result<Explained, 
                 transactions: views(Which::InCategory(kanz_core::READY_TO_ASSIGN, month))?,
                 changes: Vec::new(),
             })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_two;
+
+    #[test]
+    fn a_sentence_is_cut_after_its_first_amount() {
+        let cut = |did| {
+            let (title, rest) = in_two(did);
+            (title.to_owned(), rest.unwrap_or_default())
+        };
+        let two = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(
+            cut("Moved 300.00 from Eating out to Groceries"),
+            two("Moved 300.00", "From Eating out to Groceries.")
+        );
+        assert_eq!(
+            cut("Added \u{2212}1\u{202f}200,50 at École in School"),
+            two("Added \u{2212}1\u{202f}200,50", "At École in School.")
+        );
+        for whole in [
+            "Reconciled Current account at 14\u{202f}320.00",
+            "Marked 6 transactions cleared in Current account",
+            "Started the budget",
+            "",
+        ] {
+            assert_eq!(cut(whole), two(whole, ""));
         }
     }
 }

@@ -113,7 +113,7 @@ fn an_operation_takes_its_input_from_the_path_the_query_and_the_body() {
     assert_eq!(assigned["did"], "Assigned 25.00 to Groceries");
     let id = assigned["change"].as_i64().unwrap();
     assert_eq!(
-        server.get(&format!("/v1/changes/{id}"))["did"],
+        server.get(&format!("/v1/changes/{id}"))["change"]["did"],
         assigned["did"]
     );
     let last = &found["transactions"][0]["id"];
@@ -237,7 +237,7 @@ fn a_stale_write_names_the_change_that_came_first() {
     let server = Server::with_the_sample();
     let seen = server.get("/v1/snapshot")["version"].clone();
     server.send("PUT", "/v1/categories/Gym/pin", &json!({"pinned": true}));
-    let late = json!({"action": "rename", "what": "category", "which": "Gym",
+    let late = json!({"action": "rename", "what": "category", "target": "Gym",
         "name": "Sport club", "based_on": seen});
     let (status, refusal) = server.ask(TOKEN, "POST", "/v1/setup", &late);
     assert_eq!(

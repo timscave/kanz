@@ -1,12 +1,9 @@
-import { render, screen } from "@testing-library/react";
-import { createMemoryRouter } from "react-router";
+import { screen } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { MockApp } from "../mock/MockApp";
-import { routes } from "../routes";
+import { openApp } from "../test/page";
 
 test("the gallery and each of its scenes are drawn", async () => {
-  const router = createMemoryRouter(routes, { initialEntries: ["/gallery"] });
-  render(<MockApp router={router} />);
+  const { router } = await openApp("/gallery");
   await screen.findByRole("heading", { level: 1, name: "Parts" });
   const scenes = screen
     .getAllByRole("link")

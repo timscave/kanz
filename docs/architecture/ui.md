@@ -12,9 +12,13 @@ those come from `kanz-core` (D13), as an `Amount` with its text already written.
 | `src/frame/` | the sidebar, the page area, the header with its data, the keys |
 | `src/parts/` | the parts every screen shares |
 | `src/screens/<name>/` | one folder a screen |
+| `src/store/` | the budget in the page: reads, writes and previews. A screen imports `src/store` alone |
+| `src/api/generated.ts` | the types and addresses of the operations, made from `docs/openapi.json` |
 | `src/styles/` | the tokens, the font, the base styles |
-| `src/mock/`, `src/gallery/` | the sample budget and the gallery, left out of a build for use |
-| `scripts/` | the colour check and the comparison with the mocks |
+| `src/mock/`, `src/gallery/` | the mock mode and the gallery, left out of a build for use |
+| `src/test/` | the helpers of the tests |
+| `scripts/` | the build of the rules, the types, the way to `kanz serve`, the colour check, the comparison |
+| `wasm/` | the rules, built by `scripts/wasm.mjs`. Not checked in |
 
 The routes are in the hash and the paths of the files are relative, so one build works from the
 server and under `kanz://`. Home is in the first file; the other screens are loaded when they are
@@ -34,10 +38,119 @@ opened.
 
 `Frame` is around every screen. What it shows and what its buttons do comes from the context
 `FrameData` (`useFrame`): the accounts, the count of things to do, what Undo and Redo are about, the
-notice, and a callback for each button. The store gives it. In the mock mode `mock/MockApp.tsx` does.
+notice, and a callback for each button. `store/useFrameData.tsx` gives it, from the store.
+
+Search, Add transaction and Add account open over any screen. Each is one component in `frame/over/`
+that takes `onClose`; Esc closes it too. Before the budget is started, `screens/first-run/` is in the
+place of the frame.
 
 A screen is a `Page` with a `PageHeader` in it. A `Band` goes in the `band` of the `Page`: it stays
 at the bottom while the rest scrolls.
+
+## The store
+
+The page holds the whole budget but the transactions, and runs the same rules on it as the server
+(D13). `crates/kanz-wasm` is `kanz-core` and `kanz-ops` built for the page: questions and answers in
+JSON through three plain functions, and no unsafe code but the names of those three.
+
+It holds the **confirmed** budget at its version, the writes that wait, and the **shown** budget,
+which is the first with the second on top. Reads and previews are answered from the shown one.
+
+| Read | Where it is answered |
+|---|---|
+| `find_transactions`, `list_changes`, `get_change`, `explain` | the server, over HTTP: they need the file. Asked again when the version changes; the last answer stays until the next one is there |
+| every other | the page, at once. The answer is kept until the budget changes, and an answer that is the same draws nothing |
+
+A **write** is planned in the page and shown before anything is sent. Then it goes to the server with
+a key of its own, one at a time, in the order they were made. Its answer has the patch of what really
+changed, which takes the place of the plan. A refused write is taken away and the notice says why. A
+lost connection sends it again with the same key, so nothing is done twice. A write that needs
+transactions the page does not have is only shown when its answer is there.
+
+While a write has no answer, what the event stream brings is kept and not yet taken in. It may be that
+very write, and would show twice.
+
+A record made in the page has a number below zero until the server gives it one. The store changes
+the number in what is sent later and in what is asked, so a screen can use it at once.
+
+### The hooks
+
+A read is typed by the name of the operation. So is a write, and its input.
+
+```tsx
+import { useAmount, useOpened, usePreview, useRead, useWrite } from "../../store";
+
+const { data, problem } = useRead("get_month", { month: "2026-12" });
+```
+
+A form that says what it would do, then does it:
+
+```tsx
+const { amount, problem } = useAmount(typed); // "120+35.50", as it was typed
+const { result } = usePreview("assign", amount && { category, amount: typed });
+const opened = useOpened();
+const run = useWrite();
+
+const save = async () => {
+  const sent = run("assign", { category, amount: typed }, { basedOn: opened });
+  if (sent.predicted || (await sent).result) close();
+};
+```
+
+| Hook | What it gives |
+|---|---|
+| `useRead(name, input)` | `data` or `problem`. Of the file, also `waiting`, and no `data` at first |
+| `useLines(name, input)` | the `lines` of `find_transactions` or `list_changes`, and `more` for the `onEnd` of a `VirtualList` |
+| `useWrite()` | `run(name, input, { basedOn, quiet })`. `quiet` leaves the notice out |
+| `usePreview(name, input)` | the `result` of a write that is not done, or its `problem`. Nothing without an input |
+| `useOpened()` | what had been seen when the form opened: with it as `basedOn`, a change of the same thing by another since then refuses the write |
+| `useAmount(text)` | the amount in a field, or what is wrong with it |
+| `useDay(date)`, `useMonth(month)` | a date in words; a month in words, with the ones around it |
+| `useToday()`, `useSettings()` | today by the server's clock; the currency and the formats |
+| `useConnection()` | whether the server is there, and how many writes wait for it |
+
+The notice says the `did` of each write, or why it was refused and what to do. A screen shows nothing
+of its own for it. `get_category` and `get_loan` have no `transactions` in the page: ask
+`find_transactions` for them.
+
+### The types
+
+`npm run types` writes `src/api/generated.ts` from `docs/openapi.json`, and the lint fails when it is
+out of date. `Reads` and `Writes` map the name of an operation to its input and result.
+
+## Running it
+
+| Command in `ui/` | Shows |
+|---|---|
+| `npm run dev` | the budget of the `kanz serve` that runs. `/v1` is passed on to it with the token of its `server.json`, looked for in `KANZ_DATA_DIR` or the usual place |
+| `npm run dev:mock` | the sample budget, without a server |
+
+Every script builds the rules first when they are missing or older than their sources. It needs cargo;
+`rust-toolchain.toml` brings the target. The module is a file of its own, so it compiles while it
+loads, beside the first snapshot. There is a second one for the mock mode and the tests, with a
+stand-in for the server in it, and a build for use has only the first.
+
+## The mock mode
+
+The same store, with `mock/MockServer.ts` in the place of HTTP. Writes are planned and applied by the
+rules, so they are real, and are gone when the page is loaded again. The answers that need the file
+are recorded from the real operations on the sample budget, on 2026-12-15. They do not change after a
+write.
+
+To record one more, add the call to a file of your screen in `mock/calls/`, then write the answers:
+
+```json
+[{ "name": "find_transactions", "input": { "show": "not_cleared" } },
+ { "name": "find_transactions", "input": {}, "each": "account" }]
+```
+
+```sh
+KANZ_WRITE=1 cargo test -p kanz-wasm --test recorded
+```
+
+`each` makes the call once for every `account`, `category` or `change`. A list is recorded whole and
+the mock cuts the pages, so leave `limit` and `offset` out. Without `KANZ_WRITE` the test fails when a
+recording is not what the server answers.
 
 ## Parts
 
@@ -83,6 +196,16 @@ A mock longer than the window has Settings lower than the page, which keeps it i
 ## Tests
 
 - Beside each part: its keys, its focus and what a screen reader is told, in jsdom.
-- `*.timing.test.tsx`: a keystroke in a select list and in a list of 30 000 lines takes less than
-  16 ms. They run one at a time, with the loose bound unless `KANZ_REQUIRE_TIME_BUDGETS=1`.
-- `scripts/bundle.test.mjs`: a build for use has no gallery, no sample and no address outside.
+- **A screen**: `renderOnSample(<Screen />)` of `src/test/page.tsx` draws it on the sample budget with
+  the store of the mock mode, and `openApp("/budget/2026-12")` draws the whole app at an address. Both
+  also give the `store`. A write shows in the same step; `await` what `run` gives for its answer.
+- `store/store.property.test.ts`: writes, refusals, lost connections, reordered messages and another
+  writer, in any order, end in the budget the server has, and never show a change twice.
+- `crates/kanz-wasm/tests/predictions.rs`: every write of the sample budget, planned as the page does,
+  says and changes what the server did.
+- `*.timing.test.tsx`: a keystroke in a select list, in a list of 30 000 lines and in a form with a
+  preview takes less than 16 ms, and so does showing a write on a budget of five years; a read of the
+  page takes less than 5 ms. They run one at a time, with the loose bound unless
+  `KANZ_REQUIRE_TIME_BUDGETS=1`.
+- `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and
+  no address outside.

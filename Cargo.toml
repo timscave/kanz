@@ -48,3 +48,13 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 4
+
+# The rules in the page (`crates/kanz-wasm`). "2" reads a month about 40 % faster than "s" and is
+# 200 KB larger, which a file of the same machine hardly notices. "3" is larger and no faster.
+[profile.wasm]
+inherits = "release"
+opt-level = 2
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

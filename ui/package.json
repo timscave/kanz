@@ -9,8 +9,9 @@
     "dev:mock": "vite --mode mock",
     "build": "tsc --noEmit && vite build",
     "compare": "node scripts/compare.mjs",
-    "lint": "biome check . && node scripts/check-colours.mjs",
+    "lint": "biome check . && node scripts/check-colours.mjs && node scripts/types.mjs --check",
     "format": "biome check --write .",
+    "types": "node scripts/types.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

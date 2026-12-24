@@ -2,6 +2,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -30,6 +31,8 @@ interface VirtualListProps<Item> {
   readonly heading?: (item: Item, index: number) => ReactNode;
   /** The item to have in view, such as the one open in the band. */
   readonly selected?: string | number;
+  /** Called when the last lines come into view, for a list that has more. */
+  readonly onEnd?: () => void;
 }
 
 /** Where each item starts, and at the end how high the list is. A heading belongs to its item. */
@@ -71,7 +74,7 @@ const scrollerOf = (element: Element): Element => {
  * Home and End walk it, and Enter opens a line.
  */
 export function VirtualList<Item>(props: VirtualListProps<Item>) {
-  const { label, items, keyOf, row, startsGroup, heading, selected } = props;
+  const { label, items, keyOf, row, startsGroup, heading, selected, onEnd } = props;
   const list = useRef<HTMLUListElement>(null);
   const [view, setView] = useState({ top: 0, height: FIRST_HEIGHT });
   /** The line in the tab order. It is always drawn, so scrolling away never loses the focus. */
@@ -109,6 +112,11 @@ export function VirtualList<Item>(props: VirtualListProps<Item>) {
 
   const first = Math.max(0, itemAt(tops, view.top) - SPARE);
   const end = Math.min(items.length, itemAt(tops, view.top + view.height) + 1 + SPARE);
+  const isEnd = end === items.length && end > 0;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each length the list has
+  useEffect(() => {
+    if (isEnd) onEnd?.();
+  }, [isEnd, items.length]);
   const at = Math.min(stop, Math.max(0, items.length - 1));
   /** The line of the tab order when it is out of view. */
   const apart = items.length > 0 && (at < first || at >= end) ? at : undefined;

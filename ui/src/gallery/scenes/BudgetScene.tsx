@@ -1,13 +1,5 @@
 import { type ReactNode, useState } from "react";
 import { Page, PageHeader } from "../../frame/Page";
-import {
-  categories,
-  groups,
-  type MockCategory,
-  stripParts,
-  totals,
-  transactions,
-} from "../../mock/sample";
 import { Actions, Band, BandTitle, Facts, Hint, Lead, Lines } from "../../parts/Band";
 import { Bar, Filters } from "../../parts/Bar";
 import { Button } from "../../parts/Button";
@@ -17,6 +9,7 @@ import { List } from "../../parts/List";
 import { Row, RowFigure, RowName } from "../../parts/Row";
 import { Strip } from "../../parts/Strip";
 import { GoalTrack, Track, TrackWords } from "../../parts/Track";
+import { categories, groups, type MockCategory, stripParts, totals, transactions } from "../sample";
 import "./scenes.css";
 
 type Show = "all" | "overspent" | "underfunded" | "available";

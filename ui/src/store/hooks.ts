@@ -1,0 +1,247 @@
+import { useEffect, useRef, useState } from "react";
+import type { Amount, Problem, Reads, SettingsView, WriteResult, Writes } from "../api/generated";
+import { useFromStore, useStore } from "./context";
+import type { Look } from "./Looks";
+import type { RulesAnswer } from "./rules";
+import {
+  type DayNames,
+  type FileRead,
+  isFileRead,
+  type MemoryRead,
+  type MonthNames,
+  type Seen,
+  type Store,
+  type WriteName,
+} from "./Store";
+import type { Input, Operation, Server } from "./server";
+
+/** An answer the page has at once: the data, or why there is none. */
+export type Known<T> =
+  | { readonly data: T; readonly problem?: undefined; readonly waiting: false }
+  | { readonly data?: undefined; readonly problem: Problem; readonly waiting: false };
+
+/** An answer from the file. While the next one is on its way it holds the last. */
+export interface Asked<T> {
+  readonly data: T | undefined;
+  readonly problem: Problem | undefined;
+  readonly waiting: boolean;
+}
+
+export type Answered<Name extends keyof Reads> = Name extends MemoryRead
+  ? Known<Reads[Name]["result"]>
+  : Asked<Reads[Name]["result"]>;
+
+function known<T>(answer: RulesAnswer<T>): Known<T> {
+  if (answer === "unknown") throw new Error("The rules do not know this read.");
+  return answer.problem
+    ? { problem: answer.problem, waiting: false }
+    : { data: answer.ok, waiting: false };
+}
+
+const NOTHING: Look = { data: undefined, problem: undefined, waiting: false };
+
+/** What the server answers to a question while the component is on the screen. */
+function useLook(
+  name: Operation,
+  input: Input | undefined,
+  { keeps, ask }: { readonly keeps: boolean; readonly ask?: Server["call"] },
+): Look {
+  const store = useStore();
+  const key = input && JSON.stringify(input);
+  const look = useFromStore((from) => (input ? from.look(name, input) : NOTHING));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is the input, and `ask` its door
+  useEffect(() => (input ? store.openLook(name, input, ask) : undefined), [store, name, key]);
+
+  const last = useRef<Look>(NOTHING);
+  useEffect(() => {
+    if (look.data !== undefined) last.current = look;
+  }, [look]);
+  const isFirst = look.data === undefined && look.problem === undefined && look.waiting;
+  return keeps && isFirst && last.current.data !== undefined
+    ? { ...last.current, waiting: true }
+    : look;
+}
+
+/**
+ * The answer of a read, drawn again when it changes. Most come from the budget in memory, at once.
+ * `find_transactions`, `list_changes`, `get_change` and `explain` come from the server: `data` is
+ * nothing at first, and `waiting` says that another answer is on its way.
+ */
+export function useRead<Name extends keyof Reads>(
+  name: Name,
+  input: Reads[Name]["input"],
+): Answered<Name> {
+  const file = isFileRead(name);
+  const answer = useFromStore((store) =>
+    file ? undefined : store.read(name as MemoryRead, input as Reads[MemoryRead]["input"]),
+  );
+  // A list keeps its lines while the next one is found. One change is never shown for another.
+  const look = useLook(name, file ? (input as Input) : undefined, { keeps: name !== "get_change" });
+  return (answer ? known(answer) : look) as Answered<Name>;
+}
+
+const LISTS = { find_transactions: "transactions", list_changes: "changes" } as const;
+type ListName = keyof typeof LISTS;
+type LineOf<Name extends ListName> = Name extends "find_transactions"
+  ? Reads["find_transactions"]["result"]["transactions"][number]
+  : Reads["list_changes"]["result"]["changes"][number];
+
+export interface Lines<Name extends ListName> extends Asked<Reads[Name]["result"]> {
+  /** The lines so far, newest first. */
+  readonly lines: readonly LineOf<Name>[];
+  /** Asks for more, when there are. For the `onEnd` of a `VirtualList`. */
+  readonly more: () => void;
+}
+
+/** The most the server answers with at once. */
+const PAGE = 500;
+const FIRST = 100;
+const TIMES = 5;
+
+/** The first lines of a list, as one answer however many pages it takes. */
+const inPages =
+  (count: number, call: Server["call"]): Server["call"] =>
+  async (name, input) => {
+    const list = LISTS[name as ListName];
+    const page = (offset: number) =>
+      call(name, { ...input, limit: Math.min(PAGE, count - offset), offset });
+    const first = await page(0);
+    if (first.problem) return first;
+    const whole = first.result as Record<string, unknown>;
+    if (!whole.next) return first;
+    const { all, count: found = all } = whole as { all: number; count?: number };
+    const offsets = [];
+    for (let at = PAGE; at < Math.min(count, found); at += PAGE) offsets.push(at);
+    const rest = await Promise.all(offsets.map(page));
+    const lines = new Map<number, unknown>();
+    for (const { result, problem } of [first, ...rest]) {
+      if (problem) return { problem };
+      // A line that moved to the next page meanwhile is there once.
+      for (const line of (result as Record<string, { id: number }[]>)[list] ?? []) {
+        lines.set(line.id, line);
+      }
+    }
+    const { next } = (rest.at(-1)?.result ?? whole) as { next?: number };
+    return { result: { ...whole, [list]: [...lines.values()], next } };
+  };
+
+/**
+ * A list of any length: the first hundred lines, and more as `more` asks for them.
+ *
+ *     const { data, lines, more } = useLines("find_transactions", { show });
+ */
+export function useLines<Name extends ListName>(
+  name: Name,
+  input: Omit<Reads[Name]["input"], "limit" | "offset">,
+): Lines<Name> {
+  const store = useStore();
+  const key = JSON.stringify(input);
+  const [asked, setAsked] = useState({ key, count: FIRST });
+  const count = asked.key === key ? asked.count : FIRST;
+  const look = useLook(
+    name,
+    { ...input, count },
+    {
+      keeps: true,
+      ask: (_, { count: _count, ...rest }) => inPages(count, store.call)(name, rest),
+    },
+  ) as Asked<Reads[Name]["result"]>;
+  const lines = (look.data as Record<string, unknown> | undefined)?.[LISTS[name]];
+  return {
+    ...look,
+    lines: (lines as readonly LineOf<Name>[] | undefined) ?? NO_LINES,
+    more: () => {
+      if (look.data?.next && !look.waiting) setAsked({ key, count: count * TIMES });
+    },
+  };
+}
+const NO_LINES: readonly never[] = [];
+
+export interface Preview {
+  /** What it would do: its sentence and its effect. */
+  readonly result: WriteResult | undefined;
+  /** Why it would be refused. */
+  readonly problem: Problem | undefined;
+  readonly waiting: boolean;
+}
+const NO_PREVIEW: Preview = { result: undefined, problem: undefined, waiting: false };
+
+const dryRun =
+  (call: Server["call"]): Server["call"] =>
+  (name, input) =>
+    call(name, { ...input, dry_run: true });
+
+/**
+ * What a write would do, for a form that shows it before it is sent. Nothing is changed. Without an
+ * input there is nothing to tell yet.
+ *
+ *     const { result } = usePreview("assign", ready ? { category, amount } : undefined);
+ */
+export function usePreview<Name extends WriteName>(
+  name: Name,
+  input: Writes[Name] | undefined,
+): Preview {
+  const store = useStore();
+  const answer = useFromStore((from) => (input ? from.preview(name, input) : undefined));
+  const asks = answer === "unknown" ? (input as Input) : undefined;
+  const look = useLook(name, asks, { keeps: true, ask: dryRun(store.call) });
+  if (answer === undefined) return NO_PREVIEW;
+  if (answer === "unknown") {
+    return { ...look, result: look.data as WriteResult | undefined };
+  }
+  return { result: answer.ok, problem: answer.problem, waiting: false };
+}
+
+/**
+ * Runs a write. It shows at once when the page can tell what it does, and the notice says it.
+ *
+ *     const run = useWrite();
+ *     const sent = run("assign", { category: 14, add: "120+35.50" });
+ *     if (sent.predicted || (await sent).result) close();
+ */
+export const useWrite = (): Store["run"] => useStore().run;
+
+/** What had been seen when the form was opened, for the `basedOn` of its write. */
+export function useOpened(): Seen {
+  const store = useStore();
+  return useState(() => store.seen())[0];
+}
+
+export type Typed =
+  | { readonly amount: Amount; readonly problem?: undefined }
+  | { readonly amount?: undefined; readonly problem: Problem };
+
+/** Reads an amount or a sum as it is typed, in the format of Settings. */
+export function useAmount(text: string): Typed {
+  const answer = known(useFromStore((store) => store.amount(text)));
+  return answer.problem ? { problem: answer.problem } : { amount: answer.data };
+}
+
+/** The currency, the formats and the first day of the week. */
+export const useSettings = (): SettingsView => must(useRead("get_settings", {}));
+
+/** Today, as the server's clock has it: `2026-12-15`. */
+export const useToday = (): string => useFromStore((store) => store.status().today);
+
+/** A day in words, for a `DateField`. Nothing for a text that is no date. */
+export const useDay = (date: string): DayNames | undefined =>
+  known(useFromStore((store) => store.day(date))).data;
+
+/** A month in words, with the ones before and after it. This month when none is given. */
+export const useMonth = (month?: string): MonthNames | undefined =>
+  known(useFromStore((store) => store.month(month))).data;
+
+/** Whether the server is there, and how many writes wait for it. */
+export function useConnection(): { readonly connected: boolean; readonly waiting: number } {
+  return {
+    connected: useFromStore((store) => store.connected()),
+    waiting: useFromStore((store) => store.waiting()),
+  };
+}
+
+export type { FileRead };
+
+function must<T>(answer: Known<T>): T {
+  if (answer.problem) throw new Error(answer.problem.message);
+  return answer.data;
+}

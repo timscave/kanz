@@ -37,7 +37,9 @@ macro_rules! define_read {
                 kind: crate::Kind::Read,
                 title: $title,
                 description: $description,
+                #[cfg(feature = "schema")]
                 input: || schemars::schema_for!($input),
+                #[cfg(feature = "schema")]
                 output: Some(|| schemars::schema_for!($output)),
             },
             answer: |input, context| {

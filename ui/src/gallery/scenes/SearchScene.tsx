@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { accounts, categories } from "../../mock/sample";
 import { SearchDialog } from "../../parts/SearchDialog";
+import { accounts, categories } from "../sample";
 
 const starts = (name: string, text: string) =>
   text !== "" && name.toLowerCase().startsWith(text.toLowerCase());

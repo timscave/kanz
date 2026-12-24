@@ -1,15 +1,32 @@
 import type { ComponentProps, ReactNode } from "react";
 import { RouterProvider } from "react-router";
-import { EMPTY_FRAME, FrameContext, type FrameData } from "./frame/FrameData";
+import { FrameContext } from "./frame/FrameData";
+import { FirstRun } from "./screens/first-run/FirstRun";
+import { useSettings } from "./store";
+import { StoreContext } from "./store/context";
+import type { Store } from "./store/Store";
+import { useFrameData } from "./store/useFrameData";
 
 interface AppProps {
   readonly router: ComponentProps<typeof RouterProvider>["router"];
-  readonly frame?: FrameData;
+  readonly store: Store;
 }
 
-export function App({ router, frame = EMPTY_FRAME }: AppProps): ReactNode {
+export function App({ router, store }: AppProps): ReactNode {
   return (
-    <FrameContext value={frame}>
+    <StoreContext value={store}>
+      <Budget router={router} />
+    </StoreContext>
+  );
+}
+
+function Budget({ router }: Pick<AppProps, "router">) {
+  return useSettings().started ? <Framed router={router} /> : <FirstRun />;
+}
+
+function Framed({ router }: Pick<AppProps, "router">) {
+  return (
+    <FrameContext value={useFrameData()}>
       <RouterProvider router={router} />
     </FrameContext>
   );

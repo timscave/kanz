@@ -1,17 +1,26 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createMemoryRouter } from "react-router";
+import { createMemoryRouter, RouterProvider } from "react-router";
 import { expect, test, vi } from "vitest";
-import { App } from "../App";
-import { accounts } from "../mock/sample";
+import { accounts } from "../gallery/sample";
 import { routes } from "../routes";
-import { EMPTY_FRAME, type FrameData } from "./FrameData";
+import { StoreContext } from "../store/context";
+import { openSample } from "../test/page";
+import { EMPTY_FRAME, FrameContext, type FrameData } from "./FrameData";
 
 const FRAME: FrameData = { ...EMPTY_FRAME, accounts, toDo: 9 };
 
-function open(at: string, frame: Partial<FrameData> = {}) {
+/** The screens on the sample budget, in a frame that the test gives. */
+async function open(at: string, frame: Partial<FrameData> = {}) {
+  const { store } = await openSample();
   const router = createMemoryRouter(routes, { initialEntries: [at] });
-  render(<App router={router} frame={{ ...FRAME, ...frame }} />);
+  render(
+    <StoreContext value={store}>
+      <FrameContext value={{ ...FRAME, ...frame }}>
+        <RouterProvider router={router} />
+      </FrameContext>
+    </StoreContext>,
+  );
   return router;
 }
 const title = (name: string) => screen.findByRole("heading", { level: 1, name });
@@ -31,13 +40,13 @@ test.each([
   ["/accounts/4", "Car loan", "Car loan \u221248\u202f500.00"],
   ["/settings/accounts", "Settings", "Settings"],
 ])("%s shows %s and is the one lit in the sidebar", async (at, name, link) => {
-  open(at);
+  await open(at);
   await title(name);
   expect(current()).toEqual([link]);
 });
 
-test("the sidebar has the six screens, the accounts with their balances, and Settings", () => {
-  open("/");
+test("the sidebar has the six screens, the accounts with their balances, and Settings", async () => {
+  await open("/");
   const links = (name: string) =>
     within(screen.getByRole("navigation", { name }))
       .getAllByRole("link")
@@ -57,7 +66,7 @@ test("the sidebar has the six screens, the accounts with their balances, and Set
 test("G and a letter go to a screen, and the other keys do what the buttons do", async () => {
   const user = userEvent.setup();
   const calls = { onSearch: vi.fn(), onAddTransaction: vi.fn(), onUndo: vi.fn(), onRedo: vi.fn() };
-  open("/", { ...calls, undo: "Assigned 500.00 to Groceries" });
+  await open("/", { ...calls, undo: "Assigned 500.00 to Groceries" });
   await user.keyboard("gb");
   await title("Budget");
   await user.keyboard("gy");
@@ -73,7 +82,7 @@ test("G and a letter go to a screen, and the other keys do what the buttons do",
 });
 
 test("Down goes from the page into its list", async () => {
-  open("/gallery/budget");
+  await open("/gallery/budget");
   await title("December 2026");
   act(() => void fireEvent.keyDown(document.body, { key: "ArrowDown" }));
   expect(document.activeElement?.getAttribute("data-row")).toBe("");
@@ -83,7 +92,7 @@ test("a notice shows what was done, with Undo", async () => {
   const user = userEvent.setup();
   const onUndo = vi.fn();
   const did = "Assigned 500.00 to Groceries";
-  open("/", { notice: { id: 1, did }, undo: did, onUndo });
+  await open("/", { notice: { id: 1, did, onUndo } });
   const notice = screen.getByRole("status");
   expect(notice.textContent).toContain(did);
   await user.click(within(notice).getByRole("button", { name: "Undo" }));

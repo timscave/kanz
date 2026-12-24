@@ -1,12 +1,5 @@
 import { type ReactNode, useState } from "react";
 import { Page, PageHeader } from "../../frame/Page";
-import {
-  accounts,
-  categories,
-  dayText,
-  type MockTransaction,
-  transactions,
-} from "../../mock/sample";
 import { Actions, Band, BandTitle, Hint, Lines } from "../../parts/Band";
 import { Bar, Filters } from "../../parts/Bar";
 import { Button } from "../../parts/Button";
@@ -20,6 +13,7 @@ import { Row, RowFigure, RowName, RowWords } from "../../parts/Row";
 import { Select } from "../../parts/Select";
 import { Square } from "../../parts/Square";
 import { VirtualList } from "../../parts/VirtualList";
+import { accounts, categories, dayText, type MockTransaction, transactions } from "../sample";
 import "./scenes.css";
 
 const COLUMNS = "64px 12px 186px 210px minmax(0, 1fr) 124px 92px";

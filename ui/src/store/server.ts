@@ -1,0 +1,122 @@
+import { type Problem, ROUTES } from "../api/generated";
+
+export type Operation = keyof typeof ROUTES;
+export type Input = Readonly<Record<string, unknown>>;
+
+/** What a server answers. A connection that is lost is no answer, but an error. */
+export type Reply =
+  | { readonly result: unknown; readonly problem?: undefined }
+  | { readonly problem: Problem; readonly result?: undefined };
+
+/** What comes while the event stream is followed. */
+export interface Follower {
+  /** The stream is there, or is lost and being looked for. */
+  readonly connected: (is: boolean) => void;
+  /** The data of a change, as it came. */
+  readonly change: (data: string) => void;
+  readonly day: (today: string) => void;
+  /** The version is too old: load the snapshot again. The stream has ended. */
+  readonly restart: () => void;
+}
+
+/** What the store asks of the server that holds the budget. */
+export interface Server {
+  readonly snapshot: () => Promise<Uint8Array>;
+  /** Follows the changes after a version, until the function it gives back is called. */
+  readonly follow: (after: number, follower: Follower) => () => void;
+  readonly call: (name: Operation, input: Input) => Promise<Reply>;
+}
+
+const isProblem = (body: unknown): body is Problem =>
+  typeof body === "object" && body !== null && "code" in body && "message" in body;
+
+/** The path of an operation with its fields in it, and the fields that are left. */
+export function route(name: Operation, input: Input): { path: string; rest: Input } {
+  const rest: Record<string, unknown> = { ...input };
+  const path = ROUTES[name].path.replace(/\{(\w+)\}/g, (_, field: string) => {
+    const value = rest[field];
+    delete rest[field];
+    return encodeURIComponent(String(value));
+  });
+  return { path, rest };
+}
+
+/** An operation of a month is at the address of the month: this one when none was given. */
+export function withMonth(name: Operation, input: Input, today: string): Input {
+  if (!ROUTES[name].path.includes("{month}") || input.month) return input;
+  return { ...input, month: today.slice(0, "2026-12".length) };
+}
+
+function query(fields: Input): string {
+  const given = Object.entries(fields).filter(([, value]) => value !== undefined && value !== null);
+  const text = new URLSearchParams(given.map(([name, value]) => [name, String(value)])).toString();
+  return text && `?${text}`;
+}
+
+const FIRST_WAIT = 250;
+const LONGEST_WAIT = 4000;
+/** How long to wait before the next try, longer each time. */
+export const waitBefore = (tries: number): number =>
+  Math.min(FIRST_WAIT * 2 ** Math.max(0, tries - 1), LONGEST_WAIT);
+
+/** `kanz serve`, at the address the page came from. Whoever hosts the page adds the token (D4). */
+export const httpServer: Server = {
+  async snapshot() {
+    const response = await fetch("/v1/snapshot");
+    if (!response.ok) throw new Error(`The budget cannot be loaded: ${response.status}`);
+    return new Uint8Array(await response.arrayBuffer());
+  },
+
+  async call(name, input) {
+    const { method } = ROUTES[name];
+    const { path, rest } = route(name, input);
+    const response = await (method === "GET"
+      ? fetch(path + query(rest))
+      : fetch(path, {
+          method,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(rest),
+        }));
+    // What is no answer of Kanz (a proxy with no server behind it) counts as a lost connection.
+    const body: unknown = await response.json();
+    if (response.ok) return { result: body };
+    if (isProblem(body)) return { problem: body };
+    throw new Error(`${name} got no answer: ${response.status}`);
+  },
+
+  follow(after, follower) {
+    let version = after;
+    let tries = 0;
+    let source: EventSource;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const open = () => {
+      source = new EventSource(`/v1/events?after=${version}`);
+      source.onopen = () => {
+        tries = 0;
+        follower.connected(true);
+      };
+      source.addEventListener("change", (event) => {
+        version = Number(event.lastEventId);
+        follower.change(event.data);
+      });
+      source.addEventListener("day", (event) => follower.day(JSON.parse(event.data).today));
+      source.addEventListener("restart", () => {
+        source.close();
+        follower.restart();
+      });
+      source.onerror = () => {
+        follower.connected(false);
+        // It tries again by itself, but not after an answer that is no stream.
+        if (source.readyState !== EventSource.CLOSED) return;
+        tries += 1;
+        timer = setTimeout(open, waitBefore(tries));
+      };
+    };
+    open();
+    return () => {
+      clearTimeout(timer);
+      source.close();
+    };
+  },
+};

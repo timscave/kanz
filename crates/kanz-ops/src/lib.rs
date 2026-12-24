@@ -6,7 +6,9 @@
 
 use kanz_core::{Budget, Change, Date, Format, Id, Money, Month, Transaction};
 use kanz_core::{Category, Settings};
-use schemars::{JsonSchema, Schema};
+use schemars::JsonSchema;
+#[cfg(feature = "schema")]
+use schemars::Schema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -163,8 +165,10 @@ pub struct Definition {
     pub title: &'static str,
     /// What it does and what to give it, for an agent and for the documentation.
     pub description: &'static str,
+    #[cfg(feature = "schema")]
     pub input: fn() -> Schema,
     /// The result of a read. A write answers with the result all writes share.
+    #[cfg(feature = "schema")]
     pub output: Option<fn() -> Schema>,
 }
 

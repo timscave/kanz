@@ -1,0 +1,7 @@
+[
+  { "name": "list_changes", "input": {} },
+  { "name": "list_changes", "input": { "area": "transactions" } },
+  { "name": "list_changes", "input": { "area": "budget" } },
+  { "name": "list_changes", "input": { "area": "accounts" } },
+  { "name": "get_change", "input": {}, "each": "change" }
+]

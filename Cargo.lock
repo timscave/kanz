@@ -749,6 +749,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kanz-wasm"
+version = "0.0.0"
+dependencies = [
+ "jiff 0.2.46",
+ "kanz-commands",
+ "kanz-core",
+ "kanz-ops",
+ "kanz-store",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"

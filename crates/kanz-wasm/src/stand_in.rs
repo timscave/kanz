@@ -301,9 +301,11 @@ impl StandIn {
             patch.push(step);
         }
         let month = self.today.month();
+        let effect = kanz_ops::effect(&self.budget, &after, month, Vec::new());
         let mut result = WriteResult {
             did: format!("{}: {}", if undo { "Undone" } else { "Redone" }, one.did),
-            effect: kanz_ops::effect(&self.budget, &after, month, Vec::new()),
+            leaves: effect.leaves(),
+            effect,
             undo: None,
             change: None,
             version: self.budget.version,

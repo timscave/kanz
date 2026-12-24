@@ -342,6 +342,10 @@ pub struct CategoryDetail {
     pub note: String,
     /// The months in which something was assigned or happened, newest first, a year at most.
     pub history: Vec<PastMonth>,
+    /// What it takes to cover it, above zero. Zero when it is not overspent.
+    pub overspent: Amount,
+    /// For an overspent category, where the money comes from when nobody covers it.
+    pub if_left: Option<String>,
     /// For an overspent category, the ones with most money available, to cover it from.
     pub cover_from: Vec<CategoryView>,
     /// Its transactions of the month, newest first. Left out where they are not at hand.
@@ -365,13 +369,18 @@ fn get_category(input: GetCategoryInput, context: &Context<'_>) -> Result<Catego
     let month = input.month.unwrap_or_else(|| context.this_month());
     let category = category(budget, &input.category)?;
     let view = context.category_view(category, month);
+    let overspent = budget.category_month(category.id, month).overspent();
+    let if_left = overspent.is_positive().then(|| {
+        let next = kanz_core::month_name(month.next());
+        format!("Left as it is, it comes out of {next}’s Ready to assign.")
+    });
     let mut cover_from = Vec::new();
-    if view.available.milli < 0 {
+    if overspent.is_positive() {
         cover_from = budget
             .categories()
             .into_iter()
             .map(|one| context.category_view(one, month))
-            .filter(|one| !one.hidden && one.available.milli >= -view.available.milli)
+            .filter(|one| !one.hidden && one.available.money() >= overspent)
             .collect();
         cover_from.sort_by_key(|one| std::cmp::Reverse(one.available.milli));
         cover_from.truncate(OFFERS);
@@ -406,6 +415,8 @@ fn get_category(input: GetCategoryInput, context: &Context<'_>) -> Result<Catego
         month,
         note: category.note.clone(),
         history,
+        overspent: context.amount(overspent),
+        if_left,
         cover_from,
         transactions,
     })

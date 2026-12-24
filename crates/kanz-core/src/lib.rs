@@ -5,6 +5,7 @@ mod budget;
 mod date;
 mod format;
 mod money;
+mod target;
 
 pub use amount::{AmountError, read_amount};
 pub use budget::{
@@ -16,3 +17,4 @@ pub use format::{
     month_name, percent, short_month, short_month_and_year,
 };
 pub use money::Money;
+pub use target::{Owed, Target, TargetState, TargetStatus, each_month, fund};

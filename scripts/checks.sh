@@ -13,7 +13,7 @@ step() {
 }
 
 step cargo fmt --all --check
-step cargo clippy --workspace --all-targets --locked -- -D warnings
+step cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 step cargo test --workspace --locked
 
 # The page and the shell join as their issues create them.

@@ -21,7 +21,7 @@ export interface AccountView {
   readonly reconciled?: Date | null;
   /** "Last reconciled 3 Dec", or that it never was. */
   readonly reconciled_text: string;
-  /** It has transactions since it was last reconciled, a week ago or more. */
+  /** It has transactions since it was last reconciled or added, a week ago or more. */
   readonly to_reconcile: boolean;
 }
 

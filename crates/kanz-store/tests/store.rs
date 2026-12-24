@@ -108,6 +108,7 @@ impl Budgeted {
             on_budget: true,
             position: id,
             closed: false,
+            added: date("2026-01-01"),
             reconciled: None,
         };
         let changes = vec![

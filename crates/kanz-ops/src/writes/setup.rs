@@ -364,6 +364,7 @@ fn new_account(
             .last()
             .map_or(0, |last| last.position + 1),
         closed: false,
+        added: context.today,
         reconciled: None,
     }))
 }

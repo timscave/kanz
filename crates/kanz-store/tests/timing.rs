@@ -62,6 +62,7 @@ fn fill(store: &mut Store) {
                 on_budget: true,
                 position: id,
                 closed: false,
+                added: "2026-01-01".parse().unwrap(),
                 reconciled: None,
             })
         })

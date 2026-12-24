@@ -1,15 +1,20 @@
-import { Dialog } from "../../parts/Dialog";
-import { EmptyState } from "../../parts/EmptyState";
+import { useEffect, useState } from "react";
+import { useLocation, useMatch, useSearchParams } from "react-router";
+import { TransactionForm } from "../../screens/transaction/TransactionForm";
 import type { OverProps } from "./types";
 
-/** A place for its issue to fill. */
+/** The form of a new transaction, which starts with the account that is on the screen. */
 export function AddTransaction({ onClose }: OverProps) {
-  return (
-    <Dialog label="Add transaction" onClose={onClose}>
-      <EmptyState
-        sentence="The form of a transaction is not built yet."
-        action={{ name: "Close", onClick: onClose }}
-      />
-    </Dialog>
-  );
+  const [params] = useSearchParams();
+  const account = useMatch("/accounts/:id")?.params.id ?? params.get("account");
+
+  // What a person opens in the screen meanwhile takes the band.
+  const { key } = useLocation();
+  const [since] = useState(key);
+  const isPassedBy = key !== since && params.has("open");
+  useEffect(() => {
+    if (isPassedBy) onClose();
+  }, [isPassedBy, onClose]);
+
+  return <TransactionForm account={account ? Number(account) : undefined} onClose={onClose} />;
 }

@@ -7,10 +7,10 @@ import type { OverProps } from "../frame/over/types";
 import { useFromStore, useStore } from "./context";
 import { useRead } from "./hooks";
 
-const OVER = { search: Search, transaction: AddTransaction, account: AddAccount } satisfies Record<
-  string,
-  ComponentType<OverProps>
->;
+type Opens = Readonly<Record<string, ComponentType<OverProps>>>;
+const OVER = { search: Search } satisfies Opens;
+/** In the band of the screen that is shown. */
+const IN_BAND = { transaction: AddTransaction, account: AddAccount } satisfies Opens;
 
 /** What the frame shows and does, from the store. */
 export function useFrameData(): FrameData {
@@ -18,7 +18,7 @@ export function useFrameData(): FrameData {
   const overview = useRead("get_overview", {}).data;
   const status = useFromStore((from) => from.status());
   const notice = useFromStore((from) => from.notice());
-  const [over, setOver] = useState<keyof typeof OVER>();
+  const [over, setOver] = useState<keyof typeof OVER | keyof typeof IN_BAND>();
 
   const handlers = useMemo(
     () => ({
@@ -38,7 +38,9 @@ export function useFrameData(): FrameData {
   const redo = status.redo?.did;
 
   return useMemo(() => {
-    const Over = over && OVER[over];
+    const close = () => setOver(undefined);
+    const Over = over && (OVER as Opens)[over];
+    const InBand = over && (IN_BAND as Opens)[over];
     return {
       ...handlers,
       accounts: open,
@@ -51,7 +53,8 @@ export function useFrameData(): FrameData {
         refused: notice.refused,
         onUndo: notice.undo,
       },
-      over: Over && <Over onClose={() => setOver(undefined)} />,
+      over: Over && <Over onClose={close} />,
+      band: InBand && <InBand onClose={close} />,
     };
   }, [handlers, open, toDo, undo, redo, notice, over]);
 }

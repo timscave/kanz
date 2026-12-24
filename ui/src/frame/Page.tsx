@@ -8,12 +8,21 @@ interface PageProps {
   readonly children: ReactNode;
 }
 
-/** The page area of a screen: what scrolls, and the band under it. */
+/**
+ * The page area of a screen: what scrolls, and the band under it. A band of the frame comes first,
+ * and the screen's own waits behind it with what was typed in it.
+ */
 export function Page({ band, children }: PageProps) {
+  const { band: ofFrame } = useFrame();
   return (
     <>
-      <div className={band ? "page with-band" : "page"}>{children}</div>
-      {band}
+      <div className={band || ofFrame ? "page with-band" : "page"}>{children}</div>
+      {band && (
+        <div className="band-place" hidden={Boolean(ofFrame)}>
+          {band}
+        </div>
+      )}
+      {ofFrame}
     </>
   );
 }

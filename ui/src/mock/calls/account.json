@@ -1,1 +1,9 @@
-[{ "name": "find_transactions", "input": {}, "each": "account" }]
+[
+  { "name": "find_transactions", "input": {}, "each": "account" },
+  { "name": "find_transactions", "input": { "month": "2026-12" }, "each": "account" },
+  { "name": "find_transactions", "input": { "show": "not_cleared" }, "each": "account" },
+  {
+    "name": "find_transactions",
+    "input": { "account": 1, "month": "2026-12", "show": "not_cleared" }
+  }
+]

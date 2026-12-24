@@ -37,7 +37,7 @@ test.each([
   ["/goals", "Goals", "Goals"],
   ["/reports", "Reports", "Reports"],
   ["/history", "History", "History"],
-  ["/accounts/4", "Car loan", "Car loan \u221248\u202f500.00"],
+  ["/accounts/1", "Cash", "Cash 1\u202f750.00"],
   ["/settings/accounts", "Settings", "Settings"],
 ])("%s shows %s and is the one lit in the sidebar", async (at, name, link) => {
   await open(at);

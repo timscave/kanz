@@ -7,7 +7,8 @@
 use std::cell::RefCell;
 
 use kanz_core::{
-    Date, Month, list_day, month_and_year, short_day, short_month, short_month_and_year,
+    Date, Month, list_day, month_and_year, month_in_year, short_day, short_month,
+    short_month_and_year,
 };
 use kanz_ops::{Amount, AmountInput, Problem};
 use serde::{Deserialize, Serialize};
@@ -186,6 +187,7 @@ impl State {
                 return value(&json!({
                     "month": month,
                     "title": month_and_year(month),
+                    "name": month_in_year(month, page.today()),
                     "previous": month.previous(),
                     "next": month.next(),
                 }));

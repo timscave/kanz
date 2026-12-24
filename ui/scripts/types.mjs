@@ -64,6 +64,8 @@ const operations = Object.entries(paths)
         name: one.operationId,
         method: method.toUpperCase(),
         path,
+        // `/v1/admin` is the owner's: who may connect, the export, the checks and the copies.
+        owner: path.startsWith("/v1/admin/"),
         reads: one["x-kind"] === "read",
         input: typeOf(one["x-input"]),
         result: typeOf(answer),
@@ -72,7 +74,8 @@ const operations = Object.entries(paths)
   )
   .sort((a, b) => (a.name < b.name ? -1 : 1));
 
-const written = new Set(operations.filter((one) => !one.reads).map((one) => one.input));
+const ofBudget = operations.filter((one) => !one.owner);
+const written = new Set(ofBudget.filter((one) => !one.reads).map((one) => one.input));
 
 function declare([name, schema]) {
   const about = words(schema.description);
@@ -96,7 +99,7 @@ const text = `// Made by \`npm run types\` from docs/openapi.json. Do not edit i
 ${Object.entries(components.schemas).map(declare).join("\n")}
 /** Every read: what it is asked and what it answers. */
 export interface Reads {
-${operations
+${ofBudget
   .filter((one) => one.reads)
   .map((one) => `  ${one.name}: { input: ${one.input}; result: ${one.result} };`)
   .join("\n")}
@@ -104,15 +107,26 @@ ${operations
 
 /** Every write and what it is asked. All of them answer with a \`WriteResult\`. */
 export interface Writes {
-${operations
+${ofBudget
   .filter((one) => !one.reads)
   .map((one) => `  ${one.name}: ${one.input};`)
   .join("\n")}
 }
 
+/** What only the owner can do. None of it is in History. */
+export interface Admin {
+${operations
+  .filter((one) => one.owner)
+  .map((one) => `  ${one.name}: { input: ${one.input}; result: ${one.result} };`)
+  .join("\n")}
+}
+
 /** Where each operation is. A part in braces is a field of its input. */
 export const ROUTES: Readonly<
-  Record<keyof Reads | keyof Writes, { readonly method: string; readonly path: string }>
+  Record<
+    keyof Reads | keyof Writes | keyof Admin,
+    { readonly method: string; readonly path: string }
+  >
 > = {
 ${operations.map((one) => `  ${one.name}: { method: "${one.method}", path: "${one.path}" },`).join("\n")}
 };

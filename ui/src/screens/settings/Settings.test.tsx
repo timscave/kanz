@@ -1,0 +1,199 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test, vi } from "vitest";
+import { openApp } from "../../test/page";
+
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
+const line = (name: string) => {
+  const found = screen.getAllByRole("listitem").find((one) => one.firstChild?.textContent === name);
+  if (!found) throw new Error(`There is no line ${name}`);
+  return found;
+};
+
+async function open(section = "") {
+  const user = userEvent.setup();
+  const app = await openApp(`/settings/${section}`);
+  await screen.findByRole("heading", { level: 1, name: "Settings" });
+  const setup = () => app.store.read("get_setup", {});
+  const groups = () => {
+    const answer = setup();
+    return answer === "unknown" ? [] : (answer.ok?.groups ?? []);
+  };
+  return { ...app, user, setup, groups };
+}
+
+test("a format changes every figure at once", async () => {
+  const { user } = await open();
+  await user.click(field("Numbers"));
+  await user.keyboard("1.234,56{Enter}");
+  expect(screen.getByRole("link", { name: /Current account/ }).textContent).toContain("14.320,00");
+  await user.click(field("Week starts on"));
+  await user.keyboard("Sunday{Enter}");
+  expect(field("Week starts on").value).toBe("Sunday");
+});
+
+test("the books are checked, everything can be taken out, and a refusal is told", async () => {
+  const { user } = await open();
+  await screen.findByText("Checked today at 09:00, everything adds up");
+  await user.click(button("Check now"));
+  await screen.findByText("Checked today at 09:30, everything adds up");
+  expect(screen.getByRole("link", { name: "JSON" }).getAttribute("href")).toBe(
+    "/v1/admin/export?format=json",
+  );
+  expect(screen.getByText("One a day, the last 30 are kept")).toBeTruthy();
+  await user.click(button("Open the folder"));
+  await screen.findByText("The sample has no folder.");
+});
+
+test("the sections are chosen from the bar", async () => {
+  const { user, router } = await open();
+  await user.click(button("Payees"));
+  expect(router.state.location.pathname).toBe("/settings/payees");
+  await user.click(button("General"));
+  expect(router.state.location.pathname).toBe("/settings");
+});
+
+test("a category is renamed, moved and hidden", async () => {
+  const { user, groups } = await open("categories");
+  const names = (group: string) =>
+    groups()
+      .find((one) => one.name === group)
+      ?.categories.map((one) => one.name);
+  await user.click(button(/^Fuel/));
+  expect(document.activeElement).toBe(field("Name"));
+  await user.clear(field("Name"));
+  await user.type(field("Name"), "Petrol{Enter}");
+  expect(names("Everyday")).toEqual(["Groceries", "Petrol", "Eating out", "Household"]);
+  const band = within(screen.getByRole("region", { name: "Petrol" }));
+  await user.click(band.getByRole("button", { name: "Move up" }));
+  expect(names("Everyday")?.[0]).toBe("Petrol");
+  expect(band.getByRole<HTMLButtonElement>("button", { name: "Move up" }).disabled).toBe(true);
+  await user.click(field("Group"));
+  await user.keyboard("Bills{Enter}");
+  expect(names("Bills")?.at(-1)).toBe("Petrol");
+  await user.click(button("Hide"));
+  expect(button(/^Petrol ?Hidden/)).toBeTruthy();
+  expect(button("Show again")).toBeTruthy();
+});
+
+test("a name that is taken is told while it is typed", async () => {
+  const { user } = await open("categories");
+  await user.click(button(/^Fuel/));
+  await user.clear(field("Name"));
+  await user.type(field("Name"), "Groceries");
+  expect(screen.getByRole("alert").textContent).toMatch(/Groceries already/);
+  expect((button("Rename") as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("what a deleted category holds goes to another", async () => {
+  const { user, groups } = await open("categories");
+  await user.click(button(/^Fuel/));
+  await user.click(button("Delete"));
+  await screen.findByText(/Fuel has transactions or money/);
+  await user.click(field("Delete it, and put what it holds in"));
+  await user.keyboard("Groceries{Enter}");
+  await user.click(button("Delete"));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Fuel" })).toBeNull());
+  expect(groups().flatMap((one) => one.categories.map((other) => other.name))).not.toContain(
+    "Fuel",
+  );
+});
+
+test("a group and its categories are added, one after the other", async () => {
+  const { user, groups } = await open("categories");
+  await user.click(button("New group"));
+  await user.type(field("Name"), "Garden{Enter}");
+  expect(groups().at(-1)?.name).toBe("Garden");
+  await user.click(button("Add category to Garden"));
+  await user.type(field("Name"), "Seeds{Enter}Tools{Enter}");
+  expect(
+    groups()
+      .at(-1)
+      ?.categories.map((one) => one.name),
+  ).toEqual(["Seeds", "Tools"]);
+  await user.click(button("Garden"));
+  await user.click(button("Colour 3"));
+  expect(button("Colour 3").getAttribute("aria-pressed")).toBe("true");
+});
+
+test("a category is dragged to a place in another group, and a group to another place", async () => {
+  const { groups } = await open("categories");
+  const place = (name: string | RegExp) => button(name).closest(".setup-place") as HTMLElement;
+  const drag = (from: HTMLElement, to: HTMLElement) => {
+    fireEvent.dragStart(from, { dataTransfer: {} });
+    fireEvent.dragOver(to);
+    fireEvent.drop(to);
+    fireEvent.dragEnd(from);
+  };
+  drag(place(/^Fuel/), place(/^Internet and phone/));
+  expect(
+    groups()[0]
+      ?.categories.map((one) => one.name)
+      .slice(1, 4),
+  ).toEqual(["Electricity and water", "Fuel", "Internet and phone"]);
+  drag(place("Everyday"), place("Bills"));
+  expect(groups()[0]?.name).toBe("Everyday");
+});
+
+test("a payee is found and merged into another", async () => {
+  const { user, setup } = await open("payees");
+  const answer = setup();
+  const [one, other] = answer === "unknown" ? [] : (answer.ok?.payees ?? []);
+  if (!one || !other) throw new Error("The sample has payees");
+  await user.type(screen.getByRole("searchbox"), one.name);
+  await user.click(button(new RegExp(`^${one.name}`)));
+  await user.click(field("Put its transactions with"));
+  await user.keyboard(`${other.name}{Enter}`);
+  await user.click(button("Merge"));
+  await screen.findByText(`Merged ${one.name} into ${other.name}`);
+  await screen.findByText("No payee has this name.");
+});
+
+test("an account is renamed and put in another place, and one that holds money stays open", async () => {
+  const { user } = await open("accounts");
+  await user.click(button(/^Cash/));
+  await user.clear(field("Name"));
+  await user.type(field("Name"), "Wallet{Enter}");
+  const accounts = screen.getByRole("navigation", { name: "Accounts" });
+  const first = () => within(accounts).getAllByRole("link")[0]?.textContent;
+  expect(first()).toMatch(/^Wallet/);
+  await user.click(button("Move down"));
+  expect(first()).toMatch(/^Current account/);
+  await user.click(within(screen.getByRole("region", { name: "Wallet" })).getByText("Close"));
+  await screen.findByText(/Wallet still holds/);
+});
+
+test("the assistant is cut off and let in again", async () => {
+  const { user } = await open("apps");
+  await screen.findByText("Last used today at 09:12");
+  await user.click(button("Revoke Assistant on this computer"));
+  await screen.findByText("Revoked today at 09:30");
+  await user.click(button("Connect Assistant on this computer"));
+  await screen.findByText("Not used yet");
+  expect(button("Revoke Assistant on this computer")).toBeTruthy();
+});
+
+test("a new app gets a token, shown once", async () => {
+  const { user } = await open("apps");
+  await user.click(await screen.findByRole("button", { name: "Connect an app" }));
+  await user.type(field("Name"), "My script{Enter}");
+  await screen.findByText("a-token-of-the-sample");
+  const copy = vi.spyOn(navigator.clipboard, "writeText");
+  await user.click(button("Copy"));
+  expect(copy).toHaveBeenCalledWith("a-token-of-the-sample");
+  await user.click(button("Done"));
+  expect(screen.queryByText("a-token-of-the-sample")).toBeNull();
+  expect(line("My script").textContent).toContain("Not used yet");
+});
+
+test("the limits are shown, and nothing there changes them", async () => {
+  await open("apps");
+  await screen.findByText("Limits for connected apps");
+  const limits = ["One change", "One bulk change", "One hour"].map(line);
+  expect(limits.map((one) => one.lastChild?.textContent)).toEqual(["5\u202f000.00", "50", "120"]);
+  for (const limit of limits) {
+    expect(within(limit).queryAllByRole("button")).toEqual([]);
+    expect(within(limit).queryAllByRole("textbox")).toEqual([]);
+  }
+});

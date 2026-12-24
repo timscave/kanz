@@ -1161,7 +1161,6 @@ export interface WriteResult {
 export interface Reads {
   explain: { input: ExplainInput; result: Explained };
   find_transactions: { input: FindTransactionsInput; result: Found };
-  get_admin_log: { input: GetAdminLogInput; result: Array_of_LogEntry };
   get_category: { input: GetCategoryInput; result: CategoryDetail };
   get_change: { input: GetChangeInput; result: ChangeDetail };
   get_loan: { input: GetLoanInput; result: LoanView };
@@ -1169,7 +1168,6 @@ export interface Reads {
   get_overview: { input: GetOverviewInput; result: Overview };
   get_settings: { input: GetSettingsInput; result: SettingsView };
   get_setup: { input: GetSetupInput; result: Setup };
-  get_status: { input: GetStatusInput; result: Status };
   income_report: { input: IncomeReportInput; result: IncomeReport };
   list_changes: { input: ListChangesInput; result: ChangeList };
   list_goals: { input: ListGoalsInput; result: Goals };
@@ -1179,26 +1177,20 @@ export interface Reads {
 
 /** Every write and what it is asked. All of them answer with a `WriteResult`. */
 export interface Writes {
-  add_connection: AddConnectionInput;
   add_transaction: AddTransactionInput;
   assign: AssignInput;
-  check_books: CheckBooksInput;
-  connect_assistant: ConnectAssistantInput;
   cover_overspending: CoverOverspendingInput;
   delete_transaction: DeleteTransactionInput;
   edit_transaction: EditTransactionInput;
   fund_targets: FundTargetsInput;
-  make_backup: MakeBackupInput;
   manage_setup: ManageSetupInput;
   mark_cleared: MarkClearedInput;
   move_money: MoveMoneyInput;
-  open_backups: OpenBackupsInput;
   pin_category: PinCategoryInput;
   reconcile: ReconcileInput;
   record_loan_payment: RecordLoanPaymentInput;
   redo: RedoInput;
   restore_transaction: RestoreTransactionInput;
-  revoke_connection: RevokeConnectionInput;
   set_goal: SetGoalInput;
   set_loan: SetLoanInput;
   set_note: SetNoteInput;
@@ -1208,9 +1200,24 @@ export interface Writes {
   update_settings: UpdateSettingsInput;
 }
 
+/** What only the owner can do. None of it is in History. */
+export interface Admin {
+  add_connection: { input: AddConnectionInput; result: NewConnection };
+  check_books: { input: CheckBooksInput; result: Checked };
+  connect_assistant: { input: ConnectAssistantInput; result: Done };
+  get_admin_log: { input: GetAdminLogInput; result: Array_of_LogEntry };
+  get_status: { input: GetStatusInput; result: Status };
+  make_backup: { input: MakeBackupInput; result: Backups };
+  open_backups: { input: OpenBackupsInput; result: Done };
+  revoke_connection: { input: RevokeConnectionInput; result: Done };
+}
+
 /** Where each operation is. A part in braces is a field of its input. */
 export const ROUTES: Readonly<
-  Record<keyof Reads | keyof Writes, { readonly method: string; readonly path: string }>
+  Record<
+    keyof Reads | keyof Writes | keyof Admin,
+    { readonly method: string; readonly path: string }
+  >
 > = {
   add_connection: { method: "POST", path: "/v1/admin/connections" },
   add_transaction: { method: "POST", path: "/v1/transactions" },

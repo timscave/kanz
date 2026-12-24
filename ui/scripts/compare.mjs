@@ -20,7 +20,7 @@ const APP = join(OUT, "app");
 const WINDOW = { width: 1280, height: 800 };
 const SIDEBAR = 240;
 
-/** The address of the screen of a mock, by the first word of its name. */
+/** The address of the screen of a mock, by its name or the first word of it. */
 const SCREENS = {
   home: "/",
   budget: "/budget/2026-12",
@@ -32,6 +32,8 @@ const SCREENS = {
   account: "/accounts/1",
   loan: "/accounts/4",
   settings: "/settings",
+  "settings-cats": "/settings/categories",
+  "settings-apps": "/settings/apps",
   first: "/",
 };
 
@@ -151,7 +153,7 @@ try {
   };
 
   const lay = async (name) => {
-    const at = scene ? `/gallery/${name}` : SCREENS[name.split("-")[0]];
+    const at = scene ? `/gallery/${name}` : (SCREENS[name] ?? SCREENS[name.split("-")[0]]);
     if (at === undefined) throw new Error(`No screen is known for the mock ${name}`);
     const app = await shoot(
       `http://app/${NEW.has(name) ? "?new" : ""}#${at}`,

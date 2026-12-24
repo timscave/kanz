@@ -6,6 +6,7 @@ export {
   type Lines,
   type Preview,
   type Typed,
+  useAdmin,
   useAmount,
   useConnection,
   useDay,
@@ -15,6 +16,7 @@ export {
   usePreview,
   useRead,
   useSettings,
+  useStatus,
   useToday,
   useWrite,
 } from "./hooks";

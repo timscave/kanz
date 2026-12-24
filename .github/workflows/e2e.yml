@@ -1,5 +1,5 @@
-# Opens the app from the source tree on a virtual display: first the shell against its stand-ins
-# (desktop/fake), then the app with the real server and page.
+# Opens the app from the source tree on a virtual display: the shell against its stand-ins
+# (desktop/fake). The app with the real server and page joins with #42.
 name: e2e
 
 on:
@@ -51,6 +51,3 @@ jobs:
 
       - name: Smoke test of the shell
         run: xvfb-run -a npm run smoke --prefix desktop -- --fake
-
-      - name: Smoke test of the app
-        run: xvfb-run -a npm run smoke --prefix desktop

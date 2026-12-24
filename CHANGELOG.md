@@ -8,6 +8,7 @@ Every release, newest first. The notes are for the person who uses the app.
   one balance.
 - Reconcile compares that balance with the real one, and no longer locks anything. An account that
   did not change since is not asked about again.
+- A payment split over several categories opens in the list, with a line for each category.
 
 ## 0.1.0
 

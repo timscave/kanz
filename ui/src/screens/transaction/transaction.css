@@ -61,6 +61,29 @@
   color: var(--needs);
   font-weight: 500;
 }
+button.transaction-category:hover {
+  color: var(--ink);
+}
+button.transaction-category:hover .icon {
+  color: inherit;
+}
+.transaction-parts li {
+  display: grid;
+  align-items: center;
+  gap: 14px;
+  height: 26px;
+  white-space: nowrap;
+}
+.transaction-parts .transaction-category {
+  grid-column: 3;
+  font-size: 15px;
+}
+.transaction-part {
+  grid-column: -2;
+  font-size: 15px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .transaction-account,
 .transaction-balance {
   font-size: 15px;

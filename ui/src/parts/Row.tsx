@@ -20,6 +20,8 @@ interface RowProps {
   readonly to?: string;
   /** It has a field or a button of its own, which a screen reader must reach too. */
   readonly holds?: boolean;
+  /** Whether what is under it is shown, for a row that has something there. */
+  readonly expanded?: boolean;
   /** Its name for a screen reader, when the texts in it do not say it. */
   readonly label?: string;
   readonly children: ReactNode;
@@ -31,7 +33,7 @@ interface RowProps {
  */
 export function Row(props: RowProps) {
   const { columns, gap, colour, selected, same, onOpen, to, holds, label } = props;
-  const { children } = props;
+  const { expanded, children } = props;
   const id = useId();
   const row = useRef<HTMLDivElement>(null);
   const opens = onOpen !== undefined || to !== undefined;
@@ -41,6 +43,7 @@ export function Row(props: RowProps) {
     "aria-label": label,
     "aria-labelledby": label === undefined ? id : undefined,
     "aria-current": selected ? ("true" as const) : undefined,
+    "aria-expanded": expanded,
   };
   useLayoutEffect(() => {
     if (selected) row.current?.scrollIntoView?.({ block: "nearest" });

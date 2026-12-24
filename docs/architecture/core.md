@@ -84,6 +84,8 @@ between categories changes no total, a month follows from the one before it alon
   (`interest_added`), so it is not counted twice.
 - A payment that does not cover the interest, or that would take more than a hundred years, is
   reported and not looped over.
+- `Budget::unfit` tells when changes would leave more paid on a loan than was owed, or money in an
+  account that is closed. No write, undo or redo may do either.
 - A loan without interest is a schedule at a rate of zero, or a `PayOff` target when it has a date.
   Money lent to someone needs no maths: it is what was lent less what came back.
 

@@ -496,7 +496,7 @@ impl Commands {
         answer.change = Some(id);
         answer.version = applied.last().map_or(before.version, |last| last.version);
         answer.dry_run = false;
-        answer.undo = Some(back(kind, id));
+        answer.undo = back(kind, &head);
         answer.patch = envelope
             .patch
             .then(|| applied.iter().flat_map(|one| one.changes.clone()).collect());
@@ -677,17 +677,17 @@ fn said(kind: ApplicationKind, did: &str) -> String {
     }
 }
 
-/// How to reverse what was just done with a change.
-fn back(kind: ApplicationKind, change: Id) -> NextStep {
-    let operation = if kind == ApplicationKind::Undo {
-        "redo"
-    } else {
-        "undo"
+/// How to reverse what was just done with a change. What the budget made itself is not undone.
+fn back(kind: ApplicationKind, head: &ChangeHead) -> Option<NextStep> {
+    let operation = match kind {
+        ApplicationKind::Undo => "redo",
+        _ if head.automatic => return None,
+        _ => "undo",
     };
-    NextStep {
+    Some(NextStep {
         operation: operation.to_owned(),
-        change,
-    }
+        change: head.id,
+    })
 }
 
 fn kept_effect(head: &ApplicationHead) -> Option<Effect> {
@@ -733,7 +733,7 @@ fn again(
     Ok(Some(WriteResult {
         did: said(done.kind, &done.change.did),
         effect,
-        undo: Some(back(done.kind, done.change.id)),
+        undo: back(done.kind, &done.change),
         change: Some(done.change.id),
         version: done.version,
         dry_run: false,

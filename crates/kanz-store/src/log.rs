@@ -1,7 +1,7 @@
 //! The change log: what was done, when, by which door, and what it did to each record.
 
 use kanz_core::{Change, Entity, Id, fold};
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -445,6 +445,27 @@ pub fn latest(sql: &Connection, applied: bool) -> Result<Option<ChangeHead>> {
         "WHERE c.applied = 0 ORDER BY c.version DESC LIMIT 1"
     };
     Ok(heads(sql, rest, [])?.pop())
+}
+
+/// The versions at which a change was done, undone and redone, in order.
+pub fn versions(sql: &Connection, change: Id) -> Result<Vec<u64>> {
+    let versions = sql
+        .prepare_cached("SELECT version FROM applications WHERE change_id = ?1 ORDER BY version")?
+        .query_map([change], |row| read_version(row, 0))?
+        .collect::<Result<_, _>>()?;
+    Ok(versions)
+}
+
+/// Whether a change stood at a version: made by then, and not undone.
+pub fn stood_at(sql: &Connection, change: Id, version: u64) -> Result<bool> {
+    let stood = sql
+        .prepare_cached(
+            "SELECT kind <> 'undo' FROM applications WHERE change_id = ?1 AND version <= ?2
+             ORDER BY version DESC LIMIT 1",
+        )?
+        .query_row(params![change, number(version)], |row| row.get(0))
+        .optional()?;
+    Ok(stood.unwrap_or(false))
 }
 
 /// The changes that touched one of these records after a version, newest first.

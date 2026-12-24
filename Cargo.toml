@@ -11,6 +11,9 @@ repository = "https://github.com/timscave/kanz"
 publish = false
 
 [workspace.dependencies]
+proptest = "1.12"
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
 
 [workspace.lints.rust]
 # `deny`, not `forbid`: a documented unsafe block may need a local `allow`.

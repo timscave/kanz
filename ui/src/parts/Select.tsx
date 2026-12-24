@@ -41,6 +41,8 @@ interface SelectProps {
    * before it, in a list of settings.
    */
   readonly look?: "labelled" | "row" | "bar" | "line";
+  /** The least it is wide, in pixels, for one that is as wide as its text. */
+  readonly minWidth?: number;
   readonly autoFocus?: boolean;
   readonly disabled?: boolean;
   readonly error?: string;
@@ -70,7 +72,7 @@ function placeUnder(field: DOMRect): CSSProperties {
 export function Select(props: SelectProps) {
   const { label, options, value, onChange, placeholder = "Choose one", onNew, newName } = props;
   const { newWords = (typed) => `Add “${typed}”`, look = "labelled" } = props;
-  const { autoFocus, disabled, error } = props;
+  const { minWidth, autoFocus, disabled, error } = props;
   const id = useId();
   const isLabelled = look === "labelled" || look === "row";
   const field = useRef<HTMLSpanElement>(null);
@@ -150,7 +152,17 @@ export function Select(props: SelectProps) {
 
   const colour = typed === undefined ? chosen?.colour : undefined;
   const input = (
-    <span ref={field} className={classes("field", "select", `look-${look}`, colour && "coloured")}>
+    <span
+      ref={field}
+      className={classes(
+        "field",
+        "select",
+        `look-${look}`,
+        colour && "coloured",
+        minWidth !== undefined && "fits",
+      )}
+      style={{ minWidth }}
+    >
       {colour && <Square colour={colour} />}
       <input
         id={id}
@@ -171,7 +183,8 @@ export function Select(props: SelectProps) {
         spellCheck={false}
         onFocus={(event) => event.target.select()}
         onClick={show}
-        onBlur={hide}
+        // A new name that was typed is not lost with a click elsewhere.
+        onBlur={() => (open && onNew && wanted !== "" && count > 0 ? take(lit) : hide())}
         onKeyDown={onKeyDown}
         onChange={(event) => {
           setOpen(true);

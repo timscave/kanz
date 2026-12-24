@@ -1,4 +1,5 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { useKeys } from "../frame/keys";
 import { IconButton } from "./Button";
 import { classes } from "./classes";
@@ -82,9 +83,15 @@ export function Facts({ facts }: { readonly facts: readonly (readonly [string, s
   );
 }
 
-/** The words over a field or a row of buttons. */
-export function Lead({ children }: { readonly children: ReactNode }) {
-  return <p className="lead">{children}</p>;
+/** The words over a field or a row of buttons. `need` is more needed. */
+export function Lead({
+  need,
+  children,
+}: {
+  readonly need?: boolean;
+  readonly children: ReactNode;
+}) {
+  return <p className={classes("lead", need && "need")}>{children}</p>;
 }
 
 /** A sentence that explains, in smaller type. */
@@ -100,8 +107,10 @@ export function Actions({ children }: { readonly children: ReactNode }) {
 export interface Line {
   readonly id: string | number;
   readonly name: string;
-  readonly words?: string;
+  readonly words?: ReactNode;
   readonly figure: string;
+  /** The address it opens. */
+  readonly to?: string;
 }
 
 interface LinesProps {
@@ -119,13 +128,16 @@ export function Lines({ title, words, lines }: LinesProps) {
         {words !== undefined && <span>{words}</span>}
       </h3>
       <ul className="lines">
-        {lines.map((line) => (
-          <li key={line.id}>
-            {line.name}
-            <span>{line.words}</span>
-            <b>{line.figure}</b>
-          </li>
-        ))}
+        {lines.map(({ id, name, words: after, figure, to }) => {
+          const cells = (
+            <>
+              {name}
+              <span>{after}</span>
+              <b>{figure}</b>
+            </>
+          );
+          return <li key={id}>{to === undefined ? cells : <Link to={to}>{cells}</Link>}</li>;
+        })}
       </ul>
     </div>
   );

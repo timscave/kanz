@@ -106,6 +106,7 @@ const save = async () => {
 | `useOpened()` | what had been seen when the form opened: with it as `basedOn`, a change of the same thing by another since then refuses the write |
 | `useAmount(text)` | the amount in a field, or what is wrong with it |
 | `useDay(date)`, `useMonth(month)` | a date in words; a month in words, with the ones around it |
+| `useMonths(count, from)` | months in a row, for a calendar or a list to choose from |
 | `useToday()`, `useSettings()` | today by the server's clock; the currency and the formats |
 | `useStatus()` | the file, the connected apps, the limits, the last check and the copies. Asked each time it is shown |
 | `useAdmin()` | `run(name, input)` for what only the owner can do, under `/v1/admin`. It is not in History. A refusal is in the notice |
@@ -171,7 +172,11 @@ the gallery shows every one in every state.
   what is open.
 - **Fields.** An `AmountField` holds the text as it was typed; `kanz-core` reads it. A `DateField`
   draws the text it is given and uses the browser's date field for typing and picking. `Select`
-  finds an option by typing, and its list opens above the field when there is no room under it.
+  finds an option by typing, and its list opens above the field when there is no room under it. One
+  that takes new names keeps what was typed when the focus leaves it. `MonthField` is a month to come,
+  and `LoanTerms` the terms of a loan, new or not.
+- **Before saving.** `Says` is the line of a form with what a write would do, or why it would be
+  refused: the `notes` of a preview, or its `problem`.
 
 ## Keys
 
@@ -194,6 +199,30 @@ differences in red.
 | `npm run compare -- --scene budget-open` | the mock made of the shared parts, from the gallery |
 
 A mock longer than the window has Settings lower than the page, which keeps it in view.
+
+## The screens
+
+What is open or chosen is in the address, and what is typed is not.
+
+### Goals
+
+`/goals?open=<category>` opens the band of a goal, with `&change=yes` its form, and `?open=new` a new
+one. `?show=needed` leaves what needs more this month.
+
+- A line is as long as the months to its goal, of the thirteen from `useMonths`, and is filled by the
+  share saved. The page works out those lengths and nothing else: how a goal gets there is the
+  `outlook` of its target, and what a change would ask for is a note of the preview of `set_goal`.
+- Fund targets names the categories in the order they are due, so what there is goes to the soonest.
+
+### A loan
+
+`screens/loan/` is what `/accounts/:id` shows for a loan. `?open=payment` opens the form of a payment,
+`?open=terms` and `?open=target` a band, and `?all=yes` lists every payment.
+
+- The curve is the `history` and the `plan` of `get_loan`, and the blue line its `what_if`. A table
+  beside it has the start, each January, today and the end for a screen reader.
+- A line of the plan that can be changed is a button over the whole line.
+- A payment links to its `other_side`: the transaction of the budget account, which Spending lists.
 
 ## Tests
 

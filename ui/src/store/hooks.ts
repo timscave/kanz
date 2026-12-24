@@ -12,6 +12,7 @@ import { useFromStore, useStore } from "./context";
 import type { Look } from "./Looks";
 import type { RulesAnswer } from "./rules";
 import {
+  type CalendarMonth,
   type DayNames,
   type FileRead,
   isFileRead,
@@ -246,6 +247,10 @@ export const useDay = (date: string): DayNames | undefined =>
 /** A month in words, with the ones before and after it. This month when none is given. */
 export const useMonth = (month?: string): MonthNames | undefined =>
   known(useFromStore((store) => store.month(month))).data;
+
+/** Months in a row, in words: this one and the ones after it, or from another. */
+export const useMonths = (count: number, from?: string): readonly CalendarMonth[] =>
+  must(known(useFromStore((store) => store.months(count, from))));
 
 /** Whether the server is there, and how many writes wait for it. */
 export function useConnection(): { readonly connected: boolean; readonly waiting: number } {

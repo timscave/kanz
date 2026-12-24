@@ -416,6 +416,158 @@ fn a_goal_is_set_changed_paused_and_removed() {
     assert_eq!(budget.available("Bicycle"), 0);
 }
 
+/// What a write says beside its sentence.
+fn notes(result: &Value) -> Vec<String> {
+    let notes = result["effect"]["notes"].as_array().unwrap();
+    notes
+        .iter()
+        .map(|one| one.as_str().unwrap().replace('\u{202f}', " "))
+        .collect()
+}
+
+#[test]
+fn a_goal_says_what_it_will_ask_for_before_it_is_saved() {
+    let budget = Budget::sample();
+    let asks = |mut input: Value| {
+        input["dry_run"] = json!(true);
+        notes(&budget.done("set_goal", input)).join(" ")
+    };
+    let laptop = |by: &str| asks(json!({"category": "New laptop", "by": by}));
+    assert_eq!(laptop("2028-02"), "480.00 a month instead of 600.00.");
+    assert_eq!(laptop("2026-12"), "7 200.00 this month.");
+    let new = json!({"category": "Summer camp", "group": "Kids", "amount": 3000, "by": "2027-06"});
+    assert_eq!(asks(new), "429.00 a month from now to Jun 2027.");
+    // Groceries has 340.00, and asked for an amount every month.
+    let there = json!({"category": "Groceries", "amount": 300, "by": "2027-06"});
+    assert_eq!(asks(there), "All of it is there already.");
+    assert_eq!(
+        asks(json!({"category": "New laptop", "paused": true})),
+        "It asks for nothing until you resume it."
+    );
+    assert_eq!(
+        asks(json!({"category": "New laptop", "yearly": true})),
+        "600.00 a month, as now."
+    );
+    assert_eq!(
+        asks(json!({"category": "Groceries", "kind": "monthly", "amount": 3000})),
+        ""
+    );
+}
+
+#[test]
+fn a_goal_says_how_it_gets_there() {
+    let budget = Budget::sample();
+    let outlook = |category: &str| {
+        let one = budget.done("get_category", json!({"category": category}));
+        let said = one["category"]["target"]["outlook"].as_str();
+        said.map(|said| said.replace('\u{202f}', " "))
+    };
+    assert_eq!(outlook("Groceries"), None);
+    assert_eq!(
+        outlook("Emergency fund").unwrap(),
+        "1 000.00 a month gets you there by Dec 2027."
+    );
+    assert_eq!(
+        outlook("Domains").unwrap(),
+        "23.00 a month gets you there by Mar 2027. Nothing is assigned this month. It starts again \
+         every year."
+    );
+    assert_eq!(
+        outlook("Family loan").unwrap(),
+        "2 143.00 a month pays it off by Jun 2027. At this month’s 1 500.00, it is paid off by Sep \
+         2027."
+    );
+    let laptop = |change: Value| {
+        let mut input = json!({"category": "New laptop"});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        budget.done("set_goal", input);
+        outlook("New laptop").unwrap()
+    };
+    assert_eq!(
+        laptop(json!({"paused": true})),
+        "It is paused, and asks for nothing until you resume it."
+    );
+    assert_eq!(
+        laptop(json!({"paused": false, "amount": 2400})),
+        "All of it is there."
+    );
+    assert_eq!(
+        laptop(json!({"yearly": true})),
+        "All of it is there. It starts again after Nov 2027."
+    );
+    laptop(json!({"yearly": false, "amount": 9200}));
+    budget
+        .commands
+        .clock()
+        .set(Date::new(2027, 11, 3).unwrap(), 8, 0);
+    assert_eq!(
+        outlook("New laptop").unwrap(),
+        "6 800.00 this month gets you there. Nothing is assigned this month."
+    );
+    budget
+        .commands
+        .clock()
+        .set(Date::new(2028, 1, 3).unwrap(), 8, 0);
+    assert_eq!(
+        outlook("New laptop").unwrap(),
+        "It was due Nov 2027. Nothing is assigned this month."
+    );
+}
+
+#[test]
+fn a_loan_says_what_another_payment_changes() {
+    let budget = Budget::sample();
+    let words = |loan: &str, change: Value| {
+        let mut input = change;
+        input["loan"] = json!(loan);
+        let what_if = budget.done("get_loan", input)["what_if"].clone();
+        let of = |field: &str| what_if[field].as_str().unwrap().replace('\u{202f}', " ");
+        (of("headline"), of("text"))
+    };
+    let car = |change| words("Car loan", change);
+    let family = |payment| words("Family loan", json!({"payment": payment}));
+    assert_eq!(
+        car(json!({"payment": 1400})),
+        (
+            "Paid off Mar 2030, 1 month later".to_owned(),
+            "206.95 more interest, at 1 400.00 a month".to_owned()
+        )
+    );
+    assert_eq!(
+        car(json!({"payment": 200})),
+        (
+            "200.00 a month does not cover the interest.".to_owned(),
+            String::new()
+        )
+    );
+    assert_eq!(family(15000).1, "1 payment of 15 000.00");
+    assert_eq!(family(8000).1, "1 payment of 8 000.00 and one of 7 000.00");
+    assert_eq!(
+        family(4000).1,
+        "3 payments of 4 000.00 and a last one of 3 000.00"
+    );
+
+    let saved = budget.done("set_loan", json!({"loan": "Car loan", "payment": 1950}));
+    assert_eq!(notes(&saved), ["Paid off Mar 2029, 11 months sooner."]);
+    let saved = budget.done("set_loan", json!({"loan": "Family loan", "who": "An aunt"}));
+    assert!(notes(&saved).is_empty());
+    let paid = budget.done(
+        "record_loan_payment",
+        json!({"loan": "Car loan", "amount": 500, "dry_run": true}),
+    );
+    assert_eq!(
+        notes(&paid),
+        [
+            "Car loan payment has 0.00. The payment still goes through, and the category is \
+             overspent until you cover it.",
+            "48 000.00 is left."
+        ]
+    );
+}
+
 #[test]
 fn a_reconcile_that_differs_asks_and_undoes_in_one_step() {
     let budget = Budget::sample();

@@ -70,7 +70,14 @@ interface ColumnHeadingProps {
   /** How many of the columns the name takes. */
   readonly span: number;
   /** The names of the columns after it. */
-  readonly heads: readonly { readonly name: string; readonly end?: boolean }[];
+  readonly heads: readonly ColumnHead[];
+}
+
+interface ColumnHead {
+  readonly name: string;
+  readonly end?: boolean;
+  /** Drawn in place of the name, such as the months of a calendar. */
+  readonly drawn?: ReactNode;
 }
 
 /** A section's heading that names the columns of its rows too. */
@@ -83,7 +90,7 @@ export function ColumnHeading({ name, words, columns, gap = 14, span, heads }: C
       </div>
       {heads.map((head) => (
         <span key={head.name} className={classes("column-head", head.end && "end")}>
-          {head.name}
+          {head.drawn ?? head.name}
         </span>
       ))}
     </div>

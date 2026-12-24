@@ -36,8 +36,9 @@
 }
 .header-figures {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 24px;
+  gap: 2px 24px;
   margin-top: 10px;
   font-size: 16px;
   color: var(--slate);

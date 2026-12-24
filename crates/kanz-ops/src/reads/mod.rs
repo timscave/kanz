@@ -8,6 +8,7 @@ mod reports;
 mod setup;
 
 pub use goals::{GetLoanInput, Goals, LoanPlan, LoanView, WhatIf};
+pub(crate) use goals::{ending, schedule};
 pub use month::{CategoryDetail, GetCategoryInput, GetMonthInput, MonthView, Overview, ToDo};
 pub use reports::{IncomeReport, SpendingReport, SpendingReportInput};
 pub use setup::{SearchInput, SearchResults, SettingsView, Setup};

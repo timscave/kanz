@@ -53,6 +53,7 @@ const TYPES = {
   ".js": "text/javascript",
   ".css": "text/css",
   ".woff2": "font/woff2",
+  ".wasm": "application/wasm",
 };
 const fontCss = [400, 500, 600, 700]
   .map((weight) => {

@@ -15,12 +15,20 @@ export const budgetAt = (month?: string, open?: number) =>
 export interface SpendingPlace {
   /** The transaction that is open. */
   readonly open?: number;
+  readonly show?: "needs_category" | "not_cleared" | "deleted";
   readonly category?: number;
-  readonly payee?: number;
   readonly group?: number;
+  readonly payee?: number;
+  /**
+   * `2026-12`, or `all`. Left out it is this month, or every month when a category, a group or a
+   * payee is given.
+   */
   readonly month?: string;
 }
-export const spendingAt = (place: SpendingPlace = {}) => withQuery("/spending", { ...place });
+export const spendingAt = (place: SpendingPlace = {}) => {
+  const { open, show, category, group, payee, month } = place;
+  return withQuery("/spending", { open, show, category, group, payee, month });
+};
 
 /** Goals, with the one of a category open. */
 export const goalsAt = (open?: number) => withQuery("/goals", { open });
@@ -38,7 +46,9 @@ export interface ReportsPlace {
 }
 export const reportsAt = (place: ReportsPlace = {}) => withQuery("/reports", { ...place });
 
-export const accountAt = (id: number) => `/accounts/${id}`;
+/** An account, with a transaction or its reconciling open in it. */
+export const accountAt = (id: number, open?: number | "reconcile") =>
+  withQuery(`/accounts/${id}`, { open });
 export const settingsAt = (section?: string) => (section ? `/settings/${section}` : "/settings");
 
 interface Screen {

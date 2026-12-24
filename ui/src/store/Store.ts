@@ -78,6 +78,8 @@ export interface MonthNames {
   readonly month: string;
   /** "December 2026". */
   readonly title: string;
+  /** "December", and with its year when that is another one. */
+  readonly name: string;
   readonly previous: string;
   readonly next: string;
 }

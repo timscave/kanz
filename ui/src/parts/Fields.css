@@ -104,6 +104,9 @@
 .field.amount.look-big input {
   color: var(--ink);
 }
+.field.amount input:disabled {
+  color: var(--slate);
+}
 .field.amount.look-line input {
   width: auto;
   field-sizing: content;
@@ -194,6 +197,10 @@
   background: var(--ink);
   color: var(--bg);
   font-weight: 600;
+}
+.segmented label:has(:disabled):not(.on) {
+  color: var(--off);
+  cursor: default;
 }
 .bar .segmented {
   margin-right: 10px;

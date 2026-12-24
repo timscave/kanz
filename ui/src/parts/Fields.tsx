@@ -201,7 +201,11 @@ export function SearchField({ label, value, onChange, onKeyDown }: SearchFieldPr
 
 interface SegmentedProps<Id extends string> {
   readonly label: string;
-  readonly options: readonly { readonly id: Id; readonly name: string }[];
+  readonly options: readonly {
+    readonly id: Id;
+    readonly name: string;
+    readonly disabled?: boolean;
+  }[];
   readonly value: Id;
   readonly onChange: (id: Id) => void;
 }
@@ -219,6 +223,7 @@ export function Segmented<Id extends string>(props: SegmentedProps<Id>) {
             className="unseen"
             name={name}
             checked={option.id === value}
+            disabled={option.disabled}
             onChange={() => onChange(option.id)}
           />
           {option.name}

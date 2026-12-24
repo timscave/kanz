@@ -22,7 +22,7 @@ test("a new account opens, and what is in it goes to Ready to assign", async () 
   await add();
   await screen.findByRole("heading", { level: 1, name: "Joint account" });
   expect(router.state.location.pathname).toMatch(/^\/accounts\/\d+$/);
-  await user.click(screen.getByRole("link", { name: /^Home/ }));
+  await user.click(screen.getByRole("link", { name: "Budget" }));
   await screen.findByText("2 000.00");
 });
 

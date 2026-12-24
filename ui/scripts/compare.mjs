@@ -41,6 +41,10 @@ const SCREENS = {
   "loan-pay": "/accounts/75?open=payment",
   "loan-flexible": "/accounts/414",
   "loan-lent": "/accounts/491",
+  "reports-group": "/reports?group=15",
+  "reports-cat": "/reports?category=18",
+  "reports-income": "/reports?show=income",
+  "history-open": "/history?open=696",
 };
 
 /** The mocks of a budget that was not started. */

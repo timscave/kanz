@@ -25,6 +25,19 @@ export const spendingAt = (place: SpendingPlace = {}) => withQuery("/spending", 
 /** Goals, with the one of a category open. */
 export const goalsAt = (open?: number) => withQuery("/goals", { open });
 
+export interface ReportsPlace {
+  /** The second tab. Spending when left out. */
+  readonly show?: "income";
+  /** The level: a group's categories, or a category's transactions. */
+  readonly group?: number;
+  readonly category?: number;
+  /** The chosen month. The last one when left out. */
+  readonly month?: string;
+  /** The last month of the period. This month when left out. */
+  readonly last?: string;
+}
+export const reportsAt = (place: ReportsPlace = {}) => withQuery("/reports", { ...place });
+
 export const accountAt = (id: number) => `/accounts/${id}`;
 export const settingsAt = (section?: string) => (section ? `/settings/${section}` : "/settings");
 

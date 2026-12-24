@@ -1,4 +1,12 @@
-import { type Admin, ROUTES } from "../api/generated";
+import {
+  type Admin,
+  type ChangeDetail,
+  type ChangeList,
+  type ChangeView,
+  type LaterChange,
+  ROUTES,
+  type WriteResult,
+} from "../api/generated";
 import type { Rules } from "../store/rules";
 import type { Follower, Input, Operation, Reply, Server } from "../store/server";
 import { Owner } from "./Owner";
@@ -38,12 +46,14 @@ function asked(name: string, input: Input): string {
 /**
  * In place of `kanz serve`: the sample budget in memory. Writes are planned and applied by the same
  * rules, and nothing is kept. The reads that need the file have the answers that were recorded, so
- * they do not change with a write.
+ * they do not change with a write. Only what is undone and redone shows in the changes.
  */
 export class MockServer implements Server {
   readonly #rules: Rules;
   readonly #recorded: ReadonlyMap<string, unknown>;
   readonly #owner = new Owner();
+  /** The changes of History that were undone or redone since. */
+  readonly #undone = new Map<number, boolean>();
   readonly #followers = new Set<{ after: number; readonly follower: Follower }>();
 
   constructor(rules: Rules, sample: Sample, recorded: readonly RecordedRead[]) {
@@ -70,7 +80,9 @@ export class MockServer implements Server {
     if (isAdmin(name)) return this.#owner.answer(name, input);
     const key = asked(name, input);
     if (name in LISTS || name === "get_change" || name === "explain") {
-      if (this.#recorded.has(key)) return { result: page(name, input, this.#recorded.get(key)) };
+      if (this.#recorded.has(key)) {
+        return { result: page(name, input, this.#marked(this.#recorded.get(key))) };
+      }
       console.warn(`The mock mode has no answer for ${key}`);
       return {
         problem: {
@@ -80,12 +92,57 @@ export class MockServer implements Server {
         },
       };
     }
-    const answer = this.#rules.ask({ stand_in: { write: { name, input } } });
+    if (input.choice === "balance") {
+      return { problem: { code: "refused", message: "The sample cannot show this." } };
+    }
+    if (input.choice === "undo_later") {
+      for (const { change } of this.#later(Number(input.change))) this.#write("undo", { change });
+    }
+    const answer = this.#write(name, input);
+    queueMicrotask(() => this.#publish());
+    return answer;
+  };
+
+  #write(name: Operation, input: Input): Reply {
+    const answer = this.#rules.ask<WriteResult>({ stand_in: { write: { name, input } } });
     if (answer === "unknown") throw new Error(`The mock mode cannot do ${name}.`);
     if (answer.problem) return { problem: answer.problem };
-    queueMicrotask(() => this.#publish());
+    const { change, dry_run } = answer.ok;
+    if (change && !dry_run && (name === "undo" || name === "redo")) {
+      this.#undone.set(change, name === "undo");
+    }
     return { result: answer.ok };
-  };
+  }
+
+  #later(change: number): readonly LaterChange[] {
+    const detail = this.#recorded.get(asked("get_change", { change })) as ChangeDetail | undefined;
+    return (detail?.depends ?? []).filter((one) => !this.#undone.get(one.change));
+  }
+
+  /** A recorded answer, with the changes in it undone or redone as they are now. */
+  #marked(answer: unknown): unknown {
+    if (this.#undone.size === 0) return answer;
+    const mark = (one: ChangeView): ChangeView => {
+      const undone = this.#undone.get(one.id);
+      return undone === undefined ? one : { ...one, undone, can_undo: !undone, can_redo: undone };
+    };
+    if (hasField<ChangeList>(answer, "changes")) {
+      return { ...answer, changes: answer.changes.map(mark) };
+    }
+    if (hasField<ChangeDetail>(answer, "change")) {
+      const change = mark(answer.change);
+      const turned = change.undone !== answer.change.undone;
+      const depends = change.undone ? [] : this.#later(change.id);
+      return {
+        ...answer,
+        change,
+        depends,
+        choices: depends.length > 0 ? answer.choices : [],
+        taking_back: turned ? "The sample does not say what this does." : answer.taking_back,
+      };
+    }
+    return answer;
+  }
 
   #publish() {
     for (const one of this.#followers) {
@@ -99,6 +156,9 @@ export class MockServer implements Server {
     }
   }
 }
+
+const hasField = <T>(answer: unknown, field: keyof T): answer is T =>
+  typeof answer === "object" && answer !== null && field in answer;
 
 /** The page of a list that was recorded whole. */
 function page(name: string, input: Input, answer: unknown): unknown {

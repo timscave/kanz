@@ -54,8 +54,8 @@ export interface Seen {
 export interface WriteOptions {
   /** Refuse it when what it touches changed since. From `useOpened`. */
   readonly basedOn?: Seen;
-  /** The form tells a refusal itself, so the notice does not. */
-  readonly quiet?: boolean;
+  /** The form tells a refusal itself, so the notice does not. Of some alone, as a function. */
+  readonly quiet?: boolean | ((problem: Problem) => boolean);
 }
 
 export interface LookOptions {
@@ -362,7 +362,8 @@ export class Store {
     if (problem) {
       this.#status = this.#rules.must({ refused: { key: one.key } });
       if (this.#notice?.id === one.number) this.#notice = undefined;
-      if (!one.options.quiet) {
+      const { quiet = false } = one.options;
+      if (!(typeof quiet === "function" ? quiet(problem) : quiet)) {
         this.#notice = { id: one.number, text: told(problem), refused: true, undo: undefined };
       }
     } else {

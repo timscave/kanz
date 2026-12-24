@@ -1,77 +1,19 @@
 /*
  * Opens the app and looks at it from outside: exits with 0, or says what went wrong. dev.mjs runs it
- * on the source tree, package-smoke.sh on a package.
+ * on the source tree, package-smoke.sh on a package. The variables are in app.mjs.
  *
- *   KANZ_APP            the executable of a package, instead of the source tree
- *   KANZ_APP_ARGS       arguments for it
- *   KANZ_SMOKE_DISPLAY  set to use the display there is; without it nothing is drawn on a screen
- *   --fake              the app has the stand-ins of fake/, and the shell is tested against them
+ *   --fake   the app has the stand-ins of fake/, and the shell is tested against them
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { _electron } from "playwright-core";
+import { alive, executablePath, place, quit, until } from "./app.mjs";
 
-const desktop = resolve(import.meta.dirname, "..");
 const fake = process.argv.includes("--fake");
-const packaged = process.env.KANZ_APP;
-const executablePath = packaged ?? createRequire(import.meta.url)("electron");
-
-const temporary = mkdtempSync(join(tmpdir(), "kanz-smoke-"));
-const data = join(temporary, "data");
-const profile = join(temporary, "profile");
-const env = { ...process.env, KANZ_DATA_DIR: data };
-const args = [
-  ...(packaged ? [] : [desktop]),
-  `--user-data-dir=${profile}`,
-  ...(process.env.KANZ_SMOKE_DISPLAY ? [] : ["--ozone-platform=headless"]),
-  ...(process.env.KANZ_APP_ARGS?.split(" ").filter(Boolean) ?? []),
-];
-
-const serverInfo = () => JSON.parse(readFileSync(join(data, "server.json"), "utf8"));
-
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function until(what, check) {
-  const deadline = Date.now() + 15_000;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    assert(Date.now() < deadline, `gave up waiting for ${what}`);
-    await sleep(25);
-  }
-}
-
-/** The app, once its page has drawn something, and what the page complained about. */
-async function open() {
-  const started = performance.now();
-  const app = await _electron.launch({ executablePath, args, env });
-  const page = await app.firstWindow();
-  const complaints = [];
-  page.on("pageerror", (error) => complaints.push(String(error)));
-  page.on("console", (message) => {
-    if (message.type() === "error") complaints.push(message.text());
-  });
-  await page.waitForFunction(() => document.getElementById("root")?.childNodes.length > 0);
-  return { app, page, complaints, took: Math.round(performance.now() - started) };
-}
-
-async function quit(app) {
-  const closed = app.waitForEvent("close");
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
-  await closed;
-}
+const here = place();
+const { temporary, data, profile, env, args, serverInfo, open } = here;
 
 const status = (page, path) =>
   page.evaluate((address) => fetch(address).then((response) => response.status), path);
@@ -302,16 +244,10 @@ try {
   }
 } catch (error) {
   console.error(error);
-  const log = join(profile, "serve.log");
-  if (existsSync(log)) console.error(`serve.log:\n${readFileSync(log, "utf8")}`);
+  console.error(here.log());
   process.exitCode = 1;
 } finally {
-  try {
-    process.kill(serverInfo().pid, "SIGKILL");
-  } catch {
-    // It stopped, as it should.
-  }
-  rmSync(temporary, { recursive: true, force: true });
+  here.clean();
 }
 // A window left open by a failure would keep this process.
 process.exit();

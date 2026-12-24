@@ -239,7 +239,8 @@ in the band.
   assigned, and goes on to what was spent when money of the months before paid for it. Red is what
   nothing paid for.
 - `AssignedField.tsx` is the amount typed in place. The next field is found by its category, after
-  the write: that can move the groups to other columns.
+  the write: that can move the groups to other columns. Esc goes from an amount to its category,
+  where the arrows, Enter, A and M are, and Shift Tab to the group.
 - `CategoryBand.tsx` and `forms.tsx` are the band with its two forms. The page asks `get_category`
   what covers the category and what happens when it is left as it is.
 - `kept.ts` remembers the view and the folded groups on this computer, in `localStorage`. A test

@@ -82,3 +82,7 @@ A package reads only the last one.
   the protocol, the token across any split of a stream, the window's place.
 - `npm run smoke`: the app from the source tree, or a package. With `--fake` it also covers the
   restart, the Try again page, the second launch, streams and downloads, against `desktop/fake`.
+- `npm run e2e`: the app with the real server and the sample budget, on its own day. `keyboard.mjs`
+  goes over every screen with the keys alone: Tab and the arrows reach all that can be used, what has
+  the focus shows it and has a name, and no text is under the contrast of WCAG AA. Amounts that are
+  zero and what cannot be used are left out. A new screen is added to its table.

@@ -324,6 +324,21 @@ test("in Figures an amount that cannot be read stays, and Esc puts back what it 
   expect(store.status().version).toBe(version);
 });
 
+test("in Figures Esc goes from an amount to its category, where the keys of the list are", async () => {
+  const { user } = await open();
+  await user.click(screen.getByRole("radio", { name: "Figures" }));
+  await user.click(assigned("Groceries"));
+  await user.keyboard("{Escape}");
+  const row = document.activeElement;
+  expect(row?.closest("li")?.contains(assigned("Groceries"))).toBe(true);
+  await user.keyboard("{Shift>}{Tab}{/Shift}");
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Everyday" }));
+  await user.keyboard("{Tab}");
+  expect(document.activeElement).toBe(row);
+  await user.keyboard("{ArrowDown}{Enter}");
+  await screen.findByRole("region", { name: "Fuel" });
+});
+
 test("an amount that was emptied is nothing", async () => {
   const { user } = await open();
   await user.click(screen.getByRole("radio", { name: "Figures" }));

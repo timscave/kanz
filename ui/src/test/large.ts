@@ -1,33 +1,8 @@
+import { NO_BUDGET } from "../mock/empty";
 import { Rules } from "../store/rules";
 import type { Input, Operation } from "../store/server";
 import { Network } from "./Network";
 import { mockModule } from "./page";
-
-/** A budget before it was started, as the server gives it. */
-export const NO_BUDGET = {
-  version: 0,
-  today: "2026-12-15",
-  undo: null,
-  redo: null,
-  snapshot: {
-    version: 0,
-    settings: null,
-    accounts: [],
-    groups: [],
-    categories: [],
-    payees: [],
-    loans: [],
-    targets: [],
-    notes: [],
-    category_months: [],
-    months: [],
-    account_months: [],
-    balances: [],
-    needs_category: [],
-    last_uses: [],
-    uses: [],
-  },
-};
 
 const GROUPS = 20;
 const CATEGORIES = 60;

@@ -3,7 +3,7 @@
 import fc from "fast-check";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Writes } from "../api/generated";
-import { NO_BUDGET } from "../test/large";
+import { NO_BUDGET } from "../mock/empty";
 import { Network } from "../test/Network";
 import { mockModule } from "../test/page";
 import { Rules } from "./rules";

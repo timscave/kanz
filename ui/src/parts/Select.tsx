@@ -36,8 +36,11 @@ interface SelectProps {
   readonly newWords?: (typed: string) => string;
   /** The new name, until it is one of the options. */
   readonly newName?: string;
-  /** `bar` is as wide as its text and stands in a bar, `line` in a row of buttons. */
-  readonly look?: "labelled" | "bar" | "line";
+  /**
+   * `bar` is as wide as its text and stands in a bar, `line` in a row of buttons. `row` has its label
+   * before it, in a list of settings.
+   */
+  readonly look?: "labelled" | "row" | "bar" | "line";
   readonly autoFocus?: boolean;
   readonly disabled?: boolean;
   readonly error?: string;
@@ -69,6 +72,7 @@ export function Select(props: SelectProps) {
   const { newWords = (typed) => `Add “${typed}”`, look = "labelled" } = props;
   const { autoFocus, disabled, error } = props;
   const id = useId();
+  const isLabelled = look === "labelled" || look === "row";
   const field = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -151,7 +155,7 @@ export function Select(props: SelectProps) {
       <input
         id={id}
         role="combobox"
-        aria-label={look === "labelled" ? undefined : label}
+        aria-label={isLabelled ? undefined : label}
         aria-expanded={open}
         aria-controls={open ? `${id}-list` : undefined}
         aria-activedescendant={open && count > 0 ? `${id}-${lit}` : undefined}
@@ -222,9 +226,9 @@ export function Select(props: SelectProps) {
     </span>
   );
 
-  if (look !== "labelled") return input;
+  if (!isLabelled) return input;
   return (
-    <Labelled label={label} htmlFor={id} error={error}>
+    <Labelled label={label} htmlFor={id} error={error} row={look === "row"}>
       {input}
     </Labelled>
   );

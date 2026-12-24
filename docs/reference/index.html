@@ -1,0 +1,1785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Personal budget app design</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* MoreCode's Paper theme: themes/paper and themes/paper-dark */
+:root{color-scheme:light dark;
+--paper:light-dark(#FAF8F5,#262522);--p100:light-dark(#F3EEE7,#2A2926);--p200:light-dark(#EAE4DA,#353330);--card:light-dark(#FFFFFF,#1F1E1C);
+--ink:light-dark(#37352F,#E8E6E1);--slate:light-dark(#5F5E5B,#BDBAB3);--muted:light-dark(#6B6A66,#A29F98);
+--outline:light-dark(#E3DED6,#45423D);--osoft:light-dark(#EDEAE4,#33312D);--mborder:light-dark(#E6DFD3,#3E3B36);--ext:light-dark(#A8A29A,#837E75);
+--accent:light-dark(#2563EB,#6B9BFF);--asoft:light-dark(#EAF0FD,#1E2A45);
+--act:light-dark(#17694A,#4CB386);--acth:light-dark(#125A3F,#5FC394);--actt:light-dark(#FFFFFF,#10201A);
+--ok:light-dark(#17694A,#4CB386);--oksoft:light-dark(#E3F3EA,#173327);--okb:light-dark(#8CCBA8,#2F6E52);--oktext:light-dark(#166534,#7FD3AA);
+--warn:light-dark(#F59E0B,#F5A524);--warnsoft:light-dark(#FFF4E0,#3A2C14);--med:light-dark(#F7ECDC,#3B2F24);--warntext:light-dark(#92400E,#F5C66B);
+--bad:light-dark(#D14343,#F87171);--badsoft:light-dark(#FDE8E8,#3A1F1F);--badb:light-dark(#F3C9C5,#7E4040);--badtext:light-dark(#B42318,#FCA5A5);
+--callf:light-dark(#F7F4EF,#272623);--callb:light-dark(#EDE6DB,#3A3833);
+--s1:light-dark(#3B5BC0,#7C93E8);--s2:light-dark(#BC4A22,#E8845E);
+--shadow:light-dark(#2B21102E,#00000080);
+--sans:Inter,ui-sans-serif,system-ui,sans-serif;--mono:'Fira Code',ui-monospace,SFMono-Regular,Menlo,monospace}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:60px}
+body{margin:0;background:var(--card);color:var(--ink);font:16px/1.6 var(--sans);overflow-x:clip}
+h1,h2,h3,h4{margin:0;font-family:var(--sans);line-height:1.2;text-wrap:balance}
+h1{font-size:clamp(28px,4vw,40px);font-weight:700;letter-spacing:-.015em;max-width:22ch}
+h2{margin-bottom:12px;font-size:clamp(22px,2.6vw,26px);font-weight:700;letter-spacing:-.015em;max-width:44ch}
+h3{margin:0 0 6px;font-size:16px;line-height:24px;font-weight:600}
+h4{font-size:14px;line-height:22px;font-weight:600}
+p{margin:0 0 12px;max-width:72ch}
+a{color:var(--accent)}
+code{font:13px/1.5 var(--mono);background:var(--p100);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.band{padding-block:clamp(32px,4vw,52px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1120px;margin:0 auto}
+.band + .band > .wrap{position:relative}
+.band + .band > .wrap::before{content:"";position:absolute;inset:calc(-1*clamp(32px,4vw,52px)) 0 auto;border-top:1px solid var(--osoft)}
+.mute{color:var(--muted)}.small{font-size:14px;line-height:22px}
+pre,.scroll{overflow-x:auto}
+pre{margin:0;padding:12px 14px;border:1px solid var(--callb);border-radius:8px;background:var(--callf);color:var(--ink);font:13px/1.6 var(--mono)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:20px 48px}
+.meta{margin-bottom:6px;color:var(--muted);font-size:13px}
+.lead{margin:14px 0 0;color:var(--slate);font-size:16px}
+.doors{display:flex;flex-wrap:wrap;gap:4px 24px;margin:20px 0 0;padding:0 0 14px;border-bottom:1px solid var(--osoft);color:var(--slate);font-size:14px;list-style:none}
+.doors b{color:var(--ink);font-weight:600}
+header.band{padding-bottom:0}
+header.band + nav + .band{padding-top:28px}
+
+nav.top{position:sticky;top:0;z-index:50;display:flex;gap:2px;overflow-x:auto;scrollbar-width:none;padding:8px max(5vw - 10px,6px);background:var(--card);border-bottom:1px solid var(--osoft);margin-top:20px}
+nav.top a{flex:none;padding:5px 10px;border-radius:6px;color:var(--muted);font-size:14px;line-height:22px;font-weight:500;text-decoration:none;white-space:nowrap}
+nav.top a:hover{background:var(--p100);color:var(--ink)}
+@media(min-width:1240px){nav.top{padding-inline:calc((100vw - 1120px)/2 - 10px)}}
+
+/* rows with a rule between them, in place of boxes */
+.strips{list-style:none;margin:0;padding:0;border-bottom:1px solid var(--osoft)}
+.strips li{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:20px;padding:14px 0;border-top:1px solid var(--osoft)}
+.strips .q,.strips .rec{font-weight:600}
+.strips p{margin:2px 0 0;font-size:14px;line-height:22px;color:var(--slate)}
+.princ{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:0 48px;list-style:none;margin:16px 0 0;padding:0;font-size:15px}
+.princ b{display:block;font-weight:600}
+.princ li{padding:12px 0;border-top:1px solid var(--osoft);color:var(--slate)}.princ li b{color:var(--ink)}
+.phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:20px 28px;margin-top:14px}
+.ph{display:flex;flex-direction:column;gap:4px;padding-top:12px;border-top:1px solid var(--osoft);font-size:14px;line-height:22px}
+.ph .n{color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.02em}
+.ph.key .n{color:var(--oktext)}
+.ph ul{margin:0;padding-left:18px}.ph .exit{margin-top:6px;color:var(--slate)}
+
+.arch{display:grid;grid-template-columns:minmax(0,1fr) 34px minmax(0,1fr) 34px minmax(0,1.15fr);margin:20px 0 8px;font-size:14px;line-height:22px}
+.col h3{padding-bottom:6px;font-size:12px;line-height:16px;color:var(--muted);letter-spacing:.02em}
+.box{padding:10px 0;border-top:1px solid var(--osoft)}
+.box b{display:block;font-weight:600}.box span{color:var(--slate)}
+.arr{display:flex;align-items:center;justify-content:center;color:var(--ext);font-size:20px}
+.core{padding:4px 14px;border:1px solid var(--callb);border-radius:8px;background:var(--callf)}
+.core div{padding:10px 0}.core div + div{border-top:1px solid var(--callb)}
+.core b{font-weight:600}.core span{display:block;color:var(--slate)}
+@media(max-width:820px){.arch{grid-template-columns:minmax(0,1fr)}.arr{transform:rotate(90deg);height:34px}}
+
+table{width:100%;border-collapse:collapse;font-size:14px;line-height:22px}
+.stack th{padding:6px 8px;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.02em;text-align:left;vertical-align:bottom}
+.stack td{padding:9px 8px;border-top:1px solid var(--osoft);vertical-align:top}
+.stack tbody tr:not(.grp):hover{background:var(--paper)}
+.stack td.id{font-weight:500;white-space:nowrap}
+.stack td code{white-space:nowrap}
+.stack .grp td{padding-top:20px;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.02em}
+.pol,.pri,.new{display:inline-block;padding:1px 7px;border-radius:4px;font-size:12.5px;line-height:1.5;font-weight:500;white-space:nowrap}
+.auto{background:var(--oksoft);color:var(--oktext)}.ask{background:var(--med);color:var(--warntext)}.never{background:var(--badsoft);color:var(--badtext)}
+.pri{min-width:26px;text-align:center;background:var(--p200);color:var(--slate)}
+.pM{background:var(--oksoft);color:var(--oktext)}
+.new{margin-left:6px;background:var(--asoft);color:var(--accent)}
+.route{font:13px/1.5 var(--mono);white-space:nowrap}.route b{margin-right:6px;font-weight:500;color:var(--muted)}
+
+.lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 40px;margin:16px 0 24px}
+.lane{padding-top:12px;border-top:1px solid var(--osoft)}
+.lane ul,.lean ul{margin:6px 0 0;padding-left:18px;font-size:14px;line-height:22px}
+.lane li,.lean li{margin:3px 0}
+@media(max-width:720px){.lanes{grid-template-columns:minmax(0,1fr)}}
+
+.filters{display:flex;flex-wrap:wrap;gap:8px 4px;align-items:center;margin:14px 0 10px}
+.chip{min-height:32px;padding:0 10px;border:0;border-radius:6px;background:none;color:var(--muted);font:500 14px/22px var(--sans);cursor:pointer}
+.chip:hover{background:var(--paper)}
+.chip[aria-pressed=true]{background:var(--p100);color:var(--ink);font-weight:600}
+.filters input,.filters select{height:32px;padding:0 10px;border:1px solid var(--outline);border-radius:6px;background:var(--card);color:var(--ink);font:14px var(--sans)}
+.filters input{flex:1 1 200px}
+.btnq,.copy{min-height:32px;padding:0 12px;border:1px solid var(--outline);border-radius:6px;background:var(--card);color:var(--ink);font:500 14px/22px var(--sans);cursor:pointer}
+.btnq:hover,.copy:hover{background:var(--p100)}.copy{margin-bottom:8px}
+@media(pointer:coarse){.chip,.btnq,.copy,.filters input,.filters select{min-height:44px}.filters input,.filters select{font-size:16px}}
+.count{color:var(--muted);font-size:13px;margin-bottom:4px}
+.dropped{list-style:none;margin:0;padding:0;font-size:14px;line-height:22px}
+.dropped li{padding:8px 0;border-top:1px solid var(--osoft)}.dropped li span{margin-left:8px;color:var(--muted);font-size:13px}
+
+.trybar{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin:16px 0;font-size:14px}
+.sw{display:inline-flex;align-items:center;gap:10px;min-height:32px;cursor:pointer}
+.sw input{appearance:none;position:relative;flex:none;width:34px;height:20px;margin:0;border-radius:10px;background:var(--ext);cursor:pointer}
+.sw input::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--card);transition:left .16s cubic-bezier(.2,0,0,1)}
+.sw input:checked{background:var(--act)}.sw input:checked::after{left:16px}
+.mocklabel{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:28px 0 8px}.mocklabel h3{margin:0}
+.deskscroll{overflow-x:auto;padding:2px 2px 22px;margin:0 -2px}
+.phones{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:28px 16px;justify-items:center;margin-top:12px}
+.phonecap{max-width:290px;margin:10px auto 0;color:var(--muted);font-size:13px;line-height:20px;text-align:center}
+.lean{margin-top:28px;border-block:1px solid var(--osoft)}
+.lean summary{padding:12px 0;font-weight:600;cursor:pointer}
+.leancols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:12px 48px;padding-bottom:16px}
+
+/* the agent conversation */
+.chatrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,380px);gap:28px 56px;align-items:start}
+.chatrow .princ{grid-template-columns:minmax(0,1fr);margin-top:8px}
+.chat{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--callb);border-radius:8px;background:var(--callf);font-size:14px;line-height:21px}
+.chat .top{display:flex;justify-content:space-between;color:var(--muted);font-size:12px}
+.msg{max-width:88%;padding:8px 12px;border-radius:8px}
+.you{align-self:flex-end;background:var(--p200)}.bot{align-self:flex-start;border:1px solid var(--osoft);background:var(--card)}
+.tool{align-self:flex-start;color:var(--muted);font:12.5px/18px var(--mono)}
+@media(max-width:860px){.chatrow,.strips li{grid-template-columns:minmax(0,1fr)}.strips li{gap:4px}}
+
+/* state machines */
+.verdict{display:flex;flex-wrap:wrap;gap:4px 24px;margin:16px 0 20px;padding-bottom:14px;border-bottom:1px solid var(--osoft);font-size:14px;color:var(--slate)}
+.vd b{margin-right:5px;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}.vd.good,.vd.good b{color:var(--oktext)}.vd.note b{color:var(--warntext)}
+.machine{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:24px 0;border-top:1px solid var(--osoft)}
+.machine header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px}
+.machine header h3{margin:0}
+.diagram{min-height:120px;padding:14px;overflow-x:auto;border:1px solid var(--osoft);border-radius:8px;background:var(--card)}
+.diagram svg{display:block;height:auto;margin:0 auto}
+.diagram .edgeLabel,.diagram .edgeLabel :is(span,p,div){background:var(--card)!important}.diagram .edgeLabel rect{fill:var(--card)!important;opacity:1!important}.diagram pre{padding:0;border:0;background:none}
+.mgrid{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px 48px;font-size:14px;line-height:22px}
+.guar{display:grid;gap:6px;margin:0;padding-left:18px}
+.checks{display:grid;gap:4px;list-style:none;margin:0;padding:0}
+.checks li{display:flex;gap:8px;align-items:flex-start}
+.checks .y{color:var(--oktext);font-weight:600}.checks .n{color:var(--badtext);font-weight:600}.checks .w{color:var(--warntext);font-weight:600}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-bottom:10px;color:var(--muted);font-size:13px}
+.legend span{display:inline-flex;gap:6px;align-items:center}
+.legend i{width:12px;height:12px;border:1px solid var(--outline);border-radius:3px}
+@media(max-width:860px){.mgrid{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-top:1px solid var(--osoft)}.stack td{display:flow-root;border:0;padding:2px 0;padding-inline-start:7.5em}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--muted);font-size:12px}.stack td:empty{display:none}.stack .grp{border:0}.stack .grp td{padding:14px 0 0}.stack .grp td::before{content:none}.stack td code,.route{white-space:normal}}
+@media(prefers-reduced-motion:reduce){*,*::after{transition:none!important;animation:none!important}}
+/* ===== the app mockup: MoreCode's Paper theme and component rules ===== */
+.k-browser{min-width:680px;border:1px solid var(--outline);border-radius:12px;overflow:hidden;background:var(--card);box-shadow:0 4px 16px var(--shadow)}
+.k-chrome{display:flex;align-items:center;gap:8px;padding:7px 14px;background:var(--p200);border-bottom:1px solid var(--mborder)}
+.k-dots{display:flex;gap:6px}.k-dots i{width:10px;height:10px;border-radius:50%;background:var(--ext);opacity:.5}
+.k-url{flex:1;max-width:400px;margin:0 auto;background:var(--card);border-radius:6px;font-size:12px;line-height:16px;color:var(--slate);padding:4px 12px;display:flex;gap:8px;align-items:center}
+#k-desk{container:k-desk/inline-size}
+.k-app{display:flex;height:780px;font-size:14px;line-height:22px;color:var(--ink);position:relative}
+.k-app :is(button,input,select),.k-ph :is(button,input,select){font:inherit;color:inherit}
+.k-i{flex:none;display:block}
+.k-num,.nu,.k-fig{font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* sidebar: MoreCode's Sidebar.css */
+.k-side{flex:none;width:240px;height:100%;display:flex;flex-direction:column;gap:1px;padding:10px 8px;overflow:hidden auto;background:var(--p100);border-right:1px solid var(--mborder)}
+.k-brand{display:flex;align-items:center;gap:8px;min-height:30px;margin-bottom:8px;padding:0 8px;font-weight:700}
+.k-mark{flex:none;width:20px;height:20px}
+.k-it{display:flex;flex:none;align-items:center;gap:8px;width:100%;min-height:30px;padding:0 8px;border:0;border-radius:6px;background:none;color:var(--slate);font-weight:500;text-align:left;cursor:pointer}
+.k-app .k-it{color:var(--slate)}
+.k-it:hover{background:var(--p200)}
+.k-app .k-it[aria-current=page]{background:var(--mborder);color:var(--ink);font-weight:600}
+.k-it > span:first-of-type{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.k-it kbd{font:11px var(--mono);color:var(--muted)}
+.k-it .k-num{font-size:12px;font-weight:400;color:var(--muted)}
+.k-search0{margin-bottom:8px}
+.k-badge{flex:none;padding:0 6px;border-radius:4px;background:var(--act);color:var(--actt);font-size:12px;line-height:16px;font-weight:600}
+.k-sep{margin-top:12px;padding-top:12px;border-top:1px solid var(--mborder);display:flex;flex-direction:column;gap:1px}
+.k-foot{margin-top:auto;padding-top:12px}
+
+/* page: 880px of content, a 30px title, a line of numbers with a rule under it */
+.k-main{flex:1;height:100%;position:relative;background:var(--card)}
+.k-page{height:100%;overflow:auto;padding:28px 48px 44px}
+.k-in{max-width:880px;margin:0 auto}
+.k-over{display:flex;align-items:center;gap:4px;min-height:22px;margin:0 0 4px;color:var(--muted);font-size:13px}
+.k-over .k-ib{width:22px;height:22px}
+.k-up{display:inline-flex;align-items:center;gap:2px;margin-left:-4px;padding:2px 8px 2px 4px;border:0;border-radius:6px;background:none;font-weight:500;cursor:pointer}
+.k-app .k-up,.k-ph .k-up{color:var(--slate)}
+.k-up:hover{background:var(--p100)}
+.k-hrow{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.k-h1{margin:0;font-size:30px;font-weight:700;letter-spacing:-.015em;line-height:1.2}
+.k-hact{display:flex;gap:8px;align-items:center}
+.k-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 20px;margin:14px 0 0;padding:0 0 14px;border-bottom:1px solid var(--osoft);color:var(--slate);list-style:none}
+.k-line b{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.k-line .ok,.k-line .ok b{color:var(--oktext)}.k-line .bad,.k-line .bad b{color:var(--badtext)}
+.k-sec{margin-top:28px}
+.k-sech{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
+.k-h2{margin:0;font-size:16px;line-height:24px;font-weight:600}
+.k-sech .k-r{margin-left:auto}
+.k-lab{display:flex;align-items:center;gap:4px;min-height:32px;padding:0 8px;color:var(--muted);font-size:12px;letter-spacing:.02em}
+.k-lab b{font-weight:600}
+.k-lab .k-r{margin-left:auto;letter-spacing:0}
+.k-list + .k-lab{margin-top:18px}
+
+/* buttons, tabs, inputs */
+.k-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border:1px solid var(--outline);border-radius:6px;background:var(--card);font-weight:500;white-space:nowrap;cursor:pointer}
+.k-btn:hover{background:var(--p100)}
+.k-app .k-btn,.k-ph .k-btn{color:var(--ink)}
+.k-btn.primary{border-color:var(--act);background:var(--act)}
+.k-app .k-btn.primary,.k-ph .k-btn.primary{color:var(--actt)}
+.k-btn.primary:hover{border-color:var(--acth);background:var(--acth)}
+.k-btn.quiet{border-color:transparent;background:none}
+.k-app .k-btn.quiet,.k-ph .k-btn.quiet{color:var(--slate)}
+.k-btn.quiet:hover{background:var(--p100)}
+.k-app .k-btn.danger,.k-ph .k-btn.danger{border-color:var(--badb);color:var(--badtext)}
+.k-btn.sm{min-height:26px;padding:0 9px;font-size:13px}
+.k-btn[disabled],.k-ib[disabled]{opacity:.42;cursor:default}
+.k-ib{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border:0;border-radius:6px;background:none;cursor:pointer}
+.k-app .k-ib,.k-ph .k-ib{color:var(--slate)}
+.k-ib:hover:not([disabled]){background:var(--p100)}
+.k-tabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+.k-tabs button{flex:none;height:32px;padding:0 10px;border:0;border-radius:6px;background:none;font-weight:500;white-space:nowrap;cursor:pointer}
+.k-app .k-tabs button,.k-ph .k-tabs button{color:var(--muted)}
+.k-tabs button:hover{background:var(--paper)}
+.k-app .k-tabs button[aria-pressed=true],.k-ph .k-tabs button[aria-pressed=true]{background:var(--p100);color:var(--ink);font-weight:600}
+.k-tool{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:16px 0 8px}
+.k-tool .k-r{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.k-seg{display:inline-flex;padding:2px;border-radius:7px;background:var(--p100)}
+.k-seg button{min-height:28px;padding:0 12px;border:0;border-radius:5px;background:none;font-weight:500;cursor:pointer}
+.k-app .k-seg button,.k-ph .k-seg button{color:var(--slate)}
+.k-app .k-seg button[aria-pressed=true],.k-ph .k-seg button[aria-pressed=true]{background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 2px 8px var(--shadow)}
+.k-inp{display:flex;align-items:center;gap:6px;height:32px;padding:0 10px;border:1px solid var(--outline);border-radius:6px;background:var(--card);color:var(--muted)}
+.k-inp:focus-within{outline:2px solid var(--accent);outline-offset:1px}
+.k-inp :is(input,select){flex:1;width:100%;height:100%;padding:0;border:0;background:none;outline:none}
+.k-app .k-inp :is(input,select),.k-ph .k-inp :is(input,select){color:var(--ink)}
+.k-inp input::placeholder,.k-frow input::placeholder{color:var(--muted)}
+.k-inp select option{background:var(--card);color:var(--ink)}
+.k-unit{font-size:13px;color:var(--muted);white-space:nowrap}
+.k-filt{display:flex;flex-wrap:wrap;gap:8px 10px;margin-top:14px;padding-bottom:10px;border-bottom:1px solid var(--osoft)}
+.k-filt .k-inp:first-child{flex:1 1 200px}.k-filt .k-inp:not(:first-child){flex:0 1 160px;padding:0 6px;font-size:13px}
+
+/* pills: 4px corners. Blue is a category, green is fine, amber needs money, red is overspent */
+.k-pill{display:inline-block;padding:1px 7px;border-radius:4px;font-size:12.5px;line-height:1.5;font-weight:500;white-space:nowrap;background:var(--p200);color:var(--slate);vertical-align:middle}
+.k-pill.cat{background:var(--asoft);color:var(--accent)}
+.k-pill.ok{background:var(--oksoft);color:var(--oktext)}.k-pill.warn{background:var(--med);color:var(--warntext)}.k-pill.bad{background:var(--badsoft);color:var(--badtext)}
+.nu .k-pill{font-variant-numeric:tabular-nums}
+.k-dot{display:grid;place-items:center;width:16px;height:16px;padding:0;border-radius:50%;background:none}
+.k-dot.done{border:0;background:var(--act);color:var(--actt)}
+.k-dot.todo{border:1.5px solid var(--ext)}
+button.k-dot{cursor:pointer}
+.k-lock{color:var(--ext)}
+
+/* lists: MoreCode's list.css. No box, a rule between rows, two lines when narrow */
+.k-list{container:k-list/inline-size}
+.k-t{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
+.k-t th{height:32px;padding:0 8px;border:0;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.02em;text-align:left;white-space:nowrap;vertical-align:middle}
+.k-t th.nu{text-align:right}
+.k-t td{height:40px;padding:6px 8px;border:0;border-top:1px solid var(--osoft);white-space:nowrap;vertical-align:middle}
+.k-t .nm{width:100%;white-space:normal;overflow-wrap:anywhere}
+.k-t .nu{text-align:right}
+.k-t .st{width:1%;padding-right:0}
+.k-t .en{width:1%;padding-left:0}
+.k-t .fa{color:var(--muted);font-size:13px}
+.k-t .k-lr{position:relative;isolation:isolate}
+.k-t .k-lr:hover,.k-t .k-lr:has(.k-rl:focus-visible){background:var(--paper)}
+.k-t .k-lr.on{background:var(--paper)}
+.k-t .ind .nm{padding-left:32px}
+.k-acts[hidden]{display:none}
+.k-t.tx .fa{min-width:168px}.k-t.tx .fa + .fa{min-width:132px}.k-t.tx .nu{min-width:92px}
+.k-nm{font-weight:500}
+.k-rl{padding:0;border:0;background:none;font-weight:500;text-align:left;cursor:pointer}
+.k-t.big .k-rl,.k-t.big .k-nm{font-weight:600}
+.k-rl::after{content:"";position:absolute;z-index:1;inset:0}
+.k-rl:focus-visible{outline:none}.k-rl:focus-visible::after{outline:2px solid var(--accent);outline-offset:-2px;border-radius:6px}
+.k-lr :is(.st button,.en button,.k-z){position:relative;z-index:2}
+.k-suf{margin-left:8px;color:var(--muted);font-size:13px;font-weight:400}
+.k-suf.warn{color:var(--warntext)}.k-suf.bad{color:var(--badtext)}
+.k-s2{display:none;color:var(--muted);font-size:13px;line-height:20px}
+.k-chev{color:var(--ext)}
+.k-lr:hover .k-chev,.k-lr:has(.k-rl:focus-visible) .k-chev{color:var(--ink)}
+.k-grp td{color:var(--muted);font-size:13px}
+.k-grp .k-rl{vertical-align:bottom;display:inline-flex;align-items:center;gap:6px;font-weight:600}
+.k-grp:not(:first-child) td{height:48px;vertical-align:bottom}
+.k-ot > td{height:auto;padding:4px 8px 16px;border:0;background:var(--paper);white-space:normal}
+.ind + .k-ot > td{padding-left:32px}
+.k-in-pos{color:var(--oktext)}
+.k-icn{color:var(--slate)}
+.k-bar{height:4px;border-radius:2px;background:var(--p200);overflow:hidden;display:flex}
+.k-bar i{display:block;height:100%;background:var(--accent);border-radius:2px}
+.k-bar i.act{background:var(--act)}.k-bar i.bad{background:var(--bad)}.k-bar i.off{background:var(--ext)}
+.k-t .k-bar{width:104px}
+.k-s2 .k-bar{width:100%;margin:5px 0 2px}
+@container k-list (width < 700px){
+ .k-t .k-lr:not(.k-ot) > :is(.fa,.nu,.nm){min-width:0}
+ .k-list.hd .k-t > tbody > tr:first-child{border-top:0}
+ .k-t,.k-t > tbody{display:block}
+ .k-t > thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .k-t > tbody > tr{display:flex;align-items:center;gap:10px;padding:7px 8px;border-top:1px solid var(--osoft)}
+ .k-t > tbody > tr.ind{padding-left:28px}
+ .k-t .ind > .nm,.k-t .ind + .k-ot > td{padding-left:0}
+ .k-t > tbody > tr > td{display:block;height:auto;padding:0;border:0}
+ .k-t > tbody > tr > .nm{flex:1;width:auto;padding:0}
+ .k-t > tbody > tr > :is(.st,.en){width:auto}
+ .k-t > tbody > tr > :is(.fa,.nu.w){display:none}
+ .k-t > tbody > tr.k-ot{display:block;padding:0 8px 14px;border:0;background:var(--paper)}
+ .k-t > tbody > tr.ind + .k-ot{padding-left:28px}
+ .k-t > tbody > tr.k-grp:not(:first-child){margin-top:14px}
+ .k-s2{display:block}
+ .k-suf{display:none}
+ .k-suf.keep{display:inline}
+}
+
+/* callout, facts, forms */
+.k-call{display:flex;flex-wrap:wrap;align-items:center;gap:12px 14px;padding:12px 14px;border:1px solid var(--callb);border-radius:8px;background:var(--callf)}
+.k-tile{display:grid;place-items:center;flex:none;width:36px;height:36px;border:1px solid var(--osoft);border-radius:8px;background:var(--card);color:var(--slate)}
+.k-ct{flex:1 1 200px;display:flex;flex-direction:column;gap:2px}
+.k-ct b{font-weight:600}
+.k-ct span{color:var(--slate);font-size:13px}
+.k-ct .k-bar{margin-top:6px}
+.k-col{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.k-acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.k-hint{color:var(--muted);font-size:13px;line-height:20px;margin:0;max-width:none}
+.k-hint.warn{color:var(--warntext)}.k-err{color:var(--badtext);font-size:13px}
+.k-fig{font-size:26px;line-height:32px;font-weight:600}
+.k-shead{margin:0 0 4px;padding-bottom:6px;border-bottom:1px solid var(--osoft);color:var(--muted);font-size:12px;line-height:16px;font-weight:600;letter-spacing:.02em}
+.k-set{display:flex;flex-wrap:wrap;align-items:center;gap:8px 24px;min-height:52px;padding:8px 0;border-bottom:1px solid var(--osoft)}
+.k-set > div:first-child{flex:1 1 200px;display:flex;flex-direction:column;gap:2px}
+.k-set > div:first-child b{font-weight:500}
+.k-set .k-inp{width:200px}
+.k-set .k-v{color:var(--slate)}
+.k-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.k-form .k-inp{width:150px}.k-form .k-inp.wide{width:250px}
+.k-lbl{color:var(--slate);font-size:13px}
+.k-mini{margin-top:12px;border-top:1px solid var(--osoft)}
+.k-mini div{display:flex;gap:10px;padding:5px 0;font-size:13px;border-bottom:1px solid var(--osoft)}
+.k-mini div:last-child{border:0}.k-mini span:first-child{flex:1}
+.k-empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:32px 16px;color:var(--slate);text-align:center}
+.k-empty b{color:var(--ink);font-size:16px}
+
+/* reports */
+.k-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:2px;margin:12px 0 0;color:var(--ext)}
+.k-crumbs button{padding:2px 6px;border:0;border-radius:6px;background:none;font-weight:500;cursor:pointer}
+.k-app .k-crumbs button,.k-ph .k-crumbs button{color:var(--slate)}
+.k-crumbs button:hover{background:var(--p100)}
+.k-crumbs b{padding:2px 6px;font-weight:600;color:var(--ink)}
+.k-rh{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:10px 20px;margin:16px 0 12px}
+.k-chart{display:block;overflow:visible}
+.k-ax{font:11px var(--sans);fill:var(--muted)}.k-ax.on{fill:var(--ink);font-weight:600}
+.k-leg{display:flex;gap:16px;font-size:12px;color:var(--slate);margin:0 0 8px}
+.k-leg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.k-tip{position:fixed;z-index:100;pointer-events:none;padding:4px 8px;border-radius:6px;background:var(--ink);color:var(--card);font:500 12.5px/1.4 var(--sans);max-width:260px}
+
+/* dialog, jump box, toast */
+.k-scrim{position:absolute;inset:0;z-index:30;display:grid;place-items:start center;padding-top:64px;background:var(--shadow)}
+.k-dlg{width:min(460px,92%);max-height:660px;overflow:auto;padding:18px;border-radius:16px;background:var(--card);box-shadow:0 12px 40px var(--shadow);display:flex;flex-direction:column;gap:12px}
+.k-dlg > *{flex:none}
+.k-dlg header{display:flex;align-items:center;justify-content:space-between}
+.k-dlg.jump{gap:6px;padding:10px}
+.k-jr{display:flex;align-items:center;gap:10px;width:100%;min-height:34px;padding:0 10px;border:0;border-radius:6px;background:none;text-align:left;cursor:pointer}
+.k-jr span:nth-of-type(1){flex:1;font-weight:500}
+.k-jr:hover,.k-jr.on{background:var(--p100)}
+.k-toast{position:absolute;left:50%;bottom:16px;z-index:40;transform:translateX(-50%);display:flex;align-items:center;gap:10px;width:max-content;max-width:calc(100% - 24px);padding:6px 6px 6px 12px;border:1px solid var(--outline);border-radius:12px;background:var(--card);box-shadow:0 4px 16px var(--shadow);animation:k-rise .16s cubic-bezier(.2,0,0,1)}
+.k-toast > .k-i{color:var(--act)}
+.k-toast > .k-btn{flex:none}
+@keyframes k-rise{from{transform:translate(-50%,8px);opacity:0}}
+.k-off{display:flex;gap:8px;align-items:center;padding:7px 16px;background:var(--warnsoft);color:var(--warntext);font-size:13px;line-height:18px}
+
+/* add a transaction */
+.k-frows{border-top:1px solid var(--osoft)}
+.k-frow{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:4px 8px;border:0;border-bottom:1px solid var(--osoft);background:none;text-align:left;cursor:pointer}
+.k-frow:hover{background:var(--paper)}
+.k-frow > .k-i{color:var(--ext)}
+.k-frow > span{flex:0 0 74px;color:var(--muted);font-size:13px}
+.k-frow > b{flex:1;font-weight:500}.k-frow > b.no{color:var(--muted);font-weight:400}
+.k-frow input{flex:1;height:36px;border:0;background:none;outline:none}
+.k-frow:focus-within:has(input){background:var(--paper)}
+.k-pick{max-height:230px;overflow:auto;border:1px solid var(--outline);border-radius:8px;padding:4px 8px}
+.k-big input{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}.k-inp.k-big{height:52px}
+
+/* phone: the same page, narrow */
+.k-ph{outline:1px solid light-dark(transparent,#4F4C46);width:300px;height:640px;padding:9px;border-radius:42px;background:#15171A;box-shadow:0 4px 16px var(--shadow)}
+.k-ps{position:relative;height:100%;display:flex;flex-direction:column;overflow:hidden;border-radius:34px;background:var(--card);color:var(--ink);font-size:14px;line-height:21px}
+.k-status{display:flex;flex:none;justify-content:space-between;align-items:center;padding:10px 22px 4px;font-size:12px;font-weight:600}
+.k-ps .k-page{flex:1;height:auto;padding:8px 14px 76px}
+.k-ps .k-h1{font-size:26px}
+.k-ps .k-hrow{flex-wrap:nowrap}
+.k-ps .k-hact{gap:0;margin-right:-8px}
+.k-ps .k-hact .k-btn:not(.k-ib){display:none}
+.k-ps .k-ib{width:40px;height:40px}
+.k-ps .k-over .k-ib{width:36px;height:32px}
+.k-ps .k-up{min-height:36px}
+.k-ps .k-line{gap:2px 14px;margin-top:8px;padding-bottom:12px}
+.k-ps .k-btn{min-height:40px}.k-ps .k-btn.sm{min-height:34px}
+.k-ps .k-tabs{margin-inline:-14px;padding-inline:14px}
+.k-ps .k-tabs button,.k-ps .k-seg button{min-height:36px;height:36px}
+.k-ps .k-rh .k-seg{width:100%}.k-ps .k-lab{white-space:nowrap}
+.k-ps .k-seg{display:flex}.k-ps .k-seg button{flex:1;padding:0 4px}
+.k-ps .k-inp{height:42px}.k-ps .k-inp :is(input,select){font-size:16px}
+.k-ps .k-filt .k-inp:not(:first-child){flex:1 1 100px}
+.k-ps .k-filt select{font-size:14px}
+.k-ps .k-t > tbody > tr:not(.k-ot){padding-inline:0;min-height:48px}
+.k-ps .k-t > tbody > tr.ind:not(.k-ot){padding-left:20px}
+.k-ps .k-t > tbody > tr.on,.k-ps .k-t > tbody > tr.k-ot{margin-inline:-14px;padding-inline:14px}
+.k-ps .k-t > tbody > tr.ind.on:not(.k-ot),.k-ps .k-t > tbody > tr.ind + .k-ot{padding-left:34px}
+.k-ps .k-lab{padding:0}
+.k-ps .k-set .k-inp{width:100%}
+.k-ps .k-dot{width:18px;height:18px}
+.k-ps .st button::after{content:"";position:absolute;inset:-14px -10px}
+.k-ps .k-toast{bottom:74px;font-size:13px;line-height:18px}
+.k-fab{position:absolute;right:14px;bottom:76px;z-index:20;box-shadow:0 4px 16px var(--shadow)}
+.k-ps .k-fab{min-height:44px;padding:0 14px}
+.k-ptabs{display:grid;flex:none;grid-template-columns:repeat(5,1fr);gap:2px;padding:5px 6px 14px;border-top:1px solid var(--mborder);background:var(--p100)}
+.k-ptabs button{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:44px;padding:0;border:0;border-radius:6px;background:none;font-size:11px;line-height:14px;font-weight:500;cursor:pointer}
+.k-ph .k-ptabs button{color:var(--slate)}
+.k-ph .k-ptabs button[aria-current=page]{background:var(--mborder);color:var(--ink);font-weight:600}
+.k-ptabs .k-badge{position:absolute;top:1px;left:calc(50% + 5px);padding:0 4px;font-size:10px;line-height:14px}
+.k-ps .k-page{scrollbar-width:none}
+.k-sheet{flex:1;display:flex;flex-direction:column;min-height:0}
+.k-sh{display:flex;align-items:center;gap:4px;padding:2px 10px}.k-sh b{font-size:16px;font-weight:600}
+.k-sb{flex:1;overflow:auto;scrollbar-width:none;display:flex;flex-direction:column;gap:8px;padding:2px 14px 8px}
+.k-sb > *{flex:none}
+.k-amt{padding:6px 0;text-align:center}
+.k-amt div{display:flex;align-items:center;justify-content:center;font-size:38px;line-height:46px;font-weight:700;letter-spacing:-.015em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.k-amt.in div{color:var(--oktext)}.k-amt .no{color:var(--ext)}
+.k-amt span.u{color:var(--muted);font-size:13px}
+.k-caret{width:2px;height:34px;margin-left:3px;background:var(--accent);animation:k-blink 1s steps(1) infinite}
+@keyframes k-blink{50%{opacity:0}}
+.k-pad{flex:none;display:grid;grid-template-columns:repeat(5,1fr);gap:2px;padding:6px 8px 14px;border-top:1px solid var(--mborder);background:var(--p100)}
+.k-pad button{display:grid;place-items:center;height:44px;border:0;border-radius:6px;background:none;font-size:20px;font-weight:500;cursor:pointer}
+.k-pad button:active{background:var(--p200)}
+.k-ph .k-pad .op{color:var(--slate)}
+.k-pad .k-btn.primary{display:flex;grid-column:span 2;background:var(--act);font-size:15px;font-weight:600}
+
+/* MoreCode's rail, under 900px */
+@container k-desk (width < 900px){
+ .k-side{width:56px;align-items:center;padding:10px 6px}
+ .k-brand,.k-it{justify-content:center;width:40px;padding:0;position:relative}
+ .k-it{min-height:36px}
+ .k-brand span,.k-it > span,.k-it kbd{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .k-it .k-badge{position:absolute;top:0;right:0;padding:0 4px;font-size:11px}
+ .k-sep{align-items:center}
+}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+<header class="band">
+  <div class="wrap">
+    <div class="meta">Product design · envelope budgeting app · December 2026</div>
+    <h1>A budget app built for you, with a hidden door for your agents</h1>
+    <p class="lead">One person, one budget, one always-on server written in Rust. You use a web app made for people, on your phone or any computer. Your agents reach the same server over MCP and never appear in the app. What they change shows up like any change you made, and you undo it the same way.</p>
+    <ul class="doors"><li><b>Web app</b> for you, on any device</li><li><b>MCP</b> for agents, not shown in the app</li><li><b>HTTP API</b> for scripts and shortcuts</li></ul>
+  </div>
+</header>
+
+<nav class="top" aria-label="Sections">
+  <a href="#web">Mockups</a><a href="#look">Design system</a><a href="#decide">Decisions</a><a href="#arch">Architecture</a><a href="#stack">Rust and TypeScript</a><a href="#mcp">Agent interface</a><a href="#tools">Operations</a><a href="#guard">Guardrails</a><a href="#flows">Workflows</a><a href="#consistency">Consistency</a><a href="#cli">Admin CLI</a><a href="#reach">Reaching it</a><a href="#model">Data model</a><a href="#build">Build order</a><a href="#reqs">Requirements</a>
+</nav>
+
+<main>
+<section class="band" id="web">
+  <div class="wrap">
+    <h2>The app, on a computer and on a phone</h2>
+    <p>These mockups work, and they share one budget. Open a row to cover overspending or give a transaction its category. Press Ctrl K to jump to an account. Add a transaction with a sum like 120+35.50, reconcile, change a goal's date, or type an extra amount on the car loan to see the new payoff date. Everything can be undone from the notice, the arrows by the title or History.</p>
+    <p class="mute small">Kanz is a working name, and the amounts are examples.</p>
+    <div class="trybar">
+      <label class="sw" for="offline"><input type="checkbox" id="offline" role="switch"> The phones are offline</label>
+      <button class="btnq" id="reset" type="button">Start the mockups again</button>
+    </div>
+    <div class="mocklabel"><h3>Desktop</h3></div>
+    <div class="deskscroll"><div class="k-browser">
+      <div class="k-chrome"><div class="k-dots"><i></i><i></i><i></i></div><div class="k-url" id="k-url"></div></div>
+      <div id="k-desk" data-frame="d"></div>
+    </div></div>
+    <div class="mocklabel"><h3>Phone</h3><span class="mute small">Each phone keeps its own screen, so you can compare them.</span></div>
+    <div class="phones">
+      <div><div class="k-ph"><div class="k-ps" id="k-p0" data-frame="p0"></div></div><div class="phonecap">Home: what to do, opened in place, then a goal and pins</div></div>
+      <div><div class="k-ph"><div class="k-ps" id="k-p1" data-frame="p1"></div></div><div class="phonecap">Budget: a line under every bar says what it means</div></div>
+      <div><div class="k-ph"><div class="k-ps" id="k-p2" data-frame="p2"></div></div><div class="phonecap">Add: a keypad that adds up receipts, and it works offline</div></div>
+      <div><div class="k-ph"><div class="k-ps" id="k-p3" data-frame="p3"></div></div><div class="phonecap">Reports: drill from all spending down to one transaction</div></div>
+      <div><div class="k-ph"><div class="k-ps" id="k-p4" data-frame="p4"></div></div><div class="phonecap">Goals: each one works out its own monthly amount; change the date and see it move</div></div>
+      <div><div class="k-ph"><div class="k-ps" id="k-p5" data-frame="p5"></div></div><div class="phonecap">Loans: what is left, the payoff date, and what paying more would save</div></div>
+    </div>
+      <details class="lean"><summary>What we took from YNAB, and what we left out</summary>
+      <div class="leancols"><div><h4>Kept, because it is used every day</h4><ul>
+        <li>Overspending on Home and as a tab in Budget, with Cover one tap away</li>
+        <li>A status line on every category bar: "Overspent: 420.00 of 300.00", "250.00 more needed by the 31st", "Fully spent"</li>
+        <li>Transactions grouped by day, with category, memo and a cleared mark</li>
+        <li>Cleared + uncleared = working balance above a register</li>
+        <li>Undo and Redo beside the page title, not only in a menu</li>
+        <li>A keypad for amounts on the phone, with sums</li>
+        <li>Spending you can drill into, with trends and an income line</li>
+        <li>Goals that work out their own monthly amount, and loans with a payoff date</li>
+      </ul></div><div><h4>Left out on purpose</h4><ul>
+        <li>Age of Money, and a net worth report tab: net worth is one line on Accounts</li>
+        <li>Referral and gift offers, tips, videos and a "For you" feed</li>
+        <li>Mascots and greetings on Home; Home is a to-do list</li>
+        <li>Seven quick-assign variants; two remain (fund targets, cover overspending)</li>
+        <li>Snoozed and overfunded filters, month notes, a donut chart</li>
+        <li>Bank connections, and with them the sync errors</li>
+      </ul></div></div>
+    </details>
+  </div>
+</section>
+
+<section class="band" id="look">
+  <div class="wrap">
+    <h2>What it takes from MoreCode</h2>
+    <p>The colours, fonts, corners and spacing are MoreCode's Paper theme, light and dark. The screens follow its rules too, so the two apps feel like one family.</p>
+    <div class="scroll"><table class="stack"><thead><tr><th>MoreCode</th><th>Here</th></tr></thead><tbody id="lookBody"></tbody></table></div>
+    <p class="mute small" style="margin-top:14px">MoreCode has no phone design, so the phone screens are my extension of it: the same rows on two lines, 44px targets, and a tab bar in the sidebar's colours.</p>
+  </div>
+</section>
+
+<section class="band" id="decide">
+  <div class="wrap">
+    <h2>Eight decisions shape everything else</h2>
+    <ul class="strips" id="decisions"></ul>
+  </div>
+</section>
+
+<section class="band" id="arch">
+  <div class="wrap">
+    <h2>Every door calls the same commands</h2>
+    <p>The web app, the MCP tools and the HTTP API are thin layers over one command layer in Rust, generated from one registry. The admin CLI sits beside them on the server, for running it rather than for budgeting. A tool is never its own code path, so an agent and the app can't disagree about what "move money" does. Every change goes through the same guardrails, budget rules and change log, whoever makes it.</p>
+    <div class="arch">
+      <div class="col"><h3>Where you are</h3>
+        <div class="box"><b>You, in a browser</b><span>Phone, laptop, work PC</span></div>
+        <div class="box"><b>Agent on your phone</b><span>An assistant’s app, through a remote connector</span></div>
+        <div class="box"><b>Agent on a computer</b><span>Coding agents, desktop assistants, scripts</span></div>
+        <div class="box"><b>You, on the server</b><span>A shell over SSH or on the machine itself</span></div>
+      </div>
+      <div class="arr" aria-hidden="true">→</div>
+      <div class="col"><h3>Doors</h3>
+        <div class="box"><b>Web app and HTTP API</b><span>Passkey sign-in; tokens for scripts</span></div>
+        <div class="box"><b>MCP, remote</b><span>Streamable HTTP at <code>/mcp</code>, OAuth 2.1</span></div>
+        <div class="box"><b>MCP, local</b><span>stdio, for agents on the same machine</span></div>
+        <div class="box"><b>Admin CLI</b><span><code>kanz</code> in a shell on the server; never on the network</span></div>
+      </div>
+      <div class="arr" aria-hidden="true">→</div>
+      <div class="col"><h3>One Rust binary</h3>
+        <div class="core">
+          <div><b>Guardrails</b><span>Limits per call, what MCP may never do</span></div>
+          <div><b>Command registry</b><span>add, assign, move, reconcile… each declared once; API routes and MCP tools are generated from it</span></div>
+          <div><b>Budget rules</b><span>Pure crate: Activity, Available, Ready to Assign, targets</span></div>
+          <div><b>SQLite</b><span>One file, money in i64 milliunits, change log</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="stack">
+  <div class="wrap">
+    <h2>Rust for the whole backend, TypeScript for the web app, the same layout as MoreCode</h2>
+    <p>MoreCode already has this split and has proved it: a Cargo workspace of crates with axum, rusqlite and rmcp, and a React and Vite app whose API types are generated from the server's OpenAPI document. Reusing it means the same tooling, the same Paper theme files and the same habits.</p>
+    <div class="two">
+      <div>
+        <h3>Backend, a Cargo workspace</h3>
+        <div class="scroll"><table class="stack"><thead><tr><th>Crate</th><th>What it holds</th></tr></thead><tbody id="crates"></tbody></table></div>
+      </div>
+      <div>
+        <h3>Frontend, <code>ui/</code></h3>
+        <div class="scroll"><table class="stack"><thead><tr><th>Piece</th><th>Choice</th></tr></thead><tbody id="front"></tbody></table></div>
+      </div>
+    </div>
+    <h3 style="margin-top:26px">How the two meet</h3>
+    <div class="phases" id="contract"></div>
+    <p class="mute small" style="margin-top:12px">Versions are the ones MoreCode pins today (axum 0.8, rusqlite 0.43 with bundled SQLite, rmcp 3.13, utoipa 6, React 19). Check them again when you start.</p>
+  </div>
+</section>
+
+<section class="band" id="mcp">
+  <div class="wrap">
+    <h2>The hidden door: an MCP interface designed for agents</h2>
+    <p>The app never shows it, but it is still designed with care. Most daily recording happens here.</p>
+    <div class="chatrow"><ul class="princ" id="principles"></ul>
+    <div class="chat" aria-label="Example conversation with an agent">
+        <div class="top"><span>Example conversation</span><span>Tue 15 Dec</span></div>
+        <div class="msg you">Paid 120 at Marché central for groceries, cash</div>
+        <div class="tool">add_transaction</div>
+        <div class="msg bot">Done. Groceries has 340 MAD left for December.</div>
+        <div class="msg you">Can I buy a 2 000 MAD jacket this month?</div>
+        <div class="tool">get_overview · get_category</div>
+        <div class="msg bot">Clothing has 450. Vacation has 6 200 and isn't due until August. Move 1 550 from Vacation?</div>
+        <div class="msg you">Yes</div>
+        <div class="tool">move_money</div>
+        <div class="msg bot">Moved. Vacation is at 4 650. If you change your mind, it's in History in the app.</div>
+    </div></div>
+  </div>
+</section>
+
+<section class="band" id="tools">
+  <div class="wrap">
+    <h2>Twenty-two operations, the same in the API and in MCP</h2>
+    <p>Each operation is declared once in the command registry. The MCP tool and the HTTP route are generated from it, so they have the same name, take the same input and return the same result. A script with a token and an agent over MCP can do exactly the same things. The annotation column is what the tool declares to agents: read tools say <code>readOnlyHint</code>, deletes say <code>destructiveHint</code>. Resources and prompts are MCP's way of serving text; each resource is also a GET route.</p>
+    <div class="scroll">
+    <table class="stack">
+      <thead><tr><th>Operation and MCP tool</th><th>HTTP API</th><th>What it does</th><th>Annotation</th></tr></thead>
+      <tbody id="toolBody"></tbody>
+    </table>
+    </div>
+    <div class="two" style="margin-top:30px">
+      <div>
+        <h3>Resources</h3>
+        <ul id="resList"></ul>
+        <h3 style="margin-top:18px">Prompts</h3>
+        <ul id="promptList"></ul>
+      </div>
+      <div>
+        <h3>What a write returns</h3>
+        <p class="small mute">Example result of <code>add_transaction</code>, the same from <code>POST /v1/transactions</code> and from the MCP tool. The agent repeats it as is and does no arithmetic of its own. The app's notice after a change shows the same <code>did</code> text.</p>
+        <button class="copy" id="copyJson">Copy</button>
+        <pre id="json">{
+  "status": "applied",
+  "change": "ch_01JF8Q2V",
+  "did": "Added −120.00 at Marché central in Groceries",
+  "matched": { "payee": "Marché central (exact)", "category": "Groceries (from payee history)" },
+  "effect": {
+    "Groceries": { "available": "460.00 → 340.00 MAD" },
+    "Cash": { "balance": "1 870.00 → 1 750.00 MAD" },
+    "ready_to_assign": "unchanged"
+  },
+  "undo": { "tool": "undo", "change": "ch_01JF8Q2V" }
+}</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="guard">
+  <div class="wrap">
+    <h2>No approvals: agents act, the server sets the limits, and you can undo</h2>
+    <p>Agents don't ask before they act, and nothing waits in the app for you to approve. Three things keep that safe. Every change can be undone. A short list of things is never possible through MCP. And limits are set in a config file, not on a screen.</p>
+    <div class="lanes">
+      <div class="lane"><h3><span class="pol auto">Through MCP</span></h3><ul><li>Record, edit, categorise, split, delete transactions</li><li>Transfer, assign, move money, fill targets</li><li>Reconcile, notes, targets, new categories</li><li>Undo and redo any change</li></ul></div>
+      <div class="lane"><h3><span class="pol ask">Limited in config</span></h3><ul><li>Up to 5 000 MAD per call</li><li>Up to 50 rows in one bulk change</li><li>120 calls an hour, then it slows down</li><li>Over a limit, the agent is told to ask you to do it in the app</li></ul></div>
+      <div class="lane"><h3><span class="pol never">Web app only</span></h3><ul><li>Passkeys, recovery code, sign-out</li><li>Connected apps: see and revoke</li><li>Export everything, delete the budget</li><li>Delete an account that has transactions</li></ul></div>
+    </div>
+    <div class="two" id="guardList"></div>
+  </div>
+</section>
+
+<section class="band" id="flows">
+  <div class="wrap">
+    <h2>Every workflow as a state machine: no dead ends, and a way back from every change</h2>
+    <p>Each thing you, or an agent through MCP, can change has a small state machine below. The page checks every machine for three things as it loads:</p>
+    <ul>
+      <li><b>No dead ends.</b> Every state has an exit you can take.</li>
+      <li><b>A way back.</b> Every transition that moves money, or that you could regret, has a path back.</li>
+      <li><b>No traps set by agents.</b> No state can only be left by an agent.</li>
+    </ul>
+    <p>The diagrams and the checks are drawn from the same definitions, so they cannot disagree. In the code, the same definitions become <code>proptest-state-machine</code> tests in the Rust crates.</p>
+    <div class="verdict" id="verdict"></div>
+    <div class="legend"><span><i style="background:var(--oksoft)"></i>in effect</span><span><i style="background:var(--warnsoft)"></i>waiting or in progress</span><span><i style="background:var(--badsoft)"></i>removed, can be brought back</span><span><i style="background:var(--card)"></i>neutral</span><span>Labels say who acts: you, an agent, or auto (a timer or the server)</span></div>
+    <div id="machines"></div>
+    <h3 style="margin-top:28px">Rules that come out of the analysis</h3>
+    <div class="two" id="flowrules"></div>
+  </div>
+</section>
+
+<section class="band" id="consistency">
+  <div class="wrap">
+    <h2>Consistency is a feature: same numbers, same words, same behaviour</h2>
+    <p>A budget is only useful if you trust it. Trust goes the first time the phone and the laptop disagree, or the app and an agent call the same thing by two names. These rules are written down, and tests check them.</p>
+    <div class="two">
+      <div><h3>The same numbers everywhere</h3><ul id="consNumbers"></ul></div>
+      <div><h3>The same behaviour after every change</h3><ul id="consBehave"></ul></div>
+    </div>
+    <h3 style="margin-top:26px">The same words everywhere</h3>
+    <p class="mute small">One glossary file in the repository. The app's labels, the operation names, the result fields and the CLI all use it, and a lint test fails on a word from the last column.</p>
+    <div class="scroll"><table class="stack"><thead><tr><th>Thing</th><th>In the app</th><th>API and MCP</th><th>Never called</th></tr></thead><tbody id="glossBody"></tbody></table></div>
+  </div>
+</section>
+
+<section class="band" id="cli">
+  <div class="wrap">
+    <h2>An admin CLI for running the server</h2>
+    <p>Budgeting happens in the app, the API and MCP. Running the server happens in a shell, with <code>kanz</code>. It opens the database directly, so it needs nothing from the network, and it is the way back in when every passkey is lost.</p>
+    <div class="scroll"><table class="stack"><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody id="cliBody"></tbody></table></div>
+    <ul class="princ" id="cliRules" style="margin-top:22px"></ul>
+  </div>
+</section>
+
+<section class="band" id="reach">
+  <div class="wrap">
+    <h2>Cloud agents need a public door; the app can stay private</h2>
+    <p>An agent in an app on your phone doesn't call the server from your phone. Its connector calls from the provider's servers, which can't see your Tailscale network. So only <code>/mcp</code> has to be reachable on the internet, behind OAuth. The web app can stay on Tailscale.</p>
+    <div class="scroll">
+    <table class="stack">
+      <thead><tr><th>Who connects</th><th>How</th><th>Exposure</th></tr></thead>
+      <tbody id="reachBody"></tbody>
+    </table>
+    </div>
+    <p class="small mute" style="margin-top:12px">Connecting a cloud agent opens one page from the server: sign in with your passkey and allow. That consent page is the only screen an agent ever causes. A tunnel such as Cloudflare Tunnel or Tailscale Funnel publishes <code>/mcp</code> without opening a port on your router.</p>
+  </div>
+</section>
+
+<section class="band" id="model">
+  <div class="wrap two">
+    <div>
+      <h2>Data model: one user, no approvals</h2>
+      <p>The budgeting entities stay as they were: Budget (one row), Account, DebtTerm, CategoryGroup, Category, Target, MonthBudget, CategoryMonth, Payee, Transaction, Subtransaction, ScheduledTransaction and Reconciliation. Money is <code>i64</code> milliunits, dates are plain calendar dates, and Activity and Available are computed on read.</p>
+      <h3 style="margin-top:20px">Removed</h3>
+      <ul class="dropped"><li>Member, Invite, roles <span>one user</span></li><li>Policy, per-agent limits <span>limits live in the config file</span></li><li>Pending, rejected and expired changes <span>no approvals</span></li><li>YnabSyncState, Device <span>from earlier plans</span></li></ul>
+    </div>
+    <div>
+      <h3>Added or changed</h3>
+      <div class="scroll">
+      <table class="stack">
+        <thead><tr><th>Entity</th><th>Main fields</th></tr></thead>
+        <tbody id="entBody"></tbody>
+      </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="build">
+  <div class="wrap">
+    <h2>Build order: useful through an agent from the second phase</h2>
+    <p>The budget rules come first, as a pure crate with property tests. Local MCP comes before any screen, so you can budget through an agent early. Then the HTTP API and the web app.</p>
+    <div class="phases" id="phaseList"></div>
+  </div>
+</section>
+
+<section class="band" id="reqs">
+  <div class="wrap">
+    <h2>Requirements, revised</h2>
+    <p class="mute">The budgeting core is kept. The agent interface, guardrails, web app and stack requirements are new or rewritten, and marked.</p>
+    <div class="filters" role="group" aria-label="Filter requirements">
+      <button class="chip" id="f-all" data-p="" aria-pressed="true">All</button>
+      <button class="chip" id="f-M" data-p="M" aria-pressed="false">Must</button>
+      <button class="chip" id="f-S" data-p="S" aria-pressed="false">Should</button>
+      <button class="chip" id="f-L" data-p="L" aria-pressed="false">Later</button>
+      <button class="chip" id="f-new" data-p="new" aria-pressed="false">New only</button>
+      <select id="area" aria-label="Area"><option value="">Every area</option></select>
+      <input type="search" id="q" placeholder="Search requirements" aria-label="Search requirements">
+    </div>
+    <div class="count" id="count"></div>
+    <div class="scroll">
+    <table class="stack">
+      <thead><tr><th>ID</th><th>Requirement</th><th>P</th></tr></thead>
+      <tbody id="frBody"></tbody>
+    </table>
+    </div>
+    <h3 style="margin-top:30px">Dropped</h3>
+    <ul class="dropped">
+      <li>Family members, roles, invites, personal budgets <span>one user for now</span></li>
+      <li>A shared server for many families with end-to-end encryption <span>not now</span></li>
+      <li>Agent approvals, the approval inbox, per-agent policies, the Agents screen <span>agents are invisible in the app</span></li>
+      <li>YNAB import, sync, comparison and compatible paths <span>from the first plan</span></li>
+      <li>Backup and restore drills <span>set aside for now</span></li>
+    </ul>
+  </div>
+</section>
+
+</main>
+<footer class="band">
+  <div class="wrap">
+    <p>One user, one budget, one Rust server. You use the web app; agents use MCP and stay out of sight. Every change, from either side, can be undone in History.</p>
+    <p class="mute small">The MCP features named here (Streamable HTTP, OAuth 2.1, tool annotations, structured output) come from the 2025 versions of the spec, and clients differ in what they support. The Rust and TypeScript choices follow the MoreCode repository on this machine.</p>
+  </div>
+</footer>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=id=>document.getElementById(id);
+const pri=p=>`<span class="pri p${p}">${p}</span>`;
+const rows=(id,a)=>{$(id).innerHTML=a.map(r=>`<tr><td class="id">${r[0]}</td><td>${r[1]}</td></tr>`).join('')};
+
+$('decisions').innerHTML=[
+ ['Who uses it?','Decided: you alone, with one budget.','No members, roles or invites. Sign-in is a passkey plus a recovery code. Multi-user can come back later as a separate project.'],
+ ['Where do agents show up in the app?','Decided: nowhere. They use MCP, which has no screen of its own.','What an agent changes is an ordinary change in History, undone like yours. The only trace is a Connected apps row in Settings, so a leaked token can still be cut off.'],
+ ['Do agents ask before acting?','Decided: no approvals. Undo, a never-through-MCP list and per-call limits replace them.','Approvals would bring back an inbox of agent requests, which is the agent UI you don\'t want. Undo already covers mistakes, and the limits catch the large ones.'],
+ ['What is it built with?','Decided: Rust for the whole backend, TypeScript for the web app.','Follow MoreCode: axum, rusqlite and rmcp in a Cargo workspace; React, Vite and types generated from OpenAPI in ui/. One binary serves everything.'],
+ ['Can the API do what MCP does?','Decided: full parity. One command registry makes both.','Each operation is declared once in Rust. Its HTTP route and its MCP tool are generated from that, with the same name, the same input, the same result and the same limits. A test fails the build if an operation is missing from either.'],
+ ['Where does admin work happen?','Decided: an admin CLI on the server, <code>kanz</code>.','Starting the server, tokens, connections, passkey reset, export and integrity checks. It needs a shell on the machine, so none of it is reachable from the network or by an agent.'],
+ ['How important is consistency?','Decided: it is a feature, and it is tested.','The same numbers on every screen and device, the same word for a thing in the app, the API, MCP and the CLI, and the same behaviour after every change. See Consistency below.'],
+ ['Where does it run, and can cloud agents reach it?','An always-on machine. Only /mcp is public, behind OAuth, through a tunnel.','A laptop server disappears when the lid closes. Cloud agents call from their provider\'s servers, so they need a public door; the app itself stays private.']
+].map(d=>`<li><div class="q">${d[0]}</div><div><div class="rec">${d[1]}</div><p>${d[2]}</p></div></li>`).join('');
+
+rows('crates',[
+ ['kanz-core','The budget rules, pure: no I/O, no clock, no database. Activity, Available, Ready to Assign, targets, the balance identity. Money is an <code>i64</code> milliunit newtype. Tested with <code>proptest</code> and <code>proptest-state-machine</code>.'],
+ ['kanz-store','SQLite through <code>rusqlite</code> (bundled), migrations, the change log and change sets, undo and redo as inverse operations.'],
+ ['kanz-commands','The one command layer and its registry: each operation is declared once with its name, input, result and annotations. The API routes and the MCP tools are generated from the registry, and guardrails and limits are checked here, so every door gets them.'],
+ ['kanz-api','HTTP with <code>axum</code> 0.8: the web app\'s API, passkey sign-in (WebAuthn), OAuth for MCP, and the OpenAPI document from <code>utoipa</code>.'],
+ ['kanz-mcp','MCP with <code>rmcp</code>: the same tools over stdio and over Streamable HTTP at <code>/mcp</code>.'],
+ ['kanz','The binary and admin CLI: <code>kanz serve</code>, <code>kanz mcp</code>, and admin commands for tokens, connections, passkeys, export and checks. Command line with <code>clap</code>, settings in <code>kanz.toml</code>.']
+]);
+rows('front',[
+ ['Framework','React 19 with Vite and TypeScript, routes with react-router'],
+ ['API client','<code>openapi-fetch</code> with types made by <code>openapi-typescript</code> from the server\'s OpenAPI document, so a change in Rust breaks the TypeScript build, not production'],
+ ['Look','MoreCode\'s Paper and Paper Dark theme files and its list, sidebar and settings components; Inter and Fira Code through fontsource, Lucide icons'],
+ ['Phone','Responsive layout, installable web app manifest, a service worker and an IndexedDB queue for adding offline'],
+ ['Quality','Biome for lint and format, Vitest for units, Playwright for flows at 390 and 1280px'],
+ ['Offline numbers (optional)','Compile <code>kanz-core</code> to WebAssembly, so an offline phone shows Available from the same Rust code']
+]);
+$('lookBody').innerHTML=[
+ ['Lists have no box: a rule between rows, and the whole row opens','To-dos, transactions, accounts, goals, loans, reports and history are all the same row'],
+ ['Big rows fold open in place','A category shows its target, its actions and its transactions under its own row; so does a to-do'],
+ ['One green button per screen','Add transaction, New goal or Record a payment. Everything else is a plain button'],
+ ['One line of numbers under the title','Ready to assign, assigned, spent and overspent, once per screen'],
+ ['Pills with 4px corners','Blue is a category, green has money, amber needs money, red is overspent'],
+ ['The sidebar names every place','Search with Ctrl K, the screens, then your accounts with their balances. There is no top bar'],
+ ['A thin blue progress bar','Targets, goals, loans and shares of spending; no rings or donuts'],
+ ['Callouts for the one thing to pick up','The goal on Home, a reconciliation in progress, a loan what-if'],
+ ['The mark is an open frame with a blue dot','The same frame, with an envelope\'s flap where MoreCode has its prompt']
+].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('');
+$('contract').innerHTML=[
+ ['1','Rust is the source','Request and response types live in Rust, and utoipa writes <code>openapi.json</code> from them.'],
+ ['2','TypeScript is generated','<code>npm run gen:api</code> turns it into <code>schema.d.ts</code>, with a hash so CI notices a stale copy.'],
+ ['3','One binary serves all','<code>kanz serve</code> serves the built <code>ui/dist</code>, the API and <code>/mcp</code> from one port, in one container.']
+].map(c=>`<div class="ph"><div class="n">Step ${c[0]}</div><h3>${c[1]}</h3><p style="margin:0">${c[2]}</p></div>`).join('');
+
+$('principles').innerHTML=[
+ ['Intent-level tools','"add_transaction" with a payee name, not "insert a row with payee_id". The server resolves names, so the agent never looks up ids first.'],
+ ['The server does the arithmetic','Every result carries the computed numbers: new Available, new Ready to Assign, what is still needed. An agent repeats numbers and never adds them up.'],
+ ['Every write shows its effect','The result says what changed and what it did to the budget, as a sentence and as structured fields, plus how to undo it.'],
+ ['Dry run on every write','<code>dry_run: true</code> returns the effect without applying it, so an agent can say "this leaves Vacation at 4 650" before you agree in the chat.'],
+ ['Ambiguity comes back, not a guess','Two payees match "Atlas"? The tool returns both, and the agent asks you in the conversation.'],
+ ['Retries are safe','Writes take an idempotency key, so a phone agent that retries after a dropped connection doesn\'t record the coffee twice.'],
+ ['Short, paged reads','Search and filters on the server, 50 rows a page, a summary first. A year of transactions never lands in an agent\'s context at once.'],
+ ['Errors say what to do next','"Category \'Grocries\' not found; closest: Groceries, Gifts". Over a limit: "Moves above 5 000 MAD are made in the app."']
+].map(p=>`<li><b>${p[0]}</b>${p[1]}</li>`).join('');
+
+const tools=[
+ ['Read',[
+  ['get_overview','GET /v1/overview','This month at a glance: Ready to assign, overspent and underfunded categories, account balances','read only'],
+  ['get_month','GET /v1/months/{month}','Every category for a month: assigned, activity, available, target status','read only'],
+  ['get_category','GET /v1/categories/{id}','One category: available, goal or target progress, recent transactions','read only'],
+  ['find_transactions','GET /v1/transactions','Search by text, dates, account, category, payee or cleared state; paged','read only'],
+  ['explain','GET /v1/explain','Break any number into its parts: why Groceries is at −200, where Ready to assign came from','read only'],
+  ['spending_report','GET /v1/reports/spending','Spending by group, category or payee over months, with averages; the same data as the Reports explorer','read only'],
+  ['list_changes','GET /v1/changes','History: every change, newest first, with its status and whether it can be undone','read only'],
+  ['get_settings','GET /v1/settings','Currency, number and date format, first day of the week, pinned categories','read only']]],
+ ['Write',[
+  ['add_transaction','POST /v1/transactions','Amount, payee, category, account, date, memo, splits. Names fuzzy-matched; category suggested from payee history','changes data'],
+  ['edit_transaction','PATCH /v1/transactions/{id}','Change any field, including cleared and category','changes data'],
+  ['delete_transaction','DELETE /v1/transactions/{id}','Soft delete; restorable for 30 days','destructive'],
+  ['transfer','POST /v1/transfers','Move money between accounts; creates both linked sides','changes data'],
+  ['assign','POST /v1/assign','Set or add to a category\'s Assigned in any month','changes data'],
+  ['move_money','POST /v1/move-money','Between two categories, or with Ready to assign. Covering overspending is a move','changes data'],
+  ['fund_targets','POST /v1/months/{month}/fund-targets','Fund underfunded targets from Ready to assign; dry run by default','changes data'],
+  ['reconcile','POST /v1/accounts/{id}/reconcile','Enter the real balance, add an adjustment if needed, lock cleared transactions','changes data'],
+  ['manage_setup','POST /v1/setup','Create, rename, hide or close accounts, groups, categories and payees','changes data'],
+  ['set_goal','PUT /v1/categories/{id}/goal','Add, change, pause or remove a goal; returns the new monthly amount','changes data'],
+  ['record_loan_payment','POST /v1/loans/{id}/payments','Pay a loan from a budget account, or record money paid back to you; returns what is left and the payoff date','changes data'],
+  ['update_settings','PATCH /v1/settings','Number and date format, first day of the week, pinned categories','changes data'],
+  ['undo','POST /v1/changes/{id}/undo','Undo a change by id','changes data'],
+  ['redo','POST /v1/changes/{id}/redo','Redo a change that was undone','changes data']]]
+];
+const ann={'read only':'<span class="pol auto">read only</span>','changes data':'<span class="pol ask">changes data</span>','destructive':'<span class="pol never">destructive</span>'};
+$('toolBody').innerHTML=tools.map(([g,r])=>`<tr class="grp"><td colspan="4">${g}</td></tr>`+r.map(t=>`<tr><td><code>${t[0]}</code></td><td><span class="route"><b>${t[1].split(' ')[0]}</b>${t[1].split(' ')[1]}</span></td><td>${t[2]}</td><td>${ann[t[3]]}</td></tr>`).join('')).join('');
+$('resList').innerHTML=[['budget://overview','the same snapshot as get_overview and GET /v1/overview'],['budget://month/{YYYY-MM}','one month\'s full category table, as GET /v1/months/{month}'],['budget://setup','accounts, groups, categories and payees with ids, as GET /v1/setup']].map(r=>`<li><code>${r[0]}</code>: ${r[1]}</li>`).join('');
+$('promptList').innerHTML=[['monthly-review','assign income, fund targets, look at last month\'s overspending'],['weekly-check-in','what was spent, what is at risk, what needs a category'],['clear-to-dos','categorise, cover overspending, reconcile, one by one'],['can-i-afford','check a purchase against the budget and suggest where the money could come from']].map(r=>`<li><code>${r[0]}</code>: ${r[1]}</li>`).join('');
+$('copyJson').addEventListener('click',async()=>{const b=$('copyJson');try{await navigator.clipboard.writeText($('json').textContent);b.textContent='Copied'}catch(e){b.textContent='Copy failed'}setTimeout(()=>b.textContent='Copy',1600)});
+
+$('guardList').innerHTML=[
+ ['Undo is the safety net','Every change is a change set with its inverse stored. History lists every change the same way, whether you or an agent made it. The server records where each one came from (web, mcp or api) for debugging, but the app doesn\'t show it.'],
+ ['Dry runs and limits catch the big ones','Tool descriptions tell agents to dry-run anything over 1 000 MAD and say the effect in the chat first. Above the limit set in <code>kanz.toml</code>, the server refuses and the agent tells you to do it in the app.'],
+ ['Text from outside is data, not instructions','Memos, payee names and anything an agent reads from a receipt or an email come back in marked data fields, never mixed into instructions. The limits cap what a misled agent could do.'],
+ ['Cut off a connection without an agent screen','Settings → Security lists connected apps with their last use and a Revoke button. On the server, <code>kanz connections revoke</code> does the same.'],
+ ['Security is outside the registry','Passkeys, the recovery code, connections, tokens, full export and deleting the budget are not operations, so neither MCP nor an API token can reach them. They live in the signed-in web app and the admin CLI. That is what keeps full parity safe.']
+].map(g=>`<div><h3>${g[0]}</h3><p>${g[1]}</p></div>`).join('');
+
+$('consNumbers').innerHTML=[
+ 'Every number comes from the rules crate. The app, the API, MCP and the CLI never compute Available or Ready to assign on their own.',
+ 'Every change is one SQLite transaction. The balance identity is checked before it commits; a change that would break it is refused, never half-applied.',
+ 'A transfer is always both sides in one change set, and so is a loan payment.',
+ 'Open screens follow a live change stream, so the phone and the laptop show the same numbers within a second.',
+ 'A write carries the version it was based on. If something changed since, it is refused with what changed, in the app, the API and MCP alike.',
+ 'An offline phone replays its changes as ordinary commands; anything that no longer fits becomes a Fix item on Home, never a silent overwrite.',
+ '<code>kanz check</code> recomputes every month from the change log and reports any difference.'
+].map(x=>`<li>${x}</li>`).join('');
+$('consBehave').innerHTML=[
+ 'Every change, from any door, gives the same three things: what was done, what it did to the numbers, and how to undo it.',
+ 'The notice in the app shows the same sentence as the result’s <code>did</code> field, so an agent and the app describe a change in the same words.',
+ 'Every change can be undone from the notice and from History; Undo and Redo also sit beside the title of every screen that changes money.',
+ 'Amounts and dates use one format everywhere, set once in Settings. Results carry both the raw milliunits and that text.',
+ 'The same error reads the same everywhere: one code, one message, and what to do next.',
+ 'A screen is called the same on the phone and on the desktop, and its title is its tab name.'
+].map(x=>`<li>${x}</li>`).join('');
+$('glossBody').innerHTML=[
+ ['Money not yet given a job','Ready to assign','ready_to_assign','to be budgeted, unassigned'],
+ ['What a category can still spend','Available','available','balance, remaining'],
+ ['Giving money a job','Assign','assign','budget, allocate'],
+ ['Moving between categories','Move money; Cover when it fixes overspending','move_money','reallocate, transfer'],
+ ['Topping up targets','Fund targets','fund_targets','fill, auto-assign'],
+ ['Entering a transaction','Add transaction','add_transaction','record, log, create'],
+ ['Between two accounts','Transfer','transfer','send, move between accounts'],
+ ['What a category needs this month','Target, from a goal or a fixed monthly amount','target','budget, goal amount'],
+ ['An amount wanted by a date','Goal','set_goal, goal','savings plan, objective'],
+ ['Paying a loan','Record a payment','record_loan_payment','pay, repay'],
+ ['One thing that changed','Change, in History','change, list_changes','event, activity, entry'],
+ ['Taking a change back','Undo, Redo','undo, redo','revert, rollback'],
+ ['An app allowed to reach the budget','Connected app','connection; kanz connections','integration, client, agent']
+].map(r=>`<tr><td>${r[0]}</td><td><b>${r[1]}</b></td><td><code>${r[2]}</code></td><td class="mute">${r[3]}</td></tr>`).join('');
+$('cliBody').innerHTML=[
+ ['kanz init','First run: create the database and kanz.toml, print a one-time link to add your passkey'],
+ ['kanz serve','Run the web app, the API and /mcp on one port; applies pending migrations first'],
+ ['kanz mcp','MCP over stdio, for agents on the same machine'],
+ ['kanz status','Version, database file and size, schema version, last change, connections and tokens in use'],
+ ['kanz check','Recompute every month from the change log; verify the balance identity, linked transfers and change-set inverses. Exits non-zero on a problem'],
+ ['kanz migrate','Show or apply schema migrations'],
+ ['kanz tokens create | list | revoke','Personal API tokens for scripts and phone shortcuts; a new token is shown once'],
+ ['kanz connections list | revoke','Connected apps, the same list as Settings → Security'],
+ ['kanz passkey list | reset','See passkeys; reset prints a one-time link to add a new one when every passkey is lost'],
+ ['kanz recovery-code new','Replace the recovery code; the new one is shown once'],
+ ['kanz limits','The limits from kanz.toml now in effect, per call, per bulk change and per hour'],
+ ['kanz export --json | --csv','Everything, to a file. Export is never an API or MCP operation'],
+ ['kanz log [--follow]','The change log, newest first, read only']
+].map(r=>`<tr><td><code>${r[0]}</code></td><td>${r[1]}</td></tr>`).join('');
+$('cliRules').innerHTML=[
+ ['Local only','The CLI opens the database file directly. There is no admin port to attack, and an agent with an API token or MCP cannot reach any of it.'],
+ ['Admin, not budgeting','Assigning or adding transactions is done in the app, the API or MCP. The CLI keeps to running the server, so there is still one way to do each budget thing.'],
+ ['Same names, scriptable','Subcommands use the glossary words. Output is a table for people, or JSON with <code>--json</code>; exit codes are documented.'],
+ ['Logged','Every admin command that changes access is written to an admin log, shown under Settings → Security as recent admin actions.']
+].map(p=>`<li><b>${p[0]}</b>${p[1]}</li>`).join('');
+
+$('reachBody').innerHTML=[
+ ['You, in a browser on any device','Web app over Tailscale, passkey sign-in','Private'],
+ ['Agent on the same machine (coding agents, desktop assistants)','<code>kanz mcp</code> over stdio','None'],
+ ['Agent in a phone or web app (cloud assistants)','Remote MCP at <code>https://…/mcp</code>, Streamable HTTP, OAuth 2.1','Public endpoint, OAuth required'],
+ ['Your scripts and phone shortcuts','HTTP API with a personal token, over Tailscale; the same 22 operations as MCP','Private'],
+ ['You, on the server','Admin CLI, <code>kanz</code>, in a shell','Local only']
+].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('');
+
+rows('entBody',[
+ ['User','one row: name, locale, number and date format, first day of week'],
+ ['Passkey','credential, device name, created_at, last_used_at'],
+ ['RecoveryCode','code_hash, created_at, used_at; shown once'],
+ ['Connection','id, name, oauth_client_id or token_hash, created_at, last_used_at, revoked_at'],
+ ['Target','category_id, kind (monthly, refill, yearly, by date, pay off a loan), amount, date, loan_id, paused; the monthly amount is computed, never stored'],
+ ['Loan','account_id, kind (with interest, flexible, money lent), original amount, rate in basis points, payment, payment day, payment category, who; interest is posted on the 1st as a transaction'],
+ ['ChangeSet','id, source (web, mcp, api; stored, not shown), reason (optional, from the agent), status (applied, undone), idempotency_key, created_at'],
+ ['ChangeLog','change_set_id, entity, entity_id, field, before, after']
+]);
+
+$('phaseList').innerHTML=[
+ {n:'0',t:'Rules crate',k:0,items:['<code>kanz-core</code>: Activity, Available, Ready to Assign, targets','Money as an i64 milliunit newtype','Goal monthly amounts and loan amortisation, tested against worked examples','Property tests, including the balance identity'],exit:'Hand-written scenario months pass, and the identity holds for every generated budget.'},
+ {n:'1',t:'Store and local MCP',k:1,items:['<code>kanz-store</code> and <code>kanz-commands</code>, change sets with undo','<code>kanz-mcp</code> over stdio with all 22 operations','State machine tests for change, transaction, reconcile, goal, loan','The command registry and the parity test; admin CLI: init, status, check'],exit:'You run a full month of real budgeting through an agent alone.'},
+ {n:'2',t:'API and remote door',k:0,items:['<code>kanz-api</code> with axum, routes and OpenAPI generated from the registry','Passkey sign-in, recovery code','OAuth and Streamable HTTP at /mcp, tunnel'],exit:'From an assistant on your phone, record and undo a transaction.'},
+ {n:'3',t:'Web app',k:0,items:['Home, Budget, Spending, Accounts, Reports, History, Settings in React','Generated API client, Paper theme, the spending explorer','Installable on the phone, adding offline'],exit:'Two weeks where you never open a terminal.'},
+ {n:'+',t:'Later',k:0,items:['Recurring transactions, loans that change rate','WebAssembly rules for offline numbers','Reminders, CSV import'],exit:'Each one is optional.'}
+].map(p=>`<div class="ph${p.k?' key':''}"><div class="n">${p.n==='+'?'After that':'Phase '+p.n}</div><h3>${p.t}</h3><ul>${p.items.map(i=>`<li>${i}</li>`).join('')}</ul><div class="exit"><b>Exit:</b> ${p.exit}</div></div>`).join('');
+
+const FR=[
+ ['Agent interface (MCP)','M1','MCP server with rmcp: Streamable HTTP with OAuth 2.1 for cloud agents, stdio for agents on the same machine','M',1],
+ ['Agent interface (MCP)','M2','Twenty-two intent-level operations; payee, category and account names are fuzzy-matched; ambiguity returns the candidates','M',1],
+ ['Agent interface (MCP)','M3','Every write returns what it did, its effect on balances, Available and Ready to Assign, and how to undo it','M',1],
+ ['Agent interface (MCP)','M4','Every write accepts dry_run and an idempotency key','M',1],
+ ['Agent interface (MCP)','M5','Text from outside (memos, payees, imported descriptions) is returned in marked data fields','M',1],
+ ['Agent interface (MCP)','M6','Agents are invisible in the app: no agent screens, labels or approvals; their changes are ordinary changes in History','M',1],
+ ['Agent interface (MCP)','M7','Resources for the overview, a month and the setup; prompts for monthly review, weekly check-in, clearing to-dos, can I afford','S',1],
+ ['Agent interface (MCP)','M8','explain: break any computed number into the transactions and assignments behind it','S',1],
+ ['Guardrails','G1','Every change is a change set with its inverse; any change can be undone and redone','M',1],
+ ['Guardrails','G2','Some actions are never possible through MCP or an API token: passkeys, recovery code, connections, tokens, full export, deleting the budget. They are not in the command registry; only the signed-in web app and the admin CLI have them','M',1],
+ ['Guardrails','G3','Limits in kanz.toml: amount per call, rows per bulk change, calls per hour; over a limit the agent is told to use the app','M',1],
+ ['Guardrails','G4','Connections can be revoked from Settings → Security or with kanz connections revoke','M',1],
+ ['Guardrails','G5','Every workflow passes the state machine checks: no dead ends, a way back from every risky change, no state only an agent can leave','M',1],
+ ['Web app','W1','One responsive web app: sidebar from 900px wide, with Ctrl K to jump to an account or a category; below it five tabs (Home, Budget, Spending, Accounts, Reports), an Add transaction button within thumb reach and 44px controls; installable; French and English; screen reader and large text','M',1],
+ ['Web app','W2','Home: Ready to assign and a to-do list (needs a category, overspent, targets to fund, accounts to reconcile) that opens in place, then one goal, pinned categories and the latest changes. Nothing else','M',1],
+ ['Web app','W3','History: every change, newest first, with Undo and Redo','M',1],
+ ['Web app','W4','Quick add with a keypad that adds up sums, spending or income, suggested category from the payee; works offline and sends later','M',1],
+ ['Web app','W5','Settings: currency and formats, passkeys, recovery code, connected apps, export','M',1],
+ ['Web app','W6','Reminders for overspending and accounts to reconcile','L',1],
+ ['Web app','W7','Spending: every transaction by day with category, memo and cleared mark; search; clear, recategorise and delete, each undoable','M',1],
+ ['Web app','W8','Reports: one spending explorer that drills from all spending to a group, a category and its transactions, with a monthly trend and average at each level; income against spending','S',1],
+ ['Web app','W9','Budget: tabs for overspent, underfunded and money available; a category opens in place under its row, with a status line; Undo and Redo beside the title','M',1],
+ ['Parity and consistency','P1','One command registry in Rust; the HTTP API routes and the MCP tools are generated from it with the same names (operationId equals tool name), inputs and results','M',1],
+ ['Parity and consistency','P2','A parity test lists the registry, the OpenAPI document and the MCP tool list, and fails the build on any difference','M',1],
+ ['Parity and consistency','P3','The API and MCP share dry_run, idempotency keys, limits, error codes and the result shape: did, effect, undo','M',1],
+ ['Parity and consistency','P4','Every write runs in one SQLite transaction; the balance identity is checked before commit, and a write that would break it is refused','M',1],
+ ['Parity and consistency','P5','Open screens update live from the change stream, so a phone and a laptop never show different numbers; a write based on an old version is refused with what changed','M',1],
+ ['Parity and consistency','P6','One glossary: the same word for a thing in the app, the API, MCP and the CLI; the notice after a change is the result\'s did text','M',1],
+ ['Parity and consistency','P7','One format for amounts and dates everywhere, from Settings; results carry raw milliunits and the formatted text','M',1],
+ ['Admin CLI','K1','kanz init, serve, mcp, status and migrate: set up and run the server','M',1],
+ ['Admin CLI','K2','kanz tokens, connections, passkey and recovery-code: create, list and revoke access','M',1],
+ ['Admin CLI','K3','kanz check: recompute every month and verify the balance identity, linked transfers and change-set inverses; non-zero exit on a problem','M',1],
+ ['Admin CLI','K4','kanz export and kanz log; every admin command prints a table, or JSON with --json, and is written to an admin log shown in Settings → Security','S',1],
+ ['Stack and hosting','H1','Rust backend as a Cargo workspace: core, store, commands, api, mcp and the binary','M',1],
+ ['Stack and hosting','H2','TypeScript web app with React and Vite; its API types are generated from the server\'s OpenAPI document','M',1],
+ ['Stack and hosting','H3','One binary serves the web app, the API and /mcp on one port, in one container','M',1],
+ ['Stack and hosting','H4','One user: passkey sign-in and a recovery code; no members or roles','M',1],
+ ['Stack and hosting','H5','Web app private over Tailscale; only /mcp public, behind OAuth, when cloud agents are used','M',1],
+ ['Stack and hosting','H6','Install with one container and a first-run page: passkey, recovery code, currency, date format','S',1],
+ ['Budgeting core','A1','Accounts: create, rename, close, reopen; cash, checking, savings, loan; on budget or tracking','M',0],
+ ['Budgeting core','A2','Cleared, uncleared and working balance per account','M',0],
+ ['Budgeting core','A3','Reconcile with adjustment to Ready to Assign; lock reconciled transactions','M',0],
+  ['Budgeting core','C1','Category groups and categories: create, rename, reorder, hide, delete with their transactions and assigned amounts moved','M',0],
+ ['Budgeting core','C2','Month view with Assigned, Activity, Available and Ready to Assign','M',0],
+ ['Budgeting core','C3','Assign in any month, including future months; move money between categories and Ready to Assign','M',0],
+ ['Budgeting core','C4','Rollover of leftovers; cash overspending taken from next month\'s Ready to Assign','M',0],
+ ['Budgeting core','C5','Quick assign: fill underfunded targets, last month\'s amounts, reset','M',0],
+ ['Budgeting core','C6','Month and category notes','S',0],
+ ['Goals and loans','L1','A goal is a category target with an amount and a date (or yearly); its monthly amount is worked out again each month from what is left and the months to go','M',1],
+ ['Goals and loans','L2','Goals screen: every goal with saved, to go, monthly amount and status (on track, behind this month, reached, paused); add, change, pause and resume, each undoable','M',1],
+ ['Goals and loans','L3','Changing a goal\'s amount or date shows the new monthly amount before saving; the current pace gives an expected finish date','M',1],
+ ['Goals and loans','L4','Loans as accounts with terms: with interest (rate, payment, payment day), flexible (no interest, a pay-off date), and money you lent','M',1],
+ ['Goals and loans','L5','A loan payment is a transfer from a budget account, taken from the loan\'s payment category; interest is posted on the 1st; payments above the balance are refused','M',1],
+ ['Goals and loans','L6','Payoff plan: payoff month, payments left and interest still to pay; a what-if for paying more, which can become the new payment','M',1],
+ ['Goals and loans','L7','Paid-off loans can be closed and reopened; money a friend pays back goes to Ready to assign; net worth is one line on Accounts','S',1],
+ ['Budgeting core','T1','Monthly, yearly and by-date spending targets, set aside or refill, with needed, underfunded and on-track status','M',0],
+ ['Budgeting core','T2','Savings-balance and monthly-savings targets','L',0],
+ ['Budgeting core','X1','Transactions with splits and transfers; search and filter; bulk edit','M',0],
+ ['Budgeting core','X2','Payees: rename, merge, suggested category from history','M',0],
+ ['Budgeting core','X3','Recurring transactions created when due','L',0],
+ ['Budgeting core','R1','Spending by category, group or payee over a date range','M',0],
+ ['Budgeting core','R2','Income vs expense, net worth, age of money','L',0],
+ ['Budgeting core','E1','Export everything as JSON and CSV','S',0],
+ ['Budgeting core','N1','Money as integer milliunits; dates as plain calendar dates; budget rules in one pure, fully tested crate','M',0]
+];
+const areas=[...new Set(FR.map(r=>r[0]))];
+$('area').innerHTML+=areas.map(a=>`<option value="${esc(a)}">${esc(a)}</option>`).join('');
+let fp='';
+function drawFR(){const q=$('q').value.trim().toLowerCase(),ar=$('area').value;
+ const r=FR.filter(x=>(!ar||x[0]===ar)&&(!fp||(fp==='new'?x[4]:x[3]===fp))&&(!q||x.slice(0,4).join(' ').toLowerCase().includes(q)));
+ let last='';$('frBody').innerHTML=r.map(x=>{let g='';if(x[0]!==last){last=x[0];g=`<tr class="grp"><td colspan="3">${esc(x[0])}</td></tr>`}return g+`<tr><td class="id">FR-${x[1]}${x[4]?'<span class="new">new</span>':''}</td><td>${esc(x[2])}</td><td>${pri(x[3])}</td></tr>`}).join('');
+ $('count').textContent=`${r.length} of ${FR.length} requirements`}
+for(const b of document.querySelectorAll('#reqs .chip')){b.addEventListener('click',()=>{fp=b.dataset.p;for(const o of document.querySelectorAll('#reqs .chip'))o.setAttribute('aria-pressed',String(o===b));drawFR()})}
+$('q').addEventListener('input',drawFR);$('area').addEventListener('change',drawFR);
+drawFR();
+}
+
+</script>
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const IC={
+ inbox:'<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+ budget:'<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+ accounts:'<rect width="20" height="14" x="2" y="5" rx="2"/><line x1="2" x2="22" y1="10" y2="10"/>',
+ activity:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+ agents:'<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+ family:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+ plus:'<path d="M5 12h14"/><path d="M12 5v14"/>',
+ check:'<path d="M20 6 9 17l-5-5"/>',
+ x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+ chevL:'<path d="m15 18-6-6 6-6"/>',chevR:'<path d="m9 18 6-6-6-6"/>',chevD:'<path d="m6 9 6 6 6-6"/>',
+ search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+ lock:'<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+ cloudOff:'<path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/>',
+ more:'<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+ user:'<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+ alert:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+ shield:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+ wifi:'<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>'
+};
+IC.home='<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>';
+IC.settings='<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>';
+IC.target='<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>';
+IC.swap='<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>';
+IC.download='<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>';
+IC.key='<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>';
+IC.link='<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>';
+
+const ico=(n,s=16)=>`<svg class="k-i" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${IC[n]}</svg>`;
+Object.assign(IC,{
+ receipt:'<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/>',
+ chart:'<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+ bank:'<line x1="3" x2="21" y1="22" y2="22"/><line x1="6" x2="6" y1="18" y2="11"/><line x1="10" x2="10" y1="18" y2="11"/><line x1="14" x2="14" y1="18" y2="11"/><line x1="18" x2="18" y1="18" y2="11"/><polygon points="12 2 20 7 4 7"/>',
+ cash:'<rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/>',
+ piggy:'<path d="M19 5c-1.5 0-2.8 1.4-3 2-3.5-1.5-11-.3-11 5 0 1.8 0 3 2 4.5V20h4v-2h3v2h4v-4c1-.5 1.7-1 2-2h2v-4h-2c0-1-.5-1.5-1-2V5z"/><path d="M2 9v1c0 1.1.9 2 2 2h1"/><path d="M16 11h.01"/>',
+ down:'<polyline points="22 17 13.5 8.5 8.5 13.5 2 7"/><polyline points="16 17 22 17 22 11"/>',
+ pin:'<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+ back:'<path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6"/><path d="m18 9-6 6"/>',
+ cal:'<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+ tag:'<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+ store:'<path d="M15 21v-5a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v5"/><path d="M17.774 10.31a1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.451 0 1.12 1.12 0 0 0-1.548 0 2.5 2.5 0 0 1-3.452 0 1.12 1.12 0 0 0-1.549 0 2.5 2.5 0 0 1-3.77-3.248l2.889-4.184A2 2 0 0 1 7 2h10a2 2 0 0 1 1.653.873l2.895 4.192a2.5 2.5 0 0 1-3.774 3.244"/><path d="M4 10.95V19a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8.05"/>',
+ text:'<path d="M17 6.1H3"/><path d="M21 12.1H3"/><path d="M15.1 18H3"/>',
+ updown:'<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
+ trash:'<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+ undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>',
+ redo:'<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/>',
+ minus:'<path d="M5 12h14"/>',
+ divide:'<circle cx="12" cy="6" r="1"/><line x1="5" x2="19" y1="12" y2="12"/><circle cx="12" cy="18" r="1"/>',
+ equal:'<line x1="5" x2="19" y1="9" y2="9"/><line x1="5" x2="19" y1="15" y2="15"/>',
+ zap:'<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+ upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>'
+});
+
+IC.settings=IC.sliders='<path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/>';
+
+/* ---------- money ---------- */
+const fm=v=>{const s=Math.abs(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});const n=S.prefs.num;
+ return (v<0?'−':'')+(n==='1 234.56'?s.replace(/,/g,' '):n==='1 234,56'?s.replace(/,/g,' ').replace('.',','):s)};
+const fk=v=>Math.abs(v)>=1000?(Math.round(v/100)/10).toLocaleString('en-US')+'k':String(Math.round(v));
+const num=s=>{const v=parseFloat(String(s).replace(/[\s ]/g,'').replace(/,(?=\d{3}(\D|$))/g,'').replace(',','.'));return Number.isFinite(v)?v:NaN};
+const $=id=>document.getElementById(id);
+const r2=v=>Math.round(v*100)/100;
+const fd=(d,m=12,y=2026)=>{const D=String(d).padStart(2,'0'),M=String(m).padStart(2,'0');return S.prefs.date==='YYYY-MM-DD'?`${y}-${M}-${D}`:`${D}/${M}/${y}`};
+
+/* an amount can be a sum: 120+35.5×2 */
+function evalExpr(s){const t=String(s).replace(/\*/g,'×').replace(/\//g,'÷').replace(/,/g,'.').match(/\d*\.?\d+|\d+\.|[+\-−×÷]/g);if(!t)return NaN;
+ const nums=[],ops=[];let wantNum=true;
+ for(const x of t){if(/^[+\-−×÷]$/.test(x)){if(wantNum)return NaN;ops.push(x==='−'?'-':x);wantNum=true}else{nums.push(parseFloat(x));wantNum=false}}
+ if(wantNum){if(!ops.length)return NaN;ops.pop()}
+ const n=[nums[0]],o=[];
+ ops.forEach((op,i)=>{const v=nums[i+1];if(op==='×')n[n.length-1]*=v;else if(op==='÷')n[n.length-1]=v?n[n.length-1]/v:NaN;else{o.push(op);n.push(v)}});
+ let r=n[0];o.forEach((op,i)=>{r=op==='+'?r+n[i+1]:r-n[i+1]});return r2(r)}
+const hasOp=s=>/[+\-−×÷]/.test(String(s).replace(/^-/,''));
+
+/* ---------- sample data ---------- */
+const C=(n,c,a,x,t)=>({n,c,a,x,t});
+const INITIAL=()=>({
+ rta:1250,offline:false,
+ groups:[['Bills',['rent','util','net']],['Debt',['carpay','famloan']],['Everyday',['groc','fuel','eat','school','health']],['Work',['subs','dom']],['Goals',['vac','car','emerg','cloth','eid']]],
+ cats:{
+  rent:C('Rent',0,4500,-4500,{k:'m',amt:4500}),
+  util:C('Electricity and water',120,350,-312,{k:'r',amt:450}),
+  net:C('Internet and phone',0,349,-349,{k:'m',amt:349}),
+  groc:C('Groceries',0,3300,-2960,{k:'m',amt:3000}),
+  fuel:C('Fuel',0,800,-610,{k:'m',amt:800}),
+  eat:C('Eating out',0,300,-420,{k:'m',amt:600}),
+  carpay:C('Car loan payment',0,1450,-1450,{k:'m',amt:1450,loan:'loan'}),
+  famloan:C('Family loan',0,1500,0,{k:'debt',loan:'fam',start:15000,date:'Jun 2027'}),
+  school:C("Kids' school",0,1200,-1200,{k:'m',amt:1200}),
+  health:C('Health',140,200,0,{k:'m',amt:200}),
+  subs:C('Software subscriptions',0,650,-716,{k:'m',amt:650}),
+  dom:C('Domains',310,0,0,{k:'y',amt:400,date:'Mar 2027',pm:0}),
+  vac:C('Vacation',5200,1000,0,{k:'by',amt:12000,date:'Aug 2027',pm:1750}),
+  car:C('Car insurance',2100,350,0,{k:'y',amt:4200,date:'Mar 2027',pm:350}),
+  emerg:C('Emergency fund',17000,1000,0,{k:'by',amt:30000,date:'Dec 2027',pm:1500}),
+  cloth:C('Clothing',0,450,0,{k:'m',amt:450}),
+  eid:C('Eid gifts',1200,300,0,{k:'y',amt:3000,date:'Jun 2027',pm:300})
+ },
+ accts:[{id:'cash',n:'Cash',ty:'cash',b:1750,on:1,last:'3 Dec'},{id:'cur',n:'Current account',ty:'bank',b:14320,on:1,last:'yesterday'},{id:'sav',n:'Savings',ty:'save',b:32000,on:1,last:'1 Dec'},{id:'loan',n:'Car loan',ty:'loan',b:-48500,on:0,loan:{kind:'amort',rate:6.5,pay:1450,orig:80000,cat:'carpay',day:5,hist:[[[5,11],'Payment from Current account',1450],[[1,11],'Interest',-271.4]]}},
+  {id:'fam',n:'Family loan',ty:'loan',b:-15000,on:0,loan:{kind:'flex',orig:20000,cat:'famloan',who:'A relative',hist:[[[2,11],'Payment from Current account',5000],[[13,10],'Borrowed',-20000]]}},
+  {id:'lent',n:'Lent to a friend',ty:'lent',b:3000,on:0,loan:{kind:'lent',orig:3000,who:'A friend',hist:[[[20,11],'Lent from Current account',3000]]}}],
+ tx:[
+  {id:'t1',d:15,p:'Marché central',cat:'groc',acct:'cash',amt:-120,cl:'u',m:'weekly shop'},
+  {id:'t2',d:14,p:'Pharmacie Atlas',cat:null,acct:'cash',amt:-85,cl:'c'},
+  {id:'t7',d:14,p:'Opérateur télécom',cat:'net',acct:'cur',amt:-349,cl:'r',m:'fibre and two phones'},
+  {id:'t10',d:14,p:'Cloud hosting',cat:'subs',acct:'cur',amt:-416,cl:'c',m:'card'},
+  {id:'t3',d:13,p:'Café du coin',cat:'eat',acct:'cash',amt:-64,cl:'c',m:'lunch'},
+  {id:'t4',d:12,p:'Station service',cat:'fuel',acct:'cash',amt:-300,cl:'c'},
+  {id:'t8',d:12,p:'Landlord',cat:'rent',acct:'cur',amt:-4500,cl:'r',m:'December'},
+  {id:'t11',d:11,p:'Code editor licence',cat:'subs',acct:'cur',amt:-221,cl:'c',m:'yearly plan'},
+  {id:'t5',d:10,p:'Transfer from Current account',cat:null,tr:1,acct:'cash',amt:2000,cl:'r'},
+  {id:'t6',d:8,p:'Weekly market',cat:'groc',acct:'cash',amt:-230,cl:'r'},
+  {id:'t12',d:8,p:'Music streaming',cat:'subs',acct:'cur',amt:-79,cl:'r'},
+  {id:'t13',d:5,p:'Car loan',cat:'carpay',acct:'cur',amt:-1450,cl:'r',m:'December payment'},
+  {id:'t14',d:5,p:'Payment from Current account',tr:1,acct:'loan',amt:1450,cl:'r'},
+  {id:'t15',d:1,p:'Interest',int:1,acct:'loan',amt:-262.71,cl:'r'},
+  {id:'t9',d:1,p:'Salary',cat:null,rtaIn:1,acct:'cur',amt:18500,cl:'r'}
+ ],
+ cs:[
+  {id:'c1',ty:'tx',t:'Added −120.00 at Marché central in Groceries',when:'Today 09:12',st:'applied',ops:[{t:'tx',id:'t1'},{t:'act',cat:'groc',v:-120},{t:'acct',a:'cash',v:-120}]},
+  {id:'c2',ty:'budget',t:'Moved 300.00 from Eating out to Groceries',when:'Today 08:40',st:'applied',ops:[{t:'as',cat:'eat',v:-300},{t:'as',cat:'groc',v:300}]},
+  {id:'c5',ty:'acct',t:'Reconciled Current account at 14 320.00',when:'Yesterday 21:04',st:'applied',ops:[{t:'lock',ids:['t7','t8','t12','t13','t9']}]},
+  {id:'c6',ty:'tx',t:'Added −349.00 at Opérateur télécom in Internet and phone',note:'Undone: the same bill was already there',when:'Yesterday 18:30',st:'undone',ops:[{t:'act',cat:'net',v:-349},{t:'acct',a:'cur',v:-349}]},
+  {id:'c7',ty:'budget',t:'Assigned 1 000.00 to Vacation',when:'1 Dec, 10:05',st:'applied',ops:[{t:'as',cat:'vac',v:1000},{t:'rta',v:-1000}]}
+ ],
+ conns:[{id:'phone',n:'Assistant on the phone',used:'2 min ago',st:'on'},{id:'code',n:'Assistant on this computer',used:'1 hour ago',st:'on'}],
+ prefs:{num:'1 234.56',date:'DD/MM/YYYY',week:'Monday',lang:'English'},
+ pins:['emerg','eat','groc'],goal:'emerg',
+ v:{d:'home',p0:'home',p1:'budget',p2:'spend',p3:'reports',p4:'home',p5:'accounts'},
+ sub:{p4:'goals',p5:'acct'},gs:{d:'vac'},ged:{},gnew:{},lp:{},lex:{},sheet:{p2:'add'},back:{},
+ sel:{d:'eat'},fa:{},fc:{},jq:'',ji:0,open:{},form:{},af:{d:'cash',p0:'cash',p1:'cash',p2:'cash',p3:'cash',p4:'cash',p5:'loan'},rc:{},confirm:null,dlg:null,hf:'all',
+ bf:{},gc:{},txo:{},q:{},qon:{},hopen:{},rt:{},rx:{},redo:[],
+ draft:null,draftErr:'',toast:null
+});
+const blankDraft=a=>({expr:'',kind:'out',payee:'',cat:'',acct:a||'cash',memo:'',day:15,pick:null,q:''});
+let S=INITIAL(),N=0,tt=0;S.draft=blankDraft();
+
+/* past months for the reports (spending by group; Dec comes from the live budget) */
+const HIST={income:[18500,18500,19200,18500,24500],
+ cat:{carpay:[1450,1450,1450,1450,1450],famloan:[0,0,0,0,5000],rent:[4500,4500,4500,4500,4500],util:[290,310,280,330,350],net:[349,349,349,349,349],groc:[2900,3100,2850,3050,3400],fuel:[700,820,640,760,900],eat:[520,610,480,560,940],
+  school:[1200,0,1200,1200,1200],health:[60,0,240,120,80],subs:[610,640,655,690,702],dom:[0,0,0,190,0],vac:[0,4200,0,0,0],car:[0,0,0,0,0],emerg:[0,0,0,0,0],cloth:[300,150,900,200,1450],eid:[0,0,0,0,2600]},
+ pay:{carpay:['Car loan'],famloan:['Family loan'],rent:['Landlord'],util:['Eau et électricité'],net:['Opérateur télécom'],groc:['Marché central','Weekly market','Supermarché'],fuel:['Station service','Station du port'],eat:['Café du coin','Pizzeria'],school:['School fees'],health:['Pharmacie Atlas','Clinic'],
+  subs:['Cloud hosting','Music streaming','Code editor licence'],dom:['Domain registrar'],vac:['Airline','Hotel'],cloth:['Clothes shop','Shoe shop'],eid:['Gift shop','Toy shop']}};
+const PAYCAT={'Marché central':'groc','Café du coin':'eat','Station service':'fuel','Pharmacie Atlas':'health','Weekly market':'groc','Cloud hosting':'subs','Opérateur télécom':'net','Landlord':'rent'};
+const allCats=()=>S.groups.flatMap(g=>g[1]);
+const grpOf=k=>S.groups.find(g=>g[1].includes(k))[0];
+const avail=k=>{const c=S.cats[k];return r2(c.c+c.a+c.x)};
+const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const monthsLeft=ds=>{const [m,y]=ds.split(' ');return Math.max(1,(+y-2026)*12+MN.indexOf(m)-11+1)};
+const mLabel=n=>{const d=new Date(2026,11+n,1);return MN[d.getMonth()]+' '+d.getFullYear()};
+const pmOf=k=>{const c=S.cats[k],t=c.t;if(t.paused)return 0;if(t.k==='m')return t.amt;if(t.k==='r')return Math.max(0,t.amt-c.c);if(t.k==='debt')return Math.ceil(t.start/monthsLeft(t.date));return Math.max(0,Math.ceil((t.amt-c.c)/monthsLeft(t.date)))};
+const need=k=>Math.max(0,r2(pmOf(k)-S.cats[k].a));
+const tone=k=>{const a=avail(k);if(a<0)return 'bad';if(need(k)>0)return 'warn';return a>0?'ok':'zero'};
+const pct=k=>{const c=S.cats[k],t=c.t;let p=(t.k==='m')?c.a/t.amt:(t.k==='r')?(c.c+c.a)/t.amt:t.k==='debt'?c.a/Math.max(1,pmOf(k)):avail(k)/t.amt;return Math.max(0,Math.min(100,Math.round(p*100)))};
+const ttext=k=>{const t=S.cats[k].t;if(t.paused)return 'Target paused';if(t.k==='debt')return `Pay off ${fm(t.start)} by ${t.date}: ${fm(pmOf(k))} a month`;return t.k==='m'?`${fm(t.amt)} every month`:t.k==='r'?`Refill up to ${fm(t.amt)}`:t.k==='y'?`${fm(t.amt)} a year, due ${t.date}: ${fm(pmOf(k))} a month`:`${fm(t.amt)} by ${t.date}: ${fm(pmOf(k))} a month`};
+const stext=k=>{const c=S.cats[k],a=avail(k),n=need(k),sp=-c.x,have=c.c+c.a;
+ if(a<0)return `Overspent: ${fm(sp)} of ${fm(have)}`;
+ if(c.t.paused)return 'Target paused';
+ if(n>0)return c.t.k==='m'||c.t.k==='r'||c.t.k==='debt'?`${fm(n)} more needed by the 31st`:`${fm(n)} more needed this month`;
+ if(sp>0&&a===0)return 'Fully spent';
+ if(sp>0)return `Spent ${fm(sp)} of ${fm(have)}`;
+ return c.t.k==='m'||c.t.k==='r'||c.t.k==='debt'?'Funded':`On track for ${c.t.date}`};
+const acct=id=>S.accts.find(a=>a.id===id);
+const txById=id=>S.tx.find(t=>t.id===id);
+const csById=id=>S.cs.find(c=>c.id===id);
+const cleared=id=>r2(acct(id).b-S.tx.filter(t=>t.acct===id&&!t.del&&t.cl==='u').reduce((s,t)=>s+t.amt,0));
+const catLabel=t=>t.int?'Interest':t.tr?'Transfer':t.adj?'Adjustment':t.rtaIn?'Ready to assign':t.cat?S.cats[t.cat].n:null;
+const AG=[['Everyday',['cash','bank'],'cash'],['Savings',['save'],'piggy'],['Loans',['loan'],'down'],['Owed to you',['lent'],'user']];
+const ACI={cash:'cash',bank:'bank',save:'piggy',loan:'down',lent:'user'};
+const spentNow=()=>allCats().reduce((s,k)=>s-Math.min(0,S.cats[k].x),0);
+const assignedNow=()=>allCats().reduce((s,k)=>s+S.cats[k].a,0);
+const overs=()=>allCats().filter(k=>avail(k)<0);
+const overTotal=()=>overs().reduce((s,k)=>s-avail(k),0);
+const dayName=d=>d===15?'Today':d===14?'Yesterday':new Date(2026,11,d).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
+
+function run(cs,sg){for(const o of cs.ops){
+ if(o.t==='as')S.cats[o.cat].a=r2(S.cats[o.cat].a+o.v*sg);
+ else if(o.t==='act')S.cats[o.cat].x=r2(S.cats[o.cat].x+o.v*sg);
+ else if(o.t==='rta')S.rta=r2(S.rta+o.v*sg);
+ else if(o.t==='acct')acct(o.a).b=r2(acct(o.a).b+o.v*sg);
+ else if(o.t==='tx')txById(o.id).del=sg<0;
+ else if(o.t==='untx')txById(o.id).del=sg>0;
+ else if(o.t==='txcat')txById(o.id).cat=sg>0?o.cat:null;
+ else if(o.t==='clr')txById(o.id).cl=sg>0?o.to:o.from;
+ else if(o.t==='tgt')S.cats[o.cat].t=Object.assign({},sg>0?o.to:o.from);
+ else if(o.t==='newcat'){const g=S.groups.find(x=>x[0]===o.g)[1];if(sg>0){if(!g.includes(o.k))g.push(o.k)}else{const i=g.indexOf(o.k);if(i>=0)g.splice(i,1)}}
+ else if(o.t==='lpay'){const a=acct(o.a);a.loan.pay=sg>0?o.to:o.from;if(a.loan.cat)S.cats[a.loan.cat].t.amt=a.loan.pay}
+ else if(o.t==='close')acct(o.a).closed=sg>0;
+ else if(o.t==='reopen')acct(o.a).closed=sg<0;
+ else if(o.t==='lock')for(const id of o.ids)txById(id).cl=sg>0?'r':'c';
+}}
+function newCs(o){o.id='n'+(++N);o.when='Just now';S.cs.unshift(o);return o}
+function toast(f,text,a,id){S.toast={f,text,a,id,k:++tt};const k=tt;const check=()=>{if(!S.toast||S.toast.k!==k)return;const el=document.querySelector('.k-toast');if(el&&(el.matches(':hover')||el.contains(document.activeElement))){setTimeout(check,1500);return}S.toast=null;draw()};setTimeout(check,7000)}
+function apply(o,f,msg){const c=newCs(o);run(c,1);c.st=(S.offline&&f&&f[0]==='p')?'queued':'applied';S.redo=[];toast(f,msg||c.t,'undo',c.id);return c}
+
+const under=()=>allCats().filter(k=>avail(k)>=0&&need(k)>0);
+const toRec=()=>S.accts.filter(a=>a.on&&S.tx.some(t=>t.acct===a.id&&!t.del&&t.cl==='c'));
+
+/* ---------- actions ---------- */
+function go(f,tab){if(f==='d'){S.v.d=tab;S.dlg=null}else{S.v[f]=tab;S.sub[f]=null}S.confirm=null}
+function act(a,d,f){
+ const c=d.id?csById(d.id):null;
+ switch(a){
+ case 'noop':toast(f,'This button is not part of the mockup');break;
+ case 'nav':go(f,d.v);break;
+ case 'sub':S.sub[f]=d.v;S.confirm=null;break;
+ case 'subBack':S.sub[f]=S.sub[f]==='goal'&&S.gfrom&&S.gfrom[f]==='goals'?'goals':null;S.rc[f]=null;S.lp[f]=null;break;
+ case 'undo':run(c,-1);c.st='undone';S.redo.push(c.id);toast(f,`Undone: ${c.t}.`,'redo',c.id);break;
+ case 'redo':run(c,1);c.st='applied';S.redo=S.redo.filter(x=>x!==c.id);toast(f,`Done again: ${c.t}.`,'undo',c.id);break;
+ case 'undoLast':{const x=S.cs.find(y=>y.st==='applied'&&y.ops.length);if(x)act('undo',{id:x.id},f);return}
+ case 'redoLast':{const id=S.redo[S.redo.length-1];if(id)act('redo',{id},f);return}
+ case 'discard':run(c,-1);c.st='discarded';toast(f,'Discarded on this phone. Nothing was sent.','undiscard',c.id);break;
+ case 'undiscard':run(c,1);c.st='queued';toast(f,'Back on this phone, waiting to send.');break;
+ case 'cat':{const t=txById(d.tx);apply({ty:'tx',t:`Categorised ${t.p} as ${S.cats[d.k].n}`,ops:[{t:'txcat',id:t.id,cat:d.k},{t:'act',cat:d.k,v:t.amt}]},f);break}
+ case 'cover':{const amt=-avail(d.to);apply({ty:'budget',t:`Covered ${S.cats[d.to].n} with ${fm(amt)} from ${S.cats[d.from].n}`,ops:[{t:'as',cat:d.from,v:-amt},{t:'as',cat:d.to,v:amt}]},f);break}
+ case 'coverAll':{const ks=overs(),tot=overTotal();if(!ks.length||S.rta<tot)break;
+  apply({ty:'budget',t:`Covered ${ks.length} overspent categor${ks.length>1?'ies':'y'} with ${fm(tot)} from Ready to assign`,ops:[...ks.map(k=>({t:'as',cat:k,v:-avail(k)})),{t:'rta',v:-tot}]},f);break}
+ case 'fund':{const ks=under();let left=S.rta;const ops=[];let tot=0;for(const k of ks){const v=Math.min(need(k),left);if(v<=0)break;ops.push({t:'as',cat:k,v});left-=v;tot+=v}
+  if(!tot)break;ops.push({t:'rta',v:-tot});apply({ty:'budget',t:`Funded ${ops.length-1} target${ops.length>2?'s':''} with ${fm(tot)}`,ops},f);break}
+ case 'recFrom':S.af[f]=d.acc;S.rc[f]={step:'enter',val:'',err:''};if(f==='d')S.v.d='accounts';else{S.v[f]='accounts';S.sub[f]='acct'}break;
+ case 'hopen':S.hopen[f]=S.hopen[f]===d.k?null:d.k;break;
+ case 'sel':if(f==='d'){S.sel.d=S.sel.d===d.k?null:d.k;S.form.d=null}else{S.open[f]=S.open[f]===d.k?null:d.k;S.form[f]=null}break;
+ case 'pinCat':{const k=f==='d'?S.sel.d:S.open[f];if(!k)break;const on=S.pins.includes(k);S.pins=on?S.pins.filter(x=>x!==k):[...S.pins,k];toast(f,on?`${S.cats[k].n} is no longer on Home.`:`${S.cats[k].n} is pinned to Home.`);break}
+ case 'catGo':if(f==='d'){S.v.d='budget';S.sel.d=d.k;S.form.d=null;S.bf.d='all'}else{go(f,'budget');S.open[f]=d.k}break;
+ case 'bf':S.bf[f]=d.v;break;
+ case 'gc':S.gc[f+d.g]=!S.gc[f+d.g];break;
+ case 'form':S.form[f]={m:d.m,amt:'',from:'',err:''};break;
+ case 'formCancel':S.form[f]=null;break;
+ case 'formSave':{const fo=S.form[f],k=f==='d'?S.sel.d:S.open[f],v=num(fo.amt);
+  if(!(v>0)){fo.err='Enter an amount above zero.';break}
+  if(fo.m==='assign'||fo.from==='rta'){if(fo.m==='move'&&!fo.from){fo.err='Choose where the money comes from.';break}apply({ty:'budget',t:`Assigned ${fm(v)} to ${S.cats[k].n}`,ops:[{t:'as',cat:k,v},{t:'rta',v:-v}]},f)}
+  else{if(!fo.from){fo.err='Choose where the money comes from.';break}apply({ty:'budget',t:`Moved ${fm(v)} from ${S.cats[fo.from].n} to ${S.cats[k].n}`,ops:[{t:'as',cat:fo.from,v:-v},{t:'as',cat:k,v}]},f)}
+  S.form[f]=null;break}
+ /* transactions */
+ case 'txo':S.txo[f]=S.txo[f]===d.tx?null:d.tx;break;
+ case 'clr':{const t=txById(d.tx),to=t.cl==='u'?'c':'u';apply({ty:'tx',t:`Marked ${t.p} ${fm(t.amt)} as ${to==='c'?'cleared':'uncleared'}`,ops:[{t:'clr',id:t.id,from:t.cl,to}]},f);break}
+ case 'del':{const t=txById(d.tx),ops=[{t:'untx',id:t.id},{t:'acct',a:t.acct,v:-t.amt}];if(t.cat)ops.push({t:'act',cat:t.cat,v:-t.amt});if(t.rtaIn)ops.push({t:'rta',v:-t.amt});
+  S.txo[f]=null;apply({ty:'tx',t:`Deleted ${fm(t.amt)} at ${t.p}`,ops},f);break}
+ case 'qon':S.qon[f]=!S.qon[f];if(!S.qon[f])S.q[f]='';break;
+ /* add a transaction */
+ case 'add':if((f==='d'?S.v.d==='accounts':S.sub[f]==='acct')&&acct(S.af[f]).on)S.draft.acct=S.af[f];S.draft=blankDraft(S.draft.acct);S.draftErr='';if(f==='d')S.dlg='add';else S.sheet[f]='add';break;
+ case 'sheetClose':S.sheet[f]=null;S.draft.pick=null;break;
+ case 'jump':S.dlg='jump';S.jq='';S.ji=0;draw();$('k-d-jq').focus();return;
+ case 'jgo':{const h=jumpHits()[+d.i];S.dlg=null;if(h){act(h.a,h.d,'d');return}break}
+ case 'dlgClose':S.dlg=null;S.draft.pick=null;break;
+ case 'kind':S.draft.kind=d.v;S.draftErr='';break;
+ case 'key':{const dr=S.draft,k=d.k;let e=dr.expr;
+  if(k==='del')e=e.slice(0,-1);
+  else if(k==='=' ){const v=evalExpr(e);if(Number.isFinite(v))e=String(v)}
+  else if(/[+\-×÷]/.test(k)){if(!e)break;e=/[+\-×÷]$/.test(e)?e.slice(0,-1)+k:e+k}
+  else if(k==='.'){const seg=e.split(/[+\-×÷]/).pop();if(seg.includes('.'))break;e+=seg?'.':'0.'}
+  else{const seg=e.split(/[+\-×÷]/).pop();if(/\.\d\d$/.test(seg)||e.length>18)break;e=(seg==='0'?e.slice(0,-1):e)+k}
+  dr.expr=e;S.draftErr='';break}
+ case 'pick':S.draft.pick=S.draft.pick===d.v?null:d.v;S.draft.q='';break;
+ case 'pickPayee':S.draft.payee=d.p;if(PAYCAT[d.p])S.draft.cat=PAYCAT[d.p];S.draft.pick=null;break;
+ case 'pickCat':S.draft.cat=d.k;S.draft.pick=null;break;
+ case 'pickAcct':S.draft.acct=d.acc;S.draft.pick=null;break;
+ case 'pickDay':S.draft.day=+d.day;S.draft.pick=null;break;
+ case 'save':{const dr=S.draft,v=evalExpr(dr.expr),inc=dr.kind==='in';
+  if(!(v>0)){S.draftErr=inc?'Enter the amount you received.':'Enter the amount you spent.';break}
+  if(!dr.payee.trim()){S.draftErr=inc?'Who paid you? An employer or a person is enough.':'Who did you pay? A shop or a person is enough.';break}
+  if(!inc&&!dr.cat){S.draftErr='Choose a category.';break}
+  const id='t'+(100+(++N)),p=dr.payee.trim(),amt=inc?v:-v;
+  S.tx.unshift({id,d:dr.day,p,cat:inc?null:dr.cat,rtaIn:inc?1:0,acct:dr.acct,amt,cl:'u',m:dr.memo.trim(),del:true});
+  const ops=[{t:'tx',id},{t:'acct',a:dr.acct,v:amt}];ops.push(inc?{t:'rta',v}:{t:'act',cat:dr.cat,v:amt});
+  const off=S.offline&&f[0]==='p';
+  apply({ty:'tx',t:inc?`Added +${fm(v)} from ${p} to Ready to assign`:`Added −${fm(v)} at ${p} in ${S.cats[dr.cat].n}`,ops},f,off?'Saved on this phone. It is sent when you are back online.':inc?`Added +${fm(v)} from ${p}.`:`Added −${fm(v)} at ${p}.`);
+  S.draft=blankDraft(dr.acct);S.draftErr='';if(f==='d')S.dlg=null;else{S.sheet[f]=null;S.v[f]='spend';S.sub[f]=null}break}
+ /* accounts and reconcile */
+ case 'acct':S.af[f]=d.acc;S.rc[f]=null;if(f==='d')S.v.d='accounts';else{S.v[f]='accounts';S.sub[f]='acct'}break;
+ case 'rec':S.rc[f]={step:'enter',val:'',err:''};break;
+ case 'recCheck':{const v=num(S.rc[f].val);if(!Number.isFinite(v)){S.rc[f].err='Enter the balance, for example 1 870.00.';break}
+  const cb=cleared(S.af[f]);S.rc[f].err='';S.rc[f].v=v;S.rc[f].diff=r2(v-cb);S.rc[f].step=Math.abs(S.rc[f].diff)<0.005?'match':'differs';break}
+ case 'recBack':S.rc[f].step='enter';break;
+ case 'recAdjust':S.rc[f].step='adjust';break;
+ case 'recUnadjust':S.rc[f].step='differs';break;
+ case 'recCancel':S.rc[f]=null;break;
+ case 'recConfirm':{const a=S.af[f],ids=S.tx.filter(t=>t.acct===a&&!t.del&&t.cl==='c').map(t=>t.id),ops=[{t:'lock',ids}];
+  if(S.rc[f].step==='adjust'){const id='t'+(100+(++N));S.tx.unshift({id,d:15,p:'Reconciliation adjustment',cat:null,adj:1,rtaIn:1,acct:a,amt:S.rc[f].diff,cl:'c',del:true});ids.push(id);ops.unshift({t:'tx',id},{t:'acct',a,v:S.rc[f].diff},{t:'rta',v:S.rc[f].diff})}
+  apply({ty:'acct',t:`Reconciled ${acct(a).n} at ${fm(S.rc[f].v)}`,ops},f);S.rc[f]=null;break}
+ /* reports, history, settings */
+ case 'rt':S.rt[f]=d.v;break;
+ case 'gsel':{const t=S.cats[d.k].t;S.gs[f]=d.k;S.ged[f]={amt:String(t.amt),date:t.date};if(f==='d')S.v.d='goal';else{S.gfrom=S.gfrom||{};S.gfrom[f]=S.sub[f];S.sub[f]='goal'}break}
+ case 'gopen':{const k=f==='d'?S.sel.d:S.open[f];act('gsel',{k},f);if(f!=='d')S.gfrom[f]=null;draw();return}
+ case 'gsave':{const k=S.gs[f],t=S.cats[k].t,g=S.ged[f],v=num(g.amt);if(!(v>0))break;apply({ty:'budget',t:`Changed ${S.cats[k].n} to ${fm(v)} by ${g.date}`,ops:[{t:'tgt',cat:k,from:Object.assign({},t),to:Object.assign({},t,{amt:v,date:g.date})}]},f);break}
+ case 'gfund':{const k=S.gs[f],v=Math.min(need(k),Math.max(0,S.rta));if(!(v>0))break;apply({ty:'budget',t:`Assigned ${fm(v)} to ${S.cats[k].n}`,ops:[{t:'as',cat:k,v},{t:'rta',v:-v}]},f);break}
+ case 'gpause':{const k=S.gs[f],t=S.cats[k].t,p=!t.paused;apply({ty:'budget',t:p?`Paused the ${S.cats[k].n} goal`:`Resumed the ${S.cats[k].n} goal`,ops:[{t:'tgt',cat:k,from:Object.assign({},t),to:Object.assign({},t,{paused:p})}]},f);break}
+ case 'gnew':S.gnew[f]={n:'',amt:'',date:'Dec 2027',err:''};break;
+ case 'gnewCancel':S.gnew[f]=null;break;
+ case 'gnewSave':{const g=S.gnew[f],v=num(g.amt);if(!g.n.trim()){g.err='Give the goal a name.';break}if(!(v>0)){g.err='Enter the amount you want to reach.';break}
+  const k='g'+(++N);S.cats[k]=C(g.n.trim(),0,0,0,{k:'by',amt:v,date:g.date});S.gnew[f]=null;apply({ty:'budget',t:`Added the goal ${g.n.trim()}: ${fm(v)} by ${g.date}`,ops:[{t:'newcat',k,g:'Goals'}]},f);break}
+ case 'lpayOpen':{const l=acct(S.af[f]).loan;S.lp[f]={amt:l.kind==='amort'?String(l.pay):l.kind==='flex'?String(pmOf(l.cat)):String(acct(S.af[f]).b),from:'cur',err:''};break}
+ case 'lpayCancel':S.lp[f]=null;break;
+ case 'lpaySave':{const a=acct(S.af[f]),l=a.loan,P=S.lp[f],v=num(P.amt),owe=Math.abs(a.b),from=acct(P.from);
+  if(!(v>0)){P.err='Enter an amount above zero.';break}if(v>owe+0.005){P.err=`That is more than ${l.kind==='lent'?'you are owed':'you owe'}. Enter ${fm(owe)} or less.`;break}
+  const i1='t'+(100+(++N)),i2='t'+(100+(++N));
+  if(l.kind==='lent'){S.tx.unshift({id:i2,d:15,p:`Paid back by ${l.who.toLowerCase()}`,cat:null,rtaIn:1,acct:from.id,amt:v,cl:'u',del:true},{id:i1,d:15,p:`Paid back into ${from.n}`,tr:1,acct:a.id,amt:-v,cl:'u',del:true});
+   apply({ty:'acct',t:`Recorded a payment of ${fm(v)} back on ${a.n}`,ops:[{t:'tx',id:i1},{t:'tx',id:i2},{t:'acct',a:a.id,v:-v},{t:'acct',a:from.id,v},{t:'rta',v}]},f)}
+  else{S.tx.unshift({id:i2,d:15,p:a.n,cat:l.cat,acct:from.id,amt:-v,cl:'u',del:true},{id:i1,d:15,p:`Payment from ${from.n}`,tr:1,acct:a.id,amt:v,cl:'u',del:true});
+   apply({ty:'acct',t:`Recorded a payment of ${fm(v)} on ${a.n} from ${from.n}`,ops:[{t:'tx',id:i1},{t:'tx',id:i2},{t:'acct',a:a.id,v},{t:'acct',a:from.id,v:-v},{t:'act',cat:l.cat,v:-v}]},f)}
+  S.lp[f]=null;break}
+ case 'lsetpay':{const a=acct(S.af[f]);apply({ty:'acct',t:`Changed the ${a.n} payment to ${fm(+d.v)} a month`,ops:[{t:'lpay',a:a.id,from:a.loan.pay,to:+d.v}]},f);S.lex[f]='';break}
+ case 'aclose':{const a=acct(S.af[f]);apply({ty:'acct',t:`Closed ${a.n}`,ops:[{t:'close',a:a.id}]},f);break}
+ case 'areopen':{const a=acct(d.acc);apply({ty:'acct',t:`Reopened ${a.n}`,ops:[{t:'reopen',a:a.id}]},f);break}
+ case 'rxm':RX(f).i=+d.i;break;
+ case 'rxdown':{const R=RX(f);if(R.p.length<2)R.p=[...R.p,d.k];break}
+ case 'rxup':RX(f).p=RX(f).p.slice(0,+d.n);break;
+ case 'hf':S.hf=d.v;break;
+ case 'revokeAsk':S.confirm=d.cn;break;
+ case 'revokeKeep':S.confirm=null;break;
+ case 'revoke':{const g=S.conns.find(x=>x.id===d.cn);g.st='off';S.confirm=null;toast(f,`${g.n} can no longer reach your budget.`);break}
+ case 'online':S.offline=false;$('offline').checked=false;sendQueued(f);break;
+ case 'tclose':S.toast=null;break;
+ case 'tact':{const T=S.toast;S.toast=null;act(T.a,{id:T.id},T.f);return}
+ }
+ draw();
+}
+function sendQueued(f){const q=S.cs.filter(c=>c.st==='queued');q.forEach(c=>c.st='applied');if(q.length)toast(f||'p2',`Back online. ${q.length} change${q.length>1?'s':''} sent.`)}
+
+/* ---------- pieces: MoreCode's row, page header, tabs, pills ---------- */
+const btn=(a,label,cls='',data='')=>`<button class="k-btn ${cls}" data-a="${a}" ${data}>${label}</button>`;
+const ib=(a,ic,label,data='')=>`<button class="k-ib" data-a="${a}" title="${label}" aria-label="${label}" ${data}>${ico(ic,16)}</button>`;
+const pill=(t,cls='')=>`<span class="k-pill ${cls}">${t}</span>`;
+const chev=open=>`<span class="k-chev">${ico(open?'chevD':'chevR',16)}</span>`;
+const canUndo=()=>S.cs.some(y=>y.st==='applied'&&y.ops.length),canRedo=()=>S.redo.length>0;
+const undoIcons=()=>ib('undoLast','undo','Undo',canUndo()?'':'disabled')+ib('redoLast','redo','Redo',canRedo()?'':'disabled');
+const addBtn=()=>btn('add',ico('plus',16)+' Add transaction','primary');
+const amtPill=k=>pill(fm(avail(k)),{ok:'ok',warn:'warn',bad:'bad',zero:''}[tone(k)]);
+const plural=(n,one,many)=>`${n} ${n===1?one:many||one+'s'}`;
+/* a list row: state, name, muted suffix, facts, amount, end. `sub` is its second line when narrow */
+function row(o){return `<tr class="k-lr ${o.cls||''} ${o.open?'on':''}">${o.st!=null?`<td class="st">${o.st}</td>`:''}<td class="nm">${o.a?`<button class="k-rl" data-a="${o.a}" ${o.d||''} ${o.open!=null?`aria-expanded="${!!o.open}"`:''}>${o.n}</button>`:`<span class="k-nm">${o.n}</span>`}${o.suf?`<span class="k-suf ${o.sc||''}">${o.suf}</span>`:''}${o.sub?`<div class="k-s2">${o.sub}</div>`:''}</td>${(o.f||[]).map(x=>Array.isArray(x)?`<td class="nu w">${x[0]}</td>`:`<td class="fa">${x}</td>`).join('')}${o.v!=null?`<td class="nu">${o.v}</td>`:''}${o.en!=null?`<td class="en">${o.en}</td>`:''}</tr>${o.open&&o.body?`<tr class="k-ot"><td colspan="9">${o.body}</td></tr>`:''}`}
+const list=(rows,head='',cls='')=>`<div class="k-list ${head?'hd':''}"><table class="k-t ${cls}">${head?`<thead><tr>${head}</tr></thead>`:''}<tbody>${rows}</tbody></table></div>`;
+const lab=(name,n,right='')=>`<div class="k-lab"><b>${name}</b>${n?`<span>· ${n}</span>`:''}${right?`<span class="k-r">${right}</span>`:''}</div>`;
+const sec=(title,body,right='')=>`<section class="k-sec"><div class="k-sech"><h4 class="k-h2">${title}</h4>${right?`<span class="k-r">${right}</span>`:''}</div>${body}</section>`;
+const tabs=(a,opts,cur)=>`<div class="k-tabs" role="group">${opts.map(([v,l,n])=>`<button data-a="${a}" data-v="${v}" aria-pressed="${cur===v}">${l}${n?` ${n}`:''}</button>`).join('')}</div>`;
+const nums=a=>`<ul class="k-line">${a.filter(Boolean).map(x=>Array.isArray(x)?`<li class="${x[1]}">${x[0]}</li>`:`<li>${x}</li>`).join('')}</ul>`;
+const up=(label,a,d='')=>`<button class="k-up" data-a="${a}" ${d}>${ico('chevL',16)} ${label}</button>`;
+/* the page header: one muted line, the title, its one green button, the line of numbers */
+function head(m,f,o){const sub=m==='m'&&S.sub[f];
+ const acts=m==='m'?(sub?'':ib('sub','activity','History','data-v="history"')+ib('sub','settings','Settings','data-v="settings"')):(o.undo===false?'':undoIcons())+(o.act||'');
+ return `<header>${o.over?`<div class="k-over">${o.over}</div>`:''}<div class="k-hrow"><h3 class="k-h1">${o.t}</h3><div class="k-hact">${acts}</div></div>${o.line?nums(o.line):''}</header>`}
+const rtaLine=()=>S.rta<0?[`<b>${fm(-S.rta)}</b> assigned too much`,'bad']:S.rta===0?'Every dirham has a job':[`<b>${fm(S.rta)}</b> ready to assign`,'ok'];
+const bar=(p,cls='')=>`<div class="k-bar"><i class="${cls}" style="width:${Math.max(0,Math.min(100,p))}%"></i></div>`;
+const cbar=k=>{const c=S.cats[k];if(avail(k)<0){const have=Math.max(0,c.c+c.a),g=Math.round(have/-c.x*100);return `<div class="k-bar"><i style="width:${g}%;border-radius:0"></i><i class="bad" style="width:${100-g}%;border-radius:0"></i></div>`}return bar(pct(k),c.t.paused?'off':'')};
+const inp=(id,k,val,o={})=>`<label class="k-inp ${o.cls||''}">${o.ic?ico(o.ic,15):''}<input id="k-${id}" data-in="${k}" ${o.text?'':'inputmode="decimal"'} placeholder="${o.ph||'0.00'}" value="${esc(val)}" aria-label="${o.l}">${o.text?'':`<span class="k-unit">${o.u||'MAD'}</span>`}</label>`;
+const selc=(id,k,opts,cur,l,d='')=>`<span class="k-inp"><select id="k-${id}" data-in="${k}" aria-label="${l}" ${d}>${opts.map(o=>{const [v,t]=Array.isArray(o)?o:[o,o];return `<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(t)}</option>`}).join('')}</select></span>`;
+const setRow=(t,note,ctl)=>`<div class="k-set"><div><b>${t}</b>${note?`<span class="k-hint">${note}</span>`:''}</div>${ctl}</div>`;
+
+/* ---------- Home ---------- */
+const uncats=()=>S.tx.filter(t=>!t.del&&t.cat===null&&!t.tr&&!t.rtaIn&&!t.adj);
+const todoN=()=>uncats().length+overs().length+under().length+toRec().length;
+function coverChips(k){const amt=-avail(k),from=allCats().filter(x=>x!==k&&avail(x)>=amt&&!['Bills','Debt'].includes(grpOf(x))).sort((a,b)=>avail(b)-avail(a)).slice(0,3);
+ return `<div class="k-col"><span class="k-lbl">Cover ${fm(amt)} from</span><div class="k-acts">${from.map(x=>btn('cover',`${esc(S.cats[x].n)} <span class="k-hint">${fm(avail(x))}</span>`,'sm',`data-from="${x}" data-to="${k}"`)).join('')}</div><p class="k-hint">Left as it is, it comes out of January’s Ready to assign.</p></div>`}
+function catPick(t,f){const sug=PAYCAT[t.p],o=[sug,'health','groc'].filter((x,i,a)=>x&&a.indexOf(x)===i);
+ return `<div class="k-acts">${o.map(k=>btn('cat',S.cats[k].n,'sm',`data-tx="${t.id}" data-k="${k}"`)).join('')}${selc(f+'-c'+t.id,'txcat',[['','Another category'],...allCats().map(k=>[k,S.cats[k].n])],'','Category for '+esc(t.p),`data-tx="${t.id}"`)}</div>`}
+function home(m,f){
+ const u=uncats(),ov=overs(),un=under(),rc=toRec(),n=todoN(),o=S.hopen[f],tot=un.reduce((s,k)=>s+need(k),0),can=Math.min(tot,Math.max(0,S.rta));
+ const fold=(key,x)=>row(Object.assign({a:'hopen',d:`data-k="${key}"`,open:o===key,en:chev(o===key)},x));
+ const todo=(u.length?lab('Needs a category',plural(u.length,'transaction'))+list(u.map(t=>{const w=`${acct(t.acct).n} · ${dayName(t.d).toLowerCase()}`;return fold('u'+t.id,{n:esc(t.p),suf:w,sub:w,v:fm(t.amt),body:catPick(t,f)})}).join(''),'','big'):'')
+ +(ov.length?lab('Overspent',plural(ov.length,'category','categories'))+list(ov.map(k=>{const c=S.cats[k],w=`${fm(-c.x)} spent of ${fm(c.c+c.a)}`;return fold('o'+k,{n:c.n,suf:w,sub:w,v:amtPill(k),body:coverChips(k)})}).join(''),'','big'):'')
+ +(un.length?lab('Targets to fund',m==='m'&&can>0?un.length:plural(un.length,'category','categories'),can>0?btn('fund',can>=tot?`Fund all, ${fm(tot)}`:`Fund ${fm(can)} of ${fm(tot)}`,'sm'):'')+list(un.map(k=>row({a:'catGo',d:`data-k="${k}"`,n:esc(S.cats[k].n),suf:ttext(k),sub:ttext(k),v:pill(fm(need(k)),'warn'),en:chev()})).join(''),'','big'):'')
+ +(rc.length?lab('Reconcile',plural(rc.length,'account'))+list(rc.map(a=>row({a:'recFrom',d:`data-acc="${a.id}"`,n:a.n,suf:`last done ${a.last}`,sub:`Last done ${a.last}`,en:chev()})).join(''),'','big'):'');
+ const g=S.goal,gc=S.cats[g],gp=gPct(g);
+ return head(m,f,{over:'Tuesday 15 December',t:'Home',act:addBtn(),line:[rtaLine(),n?`<b>${n}</b> to do`:'Nothing to do']})
+ +(n?sec('To do',todo):`<div class="k-empty">${ico('check',28)}<b>Nothing needs you</b>Every transaction has a category and every target is funded.</div>`)
+ +sec('Goal',`<div class="k-call"><span class="k-tile">${ico('target',20)}</span><div class="k-ct"><b>${esc(gc.n)}</b><span>${fm(avail(g))} of ${fm(gc.t.amt)} · by ${gc.t.date}</span>${bar(gp,'act')}</div><div class="k-acts">${btn('gsel','Open goal','',`data-k="${g}"`)}${btn(m==='m'?'sub':'nav','All goals','','data-v="goals"')}</div></div>`)
+ +(S.pins.length?sec('Pinned',list(S.pins.map(k=>row({a:'catGo',d:`data-k="${k}"`,n:esc(S.cats[k].n),suf:stext(k),sub:stext(k),v:amtPill(k),en:chev()})).join(''),'','big')):'')
+ +sec('Latest changes',list(S.cs.slice(0,3).map(c=>hRow(c)).join('')),btn(m==='m'?'sub':'nav','All changes','quiet sm','data-v="history"'))}
+
+/* ---------- Budget ---------- */
+const openCat=f=>f==='d'?S.sel.d:S.open[f];
+function catBody(k,f){const fo=S.form[f],t=S.cats[k].t,txs=S.tx.filter(x=>x.cat===k&&!x.del);
+ const src=allCats().filter(x=>x!==k&&avail(x)>0);
+ const form=!fo?`<div class="k-acts">${btn('form','Assign','','data-m="assign"')}${btn('form','Move money','','data-m="move"')}${isGoal(k)?btn('gopen','Open goal'):''}${t.loan?btn('acct','Open loan','',`data-acc="${t.loan}"`):''}${btn('pinCat',ico('pin',14)+(S.pins.includes(k)?' Unpin':' Pin to Home'),'quiet')}</div>`
+ :`<div class="k-col"><span class="k-lbl">${fo.m==='assign'?`Assign to ${esc(S.cats[k].n)}, from ${fm(S.rta)} ready to assign`:`Move money to ${esc(S.cats[k].n)}`}</span><div class="k-form">${inp(f+'-amt','famt',fo.amt,{l:'Amount'})}${fo.m==='move'?`<span class="k-inp wide"><select id="k-${f}-from" data-in="ffrom" aria-label="Move from"><option value="">From which category?</option><option value="rta" ${fo.from==='rta'?'selected':''}>Ready to assign · ${fm(S.rta)}</option>${src.map(x=>`<option value="${x}" ${fo.from===x?'selected':''}>${esc(S.cats[x].n)} · ${fm(avail(x))}</option>`).join('')}</select></span>`:''}${btn('formSave',fo.m==='assign'?'Assign':'Move')}${btn('formCancel','Cancel','quiet')}</div>${fo.err?`<div class="k-err">${fo.err}</div>`:''}</div>`;
+ return `<div class="k-col" style="align-items:stretch;gap:12px"><p class="k-hint">Target: ${ttext(k)}</p>${avail(k)<0?coverChips(k):''}${form}</div>${txs.length?`<div class="k-mini">${txs.map(x=>`<div><span>${esc(x.p)}</span><span class="k-hint">${fd(x.d)} · ${acct(x.acct).n}</span><span class="k-num">${fm(x.amt)}</span></div>`).join('')}</div>`:''}`}
+const bfTest=(v,k)=>v==='over'?avail(k)<0:v==='under'?need(k)>0&&avail(k)>=0:v==='money'?avail(k)>0:true;
+function budget(m,f){
+ const v=S.bf[f]||'all',o=openCat(f),ot=overTotal(),und=under().reduce((s,k)=>s+need(k),0),can=Math.min(und,Math.max(0,S.rta));
+ const cnt=x=>allCats().filter(k=>bfTest(x,k)).length;
+ const month=`${ib('noop','chevL','Previous month')}<span>December 2026</span>${ib('noop','chevR','Next month')}`;
+ const rows=S.groups.map(([g,ks])=>{const vis=ks.filter(k=>bfTest(v,k));if(!vis.length)return '';const cl=S.gc[f+g],sm=fn=>fm(ks.reduce((s,k)=>s+fn(k),0));
+  return row({cls:'k-grp',a:'gc',d:`data-g="${g}"`,n:ico(cl?'chevR':'chevD',14)+g,suf:cl?plural(ks.length,'category','categories'):'',sc:'keep',f:['',[sm(k=>S.cats[k].a)],[sm(k=>S.cats[k].x)]],v:sm(avail),en:''}).replace('class="k-rl"',`class="k-rl" aria-expanded="${!cl}"`)
+  +(cl?'':vis.map(k=>{const c=S.cats[k],nd=need(k)>0&&avail(k)>=0;return row({cls:'ind',a:'sel',d:`data-k="${k}"`,n:esc(c.n),suf:nd?`${fm(need(k))} more needed`:c.t.paused?'target paused':'',sc:nd?'warn':'',sub:cbar(k)+stext(k),f:[cbar(k),[fm(c.a)],[fm(c.x)]],v:amtPill(k),en:chev(o===k),open:o===k,body:catBody(k,f)})}).join(''))}).join('');
+ return head(m,f,{over:month,t:'Budget',act:addBtn(),line:[rtaLine(),`<b>${fm(assignedNow())}</b> assigned`,`<b>${fm(spentNow())}</b> spent`,ot?[`<b>${fm(ot)}</b> overspent`,'bad']:'']})
+ +`<div class="k-tool">${tabs('bf',[['all','All'],['over','Overspent',cnt('over')],['under','Underfunded',cnt('under')],['money','Money available',cnt('money')]],v)}<span class="k-r">${can>0?btn('fund',m==='m'?'Fund targets':`Fund targets, ${fm(can)}`,'sm'):''}${ot&&S.rta>=ot?btn('coverAll','Cover overspending','sm'):''}</span></div>`
+ +(rows?list(rows,'<th>Category</th><th></th><th class="nu">Assigned</th><th class="nu">Activity</th><th class="nu">Available</th><th></th>'):`<div class="k-empty">${ico('check',28)}<b>No category here</b>Choose All to see every category.</div>`)}
+
+/* ---------- transactions ---------- */
+const clrDot=t=>t.cl==='r'?`<span class="k-lock" title="Reconciled and locked">${ico('lock',16)}</span>`:`<button class="k-dot ${t.cl==='c'?'done':'todo'}" data-a="clr" data-tx="${t.id}" title="${t.cl==='c'?'Cleared':'Not cleared yet'}" aria-label="${esc(t.p)}: ${t.cl==='c'?'cleared, mark uncleared':'uncleared, mark cleared'}">${t.cl==='c'?ico('check',11):''}</button>`;
+const isUncat=t=>t.cat===null&&!t.tr&&!t.rtaIn&&!t.adj;
+const catPill=t=>isUncat(t)?pill('Needs a category','warn'):t.cat?pill(esc(S.cats[t.cat].n),'cat'):pill(catLabel(t));
+const money=v=>v>0?`<span class="k-in-pos">+${fm(v)}</span>`:fm(v);
+function txRow(t,f,acc){const o=S.txo[f]===t.id;
+ const body=t.cl==='r'&&!isUncat(t)?'<p class="k-hint">Locked by a reconciliation. To change it, undo that reconciliation in History.</p>':`<div class="k-col">${isUncat(t)?catPick(t,f):''}${t.cl==='r'?'<p class="k-hint">Locked by a reconciliation, so only its category can change.</p>':''}<div class="k-acts" ${t.cl==='r'?'hidden':''}>${btn('clr',t.cl==='u'?'Mark cleared':'Mark uncleared','sm',`data-tx="${t.id}"`)}${btn('del','Delete','sm danger',`data-tx="${t.id}"`)}</div></div>`;
+ return row({st:clrDot(t),a:'txo',d:`data-tx="${t.id}"`,n:esc(t.p),suf:esc(t.m||''),sub:`${catPill(t)}${acc?' '+acct(t.acct).n:''}`,f:[catPill(t),...(acc?[acct(t.acct).n]:[])],v:money(t.amt),en:chev(o),open:o,body})}
+function byDay(l,f,acc){const days=[...new Set(l.map(t=>t.d))].sort((a,b)=>b-a);
+ return days.map(d=>lab(dayName(d),'')+list(l.filter(t=>t.d===d).map(t=>txRow(t,f,acc)).join(''),'','tx')).join('')||(acc?`<div class="k-empty">${ico('search',28)}<b>No transactions match</b>Clear the search or the filters.</div>`:`<div class="k-empty">${ico('receipt',28)}<b>No transactions yet</b>What you add to this account shows here.</div>`)}
+const balLine=(cb,wb)=>[`<b>${fm(cb)}</b> cleared`,`<b>${fm(r2(wb-cb))}</b> not cleared yet`,`<b>${fm(wb)}</b> working balance`];
+function spend(m,f){const q=(S.q[f]||'').trim().toLowerCase(),fa=S.fa[f]||'',fc=S.fc[f]||'',on=S.accts.filter(a=>a.on);
+ const l=S.tx.filter(t=>!t.del&&acct(t.acct).on&&(!fa||t.acct===fa)&&(!fc||(fc==='none'?isUncat(t):t.cat===fc))&&(!q||(t.p+' '+(t.m||'')+' '+(catLabel(t)||'')).toLowerCase().includes(q)));
+ return head(m,f,{t:'Spending',act:addBtn(),line:balLine(on.reduce((s,a)=>s+cleared(a.id),0),on.reduce((s,a)=>s+a.b,0))})
+ +`<div class="k-filt">${inp(f+'-q','q',S.q[f]||'',{ic:'search',text:1,ph:'Search payee, memo or category',l:'Search transactions'})}${selc(f+'-fa','fa',[['','Account'],...on.map(a=>[a.id,a.n])],fa,'Account')}${selc(f+'-fc','fc',[['','Category'],['none','Needs a category'],...allCats().map(k=>[k,S.cats[k].n])],fc,'Category')}</div>`+byDay(l,f,1)}
+
+/* ---------- accounts ---------- */
+function recBar(f){const r=S.rc[f],a=acct(S.af[f]),cb=cleared(S.af[f]);if(!r)return '';
+ const n=S.tx.filter(t=>t.acct===S.af[f]&&!t.del&&t.cl==='c').length,X=btn('recCancel','Cancel','quiet');
+ const [t,h,b]=r.step==='enter'?[`What is really in ${a.n}?`,`The app has ${fm(cb)} cleared.`,`<div class="k-form">${inp(f+'-rec','rec',r.val,{l:'Real balance',ph:fm(cb)})}${btn('recCheck','Check')}${X}</div>${r.err?`<div class="k-err">${r.err}</div>`:''}`]
+ :r.step==='match'?[`It matches: ${fm(r.v)}`,`Confirm to lock ${plural(n,'cleared transaction')}. History can undo it.`,`<div class="k-acts">${btn('recConfirm','Confirm and lock')}${btn('recBack','Back')}${X}</div>`]
+ :r.step==='differs'?[`It differs by ${fm(r.diff)}`,`You have ${fm(r.v)}; the app has ${fm(cb)} cleared. Look for a missing or wrong transaction, or add an adjustment.`,`<div class="k-acts">${btn('recBack','Check again')}${btn('recAdjust','Add an adjustment')}${X}</div>`]
+ :[`Adjustment of ${fm(r.diff)}`,'It goes to Ready to assign and is locked with the rest. Undo removes it again.',`<div class="k-acts">${btn('recConfirm','Confirm and lock')}${btn('recUnadjust','Remove adjustment')}${X}</div>`];
+ return `<div class="k-call" style="margin-top:16px"><div class="k-ct"><b>${t}</b><span>${h}</span></div>${b}</div>`}
+const aRow=a=>row({st:`<span class="k-icn">${ico(ACI[a.ty],16)}</span>`,a:'acct',d:`data-acc="${a.id}"`,n:a.n,suf:a.loan?loanLine(a):'',sub:a.loan?loanLine(a):'',v:fm(a.b),en:chev()});
+function acctList(m,f){const live=S.accts.filter(a=>!a.closed),own=live.filter(a=>a.b>0).reduce((s,a)=>s+a.b,0),owe=live.filter(a=>a.b<0).reduce((s,a)=>s-a.b,0),closed=S.accts.filter(a=>a.closed),A=live.filter(a=>a.on),B=live.filter(a=>!a.on);
+ return head(m,f,{t:'Accounts',line:[`<b>${fm(own-owe)}</b> net worth`,`<b>${fm(own)}</b> owned`,`<b>${fm(owe)}</b> owed`]})+'<div style="height:8px"></div>'+lab('In the budget',plural(A.length,'account'))+list(A.map(aRow).join(''))+(B.length?lab('Loans',plural(B.length,'account'))+list(B.map(aRow).join('')):'')
+ +(closed.length?lab('Closed','')+list(closed.map(a=>row({n:a.n,sub:'Kept for the record',en:btn('areopen','Reopen','sm',`data-acc="${a.id}"`)})).join('')):'')+`<div style="margin-top:14px">${btn('noop',ico('plus',15)+' Add account or loan')}</div>`}
+function accounts(m,f){
+ if(m==='m'&&S.sub[f]!=='acct')return acctList(m,f);
+ const a=acct(S.af[f]);if(a.loan)return loanView(m,f);
+ const rec=S.rc[f]?'':btn('rec','Reconcile');
+ return head(m,f,{over:m==='m'?up('Accounts','subBack'):'',t:a.n,act:rec+addBtn(),line:balLine(cleared(a.id),a.b)})+(m==='m'&&rec?`<div style="margin-top:12px">${rec}</div>`:'')+recBar(f)+'<div style="height:8px"></div>'+byDay(S.tx.filter(t=>t.acct===a.id&&!t.del),f,0)}
+
+/* ---------- goals ---------- */
+const isGoal=k=>['by','y'].includes(S.cats[k].t.k);
+const goalKeys=()=>allCats().filter(isGoal);
+const goalStatus=k=>{const c=S.cats[k];if(c.t.paused)return ['Paused',''];if(avail(k)>=c.t.amt)return ['Reached','ok'];if(need(k)>0)return ['Behind','warn'];return ['On track','ok']};
+const gPct=k=>Math.max(0,Math.min(100,Math.round(avail(k)/S.cats[k].t.amt*100)));
+const DATES=(()=>{const o=[];for(let y=2027;y<=2030;y++)for(const m of MN)o.push(m+' '+y);return o})();
+const pmFor=(amt,date,c)=>Math.max(0,Math.ceil((amt-c)/monthsLeft(date)));
+function goals(m,f){const ks=goalKeys(),saved=ks.reduce((s,k)=>s+Math.max(0,avail(k)),0),tgt=ks.reduce((s,k)=>s+S.cats[k].t.amt,0),pm=ks.reduce((s,k)=>s+pmOf(k),0),g=S.gnew[f];
+ const form=g?`<div class="k-call" style="margin-top:16px"><div class="k-col" style="width:100%"><b>New goal</b><div class="k-form">${inp(f+'-gn','gn',g.n,{text:1,ph:'Name, like a new laptop',l:'Goal name',cls:'wide'})}${inp(f+'-ga','ga',g.amt,{l:'Goal amount'})}${selc(f+'-gd','gd',DATES,g.date,'Goal date')}${btn('gnewSave','Add goal')}${btn('gnewCancel','Cancel','quiet')}</div>${g.err?`<div class="k-err">${g.err}</div>`:num(g.amt)>0?`<p class="k-hint">That is ${fm(pmFor(num(g.amt),g.date,0))} a month, starting this month.</p>`:''}</div></div>`:'';
+ return head(m,f,{over:m==='m'?up('Home','subBack'):'',t:'Goals',act:g?'':btn('gnew',ico('plus',16)+' New goal','primary'),line:[`<b>${fm(saved)}</b> saved of ${fm(tgt)}`,`<b>${fm(pm)}</b> a month for all of them`]})+form+'<div style="height:12px"></div>'
+ +list(ks.map(k=>{const c=S.cats[k],[st,tn]=goalStatus(k),b=bar(gPct(k),c.t.paused?'off':''),pmt=c.t.paused?'paused':fm(pmOf(k))+' a month';return row({a:'gsel',d:`data-k="${k}"`,n:esc(c.n),sub:b+`${fm(avail(k))} of ${fm(c.t.amt)} · ${pmt}`,f:[b,[`${fm(avail(k))} <span class="k-hint">of ${fm(c.t.amt)}</span>`],c.t.date,[pmt]],v:pill(st,tn),en:chev()})}).join(''),'<th>Goal</th><th></th><th class="nu">Saved</th><th>By</th><th class="nu">Needs</th><th class="nu">Status</th><th></th>')
+ +(m==='m'&&!g?`<div style="margin-top:14px">${btn('gnew',ico('plus',16)+' New goal','primary')}</div>`:'')}
+function goalDetail(m,f){const k=S.gs[f],c=S.cats[k],t=c.t,g=S.ged[f]||{amt:String(t.amt),date:t.date},[st,tn]=goalStatus(k);
+ const left=Math.max(0,t.amt-avail(k)),pace=c.a>0?Math.ceil(left/c.a):null,na=num(g.amt),changed=(na!==t.amt||g.date!==t.date)&&na>0,nd=need(k),can=Math.min(nd,Math.max(0,S.rta));
+ const fund=nd>0&&can>0?btn('gfund',`Fund this month, ${fm(can)}`,'primary'):'';
+ return head(m,f,{over:m==='m'?up(S.gfrom&&S.gfrom[f]==='goals'?'Goals':'Back','subBack'):up('Goals','nav','data-v="goals"'),t:esc(c.n),act:fund,line:[`<b>${fm(avail(k))}</b> saved of ${fm(t.amt)}`,`<b>${fm(left)}</b> to go`,pill(st,tn)]})
+ +`<div style="margin:18px 0 10px">${bar(gPct(k),t.paused?'off':'')}</div><p class="k-hint">${t.paused?'Paused: nothing is asked for it, and what is saved stays put.':left<=0?'Reached. Spend from it when the time comes.':`${fm(pmOf(k))} a month gets you there by ${t.date}.${pace?` At this month’s ${fm(c.a)}, you get there by ${mLabel(pace)}.`:''}`}</p>`
+ +(m==='m'&&fund?`<div style="margin-top:12px">${fund}</div>`:'')
+ +sec('Change the goal',setRow('Amount','',inp(f+'-gea','gea',g.amt,{l:'Goal amount'}))+setRow('By','',selc(f+'-ged','ged',DATES,g.date,'Goal date'))+`<div class="k-set"><div><span class="k-hint">${changed?`<b>${fm(pmFor(na,g.date,c.c))}</b> a month instead of ${fm(pmOf(k))}.`:'Change either one to see the new monthly amount.'}</span></div><div class="k-acts">${btn('gsave','Save changes','',changed?'':'disabled')}</div></div>`)
+ +`<div class="k-acts" style="margin-top:16px">${btn('gpause',t.paused?'Resume goal':'Pause goal')}${btn('catGo','Open in Budget','quiet',`data-k="${k}"`)}</div>`}
+
+/* ---------- loans ---------- */
+function payoff(B,rate,P){let b=B,n=0,int=0;const r=rate/1200;if(P<=b*r+0.005)return null;while(b>0.005&&n<720){const i=b*r;int+=i;b=b+i-P;n++}return {n,int:r2(int)}}
+const loanLine=a=>{const l=a.loan;if(l.kind==='lent')return `${l.who} owes you`;if(l.kind==='flex')return `No interest · pay off by ${S.cats[l.cat].t.date}`;const p=payoff(-a.b,l.rate,l.pay);return `${l.rate}%${p?' · paid off '+mLabel(p.n):''}`};
+function loanView(m,f){const a=acct(S.af[f]),l=a.loan,owe=Math.abs(a.b),paid=l.orig-owe,pc=Math.round(paid/l.orig*100),lent=l.kind==='lent',cat=l.cat?S.cats[l.cat]:null,P=S.lp[f],done=owe<0.005;
+ const pay=!P&&!done?btn('lpayOpen','Record a payment','primary'):'';
+ const form=P?`<div class="k-call" style="margin-top:16px"><div class="k-col" style="width:100%"><b>Record a payment</b><div class="k-form">${inp(f+'-lpa','lpa',P.amt,{l:'Amount'})}<span class="k-lbl">${lent?'into':'from'}</span>${selc(f+'-lpf','lpf',S.accts.filter(x=>x.on&&!x.closed).map(x=>[x.id,`${x.n} · ${fm(x.b)}`]),P.from,'Account').replace('k-inp','k-inp wide')}${btn('lpaySave','Record')}${btn('lpayCancel','Cancel','quiet')}</div>
+  <p class="k-hint">${lent?'The money goes to Ready to assign.':`A transfer, taken from ${esc(cat.n)}.${S.tx.some(t=>t.acct===a.id&&t.tr&&t.amt>0&&!t.del)?' This month’s payment is already recorded, so this one is extra.':''}`}</p>${!lent&&num(P.amt)>avail(l.cat)?`<p class="k-hint warn">${esc(cat.n)} has ${fm(avail(l.cat))}. The payment still goes through, and the category is overspent until you cover it.</p>`:''}${P.err?`<div class="k-err">${P.err}</div>`:''}</div></div>`:'';
+ const V=x=>`<span class="k-v k-num">${x}</span>`,ex=num(S.lex[f]||'');
+ let plan='';
+ if(done)plan=sec(lent?'Paid back in full':'Paid off',`<p class="k-hint">Close the account to keep it out of the way. It stays in History and can be reopened.</p><div style="margin-top:10px">${btn('aclose','Close account')}</div>`);
+ else if(l.kind==='amort'){const b=payoff(owe,l.rate,l.pay),alt=ex>0?payoff(owe,l.rate,l.pay+ex):null;
+  plan=sec('Payoff plan',setRow('Payment',`On the ${l.day}th, from ${esc(cat.n)}`,V(fm(l.pay)+' a month'))+setRow('Interest','Added on the 1st',V(l.rate+'% a year'))+(b?setRow('Paid off',`${b.n} payments, ${fm(b.int)} of interest still to pay`,V(mLabel(b.n))):'')+setRow('Pay more each month','See what it would change',inp(f+'-lex','lex',S.lex[f]||'',{l:'Extra each month',ph:'500'}))
+  +(alt&&b?`<div class="k-call" style="margin-top:12px"><div class="k-ct"><b>Paid off ${mLabel(alt.n)}, ${plural(b.n-alt.n,'month')} sooner</b><span>${fm(b.int-alt.int)} less interest, at ${fm(l.pay+ex)} a month</span></div>${btn('lsetpay','Make it my payment','',`data-v="${l.pay+ex}"`)}</div>`:''))}
+ else if(l.kind==='flex'){const n=ex>0?Math.ceil(owe/ex):null;
+  plan=sec('Plan',setRow('Owed to','',V(l.who))+setRow('Target',`From ${esc(cat.n)}, to finish by ${cat.t.date}`,V(fm(pmOf(l.cat))+' a month'))+setRow('Pay a set amount instead','See when it would end',inp(f+'-lex','lex',S.lex[f]||'',{l:'Amount each month',ph:'3 000'}))+(n?`<div class="k-call" style="margin-top:12px"><div class="k-ct"><b>Done ${mLabel(n)}</b><span>${plural(n,'payment')} of ${fm(ex)}</span></div></div>`:''))}
+ const reg=[...S.tx.filter(t=>t.acct===a.id&&!t.del).map(t=>[t.p,fd(t.d),t.amt]),...(l.hist||[]).map(h=>[h[1],fd(h[0][0],h[0][1]),h[2]])];
+ return head(m,f,{over:m==='m'?up('Accounts','subBack'):'',t:a.n,act:pay,line:[`<b>${fm(owe)}</b> ${lent?'still owed to you':'still owed'}`,`<b>${fm(paid)}</b> ${lent?'paid back':'paid'} of ${fm(l.orig)}`]})+`<div style="margin:18px 0 12px">${bar(pc)}</div>`+(m==='m'&&pay?pay:'')+form+plan
+ +sec('Payments',list(reg.map(r=>row({n:esc(r[0]),sub:r[1],f:[r[1]],v:money(r[2])})).join('')))}
+
+/* ---------- reports: one explorer, drill up and down ---------- */
+const MONTHS=['Jul','Aug','Sep','Oct','Nov','Dec'],MLONG=['July','August','September','October','November','December'];
+const mName=i=>MLONG[i]+(i===5?' so far':'');
+const CAT_SPEND=k=>i=>i<5?(HIST.cat[k]||[0,0,0,0,0])[i]:-Math.min(0,S.cats[k].x);
+const catSpend=(k,i)=>CAT_SPEND(k)(i);
+const grpSpend=(g,i)=>S.groups.find(x=>x[0]===g)[1].reduce((s,k)=>s+catSpend(k,i),0);
+const allSpend=i=>S.groups.reduce((s,[g])=>s+grpSpend(g,i),0);
+const scopeSpend=(p,i)=>p.length===0?allSpend(i):p.length===1?grpSpend(p[0],i):catSpend(p[1],i);
+const avg5=fn=>[0,1,2,3,4].reduce((s,i)=>s+fn(i),0)/5;
+const scopeName=p=>p.length===0?'All spending':p.length===1?p[0]:S.cats[p[1]].n;
+function pastTx(k,i){const v=catSpend(k,i);if(!v)return [];const ps=HIST.pay[k]||['Shop'];const n=v>=1000&&ps.length===1?1:Math.min(3,ps.length+1);
+ const w=[[1],[.62,.38],[.5,.31,.19]][n-1];const out=[];let left=v;for(let j=0;j<n;j++){const a=j===n-1?left:Math.round(v*w[j]/10)*10;left=r2(left-a);out.push({id:`h${k}${i}${j}`,d:28-j*9,p:ps[j%ps.length],cat:k,acct:j%2?'cash':'cur',amt:-a,cl:'r'})}return out}
+const txIn=(k,i)=>i===5?S.tx.filter(t=>t.cat===k&&!t.del&&t.amt<0):pastTx(k,i);
+const RX=f=>S.rx[f]||(S.rx[f]={p:[],i:5});
+function colChart(vals,labels,opt){const W=opt.w,H=opt.h,pl=40,pb=22,pt=10,ns=vals.length,n=labels.length;
+ const mx=Math.max(1,...vals.flat())*1.12,y=v=>pt+(H-pt-pb)*(1-v/mx),bw=(W-pl)/n,gap=2,barW=Math.min(30,(bw-14)/ns-gap);
+ const step=mx>6000?Math.ceil(mx/2/1000)*1000:Math.ceil(mx/2/100)*100,ticks=[0,step,step*2].filter(v=>v<=mx);
+ let s=`<svg viewBox="0 0 ${W} ${H}" width="100%" class="k-chart" role="img" aria-label="${opt.label}">`;
+ ticks.forEach(v=>{s+=`<line x1="${pl}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--osoft)"/><text x="${pl-6}" y="${y(v)+4}" text-anchor="end" class="k-ax">${fk(v)}</text>`});
+ labels.forEach((l,i)=>{const cx=pl+bw*i+bw/2,x0=cx-(ns*barW+(ns-1)*gap)/2,on=opt.sel==null||opt.sel===i;
+  vals.forEach((ser,j)=>{const v=ser[i],x=x0+j*(barW+gap),top=y(v),h=H-pb-top,r=Math.min(4,h/2);if(h<=0)return;
+   s+=`<path d="M${x},${H-pb} V${top+r} q0,-${r} ${r},-${r} h${barW-2*r} q${r},0 ${r},${r} V${H-pb} Z" fill="${on?`var(--s${j+1})`:`color-mix(in srgb,var(--s${j+1}) 40%,var(--card))`}"/>`});
+  s+=`<rect x="${pl+bw*i}" y="${pt}" width="${bw}" height="${H-pt}" fill="transparent" data-tip="${esc(opt.tip(i))}" ${opt.click?`data-a="${opt.click}" data-i="${i}" style="cursor:pointer"`:''}/><text x="${cx}" y="${H-6}" text-anchor="middle" class="k-ax ${opt.sel===i?'on':''}">${l}</text>`});
+ const nb=Math.ceil(84/bw),hi=a=>Math.max(...a),avL=opt.avg!=null&&hi(vals[0].slice(-nb))>opt.avg&&hi(vals[0].slice(0,nb))<=opt.avg*1.05;
+ if(opt.avg!=null)s+=`<line x1="${pl}" x2="${W}" y1="${y(opt.avg)}" y2="${y(opt.avg)}" stroke="var(--slate)" stroke-dasharray="4 4" stroke-width="1.5" pointer-events="none"/><text x="${avL?pl+4:W-2}" y="${y(opt.avg)-5}" text-anchor="${avL?'start':'end'}" class="k-ax">average ${fk(opt.avg)}</text>`;
+ return s+'</svg>'}
+
+const avgWord=(v,a)=>Math.abs(v-a)<1?'at the average':`${fm(Math.abs(v-a))} ${v>a?'above':'below'} average`;
+function explorer(m,f){const R=RX(f),p=R.p,i=R.i,tot=scopeSpend(p,i),avg=avg5(j=>scopeSpend(p,j)),series=MONTHS.map((_,j)=>scopeSpend(p,j));
+ const crumbs=p.length?`<nav class="k-crumbs" aria-label="Drill level">${[[],...p.map((_,n)=>p.slice(0,n+1))].map((q,n,a)=>n===a.length-1?`<b>${esc(scopeName(q))}</b>`:`<button data-a="rxup" data-n="${n}">${esc(scopeName(q))}</button>${ico('chevR',14)}`).join('')}</nav>`:'';
+ const months=`<div class="k-seg" role="group" aria-label="Month">${MONTHS.map((l,j)=>`<button data-a="rxm" data-i="${j}" aria-pressed="${i===j}">${l}</button>`).join('')}</div>`;
+ const hd=`<div class="k-rh"><div><div class="k-fig">${fm(tot)}</div><p class="k-hint">${p.length?'':'All spending, '}${p.length?mName(i):mName(i)} · ${i<5?avgWord(tot,avg):`the average month is ${fm(avg)}`}</p></div>${months}</div>`;
+ const ch=colChart([series],MONTHS,{w:chartW(f),h:m==='m'?140:200,avg,sel:i,click:'rxm',label:`${scopeName(p)} by month, July to December`,tip:j=>`${mName(j)}: ${fm(series[j])}`});
+ let l;
+ if(p.length<2){const kids=(p.length===0?S.groups.map(([g])=>({key:g,n:g,v:grpSpend(g,i),a:avg5(j=>grpSpend(g,j))})):S.groups.find(x=>x[0]===p[0])[1].map(k=>({key:k,n:S.cats[k].n,v:catSpend(k,i),a:avg5(j=>catSpend(k,j))}))).sort((a,b)=>b.v-a.v),mx=Math.max(1,...kids.map(k=>k.v));
+  l=list(kids.map(k=>{const b=bar(k.v/mx*100),w=i<5?avgWord(k.v,k.a):`average ${fm(k.a)}`;return row({a:'rxdown',d:`data-k="${esc(k.key)}"`,n:esc(k.n),sub:b+w,f:[b,w,`${tot?Math.round(k.v/tot*100):0}%`],v:fm(k.v),en:chev()})}).join(''),`<th>${p.length?'Category':'Group'}</th><th></th><th>Against the average</th><th>Share</th><th class="nu">Spent</th><th></th>`)}
+ else{const tx=txIn(p[1],i);l=lab(MLONG[i],plural(tx.length,'transaction'),btn('catGo','Open in Budget','quiet sm',`data-k="${p[1]}"`))+(tx.length?list(tx.map(t=>row({n:esc(t.p),suf:esc(t.m||''),sub:`${fd(t.d,7+i)} · ${acct(t.acct).n}`,f:[acct(t.acct).n,fd(t.d,7+i)],v:fm(t.amt)})).join('')):'<p class="k-hint" style="padding:8px">Nothing spent here this month.</p>')}
+ return crumbs+hd+ch+`<div style="margin-top:20px">${l}</div>`}
+function income(m,f){const inc=[...HIST.income,S.tx.filter(t=>!t.del&&t.rtaIn&&!t.adj).reduce((s,t)=>s+t.amt,0)],sp=MONTHS.map((_,i)=>allSpend(i)),left=avg5(i=>inc[i])-avg5(i=>sp[i]);
+ const ch=colChart([inc,sp],MONTHS,{w:chartW(f),h:m==='m'?150:210,label:'Income and spending by month',tip:i=>`${mName(i)}: income ${fm(inc[i])}, spending ${fm(sp[i])}`});
+ return `<div class="k-rh"><div><div class="k-fig">${fm(Math.abs(left))}</div><p class="k-hint">${left>0?'left over in an average month':'more spent than earned in an average month'}</p></div></div><div class="k-leg"><span><i style="background:var(--s1)"></i>Income</span><span><i style="background:var(--s2)"></i>Spending</span></div>${ch}<div style="margin-top:20px">`
+ +list(MONTHS.map((l,i)=>{const d=inc[i]-sp[i];return row({n:MLONG[i],suf:i===5?'so far':'',sub:`${fm(inc[i])} in · ${fm(sp[i])} out`,f:[[fm(inc[i])],[fm(sp[i])]],v:d<0?pill(fm(d),'bad'):fm(d)})}).reverse().join(''),'<th>Month</th><th class="nu">Income</th><th class="nu">Spent</th><th class="nu">Left over</th>')+'</div>'}
+function reports(m,f){const v=S.rt[f]||'explore';
+ return head(m,f,{t:'Reports',undo:false})+`<div class="k-tool" style="margin-bottom:0">${tabs('rt',[['explore','Spending'],['income','Income and spending']],v)}</div>`+(v==='explore'?explorer(m,f):income(m,f))}
+
+/* ---------- history and settings ---------- */
+const TYI={tx:'receipt',budget:'swap',acct:'check'};
+function hRow(c){const b=c.st==='applied'&&c.ops.length?btn('undo','Undo','quiet sm',`data-id="${c.id}"`):c.st==='undone'?btn('redo','Redo','quiet sm',`data-id="${c.id}"`):c.st==='queued'?btn('discard','Discard','quiet sm',`data-id="${c.id}"`):'';
+ const s={undone:pill('Undone'),queued:pill('Waiting to send','warn'),discarded:pill('Discarded')}[c.st]||'';
+ return row({st:`<span class="k-icn">${ico(TYI[c.ty]||'activity',16)}</span>`,n:c.t,suf:c.note||'',sub:`${s} ${c.when}${c.note?' · '+c.note:''}`,f:[s,c.when],en:b})}
+function history(m,f){const q=S.cs.filter(c=>c.st==='queued').length,l=S.cs.filter(c=>S.hf==='all'||c.ty===S.hf);
+ return head(m,f,{over:m==='m'?up('Back','subBack'):'',t:'History',line:['Every change is here and can be undone. An undo can be redone.']})
+ +`<div class="k-tool">${tabs('hf',[['all','All'],['tx','Transactions'],['budget','Budget'],['acct','Accounts']],S.hf)}</div>`
+ +(q?`<div class="k-call" style="margin-bottom:12px"><div class="k-ct"><b>${plural(q,'change')} waiting to send</b><span>Saved on this phone</span></div>${btn('online','Back online')}</div>`:'')
+ +(l.length?list(l.map(hRow).join('')):'<p class="k-hint">Nothing here yet.</p>')}
+function settings(m,f){const V=x=>`<span class="k-v">${x}</span>`,pf=(k,t,opts)=>setRow(t,'',selc(f+k,'pref',opts,S.prefs[k],t,`data-k="${k}"`));
+ const S2=(h,b)=>`<section style="margin-top:28px;max-width:720px"><h4 class="k-shead">${h}</h4>${b}</section>`;
+ return head(m,f,{over:m==='m'?up('Back','subBack'):'',t:'Settings',undo:false})
+ +S2('Budget',setRow('Currency','',V('MAD, Moroccan dirham'))+pf('num','Numbers',['1 234.56','1,234.56','1 234,56'])+pf('date','Dates',['DD/MM/YYYY','YYYY-MM-DD'])+pf('week','Week starts on',['Monday','Sunday','Saturday'])+pf('lang','Language',['English','Français']))
+ +S2('Security',setRow('Passkeys','This laptop, your phone',btn('noop','Manage'))+setRow('Recovery code','The way back in if you lose every passkey',pill('Set up','ok')))
+ +S2('Connected apps',S.conns.map(c=>setRow(c.n,c.st==='on'?'Last used '+c.used:'Connect it again from the app to use it',c.st==='on'?(S.confirm===c.id?`<div class="k-acts">${btn('revoke','Revoke for good','danger',`data-cn="${c.id}"`)}${btn('revokeKeep','Keep it','quiet')}</div>`:btn('revokeAsk','Revoke','',`data-cn="${c.id}"`)):pill('Revoked'))).join(''))
+ +S2('Your data',setRow('Export','One SQLite file on your server',`<div class="k-acts">${btn('noop','JSON')}${btn('noop','CSV')}</div>`))}
+
+/* ---------- add a transaction ---------- */
+function pickList(f){const d=S.draft,R=(a,dt,n,sub,v,on)=>row({a,d:dt,n,suf:sub,sub,v:v||'',en:on?`<span class="k-in-pos">${ico('check',16)}</span>`:''});
+ if(d.pick==='payee'){const q=d.q.trim().toLowerCase(),ps=Object.keys(PAYCAT).filter(p=>!q||p.toLowerCase().includes(q));
+  return inp(f+'-pq','pq',d.q,{ic:'search',text:1,ph:'Shop or person',l:'Payee'})+list((q&&!ps.some(p=>p.toLowerCase()===q)?R('pickPayee',`data-p="${esc(d.q.trim())}"`,`Add “${esc(d.q.trim())}”`,'New payee'):'')+ps.map(p=>R('pickPayee',`data-p="${esc(p)}"`,esc(p),`Usually ${S.cats[PAYCAT[p]].n}`,'',d.payee===p)).join(''))}
+ if(d.pick==='cat')return S.groups.map(([g,ks])=>lab(g,'')+list(ks.map(k=>R('pickCat',`data-k="${k}"`,esc(S.cats[k].n),'',amtPill(k),d.cat===k)).join(''))).join('');
+ if(d.pick==='acct')return list(S.accts.filter(a=>a.on).map(a=>R('pickAcct',`data-acc="${a.id}"`,a.n,'',fm(a.b),d.acct===a.id)).join(''));
+ return list([15,14,13,12,11,10].map(x=>R('pickDay',`data-day="${x}"`,dayName(x),'','',d.day===x)).join(''))}
+function addForm(f){const d=S.draft,inc=d.kind==='in',off=S.offline&&f[0]==='p',ph=f!=='d',v=evalExpr(d.expr),eq=hasOp(d.expr)&&Number.isFinite(v)?'= '+fm(v):'MAD';
+ const kind=`<div class="k-seg" role="group" aria-label="Kind">${[['out','Spending'],['in','Income']].map(([id,l])=>`<button data-a="kind" data-v="${id}" aria-pressed="${d.kind===id}">${l}</button>`).join('')}</div>`;
+ const R=(p,l,val,no)=>`<button class="k-frow" data-a="pick" data-v="${p}" aria-expanded="${d.pick===p}"><span>${l}</span><b class="${val?'':'no'}">${val||no}</b>${ico(d.pick===p?'chevD':'chevR',16)}</button>`;
+ const rows=`<div class="k-frows">${R('payee',inc?'From':'Payee',esc(d.payee),inc?'Who paid you':'Shop or person')}${inc?'<div class="k-frow" style="cursor:default"><span>Category</span><b>Ready to assign</b></div>':R('cat','Category',d.cat?esc(S.cats[d.cat].n):'','Choose one')}${R('acct','Account',acct(d.acct).n)}${R('date','Date',dayName(d.day))}<label class="k-frow"><span>Memo</span><input id="k-${f}-dmemo" data-in="dmemo" placeholder="Optional" value="${esc(d.memo)}"></label></div>`;
+ const err=S.draftErr?`<div class="k-err">${S.draftErr}</div>`:'',save=btn('save','Save','primary');
+ if(!ph)return `<div>${kind}</div>${inp('d-dexpr','dexpr',d.expr,{l:'Amount',u:eq,cls:'k-big'})}<p class="k-hint" style="margin-top:-6px">A sum works too, like 120+35.50</p>${rows}${d.pick?`<div class="k-pick">${pickList(f)}</div>`:''}${err}${save}`;
+ const K=[['7'],['8'],['9'],['×','x'],['÷','divide'],['4'],['5'],['6'],['+','plus'],['-','minus'],['1'],['2'],['3'],['=','equal',2],['.'],['0'],['del','back']];
+ const nm={'×':'Times','÷':'Divided by','+':'Plus','-':'Minus','=':'Equals',del:'Delete','.':'Decimal point'};
+ return `<div class="k-sheet"><div class="k-sh">${d.pick?ib('pick','chevL','Back',`data-v="${d.pick}"`):ib('sheetClose','x','Close')}<b>${d.pick?{payee:inc?'From':'Payee',cat:'Category',acct:'Account',date:'Date'}[d.pick]:'Add transaction'}</b></div>${off?`<div class="k-off">${ico('cloudOff',14)} Offline. Saved here and sent later.</div>`:''}
+ <div class="k-sb">${d.pick?pickList(f):`<div class="k-amt ${inc?'in':''}"><div>${d.expr?esc(d.expr.replace(/([+\-×÷])/g,' $1 ')):'<span class="no">0.00</span>'}<i class="k-caret"></i></div><span class="u">${eq}</span></div>${kind}${rows}${err}`}</div>
+ ${d.pick?'':`<div class="k-pad">${K.map(([k,ic,span])=>`<button data-a="key" data-k="${k}" class="${ic?'op':''}" ${span?'style="grid-column:span 2"':''} aria-label="${nm[k]||k}">${ic?ico(ic,20):k}</button>`).join('')}${save}</div>`}</div>`}
+
+/* ---------- the jump box (Ctrl K) ---------- */
+function jumpHits(){const q=(S.jq||'').trim().toLowerCase(),hit=n=>!q||n.toLowerCase().includes(q);
+ return [...S.accts.filter(a=>!a.closed&&hit(a.n)).map(a=>({n:a.n,w:'Account',v:fm(a.b),a:'acct',d:{acc:a.id}})),...allCats().filter(k=>hit(S.cats[k].n)).map(k=>({n:S.cats[k].n,w:'Category',v:fm(avail(k)),a:'catGo',d:{k}}))].slice(0,q?9:6)}
+const jump=()=>`<div class="k-scrim" data-a="dlgClose"><div class="k-dlg jump" role="dialog" aria-label="Search">${inp('d-jq','jq',S.jq||'',{ic:'search',text:1,ph:'Go to an account or a category',l:'Go to'})}<div>${jumpHits().map((h,i)=>`<button class="k-jr ${i===(S.ji||0)?'on':''}" data-a="jgo" data-i="${i}"><span>${esc(h.n)}</span><span class="k-hint">${h.w}</span><span class="k-num k-hint">${h.v}</span></button>`).join('')||'<p class="k-hint" style="padding:8px 10px">Nothing has that name.</p>'}</div></div></div>`;
+
+/* ---------- frames ---------- */
+function toastHtml(f){const T=S.toast;if(!T||T.f!==f)return '';const l={undiscard:'Undo',undo:'Undo',redo:'Redo'}[T.a];
+ return `<div class="k-toast" role="status">${ico('check',16)}<span>${T.text}</span>${l?btn('tact',l,'sm'):''}${ib('tclose','x','Dismiss')}</div>`}
+const screen=(v,m,f)=>`<div class="k-page" data-scroll="${f}"><div class="k-in">${({home,budget,spend,accounts,reports,goals,goal:goalDetail,history,settings})[v](m,f)}</div></div>`;
+/* Kanz's mark, drawn like MoreCode's: the open frame, an envelope's flap for the prompt, the dot */
+const mark=()=>'<svg class="k-mark" viewBox="0 0 64 64" aria-hidden="true"><g transform="translate(7,-1)"><path d="M30 13H16A11 11 0 0 0 5 24V42A11 11 0 0 0 16 53H34A11 11 0 0 0 45 42V31M14 28L25 38L36 28" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="42" cy="17" r="6.5" fill="var(--accent)"/></g></svg>';
+function desk(){const v=S.v.d,n=todoN(),NAV=[['home','Home','home'],['budget','Budget','budget'],['spend','Spending','receipt'],['goals','Goals','target'],['reports','Reports','chart'],['history','History','activity']];
+ const it=(a,d,ic,l,on,x='')=>`<button class="k-it" data-a="${a}" ${d} title="${l}" ${on?'aria-current="page"':''}>${ico(ic,16)}<span>${l}</span>${x}</button>`;
+ const at=id=>v==='accounts'&&S.af.d===id;
+ return `<div class="k-app"><aside class="k-side"><div class="k-brand">${mark()}<span>Kanz</span></div>
+ <button class="k-it k-search0" data-a="jump" title="Search">${ico('search',16)}<span>Search</span><kbd>Ctrl K</kbd></button>
+ ${NAV.map(([id,l,ic])=>it('nav',`data-v="${id}"`,ic,l,v===id||(id==='goals'&&v==='goal'),id==='home'&&n?`<b class="k-badge">${n}</b>`:'')).join('')}
+ <div class="k-sep">${S.accts.filter(a=>!a.closed).map(a=>it('acct',`data-acc="${a.id}"`,ACI[a.ty],a.n,at(a.id),`<span class="k-num">${fm(a.b)}</span>`)).join('')}${it('noop','','plus','Add account')}</div>
+ <div class="k-foot">${it('nav','data-v="settings"','sliders','Settings',v==='settings')}</div></aside>
+ <div class="k-main">${screen(v,'d','d')}${S.dlg?'':toastHtml('d')}</div>${S.dlg==='add'?`<div class="k-scrim"><div class="k-dlg" role="dialog" aria-label="Add transaction"><header><h4 class="k-h2">Add transaction</h4>${ib('dlgClose','x','Close')}</header>${addForm('d')}</div></div>`:S.dlg==='jump'?jump():''}</div>`}
+function phone(i){const f='p'+i,v=S.v[f],sub=S.sub[f],n=todoN();
+ const T=[['home','Home','home'],['budget','Budget','budget'],['spend','Spending','receipt'],['accounts','Accounts','bank'],['reports','Reports','chart']];
+ const st=`<div class="k-status"><span>9:41</span>${ico(S.offline?'cloudOff':'wifi',14)}</div>`;
+ if(S.sheet[f]==='add')return st+addForm(f)+toastHtml(f);
+ const fab=(!sub&&v!=='reports'||sub==='acct'&&!acct(S.af[f]).loan)&&!(S.toast&&S.toast.f===f);
+ return st+(S.offline?`<div class="k-off">${ico('cloudOff',14)} Offline. Changes wait on this phone.</div>`:'')+screen(sub&&sub!=='acct'?sub:v,'m',f)+toastHtml(f)+(fab?btn('add',ico('plus',16)+' Add','primary k-fab','aria-label="Add transaction"'):'')
+ +`<nav class="k-ptabs" aria-label="App">${T.map(([id,l,ic])=>`<button data-a="nav" data-v="${id}" ${v===id?'aria-current="page"':''}>${ico(ic,18)}<span>${l}</span>${id==='home'&&n?`<b class="k-badge">${n}</b>`:''}</button>`).join('')}</nav>`}
+const chartW=f=>f==='d'?Math.max(300,Math.min(880,$('k-desk').clientWidth-($('k-desk').clientWidth<900?56:240)-97)):254;
+let shown={};
+function draw(){
+ const el=document.activeElement,keep=el&&el.id&&el.id.startsWith('k-')?el.id:null,caret=keep&&el.selectionStart!=null?el.selectionStart:null;
+ /* a redraw keeps each frame where it was scrolled, unless another screen is open in it */
+ const pos={};document.querySelectorAll('[data-scroll]').forEach(e=>pos[e.dataset.scroll]=e.scrollTop);
+ const tpos=[...document.querySelectorAll('.k-ps .k-tabs')].map(e=>e.scrollLeft);
+ $('k-url').innerHTML=`${ico('lock',12)} kanz.example/${S.v.d==='accounts'?'accounts/'+S.af.d:S.v.d==='goal'?'goals/'+S.gs.d:S.v.d}`;
+ $('k-desk').innerHTML=desk();
+ for(let i=0;i<6;i++)$('k-p'+i).innerHTML=phone(i);
+ document.querySelectorAll('[data-scroll]').forEach(e=>{const f=e.dataset.scroll,key=S.v[f]+'/'+(S.sub[f]||'')+'/'+S.af[f]+'/'+(S.gs[f]||'');if(shown[f]===key)e.scrollTop=pos[f]||0;shown[f]=key});
+ const tt2=document.querySelectorAll('.k-ps .k-tabs');if(tt2.length===tpos.length)tt2.forEach((e,i)=>e.scrollLeft=tpos[i]);
+ const back=keep&&$(keep);if(back){back.focus({preventScroll:true});if(caret!=null)try{back.setSelectionRange(caret,caret)}catch(e){}}
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||!b.closest('[data-frame]')||b.disabled)return;const f=b.closest('[data-frame]').dataset.frame;const a=b.dataset.a;if(b.classList.contains('k-scrim')&&e.target!==b)return;if(a==='noop'){toast(f,'Not in this mockup.');draw();return}act(a,Object.assign({},b.dataset),f)});
+const onIn=e=>{const el=e.target,k=el.dataset&&el.dataset.in;if(!k)return;const f=el.closest('[data-frame]').dataset.frame;
+ if(k==='famt'&&S.form[f])S.form[f].amt=el.value;
+ if(k==='ffrom'&&S.form[f])S.form[f].from=el.value;
+ if(k==='rec'&&S.rc[f])S.rc[f].val=el.value;
+ if(k==='dexpr'){S.draft.expr=el.value.replace(/\*/g,'×').replace(/\//g,'÷');if(e.type==='input'){const u=document.querySelector('#k-desk .k-big .k-unit');if(u){const v=evalExpr(S.draft.expr);u.textContent=hasOp(S.draft.expr)&&Number.isFinite(v)?'= '+fm(v):'MAD'}}}
+ if(k==='dmemo')S.draft.memo=el.value;
+ if(['gn','ga','gd'].includes(k)&&S.gnew[f]){S.gnew[f][{gn:'n',ga:'amt',gd:'date'}[k]]=el.value;if(k!=='gn'&&(e.type==='input'||k==='gd'))draw()}
+ if(['gea','ged'].includes(k)){const g=S.ged[f]||(S.ged[f]={amt:String(S.cats[S.gs[f]].t.amt),date:S.cats[S.gs[f]].t.date});g[k==='gea'?'amt':'date']=el.value;if(e.type==='input'||k==='ged')draw()}
+ if(k==='lex'){S.lex[f]=el.value;if(e.type==='input')draw()}
+ if(k==='lpa'&&S.lp[f]){S.lp[f].amt=el.value;if(e.type==='input')draw()}
+ if(k==='lpf'&&S.lp[f])S.lp[f].from=el.value;
+ if(k==='pq'){S.draft.q=el.value;if(e.type==='input')draw()}
+ if(k==='fa'||k==='fc'){S[k][f]=el.value;if(e.type==='change')draw()}
+ if(k==='jq'){S.jq=el.value;S.ji=0;if(e.type==='input')draw()}
+ if(k==='q'){S.q[f]=el.value;if(e.type==='input')draw()}
+ if(k==='txcat'&&e.type==='change'&&el.value)act('cat',{tx:el.dataset.tx,k:el.value},f);
+ if(k==='pref'&&e.type==='change'){S.prefs[el.dataset.k]=el.value;draw()}};
+document.addEventListener('input',onIn);document.addEventListener('change',onIn);
+document.addEventListener('keydown',e=>{
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();act('jump',{},'d');return}
+ if(e.key==='Escape'&&S.dlg){S.dlg=null;draw();return}
+ if(S.dlg==='jump'&&(e.key==='ArrowDown'||e.key==='ArrowUp')){e.preventDefault();const n=jumpHits().length;if(n)S.ji=((S.ji||0)+(e.key==='ArrowDown'?1:n-1))%n;draw();return}
+ if(e.key!=='Enter')return;if(e.target.dataset&&e.target.dataset.in==='jq'){e.preventDefault();act('jgo',{i:S.ji||0},'d');return}const el=e.target;if(!el.dataset||!el.dataset.in)return;const f=el.closest('[data-frame]').dataset.frame;
+ const k=el.dataset.in;if(k==='famt'){e.preventDefault();act('formSave',{},f)}else if(k==='rec'){e.preventDefault();act('recCheck',{},f)}else if(k==='dexpr'||k==='dmemo'){e.preventDefault();act('save',{},f)}else if(k==='lpa'){e.preventDefault();act('lpaySave',{},f)}else if(k==='gea'){e.preventDefault();act('gsave',{},f)}else if(k==='ga'||k==='gn'){e.preventDefault();act('gnewSave',{},f)}else if(k==='pq'&&S.draft.q.trim()){e.preventDefault();act('pickPayee',{p:S.draft.q.trim()},f)}});
+/* hover tooltips for chart marks */
+const tip=document.createElement('div');tip.className='k-tip';tip.hidden=true;document.body.appendChild(tip);
+document.addEventListener('mouseover',e=>{const t=e.target.closest&&e.target.closest('[data-tip]');if(!t){tip.hidden=true;return}tip.textContent=t.dataset.tip;tip.hidden=false});
+document.addEventListener('mousemove',e=>{if(!tip.hidden){tip.style.left=Math.min(e.clientX+12,innerWidth-tip.offsetWidth-8)+'px';tip.style.top=(e.clientY+14)+'px'}});
+$('offline').addEventListener('change',e=>{S.offline=e.target.checked;if(!S.offline)sendQueued('p2');draw()});
+$('reset').addEventListener('click',()=>{S=INITIAL();S.draft=blankDraft();$('offline').checked=false;draw()});
+draw();
+let dw=$('k-desk').clientWidth;const deskObs=new ResizeObserver(()=>{const w=$('k-desk').clientWidth;if(w!==dw){dw=w;if(S.v.d==='reports')draw()}});deskObs.observe($('k-desk'));
+}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+/* state: [label, tone, value]  tone: ok warn bad n.  value: money or access level, used by the way-back check.
+   transition: [from, to, label, who, flags]  who: you | agent | auto.  flags: m moves money, r someone could regret it, o one-way door, t time-limited */
+const MACHINES=[
+ {id:'cs',title:'Change',sub:'The unit of undo. Yours and an agent’s are the same object, undone the same way.',
+  states:{Applied:['Applied','ok',1],Undone:['Undone','n',0],Resolve:['Choose how to undo','warn',1],Queued:['Waiting to send','warn',1],Discarded:['Discarded','n',0]},
+  tr:[['[*]','Applied','you or agent · make a change','agent','m'],['[*]','Queued','you · make a change on an offline phone','you','m'],
+   ['Queued','Applied','auto · sent when back online','auto',''],['Queued','Discarded','you · discard it','you','m'],['Discarded','Queued','you · bring it back, until the phone syncs','you','m'],
+   ['Applied','Undone','you or agent · undo','you','m'],['Applied','Resolve','you · undo, later changes depend on it','you',''],['Resolve','Undone','you · undo them too, or add a balancing change','you','m'],['Resolve','Applied','you · keep it','you',''],['Undone','Applied','you or agent · redo','you','m']],
+  guar:['Every change, from the app or through MCP, is a change set with its inverse stored. History shows them all the same way.','An undo is a change, not a deletion, so every undo can be redone.','An undo that later changes depend on never fails quietly: you choose to undo those too, add a balancing change, or keep it.','A change made offline waits on the phone and is visible in History as Waiting to send until it goes.','A retried call applies once, because each write carries an idempotency key.']},
+ {id:'tx',title:'Transaction',sub:'Entered by you, by an agent, or on a phone with no signal.',
+  states:{Uncleared:['Uncleared','n',1],Cleared:['Cleared','ok',1],Reconciled:['Reconciled, locked','ok',1],Fix:['Needs a fix','warn',1],Deleted:['Deleted','bad',0]},
+  tr:[['[*]','Uncleared','you or agent · add','agent','m'],['[*]','Fix','auto · an offline add conflicts when sent','auto',''],['Fix','Uncleared','you · choose what to keep','you',''],['Fix','Deleted','you · discard','you','m'],
+   ['Uncleared','Cleared','you · mark cleared','you','r'],['Cleared','Uncleared','you · unmark','you','r'],['Cleared','Reconciled','you · reconcile','you','r'],['Reconciled','Cleared','you · unlock, asked once','you','r'],
+   ['Uncleared','Deleted','you or agent · delete','you','m'],['Cleared','Deleted','you or agent · delete','you','m'],['Deleted','Uncleared','you · restore, within 30 days','you','mt']],
+  guar:['Delete is soft. Restore works for 30 days from History or the register’s Deleted filter.','Reconciled is locked, not frozen. Unlock asks once, says what it does to the reconciled balance, and is logged.','Needing a category is a flag, not a state, so Home never shows an item you cannot clear.','A conflict when an offline add is sent shows on Home as a fix; it is never dropped quietly.']},
+ {id:'rec',title:'Reconcile',sub:'Matching an account to the real balance. Nothing changes until Confirm.',
+  states:{Enter:['Enter the real balance','n',0],Match:['It matches','ok',0],Differs:['It differs','warn',0],Adjust:['Adjustment ready','warn',0],Locked:['Reconciled','ok',1]},
+  tr:[['[*]','Enter','you · start','you',''],['Enter','Match','auto · balance matches','auto',''],['Enter','Differs','auto · balance differs','auto',''],['Differs','Enter','you · fix transactions, check again','you',''],['Differs','Adjust','you · add an adjustment','you',''],['Adjust','Differs','you · remove the adjustment','you',''],
+   ['Match','Locked','you · confirm','you','m'],['Adjust','Locked','you · confirm','you','m'],['Locked','Enter','you · undo the reconcile','you','m'],
+   ['Enter','[*]','you · cancel','you',''],['Match','[*]','you · cancel','you',''],['Differs','[*]','you · cancel','you',''],['Adjust','[*]','you · cancel','you','']],
+  guar:['Cancel works at every step before Confirm, and nothing has changed by then.','A balance that differs has two ways forward: fix transactions and check again, or add an adjustment.','Undo of a reconcile unlocks the transactions and removes the adjustment in one step.']},
+ {id:'goal',title:'Goal',sub:'A category with an amount and a date. It works out what it needs each month.',
+  states:{OnTrack:['On track','ok',1],Behind:['Behind this month','warn',1],Reached:['Reached','ok',1],Paused:['Paused','n',1],Spent:['Spent','n',0],Archived:['Archived','n',0]},
+  tr:[['[*]','OnTrack','you or agent · add a goal with an amount and a date','agent',''],['OnTrack','Behind','auto · a new month starts, its amount not yet assigned','auto',''],
+   ['Behind','OnTrack','you or agent · fund this month','agent','m'],['Behind','OnTrack','you · move the date or lower the amount','you','r'],
+   ['OnTrack','OnTrack','you · change the amount or date, the monthly amount is worked out again','you','r'],['OnTrack','Reached','auto · what is saved reaches the amount','auto',''],
+   ['Reached','OnTrack','you · raise the amount','you','r'],['Reached','Spent','you · spend it, recorded against the goal','you','m'],['Spent','OnTrack','you · undo the purchase, or set a new amount','you','m'],
+   ['OnTrack','Paused','you · pause','you','r'],['Behind','Paused','you · pause','you','r'],['Paused','OnTrack','you · resume','you',''],
+   ['Spent','Archived','you · archive the category','you','r'],['Archived','Spent','you · bring it back from archived','you',''],['OnTrack','[*]','you · remove the goal, the money stays','you','']],
+  guar:['The monthly amount is worked out again each month from what is left and the months to go, so a missed month never needs fixing by hand.','Pausing asks for nothing and moves nothing; what is saved stays in the category.','Changing the amount or the date shows the new monthly amount before you save, and the change can be undone.','Removing a goal removes the target, never the money.']},
+ {id:'loan',title:'Loan',sub:'An account with its terms, paid from a budget category. Money you lent works the same way, the other way round.',
+  states:{Owing:['Owing','n',1],Due:['Payment due','warn',1],PaidOff:['Paid off','ok',0],Closed:['Closed','n',0]},
+  tr:[['[*]','Owing','you · add a loan with its balance, rate and payment','you',''],['Owing','Due','auto · the payment day comes','auto',''],
+   ['Due','Owing','you or agent · record the payment, a transfer from a budget account','agent','m'],['Due','Owing','you · pay a different amount, or skip this month','you','r'],
+   ['Owing','Owing','auto · interest is added on the 1st','auto',''],['Owing','Owing','you · make an extra payment','you','m'],['Owing','Owing','you · change the payment, the payoff date is worked out again','you','r'],
+   ['Owing','PaidOff','auto · the balance reaches zero','auto',''],['PaidOff','Owing','you · undo the last payment','you','m'],['PaidOff','Closed','you · close the account','you','r'],['Closed','PaidOff','you · reopen','you','']],
+  guar:['A payment is a transfer from a budget account, taken from the loan’s category, so the budget always knows where the money went.','Interest is added by the app on the 1st from the rate you entered, and shows in the register like any other line.','Paying more shows the new payoff date and the interest saved before anything changes.','A payment larger than the balance is refused, with the exact amount that would finish it.','What a friend pays back on money you lent goes to Ready to assign.']},
+ {id:'conn',title:'Connected app',sub:'How an agent gets in. The consent page is the only screen it ever causes.',
+  states:{Consent:['Consent page','warn','none'],Connected:['Connected','ok','on'],Slowed:['Slowed down','warn','on'],Revoked:['Revoked','bad','none']},
+  tr:[['[*]','Consent','agent · asks to connect','agent',''],['Consent','Connected','you · sign in with your passkey, allow','you',''],['Consent','[*]','you · decline','you',''],
+   ['Connected','Slowed','auto · over the hourly call limit','auto',''],['Slowed','Connected','auto · after an hour','auto',''],
+   ['Connected','Revoked','you · revoke in Settings or with kanz connections revoke','you','ro'],['Slowed','Revoked','you · revoke','you','ro'],['Revoked','Consent','you · connect it again','you','']],
+  guar:['Revoke is the one deliberate one-way door: a revoked token may have leaked, so it is never revived. Connecting again goes through a fresh consent.','Everything a revoked app changed stays in History and stays undoable.','The hourly limit starts and ends on its own, so an agent stuck in a loop cannot flood your budget.','Over a per-call limit, the call is refused with a message telling you to make that change in the app.']},
+ {id:'auth',title:'Sign-in',sub:'One user, passkeys and a recovery code. Never locked out by mistake.',
+  states:{SignedOut:['Signed out','n','out'],SignedIn:['Signed in','ok','in'],Recovering:['Recovering','warn','out']},
+  tr:[['[*]','SignedIn','you · first run, add a passkey and save the recovery code','you',''],['SignedOut','SignedIn','you · sign in with a passkey','you',''],['SignedIn','SignedOut','you · sign out','you','r'],
+   ['SignedIn','SignedIn','you · add or remove a passkey, never the last one without a recovery code','you','r'],['SignedIn','SignedIn','you · make a new recovery code','you','r'],
+   ['SignedOut','Recovering','you · no passkey works','you',''],['Recovering','SignedIn','you · recovery code, then a new passkey','you',''],['Recovering','SignedOut','you · cancel','you','']],
+  guar:['You cannot remove your last passkey unless a recovery code exists, so a tidy-up cannot lock you out.','The recovery code is shown once at first run and can be replaced while you are signed in.','As a last resort, someone with a shell on the server can run kanz passkey reset. MCP can never touch sign-in.']}
+];
+const label=(m,s)=>s==='[*]'?'start or end':m.states[s][0];
+function analyse(m){
+ const S=Object.keys(m.states),out={};S.forEach(s=>out[s]=[]);
+ m.tr.forEach(t=>{if(t[0]!=='[*]')out[t[0]].push(t)});
+ const dead=S.filter(s=>!out[s].some(t=>t[3]==='you'));
+ const agentOnly=S.filter(s=>out[s].length&&out[s].every(t=>t[3]==='agent'));
+ const back=[],noback=[];
+ m.tr.forEach(t=>{const [a,b,,,fl]=t;if(a==='[*]'||b==='[*]'||!(fl.includes('m')||fl.includes('r')))return;
+  const goal=fl.includes('m')?(s=>m.states[s][2]===m.states[a][2]):(s=>s===a);
+  if(a===b){back.push({t,path:[]});return}
+  const seen=new Set([b]),q=[[b,[]]];let found=null;
+  while(q.length){const [s,p]=q.shift();if(goal(s)&&s!==b||goal(s)&&p.length){found=p;break}
+   for(const u of out[s]||[]){if(u[1]==='[*]'||u[3]==='agent')continue;if(!seen.has(u[1])){seen.add(u[1]);q.push([u[1],[...p,u]])}}}
+  if(found)back.push({t,path:found});else noback.push(t)});
+ return {states:S.length,trans:m.tr.length,dead,agentOnly,back,noback,oneway:m.tr.filter(t=>t[4].includes('o')),timed:m.tr.filter(t=>t[4].includes('t'))};
+}
+const R=MACHINES.map(analyse);
+const tot=R.reduce((a,r)=>({s:a.s+r.states,t:a.t+r.trans,d:a.d+r.dead.length,n:a.n+r.noback.length,o:a.o+r.oneway.length,c:a.c+r.back.length}),{s:0,t:0,d:0,n:0,o:0,c:0});
+$('verdict').innerHTML=[
+ [tot.s+' / '+tot.t,`states and transitions in ${MACHINES.length} machines`,''],
+ [tot.d,tot.d?'dead ends':'dead ends: every state has an exit you can take',tot.d?'':'good'],
+ [tot.n,tot.n?'changes with no way back':`changes with no way back: all ${tot.c} risky transitions have one`,tot.n?'':'good'],
+ [new Set(R.flatMap(r=>r.oneway.map(t=>t[2].split(' · ')[1].split(' in ')[0]))).size,'deliberate one-way door: revoking a connected app, with a way forward','note']
+].map(v=>`<div class="vd ${v[2]}"><b>${v[0]}</b>${v[1]}</div>`).join('');
+
+const P={light:{card:'#FFFFFF',ink:'#37352F',slate:'#5F5E5B',outline:'#A8A29A',ok:['#E3F3EA','#8CCBA8','#166534'],warn:['#FFF4E0','#E3B873','#92400E'],bad:['#FDE8E8','#F3C9C5','#B42318'],n:['#FFFFFF','#A8A29A','#37352F']},
+ dark:{card:'#1F1E1C',ink:'#E8E6E1',slate:'#BDBAB3',outline:'#837E75',ok:['#173327','#2F6E52','#7FD3AA'],warn:['#3A2C14','#7A5C24','#F5C66B'],bad:['#3A1F1F','#7E4040','#FCA5A5'],n:['#1F1E1C','#837E75','#E8E6E1']}};
+const isDark=()=>{const t=document.documentElement.dataset.theme;return t?t==='dark':matchMedia('(prefers-color-scheme: dark)').matches};
+function code(m,pal){const L=['stateDiagram-v2','  direction LR'];
+ for(const [k,[l]] of Object.entries(m.states))L.push(`  state "${l}" as ${k}`);
+ for(const t of m.tr)L.push(`  ${t[0]} --> ${t[1]}: ${t[2]}`);
+ for(const tn of ['ok','warn','bad','n']){const c=pal[tn];L.push(`  classDef ${tn} fill:${c[0]},stroke:${c[1]},color:${c[2]},stroke-width:1.5px`);
+  const ks=Object.keys(m.states).filter(k=>m.states[k][1]===tn);if(ks.length)L.push(`  class ${ks.join(',')} ${tn}`)}
+ return L.join('\n')}
+
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+$('machines').innerHTML=MACHINES.map((m,i)=>{const r=R[i];
+ const checks=[
+  [r.dead.length?'n':'y',r.dead.length?`Dead ends: ${r.dead.map(s=>label(m,s)).join(', ')}`:`All ${r.states} states have an exit you can take`],
+  [r.agentOnly.length?'n':'y',r.agentOnly.length?`Only an agent can leave: ${r.agentOnly.map(s=>label(m,s)).join(', ')}`:'No state waits on an agent alone'],
+  [r.noback.length?'n':'y',r.noback.length?`No way back from: ${r.noback.map(t=>t[2]).join('; ')}`:`${r.back.length} risky transition${r.back.length===1?'':'s'}, each with a way back`],
+  ...r.oneway.length?[['w',`One-way by design: ${[...new Set(r.oneway.map(t=>t[2].split(' · ')[1].split(' in ')[0]))].join(', ')}; the way forward is to connect it again`]]:[],
+  ...r.timed.length?[['w',`Time-limited: ${[...new Set(r.timed.map(t=>t[2].split(' · ')[1]))].join('; ')}`]]:[]
+ ];
+ const ways=r.back.filter(b=>b.path.length).slice(0,6).map(b=>`<li><span class="mute">${esc(b.t[2].split(' · ')[1])}</span> ← ${b.path.map(u=>esc(u[2].split(' · ')[1])).join(', then ')}</li>`).join('');
+ return `<article class="machine" id="m-${m.id}"><header><h3>${m.title}</h3><span class="mute small">${r.states} states · ${r.trans} transitions</span></header><p class="mute" style="margin:0">${m.sub}</p>
+  <div class="diagram" id="d-${m.id}" role="img" aria-label="State diagram: ${esc(m.title)}"><pre>${esc(code(m,P.light))}</pre></div>
+  <div class="mgrid"><div><h4 style="margin:0 0 6px">What a person can count on</h4><ul class="guar">${m.guar.map(g=>`<li>${g}</li>`).join('')}</ul></div>
+  <div><h4 style="margin:0 0 6px">Checked on this page</h4><ul class="checks">${checks.map(c=>`<li><span class="${c[0]}">${c[0]==='y'?'✓':c[0]==='n'?'✗':'!'}</span><span>${c[1]}</span></li>`).join('')}</ul>
+  ${ways?`<h4 style="margin:14px 0 6px">Ways back it found</h4><ul class="checks small">${ways}</ul>`:''}</div></div></article>`}).join('');
+
+const rules=[
+ ['Every change has Undo in two places','In the notice right after it, and in History for as long as the change log keeps it. Undo always means “take this one back”, never “take back the last thing”.'],
+ ['Agents’ changes are undone like yours','History lists every change the same way, so there is nothing separate to review for agents. If an agent got it wrong, Undo is the fix.'],
+ ['Destructive means soft, with a date','Deleting a transaction or hiding a category can be restored for 30 days. The restore button says the date.'],
+ ['Confirm only what cannot be undone','Revoking a connected app is the one confirmation in the app. Everything else applies at once and offers Undo, because a confirmation people click through protects nobody.'],
+ ['Cancel never loses work','Closing Add keeps the draft; leaving a reconcile before Confirm changes nothing; an offline phone keeps its changes until they are sent or discarded.'],
+ ['Agents cannot change the rules they follow','Limits live in kanz.toml; sign-in, connections and export are web app only. An agent can be slowed or revoked, but it can never lock you out.']
+];
+$('flowrules').innerHTML=rules.map(r=>`<div><h3>${r[0]}</h3><p>${r[1]}</p></div>`).join('');
+
+let rc=0,busy=false;
+async function render(){if(!window.mermaid||busy)return;busy=true;const dark=isDark(),pal=dark?P.dark:P.light;
+ try{window.mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'base',fontFamily:'Inter, system-ui, sans-serif',state:{useMaxWidth:false},
+  themeVariables:{fontFamily:'Inter, system-ui, sans-serif',fontSize:'14px',primaryColor:pal.card,primaryBorderColor:pal.outline,primaryTextColor:pal.ink,lineColor:pal.slate,textColor:pal.ink,
+   labelBackgroundColor:pal.card,edgeLabelBackground:pal.card,transitionColor:pal.slate,transitionLabelColor:pal.slate,stateLabelColor:pal.ink,stateBkg:pal.card,mainBkg:pal.card,background:pal.card,specialStateColor:pal.slate,innerEndBackground:pal.slate,altBackground:pal.card}});
+  for(const m of MACHINES){const el=$('d-'+m.id);try{const {svg}=await window.mermaid.render('sm-'+m.id+'-'+(++rc),code(m,pal));el.innerHTML=svg}catch(e){el.innerHTML=`<pre>${esc(code(m,pal))}</pre>`}}
+ }finally{busy=false}}
+render();
+const themeObs=new MutationObserver(render);themeObs.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',render);
+window.addEventListener('load',render);
+}
+
+</script>
+</body>
+</html>

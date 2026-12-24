@@ -342,6 +342,77 @@ fn a_reconciled_transaction_is_locked_until_it_is_unlocked() {
 }
 
 #[test]
+fn several_transactions_get_a_category_in_one_change() {
+    let budget = Budget::sample();
+    let of = |text: &str| {
+        let found = budget.done("find_transactions", json!({"text": text, "limit": 1}));
+        found["transactions"][0]["id"].clone()
+    };
+    let (books, waiting) = (of("librairie"), of("pharmacie atlas"));
+    let (split, transfer) = (of("642.50"), of("savings"));
+    let result = budget.done(
+        "set_category",
+        json!({"transactions": [books, waiting, split, transfer], "category": "Groceries"}),
+    );
+    assert_eq!(did(&result), "Put 2 transactions in Groceries");
+    assert_eq!(
+        result["effect"]["notes"],
+        json!([
+            "1 transaction is split and stays as before.",
+            "1 transaction takes no category and stays as before."
+        ])
+    );
+    assert_eq!(budget.available("Books"), 80);
+    budget.refused(
+        "set_category",
+        json!({"transactions": [transfer], "category": "Groceries"}),
+    );
+    budget.done("undo", json!({}));
+    assert_eq!(budget.available("Books"), 35);
+    let one = budget.done(
+        "set_category",
+        json!({"transactions": [waiting], "category": "Pharmacy"}),
+    );
+    assert_eq!(did(&one), "Put −85.00 at Pharmacie Atlas in Pharmacy");
+}
+
+#[test]
+fn a_transaction_is_found_by_its_number_wherever_it_is() {
+    let budget = Budget::sample();
+    let of_loan = json!({"account": "Car loan", "limit": 1});
+    let payment = budget.done("find_transactions", of_loan)["transactions"][0]["id"].clone();
+    let one = budget.done("find_transactions", json!({"transaction": payment}));
+    assert_eq!(one["count"], 1);
+    assert_eq!(one["transactions"][0]["account"]["name"], "Car loan");
+    let gone = budget.refused("find_transactions", json!({"transaction": 999_999}));
+    assert_eq!(gone.code, Code::NotFound);
+}
+
+#[test]
+fn an_account_has_its_running_balance_in_any_month_and_filter() {
+    let budget = Budget::sample();
+    let all = budget.done(
+        "find_transactions",
+        json!({"account": "Cash", "limit": 500}),
+    );
+    let all = all["transactions"].as_array().unwrap();
+    for some in [
+        json!({"account": "Cash", "month": "2026-11", "limit": 500}),
+        json!({"account": "Cash", "text": "caf", "offset": 1}),
+        json!({"account": "Cash", "show": "not_cleared"}),
+    ] {
+        let found = budget.done("find_transactions", some);
+        let found = found["transactions"].as_array().unwrap();
+        assert!(!found.is_empty());
+        for one in found {
+            let same = all.iter().find(|other| other["id"] == one["id"]).unwrap();
+            assert_eq!(one["balance"], same["balance"]);
+            assert!(one["balance"].is_object());
+        }
+    }
+}
+
+#[test]
 fn a_deleted_transaction_can_be_restored_for_thirty_days() {
     let budget = Budget::sample();
     let found = budget.done(
@@ -353,6 +424,11 @@ fn a_deleted_transaction_can_be_restored_for_thirty_days() {
     assert_eq!(budget.available("Books"), 80);
     let deleted = budget.done("find_transactions", json!({"show": "deleted"}));
     assert_eq!(deleted["count"], 1);
+    let shown = budget.done("find_transactions", json!({"limit": 1}));
+    assert_eq!(
+        (&shown["deleted"], &shown["all"]),
+        (&deleted["count"], &deleted["all"])
+    );
     budget.done("restore_transaction", json!({"transaction": id}));
     assert_eq!(budget.available("Books"), 35);
 

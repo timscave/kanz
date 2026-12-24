@@ -1,8 +1,10 @@
 //! Finding transactions: in the register, then the ones to show from the file.
 
-use kanz_core::{Cleared, Date, Id, Money, Month, NumberFormat, fold, month_and_year, read_amount};
+use kanz_core::{
+    Cleared, Date, Id, Money, Month, NumberFormat, fold, month_and_year, month_in_year, read_amount,
+};
 use kanz_ops::views::TransactionView;
-use kanz_ops::{Amount, Named, Problem, account, category, group, payee};
+use kanz_ops::{Amount, Code, Named, Problem, account, category, group, payee};
 use kanz_store::{TRANSACTION, read_transactions};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -26,6 +28,9 @@ pub enum Show {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FindTransactionsInput {
+    /// One transaction by its number, deleted or not and in any account. Nothing else is looked at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transaction: Option<Id>,
     /// A part of a payee, a category, an account or a memo, or an amount.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
@@ -63,6 +68,8 @@ pub struct MonthCount {
     pub month: Month,
     /// "December 2026".
     pub title: String,
+    /// "December", and with its year when that is another one.
+    pub name: String,
     pub count: u32,
 }
 
@@ -76,6 +83,7 @@ pub struct Found {
     pub all: u32,
     pub needs_category: u32,
     pub not_cleared: u32,
+    pub deleted: u32,
     /// Newest first.
     pub months: Vec<MonthCount>,
     /// Newest first.
@@ -148,6 +156,12 @@ pub fn find_transactions(
 ) -> Result<Found, Problem> {
     let context = &reading.context;
     let budget = context.budget;
+    if let Some(id) = input.transaction
+        && !reading.register.newest_first().any(|row| row.id == id)
+    {
+        let missing = format!("There is no transaction {id}.");
+        return Err(Problem::new(Code::NotFound, missing));
+    }
     let of_account = input
         .account
         .as_ref()
@@ -185,8 +199,10 @@ pub fn find_transactions(
     };
     let text = Text::new(input.text.as_deref(), reading);
     let wanted = |row: &Row| {
-        row.deleted == (input.show == Show::Deleted)
-            && from.is_none_or(|from| row.date >= from)
+        if let Some(id) = input.transaction {
+            return row.id == id;
+        }
+        from.is_none_or(|from| row.date >= from)
             && to.is_none_or(|to| row.date <= to)
             && accounts.contains(&row.account)
             && of_payee.is_none_or(|payee| row.payee == Some(payee))
@@ -202,27 +218,38 @@ pub fn find_transactions(
     let limit = input.limit.unwrap_or(50).min(500);
     let offset = input.offset.unwrap_or(0);
     let mut months: Vec<(Month, u32)> = Vec::new();
-    let (mut count, mut all, mut needs_category, mut not_cleared) = (0, 0, 0, 0);
-    let (mut total, mut newer) = (Money::ZERO, Money::ZERO);
+    let (mut count, mut all, mut needs_category, mut not_cleared, mut deleted) = (0, 0, 0, 0, 0);
+    let mut total = Money::ZERO;
+    // What the account held after the line the loop is at.
+    let mut held = of_account.map(|account| budget.balance(account.id).working);
     let mut shown = Vec::new();
-    for row in reading.register.newest_first().filter(|row| wanted(row)) {
+    let mut balances = Vec::new();
+    for row in reading.register.newest_first() {
+        let counts = !row.deleted && of_account.is_some_and(|account| account.id == row.account);
+        let balance = held.filter(|_| counts);
+        held = held.map(|held| if counts { held - row.amount } else { held });
+        if !wanted(row) {
+            continue;
+        }
         let needs = needing.binary_search(&row.id).is_ok();
-        let uncleared = row.cleared == Cleared::Uncleared;
-        all += 1;
+        let uncleared = !row.deleted && row.cleared == Cleared::Uncleared;
+        all += u32::from(!row.deleted);
+        deleted += u32::from(row.deleted);
         needs_category += u32::from(needs);
         not_cleared += u32::from(uncleared);
         let kept = match input.show {
-            Show::All | Show::Deleted => true,
+            _ if input.transaction.is_some() => true,
+            Show::All => !row.deleted,
             Show::NeedsCategory => needs,
             Show::NotCleared => uncleared,
+            Show::Deleted => row.deleted,
         };
         if !kept {
             continue;
         }
-        if count < offset {
-            newer += row.amount;
-        } else if count - offset < limit {
+        if count >= offset && count - offset < limit {
             shown.push(row.id);
+            balances.push(balance);
         }
         count += 1;
         total += row.amount;
@@ -247,19 +274,8 @@ pub fn find_transactions(
         .iter()
         .map(|one| context.transaction_view(one))
         .collect();
-    // What the account held after each, when nothing is left out of the list before them.
-    let alone = input.show == Show::All
-        && of_category.is_none()
-        && of_group.is_none()
-        && of_payee.is_none()
-        && to.is_none()
-        && text.is_none();
-    if let (Some(account), true) = (of_account, alone) {
-        let mut balance = budget.balance(account.id).working - newer;
-        for (view, transaction) in views.iter_mut().zip(&transactions) {
-            view.balance = Some(context.amount(balance));
-            balance -= transaction.amount;
-        }
+    for (view, balance) in views.iter_mut().zip(balances) {
+        view.balance = balance.map(|held| context.amount(held));
     }
     let next = offset.saturating_add(u32::try_from(views.len()).unwrap_or(u32::MAX));
     Ok(Found {
@@ -268,11 +284,13 @@ pub fn find_transactions(
         all,
         needs_category,
         not_cleared,
+        deleted,
         months: months
             .into_iter()
             .map(|(month, count)| MonthCount {
                 month,
                 title: month_and_year(month),
+                name: month_in_year(month, context.today),
                 count,
             })
             .collect(),

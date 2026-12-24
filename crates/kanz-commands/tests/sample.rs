@@ -398,6 +398,7 @@ fn an_account_has_its_running_balance() {
     assert_eq!(rows[8], "Sat 5 From Current account 2 282.00 1 500.00");
     assert_eq!(rows[12], "Tue 1 Association 1 142.00 −200.00");
     assert_eq!(found["months"][0]["count"], 13);
+    assert_eq!(found["months"][0]["name"], "December");
     assert_eq!(found["needs_category"], 1);
     assert_eq!(found["not_cleared"], 2);
 }

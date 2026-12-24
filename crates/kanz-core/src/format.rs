@@ -210,22 +210,40 @@ pub fn long_day(date: Date) -> String {
     format!("{weekday} {} {}", date.day(), month_name(date.month()))
 }
 
-/// The day of a line in a list, as a person says it: `Today`, `Yesterday`, `Sun 13` within the
-/// month of today, `Sun 13 Dec` in another month and `Sun 13 Dec 2025` in another year.
-pub fn list_day(date: Date, today: Date) -> String {
+/// `December`, and `December 2025` when it is of another year than today.
+pub fn month_in_year(month: Month, today: Date) -> String {
+    if month.year() == today.year() {
+        month_name(month).to_owned()
+    } else {
+        month_and_year(month)
+    }
+}
+
+/// The day of a line under a heading that names the month: `Today`, `Yesterday` or `Sun 13`.
+pub fn month_day(date: Date, today: Date) -> String {
     match today.days_since_epoch() - date.days_since_epoch() {
         0 => "Today".to_owned(),
         1 => "Yesterday".to_owned(),
         _ => {
             let weekday = &WEEKDAYS[date.weekday() as usize][..3];
-            if date.month() == today.month() {
-                format!("{weekday} {}", date.day())
-            } else if date.year() == today.year() {
-                format!("{weekday} {}", day_and_month(date))
-            } else {
-                format!("{weekday} {} {}", day_and_month(date), date.year())
-            }
+            format!("{weekday} {}", date.day())
         }
+    }
+}
+
+/// The day of a line in a list, as a person says it: `Today`, `Yesterday`, `Sun 13` within the
+/// month of today, `Sun 13 Dec` in another month and `Sun 13 Dec 2025` in another year.
+pub fn list_day(date: Date, today: Date) -> String {
+    let days = today.days_since_epoch() - date.days_since_epoch();
+    if (0..=1).contains(&days) || date.month() == today.month() {
+        return month_day(date, today);
+    }
+    let weekday = &WEEKDAYS[date.weekday() as usize][..3];
+    let day = day_and_month(date);
+    if date.year() == today.year() {
+        format!("{weekday} {day}")
+    } else {
+        format!("{weekday} {day} {}", date.year())
     }
 }
 
@@ -302,6 +320,13 @@ mod tests {
         );
         assert_eq!(long_day(day), "Tuesday 15 December");
         assert_eq!(month_and_year(day.month()), "December 2026");
+        assert_eq!(month_in_year(day.month(), day), "December");
+        assert_eq!(
+            month_in_year(date("2025-12-31").month(), day),
+            "December 2025"
+        );
+        assert_eq!(month_day(date("2026-12-14"), day), "Yesterday");
+        assert_eq!(month_day(date("2025-12-31"), day), "Wed 31");
         assert_eq!(list_day(day, day), "Today");
         assert_eq!(list_day(date("2026-12-14"), day), "Yesterday");
         assert_eq!(list_day(date("2026-12-13"), day), "Sun 13");

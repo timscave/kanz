@@ -1,12 +1,14 @@
-//! One route for each operation of the registry.
+//! One route for each operation of the registry, and for each of the owner's own.
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Extension, RawPathParams, RawQuery, State as Extract};
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
-use kanz_commands::{Caller, Operation};
-use kanz_ops::{Method, Problem};
+use kanz_commands::admin::Admin;
+use kanz_commands::{Caller, Commands, Operation};
+use kanz_ops::{Definition, Method, Problem};
+use serde_json::Value;
 
 use crate::State;
 use crate::input::Fields;
@@ -18,8 +20,13 @@ pub(crate) fn json(value: &impl serde::Serialize) -> Result<Response, Problem> {
     Ok(([(CONTENT_TYPE, "application/json")], Body::from(body)).into_response())
 }
 
-pub(crate) fn route(operation: &'static Operation) -> MethodRouter<State> {
-    let fields = Fields::of(operation);
+/// A route that reads its input by the schema and answers with what `run` does.
+fn made(
+    definition: Definition,
+    schema: &Value,
+    run: impl Fn(Value, &Commands, Caller) -> Result<Value, Problem> + Copy + Send + Sync + 'static,
+) -> MethodRouter<State> {
+    let fields = Fields::of(schema);
     let answer = async move |Extract(state): Extract<State>,
                              Extension(caller): Extension<Caller>,
                              path: RawPathParams,
@@ -33,16 +40,33 @@ pub(crate) fn route(operation: &'static Operation) -> MethodRouter<State> {
             .iter()
             .map(|(name, value)| (name.to_owned(), value.to_owned()));
         let input = fields.read(&body, query.into_iter().chain(path))?;
-        let answer = state
-            .run(move |commands| json(&commands.call(operation.name(), input, caller)?))
-            .await?;
-        Ok(answer)
+        Ok(state
+            .run(move |commands| json(&run(input, commands, caller)?))
+            .await?)
     };
-    match operation.definition.method {
+    match definition.method {
         Method::Get => get(answer),
         Method::Post => post(answer),
         Method::Put => put(answer),
         Method::Patch => patch(answer),
         Method::Delete => delete(answer),
     }
+}
+
+pub(crate) fn route(operation: &'static Operation) -> MethodRouter<State> {
+    made(
+        operation.definition,
+        &operation.input_schema(),
+        move |input, commands, caller| commands.call(operation.name(), input, caller),
+    )
+}
+
+/// `auth::check` has made sure that the owner asks.
+pub(crate) fn admin_route(operation: &'static Admin) -> MethodRouter<State> {
+    let definition = operation.definition;
+    made(
+        definition,
+        &(definition.input)().to_value(),
+        move |input, commands, _| (operation.run)(input, commands),
+    )
 }

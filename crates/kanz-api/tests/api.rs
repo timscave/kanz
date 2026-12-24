@@ -18,6 +18,10 @@ fn the_document_has_every_operation() {
     let mut found = Vec::new();
     for (path, methods) in document["paths"].as_object().unwrap() {
         for (method, one) in methods.as_object().unwrap() {
+            if one["x-owner"] == true {
+                assert!(path.starts_with("/v1/admin/"), "{path}");
+                continue;
+            }
             let route = format!("{} {path}", method.to_uppercase());
             found.push((one["operationId"].as_str().unwrap().to_owned(), route));
         }
@@ -159,25 +163,20 @@ fn a_refusal_has_a_status_and_one_shape() {
 #[test]
 fn a_connected_app_has_its_own_token_and_the_limits() {
     let server = Server::with_the_sample();
-    let id = {
-        let hash = kanz_api::hash("of-the-app");
-        server
-            .commands
-            .store()
-            .add_connection("Assistant", "mcp", &hash, 0)
-            .unwrap()
-    };
+    let made = server.commands.connect("Assistant", "mcp").unwrap();
     let assign = |amount: i64| {
         let body = json!({"category": "Groceries", "add": amount});
-        server.ask("of-the-app", "POST", "/v1/assign", &body)
+        server.ask(&made.token, "POST", "/v1/assign", &body)
     };
     assert_eq!(assign(10).0, 200);
     let (status, refusal) = assign(6000);
     assert_eq!((status, &refusal["code"]), (403, &json!("over_limit")));
-    let (status, _) = server.ask("of-the-app", "GET", "/v1/admin", &Value::Null);
+    let (status, _) = server.ask(&made.token, "GET", "/v1/admin", &Value::Null);
     assert_eq!(status, 403);
 
-    server.commands.store().revoke_connection(id, 1).unwrap();
+    let path = format!("/v1/admin/connections/{}", made.id);
+    let revoked = server.send("DELETE", &path, &Value::Null);
+    assert_eq!(revoked["did"], "Revoked Assistant");
     assert_eq!(assign(10).0, 401);
     let latest = &server.get("/v1/changes?limit=1")["changes"][0];
     assert_eq!(latest["did"], "Assigned 10.00 to Groceries");
@@ -262,4 +261,45 @@ fn a_server_that_stops_ends_its_streams() {
     let events = server.follow(None);
     server.stop();
     assert_eq!(events.count(), 0);
+}
+
+#[test]
+fn everything_can_be_taken_out() {
+    let server = Server::with_the_sample();
+    let whole = server.get("/v1/admin/export?format=json");
+    let budget = server.commands.budget();
+    let count = |of: &str| whole[of].as_array().unwrap().len();
+    assert_eq!(count("accounts"), budget.accounts().len());
+    assert_eq!(count("categories"), budget.categories().len());
+    assert_eq!(count("changes"), server.get("/v1/changes")["all"]);
+    let kept = server.get("/v1/admin/status");
+    let checked = server.commands.store().check().unwrap();
+    assert_eq!(count("transactions"), checked.transactions);
+    assert_eq!(kept["limits"]["amount"]["text"], "5\u{202f}000.00");
+
+    let files = kanz_commands::export::csv(&server.commands).unwrap();
+    let text = |name: &str| {
+        let (_, content) = files.iter().find(|(one, _)| *one == name).unwrap();
+        String::from_utf8(content.clone()).unwrap()
+    };
+    let transactions = text("transactions.csv");
+    assert!(transactions.contains(",2026-12-15,Cash,Marché central,,Everyday,Groceries,,-120.00,"));
+    assert!(text("accounts.csv").contains("Car loan,loan,no,no,-48500.00,interest,"));
+    let (status, _) = server.ask(TOKEN, "GET", "/v1/admin/export?format=csv", &Value::Null);
+    assert_eq!(status, 200);
+}
+
+#[test]
+fn a_copy_is_made_checked_and_counted() {
+    let server = Server::with_the_sample();
+    let copies = server.send("POST", "/v1/admin/backups", &json!({}));
+    assert_eq!(copies["copies"][0]["name"], "kanz-2026-12-15.db");
+    let copy = std::path::Path::new(copies["folder"].as_str().unwrap()).join("kanz-2026-12-15.db");
+    let store = kanz_store::Store::open(&copy).unwrap();
+    assert_eq!(store.check().unwrap().problems, Vec::<String>::new());
+    assert_eq!(*store.budget(), *server.commands.budget());
+    let status = server.get("/v1/admin/status");
+    let said = status["checked"]["text"].as_str().unwrap();
+    assert!(said.starts_with("Checked today at "), "{said}");
+    assert!(said.ends_with(", everything adds up"), "{said}");
 }

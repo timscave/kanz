@@ -3,22 +3,26 @@
 
 use std::future::Future;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
+use kanz_commands::admin::ADMIN;
 use kanz_commands::{ALL, Commands};
 use kanz_ops::Problem;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+mod admin;
 mod auth;
+pub mod client;
 mod events;
+mod idle;
 mod input;
 mod openapi;
 mod operations;
 mod page;
 mod refusal;
 
-pub use auth::{Caller, hash, new_token};
 pub use openapi::document;
 
 /// What every request works with.
@@ -29,6 +33,7 @@ pub(crate) struct Shared {
     commands: Arc<Commands>,
     token: String,
     events: events::Hub,
+    idle: idle::Idle,
 }
 
 impl std::ops::Deref for State {
@@ -74,8 +79,22 @@ impl Api {
                 commands,
                 token,
                 events,
+                idle: idle::Idle::new(),
             })),
             stop,
+        }
+    }
+
+    /// Ends when nobody asked anything and nobody followed the events for this long.
+    pub fn unused_for(&self, long: Duration) -> impl Future<Output = ()> + Send + use<> {
+        let state = self.state.clone();
+        async move {
+            while state.idle.since() < long {
+                tokio::time::sleep(long / 10).await;
+                if state.events.followers() > 0 {
+                    state.idle.asked();
+                }
+            }
         }
     }
 
@@ -88,7 +107,12 @@ impl Api {
             let path = format!("/v1{}", operation.definition.path);
             router = router.route(&path, operations::route(operation));
         }
+        for operation in ADMIN.iter() {
+            let path = format!("/v1{}", operation.definition.path);
+            router = router.route(&path, operations::admin_route(operation));
+        }
         router
+            .route("/v1/admin/export", axum::routing::get(admin::export))
             .fallback(page::serve)
             .layer(axum::middleware::from_fn_with_state(
                 self.state.clone(),

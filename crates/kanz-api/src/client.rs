@@ -1,0 +1,156 @@
+//! The other end of the API, for `kanz mcp` and the command line.
+
+use std::time::Duration;
+
+use kanz_ops::{Code, Definition, Method, Problem};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use ureq::http::Request;
+
+/// What `kanz serve` writes in `server.json`: how to reach it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Address {
+    pub pid: u32,
+    pub port: u16,
+    pub url: String,
+    pub token: String,
+    pub version: String,
+}
+
+pub struct Client {
+    agent: ureq::Agent,
+    url: String,
+    token: String,
+    /// What it says it is: `cli` or `mcp`.
+    door: &'static str,
+}
+
+/// Everything but letters, digits and `-._~`, as `%20`.
+fn escape(text: &str) -> String {
+    use std::fmt::Write;
+    let mut escaped = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            escaped.push(byte.into());
+        } else {
+            let _ = write!(escaped, "%{byte:02X}");
+        }
+    }
+    escaped
+}
+
+fn in_words(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Array(all) => all.iter().map(in_words).collect::<Vec<_>>().join(","),
+        other => other.to_string(),
+    }
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        // The server is on this machine, and its token must not reach a proxy.
+        .proxy(None)
+        .max_redirects(0)
+        .timeout_connect(Some(Duration::from_secs(2)))
+        .timeout_global(Some(Duration::from_secs(120)))
+        .build()
+        .into()
+}
+
+/// Whether a Kanz server answers there.
+pub fn answers(url: &str) -> bool {
+    let health = agent().get(format!("{url}/health")).call();
+    let health = health.and_then(|mut answer| answer.body_mut().read_to_string());
+    health
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .is_some_and(|health| health["app"] == "kanz")
+}
+
+impl Client {
+    pub fn new(url: String, token: String, door: &'static str) -> Self {
+        Self {
+            agent: agent(),
+            url,
+            token,
+            door,
+        }
+    }
+
+    /// Sends a request and gives the body of the answer.
+    pub fn ask(&self, method: &str, path: &str, body: Vec<u8>) -> Result<Vec<u8>, Problem> {
+        let lost = |error: ureq::Error| {
+            Problem::new(
+                Code::Internal,
+                format!("The server cannot be reached: {error}."),
+            )
+            .next("Try again. kanz status says whether it runs.")
+        };
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("{}{path}", self.url))
+            .header("authorization", format!("Bearer {}", self.token))
+            .header("content-type", "application/json")
+            .header("kanz-door", self.door)
+            .body(body)
+            .map_err(|error| lost(error.into()))?;
+        let mut answer = self.agent.run(request).map_err(lost)?;
+        let content = answer
+            .body_mut()
+            .with_config()
+            .limit(1 << 30)
+            .read_to_vec()
+            .map_err(lost)?;
+        if answer.status().is_success() {
+            return Ok(content);
+        }
+        Err(serde_json::from_slice(&content).unwrap_or_else(|_| {
+            let status = answer.status();
+            Problem::new(Code::Internal, format!("The server answered {status}."))
+        }))
+    }
+
+    /// Runs an operation at its route, each field where the route has it.
+    pub fn run(
+        &self,
+        definition: &Definition,
+        mut input: Map<String, Value>,
+    ) -> Result<Value, Problem> {
+        let mut path = String::from("/v1");
+        for part in definition.path.split('/').skip(1) {
+            path.push('/');
+            match part
+                .strip_prefix('{')
+                .and_then(|name| name.strip_suffix('}'))
+            {
+                Some(name) => {
+                    let value = input.remove(name).map(|value| in_words(&value));
+                    let value = value
+                        .filter(|value| !value.is_empty())
+                        .ok_or_else(|| Problem::invalid(format!("Say which {name}.")))?;
+                    path.push_str(&escape(&value));
+                }
+                None => path.push_str(part),
+            }
+        }
+        let body = if definition.method == Method::Get {
+            for (at, (name, value)) in input
+                .iter()
+                .filter(|(_, value)| !value.is_null())
+                .enumerate()
+            {
+                path.push(if at == 0 { '?' } else { '&' });
+                path.push_str(&format!("{}={}", escape(name), escape(&in_words(value))));
+            }
+            Vec::new()
+        } else {
+            Value::Object(input).to_string().into_bytes()
+        };
+        let answer = self.ask(definition.method.word(), &path, body)?;
+        serde_json::from_slice(&answer).map_err(|error| {
+            Problem::new(Code::Internal, format!("The answer is not JSON: {error}."))
+        })
+    }
+}

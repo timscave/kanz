@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+getrandom = "0.4"
 jiff.workspace = true
 kanz-core.workspace = true
 kanz-ops.workspace = true
@@ -17,6 +18,7 @@ rusqlite.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.11"
 
 [dev-dependencies]
 proptest.workspace = true

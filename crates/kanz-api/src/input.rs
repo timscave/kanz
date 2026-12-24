@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use kanz_commands::Operation;
 use kanz_ops::Problem;
 use serde_json::{Map, Value};
 
@@ -69,14 +68,13 @@ impl Kinds {
 }
 
 impl Fields {
-    pub(crate) fn of(operation: &Operation) -> Self {
-        let schema = operation.input_schema();
+    pub(crate) fn of(schema: &Value) -> Self {
         let fields = schema["properties"].as_object().into_iter().flatten();
         Self(
             fields
                 .map(|(name, field)| {
                     let mut kinds = Kinds::default();
-                    look(field, &schema, &mut kinds);
+                    look(field, schema, &mut kinds);
                     (name.clone(), kinds)
                 })
                 .collect(),
@@ -117,7 +115,9 @@ mod tests {
     fn read(name: &str, texts: &[(&str, &str)]) -> Value {
         let operation = kanz_commands::operation(name).unwrap();
         let texts = texts.iter().map(|&(a, b)| (a.to_owned(), b.to_owned()));
-        Fields::of(operation).read(b"", texts).unwrap()
+        Fields::of(&operation.input_schema())
+            .read(b"", texts)
+            .unwrap()
     }
 
     #[test]
@@ -146,7 +146,7 @@ mod tests {
     #[test]
     fn a_body_that_is_no_object_is_refused() {
         let operation = kanz_commands::operation("assign").unwrap();
-        let fields = Fields::of(operation);
+        let fields = Fields::of(&operation.input_schema());
         assert!(fields.read(b"[1]", []).is_err());
         assert!(fields.read(b"{", []).is_err());
     }

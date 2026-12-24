@@ -5,10 +5,8 @@ use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-pub use kanz_commands::Caller;
-use kanz_commands::Door;
+use kanz_commands::{Caller, Door, token_hash};
 use kanz_ops::{Code, Problem};
-use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use crate::State;
@@ -16,25 +14,6 @@ use crate::refusal::Refusal;
 
 /// A client says with it which door it is: `cli` or `mcp`.
 const DOOR: &str = "kanz-door";
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
-}
-
-pub fn new_token() -> String {
-    let mut bytes = [0; 32];
-    getrandom::fill(&mut bytes).expect("the system has random numbers");
-    hex(&bytes)
-}
-
-/// What the file keeps of a connected app's token.
-pub fn hash(token: &str) -> String {
-    hex(&Sha256::digest(token))
-}
 
 async fn caller(state: &State, headers: &HeaderMap) -> Result<Option<Caller>, Problem> {
     let header = |name| headers.get(name)?.to_str().ok();
@@ -54,7 +33,7 @@ async fn caller(state: &State, headers: &HeaderMap) -> Result<Option<Caller>, Pr
             connection: None,
         }));
     }
-    let hash = hash(token);
+    let hash = token_hash(token);
     let connected = state
         .run(move |commands| commands.connected(&hash))
         .await?
@@ -96,6 +75,7 @@ pub(crate) async fn check(
             .next("Do it in the app, or with kanz on the computer that has the budget.");
         return (axum::http::StatusCode::FORBIDDEN, axum::Json(refused)).into_response();
     }
+    state.idle.asked();
     request.extensions_mut().insert(caller);
     next.run(request).await
 }

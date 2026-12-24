@@ -1,10 +1,11 @@
-//! The OpenAPI document, made from the registry.
+//! The OpenAPI document, made from the registry and the owner's own operations.
 
 use std::sync::LazyLock;
 
 use axum::response::Response;
-use kanz_commands::{ALL, Operation};
-use kanz_ops::{Method, Problem};
+use kanz_commands::ALL;
+use kanz_commands::admin::ADMIN;
+use kanz_ops::{Definition, Method, Problem};
 use serde_json::{Map, Value, json};
 
 use crate::operations::json as answer;
@@ -53,9 +54,12 @@ fn named(schema: Value, name: Option<&str>, types: &mut Map<String, Value>) -> V
     }
 }
 
-fn describe(operation: &Operation, types: &mut Map<String, Value>) -> Value {
-    let definition = operation.definition;
-    let mut input = operation.input_schema();
+fn describe(
+    definition: Definition,
+    mut input: Value,
+    output: Value,
+    types: &mut Map<String, Value>,
+) -> Value {
     let in_path: Vec<&str> = definition
         .path
         .split('/')
@@ -97,7 +101,7 @@ fn describe(operation: &Operation, types: &mut Map<String, Value>) -> Value {
             "200": {
                 "description": "What it answers.",
                 "content": {"application/json": {
-                    "schema": named(operation.output_schema(), None, types),
+                    "schema": named(output, None, types),
                 }},
             },
             "4XX": {"$ref": "#/components/responses/Refused"},
@@ -124,12 +128,27 @@ fn describe(operation: &Operation, types: &mut Map<String, Value>) -> Value {
 pub fn document() -> Value {
     let mut types = Map::new();
     let mut paths = Map::new();
-    for operation in ALL.iter() {
-        let definition = operation.definition;
+    let mut add = |definition: Definition, described: Value| {
         let path = paths
             .entry(format!("/v1{}", definition.path))
             .or_insert_with(|| json!({}));
-        path[definition.method.word().to_lowercase()] = describe(operation, &mut types);
+        path[definition.method.word().to_lowercase()] = described;
+    };
+    for one in ALL.iter() {
+        let (input, output) = (one.input_schema(), one.output_schema());
+        add(
+            one.definition,
+            describe(one.definition, input, output, &mut types),
+        );
+    }
+    for one in ADMIN.iter() {
+        let definition = one.definition;
+        let input = (definition.input)().to_value();
+        let output = definition.output.map(|output| output().to_value());
+        let mut described = describe(definition, input, output.unwrap_or_default(), &mut types);
+        // Only the owner's token is let in.
+        described["x-owner"] = json!(true);
+        add(definition, described);
     }
     let problem = named(
         schemars::schema_for!(Problem).to_value(),

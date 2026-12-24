@@ -157,6 +157,20 @@
           }
         ]
       },
+      "AddConnectionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "What to call it: \"Spreadsheet script\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "AddConnectionInput",
+        "type": "object"
+      },
       "AddTransactionInput": {
         "additionalProperties": false,
         "properties": {
@@ -312,6 +326,13 @@
         ],
         "type": "string"
       },
+      "Array_of_LogEntry": {
+        "items": {
+          "$ref": "#/components/schemas/LogEntry"
+        },
+        "title": "Array_of_LogEntry",
+        "type": "array"
+      },
       "AssignInput": {
         "additionalProperties": false,
         "properties": {
@@ -408,6 +429,55 @@
           }
         },
         "title": "AssignInput",
+        "type": "object"
+      },
+      "Backup": {
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "date": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "name": {
+            "description": "The name of the file.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "date",
+          "bytes"
+        ],
+        "type": "object"
+      },
+      "Backups": {
+        "properties": {
+          "copies": {
+            "description": "The newest first.",
+            "items": {
+              "$ref": "#/components/schemas/Backup"
+            },
+            "type": "array"
+          },
+          "folder": {
+            "type": "string"
+          },
+          "kept": {
+            "description": "How many are kept.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "folder",
+          "kept",
+          "copies"
+        ],
+        "title": "Backups",
         "type": "object"
       },
       "Candidate": {
@@ -700,6 +770,40 @@
         ],
         "type": "object"
       },
+      "CheckBooksInput": {
+        "additionalProperties": false,
+        "title": "Nothing",
+        "type": "object"
+      },
+      "Checked": {
+        "properties": {
+          "fine": {
+            "type": "boolean"
+          },
+          "problems": {
+            "description": "What is wrong, each in a sentence.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "text": {
+            "description": "\"Checked today at 09:00, everything adds up\".",
+            "type": "string"
+          },
+          "when": {
+            "$ref": "#/components/schemas/Moment"
+          }
+        },
+        "required": [
+          "when",
+          "fine",
+          "text",
+          "problems"
+        ],
+        "title": "Checked",
+        "type": "object"
+      },
       "Choice": {
         "description": "What to do with the later changes that depend on the one to undo.",
         "oneOf": [
@@ -838,6 +942,57 @@
         "required": [
           "count",
           "spent"
+        ],
+        "type": "object"
+      },
+      "ConnectAssistantInput": {
+        "additionalProperties": false,
+        "title": "Nothing",
+        "type": "object"
+      },
+      "Connection": {
+        "properties": {
+          "created": {
+            "$ref": "#/components/schemas/Moment"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "`mcp` for an assistant, `token` for a script.",
+            "type": "string"
+          },
+          "last_used": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Moment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Moment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was cut off. It cannot come back: connect it again."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "created"
         ],
         "type": "object"
       },
@@ -1065,6 +1220,18 @@
           "received"
         ],
         "type": "string"
+      },
+      "Done": {
+        "properties": {
+          "did": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "did"
+        ],
+        "title": "Done",
+        "type": "object"
       },
       "EditTransactionInput": {
         "additionalProperties": false,
@@ -1635,6 +1802,11 @@
         "title": "FundTargetsInput",
         "type": "object"
       },
+      "GetAdminLogInput": {
+        "additionalProperties": false,
+        "title": "Nothing",
+        "type": "object"
+      },
       "GetCategoryInput": {
         "additionalProperties": false,
         "properties": {
@@ -1740,6 +1912,11 @@
       },
       "GetSetupInput": {
         "description": "The input of an operation that asks for nothing.",
+        "title": "Nothing",
+        "type": "object"
+      },
+      "GetStatusInput": {
+        "additionalProperties": false,
         "title": "Nothing",
         "type": "object"
       },
@@ -1964,6 +2141,31 @@
             "type": "string"
           }
         ]
+      },
+      "LimitsView": {
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/Amount",
+            "description": "The most money one change may move."
+          },
+          "changes_an_hour": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lines": {
+            "description": "The most transactions and assignments one change may touch.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "amount",
+          "lines",
+          "changes_an_hour"
+        ],
+        "type": "object"
       },
       "LineView": {
         "properties": {
@@ -2378,6 +2580,26 @@
         "title": "LoanView",
         "type": "object"
       },
+      "LogEntry": {
+        "properties": {
+          "did": {
+            "type": "string"
+          },
+          "when": {
+            "$ref": "#/components/schemas/Moment"
+          }
+        },
+        "required": [
+          "when",
+          "did"
+        ],
+        "type": "object"
+      },
+      "MakeBackupInput": {
+        "additionalProperties": false,
+        "title": "Nothing",
+        "type": "object"
+      },
       "ManageSetupInput": {
         "additionalProperties": false,
         "properties": {
@@ -2584,6 +2806,24 @@
           "transactions"
         ],
         "title": "MarkClearedInput",
+        "type": "object"
+      },
+      "Moment": {
+        "description": "A moment, as a sentence has it: \"today at 09:12\", \"yesterday at 19:30\", \"2 Dec at 08:00\".",
+        "properties": {
+          "at": {
+            "description": "Seconds since 1970.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "text"
+        ],
         "type": "object"
       },
       "Month": {
@@ -2810,6 +3050,28 @@
         ],
         "description": "A record, by its number or its name."
       },
+      "NewConnection": {
+        "properties": {
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "token": {
+            "description": "Shown this once: the budget keeps only its hash.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "token"
+        ],
+        "title": "NewConnection",
+        "type": "object"
+      },
       "NextStep": {
         "description": "The operation that takes a change back, or puts it back.",
         "properties": {
@@ -2852,6 +3114,11 @@
             "type": "string"
           }
         ]
+      },
+      "OpenBackupsInput": {
+        "additionalProperties": false,
+        "title": "Nothing",
+        "type": "object"
       },
       "Overview": {
         "properties": {
@@ -3341,6 +3608,21 @@
           "transaction"
         ],
         "title": "RestoreTransactionInput",
+        "type": "object"
+      },
+      "RevokeConnectionInput": {
+        "additionalProperties": false,
+        "properties": {
+          "connection": {
+            "description": "Its number.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "connection"
+        ],
+        "title": "RevokeConnectionInput",
         "type": "object"
       },
       "SearchInput": {
@@ -4185,6 +4467,77 @@
         "title": "StartBudgetInput",
         "type": "object"
       },
+      "Status": {
+        "properties": {
+          "backups": {
+            "$ref": "#/components/schemas/Backups"
+          },
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "changes": {
+            "description": "How many times the budget changed.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "checked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Checked"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last check of the books. A copy is checked each day."
+          },
+          "connections": {
+            "description": "The newest first, revoked ones included.",
+            "items": {
+              "$ref": "#/components/schemas/Connection"
+            },
+            "type": "array"
+          },
+          "file": {
+            "type": "string"
+          },
+          "file_version": {
+            "description": "Of the file's tables.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_change": {
+            "description": "The latest change, in a sentence.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limits": {
+            "$ref": "#/components/schemas/LimitsView"
+          },
+          "version": {
+            "description": "Of Kanz.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "file",
+          "bytes",
+          "file_version",
+          "changes",
+          "connections",
+          "limits",
+          "backups"
+        ],
+        "title": "Status",
+        "type": "object"
+      },
       "StripPart": {
         "description": "One part of the month's strip.",
         "properties": {
@@ -4945,6 +5298,296 @@
           "$ref": "#/components/schemas/ReconcileInput"
         },
         "x-kind": "write"
+      }
+    },
+    "/v1/admin/assistant": {
+      "post": {
+        "description": "Lets `kanz mcp` in, with a token of its own. An earlier one stops working.",
+        "operationId": "connect_assistant",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectAssistantInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Connect the assistant on this computer",
+        "x-input": {
+          "$ref": "#/components/schemas/ConnectAssistantInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
+      }
+    },
+    "/v1/admin/backups": {
+      "post": {
+        "description": "Makes today's copy of the budget again.",
+        "operationId": "make_backup",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeBackupInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Backups"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Copy the budget now",
+        "x-input": {
+          "$ref": "#/components/schemas/MakeBackupInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
+      }
+    },
+    "/v1/admin/backups/open": {
+      "post": {
+        "description": "Opens the folder in the file manager of the computer that has the budget.",
+        "operationId": "open_backups",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenBackupsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Open the folder of the copies",
+        "x-input": {
+          "$ref": "#/components/schemas/OpenBackupsInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
+      }
+    },
+    "/v1/admin/check": {
+      "post": {
+        "description": "Works every month out again from the change log, and compares.",
+        "operationId": "check_books",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckBooksInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Checked"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Check the books",
+        "x-input": {
+          "$ref": "#/components/schemas/CheckBooksInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
+      }
+    },
+    "/v1/admin/connections": {
+      "post": {
+        "description": "Makes a token for a script or an app. It is shown once.",
+        "operationId": "add_connection",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddConnectionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewConnection"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Connect an app",
+        "x-input": {
+          "$ref": "#/components/schemas/AddConnectionInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
+      }
+    },
+    "/v1/admin/connections/{connection}": {
+      "delete": {
+        "description": "Cuts a connected app off at once. What it changed stays and can be undone.",
+        "operationId": "revoke_connection",
+        "parameters": [
+          {
+            "description": "Its number.",
+            "in": "path",
+            "name": "connection",
+            "required": true,
+            "schema": {
+              "description": "Its number.",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeConnectionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Revoke",
+        "x-input": {
+          "$ref": "#/components/schemas/RevokeConnectionInput"
+        },
+        "x-kind": "destructive",
+        "x-owner": true
+      }
+    },
+    "/v1/admin/log": {
+      "get": {
+        "description": "What was done here, newest first. It is apart from History and cannot be undone.",
+        "operationId": "get_admin_log",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Array_of_LogEntry"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Admin log",
+        "x-input": {
+          "$ref": "#/components/schemas/GetAdminLogInput"
+        },
+        "x-kind": "read",
+        "x-owner": true
+      }
+    },
+    "/v1/admin/status": {
+      "get": {
+        "description": "The file, the connected apps, the limits, the last check and the copies.",
+        "operationId": "get_status",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Status",
+        "x-input": {
+          "$ref": "#/components/schemas/GetStatusInput"
+        },
+        "x-kind": "read",
+        "x-owner": true
       }
     },
     "/v1/assign": {

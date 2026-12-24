@@ -63,12 +63,9 @@ impl Server {
             body.to_string().into_bytes()
         };
         let mut answer = self.agent.run(request.body(body).unwrap()).unwrap();
-        let text = answer
-            .body_mut()
-            .with_config()
-            .limit(100_000_000)
-            .read_to_string()
-            .unwrap();
+        let body = answer.body_mut().with_config().limit(100_000_000);
+        let body = body.read_to_vec().unwrap();
+        let text = String::from_utf8_lossy(&body).into_owned();
         (
             answer.status().as_u16(),
             serde_json::from_str(&text).unwrap_or(Value::String(text)),

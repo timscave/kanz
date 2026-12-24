@@ -55,6 +55,10 @@ impl Hub {
         }
     }
 
+    pub(crate) fn followers(&self) -> usize {
+        self.sender.receiver_count()
+    }
+
     pub(crate) fn follow(&self, commands: &Commands) {
         let sender = self.sender.clone();
         commands.follow(move |published| {
@@ -185,18 +189,20 @@ pub(crate) async fn stream(
         .into_response())
 }
 
-/// Tells the clients when it is another day, after the interest of that day is in.
+/// Does what is due once a day, and tells the clients when it is another one.
 pub(crate) async fn days(state: State) {
-    let mut today = state.commands.clock().now().today;
+    let mut told = state.commands.clock().now().today;
+    let mut done = None;
     loop {
-        tokio::time::sleep(LOOK).await;
         let now = state.commands.clock().now().today;
-        if now == today {
-            continue;
+        // Until it has worked: a disk that is full may be emptied.
+        if done != Some(now) && state.run(Commands::daily).await.is_ok() {
+            done = Some(now);
         }
-        if state.run(Commands::new_day).await.is_ok() {
-            today = now;
+        if now != told {
+            told = now;
             let _ = state.events.sender.send(Sent::Day(now));
         }
+        tokio::time::sleep(LOOK).await;
     }
 }

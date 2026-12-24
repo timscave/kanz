@@ -94,6 +94,8 @@ pub struct Commands {
     follower: OnceLock<Follower>,
     /// The day interest was last looked at.
     looked: Mutex<Option<Date>>,
+    /// One copy of the file is made at a time.
+    pub(crate) copying: Mutex<()>,
 }
 
 /// The budget and its register at one version.
@@ -109,7 +111,7 @@ const READERS_KEPT: usize = 4;
 const MOST_MISSED: u32 = 500;
 const HOUR: i64 = 3600;
 
-fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -137,6 +139,7 @@ impl Commands {
             readers: Mutex::new(Vec::new()),
             follower: OnceLock::new(),
             looked: Mutex::new(None),
+            copying: Mutex::new(()),
         })
     }
 
@@ -184,9 +187,18 @@ impl Commands {
         Ok(problems)
     }
 
-    /// The app that a token belongs to, by the token's hash. None for one that was revoked.
+    /// The app that a token belongs to, by the token's hash. None for one that was revoked. Notes
+    /// that it was used, at most once a minute.
     pub fn connected(&self, token_hash: &str) -> Result<Option<Connected>, Problem> {
-        self.reading(|reading| find_connection(reading.sql, token_hash).map_err(problem))
+        let found =
+            self.reading(|reading| find_connection(reading.sql, token_hash).map_err(problem))?;
+        if let Some(one) = &found {
+            let now = self.clock.now().at;
+            if one.last_used.is_none_or(|at| now - at >= 60) {
+                self.store().use_connection(one.id, now).map_err(problem)?;
+            }
+        }
+        Ok(found)
     }
 
     pub fn start(&self) -> Result<Start, Problem> {
@@ -252,7 +264,7 @@ impl Commands {
     }
 
     /// Runs a read on the file and the budget of one same version.
-    fn reading<T>(
+    pub(crate) fn reading<T>(
         &self,
         read: impl FnOnce(&Reading<'_>) -> Result<T, Problem>,
     ) -> Result<T, Problem> {

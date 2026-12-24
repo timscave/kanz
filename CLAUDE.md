@@ -43,6 +43,11 @@ first change.**
 | `cd ui && npm run dev:mock` | The page with the sample budget, no server; every part is at `#/gallery` |
 | `cd ui && npm run lint`, `typecheck`, `test`, `build` | The page's checks, and its build in `ui/dist` |
 | `cd ui && npm run compare -- budget` | Lays a screen over its mock (needs Chromium): see `docs/architecture/ui.md` |
+| `npm run dev --prefix desktop` | Builds the server, the page and the shell, and opens the app with its data in `.dev-home/` |
+| `npm run smoke --prefix desktop` | Opens the app without a screen and checks it; `-- --fake` uses stand-ins for the server and the page |
+| `npm run package --prefix desktop` | Builds the AppImage and the .deb in `desktop/out/` |
+| `desktop/scripts/package-smoke.sh` | Opens both packages on a clean Ubuntu with no network (needs docker) |
+| `desktop/scripts/icon.sh` | Draws the icon's PNGs from `docs/design/logo.svg` (needs `rsvg-convert`) |
 
 A new crate under `crates/` is picked up with no change to the scripts. New commands are listed here
 by the issues that create them.

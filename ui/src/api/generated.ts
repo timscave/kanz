@@ -137,14 +137,22 @@ export interface CategoryView {
 
 export interface ChangeDetail {
   readonly change: ChangeView;
+  /** What can be done about those. */
+  readonly choices: readonly ChoiceView[];
   /** The later changes that depend on it, newest first. */
   readonly depends: readonly LaterChange[];
   /** What it set on each record, 50 at most. */
   readonly details: readonly Detail[];
   /** What it did to the figures when it was made. */
   readonly effect?: Effect | null;
+  /** "Ready to assign stayed at 1 250.00." Nothing when it changed. */
+  readonly stayed?: string | null;
   /** What undoing it does, or redoing it when it is undone, in a sentence. */
   readonly taking_back: string;
+  /** The start of its sentence: "Moved 300.00". */
+  readonly title: string;
+  /** The rest of it, and when: "From Eating out to Groceries. Today at 08:40." */
+  readonly words: string;
 }
 
 export interface ChangeList {
@@ -154,9 +162,18 @@ export interface ChangeList {
   readonly budget: number;
   /** Newest first. */
   readonly changes: readonly ChangeView[];
+  /** Every month since the first change, newest first. */
+  readonly months: readonly ChangeMonth[];
   /** The offset of the next page. Nothing on the last one. */
   readonly next?: number | null;
   readonly transactions: number;
+}
+
+/** A month that changes can be listed of. */
+export interface ChangeMonth {
+  readonly month: Month;
+  /** "December", or "December 2025" of another year. */
+  readonly title: string;
 }
 
 /** A change as History shows it. */
@@ -192,6 +209,13 @@ export interface Checked {
 
 /** What to do with the later changes that depend on the one to undo. */
 export type Choice = "undo_later" | "balance";
+
+/** A way to undo a change that later ones depend on. */
+export interface ChoiceView {
+  readonly choice: Choice;
+  /** What it would do, in a sentence. */
+  readonly would: string;
+}
 
 export type Cleared = "uncleared" | "cleared" | "reconciled";
 
@@ -459,6 +483,10 @@ export interface IncomeReport {
   readonly average_left?: Amount | null;
   /** Oldest first. */
   readonly months: readonly IncomeRow[];
+  /** The periods of this length, from this month back to the first one of the budget. */
+  readonly periods: readonly Period[];
+  /** What that figure is: "left over in an average month, from July to November." Without a full month it is about the last one: "left over in December so far." */
+  readonly said: string;
   /** "Jul to Dec 2026". */
   readonly title: string;
 }
@@ -508,6 +536,8 @@ export interface ListChangesInput {
   readonly area?: Area | null;
   /** How many to answer with, 50 when left out and 500 at most. */
   readonly limit?: number | null;
+  /** Only changes made in this month. */
+  readonly month?: Month | null;
   /** How many to skip, for the next page. */
   readonly offset?: number | null;
   /** Words of the sentence. */
@@ -763,6 +793,13 @@ export interface PastMonth {
   readonly name: string;
 }
 
+/** Months that a report can be asked for. */
+export interface Period {
+  readonly last: Month;
+  /** "Jul to Dec 2026". */
+  readonly title: string;
+}
+
 export interface PinCategoryInput {
   readonly category: Named;
   /** False takes it off Home. */
@@ -960,8 +997,12 @@ export interface SpendingReport {
   /** Nothing for all spending. */
   readonly group?: Reference | null;
   readonly months: readonly MonthName[];
+  /** The periods of this length, from this month back to the first one of the budget. */
+  readonly periods: readonly Period[];
   /** Its groups or its categories. The most spent in the last month first. */
   readonly rows: readonly SpendingRow[];
+  /** What the figure of each month is: "Spent in Everyday in December so far." */
+  readonly said: readonly string[];
   /** "Jul to Dec 2026". */
   readonly title: string;
   /** Everything in the report, month by month. */

@@ -26,6 +26,8 @@ pub enum StoreError {
     InTheWay(Vec<ChangeHead>),
     /// A balancing change cannot take back what this one did.
     NoBalance,
+    /// More changes would go with it than were asked for.
+    TooMany,
     UnknownChange(Id),
     AlreadyUndone(Box<ChangeHead>),
     NotUndone(Box<ChangeHead>),
@@ -48,6 +50,7 @@ impl fmt::Display for StoreError {
             Self::Depends(_) => write!(f, "later changes depend on it"),
             Self::InTheWay(_) => write!(f, "changes made since are in the way"),
             Self::NoBalance => write!(f, "a balancing change cannot take it back"),
+            Self::TooMany => write!(f, "too many changes would go with it"),
             Self::UnknownChange(id) => write!(f, "there is no change {id}"),
             Self::AlreadyUndone(_) => write!(f, "it is undone already"),
             Self::NotUndone(_) => write!(f, "it is not undone"),

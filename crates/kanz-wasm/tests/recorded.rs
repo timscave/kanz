@@ -23,7 +23,7 @@ const PAGE: u64 = 500;
 struct Recorded {
     name: String,
     input: Map<String, Value>,
-    /// The call is made once for each account, category or change, whose number goes in the field of
+    /// The call is made once for each account, group, category or change, whose number goes in the field of
     /// that name.
     #[serde(default)]
     each: Option<String>,
@@ -91,6 +91,7 @@ fn numbers(commands: &Commands, of: &str) -> Vec<Value> {
     let budget = commands.budget();
     match of {
         "account" => budget.accounts().iter().map(|one| json!(one.id)).collect(),
+        "group" => budget.groups().iter().map(|one| json!(one.id)).collect(),
         "category" => budget
             .categories()
             .iter()

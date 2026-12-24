@@ -29,6 +29,9 @@ live in `kanz-commands`.
 the version of the budget. Only the ones to show are read from the file. That is what keeps a search
 of 30 000 at about a millisecond.
 
+`get_change` tells what taking the change back would do by planning it. A change that hundreds of
+later ones lean on is not planned past the first 25: the choices are there, without their figures.
+
 ## Names
 
 Accounts, groups, categories and payees are named by their number or by what a person types. Case

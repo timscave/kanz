@@ -621,6 +621,13 @@
           "change": {
             "$ref": "#/components/schemas/ChangeView"
           },
+          "choices": {
+            "description": "What can be done about those.",
+            "items": {
+              "$ref": "#/components/schemas/ChoiceView"
+            },
+            "type": "array"
+          },
           "depends": {
             "description": "The later changes that depend on it, newest first.",
             "items": {
@@ -646,16 +653,34 @@
             ],
             "description": "What it did to the figures when it was made."
           },
+          "stayed": {
+            "description": "\"Ready to assign stayed at 1 250.00.\" Nothing when it changed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "taking_back": {
             "description": "What undoing it does, or redoing it when it is undone, in a sentence.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The start of its sentence: \"Moved 300.00\".",
+            "type": "string"
+          },
+          "words": {
+            "description": "The rest of it, and when: \"From Eating out to Groceries. Today at 08:40.\"",
             "type": "string"
           }
         },
         "required": [
           "change",
+          "title",
+          "words",
           "details",
           "taking_back",
-          "depends"
+          "depends",
+          "choices"
         ],
         "title": "ChangeDetail",
         "type": "object"
@@ -685,6 +710,13 @@
             },
             "type": "array"
           },
+          "months": {
+            "description": "Every month since the first change, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ChangeMonth"
+            },
+            "type": "array"
+          },
           "next": {
             "description": "The offset of the next page. Nothing on the last one.",
             "format": "uint32",
@@ -705,9 +737,27 @@
           "transactions",
           "budget",
           "accounts",
+          "months",
           "changes"
         ],
         "title": "ChangeList",
+        "type": "object"
+      },
+      "ChangeMonth": {
+        "description": "A month that changes can be listed of.",
+        "properties": {
+          "month": {
+            "$ref": "#/components/schemas/Month"
+          },
+          "title": {
+            "description": "\"December\", or \"December 2025\" of another year.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "title"
+        ],
         "type": "object"
       },
       "ChangeView": {
@@ -818,6 +868,23 @@
             "type": "string"
           }
         ]
+      },
+      "ChoiceView": {
+        "description": "A way to undo a change that later ones depend on.",
+        "properties": {
+          "choice": {
+            "$ref": "#/components/schemas/Choice"
+          },
+          "would": {
+            "description": "What it would do, in a sentence.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "choice",
+          "would"
+        ],
+        "type": "object"
       },
       "Cleared": {
         "oneOf": [
@@ -2046,6 +2113,17 @@
             },
             "type": "array"
           },
+          "periods": {
+            "description": "The periods of this length, from this month back to the first one of the budget.",
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            },
+            "type": "array"
+          },
+          "said": {
+            "description": "What that figure is: \"left over in an average month, from July to November.\" Without a full\nmonth it is about the last one: \"left over in December so far.\"",
+            "type": "string"
+          },
           "title": {
             "description": "\"Jul to Dec 2026\".",
             "type": "string"
@@ -2053,7 +2131,9 @@
         },
         "required": [
           "title",
-          "months"
+          "months",
+          "periods",
+          "said"
         ],
         "title": "IncomeReport",
         "type": "object"
@@ -2221,6 +2301,17 @@
               "integer",
               "null"
             ]
+          },
+          "month": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Month"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only changes made in this month."
           },
           "offset": {
             "description": "How many to skip, for the next page.",
@@ -3239,6 +3330,23 @@
         ],
         "type": "object"
       },
+      "Period": {
+        "description": "Months that a report can be asked for.",
+        "properties": {
+          "last": {
+            "$ref": "#/components/schemas/Month"
+          },
+          "title": {
+            "description": "\"Jul to Dec 2026\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "last",
+          "title"
+        ],
+        "type": "object"
+      },
       "PinCategoryInput": {
         "additionalProperties": false,
         "properties": {
@@ -4253,10 +4361,24 @@
             },
             "type": "array"
           },
+          "periods": {
+            "description": "The periods of this length, from this month back to the first one of the budget.",
+            "items": {
+              "$ref": "#/components/schemas/Period"
+            },
+            "type": "array"
+          },
           "rows": {
             "description": "Its groups or its categories. The most spent in the last month first.",
             "items": {
               "$ref": "#/components/schemas/SpendingRow"
+            },
+            "type": "array"
+          },
+          "said": {
+            "description": "What the figure of each month is: \"Spent in Everyday in December so far.\"",
+            "items": {
+              "type": "string"
             },
             "type": "array"
           },
@@ -4272,6 +4394,8 @@
         "required": [
           "title",
           "months",
+          "periods",
+          "said",
           "total",
           "rows",
           "columns"
@@ -5852,6 +5976,23 @@
                 "integer",
                 "null"
               ]
+            }
+          },
+          {
+            "description": "Only changes made in this month.",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Month"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only changes made in this month."
             }
           },
           {

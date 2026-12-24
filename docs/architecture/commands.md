@@ -19,7 +19,8 @@ and the types of its input and result, whose schemas come from `schemars`.
   sentence.
 
 Neither touches a file or a clock. The page runs the same functions on its own copy of the budget
-(D13), so what it shows before the server answers is what the server will answer.
+(D13, `crates/kanz-wasm`), so what it shows before the server answers is what the server will answer.
+The schemas are the `schema` feature of `kanz-ops`, which the page leaves out.
 
 `find_transactions`, `list_changes`, `get_change`, `explain`, `undo` and `redo` need the file, and
 live in `kanz-commands`.

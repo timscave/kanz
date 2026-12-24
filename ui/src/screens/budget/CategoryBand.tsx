@@ -132,57 +132,63 @@ function AssignLeaves(props: { category: number; month: string; text: string }) 
   return <Leaves of={useAssignPreview(props.category, props.month, props.text)} />;
 }
 
-interface WhatToDoProps {
+interface SettleProps {
   readonly detail: CategoryDetail;
+  /** Does what a button says: the button may go with it. */
   readonly act: (write: () => void) => void;
-  readonly onOther: () => void;
-  /** What the open form would leave, in the place of what happens without it. */
-  readonly children: ReactNode;
+  /** What an open form would leave, in the place of what happens without it. */
+  readonly children?: ReactNode;
+}
+
+/** An overspent category: the ones that can cover it, and what happens when nobody does. */
+export function Cover(props: SettleProps & { readonly onOther: () => void }) {
+  const { detail, act, onOther, children } = props;
+  const { category, month, overspent, if_left, cover_from } = detail;
+  const run = useWrite();
+  const cover = (from: number) => () =>
+    act(() => run("cover_overspending", { category: category.id, from, month }));
+  return (
+    <div>
+      <Lead>Cover {overspent.text} from</Lead>
+      <Actions>
+        {cover_from.map(({ id, name, available }) => (
+          <Button key={id} figure={available.text} onClick={cover(id)}>
+            {name}
+          </Button>
+        ))}
+        <Button onClick={onOther}>Another category</Button>
+      </Actions>
+      {children || <Hint>{if_left}</Hint>}
+    </div>
+  );
+}
+
+/** A category whose target needs more this month. */
+export function Fund({ detail, act, children }: SettleProps) {
+  const { category, month } = detail;
+  const { id, to_fund } = category;
+  const run = useWrite();
+  const input = { categories: [id], month };
+  const preview = usePreview("fund_targets", input);
+  return (
+    <div>
+      <Lead need>{to_fund.text} more needed this month</Lead>
+      <Actions>
+        <Button onClick={() => act(() => run("fund_targets", input))}>
+          Fund this month, {to_fund.text}
+        </Button>
+      </Actions>
+      {children || <Leaves of={preview} />}
+    </div>
+  );
 }
 
 /** The middle of the band: what settles the category, or what it had before when nothing has to. */
-function WhatToDo({ detail, act, onOther, children }: WhatToDoProps) {
-  const { category, month, overspent, if_left, cover_from, history } = detail;
-  const { id, to_fund } = category;
-  const run = useWrite();
-  const fund = to_fund.milli > 0 ? { categories: [id], month } : undefined;
-  const funding = usePreview("fund_targets", fund);
-
-  if (overspent.milli > 0) {
-    return (
-      <div>
-        <Lead>Cover {overspent.text} from</Lead>
-        <Actions>
-          {cover_from.map((from) => (
-            <Button
-              key={from.id}
-              figure={from.available.text}
-              onClick={() =>
-                act(() => run("cover_overspending", { category: id, from: from.id, month }))
-              }
-            >
-              {from.name}
-            </Button>
-          ))}
-          <Button onClick={onOther}>Another category</Button>
-        </Actions>
-        {children || <Hint>{if_left}</Hint>}
-      </div>
-    );
-  }
-  if (fund) {
-    return (
-      <div>
-        <Lead need>{to_fund.text} more needed this month</Lead>
-        <Actions>
-          <Button onClick={() => act(() => run("fund_targets", fund))}>
-            Fund this month, {to_fund.text}
-          </Button>
-        </Actions>
-        {children || <Leaves of={funding} />}
-      </div>
-    );
-  }
+function WhatToDo(props: SettleProps & { readonly onOther: () => void }) {
+  const { detail, children } = props;
+  const { category, month, overspent, history } = detail;
+  if (overspent.milli > 0) return <Cover {...props} />;
+  if (category.to_fund.milli > 0) return <Fund {...props} />;
   const before = history.filter((one) => one.month < month).slice(0, MONTHS_BEFORE);
   return (
     <div>
@@ -222,14 +228,9 @@ const linesIn = (category: number, one: TransactionView) =>
       to: spendingAt({ open: one.id }),
     }));
 
-/** The month's transactions in the category, newest first. */
-function MonthLines({ category, month }: { readonly category: number; readonly month: MonthView }) {
-  const isNow = useToday().startsWith(month.month);
-  const { data, problem } = useRead("find_transactions", {
-    category,
-    month: month.month,
-    limit: LINES,
-  });
+/** The month's transactions in a category, newest first, and how many there are. */
+export function useMonthLines(category: number, month: string) {
+  const { data, problem } = useRead("find_transactions", { category, month, limit: LINES });
   const count = data?.count;
   const words =
     count === undefined
@@ -237,13 +238,16 @@ function MonthLines({ category, month }: { readonly category: number; readonly m
       : count === 0
         ? "No transactions"
         : `${count} transaction${count === 1 ? "" : "s"}`;
+  const lines = data?.transactions.flatMap((one) => linesIn(category, one)) ?? [];
+  return { words, lines, problem };
+}
+
+function MonthLines({ category, month }: { readonly category: number; readonly month: MonthView }) {
+  const isNow = useToday().startsWith(month.month);
+  const { words, lines, problem } = useMonthLines(category, month.month);
   return (
     <div className="month-lines">
-      <Lines
-        title={isNow ? "This month" : month.title}
-        words={words}
-        lines={data?.transactions.flatMap((one) => linesIn(category, one)) ?? []}
-      />
+      <Lines title={isNow ? "This month" : month.title} words={words} lines={lines} />
       {problem && <Hint>{problem.message}</Hint>}
     </div>
   );

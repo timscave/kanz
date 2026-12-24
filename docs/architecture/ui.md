@@ -217,6 +217,17 @@ A mock longer than the window has Settings lower than the page, which keeps it i
 What is open or chosen is in the address, so Back works and other screens can link to it. What is
 typed is not.
 
+### Home
+
+`/?open=cover-18` is what there is to do, with one thing open: `sort-` and a transaction, `cover-` or
+`fund-` and a category, `reconcile-` and an account.
+
+- `things.ts` puts the lists of `get_overview` in one, and remembers the place of what is open. When it
+  is settled, by a person or by another writer, what comes next takes its place.
+- `ToSettle.tsx` has the forms, which are those of the other screens: Cover, Fund and Move money are
+  Budget's, and the real balance is the one of an account.
+- The focus goes to the part beside the list when the button that was pressed goes away.
+
 ### Budget
 
 `screens/budget/`, at `/budget/2026-12?show=overspent&open=14`: the month, the filter and the category

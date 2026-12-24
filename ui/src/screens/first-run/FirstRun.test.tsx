@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { openApp } from "../../test/page";
@@ -10,7 +10,7 @@ test("a new budget is started from the keyboard, and Home is there at once", asy
   const { store } = await openApp("/", "new");
   expect(document.activeElement).toBe(field("Name"));
   await user.keyboard("Everyday account{Tab}2500.50{Enter}");
-  await screen.findByRole("heading", { level: 1, name: "Home" });
+  await screen.findByRole("heading", { level: 1, name: "Tuesday 15 December" });
   expect(screen.getByRole("link", { name: /Everyday account/ }).textContent).toContain(
     "2\u202f500.50",
   );
@@ -28,7 +28,8 @@ test("the amount is read in the format that was just chosen", async () => {
   await user.keyboard("1.234,56{Enter}");
   await user.type(field("What is in it today"), "1.234,56");
   await user.click(screen.getByRole("button", { name: "Start budgeting" }));
-  const account = await screen.findByRole("link", { name: /Current account/ });
+  const accounts = within(await screen.findByRole("navigation", { name: "Accounts" }));
+  const account = accounts.getByRole("link", { name: /Current account/ });
   expect(account.textContent).toContain("1.234,56");
 });
 
@@ -46,5 +47,5 @@ test("what is wrong is told at its field after a try, and goes once it is right"
   await user.clear(field("What is in it today"));
   expect(screen.queryByRole("alert")).toBeNull();
   await user.keyboard("{Enter}");
-  await screen.findByRole("heading", { level: 1, name: "Home" });
+  await screen.findByRole("heading", { level: 1, name: "Tuesday 15 December" });
 });

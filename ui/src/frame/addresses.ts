@@ -8,6 +8,9 @@ const withQuery = (path: string, fields: Readonly<Record<string, string | number
   return given.length > 0 ? `${path}?${query}` : path;
 };
 
+/** Home, with one of the things to do open: `cover-14`. */
+export const homeAt = (open?: string) => withQuery("/", { open });
+
 /** A month of Budget, with a category open in it. */
 export const budgetAt = (month?: string, open?: number) =>
   withQuery(month ? `/budget/${month}` : "/budget", { open });
@@ -45,6 +48,9 @@ export interface ReportsPlace {
   readonly last?: string;
 }
 export const reportsAt = (place: ReportsPlace = {}) => withQuery("/reports", { ...place });
+
+/** History, with a change open in it. */
+export const historyAt = (open?: number) => withQuery("/history", { open });
 
 /** An account, with a transaction or its reconciling open in it. */
 export const accountAt = (id: number, open?: number | "reconcile") =>

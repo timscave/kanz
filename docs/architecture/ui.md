@@ -306,7 +306,8 @@ around them.
 - `TransactionList.tsx` draws the lines in view. A date is written once for its day, and a screen
   reader is told it on every line. A line is chosen with the square before it, with Space, or with
   Shift and the arrows, and the band then has what can be done with all of them. The focus stays in
-  the list.
+  the list. A split shows its parts under it with a click on "Split, 2 categories" or with Right, and
+  Left puts them away. `under` of `VirtualList` tells how much room they take.
 - `OpenTransaction.tsx` asks for one transaction by its number when it is not among the lines that
   are loaded. A deleted one shows what it was, and Restore.
 - `TransactionForm.tsx` adds and edits. `frame/over/AddTransaction.tsx` opens it on every screen, and

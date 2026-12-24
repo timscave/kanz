@@ -8,7 +8,9 @@ const rows = async () =>
   within(await list())
     .getAllByRole("button")
     .map((row) => row.getAttribute("aria-labelledby"))
-    .map((id) => document.getElementById(id ?? "")?.textContent);
+    // A split has a button of its own in its row.
+    .filter((id) => id !== null)
+    .map((id) => document.getElementById(id)?.textContent);
 const row = (name: RegExp) => screen.findByRole("button", { name });
 const search = () => screen.getByRole<HTMLInputElement>("searchbox");
 const said = (text: string) =>
@@ -108,6 +110,40 @@ test("Enter opens a line, Esc closes it and the focus is back on it", async () =
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
   expect(document.activeElement).toBe(await row(/^Sun 13.*Café du coin/));
+});
+
+test("a split shows its parts in place, by mouse and by keyboard", async () => {
+  const user = userEvent.setup();
+  const { router } = await openApp("/spending");
+  const split = await row(/^Sat 12.*Supermarché.*Split, 2 categories/);
+  const next = await row(/^Sat 12.*Station service/);
+  const top = () => Number.parseFloat(next.closest("li")?.style.top ?? "");
+  const folded = top();
+  const parts = () => screen.queryByRole("list", { name: "Parts of Supermarché" });
+  expect(split.getAttribute("aria-expanded")).toBe("false");
+  expect(next.getAttribute("aria-expanded")).toBeNull();
+
+  const words = await screen.findByRole("button", { name: "Split, 2 categories" });
+  await user.click(words);
+  expect(split.getAttribute("aria-expanded")).toBe("true");
+  const lines = within(parts() as HTMLElement).getAllByRole("listitem");
+  expect(lines.map((one) => one.textContent)).toEqual(["Groceries−560.00", "Household−82.50"]);
+  expect(top()).toBeGreaterThan(folded);
+  expect(router.state.location.search).toBe("");
+  await user.click(words);
+  expect(parts()).toBeNull();
+  expect(top()).toBe(folded);
+
+  split.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(parts()).not.toBeNull();
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(next);
+  await user.keyboard("{ArrowRight}{ArrowUp}{ArrowLeft}");
+  expect(parts()).toBeNull();
+  expect(document.activeElement).toBe(split);
+  await user.keyboard("{Enter}");
+  await screen.findByRole("region", { name: "Supermarché" });
 });
 
 test("what another screen asked for is said in the bar, and can be taken off", async () => {

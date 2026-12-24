@@ -23,12 +23,14 @@ interface VirtualListProps<Item> {
   readonly label: string;
   readonly items: readonly Item[];
   readonly keyOf: (item: Item) => string | number;
-  /** Draws an item, as one `Row`. */
+  /** Draws an item, as one `Row`, with what `under` makes room for. */
   readonly row: (item: Item, index: number) => ReactNode;
   /** Whether a heading stands before this item. Asked of every item, so it must be quick. */
   readonly startsGroup?: (item: Item, previous: Item | undefined) => boolean;
   /** Draws that heading, `HEADING` high. */
   readonly heading?: (item: Item, index: number) => ReactNode;
+  /** How high what the item shows under its row is, in pixels. Asked of every item. */
+  readonly under?: (item: Item) => number;
   /** The item to have in view, such as the one open in the band. */
   readonly selected?: string | number;
   /** Called when the last lines come into view, for a list that has more. */
@@ -39,12 +41,13 @@ interface VirtualListProps<Item> {
 function measure<Item>(
   items: readonly Item[],
   startsGroup: ((item: Item, previous: Item | undefined) => boolean) | undefined,
+  under: ((item: Item) => number) | undefined,
 ): Float64Array {
   const tops = new Float64Array(items.length + 1);
   let top = 0;
   items.forEach((item, index) => {
     tops[index] = top;
-    top += ROW + (startsGroup?.(item, items[index - 1]) ? HEADING : 0);
+    top += ROW + (startsGroup?.(item, items[index - 1]) ? HEADING : 0) + (under?.(item) ?? 0);
   });
   tops[items.length] = top;
   return tops;
@@ -74,14 +77,14 @@ const scrollerOf = (element: Element): Element => {
  * Home and End walk it, and Enter opens a line.
  */
 export function VirtualList<Item>(props: VirtualListProps<Item>) {
-  const { label, items, keyOf, row, startsGroup, heading, selected, onEnd } = props;
+  const { label, items, keyOf, row, startsGroup, heading, under, selected, onEnd } = props;
   const list = useRef<HTMLUListElement>(null);
   const [view, setView] = useState({ top: 0, height: FIRST_HEIGHT });
   /** The line in the tab order. It is always drawn, so scrolling away never loses the focus. */
   const [stop, setStop] = useState(0);
   const [moved, setMoved] = useState(0);
 
-  const tops = useMemo(() => measure(items, startsGroup), [items, startsGroup]);
+  const tops = useMemo(() => measure(items, startsGroup, under), [items, startsGroup, under]);
   const height = tops[items.length] ?? 0;
 
   useLayoutEffect(() => {
@@ -129,22 +132,20 @@ export function VirtualList<Item>(props: VirtualListProps<Item>) {
     return drawn.map((index) => {
       const item = items[index];
       if (item === undefined) return null;
-      const top = tops[index] ?? 0;
-      const headed = (tops[index + 1] ?? 0) - top > ROW;
       return (
         <li
           key={keyOf(item)}
           data-index={index}
           aria-setsize={items.length}
           aria-posinset={index + 1}
-          style={{ top }}
+          style={{ top: tops[index] ?? 0 }}
         >
-          {headed && heading?.(item, index)}
+          {startsGroup?.(item, items[index - 1]) && heading?.(item, index)}
           {row(item, index)}
         </li>
       );
     });
-  }, [first, end, apart, items, tops, keyOf, heading, row]);
+  }, [first, end, apart, items, tops, keyOf, startsGroup, heading, row]);
 
   const rowOf = (index: number) => {
     const line = list.current?.querySelector(`[data-index="${index}"]`);

@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, type ReactNode, useContext } from "react";
 import type { Amount } from "../parts/types";
 
 export interface FrameAccount {
@@ -10,7 +10,11 @@ export interface FrameAccount {
 export interface FrameNotice {
   /** The number of the change, so that each notice has its own time. */
   readonly id: number;
+  /** What was done, or why it was not. */
   readonly did: string;
+  readonly refused?: boolean;
+  /** Takes it back. Without it the notice has no Undo. */
+  readonly onUndo?: () => void;
 }
 
 /** What the frame shows and what its buttons do. The store gives it, and the screens may read it. */
@@ -22,6 +26,8 @@ export interface FrameData {
   readonly undo?: string;
   readonly redo?: string;
   readonly notice?: FrameNotice;
+  /** What is open over the page, such as Search. */
+  readonly over?: ReactNode;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onDismissNotice: () => void;

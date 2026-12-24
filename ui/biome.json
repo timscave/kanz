@@ -1,6 +1,15 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "files": { "includes": ["**", "!!dist", "!!compare", "!src/styles/tokens.css"] },
+  "files": {
+    "includes": [
+      "**",
+      "!!dist",
+      "!!compare",
+      "!src/styles/tokens.css",
+      "!src/api/generated.ts",
+      "!src/mock/recorded"
+    ]
+  },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },
   "linter": {
     "rules": { "preset": "recommended", "style": { "noDescendingSpecificity": "off" } }

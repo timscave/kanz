@@ -1,25 +1,41 @@
 import "./styles/fonts.css";
 import "./styles/tokens.css";
 import "./styles/base.css";
-import { type ReactNode, StrictMode } from "react";
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createHashRouter } from "react-router";
+import rules from "../wasm/kanz.wasm?url";
 import { App } from "./App";
+import { EmptyState } from "./parts/EmptyState";
 import { routes } from "./routes";
+import { openStore } from "./store/open";
+import type { Store } from "./store/Store";
+import { httpServer } from "./store/server";
+
+/** After this long without a budget the page says what it waits for. */
+const PATIENCE = 1500;
 
 /** `npm run dev:mock` shows the sample budget. A build for use leaves it out. */
-async function app(): Promise<ReactNode> {
-  const router = createHashRouter(routes);
-  if (import.meta.env.MODE !== "mock") return <App router={router} />;
-  const { MockApp } = await import("./mock/MockApp");
-  return <MockApp router={router} />;
+async function open(): Promise<Store> {
+  if (import.meta.env.MODE !== "mock") return openStore(httpServer, rules);
+  return (await import("./mock/open")).openMock();
 }
 
-const root = document.getElementById("root");
-if (!root) throw new Error("index.html has no #root element");
+const element = document.getElementById("root");
+if (!element) throw new Error("index.html has no #root element");
+const root = createRoot(element);
+const waiting = setTimeout(
+  () => root.render(<EmptyState sentence="Waiting for the budget. Is Kanz running?" />),
+  PATIENCE,
+);
 // The font is in the bundle. With it there first, nothing moves after the first drawing.
 const weights = [400, 500, 600, 700].map((weight) =>
   document.fonts.load(`${weight} 16px "Barlow Semi Condensed"`),
 );
-const [page] = await Promise.all([app(), ...weights]);
-createRoot(root).render(<StrictMode>{page}</StrictMode>);
+const [store] = await Promise.all([open(), ...weights]);
+clearTimeout(waiting);
+root.render(
+  <StrictMode>
+    <App router={createHashRouter(routes)} store={store} />
+  </StrictMode>,
+);

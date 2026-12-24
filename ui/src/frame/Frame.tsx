@@ -48,10 +48,12 @@ export function Frame({ path, children }: FrameProps) {
         <Notice
           key={notice.id}
           did={notice.did}
-          onUndo={undo === undefined ? undefined : onUndo}
+          refused={notice.refused}
+          onUndo={notice.onUndo}
           onDismiss={onDismissNotice}
         />
       )}
+      {frame.over}
     </div>
   );
 }

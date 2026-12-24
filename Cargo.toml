@@ -48,3 +48,12 @@ opt-level = 3
 [profile.release]
 lto = "thin"
 codegen-units = 4
+
+# The rules in the page (`crates/kanz-wasm`): small, since it is loaded at every start.
+[profile.wasm]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -56,7 +56,9 @@ macro_rules! define_write {
                 kind: crate::Kind::$kind,
                 title: $title,
                 description: $description,
+                #[cfg(feature = "schema")]
                 input: || schemars::schema_for!($input),
+                #[cfg(feature = "schema")]
                 output: None,
             },
             plan: |input, context| $function(crate::read_input::<$input>(input)?, context),

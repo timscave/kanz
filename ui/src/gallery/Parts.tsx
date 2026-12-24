@@ -1,7 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { Page, PageHeader } from "../frame/Page";
-import { amount, categories, stripParts, totals, transactions } from "../mock/sample";
 import { Actions, Band, BandTitle, Facts, Hint, Lead, Lines } from "../parts/Band";
 import { Bar, Filters } from "../parts/Bar";
 import { Button, IconButton, WordButton } from "../parts/Button";
@@ -27,6 +26,7 @@ import { Square } from "../parts/Square";
 import { Strip } from "../parts/Strip";
 import { GoalTrack, Track, TrackWords } from "../parts/Track";
 import { HUES } from "../parts/types";
+import { amount, categories, stripParts, totals, transactions } from "./sample";
 import { SearchScene } from "./scenes/SearchScene";
 import "./Parts.css";
 

@@ -21,6 +21,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* What to do next has to be read whole. */
+.notice.refused {
+  width: max-content;
+  max-width: min(620px, calc(100vw - var(--sidebar) - 40px));
+  white-space: normal;
+}
 .notice .icon {
   color: var(--ondark);
 }

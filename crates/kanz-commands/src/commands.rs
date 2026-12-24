@@ -8,14 +8,17 @@ use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
 use kanz_store::log::{self, ApplicationHead};
 use kanz_store::{
     Act, ApplicationKind, Applied, ChangeHead, Connected, Entry, How, Keyed, Outcome, Store,
-    find_connection, open_reader,
+    StoreError, find_connection, open_reader,
 };
 use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::details::details;
-use crate::log::{ChangeDetail, Choice, GetChangeInput, RedoInput, UndoInput, store_area, view};
+use crate::log::{
+    ChangeDetail, Choice, ChoiceView, GetChangeInput, RedoInput, UndoInput, in_two, store_area,
+    view,
+};
 use crate::register::Register;
 use crate::registry::{Reading, Run, operation};
 use crate::{Clock, Door, Envelope, Limits, NextStep, SqlLedger, WriteResult, problem};
@@ -623,7 +626,24 @@ impl Commands {
             (store.preview_redo(id).ok(), Vec::new())
         };
         let taking_back = taking_back(&head, &budget, outcome.as_ref(), &depends, month);
+        let choices = if depends.is_empty() {
+            Vec::new()
+        } else {
+            choices(&store, id, month, now.today)
+        };
+        let change = view(head, &self.clock, now.today);
+        let (title, rest) = in_two(&change.did);
+        let when = format!("{} at {}.", change.day, change.time);
+        let stayed = effect.as_ref().and_then(|effect| {
+            let ready = &effect.ready_to_assign;
+            let text = || format!("Ready to assign stayed at {}.", ready.after.text);
+            (ready.before == ready.after).then(text)
+        });
         Ok(ChangeDetail {
+            title: title.to_owned(),
+            words: rest.map_or(when.clone(), |rest| format!("{rest} {when}")),
+            stayed,
+            choices,
             effect,
             details: details(&rows, &context),
             taking_back,
@@ -634,7 +654,7 @@ impl Commands {
                     did: later.did,
                 })
                 .collect(),
-            change: view(head, &self.clock, now.today),
+            change,
         })
     }
 }
@@ -743,6 +763,65 @@ fn again(
     }))
 }
 
+/// What a step from one budget to another does: "puts 300.00 back in Eating out".
+fn moves(before: &Budget, after: &Budget, month: kanz_core::Month) -> String {
+    let effect = effect(before, after, month, Vec::new());
+    let difference =
+        |one: &kanz_ops::Moved| (one.after.money() - one.before.money(), one.name.clone());
+    let moved: Vec<_> = effect
+        .categories
+        .iter()
+        .chain(&effect.accounts)
+        .map(difference)
+        .collect();
+    let more = moved
+        .iter()
+        .filter(|(by, _)| by.is_positive())
+        .max_by_key(|(by, _)| *by);
+    let less = moved.iter().min_by_key(|(by, _)| *by);
+    let format = before.format();
+    match (more, less) {
+        (Some((by, name)), _) => format!("puts {} back in {name}", format.money(*by)),
+        (None, Some((by, name))) => format!("takes {} out of {name}", format.money(by.abs())),
+        (None, None) => "moves no money".to_owned(),
+    }
+}
+
+/// The most changes that are tried out to say what undoing them would do.
+const TRIED: usize = 25;
+
+/// What can be done about the later changes that depend on one, and what each would do.
+fn choices(store: &Store, change: Id, month: kanz_core::Month, today: Date) -> Vec<ChoiceView> {
+    let budget = store.budget();
+    let try_out = |how| store.preview_undo_of(change, how, TRIED);
+    let mut choices = Vec::new();
+    let later = match try_out(How::WithLater) {
+        Ok(outcome) => {
+            let moves = moves(&budget, &outcome.budget, month);
+            Some(match outcome.heads.len().saturating_sub(1) {
+                1 => format!("One later change goes too. It {moves}."),
+                several => format!("{several} later changes go too. It {moves}."),
+            })
+        }
+        Err(StoreError::TooMany) => {
+            Some("Every later change that depends on it goes too.".to_owned())
+        }
+        Err(_) => None,
+    };
+    choices.extend(later.map(|would| ChoiceView {
+        choice: Choice::UndoLater,
+        would,
+    }));
+    if let Ok(outcome) = try_out(How::Balance(today)) {
+        let moves = moves(&budget, &outcome.budget, month);
+        choices.push(ChoiceView {
+            choice: Choice::Balance,
+            would: format!("The later changes stay. A new entry of today {moves}."),
+        });
+    }
+    choices
+}
+
 /// "Undoing puts 300.00 back in Eating out. Nothing after it depends on it."
 fn taking_back(
     head: &ChangeHead,
@@ -755,34 +834,7 @@ fn taking_back(
     if head.automatic && head.applied {
         return "The budget made this change itself.".to_owned();
     }
-    let first = outcome.map(|outcome| {
-        let effect = effect(budget, &outcome.budget, month, Vec::new());
-        let difference =
-            |one: &kanz_ops::Moved| (one.after.money() - one.before.money(), one.name.clone());
-        let moved: Vec<_> = effect
-            .categories
-            .iter()
-            .chain(&effect.accounts)
-            .map(difference)
-            .collect();
-        let more = moved
-            .iter()
-            .filter(|(by, _)| by.is_positive())
-            .max_by_key(|(by, _)| *by);
-        let less = moved.iter().min_by_key(|(by, _)| *by);
-        match (more, less) {
-            (Some((by, name)), _) => {
-                format!("{word} puts {} back in {name}.", budget.format().money(*by))
-            }
-            (None, Some((by, name))) => {
-                format!(
-                    "{word} takes {} out of {name}.",
-                    budget.format().money(by.abs())
-                )
-            }
-            (None, None) => format!("{word} moves no money."),
-        }
-    });
+    let first = outcome.map(|outcome| format!("{word} {}.", moves(budget, &outcome.budget, month)));
     let second = match depends.len() {
         0 if outcome.is_none() => "It cannot go back as things are.".to_owned(),
         0 => "Nothing after it depends on it.".to_owned(),

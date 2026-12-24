@@ -71,6 +71,8 @@ struct Taken<'a> {
     steps: Vec<Step>,
     /// The change that could not go.
     stuck: Option<Id>,
+    /// How many changes may go.
+    most: usize,
 }
 
 /// What one change needs to be undone or redone.
@@ -376,13 +378,18 @@ impl Store {
     /// Undoes a change. With [`How::WithLater`], the ones that depend on it go first, and each is
     /// an application of its own.
     pub fn undo(&mut self, change: Id, how: How, act: &Act) -> Result<Vec<Applied>> {
-        let steps = self.plan_undo(change, how)?;
+        let steps = self.plan_undo(change, how, usize::MAX)?;
         self.run(steps, act)
     }
 
     /// What an undo would leave, and the changes it would take back. Nothing is written.
     pub fn preview_undo(&self, change: Id, how: How) -> Result<Outcome> {
-        self.outcome(self.plan_undo(change, how)?)
+        self.outcome(self.plan_undo(change, how, usize::MAX)?)
+    }
+
+    /// The same, unless it would take back more than `most` changes: some take thousands with them.
+    pub fn preview_undo_of(&self, change: Id, how: How, most: usize) -> Result<Outcome> {
+        self.outcome(self.plan_undo(change, how, most)?)
     }
 
     /// Puts back a change that was undone.
@@ -398,7 +405,7 @@ impl Store {
 
     /// The changes made since that stand in the way of undoing this one, newest first.
     pub fn dependents(&self, change: Id) -> Result<Vec<ChangeHead>> {
-        match self.plan_undo(change, How::Alone) {
+        match self.plan_undo(change, How::Alone, usize::MAX) {
             Ok(_) | Err(StoreError::AlreadyUndone(_) | StoreError::InTheWay(_)) => Ok(Vec::new()),
             Err(StoreError::Depends(later)) => Ok(later),
             Err(error) => Err(error),
@@ -425,7 +432,7 @@ impl Store {
         })
     }
 
-    fn plan_undo(&self, change: Id, how: How) -> Result<Vec<Step>> {
+    fn plan_undo(&self, change: Id, how: How, most: usize) -> Result<Vec<Step>> {
         let head = log::head(&self.connection, change)?;
         if !head.applied {
             return Err(StoreError::AlreadyUndone(Box::new(head)));
@@ -445,6 +452,7 @@ impl Store {
                 seen: BTreeSet::from([change]),
                 steps: Vec::new(),
                 stuck: None,
+                most,
             };
             let mut taking = || {
                 for &one in &first {
@@ -471,6 +479,9 @@ impl Store {
     /// Adds the steps that undo a change, the ones that depend on it first.
     fn take_back(&self, taken: &mut Taken<'_>, head: &ChangeHead, how: How) -> Result<()> {
         taken.seen.insert(head.id);
+        if taken.seen.len() > taken.most {
+            return Err(StoreError::TooMany);
+        }
         let undo = (ApplicationKind::Undo, self.did_at(head)?);
         // One that was balanced left its records: the balance is lifted, then they go.
         let lift = (!head.applied).then_some((ApplicationKind::Redo, head.version));

@@ -39,6 +39,14 @@ pub struct MonthName {
     pub running: bool,
 }
 
+/// Months that a report can be asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Period {
+    pub last: Month,
+    /// "Jul to Dec 2026".
+    pub title: String,
+}
+
 /// A part of a month's column.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ColumnPart {
@@ -67,6 +75,10 @@ pub struct SpendingReport {
     /// "Jul to Dec 2026".
     pub title: String,
     pub months: Vec<MonthName>,
+    /// The periods of this length, from this month back to the first one of the budget.
+    pub periods: Vec<Period>,
+    /// What the figure of each month is: "Spent in Everyday in December so far."
+    pub said: Vec<String>,
     /// Nothing for all spending.
     pub group: Option<Reference>,
     pub category: Option<Reference>,
@@ -121,6 +133,34 @@ fn title(window: &Window) -> String {
         format!("{} to {last_text}", short_month(first))
     } else {
         format!("{} to {last_text}", kanz_core::short_month_and_year(first))
+    }
+}
+
+fn periods(count: usize, context: &Context<'_>) -> Vec<Period> {
+    let this = context.this_month();
+    let began = context
+        .budget
+        .months()
+        .next()
+        .map_or(this, |(month, _)| month);
+    let count = u8::try_from(count).unwrap_or(u8::MAX).max(1);
+    let back = |last: &Month| Some(last.plus(-i32::from(count)));
+    std::iter::successors(Some(this), back)
+        .take_while(|&last| last == this || last >= began)
+        .map(|last| Period {
+            last,
+            title: title(&Window::new(last, count, this, began)),
+        })
+        .collect()
+}
+
+/// "December so far", "December 2025".
+fn named(month: Month, context: &Context<'_>) -> String {
+    let this = context.this_month();
+    match month_name(month) {
+        name if month == this => format!("{name} so far"),
+        name if month.year() == this.year() => name.to_owned(),
+        _ => kanz_core::month_and_year(month),
     }
 }
 
@@ -216,9 +256,17 @@ fn spending_report(
         (None, Some(group)) => (group.id, group.name.as_str(), group.colour.as_str()),
         _ => (0, "All spending", ""),
     };
+    let place = match (one, within) {
+        (Some(one), _) => format!(" on {}", one.name),
+        (None, Some(group)) => format!(" in {}", group.name),
+        (None, None) => String::new(),
+    };
+    let said = |&month: &Month| format!("Spent{place} in {}.", named(month, context));
     Ok(SpendingReport {
         title: title(&window),
         months: names(&window, context),
+        periods: periods(window.months.len(), context),
+        said: window.months.iter().map(said).collect(),
         group: within.map(|group| Reference::new(group.id, &group.name)),
         category: one.map(|one| Reference::new(one.id, &one.name)),
         total: row(id, name, colour, &all),
@@ -291,8 +339,13 @@ pub struct IncomeReport {
     pub title: String,
     /// Oldest first.
     pub months: Vec<IncomeRow>,
+    /// The periods of this length, from this month back to the first one of the budget.
+    pub periods: Vec<Period>,
     /// What an average full month left.
     pub average_left: Option<Amount>,
+    /// What that figure is: "left over in an average month, from July to November." Without a full
+    /// month it is about the last one: "left over in December so far."
+    pub said: String,
 }
 
 define_read!(
@@ -301,6 +354,25 @@ define_read!(
     "Income and spending",
     "Income against spending, month by month, with what an average full month left over."
 );
+
+/// The months an average is of, or the last one when none is full.
+fn left_over(window: &Window, context: &Context<'_>) -> String {
+    match (window.full(), window.months.last()) {
+        (&[first, .., last], _) => {
+            let end = named(last, context);
+            let start = if first.year() == last.year() {
+                month_name(first).to_owned()
+            } else {
+                kanz_core::month_and_year(first)
+            };
+            format!("left over in an average month, from {start} to {end}.")
+        }
+        (&[month], _) | (&[], Some(&month)) => {
+            format!("left over in {}.", named(month, context))
+        }
+        (&[], None) => String::new(),
+    }
+}
 
 fn income_report(input: IncomeReportInput, context: &Context<'_>) -> Result<IncomeReport, Problem> {
     let window = window(input.last, input.months, context);
@@ -315,6 +387,8 @@ fn income_report(input: IncomeReportInput, context: &Context<'_>) -> Result<Inco
     let left: Vec<_> = figures.iter().map(|month| month.left).collect();
     Ok(IncomeReport {
         title: title(&window),
+        periods: periods(window.months.len(), context),
+        said: left_over(&window, context),
         average_left: window.average(&left).map(|left| context.amount(left)),
         months: names(&window, context)
             .into_iter()

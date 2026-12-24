@@ -361,6 +361,8 @@ pub struct Listing {
     pub area: Option<Area>,
     /// Words of the sentence or the reason.
     pub text: String,
+    /// From this moment on and before that one, in seconds since 1970.
+    pub between: Option<(i64, i64)>,
     pub connection: Option<Id>,
     pub limit: u32,
     pub offset: u32,
@@ -384,32 +386,46 @@ impl AreaCounts {
     }
 }
 
-/// Changes, newest first, with how many of each area the text and the connection leave.
+/// Changes, newest first, with how many of each area the rest of the listing leaves.
 pub fn list(sql: &Connection, listing: &Listing) -> Result<(Vec<ChangeHead>, AreaCounts)> {
     let read = |row: &Row<'_>, index| Area::read(row.get_ref(index)?.as_str().unwrap_or_default());
     let mut counts = AreaCounts::default();
     let text = fold(&listing.text);
+    let (from, to) = listing.between.unwrap_or((i64::MIN, i64::MAX));
     if text.is_empty() && listing.connection.is_none() {
-        let mut statement =
-            sql.prepare_cached("SELECT area, count(*) FROM changes GROUP BY area")?;
-        let mut rows = statement.query([])?;
+        // The index alone answers this, when there is no time in it.
+        let within = match listing.between {
+            Some(_) => "WHERE at >= ?1 AND at < ?2",
+            None => "WHERE ?1 < ?2",
+        };
+        let mut statement = sql.prepare_cached(&format!(
+            "SELECT area, count(*) FROM changes {within} GROUP BY area"
+        ))?;
+        let mut rows = statement.query([from, to])?;
         while let Some(row) = rows.next()? {
             counts.add(read(row, 0)?, row.get(1)?);
         }
         let found = heads(
             sql,
-            "WHERE ?1 IS NULL OR c.area = ?1 ORDER BY c.id DESC LIMIT ?2 OFFSET ?3",
-            params![listing.area.map(Area::word), listing.limit, listing.offset],
+            "WHERE (?1 IS NULL OR c.area = ?1) AND c.at >= ?4 AND c.at < ?5
+             ORDER BY c.id DESC LIMIT ?2 OFFSET ?3",
+            params![
+                listing.area.map(Area::word),
+                listing.limit,
+                listing.offset,
+                from,
+                to
+            ],
         )?;
         return Ok((found, counts));
     }
     // Once over the log, for the counts and the page together.
     let mut statement = sql.prepare_cached(
         "SELECT id, area, search FROM changes
-         WHERE ?1 IS NULL OR connection_id = ?1 ORDER BY id DESC",
+         WHERE (?1 IS NULL OR connection_id = ?1) AND at >= ?2 AND at < ?3 ORDER BY id DESC",
     )?;
     let words = memchr::memmem::Finder::new(&text);
-    let mut rows = statement.query([listing.connection])?;
+    let mut rows = statement.query(params![listing.connection, from, to])?;
     let (mut seen, mut page) = (0, Vec::<Id>::new());
     while let Some(row) = rows.next()? {
         // SQLite's own search takes three times as long.
@@ -435,6 +451,14 @@ pub fn list(sql: &Connection, listing: &Listing) -> Result<(Vec<ChangeHead>, Are
         [page],
     )?;
     Ok((found, counts))
+}
+
+/// When the first change was made.
+pub fn began(sql: &Connection) -> Result<Option<i64>> {
+    Ok(sql
+        .prepare_cached("SELECT at FROM changes ORDER BY id LIMIT 1")?
+        .query_row([], |row| row.get(0))
+        .optional()?)
 }
 
 /// The change an undo takes back when none is named, or the one a redo puts back.

@@ -679,6 +679,10 @@ fn a_change_later_ones_depend_on_asks_what_to_do() {
     let one = json!({"change": made["change"]});
     let detail = budget.done("get_change", one.clone());
     assert_eq!(detail["depends"][0]["did"], "Assigned 100.00 to Bicycle");
+    assert_eq!(
+        detail["choices"],
+        json!([{"choice": "undo_later", "would": "One later change goes too. It takes 100.00 out of Bicycle."}])
+    );
     let choose = budget.refused("undo", one);
     assert_eq!(choose.code, Code::NeedsChoice);
     let undone = budget.done(
@@ -693,6 +697,87 @@ fn a_change_later_ones_depend_on_asks_what_to_do() {
 }
 
 #[test]
+fn a_transaction_that_was_reconciled_can_be_balanced() {
+    let budget = Budget::sample();
+    let of = |text: &str| {
+        let changes = budget.done("list_changes", json!({"text": text, "limit": 1}));
+        changes["changes"][0]["id"].clone()
+    };
+    let fuel = of("300.00 at Station service");
+    let detail = budget.done("get_change", json!({"change": fuel}));
+    let would: Vec<_> = detail["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| one["would"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        would,
+        [
+            "2 later changes go too. It puts 300.00 back in Current account.",
+            "The later changes stay. A new entry of today puts 300.00 back in Current account.",
+        ]
+    );
+    for choice in ["undo_later", "balance"] {
+        let undone = budget.done("undo", json!({"change": fuel, "choice": choice}));
+        assert_eq!(budget.available("Fuel"), 490);
+        budget.done("redo", json!({"change": undone["change"]}));
+        assert_eq!(budget.available("Fuel"), 190);
+    }
+    // What is only marked has no money to give back.
+    let marked = budget.done("get_change", json!({"change": of("Marked 6")}));
+    assert!(
+        marked["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|one| one["choice"] != "balance")
+    );
+    // The first account has the whole budget after it, which is not tried out.
+    let account = budget.done(
+        "get_change",
+        json!({"change": of("Added the account Current")}),
+    );
+    assert_eq!(
+        account["choices"],
+        json!([{"choice": "undo_later", "would": "Every later change that depends on it goes too."}])
+    );
+}
+
+#[test]
+fn history_can_be_listed_by_month() {
+    let budget = Budget::sample();
+    let all = budget.done("list_changes", json!({"limit": 1}));
+    let months = all["months"].as_array().unwrap();
+    assert_eq!(months[0], json!({"month": "2026-12", "title": "December"}));
+    assert_eq!(
+        months.last().unwrap(),
+        &json!({"month": "2024-07", "title": "July 2024"})
+    );
+    let mut counted = 0;
+    for one in months {
+        let month = &one["month"];
+        let of = budget.done("list_changes", json!({"month": month, "limit": 500}));
+        let changes = of["changes"].as_array().unwrap();
+        assert_eq!(of["all"], changes.len());
+        assert_eq!(of["months"], all["months"]);
+        for change in changes {
+            let date = change["date"].as_str().unwrap();
+            assert!(date.starts_with(month.as_str().unwrap()));
+        }
+        counted += changes.len();
+        // The same with a word, which is looked for in another way.
+        let interest = budget.done(
+            "list_changes",
+            json!({"month": month, "text": "interest of"}),
+        );
+        let said = |one: &&Value| did(one).starts_with("Interest of");
+        assert_eq!(interest["all"], changes.iter().filter(said).count());
+    }
+    assert_eq!(all["all"], counted);
+}
+
+#[test]
 fn history_tells_what_a_change_did() {
     let budget = Budget::sample();
     let changes = budget.done("list_changes", json!({"area": "budget", "limit": 1}));
@@ -703,6 +788,16 @@ fn history_tells_what_a_change_did() {
         (text(&moved["before"]), text(&moved["after"])),
         ("160.00".into(), "460.00".into())
     );
+    assert_eq!(detail["title"], "Moved 300.00");
+    assert_eq!(
+        detail["words"],
+        "From Eating out to Groceries. Today at 08:40."
+    );
+    assert_eq!(
+        detail["stayed"].as_str().unwrap().replace('\u{202f}', " "),
+        "Ready to assign stayed at 1 250.00."
+    );
+    assert_eq!(detail["choices"], json!([]));
     assert_eq!(
         detail["taking_back"]
             .as_str()

@@ -271,6 +271,30 @@ fn reports_are_as_in_their_mocks() {
 
     let one = ask("spending_report", json!({"category": "Eating out"}));
     assert_eq!(text(&one["total"]["average"]), "277.00");
+    assert_eq!(one["said"][5], "Spent on Eating out in December so far.");
+    let group = ask("spending_report", json!({"group": "Everyday"}));
+    assert_eq!(group["said"][5], "Spent in Everyday in December so far.");
+    assert_eq!(report["said"][0], "Spent in July.");
+    let titles: Vec<_> = report["periods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| one["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Jul to Dec 2026",
+            "Jan to Jun 2026",
+            "Jul to Dec 2025",
+            "Jan to Jun 2025",
+            "Jul to Dec 2024"
+        ]
+    );
+    let earlier = ask("spending_report", json!({"last": "2025-12"}));
+    assert_eq!(earlier["title"], "Jul to Dec 2025");
+    assert_eq!(earlier["periods"], report["periods"]);
+    assert_eq!(earlier["said"][5], "Spent in December 2025.");
 
     let income = ask("income_report", json!({}));
     let left: Vec<_> = income["months"]
@@ -291,6 +315,20 @@ fn reports_are_as_in_their_mocks() {
         ]
     );
     assert_eq!(text(&income["average_left"]), "4 378.00");
+    let said = |input| ask("income_report", input)["said"].clone();
+    assert_eq!(
+        said(json!({})),
+        "left over in an average month, from July to November."
+    );
+    assert_eq!(
+        said(json!({"last": "2025-12"})),
+        "left over in an average month, from July to December 2025."
+    );
+    assert_eq!(
+        said(json!({"last": "2026-03"})),
+        "left over in an average month, from October 2025 to March."
+    );
+    assert_eq!(said(json!({"months": 1})), "left over in December so far.");
 }
 
 #[test]

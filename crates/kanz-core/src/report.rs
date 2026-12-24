@@ -80,6 +80,11 @@ impl Window {
         }
     }
 
+    /// The months an average is of.
+    pub fn full(&self) -> &[Month] {
+        &self.months[self.full.clone()]
+    }
+
     fn position(&self, month: Month) -> Option<usize> {
         self.months.binary_search(&month).ok()
     }
@@ -253,6 +258,9 @@ mod tests {
         let report = window.spending(lines.map(|(month, spent)| ((), month, units(-spent))));
         assert_eq!(report[&()].average, Some(units(20_422)));
         assert_eq!(report[&()].months, spent.map(units));
+        let full = window.full();
+        assert_eq!((full[0], full[4]), (month("2026-07"), month("2026-11")));
+        assert_eq!(full.len(), 5);
     }
 
     #[test]

@@ -32,8 +32,8 @@ pub use error::problem;
 pub use ledger::SqlLedger;
 pub use limits::Limits;
 pub use log::{
-    ChangeDetail, ChangeList, ChangeView, Choice, ExplainInput, Explained, GetChangeInput,
-    ListChangesInput, Part, RedoInput, UndoInput,
+    ChangeDetail, ChangeList, ChangeMonth, ChangeView, Choice, ChoiceView, ExplainInput, Explained,
+    GetChangeInput, ListChangesInput, Part, RedoInput, UndoInput,
 };
 pub use registry::{ALL, Operation, Run, operation};
 pub use token::{new_token, token_hash};

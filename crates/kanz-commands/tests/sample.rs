@@ -34,6 +34,10 @@ fn text(value: &Value) -> String {
         .replace('\u{202f}', " ")
 }
 
+fn plain(value: &Value) -> String {
+    value.as_str().unwrap_or_default().replace('\u{202f}', " ")
+}
+
 #[test]
 fn the_books_add_up() {
     assert_eq!(SAMPLE.commands.check().unwrap(), Vec::<String>::new());
@@ -158,10 +162,18 @@ fn goals_and_loans_are_as_in_their_mocks() {
     }
     assert_eq!(goals["behind"], 4);
     assert_eq!(goals["goals"].as_array().unwrap().len(), 13);
+    let laptop = &goals["goals"][9];
+    assert_eq!(laptop["name"], "New laptop");
+    assert_eq!(
+        plain(&laptop["target"]["outlook"]),
+        "600.00 a month gets you there by Nov 2027. At this month’s 400.00, you get there by May 2028."
+    );
+    assert_eq!(goals["paying_off"][0]["colour"], "#BC4A22");
+    assert_eq!(text(&goals["paying_off"][0]["paid"]), "31 500.00");
 
     let car = ask("get_loan", json!({"loan": "Car loan", "extra": 500}));
     assert_eq!(text(&car["loan"]["owed"]), "48 500.00");
-    assert_eq!(text(&car["paid"]), "31 500.00");
+    assert_eq!(text(&car["loan"]["paid"]), "31 500.00");
     assert_eq!(car["rate_text"], "6.5%");
     assert_eq!(car["plan"]["payments"], 38);
     assert_eq!(text(&car["plan"]["interest"]), "5 153.48");
@@ -169,6 +181,21 @@ fn goals_and_loans_are_as_in_their_mocks() {
     assert_eq!(car["what_if"]["plan"]["paid_off_text"], "Mar 2029");
     assert_eq!(car["what_if"]["months_sooner"], 11);
     assert_eq!(text(&car["what_if"]["less_interest"]), "1 417.95");
+    assert_eq!(car["payment_text"], "On the 5th, from Car loan payment");
+    assert_eq!(
+        plain(&car["plan"]["text"]),
+        "38 payments, 5 153.48 of interest still to pay"
+    );
+    assert_eq!(
+        car["what_if"]["headline"],
+        "Paid off Mar 2029, 11 months sooner"
+    );
+    assert_eq!(
+        plain(&car["what_if"]["text"]),
+        "1 417.95 less interest, at 1 950.00 a month"
+    );
+    let first = &car["transactions"][0];
+    assert_eq!(first["title"], "Payment from Current account");
     let interest: Vec<_> = car["transactions"]
         .as_array()
         .unwrap()
@@ -184,6 +211,13 @@ fn goals_and_loans_are_as_in_their_mocks() {
     assert_eq!(text(&family["loan"]["more_needed"]), "643.00");
     assert_eq!(family["what_if"]["plan"]["payments"], 5);
     assert_eq!(family["what_if"]["plan"]["paid_off_text"], "May 2027");
+    assert_eq!(family["what_if"]["headline"], "Done May 2027");
+    assert_eq!(plain(&family["what_if"]["text"]), "5 payments of 3 000.00");
+    assert_eq!(family["transactions"][1]["title"], "Borrowed");
+
+    let friend = ask("get_loan", json!({"loan": "Lent to a friend"}));
+    let lent = &friend["transactions"][0];
+    assert_eq!(lent["title"], "Lent from Current account");
 }
 
 #[test]

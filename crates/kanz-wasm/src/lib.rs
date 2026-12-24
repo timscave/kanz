@@ -6,7 +6,9 @@
 
 use std::cell::RefCell;
 
-use kanz_core::{Date, Month, list_day, month_and_year};
+use kanz_core::{
+    Date, Month, list_day, month_and_year, short_day, short_month, short_month_and_year,
+};
 use kanz_ops::{Amount, AmountInput, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -70,6 +72,13 @@ pub enum Ask {
     Month {
         #[serde(default)]
         month: Option<Month>,
+    },
+    /// Names months in a row, for a calendar or a list to choose from. From this month when none is
+    /// given.
+    Months {
+        #[serde(default)]
+        from: Option<Month>,
+        count: u16,
     },
     /// The whole budget as it is shown.
     Snapshot,
@@ -168,6 +177,7 @@ impl State {
                 return value(&json!({
                     "date": date,
                     "text": list_day(date, page.today()),
+                    "short": short_day(date, page.today()),
                     "full": page.budget().format().date(date),
                 }));
             }
@@ -179,6 +189,20 @@ impl State {
                     "previous": month.previous(),
                     "next": month.next(),
                 }));
+            }
+            Ask::Months { from, count } => {
+                let from = from.unwrap_or_else(|| page.today().month());
+                let name = |month: Month| {
+                    json!({
+                        "month": month,
+                        "text": short_month_and_year(month),
+                        "name": short_month(month),
+                        "year": month.year(),
+                        "first": month.number() == 1,
+                    })
+                };
+                let last = from.plus(i32::from(count) - 1);
+                return value(&from.through(last).map(name).collect::<Vec<_>>());
             }
             Ask::Snapshot => return value(&page.budget().snapshot()),
             _ => {}

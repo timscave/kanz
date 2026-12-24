@@ -184,6 +184,26 @@ pub fn day_and_month(date: Date) -> String {
     format!("{} {}", date.day(), short_month(date.month()))
 }
 
+/// `5 Dec`, and the year when it is not the one of today: `5 Dec 2025`.
+pub fn short_day(date: Date, today: Date) -> String {
+    if date.year() == today.year() {
+        day_and_month(date)
+    } else {
+        format!("{} {}", day_and_month(date), date.year())
+    }
+}
+
+/// A day of the month as it is said: `1st`, `5th`, `22nd`.
+pub fn ordinal(day: u8) -> String {
+    let end = match (day % 10, day % 100) {
+        (1, teen) if teen != 11 => "st",
+        (2, teen) if teen != 12 => "nd",
+        (3, teen) if teen != 13 => "rd",
+        _ => "th",
+    };
+    format!("{day}{end}")
+}
+
 /// `Tuesday 15 December`.
 pub fn long_day(date: Date) -> String {
     let weekday = WEEKDAYS[date.weekday() as usize];
@@ -288,6 +308,17 @@ mod tests {
         assert_eq!(list_day(date("2026-11-30"), day), "Mon 30 Nov");
         assert_eq!(list_day(date("2025-12-31"), day), "Wed 31 Dec 2025");
         assert_eq!(list_day(date("2026-12-16"), day), "Wed 16");
+        assert_eq!(short_day(date("2026-11-05"), day), "5 Nov");
+        assert_eq!(short_day(date("2025-11-05"), day), "5 Nov 2025");
+    }
+
+    #[test]
+    fn a_day_of_the_month_as_it_is_said() {
+        let said = [1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 30, 31].map(ordinal);
+        assert_eq!(
+            said.join(" "),
+            "1st 2nd 3rd 4th 11th 12th 13th 21st 22nd 23rd 30th 31st"
+        );
     }
 
     #[test]

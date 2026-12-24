@@ -2311,12 +2311,17 @@
               "$ref": "#/components/schemas/LoanPoint"
             },
             "type": "array"
+          },
+          "text": {
+            "description": "\"38 payments, 5 153.48 of interest still to pay\".",
+            "type": "string"
           }
         },
         "required": [
           "payment",
           "payments",
           "interest",
+          "text",
           "points"
         ],
         "type": "object"
@@ -2353,6 +2358,13 @@
               }
             ]
           },
+          "colour": {
+            "description": "The colour of the group its payments are in.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ends": {
             "anyOf": [
               {
@@ -2380,9 +2392,17 @@
           "more_needed": {
             "$ref": "#/components/schemas/Amount"
           },
+          "original": {
+            "$ref": "#/components/schemas/Amount",
+            "description": "What was borrowed or lent at first."
+          },
           "owed": {
             "$ref": "#/components/schemas/Amount",
             "description": "What is still owed, by you or to you."
+          },
+          "paid": {
+            "$ref": "#/components/schemas/Amount",
+            "description": "What of it is paid."
           },
           "who": {
             "description": "Who it is with.",
@@ -2393,6 +2413,8 @@
           "account",
           "kind",
           "who",
+          "original",
+          "paid",
           "owed",
           "monthly",
           "more_needed"
@@ -2501,12 +2523,6 @@
           "loan": {
             "$ref": "#/components/schemas/LoanSummary"
           },
-          "original": {
-            "$ref": "#/components/schemas/Amount"
-          },
-          "paid": {
-            "$ref": "#/components/schemas/Amount"
-          },
           "paid_this_month": {
             "description": "The payment of this month is recorded.",
             "type": "boolean"
@@ -2520,6 +2536,13 @@
             "minimum": 0,
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "payment_text": {
+            "description": "\"On the 5th, from Car loan payment\".",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -2570,8 +2593,6 @@
         },
         "required": [
           "loan",
-          "original",
-          "paid",
           "rate",
           "payment",
           "paid_this_month",
@@ -4686,6 +4707,13 @@
             "$ref": "#/components/schemas/Amount",
             "description": "What is still to assign this month."
           },
+          "outlook": {
+            "description": "For a target with an end, how it gets there: \"600.00 a month gets you there by Nov 2027. At\nthis month’s 400.00, you get there by May 2028.\"",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "since": {
             "$ref": "#/components/schemas/Month",
             "description": "The month it was set."
@@ -4854,6 +4882,14 @@
           "needs_category": {
             "type": "boolean"
           },
+          "other_side": {
+            "description": "The transaction on the other side of a transfer.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "payee": {
             "anyOf": [
               {
@@ -4865,7 +4901,7 @@
             ]
           },
           "title": {
-            "description": "The payee, or what stands for one: \"To Savings\", \"Interest\".",
+            "description": "The payee, or what stands for one: \"To Savings\", \"Interest\", \"Payment from Savings\".",
             "type": "string"
           },
           "transfer": {
@@ -5150,6 +5186,10 @@
       "WhatIf": {
         "description": "A plan with another payment, against the one there is.",
         "properties": {
+          "headline": {
+            "description": "\"Paid off Mar 2029, 11 months sooner\".",
+            "type": "string"
+          },
           "less_interest": {
             "anyOf": [
               {
@@ -5170,10 +5210,16 @@
           },
           "plan": {
             "$ref": "#/components/schemas/LoanPlan"
+          },
+          "text": {
+            "description": "\"1 417.95 less interest, at 1 950.00 a month\".",
+            "type": "string"
           }
         },
         "required": [
-          "plan"
+          "plan",
+          "headline",
+          "text"
         ],
         "type": "object"
       },

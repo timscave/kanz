@@ -532,6 +532,8 @@ export interface LoanPlan {
   readonly payments: number;
   /** What is owed after each payment. */
   readonly points: readonly LoanPoint[];
+  /** "38 payments, 5 153.48 of interest still to pay". */
+  readonly text: string;
 }
 
 /** What is owed at the end of a month. */
@@ -544,6 +546,8 @@ export interface LoanPoint {
 export interface LoanSummary {
   readonly account: Reference;
   readonly category?: Reference | null;
+  /** The colour of the group its payments are in. */
+  readonly colour?: string | null;
   /** The month it ends, by its payment or its target. */
   readonly ends?: Month | null;
   readonly ends_text?: string | null;
@@ -551,8 +555,12 @@ export interface LoanSummary {
   /** What a month asks for: its payment, or what its target works out. */
   readonly monthly: Amount;
   readonly more_needed: Amount;
+  /** What was borrowed or lent at first. */
+  readonly original: Amount;
   /** What is still owed, by you or to you. */
   readonly owed: Amount;
+  /** What of it is paid. */
+  readonly paid: Amount;
   /** Who it is with. */
   readonly who: string;
 }
@@ -581,12 +589,12 @@ export interface LoanView {
   /** What was owed at the end of each month until now. */
   readonly history: readonly LoanPoint[];
   readonly loan: LoanSummary;
-  readonly original: Amount;
-  readonly paid: Amount;
   /** The payment of this month is recorded. */
   readonly paid_this_month: boolean;
   readonly payment: Amount;
   readonly payment_day?: number | null;
+  /** "On the 5th, from Car loan payment". */
+  readonly payment_text?: string | null;
   /** With the payment that is set. Nothing without one. */
   readonly plan?: LoanPlan | null;
   /** In basis points: 650 is 6.5%. */
@@ -1050,6 +1058,8 @@ export interface TargetView {
   readonly monthly: Amount;
   /** What is still to assign this month. */
   readonly more_needed: Amount;
+  /** For a target with an end, how it gets there: "600.00 a month gets you there by Nov 2027. At this month’s 400.00, you get there by May 2028." */
+  readonly outlook?: string | null;
   /** The month it was set. */
   readonly since: Month;
   readonly state: TargetState;
@@ -1091,8 +1101,10 @@ export interface TransactionView {
   readonly lines: readonly LineView[];
   readonly memo: string;
   readonly needs_category: boolean;
+  /** The transaction on the other side of a transfer. */
+  readonly other_side?: number | null;
   readonly payee?: Reference | null;
-  /** The payee, or what stands for one: "To Savings", "Interest". */
+  /** The payee, or what stands for one: "To Savings", "Interest", "Payment from Savings". */
   readonly title: string;
   /** The account on the other side of a transfer. */
   readonly transfer?: Reference | null;
@@ -1134,10 +1146,14 @@ export type What = "account" | "group" | "category" | "payee";
 
 /** A plan with another payment, against the one there is. */
 export interface WhatIf {
+  /** "Paid off Mar 2029, 11 months sooner". */
+  readonly headline: string;
   readonly less_interest?: Amount | null;
   /** How many months sooner it ends. */
   readonly months_sooner?: number | null;
   readonly plan: LoanPlan;
+  /** "1 417.95 less interest, at 1 950.00 a month". */
+  readonly text: string;
 }
 
 export interface WriteResult {

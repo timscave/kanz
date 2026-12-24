@@ -2,9 +2,9 @@
 //! so that a caller repeats figures and never works one out or looks a number up.
 
 use kanz_core::{
-    Account, AccountKind, Category, CategoryTarget, Cleared, Counts, Date, Group, Id, LoanKind,
-    Money, Month, TargetKind, TargetState, TargetStatus, Transaction, TransactionKind, long_day,
-    month_and_year, short_month_and_year,
+    Account, AccountKind, Category, CategoryTarget, Cleared, Counts, Date, Group, Id, Loan,
+    LoanKind, Money, Month, TargetKind, TargetState, TargetStatus, Transaction, TransactionKind,
+    long_day, month_and_year, short_month_and_year,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,9 @@ pub struct TargetView {
     pub at_this_pace: Option<Month>,
     pub at_this_pace_text: Option<String>,
     pub state: TargetState,
+    /// For a target with an end, how it gets there: "600.00 a month gets you there by Nov 2027. At
+    /// this month’s 400.00, you get there by May 2028."
+    pub outlook: Option<String>,
     /// The month it was set.
     pub since: Month,
 }
@@ -113,12 +116,14 @@ pub struct TransactionView {
     pub date: Date,
     /// "Tue 8 Dec".
     pub date_text: String,
-    /// The payee, or what stands for one: "To Savings", "Interest".
+    /// The payee, or what stands for one: "To Savings", "Interest", "Payment from Savings".
     pub title: String,
     pub payee: Option<Reference>,
     pub account: Reference,
     /// The account on the other side of a transfer.
     pub transfer: Option<Reference>,
+    /// The transaction on the other side of a transfer.
+    pub other_side: Option<Id>,
     /// Below zero when money left the account.
     pub amount: Amount,
     pub memo: String,
@@ -198,8 +203,69 @@ impl Context<'_> {
             at_this_pace: status.at_this_pace,
             at_this_pace_text: status.at_this_pace.map(short_month_and_year),
             state: status.state,
+            outlook: self.outlook(target, status, month),
             since: target.since,
         }
+    }
+
+    /// How a target with an end gets there, in a sentence or two.
+    fn outlook(
+        &self,
+        target: &CategoryTarget,
+        status: TargetStatus,
+        month: Month,
+    ) -> Option<String> {
+        let due = status.due?;
+        let pays = target.kind == TargetKind::PayOff;
+        let end = short_month_and_year(due);
+        if status.state == TargetState::Paused {
+            return Some("It is paused, and asks for nothing until you resume it.".to_owned());
+        }
+        if status.state == TargetState::Reached {
+            return Some(match (pays, target.yearly) {
+                (true, _) => "All of it is paid or set aside.".to_owned(),
+                (false, true) => format!("All of it is there. It starts again after {end}."),
+                (false, false) => "All of it is there.".to_owned(),
+            });
+        }
+        let assigned = self.budget.category_month(target.category, month).assigned;
+        let monthly = self.text(status.monthly);
+        let there = if pays {
+            "pays it off"
+        } else {
+            "gets you there"
+        };
+        let mut said = vec![if due < month {
+            format!("It was due {end}.")
+        } else if status.monthly.is_zero() {
+            "This month has all it asks for.".to_owned()
+        } else if due == month {
+            format!("{monthly} this month {there}.")
+        } else {
+            format!("{monthly} a month {there} by {end}.")
+        }];
+        match status.at_this_pace {
+            Some(pace) if pace != due => {
+                let then = if pays {
+                    "it is paid off"
+                } else {
+                    "you get there"
+                };
+                said.push(format!(
+                    "At this month’s {}, {then} by {}.",
+                    self.text(assigned),
+                    short_month_and_year(pace)
+                ));
+            }
+            None if status.state == TargetState::Behind && assigned.is_zero() => {
+                said.push("Nothing is assigned this month.".to_owned());
+            }
+            _ => {}
+        }
+        if target.yearly {
+            said.push("It starts again every year.".to_owned());
+        }
+        Some(said.join(" "))
     }
 
     fn target_text(&self, target: &CategoryTarget, amount: Money, due: Option<Month>) -> String {
@@ -253,10 +319,16 @@ impl Context<'_> {
             id: transaction.id,
             date: transaction.date,
             date_text: kanz_core::list_day(transaction.date, self.today),
-            title: title(transaction, payee.as_ref(), transfer.as_ref()),
+            title: title(
+                transaction,
+                payee.as_ref(),
+                transfer.as_ref(),
+                budget.loan(transaction.account),
+            ),
             payee,
             account: account(transaction.account),
             transfer,
+            other_side: transaction.transfer.map(|other| other.transaction),
             amount: self.amount(transaction.amount),
             memo: transaction.memo.clone(),
             cleared: transaction.cleared,
@@ -303,18 +375,32 @@ fn title(
     transaction: &Transaction,
     payee: Option<&Reference>,
     transfer: Option<&Reference>,
+    loan: Option<&Loan>,
 ) -> String {
-    if let Some(other) = transfer {
-        let way = if transaction.amount.is_negative() {
-            "To"
-        } else {
-            "From"
+    let out = transaction.amount.is_negative();
+    if let (Some(other), Some(loan)) = (transfer, loan) {
+        let way = match (loan.kind == LoanKind::Lent, out) {
+            (false, false) => "Payment from",
+            (false, true) => "Borrowed into",
+            (true, false) => "Lent from",
+            (true, true) => "Paid back into",
         };
+        return format!("{way} {}", other.name);
+    }
+    if let Some(other) = transfer {
+        let way = if out { "To" } else { "From" };
         return format!("{way} {}", other.name);
     }
     match (transaction.kind, payee) {
         (TransactionKind::Interest, _) => "Interest".to_owned(),
-        (TransactionKind::Opening, _) => "Opening balance".to_owned(),
+        (TransactionKind::Opening, _) => match loan {
+            // A loan that was partly paid when it was added begins with what was left.
+            Some(loan) if transaction.amount.abs() == loan.original => {
+                let lent = loan.kind == LoanKind::Lent;
+                if lent { "Lent" } else { "Borrowed" }.to_owned()
+            }
+            _ => "Opening balance".to_owned(),
+        },
         (TransactionKind::Adjustment, None) => "Adjustment".to_owned(),
         (_, Some(payee)) => payee.name.clone(),
         (_, None) => "No payee".to_owned(),

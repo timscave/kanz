@@ -1,7 +1,7 @@
 //! Goals and loans.
 
 use kanz_core::{
-    Id, Loan, LoanKind, Money, Month, NeverPaidOff, Schedule, TargetKind, percent,
+    Id, Loan, LoanKind, Money, Month, NeverPaidOff, Schedule, TargetKind, ordinal, percent,
     short_month_and_year,
 };
 use schemars::JsonSchema;
@@ -18,6 +18,12 @@ pub struct LoanSummary {
     pub kind: LoanKind,
     /// Who it is with.
     pub who: String,
+    /// The colour of the group its payments are in.
+    pub colour: Option<String>,
+    /// What was borrowed or lent at first.
+    pub original: Amount,
+    /// What of it is paid.
+    pub paid: Amount,
     /// What is still owed, by you or to you.
     pub owed: Amount,
     /// What a month asks for: its payment, or what its target works out.
@@ -155,6 +161,11 @@ fn summary(loan: &Loan, context: &Context<'_>) -> LoanSummary {
         account: Reference::new(loan.account, name),
         kind: loan.kind,
         who: loan.who.clone(),
+        colour: category
+            .and_then(|one| budget.group(one.group))
+            .map(|group| group.colour.clone()),
+        original: context.amount(loan.original),
+        paid: context.amount((loan.original - owed).or_zero()),
         owed: context.amount(owed),
         monthly: context.amount(status.map_or(loan.payment, |status| status.monthly)),
         more_needed: context.amount(status.map_or(Money::ZERO, |status| status.more_needed)),
@@ -180,7 +191,11 @@ fn paid_this_month(loan: &Loan, context: &Context<'_>) -> bool {
 ///
 /// A loan with interest goes on this month when its payment is not made yet, and its interest of
 /// this month is on it already. One without starts the month after.
-fn schedule(loan: &Loan, payment: Money, context: &Context<'_>) -> Result<Schedule, NeverPaidOff> {
+pub(crate) fn schedule(
+    loan: &Loan,
+    payment: Money,
+    context: &Context<'_>,
+) -> Result<Schedule, NeverPaidOff> {
     let month = context.this_month();
     let now = loan.kind == LoanKind::Interest && !paid_this_month(loan, context);
     let first = if now { month } else { month.next() };
@@ -217,6 +232,8 @@ pub struct LoanPlan {
     pub paid_off_text: Option<String>,
     /// The interest still to pay.
     pub interest: Amount,
+    /// "38 payments, 5 153.48 of interest still to pay".
+    pub text: String,
     /// What is owed after each payment.
     pub points: Vec<LoanPoint>,
     /// In words, when this payment never ends the loan.
@@ -230,19 +247,23 @@ pub struct WhatIf {
     /// How many months sooner it ends.
     pub months_sooner: Option<i32>,
     pub less_interest: Option<Amount>,
+    /// "Paid off Mar 2029, 11 months sooner".
+    pub headline: String,
+    /// "1 417.95 less interest, at 1 950.00 a month".
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LoanView {
     pub loan: LoanSummary,
-    pub original: Amount,
-    pub paid: Amount,
     /// "6.5%".
     pub rate_text: Option<String>,
     /// In basis points: 650 is 6.5%.
     pub rate: u32,
     pub payment: Amount,
     pub payment_day: Option<u8>,
+    /// "On the 5th, from Car loan payment".
+    pub payment_text: Option<String>,
     /// The category its payments come out of, this month.
     pub category: Option<CategoryView>,
     /// The payment of this month is recorded.
@@ -276,7 +297,6 @@ fn get_loan(input: GetLoanInput, context: &Context<'_>) -> Result<LoanView, Prob
             format!("{} is not a loan.", account.name),
         )
     })?;
-    let owed = owed(loan, context);
     let plan = loan
         .payment
         .is_positive()
@@ -293,7 +313,9 @@ fn get_loan(input: GetLoanInput, context: &Context<'_>) -> Result<LoanView, Prob
             _ => None,
         };
         WhatIf {
-            plan: plan_view(payment, &other, context),
+            headline: ending(loan, payment, &other, plan.as_ref(), context),
+            text: difference(loan, payment, &other, plan.as_ref(), context),
+            plan: plan_view(loan, payment, &other, context),
             months_sooner: saves.map(|(sooner, _)| sooner),
             less_interest: saves.map(|(_, less)| context.amount(less)),
         }
@@ -327,18 +349,17 @@ fn get_loan(input: GetLoanInput, context: &Context<'_>) -> Result<LoanView, Prob
                 .collect()
         });
     Ok(LoanView {
-        original: context.amount(loan.original),
-        paid: context.amount((loan.original - owed).or_zero()),
         rate_text: (loan.rate > 0).then(|| percent(i64::from(loan.rate))),
         rate: loan.rate,
         payment: context.amount(loan.payment),
         payment_day: loan.payment_day,
+        payment_text: payment_text(loan, context),
         category: loan
             .category
             .and_then(|id: Id| budget.category(id))
             .map(|one| context.category_view(one, month)),
         paid_this_month: paid_this_month(loan, context),
-        plan: plan.map(|plan| plan_view(loan.payment, &plan, context)),
+        plan: plan.map(|plan| plan_view(loan, loan.payment, &plan, context)),
         what_if,
         history,
         transactions,
@@ -346,30 +367,151 @@ fn get_loan(input: GetLoanInput, context: &Context<'_>) -> Result<LoanView, Prob
     })
 }
 
-fn plan_view(
-    payment: Money,
-    schedule: &Result<Schedule, NeverPaidOff>,
-    context: &Context<'_>,
-) -> LoanPlan {
-    let paid = context.amount(payment);
-    let never = schedule.as_ref().err().map(|never| match never {
+fn payment_text(loan: &Loan, context: &Context<'_>) -> Option<String> {
+    let day = loan.payment_day.map(ordinal);
+    let from = loan.category.and_then(|id| context.budget.category(id));
+    match (day, from) {
+        (Some(day), Some(from)) => Some(format!("On the {day}, from {}", from.name)),
+        (Some(day), None) => Some(format!("On the {day}")),
+        (None, Some(from)) => Some(format!("From {}", from.name)),
+        (None, None) => None,
+    }
+}
+
+/// Why a payment does not end a loan.
+fn never(why: NeverPaidOff, payment: Money, context: &Context<'_>) -> String {
+    let payment = context.text(payment);
+    match why {
         NeverPaidOff::PaymentTooSmall => {
-            format!("{} a month does not cover the interest.", paid.text)
+            format!("{payment} a month does not cover the interest.")
         }
         NeverPaidOff::TooLong => {
-            format!(
-                "At {} a month it takes more than a hundred years.",
-                paid.text
-            )
+            format!("At {payment} a month it takes more than a hundred years.")
         }
-    });
+    }
+}
+
+fn payments(schedule: &Schedule) -> String {
+    match schedule.instalments.len() {
+        1 => "1 payment".to_owned(),
+        several => format!("{several} payments"),
+    }
+}
+
+/// "5 payments of 3 000.00", and what the last one is when it is smaller.
+fn payments_of(payment: Money, schedule: &Schedule, context: &Context<'_>) -> String {
+    let text = |money| context.text(money);
+    let last = schedule
+        .instalments
+        .last()
+        .map_or(payment, |one| one.payment);
+    match schedule.instalments.len() {
+        1 => format!("1 payment of {}", text(last)),
+        several if last == payment => format!("{several} payments of {}", text(payment)),
+        2 => format!("1 payment of {} and one of {}", text(payment), text(last)),
+        several => format!(
+            "{} payments of {} and a last one of {}",
+            several - 1,
+            text(payment),
+            text(last)
+        ),
+    }
+}
+
+fn months(count: i32) -> String {
+    match count {
+        1 => "1 month".to_owned(),
+        several => format!("{several} months"),
+    }
+}
+
+type Plan = Result<Schedule, NeverPaidOff>;
+
+/// When a loan ends with a payment, against the plan there is: "Paid off Mar 2029, 11 months
+/// sooner". Or why it does not.
+pub(crate) fn ending(
+    loan: &Loan,
+    payment: Money,
+    other: &Plan,
+    plan: Option<&Plan>,
+    context: &Context<'_>,
+) -> String {
+    let schedule = match other {
+        Ok(schedule) => schedule,
+        Err(why) => return never(*why, payment, context),
+    };
+    let Some(end) = schedule.paid_off().map(short_month_and_year) else {
+        return "Paid off".to_owned();
+    };
+    if loan.kind != LoanKind::Interest {
+        return format!("Done {end}");
+    }
+    let Some(Ok(plan)) = plan else {
+        return format!("Paid off {end}");
+    };
+    match schedule.saves(plan).0 {
+        0 => format!("Paid off {end}, the same month"),
+        sooner if sooner > 0 => format!("Paid off {end}, {} sooner", months(sooner)),
+        later => format!("Paid off {end}, {} later", months(-later)),
+    }
+}
+
+/// What another payment takes, against the plan there is.
+fn difference(
+    loan: &Loan,
+    payment: Money,
+    other: &Plan,
+    plan: Option<&Plan>,
+    context: &Context<'_>,
+) -> String {
+    let Ok(schedule) = other else {
+        return String::new();
+    };
+    if loan.kind != LoanKind::Interest {
+        return payments_of(payment, schedule, context);
+    }
+    let less = match plan {
+        Some(Ok(plan)) => schedule.saves(plan).1,
+        _ => Money::ZERO,
+    };
+    let what = if less.is_zero() {
+        plan_text(loan, payment, schedule, context)
+    } else {
+        let word = if less.is_negative() { "more" } else { "less" };
+        format!("{} {word} interest", context.text(less.abs()))
+    };
+    format!("{what}, at {} a month", context.text(payment))
+}
+
+fn plan_text(loan: &Loan, payment: Money, schedule: &Schedule, context: &Context<'_>) -> String {
+    if loan.kind == LoanKind::Interest {
+        format!(
+            "{}, {} of interest still to pay",
+            payments(schedule),
+            context.text(schedule.interest)
+        )
+    } else {
+        payments_of(payment, schedule, context)
+    }
+}
+
+fn plan_view(loan: &Loan, payment: Money, schedule: &Plan, context: &Context<'_>) -> LoanPlan {
+    let never = schedule
+        .as_ref()
+        .err()
+        .map(|why| never(*why, payment, context));
     let empty = Schedule {
         instalments: Vec::new(),
         interest: Money::ZERO,
     };
     let schedule = schedule.as_ref().unwrap_or(&empty);
     LoanPlan {
-        payment: paid,
+        payment: context.amount(payment),
+        text: if schedule.instalments.is_empty() {
+            String::new()
+        } else {
+            plan_text(loan, payment, schedule, context)
+        },
         payments: u32::try_from(schedule.instalments.len()).unwrap_or(u32::MAX),
         paid_off: schedule.paid_off(),
         paid_off_text: schedule.paid_off().map(short_month_and_year),

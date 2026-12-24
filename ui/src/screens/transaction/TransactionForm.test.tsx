@@ -11,7 +11,12 @@ const TO_SAVINGS = "Transferred 500.00 from Cash to Savings";
 
 const band = (name: string) => screen.findByRole("region", { name });
 const field = (name: string) => screen.getByRole<HTMLInputElement>("textbox", { name });
-const choice = (name: string) => screen.getByRole<HTMLInputElement>("combobox", { name });
+/** In the band: Home has a field for the category too. */
+const choice = (name: string) =>
+  within(document.querySelector<HTMLElement>(".band") as HTMLElement).getByRole<HTMLInputElement>(
+    "combobox",
+    { name },
+  );
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const said = (text: string) =>
   waitFor(() => expect(screen.getByRole("status").textContent).toContain(text));

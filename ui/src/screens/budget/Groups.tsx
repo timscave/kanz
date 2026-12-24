@@ -20,7 +20,7 @@ function lengths(of: { assigned: Amount; activity: Amount; available: Amount }) 
   return { had: { milli: Math.max(of.assigned.milli, paid) }, spent: { milli: spent } };
 }
 
-function CategoryTrack({ category }: { readonly category: CategoryView }) {
+export function CategoryTrack({ category }: { readonly category: CategoryView }) {
   const { target, available, to_fund } = category;
   const goal = target?.kind === "by_date" && available.milli >= 0 ? target.amount : undefined;
   const words =

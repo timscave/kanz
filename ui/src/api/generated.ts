@@ -116,6 +116,8 @@ export interface CategoryDetail {
   readonly note: string;
   /** What it takes to cover it, above zero. Zero when it is not overspent. */
   readonly overspent: Amount;
+  /** "420.00 spent of 300.00": of what was left from the month before and what was assigned. */
+  readonly spent_text: string;
   /** Its transactions of the month, newest first. Left out where they are not at hand. */
   readonly transactions?: readonly TransactionView[] | null;
 }

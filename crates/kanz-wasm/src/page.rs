@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::at_hand::{AtHand, Known};
-use crate::plan::{No, Planned, WriteResult, plan};
+use crate::plan::{No, Planned, WriteResult, made, plan};
 use crate::{Answer, Call};
 
 /// What the server gives to start from.
@@ -102,7 +102,7 @@ struct Arrived {
 
 /// Predicted records are far below zero, where no amount and no other number is.
 const PREDICTED: Id = -4_000_000_000_000;
-/// The most records one write makes.
+/// The most records one write makes of a kind, times the kinds there are.
 const APART: Id = 100_000;
 const HIGHEST_PREDICTED: Id = -1_000_000_000_000;
 
@@ -123,23 +123,6 @@ pub struct Page {
     writes: Id,
     turn: u64,
     lost: bool,
-}
-
-/// The records that take a number of their own.
-fn made(changes: &[Change]) -> Vec<(Entity, Id)> {
-    let own = |change: &Change| match change {
-        Change::Account(delta) => delta.before.is_none(),
-        Change::Group(delta) => delta.before.is_none(),
-        Change::Category(delta) => delta.before.is_none(),
-        Change::Payee(delta) => delta.before.is_none(),
-        Change::Transaction(delta) => delta.before.is_none(),
-        _ => false,
-    };
-    changes
-        .iter()
-        .filter(|change| own(change))
-        .map(|change| (change.entity(), change.id()))
-        .collect()
 }
 
 /// Predicted numbers, each with the real one and the version it came with.

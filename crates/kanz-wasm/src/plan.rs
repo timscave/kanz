@@ -1,9 +1,12 @@
 //! A write worked out on the budget in memory, the way the server does it.
 
-use kanz_core::{Budget, Change, Date, Id};
+use std::collections::BTreeMap;
+
+use kanz_core::{Budget, Change, Date, Entity, Id};
 use kanz_ops::writes::fits;
-use kanz_ops::{Context, Effect, Problem, effect};
+use kanz_ops::{Context, Effect, Plan, Problem, effect};
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::Call;
 use crate::at_hand::AtHand;
@@ -71,6 +74,9 @@ pub fn plan(
     if plan.changes.is_empty() {
         return Err(Problem::refused("Nothing changes.").into());
     }
+    if next_id < 0 {
+        number_by_kind(&mut plan, next_id).map_err(|_| No::NotAtHand)?;
+    }
     let mut after = budget.clone();
     // What does not fit is for the server to explain.
     after.apply(&plan.changes).map_err(|_| No::NotAtHand)?;
@@ -90,4 +96,61 @@ pub fn plan(
             patch: None,
         },
     })
+}
+
+/// The records that take a number of their own.
+pub fn made(changes: &[Change]) -> Vec<(Entity, Id)> {
+    let own = |change: &Change| match change {
+        Change::Account(delta) => delta.before.is_none(),
+        Change::Group(delta) => delta.before.is_none(),
+        Change::Category(delta) => delta.before.is_none(),
+        Change::Payee(delta) => delta.before.is_none(),
+        Change::Transaction(delta) => delta.before.is_none(),
+        _ => false,
+    };
+    changes
+        .iter()
+        .filter(|change| own(change))
+        .map(|change| (change.entity(), change.id()))
+        .collect()
+}
+
+/// The most new records one write has of a kind.
+const OF_A_KIND: Id = 10_000;
+
+/// Numbers the new records of each kind apart from the others. A write is planned again when
+/// something else changed, and may find its payee there by then: its transaction keeps its number,
+/// which a form or a later write may have.
+fn number_by_kind(plan: &mut Plan, first: Id) -> serde_json::Result<()> {
+    let mut counts = BTreeMap::new();
+    let mut names = BTreeMap::new();
+    for (entity, id) in made(&plan.changes) {
+        let kind = Entity::ALL.iter().position(|one| *one == entity);
+        let kind = Id::try_from(kind.unwrap_or_default()).unwrap_or_default();
+        let count = counts.entry(kind).or_insert(0);
+        names.insert(id, first + kind * OF_A_KIND + *count);
+        *count += 1;
+    }
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mut changes = serde_json::to_value(&plan.changes)?;
+    rename(&mut changes, &names);
+    plan.changes = serde_json::from_value(changes)?;
+    plan.record = plan.record.map(|id| *names.get(&id).unwrap_or(&id));
+    Ok(())
+}
+
+/// No amount is as far below zero as these numbers, so each is a record wherever it stands.
+fn rename(value: &mut Value, names: &BTreeMap<Id, Id>) {
+    match value {
+        Value::Number(number) => {
+            if let Some(name) = number.as_i64().and_then(|id| names.get(&id)) {
+                *value = (*name).into();
+            }
+        }
+        Value::Array(all) => all.iter_mut().for_each(|one| rename(one, names)),
+        Value::Object(fields) => fields.values_mut().for_each(|one| rename(one, names)),
+        _ => {}
+    }
 }

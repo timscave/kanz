@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use jiff::tz::TimeZone;
 use kanz_commands::{Caller, Clock, Commands, Limits};
 use kanz_core::Date;
-use kanz_wasm::{Call, Page, Published, Start};
+use kanz_wasm::{Answer, Call, Page, Published, Start};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -113,4 +113,49 @@ fn every_step_of_the_sample_is_predicted_as_the_server_does_it() {
     println!("{predicted} of {all} writes were shown before the answer");
     // Reconciling takes the transactions of an account, which the page does not have.
     assert!(predicted * 100 >= all * 95, "{predicted} of {all}");
+}
+
+#[test]
+fn the_page_refuses_what_does_not_fit_an_account_as_the_server_does() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("kanz.db");
+    let commands =
+        Commands::open(&path, Clock::fixed(TimeZone::UTC, 0), Limits::default()).unwrap();
+    let published = Arc::new(Mutex::new(Vec::<Published>::new()));
+    let sent = Arc::clone(&published);
+    commands.follow(move |one| sent.lock().unwrap().push(over_the_wire(&*one)));
+    let done = |name, input| commands.call(name, input, Caller::OWNER).unwrap();
+    done(
+        "start_budget",
+        json!({"currency": "MAD", "account": {"name": "Current", "kind": "current", "balance": 500}}),
+    );
+    published.lock().unwrap().clear();
+    let mut page = Page::new(over_the_wire::<Start>(&commands.start().unwrap()));
+    let add = |name| json!({"action": "add", "what": "account", "name": name, "kind": "savings"});
+    done("manage_setup", add("Bike"));
+    let input = json!({"amount": 50, "from": "Current", "to": "Bike"});
+    let there = done("transfer", input)["record"].clone();
+    done(
+        "transfer",
+        json!({"amount": 50, "from": "Bike", "to": "Current"}),
+    );
+    let close = json!({"action": "close", "what": "account", "target": "Bike"});
+    done("manage_setup", close);
+    for one in published.lock().unwrap().drain(..) {
+        page.event(one);
+    }
+
+    let input = json!({ "transaction": there });
+    let refused = commands
+        .call("delete_transaction", input.clone(), Caller::OWNER)
+        .unwrap_err();
+    let shown = page.preview(&Call {
+        name: "delete_transaction".to_owned(),
+        input,
+    });
+    let Answer::Problem(shown) = shown else {
+        panic!("the page takes it");
+    };
+    assert_eq!(shown, refused);
+    assert_eq!(shown.message, "Bike is closed.");
 }

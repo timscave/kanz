@@ -1,6 +1,7 @@
 //! A write worked out on the budget in memory, the way the server does it.
 
 use kanz_core::{Budget, Change, Date, Id};
+use kanz_ops::writes::fits;
 use kanz_ops::{Context, Effect, Problem, effect};
 use serde::Serialize;
 
@@ -73,6 +74,7 @@ pub fn plan(
     let mut after = budget.clone();
     // What does not fit is for the server to explain.
     after.apply(&plan.changes).map_err(|_| No::NotAtHand)?;
+    fits(budget, &after, &plan.changes)?;
     let effect = effect(budget, &after, plan.month, plan.notes);
     Ok(Planned {
         changes: plan.changes,

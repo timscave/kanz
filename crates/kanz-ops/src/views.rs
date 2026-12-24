@@ -95,7 +95,7 @@ pub struct AccountView {
     pub reconciled: Option<Date>,
     /// "Last reconciled 3 Dec", or that it never was.
     pub reconciled_text: String,
-    /// It has transactions since it was last reconciled, a week ago or more.
+    /// It has transactions since it was last reconciled or added, a week ago or more.
     pub to_reconcile: bool,
     /// What kind of loan it is, when it is one.
     pub loan: Option<LoanKind>,
@@ -285,9 +285,9 @@ impl Context<'_> {
     pub fn account_view(&self, account: &Account) -> AccountView {
         let balance = self.budget.balance(account.id);
         let waiting = balance.uncleared + balance.to_reconcile > 0;
-        let long_ago = account.reconciled.is_none_or(|date| {
-            self.today.days_since_epoch() - date.days_since_epoch() >= RECONCILE_DAYS
-        });
+        // What was in a new account was typed on the day it was added.
+        let matched = account.reconciled.unwrap_or(account.added);
+        let long_ago = self.today.days_since_epoch() - matched.days_since_epoch() >= RECONCILE_DAYS;
         AccountView {
             id: account.id,
             name: account.name.clone(),

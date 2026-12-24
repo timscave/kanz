@@ -975,6 +975,7 @@ mod tests {
             on_budget: kind != AccountKind::Loan,
             position: id,
             closed: false,
+            added: Date::new(2026, 1, 1).unwrap(),
             reconciled: None,
         }
     }

@@ -84,7 +84,7 @@
             "type": "string"
           },
           "to_reconcile": {
-            "description": "It has transactions since it was last reconciled, a week ago or more.",
+            "description": "It has transactions since it was last reconciled or added, a week ago or more.",
             "type": "boolean"
           }
         },

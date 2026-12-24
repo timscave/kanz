@@ -1273,6 +1273,20 @@ fn what_was_done_again_is_in_the_way_of_a_redo() {
 }
 
 #[test]
+fn a_new_account_waits_a_week_before_it_asks_to_be_reconciled() {
+    let budget = Budget::small();
+    let asks = || {
+        let overview = budget.done("get_overview", json!({}));
+        overview["to_do"]["reconcile"].as_array().unwrap().len()
+    };
+    assert_eq!(asks(), 0, "its balance was typed today");
+    budget.go_to("2026-12-21");
+    assert_eq!(asks(), 0);
+    budget.go_to("2026-12-22");
+    assert_eq!(asks(), 1);
+}
+
+#[test]
 fn a_goal_that_is_put_away_gets_nothing() {
     let budget = Budget::small();
     budget.done(

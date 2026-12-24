@@ -61,6 +61,8 @@ struct Working<'a> {
     store: &'a Store,
     budget: Budget,
     transactions: Pending,
+    /// Whether a field that has its old value again is in the way: a later change gave it back.
+    changed_back_blocks: bool,
 }
 
 /// What is taken back so far, of a change and those that depend on it.
@@ -73,6 +75,16 @@ struct Taken<'a> {
     stuck: Option<Id>,
     /// How many changes may go.
     most: usize,
+}
+
+impl Taken<'_> {
+    /// Those of these records that the steps so far changed.
+    fn brought_back(&self, records: &[(Entity, Id)]) -> Blocked {
+        let changes = self.steps.iter().flat_map(|step| &step.changes);
+        let changed: BTreeSet<_> = changes.map(|one| (one.entity(), one.id())).collect();
+        let records = records.iter().copied();
+        records.filter(|one| changed.contains(one)).collect()
+    }
 }
 
 /// What one change needs to be undone or redone.
@@ -90,9 +102,11 @@ fn fields<T: Serialize>(record: &T) -> Result<Map<String, Value>> {
 }
 
 /// The change that brings a record back from `delta.after` to `delta.before`, given how it is now.
+/// A field that has its old value again is left, or with `changed_back_blocks` is in the way.
 fn back<T: Record + Serialize + DeserializeOwned>(
     delta: Delta<T>,
     now: Option<T>,
+    changed_back_blocks: bool,
 ) -> Result<Option<Change>, Conflict> {
     if now == delta.after {
         return Ok(Some(T::change(Delta {
@@ -106,8 +120,11 @@ fn back<T: Record + Serialize + DeserializeOwned>(
     let (old, new) = (fields(&before)?, fields(&after)?);
     let mut merged = fields(&now)?;
     let mut changed = false;
-    for name in old.keys().chain(new.keys()) {
-        if old.get(name) == new.get(name) || merged.get(name) == old.get(name) {
+    // Each once: a field that is set here would look like one that was changed back since.
+    let names: BTreeSet<_> = old.keys().chain(new.keys()).collect();
+    for name in names {
+        let has_old = merged.get(name) == old.get(name);
+        if old.get(name) == new.get(name) || (has_old && !changed_back_blocks) {
             continue;
         }
         if merged.get(name) != new.get(name) {
@@ -132,6 +149,7 @@ impl Working<'_> {
             store,
             budget: Budget::clone(&store.budget),
             transactions: Pending::new(),
+            changed_back_blocks: false,
         }
     }
 
@@ -157,23 +175,28 @@ impl Working<'_> {
     fn back_one(&self, row: Change) -> Result<Option<Change>, Conflict> {
         let id = row.id();
         let budget = &self.budget;
+        let blocks = self.changed_back_blocks;
         match row {
-            Change::Settings(delta) => back(delta, budget.settings().cloned()),
-            Change::Account(delta) => back(delta, budget.account(id).cloned()),
-            Change::Group(delta) => back(delta, budget.group(id).cloned()),
-            Change::Category(delta) => back(delta, budget.category(id).cloned()),
+            Change::Settings(delta) => back(delta, budget.settings().cloned(), blocks),
+            Change::Account(delta) => back(delta, budget.account(id).cloned(), blocks),
+            Change::Group(delta) => back(delta, budget.group(id).cloned(), blocks),
+            Change::Category(delta) => back(delta, budget.category(id).cloned(), blocks),
             // A payee that others were entered with since stays.
             Change::Payee(delta) if delta.before.is_none() && budget.is_used(id) => Ok(None),
-            Change::Payee(delta) => back(delta, budget.payee(id).cloned()),
-            Change::Loan(delta) => back(delta, budget.loan(id).cloned()),
-            Change::Target(delta) => back(delta, budget.target(id).cloned()),
+            Change::Payee(delta) => back(delta, budget.payee(id).cloned(), blocks),
+            Change::Loan(delta) => back(delta, budget.loan(id).cloned(), blocks),
+            Change::Target(delta) => back(delta, budget.target(id).cloned(), blocks),
             Change::Note(delta) => {
                 let month = delta
                     .after
                     .as_ref()
                     .or(delta.before.as_ref())
                     .map(|note| note.month);
-                back(delta, month.and_then(|month| budget.note(month)).cloned())
+                back(
+                    delta,
+                    month.and_then(|month| budget.note(month)).cloned(),
+                    blocks,
+                )
             }
             Change::Assignment(delta) => {
                 let Some(one) = delta.after.as_ref().or(delta.before.as_ref()) else {
@@ -199,7 +222,7 @@ impl Working<'_> {
                         .is_some_and(|one| one.cleared == Cleared::Reconciled)
                 };
                 let locked = locked(&now) && !locked(&delta.after);
-                let change = back(delta, now)?;
+                let change = back(delta, now, blocks)?;
                 // It was reconciled since: what the account was matched with does not change
                 // under it.
                 if locked && change.as_ref().is_some_and(moves) {
@@ -486,7 +509,9 @@ impl Store {
         // One that was balanced left its records: the balance is lifted, then they go.
         let lift = (!head.applied).then_some((ApplicationKind::Redo, head.version));
         for (kind, version) in lift.into_iter().chain([undo]) {
+            let mut changed_back_blocks = kind == ApplicationKind::Undo;
             loop {
+                taken.working.changed_back_blocks = changed_back_blocks;
                 let rows = log::rows(&self.connection, version)?;
                 let blocked = match taken.working.back_all(rows)? {
                     Ok(changes) => {
@@ -500,9 +525,21 @@ impl Store {
                     Err(blocked) => blocked,
                 };
                 let seen = &taken.seen;
-                let later = self.later(&blocked, head.id, version, |one| {
+                let stands = |one: &ChangeHead| {
                     Ok(!seen.contains(&one.id) && (one.applied || self.is_balanced(one)?))
-                })?;
+                };
+                let mut later = self.later(&blocked, head.id, version, stands)?;
+                if later.is_empty() && changed_back_blocks {
+                    // No change that stands gave the old value back, so there is nothing to ask.
+                    changed_back_blocks = false;
+                    continue;
+                }
+                if later.is_empty() {
+                    // What went already may have brought back an older record that leans on it: a
+                    // transaction that was in another category while this one was put back.
+                    let brought_back = taken.brought_back(&blocked);
+                    later = self.later(&brought_back, head.id, 0, stands)?;
+                }
                 let Some(next) = later.first() else {
                     // Nothing leans on it: what it needs was undone since.
                     let undone = self.later(&blocked, head.id, version, |one| {
@@ -589,18 +626,26 @@ impl Store {
             return Err(StoreError::NotUndone(Box::new(head)));
         }
         let rows = log::rows(&self.connection, head.version)?;
-        match Working::new(self).back_all(rows)? {
-            Ok(changes) => Ok(vec![Step {
-                change,
-                kind: ApplicationKind::Redo,
-                changes,
-            }]),
-            Err(blocked) => {
-                let since = |one: &ChangeHead| self.reversed_since(one, head.version);
-                let in_the_way = self.later(&blocked, change, head.version, since)?;
-                Err(StoreError::InTheWay(in_the_way))
+        for changed_back_blocks in [true, false] {
+            let mut working = Working::new(self);
+            working.changed_back_blocks = changed_back_blocks;
+            let blocked = match working.back_all(rows.clone())? {
+                Ok(changes) => {
+                    return Ok(vec![Step {
+                        change,
+                        kind: ApplicationKind::Redo,
+                        changes,
+                    }]);
+                }
+                Err(blocked) => blocked,
+            };
+            let since = |one: &ChangeHead| self.reversed_since(one, head.version);
+            let in_the_way = self.later(&blocked, change, head.version, since)?;
+            if !in_the_way.is_empty() || !changed_back_blocks {
+                return Err(StoreError::InTheWay(in_the_way));
             }
         }
+        Err(StoreError::InTheWay(Vec::new()))
     }
 
     /// The transactions that take back the money a change moved, while the records it made stay.

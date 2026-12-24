@@ -31,7 +31,7 @@ const current = () =>
     .map((link) => link.textContent);
 
 test.each([
-  ["/", "Home", "Home9 to do"],
+  ["/", "Tuesday 15 December", "Home9 to do"],
   ["/budget/2026-12", "December 2026", "Budget"],
   ["/spending", "Spending", "Spending"],
   ["/goals", "Goals", "Goals"],

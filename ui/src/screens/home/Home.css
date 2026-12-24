@@ -1,0 +1,139 @@
+.home {
+  display: grid;
+  grid-template-columns: min(420px, 43%) minmax(0, 1fr);
+  gap: 0 36px;
+  align-items: start;
+  margin-top: 20px;
+  padding-top: 4px;
+  border-top: 1px solid var(--ink);
+}
+/* With room for what hangs under the line, which would be cut off too. */
+.home-name {
+  margin-bottom: -4px;
+  padding-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.home-list .icon {
+  color: var(--faint);
+}
+.home-pane {
+  min-width: 0;
+  padding: 18px 0 8px 36px;
+  border-left: 1px solid var(--line);
+}
+.home-pane > section:focus-visible {
+  outline: 0;
+}
+.home-kind {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--slate);
+}
+.home-title {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  margin-top: 4px;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.home-title span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.home-title b {
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.home-title .bad {
+  color: var(--red);
+}
+.home-title .need {
+  color: var(--needs);
+}
+.home-fact {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  font-size: 16px;
+  color: var(--slate);
+}
+.home-bar {
+  position: relative;
+  flex: 0 1 260px;
+  height: 12px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.home-bar u {
+  position: absolute;
+  inset: 0 0 0 auto;
+  background: var(--red);
+}
+.home-do {
+  display: grid;
+  gap: 14px;
+  margin-top: 22px;
+}
+.home-do > div,
+.home-do > form {
+  display: grid;
+  gap: 9px;
+}
+.home-pane .group-heading {
+  margin-top: 22px;
+}
+.home-pane .row-name,
+.home-pane .row-figure {
+  font-weight: 400;
+}
+.home-pane .row-figure {
+  font-weight: 500;
+}
+.home-pane .group-action a {
+  font-size: 15px;
+  font-weight: 500;
+}
+.home-pane .group-action a:hover {
+  color: var(--ink);
+}
+.home-changes .group-heading {
+  margin-top: 8px;
+}
+.home-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 31px;
+  border-top: 1px solid var(--line);
+  font-size: 14.5px;
+  color: var(--slate);
+  white-space: nowrap;
+}
+.home-line a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 16px;
+  color: var(--ink);
+}
+.home-line a:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--off);
+  text-underline-offset: 3px;
+}
+.home-line .undone {
+  color: var(--slate);
+}
+.home-line i {
+  font-style: normal;
+}
+.home-line span {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}

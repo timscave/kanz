@@ -22,7 +22,7 @@ const SIDEBAR = 240;
 
 /** The address of the screen of a mock, by its name or the first word of it. */
 const SCREENS = {
-  home: "/",
+  home: "/?open=cover-18",
   budget: "/budget/2026-12",
   search: "/budget/2026-12",
   spending: "/spending",

@@ -540,6 +540,10 @@
             "$ref": "#/components/schemas/Amount",
             "description": "What it takes to cover it, above zero. Zero when it is not overspent."
           },
+          "spent_text": {
+            "description": "\"420.00 spent of 300.00\": of what was left from the month before and what was assigned.",
+            "type": "string"
+          },
           "transactions": {
             "description": "Its transactions of the month, newest first. Left out where they are not at hand.",
             "items": {
@@ -556,6 +560,7 @@
           "month",
           "note",
           "history",
+          "spent_text",
           "overspent",
           "cover_from"
         ],

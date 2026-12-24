@@ -20,7 +20,7 @@ pub mod sample;
 mod transactions;
 
 pub use clock::{Clock, Now};
-pub use commands::{Caller, Commands, Published, Start};
+pub use commands::{Caller, Commands, Next, Published, Start};
 pub use details::Detail;
 pub use envelope::{Envelope, NextStep, WriteResult};
 pub use error::problem;

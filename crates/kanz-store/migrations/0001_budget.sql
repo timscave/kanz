@@ -179,6 +179,7 @@ CREATE TABLE changes (
 ) STRICT;
 
 CREATE INDEX changes_by_area ON changes (area, id);
+CREATE INDEX changes_undone ON changes (version) WHERE applied = 0;
 
 -- Each time a change was applied, undone or redone. It takes the next version.
 CREATE TABLE applications (

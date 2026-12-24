@@ -11,7 +11,9 @@ repository = "https://github.com/timscave/kanz"
 publish = false
 
 [workspace.dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
 jiff = { version = "0.2", features = ["serde"] }
+kanz-api = { path = "crates/kanz-api" }
 kanz-commands = { path = "crates/kanz-commands" }
 kanz-core = { path = "crates/kanz-core" }
 kanz-ops = { path = "crates/kanz-ops" }
@@ -23,7 +25,10 @@ schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
+tokio = "1.54"
 unicode-normalization = "0.1"
+# Plain HTTP only: the server is on this machine.
+ureq = { version = "3.6", default-features = false }
 
 [workspace.lints.rust]
 # `deny`, not `forbid`: a documented unsafe block may need a local `allow`.

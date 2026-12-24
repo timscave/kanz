@@ -159,3 +159,36 @@ fn the_page_refuses_what_does_not_fit_an_account_as_the_server_does() {
     assert_eq!(shown, refused);
     assert_eq!(shown.message, "Bike is closed.");
 }
+
+#[test]
+fn a_new_transaction_keeps_its_number_when_another_makes_its_payee() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("kanz.db");
+    let commands =
+        Commands::open(&path, Clock::fixed(TimeZone::UTC, 0), Limits::default()).unwrap();
+    let account = json!({"name": "Current", "kind": "current", "balance": 500});
+    let start = json!({"currency": "MAD", "account": account});
+    commands.call("start_budget", start, Caller::OWNER).unwrap();
+    let mut page = Page::new(over_the_wire::<Start>(&commands.start().unwrap()));
+    let published = Arc::new(Mutex::new(Vec::<Published>::new()));
+    let sent = Arc::clone(&published);
+    commands.follow(move |one| sent.lock().unwrap().push(over_the_wire(&*one)));
+
+    let spend = |payee: &str| Call {
+        name: "add_transaction".to_owned(),
+        input: json!({"amount": 20, "payee": payee, "category": null}),
+    };
+    let shown = page.write("1".to_owned(), spend("Market")).unwrap();
+    let other = spend("Market");
+    commands
+        .call(&other.name, other.input, Caller::OWNER)
+        .unwrap();
+    for one in published.lock().unwrap().drain(..) {
+        page.event(one);
+    }
+    let delete = Call {
+        name: "delete_transaction".to_owned(),
+        input: json!({ "transaction": shown.record }),
+    };
+    assert!(matches!(page.preview(&delete), Answer::Ok(_)));
+}

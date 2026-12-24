@@ -1151,7 +1151,7 @@ export interface WriteResult {
   readonly patch?: readonly unknown[] | null;
   /** The record it made or changed. */
   readonly record?: number | null;
-  /** How to take it back. Nothing for a dry run. */
+  /** How to take it back. Nothing for a dry run, or when interest is put back. */
   readonly undo?: NextStep | null;
   /** The version of the budget after it. */
   readonly version: number;

@@ -5222,7 +5222,7 @@
                 "type": "null"
               }
             ],
-            "description": "How to take it back. Nothing for a dry run."
+            "description": "How to take it back. Nothing for a dry run, or when interest is put back."
           },
           "version": {
             "description": "The version of the budget after it.",
@@ -7181,7 +7181,7 @@
     },
     "/v1/transactions/{transaction}/restore": {
       "post": {
-        "description": "Brings back a transaction that was deleted in the last 30 days.",
+        "description": "Brings back a transaction that was deleted in the last 30 days, not cleared.",
         "operationId": "restore_transaction",
         "parameters": [
           {

@@ -6,21 +6,26 @@
 
 use kanz_core::Id;
 
+pub mod admin;
+mod backups;
 mod clock;
 mod commands;
 mod details;
 mod envelope;
 mod error;
+pub mod export;
 mod ledger;
 mod limits;
 mod log;
 mod register;
 mod registry;
 pub mod sample;
+mod token;
 mod transactions;
 
+pub use backups::{Restored, copies, restore};
 pub use clock::{Clock, Now};
-pub use commands::{Caller, Commands, Published, Start};
+pub use commands::{Caller, Commands, Next, Published, Start};
 pub use details::Detail;
 pub use envelope::{Envelope, NextStep, WriteResult};
 pub use error::problem;
@@ -31,6 +36,7 @@ pub use log::{
     ListChangesInput, Part, RedoInput, UndoInput,
 };
 pub use registry::{ALL, Operation, Run, operation};
+pub use token::{new_token, token_hash};
 pub use transactions::{FindTransactionsInput, Found, Show};
 
 /// Which way a call came, as the change log keeps it.

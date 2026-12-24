@@ -9,7 +9,8 @@ tested.
 | [core.md](core.md) | the rules: money, dates, months, targets, loans, reports, and the budget in memory |
 | [store.md](store.md) | the file: records, kept totals, the change log, undo and `check` |
 | [commands.md](commands.md) | the operations: the registry, what a write takes and answers, limits, the sample budget |
-| [server.md](server.md) | how clients reach the budget: routes, the token, writes, the snapshot and the event stream |
+| [server.md](server.md) | how clients reach the budget: routes, the token, writes, the snapshot, the event stream, limits and copies |
+| [command-line.md](command-line.md) | the `kanz` command and MCP: how they reach the budget, the commands, the exit codes, the tools |
 | [ui.md](ui.md) | the page: the frame, the shared parts, the keys, and how to compare a screen with its mock |
 | [desktop.md](desktop.md) | the window: finding or starting the server, `kanz://app`, what the page may not do, the packages |
 

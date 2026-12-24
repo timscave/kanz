@@ -187,13 +187,12 @@ impl Store {
         }
         Ok(())
     }
+}
 
-    /// Copies the file, whole and consistent, while it is in use.
-    pub fn copy_to(&self, path: &Path) -> Result<()> {
-        self.connection
-            .execute("VACUUM INTO ?1", [path.to_string_lossy()])?;
-        Ok(())
-    }
+/// Copies a budget file, whole and consistent, while it is in use.
+pub fn copy_file(path: &Path, to: &Path) -> Result<()> {
+    open_reader(path)?.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
+    Ok(())
 }
 
 fn write_all(

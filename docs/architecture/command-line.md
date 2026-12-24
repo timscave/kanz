@@ -1,0 +1,74 @@
+# The command line and MCP
+
+`crates/kanz` is the binary. Both of these are clients of the routes, like the page: neither knows a
+rule, and neither opens the budget past the server.
+
+## Reaching the budget
+
+1. A server that has the data directory is used: `server.json` says where, and `GET /health` that it
+   is alive.
+2. Without one, a command takes the lock and runs the same server inside itself, on a free port, for
+   as long as the command. So there is one way in, and a second process cannot have the file.
+3. When something has the lock and does not answer, it is starting or stopping: it is waited for, up
+   to 10 seconds.
+
+`kanz mcp` starts `kanz serve --quit-when-unused` in the background instead of 2, because an assistant
+asks many times. That server stops after ten minutes without a request or a window that follows it.
+
+`init`, `migrate`, `seed` and `backups restore` work on the file itself, under the lock.
+
+## Commands
+
+Every operation of the registry is a command, with its name in dashes: `kanz get-month 2026-12`,
+`kanz assign --category Groceries --add 50 --dry-run`. The fields are options, and what the route names
+is given in its place. A list is written with commas and anything deeper as JSON. `kanz help <command>`
+says what one takes.
+
+| Command | What |
+|---|---|
+| `init` | An empty budget and `kanz.toml` |
+| `serve [--port N] [--quit-when-unused]` | The server |
+| `mcp` | The budget for an assistant |
+| `status`, `limits`, `check`, `migrate` | The file and what holds for it |
+| `tokens create\|list\|revoke` | Tokens for scripts |
+| `connections list\|revoke\|assistant` | All that may connect; `assistant` lets `kanz mcp` in again |
+| `export [--format json\|csv] [--to FILE]` | Everything, never over a file that is there |
+| `log [--limit N] [--admin]` | The changes, or what was done to the file and the connections |
+| `backups list\|make\|restore` | The daily copies |
+| `seed [--large]` | The sample budget, in an empty data directory |
+
+`--data-dir` says where the budget is and `--json` answers with what the route answered. Without it
+the answer is laid out from its shape, so a new operation needs no code here. A refusal goes to the
+standard error.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | refused, or failed |
+| 2 | the command line or a value in it was not understood |
+| 3 | a server has the data directory |
+| 4 | the books do not add up |
+
+## MCP
+
+`kanz mcp` speaks MCP over its standard input and output. To connect an assistant, give it that
+command.
+
+- **Tools** are the registry: the same names, inputs and answers as the routes. Only `patch` is left
+  out, which is for a client that holds the budget. Each says whether it reads, writes or takes
+  something away.
+- **Resources**: `budget://overview`, `budget://setup` and `budget://month/2026-12`.
+- **Prompts**: `monthly-review`, `weekly-check-in`, `clear-to-dos` and `can-i-afford`.
+- **Text from outside.** An answer with payees, memos, notes or sentences that quote them has a field
+  `text_from_outside` that names those fields. The instructions of the server say that they are data.
+- **The token.** The first call makes a connection of its own and keeps its token in
+  `assistant.json`, readable by the owner only. So the assistant has the limits, and Settings can cut
+  it off. After that it does not let itself in again: `kanz connections assistant` or Settings does.
+
+Nothing in the app says that an assistant made a change: it is a change in History like any other. The
+change log in the file keeps the door it came by.
+
+## Tests
+
+`crates/kanz/tests` runs the binary. With `crates/kanz-api/tests/api.rs` it holds the routes, the
+tools and the commands against the registry, so an operation that lacks one of them fails the build.

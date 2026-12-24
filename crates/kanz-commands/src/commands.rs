@@ -7,7 +7,8 @@ use kanz_core::{Budget, Change, Date, Id, Snapshot};
 use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
 use kanz_store::log::{self, ApplicationHead};
 use kanz_store::{
-    Act, ApplicationKind, Applied, ChangeHead, Entry, How, Keyed, Outcome, Store, open_reader,
+    Act, ApplicationKind, Applied, ChangeHead, Connected, Entry, How, Keyed, Outcome, Store,
+    find_connection, open_reader,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -42,6 +43,32 @@ pub struct Published {
     pub kind: ApplicationKind,
     pub did: String,
     pub patch: Vec<Change>,
+    #[serde(flatten)]
+    pub next: Next,
+}
+
+/// What Undo and Redo would do now when no change is named.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Next {
+    pub undo: Option<LaterChange>,
+    pub redo: Option<LaterChange>,
+}
+
+impl Next {
+    fn read(sql: &Connection) -> Result<Self, Problem> {
+        let latest = |applied| -> Result<_, Problem> {
+            Ok(log::latest(sql, applied)
+                .map_err(problem)?
+                .map(|head| LaterChange {
+                    change: head.id,
+                    did: head.did,
+                }))
+        };
+        Ok(Self {
+            undo: latest(true)?,
+            redo: latest(false)?,
+        })
+    }
 }
 
 /// What a client that holds the budget starts from.
@@ -50,6 +77,8 @@ pub struct Start {
     pub version: u64,
     pub today: Date,
     pub snapshot: Snapshot,
+    #[serde(flatten)]
+    pub next: Next,
 }
 
 type Follower = Box<dyn Fn(Arc<Published>) + Send + Sync>;
@@ -58,13 +87,16 @@ pub struct Commands {
     path: PathBuf,
     clock: Clock,
     limits: RwLock<Limits>,
+    /// Before the store, so that it is the last to close: SQLite then moves its log into the file.
+    readers: Mutex<Vec<Connection>>,
     store: Mutex<Store>,
     /// The latest version, for reads while a write runs.
     latest: RwLock<Latest>,
-    readers: Mutex<Vec<Connection>>,
     follower: OnceLock<Follower>,
     /// The day interest was last looked at.
     looked: Mutex<Option<Date>>,
+    /// One copy of the file is made at a time.
+    pub(crate) copying: Mutex<()>,
 }
 
 /// The budget and its register at one version.
@@ -80,7 +112,7 @@ const READERS_KEPT: usize = 4;
 const MOST_MISSED: u32 = 500;
 const HOUR: i64 = 3600;
 
-fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -108,6 +140,7 @@ impl Commands {
             readers: Mutex::new(Vec::new()),
             follower: OnceLock::new(),
             looked: Mutex::new(None),
+            copying: Mutex::new(()),
         })
     }
 
@@ -155,13 +188,29 @@ impl Commands {
         Ok(problems)
     }
 
+    /// The app that a token belongs to, by the token's hash. None for one that was revoked. Notes
+    /// that it was used, at most once a minute.
+    pub fn connected(&self, token_hash: &str) -> Result<Option<Connected>, Problem> {
+        let found =
+            self.reading(|reading| find_connection(reading.sql, token_hash).map_err(problem))?;
+        if let Some(one) = &found {
+            let now = self.clock.now().at;
+            if one.last_used.is_none_or(|at| now - at >= 60) {
+                self.store().use_connection(one.id, now).map_err(problem)?;
+            }
+        }
+        Ok(found)
+    }
+
     pub fn start(&self) -> Result<Start, Problem> {
         self.new_day()?;
-        let budget = self.budget();
-        Ok(Start {
-            version: budget.version,
-            today: self.clock.now().today,
-            snapshot: budget.snapshot(),
+        self.reading(|reading| {
+            Ok(Start {
+                version: reading.context.budget.version,
+                today: reading.context.today,
+                snapshot: reading.context.budget.snapshot(),
+                next: Next::read(reading.sql)?,
+            })
         })
     }
 
@@ -176,6 +225,7 @@ impl Commands {
             else {
                 return Ok(None);
             };
+            let next = Next::read(reading.sql)?;
             let missed = heads
                 .into_iter()
                 .map(|head| {
@@ -185,6 +235,7 @@ impl Commands {
                         kind: head.kind,
                         did: said(head.kind, &head.change.did),
                         patch: log::rows(reading.sql, head.version).map_err(problem)?,
+                        next: next.clone(),
                     })
                 })
                 .collect::<Result<_, Problem>>()?;
@@ -214,7 +265,7 @@ impl Commands {
     }
 
     /// Runs a read on the file and the budget of one same version.
-    fn reading<T>(
+    pub(crate) fn reading<T>(
         &self,
         read: impl FnOnce(&Reading<'_>) -> Result<T, Problem>,
     ) -> Result<T, Problem> {
@@ -329,7 +380,7 @@ impl Commands {
             .map_err(problem)?;
         let changes = envelope.patch.then(|| applied.changes.clone());
         let (change, version) = (applied.change, applied.version);
-        self.publish(vec![applied], &entry.did);
+        self.publish(store.connection(), vec![applied], &entry.did);
         drop(store);
         to_value(&WriteResult {
             did: entry.did,
@@ -455,7 +506,7 @@ impl Commands {
     }
 
     /// Makes what was written the budget everyone reads, and tells the follower.
-    fn publish(&self, applied: Vec<Applied>, did: &str) {
+    fn publish(&self, sql: &Connection, applied: Vec<Applied>, did: &str) {
         for one in applied {
             {
                 let mut latest = self.latest.write().unwrap_or_else(PoisonError::into_inner);
@@ -469,6 +520,8 @@ impl Commands {
                     kind: one.kind,
                     did: did.to_owned(),
                     patch: one.changes,
+                    // It is written by now, and this read is all that could fail.
+                    next: Next::read(sql).unwrap_or_default(),
                 }));
             }
         }
@@ -481,7 +534,7 @@ impl Commands {
                 .then(|| log::head(store.connection(), one.change).ok())
                 .flatten()
                 .map(|head| said(one.kind, &head.did));
-            self.publish(vec![one], own.as_deref().unwrap_or(did));
+            self.publish(store.connection(), vec![one], own.as_deref().unwrap_or(did));
         }
     }
 
@@ -534,7 +587,7 @@ impl Commands {
             let applied = store
                 .commit(&entry, &act, plan.changes, None)
                 .map_err(problem)?;
-            self.publish(vec![applied], &entry.did);
+            self.publish(store.connection(), vec![applied], &entry.did);
         }
         *looked = Some(now.today);
         Ok(())

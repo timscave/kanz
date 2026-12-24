@@ -1,0 +1,876 @@
+{
+ "note": "Invented sample used in every mock. Today is Tuesday 15 December 2026. Amounts in dirhams.",
+ "accounts": [
+  {
+   "name": "Cash",
+   "balance": 1750
+  },
+  {
+   "name": "Current account",
+   "balance": 14320
+  },
+  {
+   "name": "Savings",
+   "balance": 32000
+  },
+  {
+   "name": "Car loan",
+   "balance": -48500
+  },
+  {
+   "name": "Family loan",
+   "balance": -15000
+  },
+  {
+   "name": "Lent to a friend",
+   "balance": 3000
+  }
+ ],
+ "groups": [
+  {
+   "name": "Bills",
+   "colour": "#3B5BC0",
+   "categories": [
+    {
+     "name": "Rent",
+     "assigned": 4500,
+     "activity": -4500,
+     "available": 0,
+     "kind": "bill"
+    },
+    {
+     "name": "Electricity and water",
+     "assigned": 350,
+     "activity": -312,
+     "available": 158,
+     "kind": "spend"
+    },
+    {
+     "name": "Internet and phone",
+     "assigned": 349,
+     "activity": -349,
+     "available": 0,
+     "kind": "bill"
+    },
+    {
+     "name": "Home insurance",
+     "assigned": 120,
+     "activity": 0,
+     "available": 480,
+     "kind": "goal",
+     "goalAmount": 1440
+    }
+   ]
+  },
+  {
+   "name": "Debt",
+   "colour": "#BC4A22",
+   "categories": [
+    {
+     "name": "Car loan payment",
+     "assigned": 1450,
+     "activity": -1450,
+     "available": 0,
+     "kind": "bill"
+    },
+    {
+     "name": "Family loan",
+     "assigned": 1500,
+     "activity": 0,
+     "available": 1500,
+     "kind": "debt",
+     "moreNeeded": 643
+    }
+   ]
+  },
+  {
+   "name": "Everyday",
+   "colour": "#0C787C",
+   "categories": [
+    {
+     "name": "Groceries",
+     "assigned": 3300,
+     "activity": -2960,
+     "available": 340,
+     "kind": "spend"
+    },
+    {
+     "name": "Fuel",
+     "assigned": 800,
+     "activity": -610,
+     "available": 190,
+     "kind": "spend"
+    },
+    {
+     "name": "Eating out",
+     "assigned": 300,
+     "activity": -420,
+     "available": -120,
+     "kind": "spend"
+    },
+    {
+     "name": "Household",
+     "assigned": 250,
+     "activity": -180,
+     "available": 70,
+     "kind": "spend"
+    }
+   ]
+  },
+  {
+   "name": "Kids",
+   "colour": "#C2408A",
+   "categories": [
+    {
+     "name": "School",
+     "assigned": 1200,
+     "activity": -1200,
+     "available": 0,
+     "kind": "bill"
+    },
+    {
+     "name": "Activities",
+     "assigned": 300,
+     "activity": -150,
+     "available": 150,
+     "kind": "spend"
+    },
+    {
+     "name": "Kids' clothes",
+     "assigned": 200,
+     "activity": 0,
+     "available": 350,
+     "kind": "spend"
+    }
+   ]
+  },
+  {
+   "name": "Health",
+   "colour": "#3E8A3A",
+   "categories": [
+    {
+     "name": "Pharmacy",
+     "assigned": 150,
+     "activity": -95,
+     "available": 55,
+     "kind": "spend"
+    },
+    {
+     "name": "Doctor",
+     "assigned": 200,
+     "activity": 0,
+     "available": 540,
+     "kind": "spend"
+    },
+    {
+     "name": "Gym",
+     "assigned": 250,
+     "activity": -250,
+     "available": 0,
+     "kind": "bill"
+    }
+   ]
+  },
+  {
+   "name": "Car",
+   "colour": "#5A6B7C",
+   "categories": [
+    {
+     "name": "Maintenance",
+     "assigned": 300,
+     "activity": 0,
+     "available": 1200,
+     "kind": "goal",
+     "goalAmount": 3000
+    },
+    {
+     "name": "Car insurance",
+     "assigned": 350,
+     "activity": 0,
+     "available": 2450,
+     "kind": "goal",
+     "goalAmount": 4200,
+     "moreNeeded": 175
+    },
+    {
+     "name": "Parking and tolls",
+     "assigned": 100,
+     "activity": -64,
+     "available": 36,
+     "kind": "spend"
+    }
+   ]
+  },
+  {
+   "name": "Home",
+   "colour": "#7C8A1E",
+   "categories": [
+    {
+     "name": "Repairs",
+     "assigned": 200,
+     "activity": 0,
+     "available": 900,
+     "kind": "spend"
+    },
+    {
+     "name": "Furniture",
+     "assigned": 150,
+     "activity": 0,
+     "available": 450,
+     "kind": "spend"
+    },
+    {
+     "name": "Cleaning",
+     "assigned": 300,
+     "activity": -300,
+     "available": 0,
+     "kind": "bill"
+    }
+   ]
+  },
+  {
+   "name": "Work",
+   "colour": "#8F6716",
+   "categories": [
+    {
+     "name": "Software subscriptions",
+     "assigned": 650,
+     "activity": -716,
+     "available": -66,
+     "kind": "spend"
+    },
+    {
+     "name": "Domains",
+     "assigned": 0,
+     "activity": 0,
+     "available": 310,
+     "kind": "goal",
+     "goalAmount": 400,
+     "moreNeeded": 23
+    },
+    {
+     "name": "Equipment",
+     "assigned": 200,
+     "activity": 0,
+     "available": 1100,
+     "kind": "goal",
+     "goalAmount": 5000
+    }
+   ]
+  },
+  {
+   "name": "Subscriptions",
+   "colour": "#1F8FC4",
+   "categories": [
+    {
+     "name": "Streaming",
+     "assigned": 95,
+     "activity": -95,
+     "available": 0,
+     "kind": "bill"
+    },
+    {
+     "name": "Music",
+     "assigned": 55,
+     "activity": -55,
+     "available": 0,
+     "kind": "bill"
+    },
+    {
+     "name": "Cloud storage",
+     "assigned": 30,
+     "activity": -30,
+     "available": 0,
+     "kind": "bill"
+    }
+   ]
+  },
+  {
+   "name": "Giving",
+   "colour": "#8E3A9D",
+   "categories": [
+    {
+     "name": "Charity",
+     "assigned": 200,
+     "activity": -200,
+     "available": 0,
+     "kind": "bill"
+    },
+    {
+     "name": "Family support",
+     "assigned": 500,
+     "activity": -500,
+     "available": 0,
+     "kind": "bill"
+    },
+    {
+     "name": "Eid gifts",
+     "assigned": 300,
+     "activity": 0,
+     "available": 1500,
+     "kind": "goal",
+     "goalAmount": 3000
+    }
+   ]
+  },
+  {
+   "name": "Fun",
+   "colour": "#D18A00",
+   "categories": [
+    {
+     "name": "Outings",
+     "assigned": 250,
+     "activity": -140,
+     "available": 110,
+     "kind": "spend"
+    },
+    {
+     "name": "Hobbies",
+     "assigned": 150,
+     "activity": -60,
+     "available": 90,
+     "kind": "spend"
+    },
+    {
+     "name": "Books",
+     "assigned": 80,
+     "activity": -45,
+     "available": 35,
+     "kind": "spend"
+    },
+    {
+     "name": "Clothing",
+     "assigned": 450,
+     "activity": 0,
+     "available": 450,
+     "kind": "spend"
+    }
+   ]
+  },
+  {
+   "name": "Travel",
+   "colour": "#C2408A",
+   "categories": [
+    {
+     "name": "Flights",
+     "assigned": 400,
+     "activity": 0,
+     "available": 2200,
+     "kind": "goal",
+     "goalAmount": 6000
+    },
+    {
+     "name": "Hotels",
+     "assigned": 300,
+     "activity": 0,
+     "available": 1500,
+     "kind": "spend"
+    }
+   ]
+  },
+  {
+   "name": "Education",
+   "colour": "#5A6B7C",
+   "categories": [
+    {
+     "name": "Courses",
+     "assigned": 300,
+     "activity": -300,
+     "available": 0,
+     "kind": "bill"
+    },
+    {
+     "name": "Languages",
+     "assigned": 150,
+     "activity": -150,
+     "available": 0,
+     "kind": "bill"
+    }
+   ]
+  },
+  {
+   "name": "Parents",
+   "colour": "#8F6716",
+   "categories": [
+    {
+     "name": "Monthly help",
+     "assigned": 800,
+     "activity": -800,
+     "available": 0,
+     "kind": "bill"
+    },
+    {
+     "name": "Medical",
+     "assigned": 200,
+     "activity": 0,
+     "available": 900,
+     "kind": "spend"
+    }
+   ]
+  },
+  {
+   "name": "Pets",
+   "colour": "#8E3A9D",
+   "categories": [
+    {
+     "name": "Pet food",
+     "assigned": 180,
+     "activity": -120,
+     "available": 60,
+     "kind": "spend"
+    },
+    {
+     "name": "Vet",
+     "assigned": 100,
+     "activity": 0,
+     "available": 700,
+     "kind": "spend"
+    }
+   ]
+  },
+  {
+   "name": "Taxes",
+   "colour": "#6E56D6",
+   "categories": [
+    {
+     "name": "Income tax",
+     "assigned": 600,
+     "activity": 0,
+     "available": 3600,
+     "kind": "goal",
+     "goalAmount": 7200
+    },
+    {
+     "name": "Car tax",
+     "assigned": 80,
+     "activity": 0,
+     "available": 560,
+     "kind": "goal",
+     "goalAmount": 960
+    }
+   ]
+  },
+  {
+   "name": "Tech",
+   "colour": "#BC4A22",
+   "categories": [
+    {
+     "name": "New phone",
+     "assigned": 150,
+     "activity": 0,
+     "available": 1350,
+     "kind": "goal",
+     "goalAmount": 4500
+    },
+    {
+     "name": "Device repairs",
+     "assigned": 50,
+     "activity": 0,
+     "available": 200,
+     "kind": "spend"
+    }
+   ]
+  },
+  {
+   "name": "Goals",
+   "colour": "#6E56D6",
+   "categories": [
+    {
+     "name": "Vacation",
+     "assigned": 1000,
+     "activity": 0,
+     "available": 6200,
+     "kind": "goal",
+     "goalAmount": 12000
+    },
+    {
+     "name": "Emergency fund",
+     "assigned": 1000,
+     "activity": 0,
+     "available": 18000,
+     "kind": "goal",
+     "goalAmount": 30000
+    },
+    {
+     "name": "New laptop",
+     "assigned": 400,
+     "activity": 0,
+     "available": 2400,
+     "kind": "goal",
+     "goalAmount": 9200,
+     "moreNeeded": 200
+    }
+   ]
+  }
+ ],
+ "totals": {
+  "rta": 1250,
+  "as": 25289,
+  "spent": 16051,
+  "over": 186
+ },
+ "goals": [
+  {
+   "name": "Car insurance",
+   "group": "Car",
+   "amount": 4200,
+   "saved": 2450,
+   "by": "Mar 2027",
+   "yearly": true,
+   "monthly": 525,
+   "moreNeeded": 175
+  },
+  {
+   "name": "Domains",
+   "group": "Work",
+   "amount": 400,
+   "saved": 310,
+   "by": "Mar 2027",
+   "yearly": true,
+   "monthly": 23,
+   "moreNeeded": 23
+  },
+  {
+   "name": "Eid gifts",
+   "group": "Giving",
+   "amount": 3000,
+   "saved": 1500,
+   "by": "May 2027",
+   "yearly": true,
+   "monthly": 300,
+   "moreNeeded": 0
+  },
+  {
+   "name": "Car tax",
+   "group": "Taxes",
+   "amount": 960,
+   "saved": 560,
+   "by": "May 2027",
+   "yearly": true,
+   "monthly": 80,
+   "moreNeeded": 0
+  },
+  {
+   "name": "Maintenance",
+   "group": "Car",
+   "amount": 3000,
+   "saved": 1200,
+   "by": "Jun 2027",
+   "yearly": false,
+   "monthly": 300,
+   "moreNeeded": 0
+  },
+  {
+   "name": "Income tax",
+   "group": "Taxes",
+   "amount": 7200,
+   "saved": 3600,
+   "by": "Jun 2027",
+   "yearly": true,
+   "monthly": 600,
+   "moreNeeded": 0
+  },
+  {
+   "name": "Home insurance",
+   "group": "Bills",
+   "amount": 1440,
+   "saved": 480,
+   "by": "Aug 2027",
+   "yearly": true,
+   "monthly": 120,
+   "moreNeeded": 0
+  },
+  {
+   "name": "Vacation",
+   "group": "Goals",
+   "amount": 12000,
+   "saved": 6200,
+   "by": "Aug 2027",
+   "yearly": false,
+   "monthly": 756,
+   "moreNeeded": 0
+  },
+  {
+   "name": "Flights",
+   "group": "Travel",
+   "amount": 6000,
+   "saved": 2200,
+   "by": "Oct 2027",
+   "yearly": false,
+   "monthly": 382,
+   "moreNeeded": 0
+  },
+  {
+   "name": "New laptop",
+   "group": "Goals",
+   "amount": 9200,
+   "saved": 2400,
+   "by": "Nov 2027",
+   "yearly": false,
+   "monthly": 600,
+   "moreNeeded": 200
+  },
+  {
+   "name": "Emergency fund",
+   "group": "Goals",
+   "amount": 30000,
+   "saved": 18000,
+   "by": "Dec 2027",
+   "yearly": false,
+   "monthly": 1000,
+   "moreNeeded": 0
+  },
+  {
+   "name": "Equipment",
+   "group": "Work",
+   "amount": 5000,
+   "saved": 1100,
+   "by": "Aug 2028",
+   "yearly": false,
+   "monthly": 196,
+   "moreNeeded": 0
+  },
+  {
+   "name": "New phone",
+   "group": "Tech",
+   "amount": 4500,
+   "saved": 1350,
+   "by": "Sep 2028",
+   "yearly": false,
+   "monthly": 150,
+   "moreNeeded": 0
+  }
+ ],
+ "loans": [
+  {
+   "name": "Car loan",
+   "kind": "amort",
+   "owed": 48500,
+   "original": 80000,
+   "rate": 6.5,
+   "payment": 1450,
+   "paymentDay": 5,
+   "category": "Car loan payment"
+  },
+  {
+   "name": "Family loan",
+   "kind": "flex",
+   "owed": 15000,
+   "original": 20000,
+   "category": "Family loan",
+   "who": "A relative",
+   "by": "Jun 2027"
+  },
+  {
+   "name": "Lent to a friend",
+   "kind": "lent",
+   "owed": 3000,
+   "original": 3000,
+   "who": "A friend"
+  }
+ ],
+ "transactions": [
+  {
+   "day": 15,
+   "payee": "Marché central",
+   "amount": -120,
+   "account": "Cash",
+   "category": "Groceries",
+   "cleared": "no"
+  },
+  {
+   "day": 14,
+   "payee": "Pharmacie Atlas",
+   "amount": -85,
+   "account": "Cash",
+   "category": null,
+   "cleared": "no"
+  },
+  {
+   "day": 13,
+   "payee": "Café du coin",
+   "amount": -64,
+   "account": "Cash",
+   "category": "Eating out",
+   "cleared": "yes"
+  },
+  {
+   "day": 12,
+   "payee": "Supermarché",
+   "amount": -642.5,
+   "account": "Current account",
+   "category": null,
+   "cleared": "reconciled",
+   "split": [
+    [
+     "Groceries",
+     -560
+    ],
+    [
+     "Household",
+     -82.5
+    ]
+   ]
+  },
+  {
+   "day": 12,
+   "payee": "Station service",
+   "amount": -300,
+   "account": "Current account",
+   "category": "Fuel",
+   "cleared": "reconciled",
+   "memo": "Full tank"
+  },
+  {
+   "day": 12,
+   "payee": "Parking",
+   "amount": -14,
+   "account": "Cash",
+   "category": "Parking and tolls",
+   "cleared": "yes"
+  },
+  {
+   "day": 11,
+   "payee": "Eau et électricité",
+   "amount": -312,
+   "account": "Current account",
+   "category": "Electricity and water",
+   "cleared": "reconciled",
+   "memo": "November bill"
+  },
+  {
+   "day": 11,
+   "payee": "Boulangerie",
+   "amount": -38,
+   "account": "Cash",
+   "category": "Groceries",
+   "cleared": "yes"
+  },
+  {
+   "day": 10,
+   "payee": "Savings",
+   "amount": -2000,
+   "account": "Current account",
+   "category": null,
+   "cleared": "reconciled",
+   "transferTo": "Savings"
+  },
+  {
+   "day": 10,
+   "payee": "Animalerie",
+   "amount": -120,
+   "account": "Cash",
+   "category": "Pet food",
+   "cleared": "yes"
+  },
+  {
+   "day": 9,
+   "payee": "Pizzeria Roma",
+   "amount": -210,
+   "account": "Current account",
+   "category": "Eating out",
+   "cleared": "reconciled",
+   "memo": "Dinner for four"
+  },
+  {
+   "day": 8,
+   "payee": "Librairie",
+   "amount": -45,
+   "account": "Cash",
+   "category": "Books",
+   "cleared": "yes"
+  },
+  {
+   "day": 7,
+   "payee": "Opérateur télécom",
+   "amount": -349,
+   "account": "Current account",
+   "category": "Internet and phone",
+   "cleared": "reconciled"
+  },
+  {
+   "day": 6,
+   "payee": "Sandwich bar",
+   "amount": -46,
+   "account": "Cash",
+   "category": "Eating out",
+   "cleared": "yes"
+  },
+  {
+   "day": 5,
+   "payee": "Car loan",
+   "amount": -1450,
+   "account": "Current account",
+   "category": "Car loan payment",
+   "cleared": "reconciled",
+   "transferTo": "Car loan"
+  },
+  {
+   "day": 5,
+   "payee": "Current account",
+   "amount": 1500,
+   "account": "Cash",
+   "category": null,
+   "cleared": "yes",
+   "transferTo": "Current account"
+  },
+  {
+   "day": 5,
+   "payee": "Cash",
+   "amount": -1500,
+   "account": "Current account",
+   "category": null,
+   "cleared": "reconciled",
+   "transferTo": "Cash"
+  },
+  {
+   "day": 4,
+   "payee": "Marché central",
+   "amount": -210,
+   "account": "Cash",
+   "category": "Groceries",
+   "cleared": "yes"
+  },
+  {
+   "day": 3,
+   "payee": "Taxi",
+   "amount": -50,
+   "account": "Cash",
+   "category": "Outings",
+   "cleared": "reconciled"
+  },
+  {
+   "day": 2,
+   "payee": "Café du coin",
+   "amount": -100,
+   "account": "Cash",
+   "category": "Eating out",
+   "cleared": "reconciled"
+  },
+  {
+   "day": 1,
+   "payee": "Employeur",
+   "amount": 21000,
+   "account": "Current account",
+   "category": "Ready to assign",
+   "cleared": "reconciled",
+   "memo": "December pay"
+  },
+  {
+   "day": 1,
+   "payee": "Propriétaire",
+   "amount": -4500,
+   "account": "Current account",
+   "category": "Rent",
+   "cleared": "reconciled"
+  },
+  {
+   "day": 1,
+   "payee": "Association",
+   "amount": -200,
+   "account": "Cash",
+   "category": "Charity",
+   "cleared": "reconciled"
+  }
+ ]
+}

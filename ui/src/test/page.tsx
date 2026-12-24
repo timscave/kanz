@@ -26,16 +26,23 @@ interface Sample {
   readonly server: MockServer;
 }
 
-/** The store of the mock mode, on a sample budget of its own, or on one that was not started. */
-export async function openSample(budget: "sample" | "new" = "sample"): Promise<Sample> {
+/** The sample, one that was not started, or one with an account and nothing else. */
+type Budget = "sample" | "new" | "started";
+
+/** The store of the mock mode, on a budget of its own. */
+export async function openSample(budget: Budget = "sample"): Promise<Sample> {
   const empty = { start: NO_BUDGET, transactions: [], changes: [] };
-  const sample = await sampleStore(await mockModule(), budget === "new" ? empty : undefined);
+  const sample = await sampleStore(await mockModule(), budget === "sample" ? undefined : empty);
   onTestFinished(() => sample.store.close());
+  if (budget === "started") {
+    const account = { name: "Current account", kind: "current", balance: 5000 } as const;
+    await sample.store.write("start_budget", { currency: "MAD", account });
+  }
   return sample;
 }
 
-/** The whole app at an address, on the sample budget or on one that was not started. */
-export async function openApp(at: string, budget: "sample" | "new" = "sample") {
+/** The whole app at an address, on the sample budget or another. */
+export async function openApp(at: string, budget: Budget = "sample") {
   const sample = await openSample(budget);
   const router = createMemoryRouter(routes, { initialEntries: [at] });
   return { ...sample, router, ...render(<App router={router} store={sample.store} />) };

@@ -77,15 +77,18 @@ interface AmountFieldProps extends Omit<TextFieldProps, "placeholder" | "look"> 
   readonly unit?: string;
   /** `line` stands in a row of buttons, `big` is the amount of a transaction. Both hide the label. */
   readonly look?: "labelled" | "row" | "line" | "big";
+  /** The least it is wide, in pixels. It grows with its text. */
+  readonly minWidth?: number;
 }
 
 /** An amount as it is typed, sums included. `kanz-core` reads the text: this only holds it. */
 export function AmountField(props: AmountFieldProps) {
-  const { label, value, onChange, unit, look = "labelled", autoFocus, disabled, error } = props;
+  const { label, value, onChange, unit, look = "labelled", minWidth } = props;
+  const { autoFocus, disabled, error } = props;
   const id = useId();
   const isLabelled = look === "labelled" || look === "row";
   const field = (
-    <span className={classes("field", "amount", `look-${look}`)}>
+    <span className={classes("field", "amount", `look-${look}`)} style={{ minWidth }}>
       <input
         id={id}
         value={value}

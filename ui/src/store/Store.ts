@@ -82,10 +82,24 @@ export interface MonthNames {
   readonly next: string;
 }
 
+/** A month of a calendar, or of a list to choose from. */
+export interface CalendarMonth {
+  readonly month: string;
+  /** "Dec 2026". */
+  readonly text: string;
+  /** "Dec". */
+  readonly name: string;
+  readonly year: number;
+  /** It starts its year. */
+  readonly first: boolean;
+}
+
 /** A day in words. */
 export interface DayNames {
   /** "Today", "Sun 13" or "Sun 13 Nov". */
   readonly text: string;
+  /** "13 Nov", and "13 Nov 2025" in another year. */
+  readonly short: string;
   /** In the format of Settings. */
   readonly full: string;
 }
@@ -197,6 +211,11 @@ export class Store {
 
   month(month: string | undefined): RulesAnswer<MonthNames> {
     return this.#answer({ month: { month } });
+  }
+
+  /** Months in a row, from this one when none is given. */
+  months(count: number, from: string | undefined): RulesAnswer<readonly CalendarMonth[]> {
+    return this.#answer({ months: { from, count } });
   }
 
   /** Asks the server, for what is no write. */

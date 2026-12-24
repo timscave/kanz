@@ -49,6 +49,15 @@
   font-weight: 600;
   color: var(--ink);
 }
+/* As wide as its text, from a width of its own. */
+.field.select.fits {
+  width: auto;
+}
+.field.select.fits input {
+  width: auto;
+  field-sizing: content;
+  max-width: 220px;
+}
 .field.select.look-line > .field-unit {
   flex: none;
   margin-right: 10px;

@@ -30,15 +30,27 @@ const SCREENS = {
   reports: "/reports",
   history: "/history",
   account: "/accounts/1",
-  loan: "/accounts/4",
+  loan: "/accounts/75",
   settings: "/settings",
   "settings-cats": "/settings/categories",
   "settings-apps": "/settings/apps",
   first: "/",
+  "goals-open": "/goals?open=74",
+  "goals-change": "/goals?open=74&change=yes",
+  "goals-new": "/goals?open=new",
+  "loan-pay": "/accounts/75?open=payment",
+  "loan-flexible": "/accounts/414",
+  "loan-lent": "/accounts/491",
 };
 
 /** The mocks of a budget that was not started. */
 const NEW = new Set(["first-run"]);
+
+const choose = async (page, name, text) => {
+  await page.getByRole("combobox", { name, exact: true }).fill(text);
+  await page.keyboard.press("Enter");
+};
+const payMore = (page) => page.getByRole("textbox", { name: "Pay more each month" }).fill("500.00");
 
 /** What a person did to reach the state of a mock. */
 const STEPS = {
@@ -47,6 +59,20 @@ const STEPS = {
     await page.keyboard.type("ca");
   },
   "spending-add": (page) => page.getByRole("combobox", { name: "Payee" }).fill("Caf"),
+  "goals-change": (page) => choose(page, "Due", "Feb 2028"),
+  "goals-new": async (page) => {
+    await choose(page, "Group", "Kids");
+    await page.getByRole("textbox", { name: "Amount" }).fill("3 000.00");
+    await choose(page, "Due", "Jun 2027");
+    await choose(page, "Name", "Summer camp");
+  },
+  loan: payMore,
+  "loan-pay": async (page) => {
+    await payMore(page);
+    await page.getByRole("textbox", { name: "Amount" }).fill("500.00");
+  },
+  "loan-flexible": (page) =>
+    page.getByRole("textbox", { name: "Pay a set amount instead" }).fill("3 000.00"),
 };
 
 const args = process.argv.slice(2);

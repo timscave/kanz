@@ -12,6 +12,7 @@ export {
   useDay,
   useLines,
   useMonth,
+  useMonths,
   useOpened,
   usePreview,
   useRead,
@@ -20,4 +21,4 @@ export {
   useToday,
   useWrite,
 } from "./hooks";
-export type { Outcome, Seen, Sent, WriteOptions } from "./Store";
+export type { CalendarMonth, Outcome, Seen, Sent, WriteOptions } from "./Store";

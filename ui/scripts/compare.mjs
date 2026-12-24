@@ -45,6 +45,10 @@ const SCREENS = {
   "reports-cat": "/reports?category=18",
   "reports-income": "/reports?show=income",
   "history-open": "/history?open=696",
+  "spending-open": "/spending?open=547",
+  "spending-uncat": "/spending?show=needs_category",
+  "account-reconcile": "/accounts/1?open=reconcile",
+  "account-differs": "/accounts/1?open=reconcile",
 };
 
 /** The mocks of a budget that was not started. */
@@ -55,6 +59,7 @@ const choose = async (page, name, text) => {
   await page.keyboard.press("Enter");
 };
 const payMore = (page) => page.getByRole("textbox", { name: "Pay more each month" }).fill("500.00");
+const count = (page) => page.getByRole("textbox", { name: "Real balance" }).fill("1\u202f920.00");
 
 /** What a person did to reach the state of a mock. */
 const eatingOut = (page) => page.getByRole("button", { name: /^Eating out/ });
@@ -93,7 +98,6 @@ const STEPS = {
     await page.getByRole("textbox", { name: "Assigned to Groceries" }).focus();
     await page.keyboard.press("End");
   },
-  "spending-add": (page) => page.getByRole("combobox", { name: "Payee" }).fill("Caf"),
   "goals-change": (page) => choose(page, "Due", "Feb 2028"),
   "goals-new": async (page) => {
     await choose(page, "Group", "Kids");
@@ -108,6 +112,22 @@ const STEPS = {
   },
   "loan-flexible": (page) =>
     page.getByRole("textbox", { name: "Pay a set amount instead" }).fill("3 000.00"),
+  // The field takes the focus with its text selected, which the mock does not draw.
+  "spending-open": (page) => page.getByRole("textbox", { name: "Amount" }).press("End"),
+  "spending-add": async (page) => {
+    await page.getByRole("button", { name: "Marché central" }).first().waitFor();
+    if (!scene) {
+      await page.keyboard.press("n");
+      await page.getByRole("textbox", { name: "Amount" }).fill("45.00");
+    }
+    await page.getByRole("combobox", { name: "Payee" }).fill("Caf");
+  },
+  "account-reconcile": count,
+  "account-differs": async (page) => {
+    await count(page);
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Check again" }).waitFor();
+  },
 };
 
 const args = process.argv.slice(2);

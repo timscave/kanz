@@ -22,6 +22,9 @@ export interface SpendingPlace {
 }
 export const spendingAt = (place: SpendingPlace = {}) => withQuery("/spending", { ...place });
 
+/** Goals, with the one of a category open. */
+export const goalsAt = (open?: number) => withQuery("/goals", { open });
+
 export const accountAt = (id: number) => `/accounts/${id}`;
 export const settingsAt = (section?: string) => (section ? `/settings/${section}` : "/settings");
 

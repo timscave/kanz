@@ -18,9 +18,12 @@ import {
 import { ColumnHeading, GroupHeading } from "../parts/GroupHeading";
 import { ICONS, Icon } from "../parts/Icon";
 import { List } from "../parts/List";
+import { LoanTerms, NO_TERMS } from "../parts/LoanTerms";
 import { Mark } from "../parts/Mark";
+import { MonthField } from "../parts/MonthField";
 import { Notice } from "../parts/Notice";
 import { Row, RowFigure, RowName, RowWords } from "../parts/Row";
+import { Says } from "../parts/Says";
 import { Select } from "../parts/Select";
 import { Square } from "../parts/Square";
 import { Strip } from "../parts/Strip";
@@ -31,6 +34,10 @@ import { SearchScene } from "./scenes/SearchScene";
 import "./Parts.css";
 
 const TEAL = HUES[2] ?? "";
+const MONTHS = [
+  { month: "2027-06", text: "Jun 2027" },
+  { month: "2027-07", text: "Jul 2027" },
+];
 const OPTIONS = categories.map(({ name, colour, available }) => ({
   id: name,
   name,
@@ -57,6 +64,8 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
   const [folded, setFolded] = useState(false);
   const [category, setCategory] = useState<string | number>("Groceries");
   const [payee, setPayee] = useState<string>();
+  const [month, setMonth] = useState<string>();
+  const [terms, setTerms] = useState(NO_TERMS);
   const [selected, setSelected] = useState("Eating out");
   const [band, setBand] = useState(false);
   const [notice, setNotice] = useState(0);
@@ -220,6 +229,12 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
           value={category}
           onChange={setCategory}
         />
+        <MonthField label="Due" months={MONTHS} value={month} onChange={setMonth} />
+        <Says text="429.00 a month from now to Jun 2027." />
+        <Says problem={{ message: "That is more than you owe.", next: "Enter less." }} />
+      </Section>
+      <Section name="Terms of a loan">
+        <LoanTerms value={terms} onChange={setTerms} currency="MAD" />
       </Section>
       <Section name="Choices">
         <Segmented

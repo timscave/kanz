@@ -1,0 +1,16 @@
+.loan-terms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: end;
+}
+.loan-terms > .segmented {
+  flex: none;
+  margin-right: 100%;
+}
+.loan-terms > .labelled {
+  width: 128px;
+}
+.loan-terms > .labelled:last-child {
+  width: 190px;
+}

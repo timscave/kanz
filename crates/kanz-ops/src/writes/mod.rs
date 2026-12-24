@@ -17,7 +17,7 @@ pub use setup::{
     Action, FirstAccount, ManageSetupInput, Position, StartBudgetInput, UpdateSettingsInput, What,
 };
 pub use transactions::{
-    AddTransactionInput, DeleteTransactionInput, Direction, EditTransactionInput, MarkClearedInput,
+    AddTransactionInput, DeleteTransactionInput, Direction, EditTransactionInput,
     RestoreTransactionInput, SetCategoryInput, SplitInput, TransferInput,
 };
 
@@ -27,7 +27,6 @@ pub static ALL: &[Write] = &[
     transactions::EDIT_TRANSACTION,
     transactions::DELETE_TRANSACTION,
     transactions::RESTORE_TRANSACTION,
-    transactions::MARK_CLEARED,
     transactions::SET_CATEGORY,
     transactions::TRANSFER,
     money::ASSIGN,

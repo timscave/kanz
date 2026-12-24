@@ -33,8 +33,6 @@ test("every transaction of the month, newest first, each with its date", async (
   expect(fourth).toContain("Split, 2 categories");
   const header = screen.getByRole("banner").textContent;
   expect(header).toContain("51\u202f113.00 in the budget accounts");
-  expect(header).toContain("51\u202f318.00 cleared");
-  expect(header).toContain("−205.00 not cleared yet");
 });
 
 test("filters, months and accounts are in the address, and Back goes through them", async () => {
@@ -122,7 +120,7 @@ test("what another screen asked for is said in the bar, and can be taken off", a
   expect(router.state.location.search).toBe("?month=2026-12");
 });
 
-test("several are chosen from the keyboard and marked cleared in one change", async () => {
+test("several are chosen from the keyboard and get a category in one change", async () => {
   const user = userEvent.setup();
   const { store } = await openApp("/spending");
   const first = await row(/^Today.*Marché central/);
@@ -131,12 +129,12 @@ test("several are chosen from the keyboard and marked cleared in one change", as
   expect(document.activeElement).toBe(first);
   await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
   await said("2 transactions");
-  await user.click(screen.getByRole("button", { name: "Mark cleared" }));
-  await said("Marked 2 transactions cleared in Cash");
+  await user.type(screen.getByRole("combobox", { name: "Category" }), "Household{Enter}");
+  await user.click(screen.getByRole("button", { name: "Give" }));
+  await said("Put 2 transactions in Household");
   await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
-  expect(screen.getByRole("banner").textContent).toContain("0.00 not cleared yet");
   await user.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
-  await waitFor(() => expect(store.status().redo?.did).toContain("Marked 2 transactions"));
+  await waitFor(() => expect(store.status().redo?.did).toContain("Put 2 transactions"));
 });
 
 test("several are chosen with the pointer and get a category", async () => {

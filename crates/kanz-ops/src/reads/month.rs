@@ -232,9 +232,6 @@ pub struct Overview {
     pub accounts: Vec<AccountView>,
     /// What the accounts of the budget hold together.
     pub in_accounts: Amount,
-    /// The part of it the banks have.
-    pub cleared: Amount,
-    pub not_cleared: Amount,
 }
 
 define_read!(
@@ -294,10 +291,8 @@ fn get_overview(_: Nothing, context: &Context<'_>) -> Result<Overview, Problem> 
         .filter(|one| one.pinned.is_some())
         .collect();
     pinned.sort_by_key(|one| one.pinned);
-    let held = |pick: fn(&AccountView) -> &Amount| {
-        let of_budget = accounts.iter().filter(|one| one.on_budget);
-        context.amount(of_budget.map(|one| pick(one).money()).sum())
-    };
+    let of_budget = accounts.iter().filter(|one| one.on_budget);
+    let held = of_budget.map(|one| one.balance.money()).sum();
     Ok(Overview {
         title: day_title(context.today),
         month,
@@ -312,9 +307,7 @@ fn get_overview(_: Nothing, context: &Context<'_>) -> Result<Overview, Problem> 
             .into_iter()
             .map(|one| context.category_view(one, month))
             .collect(),
-        in_accounts: held(|one| &one.balance),
-        cleared: held(|one| &one.cleared),
-        not_cleared: held(|one| &one.not_cleared),
+        in_accounts: context.amount(held),
         accounts,
     })
 }

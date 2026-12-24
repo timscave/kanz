@@ -154,7 +154,6 @@ export function Transactions({ title, figures, account, action, band }: Transact
 const NOTHING: Readonly<Record<Show, string>> = {
   all: "There are no transactions",
   needs_category: "Nothing needs a category",
-  not_cleared: "Everything is cleared",
   deleted: "Nothing is deleted",
 };
 const nothing = (show: Show, text: string, month: string | undefined) =>
@@ -209,7 +208,6 @@ function ShowChoice({ data, show, takesCategory, onChange }: ShowChoiceProps) {
               { id: "needs_category", name: "Needs a category", count: some(data?.needs_category) },
             ] as const)
           : []),
-        { id: "not_cleared", name: "Not cleared", count: some(data?.not_cleared) },
         ...(deleted || show === "deleted"
           ? ([{ id: "deleted", name: "Deleted", count: deleted }] as const)
           : []),

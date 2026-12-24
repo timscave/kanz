@@ -57,7 +57,7 @@ test("a change opens with what it changed, and Escape closes it", async () => {
   const row = (await rows()).find((one) => one.getAttribute("aria-label")?.startsWith(MOVED));
   row?.focus();
   await user.keyboard("{Enter}");
-  expect(search(router)).toBe("?open=696");
+  expect(search(router)).toBe("?open=667");
   const open = within(await band(new RegExp(`^${MOVED}`)));
   const changed = within(await open.findByRole("list", { name: "What it changed" }));
   expect(changed.getAllByRole("listitem")).toHaveLength(2);
@@ -68,7 +68,7 @@ test("a change opens with what it changed, and Escape closes it", async () => {
 
 test("a change is undone and redone, from its line and from the band", async () => {
   const user = userEvent.setup();
-  const { server } = await openApp("/history?open=696");
+  const { server } = await openApp("/history?open=667");
   const written = vi.spyOn(server, "call");
   const writes = () => written.mock.calls.filter(([name]) => name === "undo" || name === "redo");
   await user.click(await screen.findByRole("button", { name: "Undo this change" }));
@@ -83,20 +83,20 @@ test("a change is undone and redone, from its line and from the band", async () 
   await user.click(redo);
   await (await lines()).findByRole("button", { name: new RegExp(`^Undo: ${MOVED}`) });
   expect(writes()).toEqual([
-    ["undo", expect.objectContaining({ change: 696 })],
-    ["redo", expect.objectContaining({ change: 696 })],
-    ["undo", expect.objectContaining({ change: 696 })],
-    ["redo", expect.objectContaining({ change: 696 })],
+    ["undo", expect.objectContaining({ change: 667 })],
+    ["redo", expect.objectContaining({ change: 667 })],
+    ["undo", expect.objectContaining({ change: 667 })],
+    ["redo", expect.objectContaining({ change: 667 })],
   ]);
 });
 
 test("a change that later ones need opens with the choice", async () => {
   const user = userEvent.setup();
   const { router } = await openApp("/history");
-  await user.click(await screen.findByRole("button", { name: /^Undo: Marked 6 / }));
-  await waitFor(() => expect(search(router)).toBe("?open=694"));
-  const open = within(await band(/^Marked 6 /));
-  expect(await open.findByRole("button", { name: /^Reconciled / })).toBeTruthy();
+  await user.click(await screen.findByRole("button", { name: /^Undo: Added .* Pizzeria Roma/ }));
+  await waitFor(() => expect(search(router)).toBe("?open=653"));
+  const open = within(await band(/^Added .* Pizzeria Roma/));
+  expect(await open.findByRole("button", { name: /^Changed .* Pizzeria Roma/ })).toBeTruthy();
   expect(open.queryByRole("button", { name: "Undo this change" })).toBeNull();
 
   await user.click(open.getByRole("button", { name: "Undo those too" }));
@@ -106,19 +106,19 @@ test("a change that later ones need opens with the choice", async () => {
 
 test("a transaction that later changes need can be balanced, each choice with what it does", async () => {
   const user = userEvent.setup();
-  const { server } = await openApp("/history?open=688");
+  const { server } = await openApp("/history?open=653");
   const written = vi.spyOn(server, "call");
-  const open = within(await band(/^Added .* Station service/));
+  const open = within(await band(/^Added .* Pizzeria Roma/));
   await open.findByRole("button", { name: "Undo those too" });
   await user.click(open.getByRole("button", { name: "Keep those, take back the money" }));
   expect(written).toHaveBeenCalledWith(
     "undo",
-    expect.objectContaining({ change: 688, choice: "balance" }),
+    expect.objectContaining({ change: 653, choice: "balance" }),
   );
 });
 
 test("a change the app made itself has no Undo", async () => {
-  await openApp("/history?open=632");
+  await openApp("/history?open=603");
   const open = within(await band(/^Interest of /));
   expect(await open.findByText("What it changed")).toBeTruthy();
   expect(open.getAllByRole("button").map((one) => one.getAttribute("aria-label"))).toEqual([

@@ -240,7 +240,7 @@ impl World {
         assert!(problems.is_empty(), "{problems:?}");
         let budget = self.commands.budget();
         for account in budget.accounts() {
-            let held = budget.balance(account.id).working;
+            let held = budget.balance(account.id);
             assert!(!account.closed || held.is_zero(), "closed with {held:?}");
             if let Some(loan) = budget.loan(account.id) {
                 let lent = loan.kind == LoanKind::Lent;

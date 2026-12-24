@@ -152,7 +152,6 @@ pub fn csv(commands: &Commands) -> Result<Vec<(&'static str, Vec<u8>)>, Problem>
         "category",
         "memo",
         "amount",
-        "cleared",
         "deleted",
     ]);
     for one in &everything.transactions {
@@ -191,7 +190,6 @@ pub fn csv(commands: &Commands) -> Result<Vec<(&'static str, Vec<u8>)>, Problem>
                 category,
                 memo,
                 &decimal(line.amount),
-                &word(&one.cleared),
                 &one.deleted.map(|date| date.to_string()).unwrap_or_default(),
             ]);
         }
@@ -248,7 +246,7 @@ pub fn csv(commands: &Commands) -> Result<Vec<(&'static str, Vec<u8>)>, Problem>
             &word(&one.kind),
             yes(one.on_budget),
             yes(one.closed),
-            &decimal(budget.balance(one.id).working),
+            &decimal(budget.balance(one.id)),
             &of_loan(|loan| word(&loan.kind)),
             &of_loan(|loan| decimal(loan.original)),
             &of_loan(|loan| format!("{}.{:02}", loan.rate / 100, loan.rate % 100)),

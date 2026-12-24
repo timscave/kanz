@@ -4,7 +4,6 @@ import { Page, PageHeader } from "../frame/Page";
 import { Actions, Band, BandTitle, Facts, Hint, Lead, Lines } from "../parts/Band";
 import { Bar, Filters } from "../parts/Bar";
 import { Button, IconButton, WordButton } from "../parts/Button";
-import { ClearedMark } from "../parts/ClearedMark";
 import { EmptyState } from "../parts/EmptyState";
 import {
   AmountField,
@@ -250,7 +249,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
         <Switch label="Off" checked={!on} onChange={(next) => setOn(!next)} />
         <Switch label="Fixed" checked disabled onChange={() => {}} />
         <Checkbox label="Every year" checked={on} onChange={setOn} />
-        <Checkbox label="Cleared" checked={!on} onChange={(next) => setOn(!next)} />
+        <Checkbox label="Paused" checked={!on} onChange={(next) => setOn(!next)} />
         <Checkbox label="Fixed" checked disabled onChange={() => {}} />
       </Section>
       <Section name="Colours of groups">
@@ -328,11 +327,6 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
         span={1}
         heads={[{ name: "Account" }, { name: "Amount", end: true }]}
       />
-      <Section name="Marks of a transaction">
-        <ClearedMark cleared="no" />
-        <ClearedMark cleared="yes" />
-        <ClearedMark cleared="reconciled" />
-      </Section>
       <Section name="Things that open">
         <Button onClick={() => setBand(true)}>Open the band</Button>
         <Button onClick={() => setNotice(notice + 1)}>Show a notice</Button>

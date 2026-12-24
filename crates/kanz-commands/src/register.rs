@@ -1,7 +1,7 @@
 //! Every transaction in short, in memory, so that searching 30 000 of them takes no time. The
 //! records themselves stay in the file.
 
-use kanz_core::{Change, Cleared, Counts, Date, Id, Money, READY_TO_ASSIGN, Transaction, fold};
+use kanz_core::{Change, Counts, Date, Id, Money, READY_TO_ASSIGN, Transaction, fold};
 use kanz_store::{Result, TRANSACTION, read_transactions};
 use rusqlite::Connection;
 
@@ -15,7 +15,6 @@ pub struct Row {
     /// The account on the other side of a transfer.
     pub transfer: Option<Id>,
     pub amount: Money,
-    pub cleared: Cleared,
     pub deleted: bool,
     pub categories: Box<[Id]>,
     /// The memos, folded.
@@ -40,7 +39,6 @@ impl Row {
             payee: transaction.payee,
             transfer: transaction.transfer.map(|other| other.account),
             amount: transaction.amount,
-            cleared: transaction.cleared,
             deleted: transaction.deleted.is_some(),
             categories: transaction
                 .lines

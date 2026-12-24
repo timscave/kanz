@@ -15,8 +15,7 @@ const undo = (did: string) => async (user: ReturnType<typeof userEvent.setup>) =
 test("an account shows what it holds, and what it held after each transaction", async () => {
   const { router } = await openApp("/accounts/1?open=547");
   await screen.findByText("13 transactions");
-  expect(header()).toContain("1\u202f750.00 working balance");
-  expect(header()).toContain("1\u202f955.00 cleared");
+  expect(header()).toContain("1\u202f750.00 balance");
   expect(header()).toContain("Last reconciled 3 Dec");
   expect(screen.getByRole("button", { name: /^Today.*1\u202f750\.00.*−120\.00/ })).toBeDefined();
   expect(screen.getByRole("button", { name: /^Yesterday.*1\u202f870\.00.*−85\.00/ })).toBeDefined();
@@ -25,16 +24,15 @@ test("an account shows what it holds, and what it held after each transaction", 
   await screen.findByRole("heading", { level: 1, name: "Current account" });
 });
 
-test("a balance that matches locks what is cleared", async () => {
+test("a balance that matches is the day it was last reconciled", async () => {
   const user = userEvent.setup();
   const { router } = await openApp("/accounts/1");
   await user.click(await screen.findByRole("button", { name: "Reconcile" }));
   expect(router.state.location.search).toBe("?open=reconcile");
-  const band = await screen.findByRole("region", { name: "Reconcile Cash" });
+  await screen.findByRole("region", { name: "Reconcile Cash" });
   expect(document.activeElement).toBe(balance());
-  await within(band).findByText("2 transactions");
-  await user.keyboard("1955{Enter}");
-  const did = "Reconciled Cash at 1\u202f955.00";
+  await user.keyboard("1750{Enter}");
+  const did = "Reconciled Cash at 1\u202f750.00";
   await said(did);
   await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
   expect(header()).toContain("Last reconciled 15 Dec");
@@ -47,19 +45,19 @@ test("a balance that differs says by how much and offers an adjustment", async (
   await openApp("/accounts/1?open=reconcile");
   await screen.findByRole("region", { name: "Reconcile Cash" });
   await user.keyboard("1920{Enter}");
-  await screen.findByRole("heading", { name: "It differs by 35.00" });
+  await screen.findByRole("heading", { name: "It differs by 170.00" });
   expect(screen.getByText(/^You have/).textContent).toBe(
-    "You have 1\u202f920.00. The app has 1\u202f955.00 cleared.",
+    "You have 1\u202f920.00. The budget has 1\u202f750.00.",
   );
   await user.click(screen.getByRole("button", { name: "Check again" }));
   expect(balance().value).toBe("1920");
   await user.type(balance(), "{Enter}");
-  await user.click(await screen.findByRole("button", { name: "Add an adjustment, −35.00" }));
+  await user.click(await screen.findByRole("button", { name: "Add an adjustment, 170.00" }));
   const did = "Reconciled Cash at 1\u202f920.00";
   await said(did);
-  expect(header()).toContain("1\u202f920.00 cleared");
+  expect(header()).toContain("1\u202f920.00 balance");
   await undo(did)(user);
-  expect(header()).toContain("1\u202f955.00 cleared");
+  expect(header()).toContain("1\u202f750.00 balance");
 });
 
 test("what is no amount is told, and what was typed is there again later", async () => {
@@ -71,15 +69,6 @@ test("what is no amount is told, and what was typed is there again later", async
   await user.keyboard("{Escape}");
   await user.click(screen.getByRole("button", { name: "Reconcile" }));
   await waitFor(() => expect(balance().value).toBe("much"));
-});
-
-test("a transaction not cleared yet opens from there, and Back returns", async () => {
-  const user = userEvent.setup();
-  const { router } = await openApp("/accounts/1?open=reconcile");
-  await user.click(await screen.findByRole("link", { name: /Pharmacie Atlas/ }));
-  await screen.findByRole("region", { name: "Pharmacie Atlas" });
-  await act(() => router.navigate(-1));
-  await screen.findByRole("region", { name: "Reconcile Cash" });
 });
 
 test("an account beside the budget takes no category, and a closed one is not reconciled", async () => {
@@ -98,7 +87,7 @@ test("an account beside the budget takes no category, and a closed one is not re
   const id = made.result?.record;
   await act(() => router.navigate(`/accounts/${id}`));
   await screen.findByRole("heading", { level: 1, name: "Shares" });
-  expect(header()).toContain("1\u202f234\u202f567.89 working balance");
+  expect(header()).toContain("1\u202f234\u202f567.89 balance");
   expect(header()).toContain("Beside the budget");
   expect(screen.queryByRole("button", { name: /^Needs a category/ })).toBeNull();
   await user.keyboard("n");

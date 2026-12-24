@@ -60,6 +60,8 @@ pub struct Account {
     pub added: Date,
     /// The day it last matched the real balance.
     pub reconciled: Option<Date>,
+    /// The balance it matched that day. A budget of 0.1.0 did not keep it.
+    pub matched: Option<Money>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,16 +197,6 @@ pub struct Note {
 }
 
 texts! {
-    Cleared {
-        Uncleared,
-        /// The bank has it.
-        Cleared,
-        /// Checked against the real balance, and locked.
-        Reconciled,
-    }
-}
-
-texts! {
     TransactionKind {
         Normal,
         /// The balance an account began with.
@@ -239,7 +231,6 @@ pub struct Transaction {
     pub memo: String,
     /// Below zero when money leaves the account.
     pub amount: Money,
-    pub cleared: Cleared,
     pub kind: TransactionKind,
     /// The other side of a transfer.
     pub transfer: Option<Transfer>,

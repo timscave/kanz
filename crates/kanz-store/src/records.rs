@@ -1,8 +1,8 @@
 //! The records and the kept totals, in and out of their tables.
 
 use kanz_core::{
-    AccountMonth, Balance, Budget, Change, Entity, Id, LastUse, Line, Money, MonthFlow, Snapshot,
-    Touched, Transaction, Transfer, from_number, to_number,
+    AccountMonth, Budget, Change, Entity, Id, LastUse, Line, Money, MonthFlow, Snapshot, Touched,
+    Transaction, Transfer, from_number, to_number,
 };
 use rusqlite::types::{Value as Sql, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -55,6 +55,7 @@ fn table(entity: Entity) -> Option<Table> {
                 ("closed", "closed", Flag),
                 ("added", "added", Plain),
                 ("reconciled", "reconciled", Plain),
+                ("matched", "matched", Plain),
             ],
         },
         Entity::Group => Table {
@@ -304,12 +305,12 @@ fn write_transaction(
 ) -> Result<()> {
     connection
         .prepare_cached(
-            "INSERT INTO transactions (id, date, account_id, payee_id, memo, amount, cleared, kind,
+            "INSERT INTO transactions (id, date, account_id, payee_id, memo, amount, kind,
                  transfer_id, transfer_account_id, deleted)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT (id) DO UPDATE SET date = excluded.date, account_id = excluded.account_id,
                  payee_id = excluded.payee_id, memo = excluded.memo, amount = excluded.amount,
-                 cleared = excluded.cleared, kind = excluded.kind,
+                 kind = excluded.kind,
                  transfer_id = excluded.transfer_id,
                  transfer_account_id = excluded.transfer_account_id, deleted = excluded.deleted",
         )?
@@ -320,7 +321,6 @@ fn write_transaction(
             transaction.payee,
             transaction.memo,
             transaction.amount.milli(),
-            word(&transaction.cleared)?,
             word(&transaction.kind)?,
             transaction.transfer.map(|other| other.transaction),
             transaction.transfer.map(|other| other.account),
@@ -361,13 +361,13 @@ fn write_transaction(
 }
 
 /// The columns [`read_transaction`] expects, of a table called `t`.
-pub const TRANSACTION: &str = "t.id, t.date, t.account_id, t.payee_id, t.memo, t.amount, t.cleared,
+pub const TRANSACTION: &str = "t.id, t.date, t.account_id, t.payee_id, t.memo, t.amount,
      t.kind, t.transfer_id, t.transfer_account_id, t.deleted";
 
 /// A transaction from a row of [`TRANSACTION`], with its lines.
 pub fn read_transaction(connection: &Connection, row: &Row<'_>) -> Result<Transaction> {
     let id: Id = row.get(0)?;
-    let transfer: (Option<Id>, Option<Id>) = (row.get(8)?, row.get(9)?);
+    let transfer: (Option<Id>, Option<Id>) = (row.get(7)?, row.get(8)?);
     let mut lines = connection.prepare_cached(
         "SELECT category_id, amount, memo FROM transaction_lines WHERE transaction_id = ?1
          ORDER BY position",
@@ -388,8 +388,7 @@ pub fn read_transaction(connection: &Connection, row: &Row<'_>) -> Result<Transa
         payee: row.get(3)?,
         memo: row.get(4)?,
         amount: Money::from_milli(row.get(5)?),
-        cleared: read_word(row.get(6)?)?,
-        kind: read_word(row.get(7)?)?,
+        kind: read_word(row.get(6)?)?,
         transfer: match transfer {
             (Some(transaction), Some(account)) => Some(Transfer {
                 transaction,
@@ -398,7 +397,7 @@ pub fn read_transaction(connection: &Connection, row: &Row<'_>) -> Result<Transa
             _ => None,
         },
         deleted: row
-            .get::<_, Option<String>>(10)?
+            .get::<_, Option<String>>(9)?
             .map(|date| read_text(&date))
             .transpose()?,
         lines,
@@ -491,20 +490,14 @@ pub fn write_totals(connection: &Connection, budget: &Budget, touched: &Touched)
     }
     for &account in &touched.balances {
         let balance = budget.balance(account);
-        if balance == Balance::default() {
+        if balance.is_zero() {
             connection
                 .prepare_cached("DELETE FROM balances WHERE account_id = ?1")?
                 .execute([account])?;
         } else {
             connection
-                .prepare_cached("INSERT OR REPLACE INTO balances VALUES (?1, ?2, ?3, ?4, ?5)")?
-                .execute(params![
-                    account,
-                    balance.working.milli(),
-                    balance.cleared.milli(),
-                    balance.uncleared,
-                    balance.to_reconcile,
-                ])?;
+                .prepare_cached("INSERT OR REPLACE INTO balances VALUES (?1, ?2)")?
+                .execute(params![account, balance.milli()])?;
         }
     }
     Ok(())
@@ -574,18 +567,8 @@ pub fn load(connection: &Connection) -> Result<Snapshot> {
     }
 
     let balances = connection
-        .prepare("SELECT account_id, working, cleared, uncleared, to_reconcile FROM balances")?
-        .query_map([], |row| {
-            Ok((
-                row.get(0)?,
-                Balance {
-                    working: money(row, 1)?,
-                    cleared: money(row, 2)?,
-                    uncleared: row.get(3)?,
-                    to_reconcile: row.get(4)?,
-                },
-            ))
-        })?
+        .prepare("SELECT account_id, working FROM balances")?
+        .query_map([], |row| Ok((row.get(0)?, money(row, 1)?)))?
         .collect::<Result<_, _>>()?;
 
     let payees: Vec<kanz_core::Payee> = all(connection, Entity::Payee)?;

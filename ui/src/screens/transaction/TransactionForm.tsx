@@ -27,10 +27,6 @@ const KINDS = [
   { id: "income", name: "Income" },
   { id: "transfer", name: "Transfer" },
 ] as const;
-const CLEARED = [
-  { id: "no", name: "Not yet" },
-  { id: "yes", name: "Yes" },
-];
 const NO_PLACE: Problem = { code: "invalid_input", message: "Choose the account it goes to." };
 
 const isTyping = () => document.activeElement?.closest(".band") != null;
@@ -77,8 +73,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
         account: usual ?? null,
         to: null,
         memo: "",
-        cleared: false,
-        unlock: false,
       };
 
   const kind = typed.kind ?? before.kind;
@@ -94,7 +88,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
   const from = accounts.find((of) => of.id === now.account);
   const to = accounts.find((of) => of.id === now.to);
   const isTransfer = now.kind === "transfer";
-  const locked = one?.cleared === "reconciled" && !now.unlock;
   const takesCategory = isTransfer
     ? one
       ? one.lines.length > 0
@@ -156,7 +149,7 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
   };
   const remove = () => {
     if (!one) return;
-    const input = { transaction: one.id, ...(now.unlock && { unlock: true }) };
+    const input = { transaction: one.id };
     send((quiet) => run("delete_transaction", input, { basedOn: seen, quiet }));
   };
   const cancel = () => {
@@ -173,12 +166,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
     );
 
   const hint = (): ReactNode => {
-    if (locked) {
-      return `It was checked when ${one.account.name} was reconciled. Its amount, date, account and cleared mark are locked.`;
-    }
-    if (one && now.unlock) {
-      return `${one.account.name} may then differ from the balance it was reconciled at.`;
-    }
     if (isSplit) return null;
     if (from && !takesCategory && !isTransfer) {
       return `${from.name} is beside the budget, so it takes no category.`;
@@ -196,7 +183,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
   };
 
   const title = one?.title ?? "New transaction";
-  const canUnlock = locked || (one !== undefined && problem?.code === "locked");
   return (
     <Band label={title} columns="var(--transaction-band)" onClose={onClose}>
       <div>
@@ -205,16 +191,14 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
           label="Kind"
           options={KINDS.map((option) => ({
             ...option,
-            disabled:
-              locked || (one && (option.id === "transfer") !== (one.transfer != null)) || undefined,
+            disabled: (one && (option.id === "transfer") !== (one.transfer != null)) || undefined,
           }))}
           value={now.kind}
           onChange={(chosen) => change({ kind: chosen })}
         />
         <Amount
           value={now.amount}
-          disabled={locked}
-          autoFocus={!locked && !one?.needs_category}
+          autoFocus={!one?.needs_category}
           onChange={(amount) => change({ amount })}
         />
       </div>
@@ -264,7 +248,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
             label="Date"
             value={now.date}
             text={day ? (now.date === today ? `${day.text}, ${day.short}` : day.full) : ""}
-            disabled={locked}
             onChange={(date) => change({ date })}
           />
           {!isTransfer && (
@@ -272,7 +255,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
               label="Account"
               options={accountOptions(accounts, now.account)}
               value={now.account}
-              disabled={locked}
               onChange={(id) => change({ account: Number(id) })}
             />
           )}
@@ -281,13 +263,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
             placeholder="Optional"
             value={now.memo}
             onChange={(memo) => change({ memo })}
-          />
-          <Select
-            label="Cleared"
-            options={CLEARED}
-            value={now.cleared ? "yes" : "no"}
-            disabled={locked}
-            onChange={(id) => change({ cleared: id === "yes" })}
           />
         </div>
         {isSplit && (
@@ -321,14 +296,7 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
             </Button>
           </Actions>
         )}
-        {canUnlock && (
-          <Actions>
-            <Button look="quiet" icon="lock" onClick={() => change({ unlock: true })}>
-              Unlock
-            </Button>
-          </Actions>
-        )}
-        {one && !canUnlock && (
+        {one && (
           <Actions>
             <Button look="red" disabled={sending} onClick={remove}>
               Delete
@@ -342,7 +310,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
 
 interface AmountProps {
   readonly value: string;
-  readonly disabled: boolean;
   readonly autoFocus: boolean;
   readonly onChange: (value: string) => void;
 }

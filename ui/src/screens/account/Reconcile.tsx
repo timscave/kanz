@@ -1,28 +1,22 @@
 import { type FormEvent, useState } from "react";
-import { accountAt } from "../../frame/addresses";
-import { Actions, Band, BandTitle, Hint, Lines } from "../../parts/Band";
+import { Actions, Band, BandTitle, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { AmountField } from "../../parts/Fields";
 import {
   type AccountView,
   type Problem,
   type Sent,
-  type TransactionView,
   useAmount,
-  useDay,
   useDraft,
-  useRead,
   useSettings,
   useWrite,
 } from "../../store";
-import { countOf, unsigned } from "../transaction/fields";
+import { unsigned } from "../transaction/fields";
 import { Refusal } from "../transaction/TransactionForm";
 
-const COLUMNS = "clamp(224px, 21.1vw, 270px) minmax(0, 1fr) clamp(190px, 18.44vw, 236px)";
-/** As many as the band has room for. The list above has them all under Not cleared. */
-const SHOWN = 4;
+const COLUMNS = "clamp(224px, 27vw, 340px) minmax(0, 1fr)";
 
-/** Compares what is really in an account with what is cleared. `onDone` when it is reconciled. */
+/** Compares what is really in an account with its balance here. `onDone` when it is reconciled. */
 export function useReconcile(account: AccountView, onDone: () => void) {
   const { typed, type, clear, restore } = useDraft<{ readonly balance: string }>(
     `reconcile ${account.id}`,
@@ -32,7 +26,7 @@ export function useReconcile(account: AccountView, onDone: () => void) {
   const [problem, setProblem] = useState<Problem>();
   const [sending, setSending] = useState(false);
   const real = useAmount(balance).amount;
-  const difference = useAmount(real ? `${real.text}−${account.cleared.text}` : "").amount;
+  const difference = useAmount(real ? `${real.text}−${account.balance.text}` : "").amount;
   const isOff = problem?.code === "differs" && difference && difference.milli !== 0;
 
   const send = async (adjust: boolean) => {
@@ -77,18 +71,18 @@ interface CheckProps {
 
 /** What to compare: the bank or the wallet with the figure of the app. */
 export function ReconcileWords({ check }: CheckProps) {
-  const { name, kind, cleared } = check.account;
+  const { name, kind, balance } = check.account;
   if (check.differs) {
     return (
       <Hint>
-        You have <b>{check.differs.real.text}</b>. The app has <b>{cleared.text}</b> cleared.
+        You have <b>{check.differs.real.text}</b>. The budget has <b>{balance.text}</b>.
       </Hint>
     );
   }
   return (
     <Hint>
-      {`${kind === "cash" ? "Count" : "Look up"} what is really in ${name}. The app has `}
-      <b>{cleared.text}</b> cleared.
+      {`${kind === "cash" ? "Count" : "Look up"} what is really in ${name}. The budget has `}
+      <b>{balance.text}</b>.
     </Hint>
   );
 }
@@ -148,11 +142,7 @@ export function ReconcileForm({ check, autoFocus, onCancel }: ReconcileFormProps
           </Button>
         )}
       </Actions>
-      {problem ? (
-        <Refusal problem={problem} />
-      ) : (
-        <Hint>When it matches, the cleared transactions are locked.</Hint>
-      )}
+      {problem && <Refusal problem={problem} />}
     </form>
   );
 }
@@ -162,7 +152,7 @@ interface ReconcileProps {
   readonly onClose: () => void;
 }
 
-/** The band of an account that is reconciled, with what is not cleared yet. */
+/** The band of an account that is reconciled. */
 export function Reconcile({ account, onClose }: ReconcileProps) {
   const check = useReconcile(account, onClose);
   const { differs, clear } = check;
@@ -178,28 +168,6 @@ export function Reconcile({ account, onClose }: ReconcileProps) {
         <ReconcileWords check={check} />
       </div>
       <ReconcileForm check={check} autoFocus onCancel={cancel} />
-      <NotCleared account={account.id} />
     </Band>
   );
 }
-
-function NotCleared({ account }: { readonly account: number }) {
-  const { data } = useRead("find_transactions", { account, show: "not_cleared", limit: SHOWN });
-  if (!data) return <div />;
-  if (data.count === 0) return <Hint>Everything is cleared.</Hint>;
-  return (
-    <Lines
-      title="Not cleared yet"
-      words={countOf(data.count, "transaction")}
-      lines={data.transactions.slice(0, SHOWN).map((one) => ({
-        id: one.id,
-        name: one.title,
-        words: <Day of={one} />,
-        figure: one.amount.text,
-        to: accountAt(account, one.id),
-      }))}
-    />
-  );
-}
-
-const Day = ({ of }: { readonly of: TransactionView }) => useDay(of.date)?.short;

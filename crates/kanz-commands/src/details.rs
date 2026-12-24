@@ -1,9 +1,9 @@
 //! What a change set on each record, field by field, in words.
 
 use kanz_core::{
-    Account, AccountKind, Assignment, Category, CategoryTarget, Change, Cleared, Counts, Delta,
-    Group, Id, Loan, Money, Note, Payee, READY_TO_ASSIGN, Settings, TargetKind, Transaction,
-    TransactionKind, day_and_month, month_and_year, percent, short_month_and_year,
+    Account, AccountKind, Assignment, Category, CategoryTarget, Change, Counts, Delta, Group, Id,
+    Loan, Money, Note, Payee, READY_TO_ASSIGN, Settings, TargetKind, Transaction, day_and_month,
+    month_and_year, percent, short_month_and_year,
 };
 use kanz_ops::Context;
 use schemars::JsonSchema;
@@ -289,16 +289,6 @@ fn transaction(one: &Transaction, context: &Context<'_>) -> Fields {
         ("Payee", payee.unwrap_or_default()),
         ("Category", categories.join(", ")),
         ("Memo", one.memo.clone()),
-        (
-            "Cleared",
-            match (one.cleared, one.kind) {
-                (_, TransactionKind::Opening) => "",
-                (Cleared::Uncleared, _) => "No",
-                (Cleared::Cleared, _) => "Yes",
-                (Cleared::Reconciled, _) => "Reconciled",
-            }
-            .to_owned(),
-        ),
         (
             "Deleted",
             one.deleted.map(day_and_month).unwrap_or_default(),

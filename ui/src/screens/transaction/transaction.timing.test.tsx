@@ -22,7 +22,6 @@ const line = (id: number): TransactionView => ({
   id,
   account: { id: 1, name: "Current" },
   amount: { milli: -1_234_567_890, text: "−1\u202f234\u202f567.89" },
-  cleared: "cleared",
   date: `2026-12-${String(28 - Math.floor(id / (LINES / 28))).padStart(2, "0")}`,
   date_text: "Tue 8",
   day_text: "Tue 8",

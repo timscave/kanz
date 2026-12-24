@@ -2,7 +2,26 @@ import type { IconName } from "../parts/Icon";
 import type { KeyId } from "./keys";
 
 /** The addresses of the screens, the one source for a link to them. */
-export const budgetAt = (month?: string) => (month ? `/budget/${month}` : "/budget");
+const withQuery = (path: string, fields: Readonly<Record<string, string | number | undefined>>) => {
+  const given = Object.entries(fields).filter(([, value]) => value !== undefined);
+  const query = new URLSearchParams(given.map(([name, value]) => [name, String(value)]));
+  return given.length > 0 ? `${path}?${query}` : path;
+};
+
+/** A month of Budget, with a category open in it. */
+export const budgetAt = (month?: string, open?: number) =>
+  withQuery(month ? `/budget/${month}` : "/budget", { open });
+
+export interface SpendingPlace {
+  /** The transaction that is open. */
+  readonly open?: number;
+  readonly category?: number;
+  readonly payee?: number;
+  readonly group?: number;
+  readonly month?: string;
+}
+export const spendingAt = (place: SpendingPlace = {}) => withQuery("/spending", { ...place });
+
 export const accountAt = (id: number) => `/accounts/${id}`;
 export const settingsAt = (section?: string) => (section ? `/settings/${section}` : "/settings");
 

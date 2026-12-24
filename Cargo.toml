@@ -16,6 +16,7 @@ kanz-commands = { path = "crates/kanz-commands" }
 kanz-core = { path = "crates/kanz-core" }
 kanz-ops = { path = "crates/kanz-ops" }
 kanz-store = { path = "crates/kanz-store" }
+memchr = "2.8"
 proptest = "1.12"
 rusqlite = { version = "0.44", features = ["bundled"] }
 schemars = "1"

@@ -36,8 +36,7 @@ fn text(value: &Value) -> String {
 
 #[test]
 fn the_books_add_up() {
-    let report = SAMPLE.commands.store().check().unwrap();
-    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    assert_eq!(SAMPLE.commands.check().unwrap(), Vec::<String>::new());
 }
 
 #[test]

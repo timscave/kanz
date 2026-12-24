@@ -320,6 +320,7 @@ name = "kanz-store"
 version = "0.0.0"
 dependencies = [
  "kanz-core",
+ "memchr",
  "proptest",
  "rusqlite",
  "serde",

@@ -9,12 +9,16 @@ use kanz_ops::{Code, Problem};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::{Caller, Clock, Commands, Door, Limits};
+use crate::{Caller, Clock, Commands, Limits};
+
+mod large;
+
+pub use large::{TODAY as LARGE_TODAY, seed_large};
 
 /// The day every mock is on.
 pub const TODAY: &str = "2026-12-15";
 
-const STEPS: &str = include_str!("../sample/budget.json");
+const STEPS: &str = include_str!("../../sample/budget.json");
 
 #[derive(Deserialize)]
 struct Step {
@@ -43,14 +47,22 @@ fn fill(value: &mut Value, records: &BTreeMap<String, Value>) {
     }
 }
 
-/// Makes the sample budget in a file that has none.
-pub fn seed(path: &std::path::Path, zone: TimeZone) -> Result<Commands, Problem> {
+fn fault(what: String) -> Problem {
+    Problem::new(Code::Internal, what)
+}
+
+fn new_budget(path: &std::path::Path, zone: TimeZone) -> Result<Commands, Problem> {
     let commands = Commands::open(path, Clock::fixed(zone, 0), Limits::default())?;
     if commands.budget().settings().is_some() {
         return Err(Problem::refused("There is a budget here already.")
             .next("Give another data directory for the sample."));
     }
-    let fault = |what: String| Problem::new(Code::Internal, what);
+    Ok(commands)
+}
+
+/// Makes the sample budget in a file that has none.
+pub fn seed(path: &std::path::Path, zone: TimeZone) -> Result<Commands, Problem> {
+    let commands = new_budget(path, zone)?;
     let steps: Vec<Step> = serde_json::from_str(STEPS).map_err(|error| fault(error.to_string()))?;
     let mut records = BTreeMap::new();
     for mut step in steps {
@@ -69,12 +81,8 @@ pub fn seed(path: &std::path::Path, zone: TimeZone) -> Result<Commands, Problem>
         commands.new_day()?;
         commands.clock().set(date, hour, minute);
         fill(&mut step.with, &records);
-        let caller = Caller {
-            door: Door::App,
-            connection: None,
-        };
         let result = commands
-            .call(&step.operation, step.with, caller)
+            .call(&step.operation, step.with, Caller::OWNER)
             .map_err(|problem| fault(format!("{} {}: {problem}", step.at, step.operation)))?;
         if let Some(name) = step.called {
             records.insert(name, result["record"].clone());

@@ -14,6 +14,7 @@ mod error;
 mod ledger;
 mod limits;
 mod log;
+mod register;
 mod registry;
 pub mod sample;
 mod transactions;

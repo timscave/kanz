@@ -91,6 +91,13 @@ export function place(more = {}) {
   return { temporary, data, profile, env, args, serverInfo, open, clean, log };
 }
 
+/** Stops the server that a command left running. */
+export async function stop({ serverInfo }) {
+  const { pid } = serverInfo();
+  process.kill(pid, "SIGTERM");
+  await until("the server to stop", () => !alive(pid));
+}
+
 export async function quit(app) {
   const closed = app.waitForEvent("close");
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());

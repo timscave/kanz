@@ -53,4 +53,6 @@ jobs:
         run: xvfb-run -a npm run smoke --prefix desktop -- --fake
 
       - name: The app with the real server and page
+        env:
+          KANZ_REQUIRE_TIME_BUDGETS: 1
         run: xvfb-run -a npm run e2e --prefix desktop

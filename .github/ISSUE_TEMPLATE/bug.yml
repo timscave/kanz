@@ -1,0 +1,25 @@
+name: Bug
+description: Something does not work as it should
+labels: ["status: triage", "type: bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what should have
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What you did, on which screen or with which command. Use invented names and amounts, never your own budget.
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Version and how it runs
+      description: e.g. "0.1.0, AppImage on Arch" or "develop @ abc123, kanz serve"
+  - type: textarea
+    id: found
+    attributes:
+      label: Found while working on
+      description: The issue or pull request this came up in, if any.

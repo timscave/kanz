@@ -1,0 +1,38 @@
+name: Feature or task
+description: Something Kanz should do, or work that has to happen
+labels: ["status: triage", "type: feature"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Why
+      description: The problem or need, and for whom. Not only the solution.
+    validations: { required: true }
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What to build. Name files, crates, routes, commands and tools where known.
+    validations: { required: true }
+  - type: textarea
+    id: out
+    attributes:
+      label: Out of scope
+      description: Where a pull request should stop.
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: A checklist a reviewer can tick, including the tests.
+      value: "- [ ] "
+    validations: { required: true }
+  - type: input
+    id: deps
+    attributes:
+      label: Blocked by
+      description: Issues that must land first, e.g. "#3, #7". Also set them under Relationships.
+  - type: dropdown
+    id: tier
+    attributes:
+      label: Suggested agent tier
+      options: ["agent: light", "agent: standard", "agent: deep"]

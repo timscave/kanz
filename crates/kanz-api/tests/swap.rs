@@ -478,19 +478,19 @@ async fn the_daily_work_is_done_for_the_new_file_too() {
         std::fs::create_dir(&own).unwrap();
         own.join("kanz.db")
     };
-    let copy = |path: &Path| path.with_file_name("backups/kanz-2026-12-15.db");
+    let backup = |path: &Path| path.with_file_name("backups/kanz-2026-12-15.db");
     let (one, two) = (place("one"), place("two"));
     let api = Api::new(Arc::new(small(&one)), TOKEN.to_owned());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let serving = tokio::spawn(api.clone().serve(listener, std::future::pending()));
     let a_while = || tokio::time::sleep(Duration::from_secs(60));
     a_while().await;
-    assert!(copy(&one).exists());
+    assert!(backup(&one).exists());
 
     // It is the same day, and the work of the first file is done.
     api.swap(Arc::new(small(&two))).await.unwrap();
     a_while().await;
-    assert!(copy(&two).exists());
+    assert!(backup(&two).exists());
     serving.abort();
 }
 

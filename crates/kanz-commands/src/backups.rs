@@ -1,4 +1,4 @@
-//! A copy of the budget a day, beside it. Each copy is opened and checked as it is made: that is
+//! A backup of the budget a day, beside it. Each one is opened and checked as it is made: that is
 //! also the daily check of the books, and it holds up no write.
 
 use std::fs;
@@ -22,7 +22,7 @@ fn fault(error: std::io::Error) -> Problem {
     problem(error.into())
 }
 
-/// The day of a copy, from its name: `kanz-2026-12-15.db`.
+/// The day of a backup, from its name: `kanz-2026-12-15.db`.
 fn day_of(name: &str) -> Option<Date> {
     name.strip_prefix("kanz-")?
         .strip_suffix(".db")?
@@ -30,9 +30,9 @@ fn day_of(name: &str) -> Option<Date> {
         .ok()
 }
 
-/// The copies of a folder, the newest first.
-pub fn copies(folder: &Path) -> Vec<Backup> {
-    let mut copies: Vec<_> = fs::read_dir(folder)
+/// The backups of a folder, the newest first.
+pub fn backups_in(folder: &Path) -> Vec<Backup> {
+    let mut backups: Vec<_> = fs::read_dir(folder)
         .into_iter()
         .flatten()
         .flatten()
@@ -45,31 +45,31 @@ pub fn copies(folder: &Path) -> Vec<Backup> {
             })
         })
         .collect();
-    copies.sort_by_key(|copy| std::cmp::Reverse(copy.date));
-    copies
+    backups.sort_by_key(|backup| std::cmp::Reverse(backup.date));
+    backups
 }
 
 pub(crate) fn list(commands: &Commands) -> Result<Backups, Problem> {
     let folder = folder(commands);
     Ok(Backups {
-        copies: copies(&folder),
+        files: backups_in(&folder),
         folder: folder.display().to_string(),
         kept: u32::try_from(KEPT).unwrap_or(u32::MAX),
     })
 }
 
-/// Makes the copy of the day, checks it, and removes the oldest past the ones kept. `again` makes it
-/// also when there is one.
+/// Makes the backup of the day, checks it, and removes the oldest past the ones kept. `again` makes
+/// it also when there is one.
 pub(crate) fn make(commands: &Commands, again: bool) -> Result<(), Problem> {
-    let _alone = held(&commands.copying);
+    let _alone = held(&commands.backing_up);
     let folder = folder(commands);
-    let copy = folder.join(format!("kanz-{}.db", commands.clock().now().today));
-    if copy.exists() && !again {
+    let backup = folder.join(format!("kanz-{}.db", commands.clock().now().today));
+    if backup.exists() && !again {
         return Ok(());
     }
     fs::create_dir_all(&folder).map_err(fault)?;
     // Under another name until it is whole and checked.
-    let making = copy.with_extension("db.making");
+    let making = backup.with_extension("db.making");
     let _ = fs::remove_file(&making);
     copy_file(commands.path(), &making).map_err(problem)?;
     let problems = Store::open(&making)
@@ -77,14 +77,14 @@ pub(crate) fn make(commands: &Commands, again: bool) -> Result<(), Problem> {
         .map_err(problem)?
         .problems;
     commands.note_check(problems)?;
-    fs::rename(&making, &copy).map_err(fault)?;
-    for old in copies(&folder).into_iter().skip(KEPT) {
+    fs::rename(&making, &backup).map_err(fault)?;
+    for old in backups_in(&folder).into_iter().skip(KEPT) {
         fs::remove_file(folder.join(old.name)).map_err(fault)?;
     }
     Ok(())
 }
 
-/// What putting a copy back did.
+/// What restoring a backup did.
 #[derive(Clone, Debug)]
 pub struct Restored {
     /// Where the budget that was there went.
@@ -102,25 +102,25 @@ fn with_its_log(path: &Path) -> [PathBuf; 3] {
     })
 }
 
-/// Puts a copy in the place of the budget at `path`, which nothing may have open. The copy stays,
-/// and so does the budget it replaces, whatever state that one is in.
-pub fn restore(path: &Path, copy: &Path, now: Now) -> Result<Restored, Problem> {
+/// Puts a backup in the place of the budget at `path`, which nothing may have open. The backup
+/// stays, and so does the budget it replaces, whatever state that one is in.
+pub fn restore(path: &Path, backup: &Path, now: Now) -> Result<Restored, Problem> {
     let making = path.with_extension("db.making");
     for file in with_its_log(&making) {
         let _ = fs::remove_file(file);
     }
-    copy_file(copy, &making).map_err(problem)?;
+    copy_file(backup, &making).map_err(problem)?;
     let mut cut = Vec::new();
     {
         let store = Store::open(&making).map_err(problem)?;
         let report = store.check().map_err(problem)?;
         if let Some(wrong) = report.problems.first() {
             return Err(
-                Problem::refused(format!("The copy does not add up: {wrong}"))
+                Problem::refused(format!("The backup does not add up: {wrong}"))
                     .next("Take another one. Nothing was changed."),
             );
         }
-        // An app that was revoked since the copy was made stays out.
+        // An app that was revoked since the backup was made stays out.
         let allowed: Vec<_> = kanz_store::open_reader(path)
             .and_then(|reader| connections(&reader))
             .unwrap_or_default()
@@ -134,9 +134,9 @@ pub fn restore(path: &Path, copy: &Path, now: Now) -> Result<Restored, Problem> 
                 cut.push(one.name);
             }
         }
-        let name = copy.file_name().unwrap_or_default().to_string_lossy();
+        let name = backup.file_name().unwrap_or_default().to_string_lossy();
         store
-            .log_admin(now.at, &format!("Put back the copy {name}"))
+            .log_admin(now.at, &format!("Restored the backup {name}"))
             .map_err(problem)?;
     }
     let mut kept = None;
@@ -156,7 +156,8 @@ pub fn restore(path: &Path, copy: &Path, now: Now) -> Result<Restored, Problem> 
 }
 
 impl Commands {
-    /// What is due once a day: the interest, then the copy. A budget that was not started has none.
+    /// What is due once a day: the interest, then the backup. A budget that was not started has
+    /// none.
     pub fn daily(&self) -> Result<(), Problem> {
         self.new_day()?;
         if self.budget().settings().is_none() {

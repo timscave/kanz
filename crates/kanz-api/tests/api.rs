@@ -513,12 +513,13 @@ fn an_export_that_cannot_be_written_is_not_logged() {
 }
 
 #[test]
-fn a_copy_is_made_checked_and_counted() {
+fn a_backup_is_made_checked_and_counted() {
     let server = Server::with_the_sample();
-    let copies = server.send("POST", "/v1/admin/backups", &json!({}));
-    assert_eq!(copies["copies"][0]["name"], "kanz-2026-12-15.db");
-    let copy = std::path::Path::new(copies["folder"].as_str().unwrap()).join("kanz-2026-12-15.db");
-    let store = kanz_store::Store::open(&copy).unwrap();
+    let backups = server.send("POST", "/v1/admin/backups", &json!({}));
+    assert_eq!(backups["files"][0]["name"], "kanz-2026-12-15.db");
+    let backup =
+        std::path::Path::new(backups["folder"].as_str().unwrap()).join("kanz-2026-12-15.db");
+    let store = kanz_store::Store::open(&backup).unwrap();
     assert_eq!(store.check().unwrap().problems, Vec::<String>::new());
     assert_eq!(*store.budget(), *server.commands.budget());
     let status = server.get("/v1/admin/status");

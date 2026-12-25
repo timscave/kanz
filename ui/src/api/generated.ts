@@ -85,7 +85,7 @@ export interface Backup {
 
 export interface Backups {
   /** The newest first. */
-  readonly copies: readonly Backup[];
+  readonly files: readonly Backup[];
   readonly folder: string;
   /** How many are kept. */
   readonly kept: number;
@@ -1069,7 +1069,7 @@ export interface Status {
   readonly bytes: number;
   /** How many times the budget changed. */
   readonly changes: number;
-  /** The last check of the books. A copy is checked each day. */
+  /** The last check of the books. A backup is checked each day. */
   readonly checked?: Checked | null;
   /** The newest first, revoked ones included. */
   readonly connections: readonly Connection[];

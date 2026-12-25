@@ -168,8 +168,8 @@ and no command does it yet: it is for a copy that has to work while its main ser
   answer. Its token is looked up in that same file: when a swap came between, it is looked up again.
 - **Writes wait, reads do not.** What is no `GET` takes a turn. A swap waits for the turns that were
   taken, and later ones wait for the swap and go to the new file. The checking of the books and a
-  copy that were asked for have a turn too, so a swap waits for them, and the writes behind it. The
-  daily copy has none. A read goes on with the file it began with.
+  backup that were asked for have a turn too, so a swap waits for them, and the writes behind it.
+  The daily backup has none. A read goes on with the file it began with.
 - **Each file has its own event stream.** Its clients get `restart` as the last thing, so nothing of
   the old file comes after it and nothing of the new one before it.
 - **The old file is closed** when its last reader has ended, and only then does the swap return.
@@ -191,12 +191,12 @@ and cannot be undone. The routes under `/v1/admin` refuse a script.
 
 | Route | What |
 |---|---|
-| `GET /v1/admin/status` | The file, the connected apps, the limits, the last check, the copies |
+| `GET /v1/admin/status` | The file, the connected apps, the limits, the last check, the backups |
 | `POST /v1/admin/connections` | A token for a script. It is shown once |
 | `DELETE /v1/admin/connections/{connection}` | Cuts an app off at once. What it changed stays |
 | `POST /v1/admin/assistant` | A token for `kanz mcp`, in `assistant.json`. The one before it stops working. Not for an assistant |
 | `POST /v1/admin/check` | Works every month out again and compares |
-| `POST /v1/admin/backups`, `…/open` | Makes today's copy again; opens the folder |
+| `POST /v1/admin/backups`, `…/open` | Makes today's backup again; opens the folder |
 | `GET /v1/admin/export?format=json` or `csv` | Every record, as one JSON or as a zip of CSV files. Not for an assistant |
 | `POST /v1/admin/export` | The same in a new file in `exports/`, readable by the owner only. Answers with where it is |
 | `GET /v1/admin/log` | What was done here. It is apart from History and cannot be undone |
@@ -223,25 +223,25 @@ changes_an_hour = 120
 owner's computer. What it leaves out has no limit, so a file from before this section gives it none.
 Over one, the answer says which file has it. The owner's own app and command line have none.
 
-## The copies
+## The backups
 
-Once a day, while it runs, the server copies the budget to `backups/kanz-<date>.db`. The copy is
-opened and checked before it takes its name, which is also the daily check of the books. The last 30
-are kept.
+Once a day, while it runs, the server backs the budget up to `backups/kanz-<date>.db`. The backup
+is opened and checked before it takes its name, which is also the daily check of the books. The last
+30 are kept.
 
-A copy has the name of its day and lies in `backups/` beside the file, whichever file is served. Two
-files in one folder would share it, and a copy that is asked for would take the place of the other
-file's. So only the main budget file, `kanz.db`, may have daily copies. The code does not hold a
+A backup has the name of its day and lies in `backups/` beside the file, whichever file is served.
+Two files in one folder would share it, and a backup that is asked for would take the place of the
+other file's. So only the main budget file, `kanz.db`, may have daily backups. The code does not hold a
 second file in the folder to that yet: it comes with
 [#119](https://github.com/timscave/kanz/issues/119), before anything swaps a file.
 
-`kanz backups restore <date>` puts one back when no server runs. The budget it replaces goes to
-`backups/replaced-…`, and an app that was revoked since the copy was made stays out.
+`kanz backups restore <date>` restores one when no server runs. The budget it replaces goes to
+`backups/replaced-…`, and an app that was revoked since the backup was made stays out.
 
 ## Tests
 
 - `crates/kanz-api/tests/api.rs`: every route against every kind of token, the document, two
-  clients that follow each other, a stale write, limits, export, copies.
+  clients that follow each other, a stale write, limits, export, backups.
 - `crates/kanz-api/tests/swap.rs`: 1 000 swaps under reads and writes, who waits for a swap, what
   the clients get, the files that stay open, a swap that fails.
 - `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample. On the machine

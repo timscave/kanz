@@ -35,7 +35,7 @@ says what one takes.
 | `connections list\|revoke\|assistant` | All that may connect; `assistant` lets `kanz mcp` in again |
 | `export [--format json\|csv] [--to FILE]` | Everything, never over a file that is there |
 | `log [--limit N] [--admin]` | The changes, or what was done to the file and the connections |
-| `backups list\|make\|open\|restore` | The daily copies |
+| `backups list\|make\|open\|restore` | The daily backups |
 | `seed [--large]` | The sample budget, in an empty data directory |
 
 `--data-dir` says where the budget is and `--json` answers with what the route answered. Without it

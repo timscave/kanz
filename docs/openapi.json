@@ -433,7 +433,7 @@
       },
       "Backups": {
         "properties": {
-          "copies": {
+          "files": {
             "description": "The newest first.",
             "items": {
               "$ref": "#/components/schemas/Backup"
@@ -453,7 +453,7 @@
         "required": [
           "folder",
           "kept",
-          "copies"
+          "files"
         ],
         "title": "Backups",
         "type": "object"
@@ -4638,7 +4638,7 @@
                 "type": "null"
               }
             ],
-            "description": "The last check of the books. A copy is checked each day."
+            "description": "The last check of the books. A backup is checked each day."
           },
           "connections": {
             "description": "The newest first, revoked ones included.",
@@ -5523,7 +5523,7 @@
     },
     "/v1/admin/backups": {
       "post": {
-        "description": "Makes today's copy of the budget again, and checks it. Answers with the folder and the copies in it.",
+        "description": "Makes today's backup of the budget again, and checks it. Answers with the folder and the backups in it.",
         "operationId": "make_backup",
         "parameters": [],
         "requestBody": {
@@ -5550,7 +5550,7 @@
             "$ref": "#/components/responses/Refused"
           }
         },
-        "summary": "Copy the budget now",
+        "summary": "Back up the budget now",
         "x-input": {
           "$ref": "#/components/schemas/MakeBackupInput"
         },
@@ -5587,7 +5587,7 @@
             "$ref": "#/components/responses/Refused"
           }
         },
-        "summary": "Open the folder of the copies",
+        "summary": "Open the folder of the backups",
         "x-input": {
           "$ref": "#/components/schemas/OpenBackupsInput"
         },
@@ -5785,7 +5785,7 @@
     },
     "/v1/admin/status": {
       "get": {
-        "description": "The file, the connected apps, the limits, the last check and the copies.",
+        "description": "The file, the connected apps, the limits, the last check and the backups.",
         "operationId": "get_status",
         "parameters": [],
         "responses": {

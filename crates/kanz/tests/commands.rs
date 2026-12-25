@@ -229,12 +229,12 @@ fn the_books_are_checked() {
 }
 
 #[test]
-fn a_copy_is_put_back() {
+fn a_backup_is_restored() {
     let kanz = Kanz::with_the_sample();
     let kept = kanz.ask(&["tokens", "create", "Kept"]);
     let cut = kanz.ask(&["tokens", "create", "Cut"]);
-    let copies = kanz.ask(&["backups", "make"]);
-    assert_eq!(copies["copies"][0]["name"], "kanz-2026-12-15.db");
+    let backups = kanz.ask(&["backups", "make"]);
+    assert_eq!(backups["files"][0]["name"], "kanz-2026-12-15.db");
     let before = kanz.ask(&["get-month"]);
     kanz.ask(&["assign", "--category", "Groceries", "--add", "50"]);
     kanz.ask(&["tokens", "revoke", &cut["id"].to_string()]);
@@ -252,12 +252,76 @@ fn a_copy_is_put_back() {
         assert_eq!(stands, one["id"] == kept["id"], "{one}");
     }
 
-    // The budget is lost, and the copy is there.
+    // The budget is lost, and the backup is there.
     std::fs::remove_file(kanz.file("kanz.db")).unwrap();
-    let copies = kanz.ask(&["backups", "list"]);
-    assert_eq!(copies.as_array().unwrap().len(), 1);
+    let backups = kanz.ask(&["backups", "list"]);
+    assert_eq!(backups.as_array().unwrap().len(), 1);
     kanz.ask(&["backups", "restore", "2026-12-15"]);
     assert_eq!(kanz.ask(&["get-month"]), before);
+}
+
+/// "Copy" is the budget on another machine. The daily files are backups.
+fn says_backup(text: &str) {
+    let text = text.to_lowercase();
+    for word in text.split(|letter: char| !letter.is_alphanumeric()) {
+        let is_copy = ["copy", "copies", "copied"].contains(&word);
+        assert!(!is_copy, "{word}: {text}");
+    }
+}
+
+#[test]
+fn the_daily_files_are_called_backups() {
+    let kanz = Kanz::with_the_sample();
+    let helps: [&[&str]; 7] = [
+        &["--help"],
+        &["status", "--help"],
+        &["backups", "--help"],
+        &["backups", "list", "--help"],
+        &["backups", "make", "--help"],
+        &["backups", "open", "--help"],
+        &["backups", "restore", "--help"],
+    ];
+    for args in helps {
+        let help = kanz.run(args);
+        assert_eq!(help.code, 0, "{help:?}");
+        says_backup(&help.out);
+    }
+    for one in ADMIN.iter() {
+        let definition = &one.definition;
+        says_backup(definition.title);
+        says_backup(definition.description);
+        for (_, why) in definition.not_at {
+            says_backup(why);
+        }
+        says_backup(&json!((definition.input)()).to_string());
+        if let Some(output) = definition.output {
+            says_backup(&json!(output()).to_string());
+        }
+    }
+
+    // What is refused, and what the admin log says.
+    let missing = kanz.run(&["backups", "restore", "2020-01-01"]);
+    assert_eq!(missing.code, 1, "{missing:?}");
+    assert!(missing.err.contains("There is no backup"), "{missing:?}");
+    says_backup(&missing.err);
+    kanz.ask(&["backups", "make"]);
+    kanz.ask(&["backups", "restore", "2026-12-15"]);
+    let log = kanz.ask(&["log", "--admin"]);
+    assert_eq!(log[0]["did"], "Restored the backup kanz-2026-12-15.db");
+
+    let name = "backups/kanz-2026-12-15.db";
+    let file = rusqlite::Connection::open(kanz.file(name)).unwrap();
+    let changed = file.execute(
+        "UPDATE category_months SET assigned = assigned + 1000 WHERE assigned > 0",
+        [],
+    );
+    assert!(changed.unwrap() > 0);
+    drop(file);
+    let wrong = kanz.run(&["backups", "restore", "2026-12-15"]);
+    assert_eq!(wrong.code, 1, "{wrong:?}");
+    let says = "The backup does not add up";
+    assert!(wrong.err.contains(says), "{wrong:?}");
+    says_backup(&wrong.err);
 }
 
 #[test]

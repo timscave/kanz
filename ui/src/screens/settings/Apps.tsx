@@ -90,7 +90,7 @@ export function Apps() {
           <p className="settings-note">
             A connected app can read the budget and make the same changes you can. Its changes show
             in History like yours and can be undone. The assistant on this computer can also do what
-            Settings does: check the books, copy, export, and connect or revoke an app.
+            Settings does: check the books, back up, export, and connect or revoke an app.
           </p>
           {ofAssistant && isLimited && (
             <>

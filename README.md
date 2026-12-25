@@ -44,7 +44,7 @@ stays.
 
 ## Your budget
 
-It is in `~/.local/share/kanz`. Each day the app is used, it keeps a copy in `backups/`, and the last
+It is in `~/.local/share/kanz`. Each day the app is used, it keeps a backup in `backups/`, and the last
 30 stay. Settings opens that folder, and exports everything as JSON or CSV.
 
 ## With an assistant

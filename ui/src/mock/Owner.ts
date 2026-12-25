@@ -15,7 +15,7 @@ const connection = (id: number, name: string, kind: string, used: string): Conne
   revoked: null,
 });
 
-/** What the sample's server would say of itself: the connected apps, the checks and the copies. */
+/** What the sample's server would say of itself: the connected apps, the checks and the backups. */
 export class Owner {
   #status: Status = {
     version: "0.1.0",
@@ -44,7 +44,7 @@ export class Owner {
       text: `Checked today at 09:00, ${FINE}`,
       problems: [],
     },
-    backups: { folder: "/home/sample/.local/share/kanz/backups", kept: 30, copies: [] },
+    backups: { folder: "/home/sample/.local/share/kanz/backups", kept: 30, files: [] },
   };
 
   answer(name: AdminWrite | "get_status" | "get_admin_log", input: Input): Reply {

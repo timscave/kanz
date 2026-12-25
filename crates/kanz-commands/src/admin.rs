@@ -1,4 +1,4 @@
-//! What is about the file and who may connect: taking everything out, checking the books, copies,
+//! What is about the file and who may connect: taking everything out, checking the books, backups,
 //! the connected apps. It is no change to the budget, so it is not in History and cannot be undone.
 //! The owner may do it, and the assistant on the owner's computer what is at its door. A script
 //! never. The routes under `/v1/admin`, the MCP tools and the admin commands are made from [`ADMIN`].
@@ -114,7 +114,7 @@ pub struct Backups {
     /// How many are kept.
     pub kept: u32,
     /// The newest first.
-    pub copies: Vec<Backup>,
+    pub files: Vec<Backup>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -147,7 +147,7 @@ pub struct Status {
     pub limits: LimitsView,
     /// For the assistant on this computer. It has none, unless `kanz.toml` sets some.
     pub assistant_limits: LimitsView,
-    /// The last check of the books. A copy is checked each day.
+    /// The last check of the books. A backup is checked each day.
     pub checked: Option<Checked>,
     pub backups: Backups,
 }
@@ -227,7 +227,7 @@ macro_rules! admin {
 pub static ADMIN: LazyLock<Vec<Admin>> = LazyLock::new(|| {
     vec![
         admin!(get_status(Nothing) -> Status, Get "/admin/status", Read, "Status",
-            "The file, the connected apps, the limits, the last check and the copies."),
+            "The file, the connected apps, the limits, the last check and the backups."),
         admin!(add_connection(AddConnectionInput) -> NewConnection, Post "/admin/connections",
             Write, "Connect an app",
             "Makes a token for a script or an app. It is shown once. A script has the limits, and \
@@ -244,21 +244,21 @@ pub static ADMIN: LazyLock<Vec<Admin>> = LazyLock::new(|| {
              numbers."),
         admin!(check_books(Nothing) -> Checked, Post "/admin/check", Write, "Check the books",
             "Works every month out again from the change log, and compares."),
-        admin!(make_backup(Nothing) -> Backups, Post "/admin/backups", Write, "Copy the budget now",
-            "Makes today's copy of the budget again, and checks it. Answers with the folder and the \
-             copies in it.",
-            not at App: "A copy is made each day by itself."),
+        admin!(make_backup(Nothing) -> Backups, Post "/admin/backups", Write, "Back up the budget now",
+            "Makes today's backup of the budget again, and checks it. Answers with the folder and the \
+             backups in it.",
+            not at App: "A backup is made each day by itself."),
         admin!(export_budget(ExportBudgetInput) -> Exported, Post "/admin/export", Write,
             "Export everything",
             "Writes every record to a new file on the computer that has the budget, and answers \
              with where it is. The budget itself is not in the answer."),
         admin!(open_backups(Nothing) -> Done, Post "/admin/backups/open", Write,
-            "Open the folder of the copies",
+            "Open the folder of the backups",
             "Opens the folder in the file manager of the computer that has the budget."),
         admin!(get_admin_log(Nothing) -> AdminLog, Get "/admin/log", Read, "Admin log",
             "What was done to the file and the connected apps, newest first. It is apart from \
              History and cannot be undone.",
-            not at App: "Settings has what stands now: the apps, the last check and the copies."),
+            not at App: "Settings has what stands now: the apps, the last check and the backups."),
     ]
 });
 

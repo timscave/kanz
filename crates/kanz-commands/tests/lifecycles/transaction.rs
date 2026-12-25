@@ -1,6 +1,6 @@
 //! A transaction: entered, changed, deleted and restored.
 
-use kanz_core::Id;
+use kanz_core::{Date, Id};
 use kanz_ops::Code;
 use proptest::prelude::*;
 use proptest::sample::Index;
@@ -71,6 +71,16 @@ fn state(view: &Value) -> &'static str {
     }
 }
 
+fn deleted_on(view: &Value) -> Option<Date> {
+    serde_json::from_value(view["deleted"].clone()).unwrap()
+}
+
+/// For 30 days from the day it has now. An undo can bring back a deletion that is older than the
+/// last one, with the day of that one.
+fn can_restore(view: &Value, today: Date) -> bool {
+    deleted_on(view).is_some_and(|day| today.days_since_epoch() - day.days_since_epoch() <= 30)
+}
+
 /// What an undo can change of it. The rest of a view follows the day.
 fn facts(view: &Value) -> Value {
     json!([
@@ -116,7 +126,6 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
     assert_eq!(state(&now), "Entered");
 
     let mut made: Vec<Made> = vec![];
-    let mut deleted = world.today();
     for (turn, step) in steps.iter().enumerate() {
         let from = state(&now);
         let written = match step {
@@ -170,9 +179,8 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
                 continue;
             }
         };
-        let days = world.today().days_since_epoch() - deleted.days_since_epoch();
         let after = world.transaction(id);
-        match expected(step, from, days <= 30) {
+        match expected(step, from, can_restore(&now, world.today())) {
             Goes(to, words) => {
                 diagram.take(from, to, words);
                 assert_eq!(state(&after), to, "after {step:?} from {from}");
@@ -186,8 +194,8 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
             }
         }
         let change = written.unwrap_or_else(|problem| panic!("{step:?} from {from}: {problem}"));
-        if state(&after) == "Deleted" {
-            deleted = world.today();
+        if matches!(step, Step::Delete) {
+            assert_eq!(deleted_on(&after), Some(world.today()));
         }
         made.push(Made {
             change,
@@ -213,4 +221,32 @@ fn a_transaction_goes_where_the_reference_says() {
     let kind = prop_oneof![Just(Kind::Plain), Just(Kind::Split), Just(Kind::Transfer)];
     let steps = (kind, prop::collection::vec(step(), 1..16));
     diagram.walk(120, steps, |(kind, steps)| walk(&diagram, *kind, steps));
+}
+
+#[test]
+fn a_deletion_that_an_undo_brings_back_is_as_old_as_it_was() {
+    let world = World::started();
+    let add = json!({
+        "amount": 100, "account": "Current", "title": "Corner shop", "category": "Food"
+    });
+    world.change("add_transaction", add).unwrap();
+    let list = world.done("find_transactions", json!({"limit": 1}));
+    let id = list["transactions"][0]["id"].as_i64().unwrap();
+    let this = json!({"transaction": id});
+    let first = world.today();
+    world.change("delete_transaction", this.clone()).unwrap();
+    let restored = world.change("restore_transaction", this.clone()).unwrap();
+    world.wait(31);
+    let again = world.change("delete_transaction", this.clone()).unwrap();
+    assert_eq!(
+        deleted_on(&world.transaction(id)),
+        Some(first.plus_days(31).unwrap())
+    );
+    for change in [again, restored] {
+        world.change("undo", json!({"change": change})).unwrap();
+    }
+    assert_eq!(deleted_on(&world.transaction(id)), Some(first));
+    let refused = world.change("restore_transaction", this).unwrap_err();
+    assert_eq!(refused.code, Code::Refused);
+    assert!(refused.message.contains("more than 30 days ago"));
 }

@@ -223,7 +223,12 @@ fn migrate(place: &Place) -> Result<Value, Stop> {
     } else {
         json!({
             "did": format!("Brought the budget file from version {before} to version {after}"),
-            "next": "A backup of it as it was is beside it",
+            "next": if before < kanz_store::WITH_IDENTITY {
+                "A backup of it is beside it, without the connected apps and the admin log. Those \
+                 are in queue.db now, and the apps get in as before"
+            } else {
+                "A backup of it as it was is beside it"
+            },
         })
     })
 }

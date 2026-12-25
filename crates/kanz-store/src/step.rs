@@ -3,9 +3,11 @@
 //! has none of this.
 
 /// Every step between two that are each whole or not there. A test ends the program at each.
-pub const STEPS: [&str; 11] = [
+pub const STEPS: [&str; 13] = [
     "queue.db is empty",
     "queue.db is made",
+    "the old numbers are free",
+    "the old apps are in queue.db",
     "the file is backed up",
     "the budget is migrated",
     "the count is in queue.db",

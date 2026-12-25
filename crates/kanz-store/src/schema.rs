@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
 
+use crate::error::twice;
 use crate::step::step;
-use crate::{Result, StoreError};
+use crate::{Result, StoreError, records};
 
 /// Each brings the budget file from the version before it. One that was released is never edited.
 const MIGRATIONS: &[&str] = &[
@@ -25,7 +26,10 @@ const MACHINE_MIGRATIONS: &[&str] = &[include_str!("../migrations/queue/0001_mac
 pub const FILE_VERSION: usize = MIGRATIONS.len();
 
 /// The first version of the budget file that has an identity, and none of what belongs to a machine.
-pub(crate) const WITH_IDENTITY: usize = 4;
+pub const WITH_IDENTITY: usize = 4;
+
+/// How long another connection is waited for, in milliseconds.
+const BUSY: i64 = 5000;
 
 /// How a budget file is opened that may be of an earlier version.
 #[derive(Clone, Copy, Debug, Default)]
@@ -84,14 +88,14 @@ pub fn open_reader(path: &Path) -> Result<Connection> {
 
 fn tune(connection: &Connection) -> Result<()> {
     connection.set_prepared_statement_cache_capacity(128);
-    connection.pragma_update(None, "busy_timeout", 5000)?;
+    connection.pragma_update(None, "busy_timeout", BUSY)?;
     connection.pragma_update(None, "cache_size", -16_000)?;
     connection.pragma_update(None, "mmap_size", 268_435_456)?;
     connection.pragma_update(None, "temp_store", "memory")?;
     Ok(())
 }
 
-fn connect(path: &Path) -> Result<Connection> {
+pub(crate) fn connect(path: &Path) -> Result<Connection> {
     let connection = Connection::open(path)?;
     // A file that turns out to be damaged keeps its `-wal`, which may be all that is good of it.
     keep_the_log(&connection, true)?;
@@ -102,6 +106,41 @@ fn connect(path: &Path) -> Result<Connection> {
     connection.pragma_update(None, "synchronous", "full")?;
     connection.pragma_update(None, "foreign_keys", true)?;
     Ok(connection)
+}
+
+/// Moves the `-wal` into the file and empties it, when there is something in it. What a migration took
+/// out of the file is still in its pages until then. A reader keeps it from that, and is waited for
+/// half a second only: closing the file does it too, or else the next start.
+pub(crate) fn empty_the_log(connection: &Connection, path: &Path) -> Result<()> {
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    if !std::fs::metadata(log).is_ok_and(|log| log.len() > 0) {
+        return Ok(());
+    }
+    connection.pragma_update(None, "busy_timeout", 500)?;
+    // Nothing is lost when it fails: every commit is in the log.
+    let _ = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    connection.pragma_update(None, "busy_timeout", BUSY)?;
+    Ok(())
+}
+
+/// Whether a file could be opened as a budget and brought to this version. It changes nothing.
+pub(crate) fn would_open(path: &Path) -> Result<bool> {
+    let tried = || -> Result<()> {
+        let mut connection = connect(path)?;
+        let from = file_version(&connection)?;
+        let all = connection.transaction()?;
+        for migration in MIGRATIONS.get(from..).unwrap_or_default() {
+            all.execute_batch(migration)?;
+        }
+        records::load(&all)?;
+        Ok(all.rollback()?)
+    };
+    match twice(tried) {
+        Ok(()) => Ok(true),
+        Err(error) if error.is_damage() => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// Whether the `-wal` stays when the file is closed. SQLite puts it in the file and removes it

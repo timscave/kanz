@@ -69,6 +69,41 @@ fn mode(path: &Path) -> u32 {
     std::fs::metadata(path).unwrap().permissions().mode() & 0o777
 }
 
+/// Every byte of every file is looked at while the budget is open: what was deleted may still be in
+/// a page, or in the file while its log says otherwise.
+#[test]
+fn a_budget_that_was_just_migrated_has_no_app_in_its_bytes() {
+    let folder = Folder::of_0_2_0();
+    let is_in_a_file = || {
+        let files = folder.files();
+        [
+            "hash of the assistant",
+            "Budget sheet",
+            "Revoked Old script",
+        ]
+        .iter()
+        .any(|secret| files.iter().any(|(_, content)| contains(content, secret)))
+    };
+    let open = folder.open();
+    assert!(!is_in_a_file());
+    drop(open);
+
+    // Someone who reads the file keeps SQLite from it. The next start does it.
+    let second = Folder::of_0_2_0();
+    let reader = Connection::open(second.budget()).unwrap();
+    reader.pragma_update(None, "journal_mode", "wal").unwrap();
+    reader
+        .execute_batch("BEGIN; SELECT count(*) FROM connections;")
+        .unwrap();
+    let (_, store) = second.open();
+    assert_eq!(store.budget().version, 17);
+    reader.execute_batch("COMMIT").unwrap();
+    let again = second.open();
+    let whole = std::fs::read(second.budget()).unwrap();
+    assert!(!contains(&whole, "hash of the assistant"));
+    drop((again, store));
+}
+
 /// The apps in a file of 0.2.0, with the hashes of their tokens.
 fn apps_of_0_2_0(path: &Path) -> Vec<(Connected, Option<String>)> {
     let old = Connection::open(path).unwrap();
@@ -205,24 +240,122 @@ fn a_file_without_its_row_counts_as_not_made() {
     assert_eq!(connections(&folder.open().0).unwrap().len(), 5);
 }
 
+/// A machine that was updated and went back to 0.2.0 with the budget as it was before. `after` is
+/// what was done there.
+fn gone_back(after: &str) -> Folder {
+    let folder = Folder::of_0_2_0();
+    drop(folder.open());
+    let old = copy_before_migration(&folder.budget(), 3);
+    std::fs::copy(old, folder.budget()).unwrap();
+    let file = Connection::open(folder.budget()).unwrap();
+    file.execute_batch(after).unwrap();
+    folder
+}
+
+/// R3: what is revoked in either file stays revoked.
 #[test]
-fn an_old_file_beside_a_machine_that_is_known_brings_no_app() {
-    let folder = Folder::empty();
-    let (machine, store) = folder.open();
-    machine
-        .add_connection("Mine", "token", "my hash", 1)
-        .unwrap();
-    let identity = store.identity().to_owned();
-    drop((machine, store));
+fn an_app_that_was_revoked_after_going_back_stays_out() {
+    let folder = Folder::of_0_2_0();
+    drop(folder.open());
+    let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+    let revoke = "UPDATE connections SET revoked = 50, token_hash = NULL WHERE id = 2";
+    queue.execute(revoke, []).unwrap();
+    drop(queue);
+    // The file from before the update, where the second is let in and the first is not any more.
     std::fs::remove_file(folder.budget()).unwrap();
     let old = Folder::of_0_2_0();
+    let file = Connection::open(old.budget()).unwrap();
+    let revoke = "UPDATE connections SET revoked = 60, token_hash = NULL WHERE id IN (1, 7);
+        INSERT INTO admin_log (at, did) VALUES (60, 'Revoked two'), (60, 'Revoked two')";
+    file.execute_batch(revoke).unwrap();
+    drop(file);
     std::fs::copy(old.budget(), folder.budget()).unwrap();
-    let (machine, store) = folder.open();
+
+    let (machine, _) = folder.open();
     let all = connections(&machine).unwrap();
-    assert_eq!(all.len(), 1);
-    assert_eq!(all[0].name, "Mine");
-    // It is older than identities, so it is taken for the budget that was here.
-    assert_eq!(store.identity(), identity);
+    let revoked: Vec<_> = all.iter().map(|one| (one.id, one.revoked)).collect();
+    let third = Some(1_797_343_446);
+    let expected = [
+        (9, None),
+        (7, Some(60)),
+        (3, third),
+        (2, Some(50)),
+        (1, Some(60)),
+    ];
+    assert_eq!(revoked, expected);
+    for hash in [
+        "hash of the assistant",
+        "hash of the sheet",
+        "hash of a device",
+    ] {
+        assert_eq!(find_connection(&machine, hash).unwrap(), None, "{hash}");
+    }
+    assert!(
+        find_connection(&machine, "hash of an odd one")
+            .unwrap()
+            .is_some()
+    );
+    // The seven lines both have are there once, and the two that are the same are two.
+    let log = admin_log(&machine, 100).unwrap();
+    assert_eq!(log.len(), 9);
+    assert_eq!([&*log[0].did, &*log[1].did], ["Revoked two", "Revoked two"]);
+}
+
+/// The backup from before the update has no apps, so 0.2.0 gives their numbers again.
+#[test]
+fn an_app_that_was_connected_after_going_back_gets_in_under_a_number_of_its_own() {
+    let folder = gone_back(
+        "INSERT INTO connections VALUES (1, 'After', 'token', 'hash of a new one', 1797400000, NULL, NULL);
+         INSERT INTO admin_log VALUES (1, 1797400000, 'Connected After');
+         UPDATE applications SET connection_id = 1 WHERE version IN (14, 15);
+         UPDATE changes SET connection_id = 1 WHERE id = 14;
+         UPDATE applications SET at = 1797400001, connection_id = 1 WHERE version = 17;
+         UPDATE changes SET at = 1797400001, connection_id = 1 WHERE id = 16;
+         UPDATE applications SET at = 1797400000, connection_id = 1 WHERE version = 16;
+         UPDATE changes SET at = 1797400000, connection_id = 40 WHERE id = 15;",
+    );
+    let history = {
+        let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+        let read = "SELECT history FROM machine";
+        queue
+            .query_row(read, [], |row| row.get::<_, String>(0))
+            .unwrap()
+    };
+    let (machine, store) = folder.open();
+    let new = find_connection(&machine, "hash of a new one")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (new.id, &*new.name),
+        (41, "After"),
+        "no change has its number by chance"
+    );
+    let assistant = find_connection(&machine, "hash of the assistant").unwrap();
+    assert_eq!(assistant.unwrap().id, 1);
+    assert_eq!(connections(&machine).unwrap().len(), 6);
+    let by = |table: &str, key: &str, number: i64| -> Option<i64> {
+        let read = format!("SELECT connection_id FROM {table} WHERE {key} = ?1");
+        let sql = store.connection();
+        sql.query_row(&read, [number], |row| row.get(0)).unwrap()
+    };
+    // Before it was connected, a number is that of the app here.
+    assert_eq!(by("applications", "version", 14), Some(1));
+    assert_eq!(by("changes", "id", 14), Some(1));
+    assert_eq!(by("applications", "version", 17), Some(41));
+    assert_eq!(by("changes", "id", 16), Some(41));
+    // In the very second it cannot be known, and nobody has the number 40.
+    assert_eq!(by("applications", "version", 16), None);
+    assert_eq!(by("changes", "id", 15), None);
+    let log = admin_log(&machine, 100).unwrap();
+    assert_eq!((log.len(), &*log[0].did), (8, "Connected After"));
+    // Its clients saw changes that are not in this file any more.
+    let standing = machine.standing().unwrap();
+    assert_ne!(standing.history, history);
+    assert_eq!(standing.budget.as_deref(), Some(store.identity()));
+    drop((machine, store));
+    let (machine, _) = folder.open();
+    assert_eq!(machine.standing().unwrap(), standing);
+    assert_eq!(connections(&machine).unwrap().len(), 6);
 }
 
 #[test]
@@ -440,6 +573,23 @@ fn what_can_be_read_of_a_damaged_file_is_not_lost() {
     let (machine, here) = open_to_replace(&folder.budget(), WHEN).unwrap();
     assert!(matches!(here, Here::Damaged));
     assert_eq!(connections(&machine).unwrap().len(), 5);
+}
+
+/// Going on would lose them, and the budget is there to be read.
+#[test]
+fn a_budget_that_can_be_read_is_not_replaced_when_its_apps_cannot() {
+    let folder = Folder::of_0_2_0();
+    let old = Connection::open(folder.budget()).unwrap();
+    old.execute_batch("ALTER TABLE connections RENAME COLUMN kind TO sort")
+        .unwrap();
+    drop(old);
+    let refused = open_to_replace(&folder.budget(), WHEN).err().unwrap();
+    assert!(matches!(refused, StoreError::AppsUnread), "{refused}");
+    let old = Connection::open(folder.budget()).unwrap();
+    old.execute_batch("ALTER TABLE connections RENAME COLUMN sort TO kind")
+        .unwrap();
+    drop(old);
+    assert_eq!(connections(&folder.open().0).unwrap().len(), 5);
 }
 
 #[test]

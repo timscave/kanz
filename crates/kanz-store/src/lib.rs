@@ -27,14 +27,15 @@ pub use check::Report;
 pub use connections::{AdminEntry, Connected, admin_log, connections, find_connection};
 pub use error::{Result, StoreError};
 pub use log::{
-    Act, Application, ApplicationHead, ApplicationKind, Area, Asked, ChangeHead, Entry, Keyed, Made,
+    Act, Application, ApplicationHead, ApplicationKind, Area, Asked, ChangeHead, Entry, Keyed,
+    Made, first_stamp,
 };
 pub use machine::{
     Here, MACHINE_FILE, Machine, REAL_NUMBERS_END, Replacement, Standing, is_there, new_file,
     open_here, open_to_replace, remove_whole,
 };
 pub use records::{TRANSACTION, read_transactions, transaction};
-pub use schema::{FILE_VERSION, copy_before_migration, file_version, open_reader};
+pub use schema::{FILE_VERSION, WITH_IDENTITY, copy_before_migration, file_version, open_reader};
 pub use step::STEPS;
 pub use undo::{How, Outcome};
 
@@ -109,6 +110,7 @@ impl Store {
             |row| row.get(0),
         )?;
         schema::keep_the_log(&connection, false)?;
+        schema::empty_the_log(&connection, path)?;
         Ok(Self {
             connection,
             path: path.to_owned(),

@@ -34,6 +34,8 @@ A dry run stops after step 3.
 - A backup from before a migration has nothing of the machine in it either. Whoever goes back to
   0.2.0 with `kanz.db.version-3` connects the apps again. What an older version of Kanz left in the
   data directory, such as its daily backups, is not touched and still has the hashes of the tokens.
+- After a migration the `-wal` is moved into the file at once, so that what it deleted is in none of
+  its pages.
 - A migration that takes a field away takes it out of the log too, since the log is read into the
   records of today. What a change did to that field alone is then gone: the change stays in History,
   and undoing it changes nothing.
@@ -51,7 +53,8 @@ way to them. Why it is so is in [syncing](sync.md#the-files).
 
 `open_here` is the way to the budget of this machine, and `open_to_replace` the one of a restored
 backup. Both make `queue.db` first, with what a file of 0.2.0 has of the machine, and only then
-migrate the budget. `Store::open` is for a file by itself, such as a backup.
+migrate the budget. When someone went back to 0.2.0, they take what is new there into the `queue.db`
+that is there: [syncing](sync.md#what-kanzdb-has-for-syncing) says how. `Store::open` is for a file by itself, such as a backup.
 
 **A budget is replaced** by writing the new one whole as `kanz.new.db`. One transaction in `queue.db`
 then decides it, the old file gets a second name in `backups/`, and the new one is renamed over it.
@@ -101,6 +104,7 @@ alone, and checks the two sides of each transfer.
 the last, any single one can be undone with those that lean on it, and `check` agrees after each.
 `tests/machine.rs`: what moves to `queue.db`, what no budget file has, and a file that takes the place
 of another. `crates/kanz/tests/update.rs` ends the program at every step of the first command after
-an update and of a restored backup (`src/step.rs`, in debug builds only), kills it at other moments,
-and looks for every app and every line after whatever comes next.
+an update, after going back to 0.2.0 and of a restored backup (`src/step.rs`, in debug builds only), kills it at other moments,
+and looks for every app and every line after whatever comes next. `tests/files/faults.c` has single
+reads fail there, and the disk full from any write on.
 `tests/timing.rs`: five years and 30 000 transactions within the time budgets of the plan.

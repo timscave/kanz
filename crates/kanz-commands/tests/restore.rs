@@ -199,27 +199,62 @@ fn a_backup_of_another_machine_brings_the_budget_and_no_app() {
     assert_ne!(new.standing().name, from.standing().name);
 }
 
-/// R45: from before a budget had an identity.
+/// R45: from before a budget had an identity. Its first version tells whose it is.
 #[test]
-fn an_old_backup_is_of_the_budget_that_is_here() {
-    for dump in [OF_0_1_0, OF_0_2_0] {
-        let folder = Folder::sample();
+fn an_old_backup_is_known_by_its_first_version() {
+    for (dump, other) in [(OF_0_1_0, OF_0_2_0), (OF_0_2_0, OF_0_1_0)] {
+        let folder = Folder::empty();
+        let write = |name: &str, dump: &str| {
+            let path = folder.file(name);
+            let file = Connection::open(&path).unwrap();
+            file.execute_batch(dump).unwrap();
+            path
+        };
+        write("kanz.db", dump);
         let own = identity(&folder.open());
-        let backup = folder.file("old.db");
-        Connection::open(&backup)
-            .unwrap()
-            .execute_batch(dump)
-            .unwrap();
+        let backup = write("old.db", dump);
         let bytes = std::fs::read(&backup).unwrap();
         folder.restore(&backup).unwrap();
         assert_eq!(identity(&folder.open()), own);
+        assert_eq!(folder.standing().replaced, 1);
         assert_eq!(std::fs::read(&backup).unwrap(), bytes, "it is only read");
+
+        let of_another = "The backup is of another budget than the one here.";
+        let other = write("other.db", other);
+        assert_eq!(folder.refuses(&other), of_another);
+        assert_eq!(Folder::sample().refuses(&backup), of_another);
 
         // Where there is none, it gets one of its own.
         let empty = Folder::empty();
         empty.restore(&backup).unwrap();
         assert_ne!(identity(&empty.open()), own);
+
+        // With the budget lost, nothing is left to compare it with.
+        std::fs::remove_file(folder.budget()).unwrap();
+        folder.restore(&backup).unwrap();
+        assert_eq!(identity(&folder.open()), own);
     }
+}
+
+/// R4: from the decision on it happens, so nobody is told that it did not.
+#[test]
+fn a_restore_that_cannot_be_finished_says_that_it_is_decided() {
+    let folder = Folder::sample();
+    let backup = folder.backup();
+    let commands = folder.open();
+    let before = commands.budget();
+    spend(&commands, "After the backup");
+    drop(commands);
+    // The budget that is replaced cannot be kept.
+    std::fs::write(folder.file("backups"), "This is no folder").unwrap();
+    let problem = folder.restore(&backup).unwrap_err();
+    assert!(problem.message.contains("That is decided"), "{problem}");
+    let next = Commands::open(&folder.budget(), clock(), Limits::default());
+    let problem = next.err().unwrap();
+    assert!(problem.message.contains("That is decided"), "{problem}");
+    std::fs::remove_file(folder.file("backups")).unwrap();
+    assert_eq!(folder.open().budget(), before);
+    assert_eq!(folder.standing().replaced, 1);
 }
 
 /// R45.

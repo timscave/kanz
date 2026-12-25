@@ -248,12 +248,12 @@ fn a_first_command_that_is_cut_loses_nothing() {
     });
     let reached = reached.into_inner().unwrap();
     let restore = RESTORE.join(" ");
-    // A step that nothing comes to holds nothing. This one is of a later start: see below.
-    for step in STEPS.iter().filter(|step| **step != OF_A_COUNT) {
+    // A step that nothing comes to holds nothing. Some are of a later start: see below.
+    for step in STEPS.iter().filter(|step| !LATER.contains(step)) {
         assert!(reached.contains(&(restore.clone(), *step)), "{step}");
     }
     for first in COMMANDS {
-        for step in &STEPS[..4] {
+        for step in STEPS[..6].iter().filter(|step| !LATER.contains(step)) {
             assert!(
                 reached.contains(&(first.join(" "), *step)),
                 "{first:?} {step}"
@@ -263,6 +263,10 @@ fn a_first_command_that_is_cut_loses_nothing() {
 }
 
 const OF_A_COUNT: &str = "the count is in queue.db";
+const NUMBERS: &str = "the old numbers are free";
+const APPS: &str = "the old apps are in queue.db";
+/// What a first start after an update does not come to.
+const LATER: [&str; 3] = [OF_A_COUNT, NUMBERS, APPS];
 
 /// R40.
 #[test]
@@ -298,7 +302,7 @@ fn a_start_that_is_cut_between_the_two_counts_is_finished_by_the_next() {
 fn a_restore_that_is_cut_twice_loses_nothing() {
     let pairs: Vec<_> = STEPS
         .iter()
-        .filter(|step| **step != OF_A_COUNT)
+        .filter(|step| !LATER.contains(step))
         .flat_map(|first| STEPS.map(|second| (*first, second)))
         .collect();
     beside(&pairs, |(first, second)| {
@@ -380,4 +384,175 @@ fn a_first_command_that_is_killed_loses_nothing() {
         running.wait().unwrap();
         nothing_is_lost(&kanz, &format!("{first:?} killed after {} ms", moment * 4));
     });
+}
+
+const AFTER: &str = "the app that was connected after going back";
+
+/// Updated, then back at 0.2.0 with the budget from before the update, where an app was connected
+/// under the number of the assistant and made the last change. The sheet was revoked meanwhile.
+fn gone_back() -> Kanz {
+    let kanz = of_0_2_0();
+    let said = kanz.run(MIGRATE);
+    assert_eq!(said.code, 0, "{said:?}");
+    let left_out = "without the connected apps and the admin log";
+    assert!(said.out.contains(left_out), "{said:?}");
+    assert_eq!(kanz.run(&["tokens", "revoke", "2"]).code, 0);
+    std::fs::copy(kanz.file("kanz.db.version-3"), kanz.file("kanz.db")).unwrap();
+    let file = Connection::open(kanz.file("kanz.db")).unwrap();
+    file.execute(
+        "INSERT INTO connections VALUES (1, 'After', 'token', ?1, 1797400000, NULL, NULL)",
+        [token_hash(AFTER)],
+    )
+    .unwrap();
+    file.execute_batch(
+        "INSERT INTO admin_log VALUES (1, 1797400000, 'Connected After');
+         UPDATE applications SET connection_id = 1 WHERE version = 14;
+         UPDATE applications SET connection_id = 1, at = 1797400009 WHERE version = 17;",
+    )
+    .unwrap();
+    kanz
+}
+
+fn all_of_both_is_there(kanz: &Kanz, about: &str) {
+    let serving = kanz.serve();
+    let url = kanz.address()["url"].as_str().unwrap().to_owned();
+    assert!(lets_in(&url, ASSISTANT), "{about}: the assistant is out");
+    assert!(lets_in(&url, AFTER), "{about}: the new app is out");
+    assert!(!lets_in(&url, SHEET), "{about}: a revoked app is in");
+    drop(serving);
+    let queue = kanz.file("queue.db");
+    let count = |sql: &str| number(&queue, sql);
+    assert_eq!(count("SELECT count(*) FROM connections"), 4, "{about}");
+    let line = "SELECT count(*) FROM admin_log WHERE did = 'Connected After'";
+    assert_eq!(count(line), 1, "{about}");
+    let after = count("SELECT id FROM connections WHERE name = 'After'");
+    assert!(after > 3, "{about}: {after}");
+    let by = |version: i64| {
+        let sql = format!("SELECT connection_id FROM applications WHERE version = {version}");
+        number(&kanz.file("kanz.db"), &sql)
+    };
+    assert_eq!((by(14), by(17)), (1, after), "{about}");
+    assert_eq!(kanz.ask(&["check"])["fine"], true, "{about}");
+}
+
+/// R3: going back to 0.2.0 and updating again, cut at every step.
+#[test]
+fn updating_again_after_going_back_loses_nothing() {
+    let start = gone_back();
+    let reached = Mutex::new(BTreeSet::new());
+    let steps = [NUMBERS, APPS, STEPS[4], STEPS[5]];
+    let firsts: Vec<_> = COMMANDS
+        .iter()
+        .flat_map(|first| steps.map(|step| (*first, step)))
+        .collect();
+    beside(&firsts, |(first, step)| {
+        let kanz = again(&start);
+        if !cut(&kanz, first, step) {
+            return;
+        }
+        reached.lock().unwrap().insert((first.join(" "), *step));
+        for next in [MIGRATE, SERVE] {
+            let about = format!("{first:?} cut at \"{step}\", then {next:?}");
+            let kanz = again(&kanz);
+            if next != SERVE {
+                let said = kanz.run(next);
+                assert_eq!(said.code, 0, "{about}: {said:?}");
+            }
+            all_of_both_is_there(&kanz, &about);
+        }
+    });
+    assert_eq!(reached.into_inner().unwrap().len(), firsts.len());
+}
+
+/// A library that is loaded before the C library, and has the disk fail.
+fn faults() -> (tempfile::TempDir, PathBuf) {
+    let folder = tempfile::tempdir().unwrap();
+    let library = folder.path().join("faults.so");
+    // SQLite is built with the same compiler, so it is there.
+    let built = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-O1", "-o"])
+        .arg(&library)
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/files/faults.c"))
+        .arg("-ldl")
+        .status();
+    assert!(built.unwrap().success());
+    (folder, library)
+}
+
+fn run_with(kanz: &Kanz, args: &[&str], library: &Path, fault: &str, at: u32) -> Said {
+    let mut command = kanz.command(args);
+    command
+        .env("LD_PRELOAD", library)
+        .env("KANZ_FAULT_DIR", kanz.data().canonicalize().unwrap())
+        .env(fault, at.to_string());
+    command.output().unwrap().into()
+}
+
+/// A read that fails says nothing about what is in the file.
+#[test]
+fn a_read_that_fails_loses_no_app() {
+    let (_folder, library) = faults();
+    let back = gone_back();
+    let failed = Mutex::new(0);
+    let all: Vec<u32> = (1..=16).collect();
+    beside(&all, |at| {
+        let kanz = of_0_2_0();
+        let said = run_with(&kanz, RESTORE, &library, "KANZ_FAULT_READ", *at);
+        let about = format!("read {at} failed");
+        if said.code != 0 {
+            *failed.lock().unwrap() += 1;
+            let again = kanz.run(RESTORE);
+            assert_eq!(again.code, 0, "{about}: {again:?}");
+        }
+        nothing_is_lost(&kanz, &about);
+
+        let kanz = again(&back);
+        if run_with(&kanz, MIGRATE, &library, "KANZ_FAULT_READ", *at).code != 0 {
+            assert_eq!(kanz.run(MIGRATE).code, 0, "{about}");
+        }
+        all_of_both_is_there(&kanz, &about);
+    });
+    assert!(failed.into_inner().unwrap() >= 6, "the reads did not fail");
+}
+
+/// R4: a restore that says it failed did not happen, or says that it will.
+#[test]
+fn a_restore_on_a_full_disk_says_what_becomes_of_it() {
+    let (_folder, library) = faults();
+    let works = |at: u32| run_with(&of_0_2_0(), RESTORE, &library, "KANZ_FAULT_FULL", at).code == 0;
+    // How many writes it takes. The decision is among the last ones.
+    let (mut fails, mut enough) = (1, 4096);
+    assert!(!works(fails) && works(enough));
+    while enough - fails > 1 {
+        let middle = fails.midpoint(enough);
+        *(if works(middle) {
+            &mut enough
+        } else {
+            &mut fails
+        }) = middle;
+    }
+    let ends = Mutex::new(BTreeMap::new());
+    let last = enough.saturating_sub(30)..enough + 2;
+    let all: Vec<u32> = (1..enough).step_by(12).chain(last).collect();
+    beside(&all, |at| {
+        let kanz = of_0_2_0();
+        let said = run_with(&kanz, RESTORE, &library, "KANZ_FAULT_FULL", *at);
+        let about = format!("full from write {at}: {said:?}");
+        let is_decided = said.err.contains("That is decided");
+        let next = kanz.run(STATUS);
+        assert_eq!(next.code, 0, "{about}: {next:?}");
+        let count = number(&kanz.file("queue.db"), "SELECT replaced FROM machine");
+        let happened = said.code == 0 || is_decided;
+        assert_eq!(count, i64::from(happened), "{about}");
+        nothing_is_lost(&kanz, &about);
+        *ends
+            .lock()
+            .unwrap()
+            .entry((said.code == 0, is_decided))
+            .or_insert(0) += 1;
+    });
+    let ends = ends.into_inner().unwrap();
+    assert!(ends.contains_key(&(false, false)), "{ends:?}");
+    assert!(ends.contains_key(&(false, true)), "{ends:?}");
+    println!("done or not, decided or not: {ends:?}");
 }

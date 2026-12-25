@@ -73,7 +73,8 @@ main server, also one that never heard of syncing.
   5. The old file gets a second name in `backups/replaced-<day>-<seconds>.db`, with a `-wal` that is
      left of a damaged one, and `kanz.new.db` is renamed over it.
      There is a `kanz.db` at every moment. Then `queue.db` says that it is finished. When
-     `kanz.new.db` is gone already, this is all that is left to do.
+     `kanz.new.db` is gone already, this is all that is left to do. When it cannot be done, such as
+     on a full disk, the answer says that it is decided and that the next start finishes it.
   6. The new file is opened and served, or an `offline.db` that is made from it when changes wait.
      The requests go on.
 
@@ -128,9 +129,33 @@ Whoever opens the `kanz.db` of this machine first makes `queue.db` before `0004`
 `migrate`, `init`, and `backups restore` from the file that is there, if it can be read. The
 connected apps and the admin log of `kanz.db` go into it, in one transaction with the row in
 `machine`. A `queue.db` without its row in `machine` counts as not made. A crash between the two
-loses nothing: whoever comes next finds `queue.db` and goes on with `0004`. A file that is migrated
-beside a `queue.db` that is there already, such as an old backup, brings no apps along. The backup
-`kanz.db.version-3` that is made before `0004` has no apps and no admin log either (R3).
+loses nothing: whoever comes next finds `queue.db` and goes on with `0004`. The backup
+`kanz.db.version-3` that is made before `0004` has no apps and no admin log (R3). Right after `0004`
+the `-wal` is moved into the file, since the hashes of the tokens are in its pages until then. When
+somebody else reads the file, that is waited for half a second. Kanz goes on without it then, and it
+is done when the file is closed or at the next start.
+
+**Someone can go back to 0.2.0 and update again.** The `kanz.db` they come with is older than `0004`
+and lies beside a `queue.db` that is there already. What was done in 0.2.0 is taken in, before
+`0004` runs:
+
+1. In `kanz.db`, one transaction gives each app the number it has in `queue.db`. An app is the same
+   when the token is, or the number and the second it was made. One that `queue.db` does not know
+   keeps its number when that is free and gets a new one when it is not. `connection_id` follows. A
+   number that is one app here and another one there means the one here before the other was made,
+   and the other after. It becomes null in that very second, and when nobody has it.
+2. In `queue.db`, one transaction adds the apps and the lines of the admin log that are new. An app
+   that is revoked in either file is revoked. `history` becomes another text.
+
+After the first step an app has one number in both files, so after a crash both are done again and
+change nothing twice. A backup that is restored with `kanz backups restore` brings no apps: this is
+for the file in the place of `kanz.db` alone. A file of another budget that is put there by hand and
+is older than `0004` cannot be told from one that went back.
+
+**A read that failed is no damage.** Restoring a backup goes on over a `kanz.db` that is damaged, with
+the apps that can still be read. It stops and changes nothing when a read failed, and when the apps
+cannot be read and the budget can. SQLite can call a file malformed after one bad read, so it is
+looked at twice.
 
 A `kanz.db` of another identity that somebody puts beside `queue.db` by hand is taken as the budget
 of this machine. It gets another `history`, its own count, and loses every `connection_id`. So does
@@ -772,8 +797,9 @@ finds what only it has.
   and whose key the backup does not have becomes `dropped` in the same transaction, without a
   version and with that as its `problem`, so nothing undoes a backup by itself. What waits there
   stays. The copies that are further offer the rest when they connect again. A backup without an
-  identity, from before `0004`, takes the one in `queue.db`. One of another budget is refused on a
-  machine that has a budget. A budget that was not started counts as none, as in joining.
+  identity, from before `0004`, takes the one in `queue.db` when its first version has the same
+  stamp as that of the budget here. When the budget here is lost or cannot be read, there is nothing
+  to compare, and it takes it too. One of another budget is refused on a machine that has a budget. A budget that was not started counts as none, as in joining.
 
 ### Two files, one server
 

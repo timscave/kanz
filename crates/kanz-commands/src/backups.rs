@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use kanz_core::Date;
 use kanz_ops::Problem;
 use kanz_store::{
-    Here, Replacement, Standing, Store, copy_file, file_version, new_file, open_reader,
-    open_to_replace, remove_whole,
+    Here, Replacement, Standing, Store, WITH_IDENTITY, copy_file, file_version, first_stamp,
+    new_file, open_reader, open_to_replace, remove_whole,
 };
 
 use crate::admin::{Backup, Backups};
@@ -111,23 +111,39 @@ fn may_restore(here: &Standing) -> Result<(), Problem> {
     Ok(())
 }
 
+fn of_another() -> Problem {
+    Problem::refused("The backup is of another budget than the one here.")
+        .next("Restore it in a data directory of its own, with --data-dir.")
+}
+
+/// Which budget the one here is, for a backup to be compared with.
+struct Own {
+    identity: String,
+    /// The stamp of its first version. Nothing when the file is gone or cannot be read.
+    first: Option<String>,
+}
+
 /// Copies a backup to `to`, brings it to this version, and checks it.
-fn bring_in(backup: &Path, to: &Path, identity: Option<&str>) -> Result<Store, Problem> {
+fn bring_in(backup: &Path, to: &Path, own: Option<&Own>) -> Result<Store, Problem> {
     let no_budget = || {
         Problem::refused(format!("{} is no budget of Kanz.", backup.display()))
             .next("kanz backups list has the backups. Nothing was changed.")
     };
     // SQLite takes an empty file for a database, and it would become an empty budget.
-    let looks_like_one = open_reader(backup).and_then(|sql| {
-        let has_a_log = sql.prepare("SELECT version FROM applications").is_ok();
-        Ok(has_a_log && file_version(&sql)? > 0)
-    });
-    match looks_like_one {
-        Ok(true) => {}
+    let looks_like_one =
+        open_reader(backup).and_then(|sql| Ok((file_version(&sql)?, first_stamp(&sql)?)));
+    let (version, first) = match looks_like_one {
+        Ok(found) if found.0 > 0 => found,
         Err(error) if !error.is_damage() => return Err(problem(error)),
         _ => return Err(no_budget()),
+    };
+    // One from before identities would take that of the budget here, whose ever it is (R45).
+    let differs = |own: &Own| own.first.is_some() && own.first != first;
+    if version < WITH_IDENTITY && own.is_some_and(differs) {
+        return Err(of_another());
     }
     copy_file(backup, to).map_err(problem)?;
+    let identity = own.map(|own| own.identity.as_str());
     let store = Store::open_copy(to, identity).map_err(problem)?;
     let report = store.check().map_err(problem)?;
     if let Some(wrong) = report.problems.first() {
@@ -150,7 +166,16 @@ fn bring_in(backup: &Path, to: &Path, identity: Option<&str>) -> Result<Store, P
 /// belong to the machine, so they are as they were.
 pub fn restore(path: &Path, backup: &Path, now: Now) -> Result<Restored, Problem> {
     let when = now.name();
-    let (machine, here) = open_to_replace(path, &when).map_err(problem)?;
+    let (machine, here) = open_to_replace(path, &when).map_err(|error| {
+        let problem = problem(error);
+        if problem.next.is_some() {
+            return problem;
+        }
+        problem.next(
+            "Try again. When the disk cannot read kanz.db any more, move it out of the data \
+             directory first.",
+        )
+    })?;
     let standing = machine.standing().map_err(problem)?;
     may_restore(&standing)?;
     // A budget that was not started counts as none. One that is lost or damaged is still the one
@@ -160,19 +185,28 @@ pub fn restore(path: &Path, backup: &Path, now: Now) -> Result<Restored, Problem
         Here::Damaged => (true, 0),
         Here::Nothing => (false, 0),
     };
+    let first = match &here {
+        Here::Budget(store) => first_stamp(store.connection()).map_err(problem)?,
+        // Perhaps that much of it can be read.
+        Here::Damaged => open_reader(path)
+            .and_then(|sql| first_stamp(&sql))
+            .ok()
+            .flatten(),
+        Here::Nothing => None,
+    };
     let lost = matches!(here, Here::Nothing) && standing.budget.is_some();
     // Closed, so that its log is in it.
     drop(here);
-    let own = standing.budget.as_deref().filter(|_| there || lost);
+    let own = standing.budget.clone().filter(|_| there || lost);
+    let own = own.map(|identity| Own { identity, first });
 
     let new = new_file(path);
-    let made = bring_in(backup, &new, own).and_then(|mut store| {
-        let same = own == Some(store.identity());
+    let made = bring_in(backup, &new, own.as_ref()).and_then(|mut store| {
+        let same = own
+            .as_ref()
+            .is_some_and(|own| own.identity == store.identity());
         if there && !same && own.is_some() {
-            return Err(
-                Problem::refused("The backup is of another budget than the one here.")
-                    .next("Restore it in a data directory of its own, with --data-dir."),
-            );
+            return Err(of_another());
         }
         if !same {
             store.forget_connections().map_err(problem)?;

@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::schema::{WITH_IDENTITY, file_version};
 use crate::{Result, StoreError};
 
 /// What History can be filtered by.
@@ -402,6 +403,19 @@ pub fn origin(sql: &Connection, version: u64) -> Result<Option<Origin>> {
         made: Option::zip(row.get(1)?, on.transpose()?).map(|(at, on)| Made { at, on }),
         asked: Option::zip(row.get(3)?, row.get(4)?).map(|(input, format)| Asked { input, format }),
     }))
+}
+
+/// The stamp of the first version in a budget file of any version, as this version of Kanz has it.
+/// Two files with another one are of two budgets (R6). Nothing when no budget was started in it.
+pub fn first_stamp(sql: &Connection) -> Result<Option<String>> {
+    let stamp = if file_version(sql)? < WITH_IDENTITY {
+        // What `0004` makes of it.
+        "version || '-' || at"
+    } else {
+        "stamp"
+    };
+    let first = format!("SELECT {stamp} FROM applications WHERE version = 1");
+    Ok(sql.query_row(&first, [], |row| row.get(0)).optional()?)
 }
 
 /// How many changes a connected app made since a moment.

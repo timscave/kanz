@@ -627,11 +627,13 @@ fn an_export_is_logged_in_the_file_it_is_of() {
         let written: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         [sent, written].map(|whole| whole["accounts"][0]["name"].clone())
     };
+    // The daily check of the books is logged too, a moment after a file is opened.
     let logged = || {
-        server.get("/v1/admin/log")["entries"]
-            .as_array()
-            .unwrap()
-            .len()
+        let log = server.get("/v1/admin/log");
+        let entries = log["entries"].as_array().unwrap().iter();
+        entries
+            .filter(|entry| entry["did"].as_str().unwrap().starts_with("Exported"))
+            .count()
     };
     let before = logged();
     assert_eq!(exports(), ["one", "one"]);

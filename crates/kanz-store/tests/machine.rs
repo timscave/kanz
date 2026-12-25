@@ -5,8 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use kanz_store::{
-    Connected, FILE_VERSION, Here, MACHINE_FILE, Machine, REAL_NUMBERS_END, Replacement, Store,
-    StoreError, admin_log, connections, copy_before_migration, copy_file, device_hashes,
+    Connected, FILE_VERSION, Here, MACHINE_FILE, Machine, Numbers, REAL_NUMBERS_END, Replacement,
+    Store, StoreError, admin_log, connections, copy_before_migration, copy_file, device_hashes,
     find_connection, is_there, new_file, open_here, open_to_replace,
 };
 use rusqlite::Connection;
@@ -701,4 +701,32 @@ fn a_temporary_number_is_found_wherever_it_is() {
         assert!(store.has_temporary_numbers().unwrap(), "{change}");
     }
     assert_eq!(FILE_VERSION, 4);
+}
+
+/// R20: each is given once.
+#[test]
+fn the_temporary_numbers_only_go_up() {
+    let folder = Folder::empty();
+    let (machine, store) = folder.open();
+    let first = machine.next_numbers().unwrap();
+    assert_eq!(first, Numbers::TEMPORARY);
+    let next = Numbers {
+        record: first.record + 7,
+        change: first.change + 5,
+        version: first.version + 6,
+    };
+    machine.given_until(next).unwrap();
+    assert_eq!(machine.next_numbers().unwrap(), next);
+    machine.given_until(first).unwrap();
+    let other = Numbers {
+        change: next.change + 1,
+        ..first
+    };
+    machine.given_until(other).unwrap();
+    drop((machine, store));
+    let expected = Numbers {
+        change: other.change,
+        ..next
+    };
+    assert_eq!(folder.open().0.next_numbers().unwrap(), expected);
 }

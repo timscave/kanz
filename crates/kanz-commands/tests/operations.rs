@@ -267,6 +267,32 @@ fn a_write_based_on_an_old_version_is_refused_with_what_changed() {
     assert_eq!(stale.changes[0].did, "Assigned 50.00 to Fuel");
 }
 
+/// Compared from there, it would replace what changed since without a word.
+#[test]
+fn a_write_based_on_a_version_that_is_not_there_yet_is_refused() {
+    let budget = Budget::sample();
+    let latest = budget.commands.budget().version;
+    let input = |based_on: u64| json!({"category": "Fuel", "amount": 10, "based_on": based_on});
+    for based_on in [latest + 1, 1 << 63, u64::MAX] {
+        for dry_run in [false, true] {
+            let mut input = input(based_on);
+            input["dry_run"] = json!(dry_run);
+            let refused = budget.refused("assign", input);
+            assert_eq!(refused.code, Code::InvalidInput);
+            assert_eq!(
+                refused.message,
+                format!("based_on is {based_on}, and the budget is at version {latest}.")
+            );
+        }
+        for name in ["undo", "redo"] {
+            let refused = budget.refused(name, json!({"based_on": based_on}));
+            assert_eq!(refused.code, Code::InvalidInput, "{name}");
+        }
+    }
+    assert_eq!(budget.commands.budget().version, latest);
+    budget.done("assign", input(latest));
+}
+
 #[test]
 fn names_are_found_or_come_back_with_candidates() {
     let budget = Budget::sample();

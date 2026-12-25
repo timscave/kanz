@@ -1,6 +1,6 @@
 //! What every write takes beside its own fields, and what every write answers.
 
-use kanz_core::{Change, Id};
+use kanz_core::{Change, Date, Id};
 use kanz_ops::{Effect, Problem};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -25,9 +25,26 @@ pub struct Envelope {
     /// Answer with the records it changed too, for a client that holds the budget.
     #[serde(default)]
     pub patch: bool,
+    /// When it was made, in seconds since 1970, for a write that another device of the owner sends
+    /// later (R19). The schema leaves it and the next one out: nobody else may give them.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub made_at: Option<i64>,
+    /// The day it was then, where it was made. It is today for the operation.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub made_on: Option<Date>,
 }
 
-const FIELDS: [&str; 5] = ["dry_run", "idempotency_key", "reason", "based_on", "patch"];
+const FIELDS: [&str; 7] = [
+    "dry_run",
+    "idempotency_key",
+    "reason",
+    "based_on",
+    "patch",
+    "made_at",
+    "made_on",
+];
 
 impl Envelope {
     /// Takes the fields of the envelope out of an input.

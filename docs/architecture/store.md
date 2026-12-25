@@ -22,6 +22,9 @@ changes ──► a second Budget ── apply ──► proved ──► one SQ
 
 A dry run stops after step 3.
 
+`Store::attempt` writes several changes in one transaction. When it fails, or nothing is to be kept,
+the file, the memory and the next numbers are as they were.
+
 ## The file
 
 - WAL and `synchronous = FULL`, in both files: a commit is on the disk before it is answered.

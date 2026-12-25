@@ -88,25 +88,20 @@ impl<'a> Inputs<'a> {
     }
 
     fn transaction(&self) -> Value {
+        self.existing(&self.all("transactions"), "1")
+    }
+
+    /// The numbers in a table, highest first.
+    fn all(&self, table: &str) -> Vec<Id> {
         let store = self.world.commands.store();
-        let mut ids = store
-            .connection()
-            .prepare("SELECT id FROM transactions ORDER BY id DESC")
-            .unwrap();
-        let ids: Result<Vec<Id>, _> = ids.query_map([], |row| row.get(0)).unwrap().collect();
-        self.existing(&ids.unwrap(), "1")
+        let sql = format!("SELECT id FROM {table} ORDER BY id DESC");
+        let mut ids = store.connection().prepare(&sql).unwrap();
+        let ids = ids.query_map([], |row| row.get(0)).unwrap();
+        ids.collect::<Result<_, _>>().unwrap()
     }
 
     fn change(&self) -> Value {
-        let store = self.world.commands.store();
-        let last: Id = store
-            .connection()
-            .query_row("SELECT coalesce(max(id), 0) FROM changes", [], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        let ids: Vec<_> = (1..=last).rev().collect();
-        self.existing(&ids, "1")
+        self.existing(&self.all("changes"), "1")
     }
 
     /// Few names, so that some are taken.

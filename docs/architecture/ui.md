@@ -307,6 +307,8 @@ letter by letter.
 
 - `get_change` has all the words of the band: `title` and `words` are the sentence in two, `taking_back`
   says what Undo or Redo does, and `choices` what each choice does when later changes need this one.
+- A change that came from another device on a later day has `made`, which says when it was made. Its
+  line has it after the sentence.
 - Undo or Redo of the frame, right after a write of the page, waits for the answer to that write and then
   names its change. It is based on that write, and what somebody else did elsewhere just before does
   not refuse it. A second Undo in the same moment names no change, and may be refused for that.

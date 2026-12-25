@@ -46,6 +46,49 @@ test("a category is used before the server has given it its number", async () =>
   expect(detail).toMatchObject({ ok: { category: { name: "Climbing" } } });
 });
 
+/** What an `offline.db` gives, from ranges of its own: R20 in `docs/architecture/sync.md`. */
+const TEMPORARY = { record: 4_000_000_000_001, change: 5_000_000_000_001, version: 6e12 + 1 };
+
+test("a temporary number is the same one everywhere in the page", async () => {
+  const module = await mockModule();
+  const { snapshot } = budget.start;
+  const first = { ...snapshot.categories[0], id: TEMPORARY.record, name: "Made away" };
+  const start = {
+    ...budget.start,
+    version: TEMPORARY.version,
+    snapshot: {
+      ...snapshot,
+      version: TEMPORARY.version,
+      categories: [...snapshot.categories, first],
+    },
+  };
+  const network = new Network(await Rules.start(module), start);
+  const store = new Store(await Rules.start(module), network, network.loaded());
+  expect(store.status().version).toBe(6_000_000_000_001);
+  const add = { action: "add", what: "category", name: "Climbing", group: "Health" } as const;
+  const made = store.run("manage_setup", add);
+  const assigned = store.run("assign", { category: made.predicted?.record ?? 0, amount: 80 });
+  for (let at = 0; at < 2; at += 1) {
+    network.arrive(0);
+    network.answer(0);
+    await settled();
+  }
+  expect((await made).result?.record).toBe(4_000_000_000_002);
+  expect((await assigned).result?.effect.categories[0]?.id).toBe(4_000_000_000_002);
+  expect(store.status().version).toBe(6_000_000_000_003);
+  expect(store.read("get_category", { category: 4_000_000_000_002 })).toMatchObject({
+    ok: { category: { id: 4_000_000_000_002, name: "Climbing" } },
+  });
+  // It goes into addresses, and comes out of them.
+  expect(route("get_change", { change: TEMPORARY.change }).path).toBe("/v1/changes/5000000000001");
+  for (const first of Object.values(TEMPORARY)) {
+    for (const id of [first, first + 1, first + 999_999_999_999]) {
+      expect(Number.isSafeInteger(id)).toBe(true);
+      expect(Number(new URLSearchParams(`open=${id}`).get("open"))).toBe(id);
+    }
+  }
+});
+
 test("a write is sent again with the same key, and done once", async () => {
   const { network, store } = await open();
   const { version } = store.status();

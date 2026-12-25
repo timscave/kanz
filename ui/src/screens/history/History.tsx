@@ -187,7 +187,7 @@ interface ChangeRowProps {
 }
 
 function ChangeRow({ one, same, selected, onOpen, onTakeBack }: ChangeRowProps) {
-  const { did, date, day, time, undone, can_undo, can_redo } = one;
+  const { did, date, day, time, undone, made, can_undo, can_redo } = one;
   const today = useToday();
   const word = undone ? "Redo" : "Undo";
   return (
@@ -197,12 +197,13 @@ function ChangeRow({ one, same, selected, onOpen, onTakeBack }: ChangeRowProps) 
       selected={selected}
       onOpen={() => onOpen(one.id)}
       holds
-      label={`${did}${undone ? ", undone" : ""}, ${day} at ${time}`}
+      label={`${did}${undone ? ", undone" : ""}, ${day} at ${time}${made ? `. ${made.text}` : ""}`}
     >
       <span className={classes("change-day", date === today && "today")}>{!same && day}</span>
       <span className={classes("change-did", undone && "undone")}>
         {did}
         {undone && <i>Undone</i>}
+        {made && <i>{made.text}</i>}
       </span>
       <span className="change-time">{time}</span>
       {(can_undo || can_redo) && (

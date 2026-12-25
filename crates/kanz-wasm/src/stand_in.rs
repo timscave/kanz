@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use kanz_core::{Assignment, Budget, Change, Date, Id, Money, Record, Transaction};
-use kanz_ops::{Code, LaterChange, Problem};
+use kanz_ops::{Code, LaterChange, Problem, is_a_version};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -167,6 +167,7 @@ impl StandIn {
             return Ok(answer.clone());
         }
         let based_on = own.get("based_on").and_then(Value::as_u64);
+        is_a_version(based_on, self.budget.version)?;
         let mut result = match call.name.as_str() {
             "undo" | "redo" => self.back(&call, based_on, dry)?,
             _ => self.plan(call, based_on, dry)?,

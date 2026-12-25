@@ -13,22 +13,18 @@ use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
 use crate::connections::numbers_of;
 use crate::error::twice;
+use crate::log;
 use crate::schema::{
     self, FILE_VERSION, Opening, WITH_IDENTITY, file_version, on_the_disk, open_reader,
 };
 use crate::step::step;
-use crate::{Result, Store, StoreError};
+use crate::{Numbers, Result, Store, StoreError};
 
 /// Its name, beside the budget file.
 pub const MACHINE_FILE: &str = "queue.db";
 
 /// The name of the budget file of a machine. A copy that works by itself serves another one beside it.
 pub const BUDGET_FILE: &str = "kanz.db";
-
-/// No real number is above this one. What a copy makes while its main server is away has temporary
-/// ones: records from here on, changes from 5 000 000 000 001 and versions from 6 000 000 000 001
-/// (R20).
-pub const REAL_NUMBERS_END: Id = 4_000_000_000_000;
 
 /// The file of this machine, open.
 pub struct Machine {
@@ -437,12 +433,13 @@ impl Machine {
                 let insert = "INSERT INTO admin_log (id, at, did) VALUES (?1, ?2, ?3)";
                 all.prepare_cached(insert)?.execute(params![id, at, did])?;
             }
+            let first = Numbers::TEMPORARY;
             all.execute(
                 "INSERT INTO machine (id, name, history, replaced, seen, version, incoming,
                      next_record, next_change, next_version)
                  VALUES (1, lower(hex(randomblob(8))), lower(hex(randomblob(16))), 0, 0, 0, 0,
-                     4000000000001, 5000000000001, 6000000000001)",
-                [],
+                     ?1, ?2, ?3)",
+                params![first.record, first.change, log::number(first.version)],
             )?;
             Ok(all.commit()?)
         })
@@ -543,6 +540,33 @@ impl Machine {
                 },
             )?)
         })
+    }
+
+    /// The temporary numbers that nothing on this machine ever had.
+    pub fn next_numbers(&self) -> Result<Numbers> {
+        self.with(|sql| {
+            Ok(sql.query_row(
+                "SELECT next_record, next_change, next_version FROM machine",
+                [],
+                |row| {
+                    Ok(Numbers {
+                        record: row.get(0)?,
+                        change: row.get(1)?,
+                        version: log::read_version(row, 2)?,
+                    })
+                },
+            )?)
+        })
+    }
+
+    /// Notes that the numbers before these were given. One that was given once is never given again,
+    /// so they only go up.
+    pub fn given_until(&self, next: Numbers) -> Result<()> {
+        self.set(
+            "next_record = max(next_record, ?1), next_change = max(next_change, ?2),
+             next_version = max(next_version, ?3)",
+            &[&next.record, &next.change, &log::number(next.version)],
+        )
     }
 
     /// Opens the budget file, and brings it and `queue.db` to say the same of it.

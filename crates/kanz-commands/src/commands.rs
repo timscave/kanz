@@ -9,8 +9,8 @@ use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
 use kanz_store::log::{self, ApplicationHead, Words};
 use kanz_store::{
     Act, ApplicationKind, Applied, Asked, BUDGET_FILE, ChangeHead, Connected, Entry, How, Keyed,
-    Machine, Made, Outcome, Store, StoreError, device_hashes, find_connection, is_connected,
-    open_here, open_reader,
+    Machine, Made, Numbers, Outcome, Store, StoreError, device_hashes, find_connection,
+    is_connected, open_here, open_reader,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -23,7 +23,7 @@ use crate::log::{
 };
 use crate::register::Register;
 use crate::registry::{Reading, Run, operation};
-use crate::{Clock, Door, Envelope, Limits, NextStep, Now, SqlLedger, WriteResult, problem};
+use crate::{Clock, Door, Envelope, Limits, NextStep, Now, SqlLedger, WriteResult, made, problem};
 
 /// Who asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +72,11 @@ impl Who {
             Self::Owner => None,
             Self::Assistant(id) | Self::Device(id) | Self::Script(id) => Some(id),
         }
+    }
+
+    /// Whether it sends changes that were made before, and tells when (R19). Nobody else does.
+    pub(crate) fn is_a_device(self) -> bool {
+        matches!(self, Self::Device(_))
     }
 }
 
@@ -177,11 +182,25 @@ pub struct Commands {
     pub(crate) backing_up: Mutex<()>,
 }
 
+/// A write that somebody asked for.
+struct Write<'a> {
+    name: &'a str,
+    /// Its input, without what every write takes.
+    asked: String,
+    envelope: Envelope,
+    caller: Caller,
+    now: Now,
+    /// When it was made. That day is today for it.
+    made: Made,
+}
+
 /// The budget and its register at one version.
 #[derive(Clone)]
 struct Latest {
     budget: Arc<Budget>,
     register: Arc<Register>,
+    /// The version it began at, when that one is in no file: see [`Commands::number_from`].
+    began: u64,
 }
 
 /// More are opened when more reads run at once, and closed after.
@@ -216,6 +235,7 @@ impl Commands {
             latest: RwLock::new(Latest {
                 budget: store.budget(),
                 register: Arc::new(Register::load(store.connection()).map_err(problem)?),
+                began: 0,
             }),
             words: Mutex::new(Words::load(store.connection()).map_err(problem)?),
             store: Mutex::new(store),
@@ -379,6 +399,16 @@ impl Commands {
         held(&self.store)
     }
 
+    /// Gives what is made from here on these numbers, for an `offline.db` (R20). Its budget has the
+    /// version of them from now on, and nobody who has an earlier one can follow it.
+    pub fn number_from(&self, first: Numbers) {
+        let mut store = held(&self.store);
+        store.number_from(first);
+        let mut latest = self.latest.write().unwrap_or_else(PoisonError::into_inner);
+        latest.budget = store.budget();
+        latest.began = latest.budget.version;
+    }
+
     /// What belongs to this machine: who may connect, and the admin log. For a moment only, since
     /// each write of a connected app asks it. Never take the store while it is held.
     pub fn machine(&self) -> impl std::ops::Deref<Target = Machine> + '_ {
@@ -435,7 +465,7 @@ impl Commands {
     /// too many, or when the version is not of this budget.
     pub fn missed(&self, version: u64) -> Result<Option<Vec<Published>>, Problem> {
         self.reading(|reading| {
-            if version > reading.context.budget.version {
+            if version > reading.context.budget.version || version < self.latest().began {
                 return Ok(None);
             }
             let Some(heads) = log::after(reading.sql, version, MOST_MISSED).map_err(problem)?
@@ -522,14 +552,17 @@ impl Commands {
         sql: &Connection,
         read: impl FnOnce(&Reading<'_>) -> Result<T, Problem>,
     ) -> Result<T, Problem> {
-        let Latest { budget, register } = loop {
+        let Latest {
+            budget, register, ..
+        } = loop {
             sql.execute_batch("BEGIN").map_err(sql_problem)?;
             let version: i64 = sql
                 .prepare_cached("SELECT coalesce(max(version), 0) FROM applications")
                 .and_then(|mut version| version.query_row([], |row| row.get(0)))
                 .map_err(sql_problem)?;
             let latest = self.latest();
-            if u64::try_from(version) == Ok(latest.budget.version) {
+            let version = u64::try_from(version).unwrap_or(0).max(latest.began);
+            if version == latest.budget.version {
                 break latest;
             }
             // A write is between the file and the memory.
@@ -597,20 +630,60 @@ impl Commands {
         plan: impl FnOnce(Value, &Context<'_>) -> Result<Plan, Problem>,
     ) -> Result<Answered, Problem> {
         let envelope = Envelope::take(&mut input)?;
+        made::may_tell(&envelope, caller.who)?;
         let asked = input.to_string();
-        let mut store = self.store_for(caller.who)?;
+        let store = self.store_for(caller.who)?;
         if let Some(answer) = self.again(&store, &envelope, &request(name, &asked))? {
             return Ok(answer);
         }
         self.is_for_this(history)?;
         let now = self.clock.now();
+        let made = self.made(&store, &envelope, now)?;
+        let write = Write {
+            name,
+            asked,
+            envelope,
+            caller,
+            now,
+            made,
+        };
+        self.make(store, &write, |store, seen| {
+            self.planned(store, seen, &write, input, plan)
+        })
+    }
+
+    /// When a write was made. What it says of the budget has to be true of this one: no version is
+    /// later than the one it has, and no change is older than the budget.
+    fn made(&self, store: &Store, envelope: &Envelope, now: Now) -> Result<Made, Problem> {
+        kanz_ops::is_a_version(envelope.based_on, store.budget().version)?;
+        let began = log::began(store.connection()).map_err(problem)?;
+        made::made(envelope, now, began.map(|at| self.clock.date(at)))
+    }
+
+    /// Plans a write and saves it, unless it is a dry run.
+    fn planned(
+        &self,
+        store: &mut Store,
+        seen: u64,
+        write: &Write<'_>,
+        input: Value,
+        plan: impl FnOnce(Value, &Context<'_>) -> Result<Plan, Problem>,
+    ) -> Result<(Vec<Applied>, WriteResult), Problem> {
+        let &Write {
+            name,
+            ref envelope,
+            caller,
+            now,
+            made,
+            ..
+        } = write;
         let before = store.budget();
         let plan = {
             let ledger = SqlLedger(store.connection());
             let context = Context {
                 budget: &before,
                 ledger: &ledger,
-                today: now.today,
+                today: made.on,
                 next_id: store.next_id(),
             };
             let mut plan = plan(input, &context)?;
@@ -618,25 +691,25 @@ impl Commands {
             if plan.changes.is_empty() {
                 return Err(Problem::refused("Nothing changes."));
             }
-            self.within_limits(&store, caller, &plan.changes, now.at, &context)?;
+            self.within_limits(store, caller, &plan.changes, now.at, &context)?;
             plan
         };
         let after = store.preview(&plan.changes).map_err(problem)?;
         kanz_ops::writes::fits(&before, &after, &plan.changes)?;
         let effect = effect(&before, &after, plan.month, plan.notes);
         if envelope.dry_run {
-            let answer = to_value(&WriteResult {
+            let answer = WriteResult {
                 did: plan.did,
                 leaves: effect.leaves(),
                 effect,
                 undo: None,
                 change: None,
-                version: before.version,
+                version: seen,
                 dry_run: true,
                 record: plan.record,
                 patch: envelope.patch.then_some(plan.changes),
-            });
-            return answer.map(Answered::here);
+            };
+            return Ok((Vec::new(), answer));
         }
         let entry = Entry {
             operation: name.to_owned(),
@@ -646,36 +719,70 @@ impl Commands {
             automatic: false,
             door: caller.door.word().to_owned(),
         };
-        let act = act(
-            now,
-            caller,
-            &envelope,
-            Some((name, asked)),
-            plan.record,
-            &effect,
-        )?;
+        let act = act(write, plan.record, &effect)?;
+        if let Some(based_on) = envelope.based_on {
+            let unchanged = store.unchanged_since(&plan.changes, based_on, seen);
+            unchanged.map_err(problem)?;
+        }
         let applied = store
-            .commit(&entry, &act, plan.changes, envelope.based_on)
+            .commit(&entry, &act, plan.changes, None)
             .map_err(problem)?;
-        let changes = envelope.patch.then(|| applied.changes.clone());
-        let (change, version) = (applied.change, applied.version);
-        self.publish(store.connection(), vec![applied], &entry.did);
-        drop(store);
-        to_value(&WriteResult {
+        let answer = WriteResult {
             did: entry.did,
             leaves: effect.leaves(),
             effect,
             undo: Some(NextStep {
                 operation: "undo".to_owned(),
-                change,
+                change: applied.change,
             }),
-            change: Some(change),
-            version,
+            change: Some(applied.change),
+            version: applied.version,
             dry_run: false,
             record: plan.record,
-            patch: changes,
-        })
-        .map(Answered::here)
+            patch: envelope.patch.then(|| applied.changes.clone()),
+        };
+        Ok((vec![applied], answer))
+    }
+
+    /// Makes a change and tells about it. `change` gets the version before anything was written.
+    ///
+    /// When it was made in a month that has not begun here, the interest up to that month comes
+    /// first (R32), and stays only when the change does.
+    fn make(
+        &self,
+        mut store: MutexGuard<'_, Store>,
+        write: &Write<'_>,
+        change: impl FnOnce(&mut Store, u64) -> Result<(Vec<Applied>, WriteResult), Problem>,
+    ) -> Result<Answered, Problem> {
+        let &Write { now, made, .. } = write;
+        let dry_run = write.envelope.dry_run;
+        let seen = store.budget().version;
+        let mut interest = Vec::new();
+        let (applied, answer) = if made.on.month() > now.today.month() {
+            let done = store.attempt(!dry_run, |store| {
+                while let Some(one) = add_interest(store, now, made.on)? {
+                    interest.push(one);
+                }
+                change(store, seen)
+            });
+            done.map_err(problem)??
+        } else {
+            change(&mut store, seen)?
+        };
+        if !dry_run {
+            for (one, did) in interest {
+                self.publish(store.connection(), vec![one], &did);
+            }
+            self.publish_undo(&store, applied, &answer.did);
+        }
+        drop(store);
+        if !dry_run && made.on.month() < now.today.month() {
+            // The months since then can have interest now that they had not.
+            *held(&self.looked) = None;
+            // The change is saved. What fails here is tried again by the next request.
+            let _ = self.new_day();
+        }
+        to_value(&answer).map(Answered::here)
     }
 
     /// Refuses what is over a limit of who asks. The owner has none, and neither has another machine
@@ -722,13 +829,15 @@ impl Commands {
     ) -> Result<Answered, Problem> {
         let undo = name == "undo";
         let envelope = Envelope::take(&mut input)?;
+        made::may_tell(&envelope, caller.who)?;
         let asked = input.to_string();
-        let mut store = self.store_for(caller.who)?;
+        let store = self.store_for(caller.who)?;
         if let Some(answer) = self.again(&store, &envelope, &request(name, &asked))? {
             return Ok(answer);
         }
         self.is_for_this(history)?;
         let now = self.clock.now();
+        let made = self.made(&store, &envelope, now)?;
         let (named, choice) = if undo {
             let input: UndoInput = kanz_ops::read_input(input)?;
             (input.change, input.choice)
@@ -752,6 +861,39 @@ impl Commands {
                 head.did
             )));
         }
+        let write = Write {
+            name,
+            asked,
+            envelope,
+            caller,
+            now,
+            made,
+        };
+        self.make(store, &write, |store, seen| {
+            self.reversed(store, seen, &write, head, named, choice)
+        })
+    }
+
+    /// Undoes or redoes a change, unless it is a dry run.
+    fn reversed(
+        &self,
+        store: &mut Store,
+        seen: u64,
+        write: &Write<'_>,
+        head: ChangeHead,
+        named: Option<Id>,
+        choice: Option<Choice>,
+    ) -> Result<(Vec<Applied>, WriteResult), Problem> {
+        let &Write {
+            name,
+            ref envelope,
+            caller,
+            now,
+            made,
+            ..
+        } = write;
+        let undo = name == "undo";
+        let id = head.id;
         // Each record that is touched must be as the caller had seen it, also those of the later changes
         // that go too. What was done with the named change itself is no surprise. When none was named,
         // the latest one has to be one that the caller had seen.
@@ -759,8 +901,8 @@ impl Commands {
             let Some(based_on) = envelope.based_on.filter(|_| !envelope.dry_run) else {
                 return Ok(());
             };
-            let mut since =
-                log::touched_since(store.connection(), touches, based_on).map_err(problem)?;
+            let since = log::touched_between(store.connection(), touches, based_on, seen);
+            let mut since = since.map_err(problem)?;
             since.retain(|one| named != Some(one.id));
             if since.is_empty() {
                 return Ok(());
@@ -771,7 +913,7 @@ impl Commands {
         let how = match choice {
             None => How::Alone,
             Some(Choice::UndoLater) => How::WithLater,
-            Some(Choice::Balance) => How::Balance(now.today),
+            Some(Choice::Balance) => How::Balance(made.on),
         };
         let outcome = if undo {
             store.preview_undo(id, how)
@@ -786,10 +928,10 @@ impl Commands {
             let context = Context {
                 budget: &before,
                 ledger: &ledger,
-                today: now.today,
+                today: made.on,
                 next_id: store.next_id(),
             };
-            self.within_limits(&store, caller, &outcome.changes, now.at, &context)?;
+            self.within_limits(store, caller, &outcome.changes, now.at, &context)?;
         }
         let mut notes = Vec::new();
         let others = &outcome.heads[..outcome.heads.len().saturating_sub(1)];
@@ -799,11 +941,11 @@ impl Commands {
         if choice == Some(Choice::Balance) {
             notes.push("The money went back with a balancing change.".to_owned());
         }
-        let first = first(&store, &head)?;
+        let first = first(store, &head)?;
         let month = first
             .as_ref()
             .and_then(kept_effect)
-            .map_or(now.today.month(), |effect| effect.month);
+            .map_or(made.on.month(), |effect| effect.month);
         let effect = effect(&before, &outcome.budget, month, notes);
         let kind = if undo {
             ApplicationKind::Undo
@@ -817,23 +959,16 @@ impl Commands {
             effect,
             undo: None,
             change: None,
-            version: before.version,
+            version: seen,
             dry_run: true,
             record,
             patch: None,
         };
         if envelope.dry_run {
             answer.patch = envelope.patch.then_some(outcome.changes);
-            return to_value(&answer).map(Answered::here);
+            return Ok((Vec::new(), answer));
         }
-        let act = act(
-            now,
-            caller,
-            &envelope,
-            Some((name, asked)),
-            record,
-            &answer.effect,
-        )?;
+        let act = act(write, record, &answer.effect)?;
         let applied = if undo {
             store.undo(id, how, &act)
         } else {
@@ -841,15 +976,13 @@ impl Commands {
         }
         .map_err(problem)?;
         answer.change = Some(id);
-        answer.version = applied.last().map_or(before.version, |last| last.version);
+        answer.version = applied.last().map_or(seen, |last| last.version);
         answer.dry_run = false;
         answer.undo = back(kind, &head);
         answer.patch = envelope
             .patch
             .then(|| applied.iter().flat_map(|one| one.changes.clone()).collect());
-        self.publish_undo(&store, applied, &answer.did);
-        drop(store);
-        to_value(&answer).map(Answered::here)
+        Ok((applied, answer))
     }
 
     /// Makes what was written the budget everyone reads, and tells the follower.
@@ -894,41 +1027,8 @@ impl Commands {
             return Ok(());
         }
         let mut store = held(&self.store);
-        loop {
-            let budget = store.budget();
-            let plan = {
-                let ledger = SqlLedger(store.connection());
-                let context = Context {
-                    budget: &budget,
-                    ledger: &ledger,
-                    today: now.today,
-                    next_id: store.next_id(),
-                };
-                budget
-                    .loans()
-                    .find_map(|loan| kanz_ops::writes::interest(loan, &context))
-            };
-            let Some(plan) = plan else { break };
-            let after = store.preview(&plan.changes).map_err(problem)?;
-            let effect = effect(&budget, &after, plan.month, plan.notes);
-            let entry = Entry {
-                operation: "interest".to_owned(),
-                area: store_area(plan.area),
-                did: plan.did,
-                reason: None,
-                automatic: true,
-                door: Door::Budget.word().to_owned(),
-            };
-            let caller = Caller {
-                door: Door::Budget,
-                who: Who::Owner,
-            };
-            let envelope = Envelope::default();
-            let act = act(now, caller, &envelope, None, plan.record, &effect)?;
-            let applied = store
-                .commit(&entry, &act, plan.changes, None)
-                .map_err(problem)?;
-            self.publish(store.connection(), vec![applied], &entry.did);
+        while let Some((applied, did)) = add_interest(&mut store, now, now.today)? {
+            self.publish(store.connection(), vec![applied], &did);
         }
         *looked = Some(now.today);
         Ok(())
@@ -970,7 +1070,10 @@ impl Commands {
         };
         let change = view(head, &self.clock, now.today);
         let (title, rest) = in_two(&change.did);
-        let when = format!("{} at {}.", change.day, change.time);
+        let when = match &change.made {
+            Some(made) => format!("{} at {}. {}.", change.day, change.time, made.text),
+            None => format!("{} at {}.", change.day, change.time),
+        };
         let stayed = effect.as_ref().and_then(|effect| {
             let ready = &effect.ready_to_assign;
             let text = || format!("Ready to assign stayed at {}.", ready.after.text);
@@ -996,6 +1099,48 @@ impl Commands {
     }
 }
 
+/// Adds the interest of one month to one loan, when some is due on a day, and says what it did.
+fn add_interest(
+    store: &mut Store,
+    now: Now,
+    today: Date,
+) -> Result<Option<(Applied, String)>, Problem> {
+    let budget = store.budget();
+    let plan = {
+        let ledger = SqlLedger(store.connection());
+        let context = Context {
+            budget: &budget,
+            ledger: &ledger,
+            today,
+            next_id: store.next_id(),
+        };
+        budget
+            .loans()
+            .find_map(|loan| kanz_ops::writes::interest(loan, &context))
+    };
+    let Some(plan) = plan else { return Ok(None) };
+    let after = store.preview(&plan.changes).map_err(problem)?;
+    let effect = effect(&budget, &after, plan.month, plan.notes);
+    let entry = Entry {
+        operation: "interest".to_owned(),
+        area: store_area(plan.area),
+        did: plan.did,
+        reason: None,
+        automatic: true,
+        door: Door::Budget.word().to_owned(),
+    };
+    let act = Act {
+        at: now.at,
+        record: plan.record,
+        effect: Some(kept(&effect)?),
+        ..Act::default()
+    };
+    let applied = store
+        .commit(&entry, &act, plan.changes, None)
+        .map_err(problem)?;
+    Ok(Some((applied, entry.did)))
+}
+
 /// The data format of an input that is kept as the caller wrote it. An exact one (R18) has a number
 /// from 1 on.
 const AS_WRITTEN: i64 = 0;
@@ -1005,37 +1150,29 @@ fn request(name: &str, input: &str) -> String {
     format!("{name} {input}")
 }
 
-/// What the log keeps about one time a change is applied. `asked` is the operation and its input, or
-/// nothing for what the budget does itself.
-fn act(
-    now: Now,
-    caller: Caller,
-    envelope: &Envelope,
-    asked: Option<(&str, String)>,
-    record: Option<Id>,
-    effect: &Effect,
-) -> Result<Act, Problem> {
-    let effect = serde_json::to_string(effect)
-        .map_err(|error| Problem::new(Code::Internal, error.to_string()))?;
-    let key = envelope.idempotency_key.clone();
+/// What the log keeps about one time a change is applied that somebody asked for.
+fn act(write: &Write<'_>, record: Option<Id>, effect: &Effect) -> Result<Act, Problem> {
+    let key = write.envelope.idempotency_key.clone();
     Ok(Act {
-        at: now.at,
-        connection: caller.who.connection(),
+        at: write.now.at,
+        connection: write.caller.who.connection(),
         record,
-        effect: Some(effect),
-        keyed: Option::zip(key, asked.as_ref()).map(|(key, (name, input))| Keyed {
+        effect: Some(kept(effect)?),
+        keyed: key.map(|key| Keyed {
             key,
-            request: request(name, input),
+            request: request(write.name, &write.asked),
         }),
-        made: asked.as_ref().map(|_| Made {
-            at: now.at,
-            on: now.today,
-        }),
-        asked: asked.map(|(_, input)| Asked {
-            input,
+        made: Some(write.made),
+        asked: Some(Asked {
+            input: write.asked.clone(),
             format: AS_WRITTEN,
         }),
     })
+}
+
+/// An effect as the log keeps it. [`kept_effect`] reads it.
+fn kept(effect: &Effect) -> Result<String, Problem> {
+    serde_json::to_string(effect).map_err(|error| Problem::new(Code::Internal, error.to_string()))
 }
 
 /// A change in a sentence, by what is done with it.

@@ -95,6 +95,18 @@ impl Problem {
     }
 }
 
+/// Refuses a `based_on` that no version of the budget is. Nothing can be compared from there, and
+/// what changed since would be passed over.
+pub fn is_a_version(based_on: Option<u64>, latest: u64) -> Result<(), Problem> {
+    match based_on {
+        Some(based_on) if based_on > latest => Err(Problem::invalid(format!(
+            "based_on is {based_on}, and the budget is at version {latest}."
+        ))
+        .next("Take the version from the answer you read, or leave out based_on.")),
+        _ => Ok(()),
+    }
+}
+
 impl std::fmt::Display for Problem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.message)?;

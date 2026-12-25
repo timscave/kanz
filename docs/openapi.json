@@ -805,6 +805,17 @@
             "format": "int64",
             "type": "integer"
           },
+          "made": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MadeOn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day it was made, when it was saved here on another one."
+          },
           "reason": {
             "description": "Why, when a reason was given.",
             "type": [
@@ -2838,6 +2849,23 @@
         "required": [
           "when",
           "did"
+        ],
+        "type": "object"
+      },
+      "MadeOn": {
+        "description": "When a change was made that came from another device later.",
+        "properties": {
+          "date": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "text": {
+            "description": "\"Made yesterday\" or \"Made Thu 31 Dec\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "text"
         ],
         "type": "object"
       },

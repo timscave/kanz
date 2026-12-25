@@ -32,6 +32,28 @@ pub struct ChangeView {
     pub reason: Option<String>,
     pub can_undo: bool,
     pub can_redo: bool,
+    /// The day it was made, when it was saved here on another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<MadeOn>,
+}
+
+/// When a change was made that came from another device later.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MadeOn {
+    pub date: Date,
+    /// "Made yesterday" or "Made Thu 31 Dec".
+    pub text: String,
+}
+
+impl MadeOn {
+    fn new(date: Date, today: Date) -> Self {
+        let text = match history_day(date, today).as_str() {
+            "Today" => "Made today".to_owned(),
+            "Yesterday" => "Made yesterday".to_owned(),
+            day => format!("Made {day}"),
+        };
+        Self { date, text }
+    }
 }
 
 pub fn view(head: ChangeHead, clock: &Clock, today: Date) -> ChangeView {
@@ -52,6 +74,11 @@ pub fn view(head: ChangeHead, clock: &Clock, today: Date) -> ChangeView {
         reason: head.reason,
         can_undo: head.applied && !head.automatic,
         can_redo: !head.applied,
+        // Only a device says when it was. What was saved as it was made has nothing to tell, also after
+        // the zone here changed.
+        made: (head.made)
+            .filter(|made| made.at.is_some() && made.on != date)
+            .map(|made| MadeOn::new(made.on, today)),
     }
 }
 

@@ -5,9 +5,10 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use jiff::tz::TimeZone;
-use kanz_commands::{Caller, Clock, Commands, Limits, Published};
+use kanz_commands::{Caller, Clock, Commands, Door, Limits, Published, Who, token_hash};
 use kanz_core::{Budget, Date, Id, LoanKind, Snapshot};
 use kanz_ops::{Code, Problem};
+use kanz_store::Numbers;
 use serde_json::{Value, json};
 
 thread_local! {
@@ -18,6 +19,12 @@ thread_local! {
 pub fn tell() {
     TELLS.set(true);
 }
+
+/// Another machine of the owner's.
+pub const DEVICE: Caller = Caller {
+    door: Door::App,
+    who: Who::Device(1_000_001),
+};
 
 pub struct World {
     pub commands: Commands,
@@ -40,6 +47,8 @@ impl World {
         clock.set("2027-01-05".parse().unwrap(), 9, 0);
         let path = folder.path().join("kanz.db");
         let commands = Commands::open(&path, clock, Limits::default()).unwrap();
+        let hash = token_hash("laptop");
+        commands.add_device("Laptop", &hash).unwrap();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let page = RefCell::new(Budget::from(commands.start().unwrap().snapshot));
         let hears = Arc::clone(&heard);
@@ -83,6 +92,14 @@ impl World {
         world
     }
 
+    /// From here on, what it makes has temporary numbers, and a client starts again.
+    pub fn away(&self) {
+        self.commands.number_from(Numbers::TEMPORARY);
+        self.page
+            .replace(Budget::from(self.commands.start().unwrap().snapshot));
+        self.sound();
+    }
+
     pub fn today(&self) -> Date {
         self.commands.clock().now().today
     }
@@ -102,12 +119,16 @@ impl World {
     }
 
     pub fn call(&self, name: &str, input: Value) -> Result<Value, Problem> {
+        self.call_as(Caller::OWNER, name, input)
+    }
+
+    pub fn call_as(&self, caller: Caller, name: &str, input: Value) -> Result<Value, Problem> {
         if TELLS.get() {
             eprintln!("{name} {input}");
         }
         let version = self.commands.budget().version;
         let balances = input["choice"] == "balance";
-        let answer = self.commands.call(name, input, Caller::OWNER);
+        let answer = self.commands.call(name, input, caller);
         if let ("undo", Ok(answer)) = (name, &answer)
             && let Some(change) = answer["change"].as_i64()
         {

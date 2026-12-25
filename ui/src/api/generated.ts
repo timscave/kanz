@@ -197,6 +197,8 @@ export interface ChangeView {
   /** What it did, in a sentence. */
   readonly did: string;
   readonly id: number;
+  /** The day it was made, when it was saved here on another one. */
+  readonly made?: MadeOn | null;
   /** Why, when a reason was given. */
   readonly reason?: string | null;
   /** "09:12". */
@@ -688,6 +690,13 @@ export interface LoanView {
 export interface LogEntry {
   readonly did: string;
   readonly when: Moment;
+}
+
+/** When a change was made that came from another device later. */
+export interface MadeOn {
+  readonly date: Date;
+  /** "Made yesterday" or "Made Thu 31 Dec". */
+  readonly text: string;
 }
 
 export type MakeBackupInput = Readonly<Record<string, never>>;

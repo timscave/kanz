@@ -16,6 +16,14 @@ pub enum StoreError {
         file: usize,
         known: usize,
     },
+    /// What went wrong was in `queue.db`, the file of this machine, and not in the budget.
+    OfMachine(Box<StoreError>),
+    /// The budget can be read, and what the same file has of the connected apps cannot. They would
+    /// be lost if anything went on.
+    AppsUnread,
+    /// Another file is to take the place of the budget. That is decided, and did not get to its end.
+    /// Whoever opens the budget next finishes it.
+    Decided(Box<StoreError>),
     /// The change does not fit the budget.
     Broken(Broken),
     /// Something the write touches changed since the version it was based on.
@@ -45,6 +53,22 @@ impl fmt::Display for StoreError {
                 f,
                 "the budget file has version {file}, and this Kanz knows up to {known}: use a later one"
             ),
+            Self::OfMachine(error) => match &**error {
+                Self::Sql(error) => write!(f, "queue.db: {error}"),
+                Self::Io(error) => write!(f, "queue.db: {error}"),
+                Self::Newer { file, known } => write!(
+                    f,
+                    "queue.db has version {file}, and this Kanz knows up to {known}: use a later one"
+                ),
+                other => write!(f, "queue.db: {other}"),
+            },
+            Self::AppsUnread => write!(f, "the connected apps in the budget file cannot be read"),
+            Self::Decided(error) => {
+                write!(
+                    f,
+                    "another file has still to take the place of the budget: {error}"
+                )
+            }
             Self::Broken(broken) => write!(f, "the change does not fit the budget: {broken}"),
             Self::Stale(_) => write!(f, "it changed in the meantime"),
             Self::Depends(_) => write!(f, "later changes depend on it"),
@@ -59,6 +83,46 @@ impl fmt::Display for StoreError {
 }
 
 impl std::error::Error for StoreError {}
+
+impl StoreError {
+    pub(crate) fn of_machine(self) -> Self {
+        Self::OfMachine(Box::new(self))
+    }
+
+    /// Whether a file cannot be read for what is in it, and will not be readable later either. A disk
+    /// that is full or a file that is not allowed is another thing, and so is a read that failed: it
+    /// says nothing of what is in the file, and the next one may do.
+    pub fn is_damage(&self) -> bool {
+        use rusqlite::ErrorCode as Sqlite;
+        match self {
+            Self::Sql(error) => !matches!(
+                error.sqlite_error_code(),
+                Some(
+                    Sqlite::DatabaseBusy
+                        | Sqlite::DatabaseLocked
+                        | Sqlite::OutOfMemory
+                        | Sqlite::DiskFull
+                        | Sqlite::SystemIoFailure
+                        | Sqlite::CannotOpen
+                        | Sqlite::PermissionDenied
+                        | Sqlite::ReadOnly
+                        | Sqlite::OperationInterrupted
+                )
+            ),
+            Self::Unreadable(_) | Self::Newer { .. } | Self::Broken(_) => true,
+            _ => false,
+        }
+    }
+}
+
+/// Looks a second time before a file is taken for damaged. SQLite can say "malformed" of a read that
+/// failed once.
+pub(crate) fn twice<T>(look: impl Fn() -> Result<T>) -> Result<T> {
+    match look() {
+        Err(error) if error.is_damage() => look(),
+        first => first,
+    }
+}
 
 impl From<rusqlite::Error> for StoreError {
     fn from(error: rusqlite::Error) -> Self {

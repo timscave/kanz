@@ -1,4 +1,5 @@
-//! The SQLite file that holds the budget: its records, its kept totals and its change log.
+//! The SQLite file that holds the budget: its records, its kept totals and its change log. And
+//! `queue.db` beside it, with what belongs to the machine ([`Machine`]).
 //!
 //! One [`Store`] writes. Readers have a connection of their own and take the [`Budget`] in memory,
 //! which is replaced in one step when a write commits.
@@ -10,25 +11,39 @@ use std::sync::Arc;
 use kanz_core::{Budget, Change, Entity, Id, Touched, Transaction};
 use rusqlite::Connection;
 
+use schema::Opening;
+
 mod check;
 mod connections;
 mod error;
 pub mod log;
+mod machine;
 mod records;
 mod schema;
+mod step;
 mod undo;
 
 pub use check::Report;
 pub use connections::{AdminEntry, Connected, admin_log, connections, find_connection};
 pub use error::{Result, StoreError};
-pub use log::{Act, Application, ApplicationHead, ApplicationKind, Area, ChangeHead, Entry, Keyed};
+pub use log::{
+    Act, Application, ApplicationHead, ApplicationKind, Area, Asked, ChangeHead, Entry, Keyed,
+    Made, first_stamp,
+};
+pub use machine::{
+    Here, MACHINE_FILE, Machine, REAL_NUMBERS_END, Replacement, Standing, is_there, new_file,
+    open_here, open_to_replace, remove_whole,
+};
 pub use records::{TRANSACTION, read_transactions, transaction};
-pub use schema::{FILE_VERSION, copy_before_migration, file_version, open_reader};
+pub use schema::{FILE_VERSION, WITH_IDENTITY, copy_before_migration, file_version, open_reader};
+pub use step::STEPS;
 pub use undo::{How, Outcome};
 
 pub struct Store {
     connection: Connection,
     path: PathBuf,
+    identity: String,
+    replaced: i64,
     budget: Arc<Budget>,
     next_id: Id,
 }
@@ -49,9 +64,38 @@ pub struct Applied {
 pub(crate) type Pending = BTreeMap<Id, Option<Transaction>>;
 
 impl Store {
-    /// Opens the budget file, makes it when there is none, and brings it to the current version.
+    /// Opens a budget file by itself, makes it when there is none, and brings it to the current
+    /// version. **Not for the budget of this machine**, which [`open_here`] opens: what a file of
+    /// 0.2.0 has of its machine is gone after this.
     pub fn open(path: &Path) -> Result<Self> {
-        let connection = schema::open_writer(path)?;
+        Self::open_with(
+            path,
+            Opening {
+                back_up: true,
+                identity: None,
+            },
+        )
+    }
+
+    /// Opens a file that was just copied from another. It needs no backup beside it when it is of an
+    /// earlier version. `identity` is what it gets when it is older than identities.
+    pub fn open_copy(path: &Path, identity: Option<&str>) -> Result<Self> {
+        step::step("kanz.new.db is copied");
+        Self::open_with(
+            path,
+            Opening {
+                back_up: false,
+                identity,
+            },
+        )
+    }
+
+    pub(crate) fn open_with(path: &Path, opening: Opening<'_>) -> Result<Self> {
+        let connection = schema::open_writer(path, opening)?;
+        let (identity, replaced) =
+            connection.query_row("SELECT identity, replaced FROM budget", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
         let budget = Arc::new(Budget::from(records::load(&connection)?));
         let next_id = connection.query_row(
             "SELECT 1 + max(coalesce((SELECT max(record_id) FROM application_rows
@@ -65,12 +109,62 @@ impl Store {
             [],
             |row| row.get(0),
         )?;
+        schema::keep_the_log(&connection, false)?;
+        schema::empty_the_log(&connection, path)?;
         Ok(Self {
             connection,
             path: path.to_owned(),
+            identity,
+            replaced,
             budget,
             next_id,
         })
+    }
+
+    /// Which budget this is. A copy of the file has the same.
+    pub fn identity(&self) -> &str {
+        &self.identity
+    }
+
+    /// How many times the main server of this budget was replaced.
+    pub fn replaced(&self) -> i64 {
+        self.replaced
+    }
+
+    pub fn set_replaced(&mut self, replaced: i64) -> Result<()> {
+        self.connection
+            .execute("UPDATE budget SET replaced = ?1", [replaced])?;
+        self.replaced = replaced;
+        Ok(())
+    }
+
+    /// Takes the numbers of the connected apps out of the change log, for a file that comes to
+    /// another machine.
+    pub fn forget_connections(&self) -> Result<()> {
+        machine::forget_connections(&self.connection)
+    }
+
+    /// Whether a number in it is a temporary one of a copy (R20).
+    pub fn has_temporary_numbers(&self) -> Result<bool> {
+        // An assigned amount has no number of its own: its category is among these.
+        Ok(self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM changes WHERE id > ?1)
+                 OR EXISTS (SELECT 1 FROM applications WHERE version > ?1)
+                 OR EXISTS (SELECT 1 FROM application_rows
+                     WHERE entity IN ('account', 'group', 'category', 'transaction')
+                     AND record_id > ?1)",
+            [REAL_NUMBERS_END],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Leaves the file alone, with nothing beside it, and closes it.
+    pub fn close(self) -> Result<()> {
+        self.connection
+            .pragma_update_and_check(None, "journal_mode", "delete", |_| Ok(()))?;
+        self.connection
+            .close()
+            .map_err(|(_, error)| StoreError::from(error))
     }
 
     pub fn path(&self) -> &Path {
@@ -183,10 +277,9 @@ impl Store {
     }
 }
 
-/// Copies a budget file, whole and consistent, while it is in use.
+/// Copies a budget file, whole and consistent, while it is in use. Only its owner can read the copy.
 pub fn copy_file(path: &Path, to: &Path) -> Result<()> {
-    open_reader(path)?.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
-    Ok(())
+    schema::copy_whole(&open_reader(path)?, to)
 }
 
 fn write_all(

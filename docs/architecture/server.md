@@ -13,7 +13,7 @@ writes `server.json` in the data directory, readable by the owner only, and remo
 ```
 
 The data directory is `--data-dir`, or `KANZ_DATA_DIR`, or `$XDG_DATA_HOME/kanz`, or
-`~/.local/share/kanz`. It holds `kanz.db`, `kanz.toml`, `backups/`, `exports/` once an
+`~/.local/share/kanz`. It holds `kanz.db`, `queue.db`, `kanz.toml`, `backups/`, `exports/` once an
 assistant has exported, and the lock file `kanz.lock`. A second server on the same directory exits
 with code 3 and names the first.
 
@@ -193,7 +193,7 @@ A server can go on with another budget file while clients ask (`Api::swap`, `src
 and no command does it yet: it is for a copy that has to work while its main server is away.
 
 - **One request, one file.** A request takes the file once its body is here, and has that one to its
-  answer. Its token is looked up in that same file: when a swap came between, it is looked up again.
+  answer. Its token is looked up when it comes in, and again when a swap came between.
 - **Writes wait, reads do not.** What is no `GET` takes a turn. A swap waits for the turns that were
   taken, and later ones wait for the swap and go to the new file. The checking of the books and a
   backup that were asked for have a turn too, so a swap waits for them, and the writes behind it.
@@ -204,11 +204,8 @@ and no command does it yet: it is for a copy that has to work while its main ser
 - **A swap that fails** changed nothing. All that can fail is done before: the new file is another
   one, is there, can be read, and has its interest of the day.
 
-The tokens of connected apps are in the budget file. After a swap an app is let in only when the new
-file knows its token, and by the number and the state it has there. A copy knows the apps that were
-connected when it was made. One that was connected later gets 401, and one that was revoked later is
-let in again, so whoever swaps has to take care of that. The owner's token is of the launch, and
-stays.
+The connected apps and the admin log are in `queue.db` and belong to the machine, whichever file is
+served. A swap lets nobody in and shuts nobody out. The owner's token is of the launch, and stays.
 
 `based_on` is a version too, and is compared with the changes of the file that is served.
 
@@ -264,7 +261,11 @@ second file in the folder to that yet: it comes with
 [#119](https://github.com/timscave/kanz/issues/119), before anything swaps a file.
 
 `kanz backups restore <date>` restores one when no server runs. The budget it replaces goes to
-`backups/replaced-…`, and an app that was revoked since the backup was made stays out.
+`backups/replaced-…`, whatever state it is in. The connected apps are not in a backup, so they stay
+as they are: one that was let in is let in, and one that was revoked stays out. In an empty data
+directory it brings the budget and no app. A file that does not add up or is no budget is refused,
+and so is the backup of another budget where one was started. [The store](store.md#queuedb) says how
+the file is replaced.
 
 ## Tests
 
@@ -276,6 +277,8 @@ second file in the folder to that yet: it comes with
   this was written on, reads take 0.1 to 3.7 ms, writes 1 to 2.3 ms, a six-month report 0.9 ms, the
   snapshot 4.8 ms, opening the file 150 ms and changing to another file 2.8 ms.
 - `crates/kanz/tests/commands.rs`: the lock, stopping, a server that was killed.
+- `crates/kanz/tests/update.rs`: the first command after an update from 0.2.0, cut at every step.
+- `crates/kanz-commands/tests/restore.rs`: what a restored backup changes, and which are refused.
 - `crates/kanz/tests/versions.rs`: a server of another version, and the writes it had when it was asked
   to stop.
 - `crates/kanz/tests/assistant.rs`: a file that is replaced or removed under `kanz mcp`.

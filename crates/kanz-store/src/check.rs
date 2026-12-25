@@ -39,6 +39,16 @@ impl Store {
             }
         }
 
+        // Without one, two histories could not be compared (R6).
+        let mut unstamped = sql.prepare("SELECT version FROM applications WHERE stamp = ''")?;
+        let mut rows = unstamped.query([])?;
+        while let Some(row) = rows.next()? {
+            let version: i64 = row.get(0)?;
+            report
+                .problems
+                .push(format!("Version {version} has no stamp."));
+        }
+
         let mut budget = Budget::default();
         let mut replayed: BTreeMap<Id, Transaction> = BTreeMap::new();
         let mut broken = None;

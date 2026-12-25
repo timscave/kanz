@@ -56,6 +56,19 @@ pub fn problem(error: StoreError) -> Problem {
         StoreError::NotUndone(head) => {
             Problem::refused(format!("There is nothing to redo: {} stands.", head.did))
         }
+        StoreError::AppsUnread => Problem::new(
+            Code::Internal,
+            "What the budget file has of the connected apps cannot be read. Going on would lose them.",
+        )
+        .next("Nothing was changed. Try again."),
+        StoreError::Decided(error) => Problem::new(
+            Code::Internal,
+            format!(
+                "The restored backup is to take the place of the budget. That is decided, and the \
+                 next start of Kanz finishes it. It could not be finished now: {error}."
+            ),
+        )
+        .next("Look that the disk has room and that Kanz may write in its data directory."),
         other => Problem::new(Code::Internal, format!("Kanz could not do it: {other}.")),
     }
 }

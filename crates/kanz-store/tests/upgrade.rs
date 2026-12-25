@@ -2,7 +2,7 @@
 //! every change that can be taken back.
 
 use kanz_core::{Date, Id, Money, Month};
-use kanz_store::{Act, How, Store, StoreError};
+use kanz_store::{Act, How, Store, StoreError, copy_file, log};
 
 /// The numbers of the records in the file.
 const CURRENT: Id = 1;
@@ -27,11 +27,19 @@ struct Upgraded {
 
 impl Upgraded {
     fn from_0_1_0() -> Self {
+        Self::from(include_str!("files/budget-0.1.0.sql"))
+    }
+
+    fn from_0_2_0() -> Self {
+        Self::from(include_str!("files/budget-0.2.0.sql"))
+    }
+
+    fn from(dump: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("kanz.db");
         rusqlite::Connection::open(&path)
             .unwrap()
-            .execute_batch(include_str!("files/budget-0.1.0.sql"))
+            .execute_batch(dump)
             .unwrap();
         let store = Store::open(&path).unwrap();
         Self {
@@ -166,4 +174,57 @@ fn the_payee_and_the_memo_become_the_title() {
     one.undo(RENAMED_MARKET, How::Alone).unwrap();
     assert_eq!(one.titles(), titles);
     one.sound();
+}
+
+#[test]
+fn a_budget_of_0_2_0_keeps_its_figures_and_its_changes() {
+    let mut one = Upgraded::from_0_2_0();
+    one.sound();
+    let balances = [CURRENT, CASH].map(|account| one.balance(account));
+    assert_eq!(balances, [units(4780), units(325)]);
+    let december: Month = "2026-12".parse().unwrap();
+    let available = |one: &Upgraded, name: &str| {
+        let budget = one.store.budget();
+        let mut all = budget.categories().into_iter();
+        let category = all.find(|one| one.name == name);
+        let category = category.unwrap().id;
+        budget.category_month(category, december).available
+    };
+    assert_eq!(available(&one, "Groceries"), units(650));
+    assert_eq!(available(&one, "Eating out"), units(270));
+
+    // Undone in 0.2.0, and the last one that was made with it.
+    one.store.redo(13, &Act::default()).unwrap();
+    assert_eq!(available(&one, "Groceries"), units(675));
+    one.undo(16, How::Alone).unwrap();
+    assert_eq!(one.balance(CASH), units(340));
+    one.sound();
+}
+
+/// R6.
+#[test]
+fn a_file_of_before_gets_one_identity_and_the_stamps_every_other_one_gets() {
+    for dump in [Upgraded::from_0_1_0, Upgraded::from_0_2_0] {
+        let (one, two) = (dump(), dump());
+        let identity = one.store.identity().to_owned();
+        assert_eq!(identity.len(), 32);
+        assert_eq!(one.store.replaced(), 0);
+        let last = one.store.budget().version;
+        for version in 1..=last {
+            let origin = |of: &Upgraded| log::origin(of.store.connection(), version).unwrap();
+            let kept = origin(&one).unwrap();
+            assert!(kept.stamp.starts_with(&format!("{version}-")), "{kept:?}");
+            assert_eq!((&kept.made, &kept.asked), (&None, &None));
+            assert_eq!(Some(kept), origin(&two));
+        }
+        let path = one.store.path().to_owned();
+        let copy = path.with_file_name("copy.db");
+        copy_file(&path, &copy).unwrap();
+        drop(one.store);
+        for file in [path, copy] {
+            let again = Store::open(&file).unwrap();
+            assert_eq!(again.identity(), identity);
+            assert_eq!(again.check().unwrap().problems, Vec::<String>::new());
+        }
+    }
 }

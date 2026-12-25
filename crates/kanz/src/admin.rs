@@ -192,7 +192,7 @@ fn export(near: &Near, given: &ArgMatches) -> Result<Option<Value>, Problem> {
 fn init(place: &Place) -> Result<Value, Stop> {
     place.make()?;
     let _lock = place.lock()?;
-    let there = place.budget().exists();
+    let there = place.has_a_budget();
     let limits = settings::limits(place)?;
     Commands::open(&place.budget(), server::clock()?, limits)?;
     let folder = place.folder().display();
@@ -213,15 +213,22 @@ fn migrate(place: &Place) -> Result<Value, Stop> {
         kanz_store::file_version(&reader).map_err(kanz_commands::problem)
     };
     let _lock = place.lock()?;
-    let before = version()?;
+    // There is none while a restored backup only has to take its place.
+    let before = place.budget().exists().then(version).transpose()?;
     Commands::open(&place.budget(), server::clock()?, settings::limits(place)?)?;
     let after = version()?;
+    let before = before.unwrap_or(after);
     Ok(if before == after {
         json!({"did": format!("The budget file is at version {after} already")})
     } else {
         json!({
             "did": format!("Brought the budget file from version {before} to version {after}"),
-            "next": "A backup of it as it was is beside it",
+            "next": if before < kanz_store::WITH_IDENTITY {
+                "A backup of it is beside it, without the connected apps and the admin log. Those \
+                 are in queue.db now, and the apps get in as before"
+            } else {
+                "A backup of it as it was is beside it"
+            },
         })
     })
 }
@@ -256,12 +263,13 @@ fn put_back(place: &Place, which: &str) -> Result<Value, Stop> {
         .next("kanz backups list has them.")
         .into());
     }
+    // On a machine where Kanz was never opened too.
+    place.make()?;
     let _lock = place.lock()?;
     let restored = restore(&place.budget(), &backup, server::clock()?.now())?;
     Ok(json!({
         "did": format!("Put back {}", backup.display()),
         "replaced": restored.kept,
-        "connect_again": restored.cut,
     }))
 }
 

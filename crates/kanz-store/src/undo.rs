@@ -714,6 +714,7 @@ impl Store {
         let part = Act {
             at: act.at,
             connection: act.connection,
+            made: act.made,
             ..Act::default()
         };
         for (at, step) in steps.into_iter().enumerate() {

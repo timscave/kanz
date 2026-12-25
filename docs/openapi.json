@@ -3165,7 +3165,7 @@
             "type": "string"
           },
           "token": {
-            "description": "Shown this once: the budget keeps only its hash.",
+            "description": "Shown this once: Kanz keeps only its hash.",
             "type": "string"
           }
         },

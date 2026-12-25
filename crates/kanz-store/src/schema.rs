@@ -1,24 +1,79 @@
-//! Opening the file and bringing it to the version this program knows.
+//! Opening the two files and bringing each to the version this program knows.
 
+use std::fs::{File, OpenOptions};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
 
-use crate::{Result, StoreError};
+use crate::error::twice;
+use crate::step::step;
+use crate::{Result, StoreError, records};
 
-/// Each brings the file from the version before it. One that was released is never edited.
+/// Each brings the budget file from the version before it. One that was released is never edited.
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_budget.sql"),
     include_str!("../migrations/0002_no_cleared.sql"),
     include_str!("../migrations/0003_one_title.sql"),
+    include_str!("../migrations/0004_sync.sql"),
 ];
+
+/// The same for `queue.db`.
+const MACHINE_MIGRATIONS: &[&str] = &[include_str!("../migrations/queue/0001_machine.sql")];
 
 /// The version of the file this program writes.
 pub const FILE_VERSION: usize = MIGRATIONS.len();
 
-/// The connection that writes. Creates the file when there is none.
-pub fn open_writer(path: &Path) -> Result<Connection> {
-    open_with(path, MIGRATIONS)
+/// The first version of the budget file that has an identity, and none of what belongs to a machine.
+pub const WITH_IDENTITY: usize = 4;
+
+/// How long another connection is waited for, in milliseconds.
+const BUSY: i64 = 5000;
+
+/// How a budget file is opened that may be of an earlier version.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Opening<'a> {
+    /// Back it up beside itself before it is changed.
+    pub(crate) back_up: bool,
+    /// What a file gets as its identity that is older than identities. A random one without it.
+    pub(crate) identity: Option<&'a str>,
+}
+
+/// The connection that writes. Creates the file when there is none. The caller says with
+/// [`keep_the_log`] that the file is whole.
+pub(crate) fn open_writer(path: &Path, opening: Opening<'_>) -> Result<Connection> {
+    let mut connection = connect(path)?;
+    let from = file_version(&connection)?;
+    let old = (1..WITH_IDENTITY).contains(&from);
+    if old {
+        // The hashes of the tokens leave no trace in the pages they were in.
+        connection.pragma_update(None, "secure_delete", true)?;
+    }
+    let back_up = |copy: &Path| if old { forget_apps(copy) } else { Ok(()) };
+    let back_up = opening.back_up.then_some(back_up);
+    migrate(&mut connection, path, MIGRATIONS, back_up, |sql| {
+        if let Some(identity) = opening.identity.filter(|_| old) {
+            sql.execute("UPDATE budget SET identity = ?1", [identity])?;
+        }
+        Ok(())
+    })?;
+    if old {
+        connection.pragma_update(None, "secure_delete", false)?;
+        step("the budget is migrated");
+    }
+    Ok(connection)
+}
+
+/// The connection to `queue.db`. Creates the file when there is none.
+pub(crate) fn open_machine(path: &Path) -> Result<Connection> {
+    let mut connection = connect(path)?;
+    let back_up = Some(|_: &Path| Ok(()));
+    migrate(&mut connection, path, MACHINE_MIGRATIONS, back_up, |_| {
+        Ok(())
+    })?;
+    keep_the_log(&connection, false)?;
+    Ok(connection)
 }
 
 /// A connection that only reads.
@@ -33,23 +88,66 @@ pub fn open_reader(path: &Path) -> Result<Connection> {
 
 fn tune(connection: &Connection) -> Result<()> {
     connection.set_prepared_statement_cache_capacity(128);
-    connection.pragma_update(None, "busy_timeout", 5000)?;
+    connection.pragma_update(None, "busy_timeout", BUSY)?;
     connection.pragma_update(None, "cache_size", -16_000)?;
     connection.pragma_update(None, "mmap_size", 268_435_456)?;
     connection.pragma_update(None, "temp_store", "memory")?;
     Ok(())
 }
 
-fn open_with(path: &Path, migrations: &[&str]) -> Result<Connection> {
-    let mut connection = Connection::open(path)?;
+pub(crate) fn connect(path: &Path) -> Result<Connection> {
+    let connection = Connection::open(path)?;
+    // A file that turns out to be damaged keeps its `-wal`, which may be all that is good of it.
+    keep_the_log(&connection, true)?;
     tune(&connection)?;
-    // A commit is safe from a crash of the program at once, and from a power cut once SQLite has
-    // moved the log into the file. That is what lets a write answer in milliseconds.
     connection.pragma_update(None, "journal_mode", "wal")?;
-    connection.pragma_update(None, "synchronous", "normal")?;
+    // A commit is on the disk before it is answered (R8): another machine may have it a moment
+    // later.
+    connection.pragma_update(None, "synchronous", "full")?;
     connection.pragma_update(None, "foreign_keys", true)?;
-    migrate(&mut connection, path, migrations)?;
     Ok(connection)
+}
+
+/// Moves the `-wal` into the file and empties it, when there is something in it. What a migration took
+/// out of the file is still in its pages until then. A reader keeps it from that, and is waited for
+/// half a second only: closing the file does it too, or else the next start.
+pub(crate) fn empty_the_log(connection: &Connection, path: &Path) -> Result<()> {
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    if !std::fs::metadata(log).is_ok_and(|log| log.len() > 0) {
+        return Ok(());
+    }
+    connection.pragma_update(None, "busy_timeout", 500)?;
+    // Nothing is lost when it fails: every commit is in the log.
+    let _ = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    connection.pragma_update(None, "busy_timeout", BUSY)?;
+    Ok(())
+}
+
+/// Whether a file could be opened as a budget and brought to this version. It changes nothing.
+pub(crate) fn would_open(path: &Path) -> Result<bool> {
+    let tried = || -> Result<()> {
+        let mut connection = connect(path)?;
+        let from = file_version(&connection)?;
+        let all = connection.transaction()?;
+        for migration in MIGRATIONS.get(from..).unwrap_or_default() {
+            all.execute_batch(migration)?;
+        }
+        records::load(&all)?;
+        Ok(all.rollback()?)
+    };
+    match twice(tried) {
+        Ok(()) => Ok(true),
+        Err(error) if error.is_damage() => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether the `-wal` stays when the file is closed. SQLite puts it in the file and removes it
+/// otherwise.
+pub(crate) fn keep_the_log(connection: &Connection, keep: bool) -> Result<()> {
+    connection.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, keep)?;
+    Ok(())
 }
 
 pub fn file_version(connection: &Connection) -> Result<usize> {
@@ -57,14 +155,57 @@ pub fn file_version(connection: &Connection) -> Result<usize> {
     usize::try_from(version).map_err(|_| StoreError::Unreadable(format!("version {version}")))
 }
 
-/// Where the copy made before a migration is kept, beside the file.
+/// Where the backup made before a migration is kept, beside the file.
 pub fn copy_before_migration(path: &Path, version: usize) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(format!(".version-{version}"));
     path.with_file_name(name)
 }
 
-fn migrate(connection: &mut Connection, path: &Path, migrations: &[&str]) -> Result<()> {
+/// Writes a file whole and consistent to another one, for its owner alone: SQLite gives it the mode
+/// of any new file. It is on the disk when this returns.
+pub(crate) fn copy_whole(connection: &Connection, to: &Path) -> Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(to)?;
+    let copied = connection
+        .execute("VACUUM INTO ?1", [to.to_string_lossy()])
+        .map_err(StoreError::from)
+        .and_then(|_| on_the_disk(to));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(to);
+    }
+    copied
+}
+
+/// Waits until a file is on the disk, and its name in its folder.
+pub(crate) fn on_the_disk(path: &Path) -> Result<()> {
+    File::open(path)?.sync_all()?;
+    if let Some(folder) = path.parent() {
+        File::open(folder)?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// Takes what belongs to a machine out of a budget file of 0.2.0 or before, which stays one of that
+/// version.
+fn forget_apps(copy: &Path) -> Result<()> {
+    let connection = Connection::open(copy)?;
+    connection.pragma_update(None, "secure_delete", true)?;
+    connection.execute_batch("BEGIN; DELETE FROM connections; DELETE FROM admin_log; COMMIT")?;
+    drop(connection);
+    on_the_disk(copy)
+}
+
+fn migrate(
+    connection: &mut Connection,
+    path: &Path,
+    migrations: &[&str],
+    back_up: Option<impl FnOnce(&Path) -> Result<()>>,
+    finish: impl FnOnce(&Connection) -> Result<()>,
+) -> Result<()> {
     let from = file_version(connection)?;
     if from > migrations.len() {
         return Err(StoreError::Newer {
@@ -75,17 +216,20 @@ fn migrate(connection: &mut Connection, path: &Path, migrations: &[&str]) -> Res
     if from == migrations.len() {
         return Ok(());
     }
-    if from > 0 {
+    if let Some(back_up) = back_up.filter(|_| from > 0) {
         let copy = copy_before_migration(path, from);
         if copy.exists() {
             std::fs::remove_file(&copy)?;
         }
-        connection.execute("VACUUM INTO ?1", [copy.to_string_lossy()])?;
+        copy_whole(connection, &copy)?;
+        back_up(&copy)?;
+        step("the file is backed up");
     }
     let transaction = connection.transaction()?;
     for migration in &migrations[from..] {
         transaction.execute_batch(migration)?;
     }
+    finish(&transaction)?;
     transaction.pragma_update(
         None,
         "user_version",
@@ -97,13 +241,22 @@ fn migrate(connection: &mut Connection, path: &Path, migrations: &[&str]) -> Res
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     const FIRST: &str = "CREATE TABLE one (id INTEGER PRIMARY KEY, name TEXT) STRICT;";
     const SECOND: &str = "ALTER TABLE one ADD COLUMN note TEXT NOT NULL DEFAULT 'none';";
 
+    fn open_with(path: &Path, migrations: &[&str]) -> Result<Connection> {
+        let mut connection = connect(path)?;
+        let as_it_is = Some(|_: &Path| Ok(()));
+        migrate(&mut connection, path, migrations, as_it_is, |_| Ok(()))?;
+        Ok(connection)
+    }
+
     #[test]
-    fn a_file_of_an_earlier_version_is_copied_and_brought_up() {
+    fn a_file_of_an_earlier_version_is_backed_up_and_brought_up() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("budget.db");
         let first = open_with(&path, &[FIRST]).unwrap();
@@ -121,7 +274,11 @@ mod tests {
             .unwrap();
         assert_eq!(row, ("kept".into(), "none".into()));
 
-        let copy = Connection::open(copy_before_migration(&path, 1)).unwrap();
+        // `VACUUM INTO` alone would leave it readable for everyone.
+        let copy = copy_before_migration(&path, 1);
+        let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let copy = Connection::open(copy).unwrap();
         assert_eq!(file_version(&copy).unwrap(), 1);
     }
 
@@ -144,5 +301,28 @@ mod tests {
         drop(open_with(&path, &[FIRST, SECOND]).unwrap());
         let refused = open_with(&path, &[FIRST]).unwrap_err();
         assert!(matches!(refused, StoreError::Newer { file: 2, known: 1 }));
+    }
+
+    /// R8.
+    #[test]
+    fn a_commit_is_on_the_disk_before_it_is_answered() {
+        let folder = tempfile::tempdir().unwrap();
+        let budget = open_writer(&folder.path().join("kanz.db"), Opening::default()).unwrap();
+        let machine = open_machine(&folder.path().join("queue.db")).unwrap();
+        for file in [budget, machine] {
+            let read = |name| -> String {
+                file.pragma_query_value(None, name, |row| {
+                    row.get_ref(0).map(|value| match value {
+                        rusqlite::types::ValueRef::Integer(number) => number.to_string(),
+                        other => other.as_str().unwrap().to_owned(),
+                    })
+                })
+                .unwrap()
+            };
+            assert_eq!(
+                (read("synchronous"), read("journal_mode")),
+                ("2".into(), "wal".into())
+            );
+        }
     }
 }

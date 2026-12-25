@@ -937,8 +937,6 @@ fn a_copy_of_the_folder_has_no_service() {
     let unit = std::fs::read(computer.unit_file()).unwrap();
     let copy = computer.top().join("copy");
     done(Command::new("cp").arg("-r").arg(&computer.data).arg(&copy));
-    // This one names the server of the first folder.
-    std::fs::remove_file(copy.join("server.json")).unwrap();
     let new = computer.another();
     let of = |program: &Path, folder: &Path, args: &[&str]| -> Said {
         let mut command = computer.command_of(program, args);

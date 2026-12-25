@@ -1,5 +1,6 @@
 //! The data directory: where it is, what is in it, and who has it.
 
+use std::cmp::Ordering;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use kanz_commands::SETTINGS_FILE;
 use kanz_ops::Problem;
 use kanz_store::BUDGET_FILE;
 
+use crate::reach::age;
 use crate::service;
 use crate::stop::{Stop, failed};
 
@@ -18,6 +20,13 @@ pub(crate) struct Place(PathBuf);
 /// however it ends.
 pub(crate) struct Lock {
     _file: File,
+}
+
+/// A folder as the system knows it, by whatever path: its device and its number there. A copy has
+/// another one, also in a snapshot of the disk. It is the same in a container that shares the folder.
+pub(crate) fn known(folder: &Path) -> Option<String> {
+    let it = std::fs::metadata(folder).ok()?;
+    Some(format!("{}:{}", it.dev(), it.ino()))
 }
 
 impl Place {
@@ -75,7 +84,19 @@ impl Place {
     /// The server that says it has this budget, whether it still answers or not.
     pub(crate) fn address(&self) -> Option<Address> {
         let text = std::fs::read_to_string(self.address_file()).ok()?;
-        serde_json::from_str(&text).ok()
+        let address = serde_json::from_str(&text).ok()?;
+        self.is_of(&address).then_some(address)
+    }
+
+    /// Whether a server that `server.json` names has this folder. The file comes along when somebody
+    /// copies the folder of a server that runs.
+    fn is_of(&self, address: &Address) -> bool {
+        match &address.folder {
+            Some(folder) => known(&self.0).as_ref() == Some(folder),
+            // Before the file said so. A server of another version is asked nothing, and is stopped
+            // only when it has the lock of this folder.
+            None => age(&address.version) != Ordering::Equal || self.is_open_in(address.pid),
+        }
     }
 
     /// The server that has this budget.

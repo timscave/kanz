@@ -99,6 +99,40 @@ fn a_command_answers_the_same_with_and_without_a_server() {
     assert_eq!(kanz.ask(&["get-month"]), alone);
 }
 
+/// `server.json` comes along with a copy, and names the server of the first folder, which answers.
+#[test]
+fn a_command_on_a_copy_of_the_folder_leaves_the_first_budget_alone() {
+    let kanz = Kanz::with_the_sample();
+    let mut serving = kanz.serve();
+    let (address, before) = (kanz.address(), kanz.ask(&["export", "--to", "-"]));
+    let copy = kanz.copied();
+    assert_eq!(copy.address(), address);
+    let status = copy.ask(&["status"]);
+    assert_eq!(status["file"], copy.file("kanz.db").to_str().unwrap());
+    assert_eq!(status["server"], "not running");
+    let assign = ["assign", "--category", "Groceries", "--add", "50"];
+    copy.ask(&assign);
+    assert_ne!(copy.ask(&["export", "--to", "-"]), before);
+
+    // With a server of its own too.
+    let of_the_copy = copy.serve();
+    assert_eq!(
+        copy.ask(&["status"])["server"]["process"],
+        of_the_copy.0.id()
+    );
+    copy.ask(&assign);
+
+    assert_eq!(kanz.address(), address);
+    assert!(serving.0.try_wait().unwrap().is_none(), "it still runs");
+    assert_eq!(kanz.ask(&["export", "--to", "-"]), before);
+
+    // The same folder by another path is no copy.
+    let link = kanz.data().with_file_name("link");
+    std::os::unix::fs::symlink(kanz.data(), &link).unwrap();
+    let status = kanz.ask(&["status", "--data-dir", link.to_str().unwrap()]);
+    assert_eq!(status["server"]["process"], serving.0.id());
+}
+
 #[test]
 fn a_write_reads_in_history_and_can_be_taken_back() {
     let kanz = Kanz::with_the_sample();

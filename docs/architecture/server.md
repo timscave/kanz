@@ -9,7 +9,7 @@ desktop app, `kanz mcp` and the command line.
 writes `server.json` in the data directory, readable by the owner only, and removes it when it stops:
 
 ```json
-{ "pid": 4242, "port": 41873, "url": "http://127.0.0.1:41873", "token": "…", "version": "0.1.0" }
+{ "pid": 4242, "port": 41873, "url": "http://127.0.0.1:41873", "token": "…", "version": "0.1.0", "folder": "66306:1835021" }
 ```
 
 The data directory is `--data-dir`, or `KANZ_DATA_DIR`, or `$XDG_DATA_HOME/kanz`, or
@@ -27,6 +27,13 @@ not, `why` says what is in the way.
 
 `server.json` may be left from a server that was killed. So it counts only when `GET /health` at its
 address answers `app: kanz` with the same `pid`.
+
+It also comes along when somebody copies the data directory of a server that runs. So `folder` says
+which directory the server has, by its device and its number there, and the file counts only in that
+one. A copy has no server until it starts its own, and nothing that is done on it reaches the first
+budget. The numbers are the same in a container that shares the directory. A server from before
+`folder` is used only when its process has `kanz.lock` of this directory open. One that is also older
+is handled as below, which asks it nothing.
 
 ## A server of another version
 

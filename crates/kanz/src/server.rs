@@ -18,7 +18,7 @@ use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::network;
-use crate::place::{Lock, Place};
+use crate::place::{Lock, Place, known};
 use crate::program;
 use crate::settings;
 use crate::stop::{Stop, failed};
@@ -79,6 +79,7 @@ pub(crate) fn open(
             url: format!("http://127.0.0.1:{port}"),
             token,
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            folder: known(place.folder()),
             network: None,
         },
         lock,

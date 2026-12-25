@@ -1,6 +1,7 @@
 /** Against the stand-in for `kanz serve`, as real processes. */
 import { type ChildProcess, spawn } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -330,6 +331,28 @@ describe("server.json", () => {
       write(text);
       expect(readServerInfo(options.data)).toBeNull();
     }
+  });
+
+  it("counts for nothing in a copy of the folder", async () => {
+    const first = await ensure();
+    const copy = join(root, "copy");
+    cpSync(options.data, copy, { recursive: true });
+    // The stand-in has its number in the lock, where the real one has none.
+    rmSync(join(copy, "kanz.lock"));
+    const app = { data: copy, record: join(root, "copy.record") };
+    expect(readServerInfo(copy)).toBeNull();
+    const own = await ensure(app);
+    expect(own.owned).toBe(true);
+    expect(own.info.pid).not.toBe(first.info.pid);
+    await own.stop();
+    expect(await healthy(first.info)).toBe(true);
+
+    // The first one is from before the file said its folder.
+    const { folder: _, ...before } = first.info;
+    writeFileSync(join(copy, "server.json"), JSON.stringify(before));
+    writeFileSync(join(options.data, "server.json"), JSON.stringify(before));
+    expect((await ensure(app)).info.pid).not.toBe(first.info.pid);
+    expect((await ensure()).info.pid).toBe(first.info.pid);
   });
 
   it("is not believed when its process is gone or something else answers there", async () => {

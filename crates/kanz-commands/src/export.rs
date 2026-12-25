@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zip::write::SimpleFileOptions;
 
+use crate::commands::held;
 use crate::{Caller, Commands, problem};
 
 /// How an export is written.
@@ -91,7 +92,9 @@ fn read(commands: &Commands) -> Result<(std::sync::Arc<Budget>, Everything), Pro
             limit: u32::MAX,
             ..log::Listing::default()
         };
-        everything.changes = log::list(reading.sql, &listing).map_err(problem)?.0;
+        everything.changes = log::list(reading.sql, &mut held(reading.words), &listing)
+            .map_err(problem)?
+            .0;
         Ok(commands.budget())
     })?;
     Ok((budget, everything))

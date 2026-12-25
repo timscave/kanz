@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use kanz_core::{Budget, Change, Date, Id, Snapshot};
 use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
-use kanz_store::log::{self, ApplicationHead};
+use kanz_store::log::{self, ApplicationHead, Words};
 use kanz_store::{
     Act, ApplicationKind, Applied, ChangeHead, Connected, Entry, How, Keyed, Outcome, Store,
     StoreError, find_connection, open_reader,
@@ -127,6 +127,8 @@ pub struct Commands {
     store: Mutex<Store>,
     /// The latest version, for reads while a write runs.
     latest: RwLock<Latest>,
+    /// What History is searched by.
+    words: Mutex<Words>,
     follower: RwLock<Option<Follower>>,
     /// The day interest was last looked at.
     looked: Mutex<Option<Date>>,
@@ -173,6 +175,7 @@ impl Commands {
                 budget: store.budget(),
                 register: Arc::new(Register::load(store.connection()).map_err(problem)?),
             }),
+            words: Mutex::new(Words::load(store.connection()).map_err(problem)?),
             store: Mutex::new(store),
             readers: Mutex::new(Vec::new()),
             follower: RwLock::new(None),
@@ -233,6 +236,11 @@ impl Commands {
         let mut problems = store.check().map_err(problem)?.problems;
         if *self.latest().register != Register::load(store.connection()).map_err(problem)? {
             problems.push("The register in memory is not what the file says.".to_owned());
+        }
+        let mut words = held(&self.words);
+        words.catch_up(store.connection()).map_err(problem)?;
+        if *words != Words::load(store.connection()).map_err(problem)? {
+            problems.push("The words of History in memory are not what the file says.".to_owned());
         }
         Ok(problems)
     }
@@ -363,6 +371,7 @@ impl Commands {
             },
             sql,
             register: &register,
+            words: &self.words,
             clock: &self.clock,
         })
     }

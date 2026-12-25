@@ -1,9 +1,10 @@
 //! Every operation once. The doors are made from this list, and a test holds it against
 //! `docs/parity.json`.
 
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
 use kanz_ops::{Context, Definition, Door, Kind, Method, Problem};
+use kanz_store::log::Words;
 use rusqlite::Connection;
 use schemars::Schema;
 use serde_json::Value;
@@ -18,6 +19,8 @@ pub struct Reading<'a> {
     pub context: Context<'a>,
     pub sql: &'a Connection,
     pub register: &'a Register,
+    /// Behind the file or ahead of it: they catch up when a text is looked for.
+    pub words: &'a Mutex<Words>,
     pub clock: &'a Clock,
 }
 

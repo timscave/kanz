@@ -8,6 +8,7 @@ use kanz_store::log::{self, Listing};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::commands::held;
 use crate::details::Detail;
 use crate::registry::Reading;
 use crate::{Clock, SqlLedger, problem};
@@ -114,11 +115,11 @@ pub fn list_changes(input: ListChangesInput, reading: &Reading<'_>) -> Result<Ch
             let start = |month: Month| reading.clock.moment(month.first_day(), 0, 0);
             (start(month), start(month.next()))
         }),
-        connection: None,
         limit: input.limit.unwrap_or(50).min(500),
         offset,
     };
-    let (heads, counts) = log::list(reading.sql, &listing).map_err(problem)?;
+    let (heads, counts) =
+        log::list(reading.sql, &mut held(reading.words), &listing).map_err(problem)?;
     let all = counts.transactions + counts.budget + counts.accounts;
     let of_area = match input.area {
         None => all,

@@ -695,6 +695,7 @@ dependencies = [
  "kanz-core",
  "kanz-ops",
  "kanz-store",
+ "memchr",
  "proptest",
  "rusqlite",
  "schemars",

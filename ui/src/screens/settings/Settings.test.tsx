@@ -190,21 +190,32 @@ test("the limits are shown, and nothing there changes them", async () => {
   }
 });
 
-test("the limits the owner set for the assistant are shown", async () => {
+/** Connected apps, with what the server says of the assistant's limits. */
+async function withLimits(assistant_limits: Status["assistant_limits"] | undefined) {
   const { server, store } = await openSample();
   const { result } = await server.call("get_status", {});
-  const set = { amount: null, lines: 7, changes_an_hour: null };
-  vi.spyOn(server, "call").mockResolvedValue({
-    result: { ...(result as Status), assistant_limits: set },
-  });
+  const status = { ...(result as Status), assistant_limits };
+  vi.spyOn(server, "call").mockResolvedValue({ result: status });
   const router = createMemoryRouter(routes, { initialEntries: ["/settings/apps"] });
   render(<App router={router} store={store} />);
-  await screen.findByText("Limits for the assistant");
-  // The assistant's come first, and then those of scripts.
-  const shown = screen
+  await screen.findByText("Limits for scripts");
+  return screen
     .getAllByRole("listitem")
     .filter((one) => one.firstChild?.textContent?.startsWith("One "))
     .map((one) => one.lastChild?.textContent);
-  expect(shown).toEqual(["No limit", "7", "No limit", "5\u202f000.00", "50", "120"]);
+}
+const OF_SCRIPTS = ["5\u202f000.00", "50", "120"];
+
+test("the limits the owner set for the assistant are shown", async () => {
+  const shown = await withLimits({ amount: null, lines: 7, changes_an_hour: null });
+  // The assistant's come first, and then those of scripts.
+  expect(shown).toEqual(["No limit", "7", "No limit", ...OF_SCRIPTS]);
+  expect(screen.getByText("Limits for the assistant")).toBeTruthy();
+  expect(screen.queryByText(/has no limits/)).toBeNull();
+});
+
+test("a server that does not tell the assistant's limits still has the section", async () => {
+  expect(await withLimits(undefined)).toEqual(OF_SCRIPTS);
+  expect(screen.queryByText("Limits for the assistant")).toBeNull();
   expect(screen.queryByText(/has no limits/)).toBeNull();
 });

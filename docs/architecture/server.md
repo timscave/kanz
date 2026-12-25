@@ -13,8 +13,9 @@ writes `server.json` in the data directory, readable by the owner only, and remo
 ```
 
 The data directory is `--data-dir`, or `KANZ_DATA_DIR`, or `$XDG_DATA_HOME/kanz`, or
-`~/.local/share/kanz`. It holds `kanz.db`, `kanz.toml`, `backups/` and the lock file `kanz.lock`. A
-second server on the same directory exits with code 3 and names the first.
+`~/.local/share/kanz`. It holds `kanz.db`, `kanz.toml`, `backups/`, `exports/` once an
+assistant has exported, and the lock file `kanz.lock`. A second server on the same directory exits
+with code 3 and names the first.
 
 ## Routes
 

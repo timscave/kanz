@@ -48,9 +48,9 @@ export function Apps() {
   const own = all.filter(({ name, kind }) => kind === "mcp" && name === ASSISTANT);
   const assistant = own.find((one) => !one.revoked) ?? own[0];
   const others = all.filter((one) => !own.includes(one));
-  const isLimited =
-    status !== undefined &&
-    Object.values(status.assistant_limits).some((limit) => limit !== null && limit !== undefined);
+  // A server from before the assistant had limits of its own does not say.
+  const ofAssistant: LimitsView | undefined = status?.assistant_limits;
+  const isLimited = Object.values(ofAssistant ?? {}).some((limit) => limit !== null);
   const revoke = (one: Connection) => (
     <Button
       aria-label={`Revoke ${one.name}`}
@@ -92,16 +92,16 @@ export function Apps() {
             in History like yours and can be undone. The assistant on this computer can also do what
             Settings does: check the books, copy, export, and connect or revoke an app.
           </p>
-          {isLimited && (
+          {ofAssistant && isLimited && (
             <>
               <GroupHeading name="Limits for the assistant" />
-              <Limits limits={status.assistant_limits} />
+              <Limits limits={ofAssistant} />
             </>
           )}
           <GroupHeading name="Limits for scripts" />
           <Limits limits={status.limits} />
           <p className="settings-note">
-            {!isLimited && "The assistant on this computer has no limits. "}
+            {ofAssistant && !isLimited && "The assistant on this computer has no limits. "}
             Limits are set in kanz.toml, the configuration file beside the budget. A script can
             never change them, export everything or connect another app.
           </p>

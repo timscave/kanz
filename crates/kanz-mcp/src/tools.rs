@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use kanz_commands::ALL;
 use kanz_commands::admin::ADMIN;
-use kanz_ops::{Definition, Door, Kind};
+use kanz_ops::{Definition, Door, Kind, Problem};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{Value, json};
 
@@ -96,6 +96,23 @@ fn look(value: &Value, found: &mut BTreeSet<&'static str>) {
     }
 }
 
+/// A refusal as the assistant reads it. Its message may quote a name or a title, and nothing in it
+/// says whether it does. What to do next quotes one only from the records or the changes it lists.
+pub(crate) fn refusal(problem: &Problem) -> Value {
+    let mut refusal = json!(problem);
+    let mut found = vec!["message"];
+    let lists = [
+        ("candidates", !problem.candidates.is_empty()),
+        ("changes", !problem.changes.is_empty()),
+    ];
+    found.extend(lists.iter().filter(|(_, has)| *has).map(|(name, _)| *name));
+    if found.len() > 1 && problem.next.is_some() {
+        found.push("next");
+    }
+    refusal[MARK] = json!(found);
+    refusal
+}
+
 /// Says in an answer which of its fields hold text from outside, so that it is read as data.
 pub(crate) fn marked(mut answer: Value) -> Value {
     let mut found = BTreeSet::new();
@@ -104,4 +121,50 @@ pub(crate) fn marked(mut answer: Value) -> Value {
         fields.insert(MARK.to_owned(), json!(found));
     }
     answer
+}
+
+#[cfg(test)]
+mod tests {
+    use kanz_ops::{Candidate, Code, LaterChange};
+
+    use super::*;
+
+    #[test]
+    fn what_quotes_a_person_is_marked_wherever_it_is() {
+        let marks = |answer: Value| marked(answer)[MARK].take();
+        let wrong = json!({"fine": false, "problems": ["Rent in 2026-12 is not what it was."]});
+        assert_eq!(marks(wrong), json!(["problems"]));
+        assert_eq!(marks(json!({"fine": true, "problems": []})), Value::Null);
+        let status = json!({"last_change": "Added Rent", "connections": [{"name": "Mine"}]});
+        assert_eq!(marks(status), json!(["connections", "last_change"]));
+        for name in ["did", "memo", "note", "reason", "title", "titles"] {
+            let within = json!({"list": [{name: "Rent"}]});
+            assert_eq!(marks(within), json!([name]));
+        }
+    }
+
+    #[test]
+    fn a_refusal_is_marked_too() {
+        let marks = |problem: &Problem| refusal(problem)[MARK].take();
+        let plain = Problem::refused("Mine is revoked already.").next("Do something else.");
+        assert_eq!(marks(&plain), json!(["message"]));
+        assert_eq!(refusal(&plain)["message"], plain.message);
+        let near = Problem {
+            candidates: vec![Candidate {
+                id: 1,
+                name: "Rent".to_owned(),
+                within: None,
+            }],
+            ..Problem::new(Code::NotFound, "Nothing is called Rant.").next("The closest: Rent.")
+        };
+        assert_eq!(marks(&near), json!(["message", "candidates", "next"]));
+        let later = Problem {
+            changes: vec![LaterChange {
+                change: 1,
+                did: "Added Rent".to_owned(),
+            }],
+            ..Problem::refused("It is in the way.")
+        };
+        assert_eq!(marks(&later), json!(["message", "changes"]));
+    }
 }

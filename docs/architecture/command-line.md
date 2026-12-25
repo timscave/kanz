@@ -67,7 +67,8 @@ command.
 - **Prompts**: `monthly-review`, `weekly-check-in`, `clear-to-dos` and `can-i-afford`.
 - **Text from outside.** An answer with titles, notes or sentences that quote them has a field
   `text_from_outside` that names those fields: titles and notes, the latest change, and the names of
-  the connected apps. The instructions of the server say that they are data.
+  the connected apps. A refusal has it too, because its message may quote a name.
+  The instructions of the server say that they are data.
 - **The token.** The first call makes a connection of its own and keeps its token in
   `assistant.json`, readable by the owner only. So Settings can cut it off, and `[assistant]` in
   `kanz.toml` can give it limits. It has none by itself. No answer has a token in it, except the one of

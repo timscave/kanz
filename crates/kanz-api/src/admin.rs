@@ -23,7 +23,11 @@ pub(crate) async fn export(
         }
     };
     let export = state
-        .run(move |commands| everything(commands, format))
+        .run(move |commands| {
+            let export = everything(commands, format)?;
+            export.log(commands)?;
+            Ok(export)
+        })
         .await?;
     let name = format!("{}.{}", export.stem, export.ending);
     Ok((

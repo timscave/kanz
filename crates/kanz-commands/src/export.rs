@@ -30,6 +30,8 @@ pub struct Export {
     /// What to call it: `kanz-2026-12-15`.
     pub stem: String,
     pub ending: &'static str,
+    /// Its format, in a sentence.
+    word: &'static str,
 }
 
 /// The CSV files in one archive.
@@ -43,7 +45,14 @@ fn archive(files: Vec<(&'static str, Vec<u8>)>) -> zip::result::ZipResult<Vec<u8
     Ok(archive.finish()?.into_inner())
 }
 
-/// Takes everything out, and notes it in the admin log.
+impl Export {
+    /// Notes in the admin log that it was taken out. Call it once it was.
+    pub fn log(&self, commands: &Commands) -> Result<(), Problem> {
+        commands.log_admin(&format!("Exported everything as {}", self.word))
+    }
+}
+
+/// Takes everything out.
 pub fn everything(commands: &Commands, format: ExportFormat) -> Result<Export, Problem> {
     let (content, ending, word) = match format {
         ExportFormat::Json => (json(commands)?, "json", "JSON"),
@@ -53,11 +62,11 @@ pub fn everything(commands: &Commands, format: ExportFormat) -> Result<Export, P
             (content, "zip", "CSV")
         }
     };
-    commands.log_admin(&format!("Exported everything as {word}"))?;
     Ok(Export {
         content,
         stem: format!("kanz-{}", commands.clock().now().today),
         ending,
+        word,
     })
 }
 

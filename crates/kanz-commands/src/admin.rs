@@ -490,15 +490,21 @@ fn open_backups(_: Nothing, commands: &Commands) -> Result<Done, Problem> {
 
 fn export_budget(input: ExportBudgetInput, commands: &Commands) -> Result<Exported, Problem> {
     let export = export::everything(commands, input.format)?;
-    let fault = |error: std::io::Error| problem(error.into());
     let folder = commands.path().with_file_name(EXPORTS);
+    let fault = |error: std::io::Error| {
+        let place = folder.display();
+        Problem::new(
+            Code::Internal,
+            format!("The export cannot be written in {place}: {error}."),
+        )
+    };
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(&folder)
         .map_err(fault)?;
     let bytes = u64::try_from(export.content.len()).unwrap_or(u64::MAX);
-    let (stem, ending) = (export.stem, export.ending);
+    let (stem, ending) = (&export.stem, export.ending);
     // Never over an export that is there.
     for number in 1.. {
         let file = folder.join(match number {
@@ -514,10 +520,11 @@ fn export_budget(input: ExportBudgetInput, commands: &Commands) -> Result<Export
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             made => made.map_err(fault)?,
         };
-        if let Err(error) = made.write_all(&export.content) {
-            // A part of a budget is no export.
+        let written = made.write_all(&export.content).map_err(fault);
+        if let Err(problem) = written.and_then(|()| export.log(commands)) {
+            // A part of a budget is no export, and neither is one that the log does not have.
             let _ = std::fs::remove_file(&file);
-            return Err(fault(error));
+            return Err(problem);
         }
         let file = file.display().to_string();
         return Ok(Exported {

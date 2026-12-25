@@ -461,6 +461,23 @@ fn an_export_is_written_beside_the_budget_and_never_over_another() {
 }
 
 #[test]
+fn an_export_that_cannot_be_written_is_not_logged() {
+    let server = Server::with_the_sample();
+    let folder = server.commands.path().with_file_name("exports");
+    std::fs::write(&folder, "A file where the folder goes").unwrap();
+    let (status, refusal) = server.ask(TOKEN, "POST", "/v1/admin/export", &json!({}));
+    assert_eq!(status, 500);
+    let message = refusal["message"].as_str().unwrap();
+    assert!(message.contains(folder.to_str().unwrap()), "{message}");
+    assert!(!message.contains("budget file"), "{message}");
+    let logged = || server.get("/v1/admin/log")["entries"].to_string();
+    assert!(!logged().contains("Exported"), "{}", logged());
+    std::fs::remove_file(&folder).unwrap();
+    server.send("POST", "/v1/admin/export", &json!({}));
+    assert!(logged().contains("Exported everything as JSON"));
+}
+
+#[test]
 fn a_copy_is_made_checked_and_counted() {
     let server = Server::with_the_sample();
     let copies = server.send("POST", "/v1/admin/backups", &json!({}));

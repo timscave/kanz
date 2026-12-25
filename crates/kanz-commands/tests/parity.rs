@@ -66,6 +66,9 @@ fn the_file_has_every_operation() {
 /// A file of the page, by its place under `ui/src`, and what is in it.
 type Source = (String, String);
 
+/// The files that ask a server. Every other one goes through them.
+const ASK: [&str; 2] = ["store/server.ts", "store/rules.ts"];
+
 /// The page as it runs: without its tests, its sample and what is generated.
 fn page() -> Vec<Source> {
     fn look(folder: &Path, found: &mut Vec<PathBuf>) {
@@ -100,9 +103,17 @@ fn names(text: &str, operation: &str) -> bool {
         .any(|quote| text.contains(&format!("{quote}{operation}{quote}")))
 }
 
-/// The addresses in a file, without `/v1` and without what is asked of them.
+/// Whether an operation's name is put together while the page runs, so that it cannot be read here.
+fn works_out_a_name(text: &str) -> bool {
+    ["_${", "}_", "_\"", "_'", "_`"]
+        .iter()
+        .any(|part| text.contains(part))
+}
+
+/// The addresses in a file, without `/v1` and without what is asked of them. One that is put
+/// together from `/v1` alone is empty.
 fn addresses(text: &str) -> impl Iterator<Item = &str> {
-    text.match_indices("/v1/").filter_map(|(at, _)| {
+    text.match_indices("/v1").filter_map(|(at, _)| {
         let written = text[..at].ends_with(['"', '\'', '`', '}']);
         let address = &text[at + "/v1".len()..];
         let end = address.find(['?', '"', '\'', '`', '#', '\n']);
@@ -140,8 +151,19 @@ fn gaps(page: &[Source], operations: &[Definition]) -> Vec<String> {
             "sendBeacon",
             "WebSocket(",
         ];
-        if !file.starts_with("store/") && asks.iter().any(|ask| text.contains(ask)) {
+        if !ASK.contains(&file.as_str()) && asks.iter().any(|ask| text.contains(ask)) {
             gaps.push(format!("{file} asks the server without the store"));
+        }
+        if works_out_a_name(text) {
+            gaps.push(format!("{file} works out a name while it runs"));
+        }
+        // The store knows every operation. A screen that names one uses it.
+        let named = operations.iter().filter(|one| names(text, one.name));
+        for one in named.filter(|one| !one.is_at(Door::App) && !file.starts_with("store/")) {
+            gaps.push(format!(
+                "{file} asks {}, which says it is not in the app",
+                one.name
+            ));
         }
     }
     for one in operations {
@@ -186,6 +208,29 @@ fn an_action_that_is_added_to_the_app_alone_is_found() {
     assert_eq!(
         found(&more("await fetch(somewhere)"), &all),
         "screens/New.tsx asks the server without the store"
+    );
+    let mut in_the_store = page();
+    let text = r#"const at = "/v1"; fetch(at + "/admin/wipe");"#.to_owned();
+    in_the_store.push(("store/new.ts".to_owned(), text));
+    assert_eq!(
+        found(&in_the_store, &all),
+        "store/new.ts asks for /v1, which is no operation, \
+         store/new.ts asks the server without the store"
+    );
+    assert_eq!(
+        found(&more("fetch(`/v1/admin/${what}`)"), &all),
+        "screens/New.tsx asks for /v1/admin/${what}, which is no operation, \
+         screens/New.tsx asks the server without the store"
+    );
+    for worked_out in ["admin(`make_${what}`, {})", r#"admin("make_" + what, {})"#] {
+        assert_eq!(
+            found(&more(worked_out), &all),
+            "screens/New.tsx works out a name while it runs"
+        );
+    }
+    assert_eq!(
+        found(&more(r#"admin("make_backup", {})"#), &all),
+        "screens/New.tsx asks make_backup, which says it is not in the app"
     );
     // A new operation, with a reason to be in the app alone.
     let check = all.iter().find(|one| one.name == "check_books").unwrap();

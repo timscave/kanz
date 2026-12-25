@@ -13,6 +13,7 @@ mod assistant;
 mod operations;
 mod place;
 mod print;
+mod program;
 mod reach;
 mod server;
 mod settings;

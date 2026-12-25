@@ -4,7 +4,10 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use common::{Kanz, ask_to_stop, ended, wait};
 use kanz_api::client::Client;
@@ -24,7 +27,10 @@ struct Session {
 
 impl Session {
     fn start(kanz: &Kanz) -> Self {
-        let mut command = kanz.command(&["mcp"]);
+        Self::start_as(kanz.command(&["mcp"]))
+    }
+
+    fn start_as(mut command: Command) -> Self {
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut child = command.spawn().unwrap();
         let mut session = Self {
@@ -475,4 +481,195 @@ fn an_older_server_is_replaced_under_the_assistant_and_a_newer_one_is_not() {
     assert_eq!(kanz.run(&["serve"]).code, 3, "it still runs");
     ask_to_stop(&new["pid"].to_string());
     wait(|| !kanz.file("server.json").exists());
+}
+
+/// A `kanz` that is installed beside the budget, and what an update does to it.
+struct Installed(PathBuf);
+
+impl Installed {
+    fn new(kanz: &Kanz) -> Self {
+        let installed = Self(kanz.file("installed kanz"));
+        installed.update(Path::new(env!("CARGO_BIN_EXE_kanz")));
+        installed
+    }
+
+    /// Puts a file in its place, as a package does. Another process writes it: one that this process
+    /// had open for writing could not be run while a test beside this one starts a program.
+    fn update(&self, from: &Path) {
+        let new = self.0.with_extension("new");
+        let mut install = Command::new("install");
+        let done = install.args(["-m", "755"]).arg(from).arg(&new).status();
+        assert!(done.unwrap().success());
+        std::fs::rename(new, &self.0).unwrap();
+    }
+
+    /// Puts a stand-in there that answers `--version` with this, and notes all it is asked.
+    fn update_to_one_that_says(&self, said: &str) {
+        self.update_to_one_that_does(&format!("echo '{said}'"));
+    }
+
+    fn update_to_one_that_does(&self, what: &str) {
+        let text = format!("#!/bin/sh\necho \"$1\" >> \"$0.asked\"\n{what}\n");
+        let script = self.0.with_extension("script");
+        std::fs::write(&script, text).unwrap();
+        self.update(&script);
+    }
+
+    /// Whether a stand-in was asked, and for nothing but its version.
+    fn was_only_asked_its_version(&self) -> bool {
+        let asked = std::fs::read_to_string(self.0.with_extension("asked"));
+        asked.is_ok_and(|asked| asked.lines().all(|one| one == "--version"))
+    }
+
+    fn session(&self, kanz: &Kanz) -> Session {
+        let usual = kanz.command(&["mcp"]);
+        let mut command = Command::new(&self.0);
+        command.arg("mcp");
+        for (name, value) in usual.get_envs() {
+            command.env(name, value.unwrap());
+        }
+        Session::start_as(command)
+    }
+}
+
+fn overview(session: &mut Session) -> Result<Value, Value> {
+    session.call("get_overview", json!({}))
+}
+
+fn stop_the_server(kanz: &Kanz) {
+    ask_to_stop(&kanz.address()["pid"].to_string());
+    wait(|| !kanz.file("server.json").exists());
+}
+
+#[test]
+fn an_assistant_goes_on_after_the_same_version_was_installed_again() {
+    let kanz = Kanz::with_the_sample();
+    let installed = Installed::new(&kanz);
+    let mut session = installed.session(&kanz);
+    overview(&mut session).unwrap();
+    stop_the_server(&kanz);
+
+    installed.update(Path::new(env!("CARGO_BIN_EXE_kanz")));
+    overview(&mut session).unwrap();
+    let program = format!("/proc/{}/exe", kanz.address()["pid"]);
+    assert_eq!(std::fs::read_link(program).unwrap(), installed.0);
+    stop_the_server(&kanz);
+}
+
+#[test]
+fn an_assistant_says_to_start_it_again_after_an_update_and_starts_nothing() {
+    let kanz = Kanz::with_the_sample();
+    let installed = Installed::new(&kanz);
+    let mut session = installed.session(&kanz);
+    for version in ["99.0.0", "0.0.9"] {
+        installed.update_to_one_that_says(&format!("kanz {version}"));
+        let refused = overview(&mut session).unwrap_err();
+        assert_eq!(refused["code"], "refused");
+        let message = refused["message"].as_str().unwrap();
+        assert!(message.contains(&format!("Kanz {version} was installed")));
+        let next = "Start again what was open during the update, such as the assistant.";
+        assert_eq!(refused["next"], next);
+    }
+    // One that never answers, and leaves another program behind that has its output.
+    for what in ["echo something else", "sleep 60 & sleep 60"] {
+        installed.update_to_one_that_does(what);
+        let begun = Instant::now();
+        let refused = overview(&mut session).unwrap_err();
+        assert!(begun.elapsed() < Duration::from_secs(15));
+        let message = refused["message"].as_str().unwrap();
+        assert!(message.ends_with("does not say its version."), "{refused}");
+        let next = refused["next"].as_str().unwrap();
+        assert!(next.starts_with("If Kanz is being updated, wait"));
+    }
+    assert!(installed.was_only_asked_its_version());
+    assert!(!kanz.file("server.json").exists());
+    // Nothing has the budget, and the assistant uses a server that it can use.
+    let _serving = kanz.serve();
+    overview(&mut session).unwrap();
+}
+
+#[test]
+fn an_assistant_says_what_to_do_once_kanz_was_removed() {
+    let kanz = Kanz::with_the_sample();
+    let installed = Installed::new(&kanz);
+    let mut session = installed.session(&kanz);
+    std::fs::remove_file(&installed.0).unwrap();
+    let refused = overview(&mut session).unwrap_err();
+    assert_eq!(refused["code"], "refused");
+    let message = refused["message"].as_str().unwrap();
+    let path = installed.0.display().to_string();
+    let gone = format!("was removed or moved while this was open: {path} is no longer there.");
+    assert!(message.ends_with(&gone), "{refused}");
+    let next = refused["next"].as_str().unwrap();
+    assert!(next.starts_with("If Kanz is being updated, wait"));
+    assert!(!kanz.file("server.json").exists());
+
+    installed.update(Path::new(env!("CARGO_BIN_EXE_kanz")));
+    overview(&mut session).unwrap();
+    stop_the_server(&kanz);
+}
+
+#[test]
+fn an_assistant_waits_for_an_update_that_runs() {
+    let kanz = Kanz::with_the_sample();
+    let installed = Installed::new(&kanz);
+    let mut session = installed.session(&kanz);
+    for half_written in [false, true] {
+        if half_written {
+            installed.update_to_one_that_does("exit 1");
+        } else {
+            std::fs::remove_file(&installed.0).unwrap();
+        }
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(500));
+                installed.update(Path::new(env!("CARGO_BIN_EXE_kanz")));
+            });
+            overview(&mut session).unwrap();
+        });
+        stop_the_server(&kanz);
+    }
+}
+
+#[test]
+fn an_older_server_goes_on_when_nothing_can_take_its_place() {
+    let kanz = Kanz::with_the_sample();
+    let installed = Installed::new(&kanz);
+    let mut session = installed.session(&kanz);
+    let mut old = kanz.serve();
+    let mut address = kanz.address();
+    address["version"] = json!("0.0.9");
+    std::fs::write(kanz.file("server.json"), address.to_string()).unwrap();
+
+    installed.update_to_one_that_says("kanz 0.0.9");
+    for _ in 0..3 {
+        let refused = overview(&mut session).unwrap_err();
+        let message = refused["message"].as_str().unwrap();
+        assert!(message.starts_with("Kanz 0.0.9 was installed"), "{refused}");
+    }
+    std::fs::remove_file(&installed.0).unwrap();
+    overview(&mut session).unwrap_err();
+    assert!(old.0.try_wait().unwrap().is_none(), "it still runs");
+    assert_eq!(kanz.address(), address);
+
+    installed.update(Path::new(env!("CARGO_BIN_EXE_kanz")));
+    overview(&mut session).unwrap();
+    assert!(ended(&mut old.0).success());
+    stop_the_server(&kanz);
+}
+
+#[test]
+fn a_file_that_others_can_change_is_not_run() {
+    let kanz = Kanz::with_the_sample();
+    let installed = Installed::new(&kanz);
+    let mut session = installed.session(&kanz);
+    installed.update_to_one_that_says(concat!("kanz ", env!("CARGO_PKG_VERSION")));
+    let open = std::fs::Permissions::from_mode(0o757);
+    std::fs::set_permissions(&installed.0, open).unwrap();
+    let refused = overview(&mut session).unwrap_err();
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains("is not started: others can change"));
+    let next = refused["next"].as_str().unwrap();
+    assert!(next.starts_with("Install Kanz where only you or root can write"));
+    assert!(!installed.0.with_extension("asked").exists(), "it was run");
 }

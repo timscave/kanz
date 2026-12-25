@@ -39,6 +39,34 @@ shares the folder and the network, a server can have a number that is another pr
 An update can replace the binary under an app that is open. The server which that app then starts is
 newer than the app, so the app ends it and says to open Kanz again.
 
+### An update under an assistant
+
+`kanz mcp` runs for as long as the assistant, often for days, and an update replaces its file in the
+meantime. Before it starts a server, and before it stops an older one, it looks at the file that is at
+its path now. A file is its own when the device and the number of the file are those of the program
+that runs. Another one is asked for its `--version`:
+
+| At the path is | What happens |
+|---|---|
+| its own file | A server is started from it. |
+| another file of the same version | A server is started from that one, and the assistant notices nothing. |
+| another version, newer or older | Nothing is started. The assistant reads which version was installed, and that the person has to start the assistant again. |
+| a file that somebody else could change | It is not run, not even for its version. The assistant reads to install Kanz where only the person or root can write. |
+| a file that does not say its version within 3 seconds | It is tried again for 2 seconds, because an update may be writing it. Then the assistant reads to wait for the update, or to install Kanz again. |
+| nothing: Kanz was removed | The same. |
+| nothing, and the mount is gone, as when an AppImage is closed | The assistant reads to open the AppImage again, and to be given the path of a `kanz` that stays in place. |
+
+When nothing can be started, an older server that runs is left alone, so the app that uses it goes on.
+
+The file and every folder above it must belong to root or to the user, and nobody else may be able to
+write to them. A folder like `/tmp`, where each can only replace their own files, may be above them.
+The group may write when it is root's or has the number of the user, as many systems set it up. Access
+lists are not looked at.
+
+A server of another version is not tried, because this `kanz mcp` could not use it, and a newer one
+may migrate the budget as it starts. The refusal comes with every call until the assistant is started
+again, or until a server of its own version runs.
+
 A write is one transaction, so one that SIGKILL cuts off is not made at all. When several programs
 notice the old server at once, each asks it to stop and each starts a new one. The lock lets one of
 those have the budget, and the others find it.
@@ -250,3 +278,4 @@ second file in the folder to that yet: it comes with
 - `crates/kanz/tests/commands.rs`: the lock, stopping, a server that was killed.
 - `crates/kanz/tests/versions.rs`: a server of another version, and the writes it had when it was asked
   to stop.
+- `crates/kanz/tests/assistant.rs`: a file that is replaced or removed under `kanz mcp`.

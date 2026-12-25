@@ -18,6 +18,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::place::{Lock, Place};
+use crate::program;
 use crate::server;
 use crate::stop::{Stop, exit, failed};
 
@@ -108,8 +109,7 @@ impl Drop for Near {
 
 /// Starts a server that outlives this process.
 fn start(place: &Place) -> Result<Child, Problem> {
-    let program = std::env::current_exe().map_err(|error| failed("kanz is not found", error))?;
-    Command::new(program)
+    Command::new(program::find()?)
         .args(["serve", "--quit-when-unused", "--data-dir"])
         .arg(place.folder())
         .stdin(Stdio::null())
@@ -192,7 +192,7 @@ fn replace(place: &Place, old: &Address) -> Result<(), Problem> {
 }
 
 /// Waits for a process to end. The system lets go of its lock then.
-fn ended(process: &OwnedFd, patience: Duration) -> Result<bool, Errno> {
+pub(crate) fn ended(process: &OwnedFd, patience: Duration) -> Result<bool, Errno> {
     let begun = Instant::now();
     loop {
         let left = patience.saturating_sub(begun.elapsed());
@@ -218,6 +218,8 @@ pub(crate) fn server_or_start(place: &Place) -> Result<Address, Problem> {
                 // Something starts it again each time.
                 Ordering::Less if replaced == REPLACED => break Ok(None),
                 Ordering::Less => {
+                    // Looked for first: one that nothing can take the place of goes on.
+                    program::find()?;
                     replace(place, &address)?;
                     replaced += 1;
                     // The old one took its own time to stop.

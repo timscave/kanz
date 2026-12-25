@@ -4,7 +4,7 @@
 mod common;
 
 use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Stdio;
@@ -390,4 +390,79 @@ fn the_address_for_the_devices_is_opened_before_the_one_on_this_computer() {
         said.contains(&format!("Port {port} cannot be used")),
         "{said}"
     );
+}
+
+/// The status and the body of what a device gets.
+fn gets(port: u16, token: &str, path: &str) -> (u16, String) {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let asks = format!(
+        "GET {path} HTTP/1.1\r\nhost: kanz\r\nauthorization: Bearer {token}\r\nconnection: close\r\n\r\n"
+    );
+    stream.write_all(asks.as_bytes()).unwrap();
+    let mut said = Vec::new();
+    stream.read_to_end(&mut said).unwrap();
+    let said = String::from_utf8_lossy(&said).into_owned();
+    let (head, body) = said.split_once("\r\n\r\n").unwrap();
+    (head[9..12].parse().unwrap(), body.to_owned())
+}
+
+/// No file of this server can be larger than a limit, which is what a full disk does to it.
+#[test]
+fn a_main_server_without_room_says_so() {
+    let kanz = Kanz::with_the_sample();
+    let port = port();
+    settings(
+        &kanz,
+        &format!("host = \"127.0.0.1\"\nport = {port}\nallow_remote = true"),
+    );
+    kanz.ask(&["devices", "add", "Laptop", "--to", "laptop.kanz"]);
+    let token = Laptop::with(&kanz.data().with_file_name("laptop.kanz")).token;
+    // In blocks of 512 bytes. What is made needs the size of the budget twice and 16 MB more. The first
+    // limit has room for that, and the second for the 16 MB and one and a half of the two.
+    let size = std::fs::metadata(kanz.file("kanz.db")).unwrap().len();
+    let blocks = |more: u64| ((16 << 20) + more) / 512;
+    let limits = [
+        (blocks(size * 4), 200, 200),
+        (blocks(size * 3 / 2), 507, 200),
+        (512, 507, 507),
+    ];
+    for (blocks, file, hello) in limits {
+        let serve = kanz.command(&["serve"]);
+        let limited = format!("trap '' XFSZ; ulimit -f {blocks}; exec \"$0\" \"$@\"");
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", &limited]).arg(serve.get_program());
+        command.args(serve.get_args());
+        for (name, value) in serve.get_envs() {
+            command.env(name, value.unwrap());
+        }
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        let _serving = Serving(command.spawn().unwrap());
+        let is_open = || TcpStream::connect(("127.0.0.1", port)).is_ok();
+        wait(is_open);
+        let full = |path| {
+            let (status, body) = gets(port, &token, path);
+            let refusal: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(
+                (status, &refusal["code"]),
+                (507, &json!("disk_full")),
+                "{path}"
+            );
+            assert!(refusal["next"].is_string(), "{refusal}");
+        };
+        wait(|| gets(port, &token, "/v1/overview").0 == 200);
+        for (path, status) in [("/v1/copy/file", file), ("/v1/copy/hello", hello)] {
+            if status == 507 {
+                full(path);
+            } else {
+                assert_eq!(gets(port, &token, path).0, status, "{path}, {blocks}");
+            }
+        }
+        let names = std::fs::read_dir(kanz.data()).unwrap();
+        for name in names.map(|file| file.unwrap().file_name().into_string().unwrap()) {
+            assert!(
+                !name.contains("sending") && !name.contains("room"),
+                "{name}"
+            );
+        }
+    }
 }

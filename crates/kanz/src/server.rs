@@ -144,7 +144,8 @@ async fn updated(api: Api, every: Duration) {
         tokio::time::sleep(every).await;
         if is_there().await {
             // This may take days, and the file may be gone or an older one again by then.
-            api.unused_for(every).await;
+            // A copy that follows the log all day comes back by itself, so it does not count.
+            api.unused_except_by_copies_for(every).await;
             if is_there().await {
                 return;
             }
@@ -178,7 +179,7 @@ pub(crate) fn serve(place: &Place, asked_for: &Asked) -> Result<(), Stop> {
     opened.address.network = network
         .as_ref()
         .map(|(at, tried)| network::state(*at, tried));
-    let unused = opened.api.unused_for(UNUSED);
+    let unused = opened.api.unused_by_anyone_for(UNUSED);
     let quit_when_unused = asked_for.quit_when_unused;
     let every = asked_for.as_service;
     let update = updated(opened.api.clone(), every.unwrap_or_default());

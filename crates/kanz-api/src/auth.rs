@@ -22,7 +22,7 @@ use subtle::ConstantTimeEq;
 use crate::connections::Shown;
 use crate::file::Taken;
 use crate::refusal::{Refusal, status};
-use crate::{State, network};
+use crate::{State, copy, network};
 
 /// Where a request came in. The router of each listener says it, so no request can.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +75,19 @@ async fn refuse(request: Request, refusal: impl IntoResponse, listener: Listener
     if !stays {
         let close = HeaderValue::from_static("close");
         response.headers_mut().insert(CONNECTION, close);
+    }
+    response
+}
+
+/// Every answer says which file it is of, a refusal too (R49). Only somebody without a token is not
+/// told that there is one, and that is also who was revoked while the write waited.
+fn of_the_file(mut response: Response, opened: &str) -> Response {
+    if response.status() == StatusCode::UNAUTHORIZED {
+        return response;
+    }
+    let opened = HeaderValue::try_from(opened);
+    if let (Ok(opened), Entry::Vacant(place)) = (opened, response.headers_mut().entry(OPENED)) {
+        place.insert(opened);
     }
     response
 }
@@ -205,6 +218,10 @@ pub(crate) async fn check(
     if listener == Listener::Here && path != "/v1" && !path.starts_with("/v1/") {
         return next.run(request).await;
     }
+    // Before anything of the request is read. The headers of a copy count nowhere else.
+    let of_a_copy = listener == Listener::Network
+        && path != copy::HELLO
+        && copy::is_of_a_copy(request.headers());
     let is_admin = listener == Listener::Here && path.starts_with("/v1/admin");
     let admin = is_admin.then(|| Admin {
         method: request.method().clone(),
@@ -234,10 +251,24 @@ pub(crate) async fn check(
             }
         }
     };
+    let fits = async |file: &Taken, headers: &HeaderMap, who| match who {
+        Who::Device(device) if of_a_copy => {
+            copy::check(&state.network, file, headers, device).await
+        }
+        _ => Ok(()),
+    };
     let (mut caller, asked_of, made_for) = {
         let file = state.file.to_read();
         match look(&file, request.headers()).await {
-            Ok(caller) => (caller, file.which(), MadeFor::of(request.headers(), &file)),
+            Ok(caller) => {
+                if let Err(problem) = fits(&file, request.headers(), caller.who).await {
+                    let opened = file.opened.clone();
+                    drop(file);
+                    let refused = refuse(request, Refusal(problem), listener).await;
+                    return of_the_file(refused, &opened);
+                }
+                (caller, file.which(), MadeFor::of(request.headers(), &file))
+            }
             Err(refusal) => {
                 drop(file);
                 if let (Some(peer), StatusCode::UNAUTHORIZED) = (peer, refusal.0) {
@@ -280,21 +311,15 @@ pub(crate) async fn check(
             Ok(caller) => caller,
             Err(refusal) => return refusal.into_response(),
         };
+        if let Err(problem) = fits(&file, request.headers(), caller.who).await {
+            return of_the_file(Refusal(problem).into_response(), &file.opened);
+        }
     }
-    let opened = HeaderValue::try_from(file.opened.as_str());
+    let opened = file.opened.clone();
     request.extensions_mut().insert(caller);
     request.extensions_mut().insert(made_for);
     request.extensions_mut().insert(file);
-    let mut response = next.run(request).await;
-    // Every answer says which file it is of, a refusal too (R49). Only somebody without a token is not
-    // told that there is one, and that is also who was revoked while the write waited.
-    if response.status() == StatusCode::UNAUTHORIZED {
-        return response;
-    }
-    if let (Ok(opened), Entry::Vacant(place)) = (opened, response.headers_mut().entry(OPENED)) {
-        place.insert(opened);
-    }
-    response
+    of_the_file(next.run(request).await, &opened)
 }
 
 #[cfg(test)]

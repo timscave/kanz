@@ -32,6 +32,14 @@ pub enum Code {
     Unauthorized,
     /// Too much is asked at once. Nothing was done, and the same can be asked again.
     Busy,
+    /// For a copy of a budget: the main server it asked has another one.
+    OtherBudget,
+    /// For a copy: the two versions of Kanz do not have the same data format.
+    OtherFormat,
+    /// For a copy: the main server was replaced by another machine, or has another history.
+    Replaced,
+    /// There is no room on the disk. Nothing was saved.
+    DiskFull,
     /// A fault in Kanz.
     Internal,
 }

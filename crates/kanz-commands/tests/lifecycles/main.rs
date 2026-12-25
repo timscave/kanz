@@ -11,6 +11,8 @@ mod goal;
 mod inputs;
 mod later;
 mod loan;
+#[path = "../../../kanz-store/tests/common/mod.rs"]
+mod rebuilt;
 mod reconcile;
 mod transaction;
 mod world;

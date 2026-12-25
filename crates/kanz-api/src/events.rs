@@ -41,6 +41,8 @@ pub(crate) struct Hub {
     sender: broadcast::Sender<Sent>,
     /// Turns true when another file takes its place.
     replaced: watch::Sender<bool>,
+    /// The last version that was saved, for a copy: it reads the rest in the log.
+    version: watch::Sender<u64>,
 }
 
 fn change(published: &Published) -> Sent {
@@ -55,6 +57,7 @@ impl Hub {
         Self {
             sender: broadcast::Sender::new(KEPT),
             replaced: watch::Sender::new(false),
+            version: watch::Sender::new(0),
         }
     }
 
@@ -62,13 +65,29 @@ impl Hub {
         self.sender.receiver_count()
     }
 
+    /// How many follow the log or get the file, for a copy.
+    pub(crate) fn copies(&self) -> usize {
+        self.version.receiver_count()
+    }
+
     pub(crate) fn follow(&self, commands: &Commands) {
-        let sender = self.sender.clone();
+        let (sender, version) = (self.sender.clone(), self.version.clone());
         commands.follow(move |published| {
+            version.send_replace(published.version);
             if sender.receiver_count() > 0 {
                 let _ = sender.send(change(&published));
             }
         });
+    }
+
+    /// Changes each time something was saved. It ends with the file.
+    pub(crate) fn versions(&self) -> watch::Receiver<u64> {
+        self.version.subscribe()
+    }
+
+    /// Turns true when another file takes the place of this one.
+    pub(crate) fn ends(&self) -> watch::Receiver<bool> {
+        self.replaced.subscribe()
     }
 
     /// Sends every client back to the snapshot. What it gives ends when nobody has the file any
@@ -99,7 +118,7 @@ fn event(sent: Sent) -> Event {
     }
 }
 
-fn field<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
+pub(crate) fn field<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
     query
         .unwrap_or_default()
         .split('&')
@@ -196,7 +215,7 @@ pub(crate) async fn stream(
     let from = from(&headers, query.as_deref())?;
     // Before the file is read, so that nothing falls between the two.
     let receiver = file.events.sender.subscribe();
-    let replaced = file.events.replaced.subscribe();
+    let replaced = file.events.ends();
     let of_another = field(query.as_deref(), "opened").is_some_and(|opened| opened != file.opened);
     let missed = file
         .run(move |commands| match from {

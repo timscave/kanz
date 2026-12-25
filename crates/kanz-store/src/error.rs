@@ -37,6 +37,11 @@ pub enum StoreError {
     /// More changes would go with it than were asked for.
     TooMany,
     UnknownChange(Id),
+    /// An application of another machine does not follow the last one here.
+    NotNext {
+        after: u64,
+        came: u64,
+    },
     AlreadyUndone(Box<ChangeHead>),
     NotUndone(Box<ChangeHead>),
 }
@@ -76,6 +81,9 @@ impl fmt::Display for StoreError {
             Self::NoBalance => write!(f, "a balancing change cannot take it back"),
             Self::TooMany => write!(f, "too many changes would go with it"),
             Self::UnknownChange(id) => write!(f, "there is no change {id}"),
+            Self::NotNext { after, came } => {
+                write!(f, "version {came} came after version {after}")
+            }
             Self::AlreadyUndone(_) => write!(f, "it is undone already"),
             Self::NotUndone(_) => write!(f, "it is not undone"),
         }
@@ -87,6 +95,19 @@ impl std::error::Error for StoreError {}
 impl StoreError {
     pub(crate) fn of_machine(self) -> Self {
         Self::OfMachine(Box::new(self))
+    }
+
+    /// Whether there was no room on the disk for it.
+    pub fn is_full(&self) -> bool {
+        match self {
+            Self::Sql(error) => error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull),
+            Self::Io(error) => matches!(
+                error.kind(),
+                std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded
+            ),
+            Self::OfMachine(error) => error.is_full(),
+            _ => false,
+        }
     }
 
     /// Whether a file cannot be read for what is in it, and will not be readable later either. A disk

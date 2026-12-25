@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use kanz_commands::Commands;
@@ -18,6 +18,7 @@ mod admin;
 mod auth;
 pub mod client;
 mod connections;
+mod copy;
 mod events;
 mod file;
 mod idle;
@@ -98,14 +99,34 @@ impl Api {
         Self { state, stop }
     }
 
-    /// Ends when nobody asked anything and nobody followed the events for this long.
-    pub fn unused_for(&self, long: Duration) -> impl Future<Output = ()> + Send + use<> {
+    /// Ends when nobody asked anything for this long, no page followed the events and no other
+    /// machine followed the log. **For a server that stops because nobody needs it.**
+    pub fn unused_by_anyone_for(&self, long: Duration) -> impl Future<Output = ()> + Send + use<> {
+        self.unused(long, |events| events.followers() + events.copies())
+    }
+
+    /// The same, but a machine that only follows the log does not count. **For a server that starts
+    /// again and is back in a moment:** a copy follows all day, and connects again by itself.
+    pub fn unused_except_by_copies_for(
+        &self,
+        long: Duration,
+    ) -> impl Future<Output = ()> + Send + use<> {
+        self.unused(long, events::Hub::followers)
+    }
+
+    fn unused(
+        &self,
+        long: Duration,
+        following: fn(&events::Hub) -> usize,
+    ) -> impl Future<Output = ()> + Send + use<> {
         let state = self.state.clone();
         async move {
-            while state.idle.since() < long {
+            // Each of these keeps its own, since they do not count the same.
+            let mut followed = Instant::now();
+            while state.idle.since().min(followed.elapsed()) < long {
                 tokio::time::sleep(long / 10).await;
-                if state.file.current().events.followers() > 0 {
-                    state.idle.asked();
+                if following(&state.file.current().events) > 0 {
+                    followed = Instant::now();
                 }
             }
         }

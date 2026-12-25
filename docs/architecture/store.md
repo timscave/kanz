@@ -74,7 +74,17 @@ of one that was cut before. A damaged file is kept as it is, with its `-wal`.
 
 Nothing is ever removed from the log. Replaying it from the start gives the budget: `kanz check` does
 that and compares every record and every total, works out the months once more from the transactions
-alone, and checks the two sides of each transfer.
+alone, and checks the two sides of each transfer. It names each version that could not be sent to
+another machine because it cannot be read.
+
+`src/whole.rs` has one application with everything that is kept of it, as another machine gets it.
+`whole_after` reads them a page at a time, and `Store::accept` writes the next one with the numbers, the
+stamp and the texts it has. It refuses a version that is not the next, a record that is not as the
+application found it, and a budget that does not add up. **What is in `Logged` belongs to the data
+format,** as every record does: see [the operations](commands.md#the-data-format).
+
+`src/sending.rs` makes the file that another machine gets, and `src/room.rs` asks whether the disk has
+room.
 
 ## Undo
 
@@ -105,6 +115,9 @@ alone, and checks the two sides of each transfer.
 
 `tests/store.rs`: any sequence of changes undone in reverse gives the first state and redone gives
 the last, any single one can be undone with those that lean on it, and `check` agrees after each.
+`tests/common` builds a budget again from its log alone and compares every row of every table with the
+file that is sent. The random walks here and in `kanz-commands` end with it, also those that start with
+a budget of 0.1.0 or 0.2.0.
 `tests/machine.rs`: what moves to `queue.db`, what no budget file has, and a file that takes the place
 of another. `crates/kanz/tests/update.rs` ends the program at every step of the first command after
 an update, after going back to 0.2.0 and of a restored backup (`src/step.rs`, in debug builds only), kills it at other moments,

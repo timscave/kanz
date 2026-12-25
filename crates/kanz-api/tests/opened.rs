@@ -605,6 +605,35 @@ fn every_answer_to_a_device_says_which_file_it_is_of() {
     }
 }
 
+/// The headers of a copy are looked at again after a swap, and the refusal is of the file that is
+/// served by then (R49).
+#[test]
+fn a_write_of_a_copy_that_waits_behind_a_swap_is_looked_at_again() {
+    let server = server();
+    let two = another(&server);
+    let [_, (network, token)] = both(&server);
+    let budget = server.commands.identity();
+    let ask = |amount| {
+        let bearer = format!("Bearer {token}");
+        let sent = request(
+            ASSIGN.0,
+            ASSIGN.1,
+            Some(&bearer),
+            &assign(amount).to_string(),
+        );
+        let sent = sent.replacen("\r\n", &format!("\r\nkanz-budget: {budget}\r\n"), 1);
+        last_answer(server.connect(Ipv4Addr::LOCALHOST, network), &sent)
+    };
+    assert_eq!(ask(20).0, 200);
+    let version = two.budget().version;
+    let (status, said) = behind_a_swap(&server, &two, || ask(77));
+    assert_eq!(status, 409, "{said}");
+    assert!(said.contains(r#""code":"other_budget""#), "{said}");
+    let named = format!("kanz-opened: {}\r\n", server.snapshot().1);
+    assert!(said.contains(&named), "{said}");
+    assert_eq!(two.budget().version, version);
+}
+
 /// It would say that a budget is there, and when another one was opened.
 #[test]
 fn somebody_without_a_token_is_not_told_which_file_is_served() {

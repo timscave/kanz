@@ -20,9 +20,12 @@ pub mod log;
 mod machine;
 mod numbers;
 mod records;
+mod room;
 mod schema;
+mod sending;
 mod step;
 mod undo;
+mod whole;
 
 pub use check::Report;
 pub use connections::{
@@ -39,9 +42,12 @@ pub use machine::{
 };
 pub use numbers::{Numbers, REAL_NUMBERS_END};
 pub use records::{TRANSACTION, read_transactions, transaction};
+pub use room::has_room;
 pub use schema::{FILE_VERSION, WITH_IDENTITY, copy_before_migration, file_version, open_reader};
+pub use sending::{ToSend, sending_file, to_send};
 pub use step::STEPS;
 pub use undo::{How, Outcome};
+pub use whole::{Logged, LoggedChange, LoggedRow, whole_after};
 
 pub struct Store {
     connection: Connection,

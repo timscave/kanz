@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use kanz_core::{Budget, Change, Id, Snapshot, Transaction, work_out};
 
 use crate::records::{self, TRANSACTION};
+use crate::whole::unreadable;
 use crate::{Result, Store, log};
 
 /// What a check found.
@@ -49,10 +50,16 @@ impl Store {
                 .push(format!("Version {version} has no stamp."));
         }
 
+        for version in unreadable(sql)? {
+            report
+                .problems
+                .push(format!("Version {version} of the history cannot be read."));
+        }
+
         let mut budget = Budget::default();
         let mut replayed: BTreeMap<Id, Transaction> = BTreeMap::new();
         let mut broken = None;
-        log::applications(sql, |application| {
+        let replay = log::applications(sql, |application| {
             report.applications += 1;
             for change in &application.changes {
                 if let Change::Transaction(delta) = change
@@ -81,7 +88,18 @@ impl Store {
             }
             budget.version = application.version;
             Ok(())
-        })?;
+        });
+        match replay {
+            // There is nothing to compare the rest with.
+            Err(error) if error.is_damage() => {
+                report.problems.push(format!(
+                    "The history cannot be read after version {}.",
+                    budget.version
+                ));
+                return Ok(report);
+            }
+            replay => replay?,
+        }
         report.problems.extend(broken);
 
         // The records and the totals in the file, against those of the log.

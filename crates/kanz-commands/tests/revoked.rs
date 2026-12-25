@@ -254,3 +254,25 @@ fn every_revocation_is_told_whatever_its_kind() {
         [script, device, assistant]
     );
 }
+
+/// The note of when a token was last used is no reason to refuse a read: the disk may be full.
+#[test]
+fn somebody_whose_visit_cannot_be_noted_is_let_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let commands = sample::seed(&folder.path().join("kanz.db"), TimeZone::UTC).unwrap();
+    let hash = token_hash("laptop");
+    let device = Who::Device(commands.add_device("Laptop", &hash).unwrap().device);
+    let queue = rusqlite::Connection::open(folder.path().join("queue.db")).unwrap();
+    let full = "CREATE TRIGGER full BEFORE UPDATE OF last_used ON connections
+                BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END";
+    queue.execute_batch(full).unwrap();
+    assert_eq!(commands.connected(&hash, |_| true).unwrap(), Some(device));
+    queue.execute_batch("DROP TRIGGER full").unwrap();
+    assert_eq!(commands.connected(&hash, |_| true).unwrap(), Some(device));
+    let noted = "SELECT last_used IS NOT NULL FROM connections";
+    assert!(
+        queue
+            .query_row(noted, [], |row| row.get::<_, bool>(0))
+            .unwrap()
+    );
+}

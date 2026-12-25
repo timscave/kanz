@@ -11,7 +11,7 @@ use kanz_commands::admin::ADMIN;
 use kanz_ops::{Code, Definition, Method, Problem};
 
 use crate::auth::{self, Listener};
-use crate::{State, admin, events, openapi, operations, page};
+use crate::{State, admin, copy, events, openapi, operations, page};
 
 /// What a device may ask: to read and to change the budget. **A route that is not in this list is
 /// not at the network address at all**, so one that is added later is closed there until somebody
@@ -20,7 +20,10 @@ use crate::{State, admin, events, openapi, operations, page};
 /// Two of the budget's own are left out. A budget is started on the main server, by somebody who is
 /// at it. And the document of the API is about the address on this computer: it names the operations
 /// on the file and the devices.
-const FOR_DEVICES: [&str; 37] = [
+const FOR_DEVICES: [&str; 40] = [
+    "GET /v1/copy/hello",
+    "GET /v1/copy/file",
+    "GET /v1/copy/log",
     "GET /v1/snapshot",
     "GET /v1/events",
     "GET /v1/overview",
@@ -59,6 +62,10 @@ const FOR_DEVICES: [&str; 37] = [
     "POST /v1/undo",
     "POST /v1/redo",
 ];
+
+/// What is asked by another machine that keeps a copy, and by nobody on this computer: a token of it
+/// opens none of these.
+const FOR_DEVICES_ALONE: &str = "/v1/copy/";
 
 /// A route under `/v1`, of one method.
 struct Route {
@@ -100,7 +107,12 @@ fn all() -> Vec<Route> {
     .into_iter()
     .chain(of_the_budget)
     .chain(of_the_file)
-    .chain([own("/v1/admin/export", get(admin::export))])
+    .chain([
+        own("/v1/admin/export", get(admin::export)),
+        own(copy::HELLO, get(copy::hello)),
+        own("/v1/copy/file", get(copy::file)),
+        own("/v1/copy/log", get(copy::log)),
+    ])
     .collect()
 }
 
@@ -109,11 +121,16 @@ pub fn routes() -> Vec<String> {
     all().iter().map(Route::name).collect()
 }
 
-/// The routes for this computer: all of them, and the page.
+/// The routes for this computer: all of them but those of a copy, and the page.
 pub(crate) fn here(state: &State) -> Router {
     let mut router = Router::new();
     for route in all() {
-        router = router.route(&route.path, route.answer);
+        let answer = if route.path.starts_with(FOR_DEVICES_ALONE) {
+            get(copy::not_here)
+        } else {
+            route.answer
+        };
+        router = router.route(&route.path, answer);
     }
     router
         .fallback(page::serve)

@@ -102,6 +102,29 @@ the number of a record. For another field that takes a whole number of any size,
 says what it is about, and `tests/numbers.rs` fails until it does. An amount is no whole number in a
 schema, so it is never changed, however large.
 
+## The data format
+
+`DATA_FORMAT` in `src/copy.rs` is the number of what two machines of the owner send each other: the input
+of each write, and the record of the log. `docs/data-format.json` has a hash for each part of it.
+`tests/data_format.rs` fails when a part changes and the number does not, and names the part. Then:
+
+1. Raise `DATA_FORMAT` by one.
+2. Add the step that brings an input that waits from the number before to this one
+   ([R38](sync.md#two-versions-of-kanz)).
+3. Run `KANZ_WRITE=1 cargo test -p kanz-commands --test data_format`. It writes the file only when the
+   number is higher.
+
+Another comment, another order and another name of a type need nothing.
+
+**The test compares schemas, so there are changes it does not see.** They need a higher number too when
+the other machine would read or refuse something else:
+
+- another name that a field is read under too, with `serde(alias)`;
+- a limit or a rule in code, such as the largest amount or which fields go together;
+- what a text is read as, such as an amount, a name or a day, and a reader written by hand;
+- a field whose schema is written by hand, with `schemars(with = …)` or `schemars(skip)`;
+- what a write does with the same fields, and what `key`, `request`, `door` and `operation` mean.
+
 ## The samples
 
 `sample/budget.json` is the budget of the mocks as 640 operations, each at its day and time.
@@ -126,6 +149,8 @@ not, and undo and redo.
 - After each change: undo gives back every figure there was, and redo brings back every figure there
   was after it. Whole reads are compared. A refused undo or redo names what comes first, and doing
   that in turn gets there.
+- At its end the file is opened again, and another machine that has only its log builds the same file.
+  Some walks start with a budget of 0.1.0 or 0.2.0.
 - A walk that fails is made as short as it can be, then told call by call. Put its steps in
   `tests/operations.rs` with the fix.
 

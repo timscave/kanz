@@ -9,7 +9,8 @@ The main process looks for the server and opens the window at the same time. The
 from the shell, so the page draws before the server is ready, and its first requests wait for it.
 
 1. `server.json` in the data directory names a server. If its process is there and `GET /health`
-   answers `app: kanz`, that server is used.
+   answers `app: kanz` with the same `pid`, that server is used. An older one is stopped first, and at
+   a newer one the app says to update: see [the server](server.md#a-server-of-another-version).
 2. Otherwise the shell runs `kanz serve --data-dir <directory>` and looks for its `server.json` every
    15 ms.
 3. Exit code 3 means that another server holds the directory: back to 1.
@@ -17,7 +18,8 @@ from the shell, so the page draws before the server is ready, and its first requ
 After 30 seconds it gives up and says so.
 
 A server the shell started is stopped when the app quits: SIGTERM, then SIGKILL after 5 seconds. One
-that was already running is left alone. When the app itself was killed, its server stays. The hash of
+that was already running is left alone. When it was older and had to give way, the new one is the
+app's own: whoever needs a server after that starts one. When the app itself was killed, its server stays. The hash of
 that server's token is in `server-record`, so the next launch knows it as its own and stops it on
 quitting.
 
@@ -81,7 +83,7 @@ A package reads only the last one.
 - `desktop/test`: the life of the connection as a state machine, finding and stopping real processes,
   the protocol, the token across any split of a stream, the window's place.
 - `npm run smoke`: the app from the source tree, or a package. With `--fake` it also covers the
-  restart, the Try again page, the second launch, streams and downloads, against `desktop/fake`.
+  restart, a server of another version, the Try again page, the second launch, streams and downloads, against `desktop/fake`.
 - `npm run e2e`: the app with the real server, used as a person does. Its parts can be asked for by
   name, as in `node desktop/scripts/e2e.mjs month`.
   - `keyboard.mjs` goes over every screen with the keys alone: Tab and the arrows reach all that can

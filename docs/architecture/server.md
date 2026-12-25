@@ -16,6 +16,35 @@ The data directory is `--data-dir`, or `KANZ_DATA_DIR`, or `$XDG_DATA_HOME/kanz`
 `~/.local/share/kanz`. It holds `kanz.db`, `kanz.toml`, `backups/` and the lock file `kanz.lock`. A
 second server on the same directory exits with code 3 and names the first.
 
+`server.json` may be left from a server that was killed. So it counts only when `GET /health` at its
+address answers `app: kanz` with the same `pid`.
+
+## A server of another version
+
+A new package does not stop the server that runs. So the app, `kanz` and `kanz mcp` compare `version`
+in `server.json` with their own, as numbers: 0.10.0 is newer than 0.9.0.
+
+| The server is | What happens |
+|---|---|
+| the same version | It is used. |
+| older | It is asked to stop with SIGTERM, whoever started it. It finishes the requests it has. After 5 seconds it is ended with SIGKILL. Then a server of this version is started. |
+| newer | It is left alone, and the caller says to update. |
+| older, and its process is not found here | It is left alone, and the caller says to stop it where it runs. |
+| of a version that cannot be read | It is used: nothing says that it is older. |
+
+Before the signal, the process must have `kanz.lock` of the data directory open. In a container that
+shares the folder and the network, a server can have a number that is another program here.
+
+An update can replace the binary under an app that is open. The server which that app then starts is
+newer than the app, so the app ends it and says to open Kanz again.
+
+A write is one transaction, so one that SIGKILL cuts off is not made at all. When several programs
+notice the old server at once, each asks it to stop and each starts a new one. The lock lets one of
+those have the budget, and the others find it.
+
+The stop is in one function on each side: `replace` in `crates/kanz/src/reach.rs` and in
+`desktop/src/server.ts`. A server that a service manager runs would be restarted there.
+
 ## Routes
 
 | Route | What |
@@ -159,3 +188,5 @@ to `backups/replaced-…`, and an app that was revoked since the copy was made s
   this was written on, reads take 0.1 to 3.7 ms, writes 1 to 2.3 ms, a six-month report 0.9 ms, the
   snapshot 4.8 ms and opening the file 150 ms.
 - `crates/kanz/tests/commands.rs`: the lock, stopping, a server that was killed.
+- `crates/kanz/tests/versions.rs`: a server of another version, and the writes it had when it was asked
+  to stop.

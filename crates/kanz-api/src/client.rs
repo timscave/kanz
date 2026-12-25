@@ -61,14 +61,14 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-/// Whether a Kanz server answers there.
-pub fn answers(url: &str) -> bool {
-    let health = agent().get(format!("{url}/health")).call();
+/// Whether the server of this address answers there. Another one may have its port by now.
+pub fn answers(address: &Address) -> bool {
+    let health = agent().get(format!("{}/health", address.url)).call();
     let health = health.and_then(|mut answer| answer.body_mut().read_to_string());
     health
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .is_some_and(|health| health["app"] == "kanz")
+        .is_some_and(|health| health["app"] == "kanz" && health["pid"] == address.pid)
 }
 
 impl Client {

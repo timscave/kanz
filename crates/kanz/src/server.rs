@@ -164,8 +164,10 @@ pub(crate) fn serve(place: &Place, asked_for: &Asked) -> Result<(), Stop> {
         .map_err(|error| failed("The signals cannot be followed", error))?;
     let settings = settings::read(place)?;
     let network = asked_for.network.or(settings.network);
-    let mut opened = open(place, lock, settings.limits, asked_for.port, &runtime)?;
+    // The address that was named comes first. The port on this computer is any that is free, and could
+    // be that very one when both are at 127.0.0.1.
     let network = network.map(|at| (at, runtime.block_on(TcpListener::bind(at))));
+    let mut opened = open(place, lock, settings.limits, asked_for.port, &runtime)?;
     opened.address.network = network
         .as_ref()
         .map(|(at, tried)| network::state(*at, tried));

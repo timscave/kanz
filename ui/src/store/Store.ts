@@ -121,8 +121,10 @@ interface Waiting {
   readonly options: WriteOptions;
   /** Whether the notice told what it would do. */
   readonly told: boolean;
-  /** An Undo or a Redo that names no change: the write that it takes back or does again. */
+  /** An Undo or a Redo that names no change: the write of the page that it was pressed after. */
   readonly follows: number | undefined;
+  /** It is the Undo of the notice of that write, and takes back no other. */
+  readonly ofNotice: boolean;
   readonly done: (outcome: Outcome) => void;
 }
 
@@ -136,6 +138,12 @@ interface Own extends Shown {
 
 /** How many own writes are remembered for forms that were opened before them. */
 const OWN = 200;
+
+/** What an Undo or a Redo gets when the write it follows was refused. That refusal is told. */
+const NOT_SAVED: Problem = {
+  code: "refused",
+  message: "There is nothing to take back, because the change was not saved.",
+};
 
 /** Told each time another budget takes the place of the one that is shown. */
 const REPLACED = "The budget was replaced by another one.";
@@ -295,11 +303,15 @@ export class Store {
 
   // ---- Writing ----
 
-  /** Shows a write at once when it can be told what it does, and sends it. */
+  /**
+   * Shows a write at once when it can be told what it does, and sends it. `takesBack` is for the Undo
+   * of a notice: the write that the notice is about.
+   */
   readonly run = <Name extends WriteName>(
     name: Name,
     input: Writes[Name],
     options: WriteOptions = {},
+    takesBack?: number,
   ): Sent => {
     this.#writes += 1;
     const number = this.#writes;
@@ -315,13 +327,17 @@ export class Store {
     }>({ write: { key, opened, call } });
     this.#status = status;
     const names = (name !== "undo" && name !== "redo") || "change" in input;
-    const last = this.#queue.at(-1) ?? this.#newest();
-    const follows = names ? undefined : last?.number;
+    // What still waits for the budget before says nothing about this one.
+    const isHere = (one: Waiting) => historyOf(one.opened) === historyOf(opened);
+    const last = this.#queue.findLast(isHere) ?? this.#newest();
+    const follows = takesBack ?? (names ? undefined : last?.number);
+    const ofNotice = takesBack !== undefined;
     const sent = new Promise<Outcome>((done) => {
       const told = predicted !== null;
-      this.#queue.push({ number, key, ...call, opened, options, told, follows, done });
+      const about = { number, key, ...call, opened, options, told };
+      this.#queue.push({ ...about, follows, ofNotice, done });
     });
-    if (predicted) this.#say(number, name, predicted, sent);
+    if (predicted) this.#say(number, name, predicted);
     this.#tell();
     this.#send();
     return Object.assign(sent, { predicted: predicted ?? undefined });
@@ -386,7 +402,7 @@ export class Store {
   #takingBack({ name, follows, opened }: Waiting, input: Input): Input {
     const own = this.#own.filter((one) => historyOf(one.opened) === historyOf(opened));
     let { change } = input;
-    if (follows !== undefined) {
+    if (change === undefined && follows !== undefined) {
       const last = own.at(-1);
       // An undo is done again, and everything else is undone.
       const fits = last?.number === follows && (name === "redo") === (last.name === "undo");
@@ -413,13 +429,14 @@ export class Store {
     this.#notice = { id: -this.#replaced, text: now, refused: true, undo: undefined };
   }
 
-  /** The notice of a write. It has Undo, unless it is an undo itself: that one has Redo above. */
-  #say(id: number, name: WriteName, result: WriteResult, sent: Promise<Outcome>) {
-    const { opened } = this.#status;
-    const back = async () => {
-      const { result: done, opened: of = opened } = await sent;
-      if (done?.change) this.undo({ change: done.change }, { opened: of, version: done.version });
-    };
+  /**
+   * The notice of a write. It has Undo, unless it is an undo itself: that one has Redo above. The
+   * Undo waits in the queue from when it is pressed, so what is done next is sent after it. The
+   * number of the change is filled in when its turn comes: see `#deliver`.
+   */
+  #say(id: number, name: WriteName, result: WriteResult) {
+    const basedOn = { opened: this.#status.opened, version: result.version };
+    const back = () => void this.run("undo", {}, { basedOn }, id);
     const undo = name === "undo" || name === "redo" ? undefined : back;
     this.#notice = { id, text: result.did, refused: false, undo };
   }
@@ -443,11 +460,17 @@ export class Store {
     const sent = this.#rules.ask<Input>({ send: { key: one.key } });
     if (sent === "unknown") throw new Error("There is no such write.");
     if (sent.problem) return { problem: sent.problem };
+    const before = this.#own.find(({ number }) => number === one.follows);
+    if (one.follows !== undefined && !before) return { problem: NOT_SAVED };
+    const back = one.ofNotice ? before : undefined;
+    if (back && !back.change) return { problem: NOT_SAVED };
+    const basedOn = back ?? one.options.basedOn;
     let input: Input = {
       ...sent.ok,
+      ...(back && { change: back.change }),
       patch: true,
       idempotency_key: one.key,
-      ...(one.options.basedOn && { based_on: this.#basedOn(one.options.basedOn) }),
+      ...(basedOn && { based_on: this.#basedOn(basedOn) }),
     };
     if (one.name === "undo" || one.name === "redo") input = this.#takingBack(one, input);
     for (let tries = 1; !this.#closed; tries += 1) {
@@ -475,7 +498,7 @@ export class Store {
         // Also of a form that tells its refusals itself: it closes with its budget.
         this.#lost = !isOver;
         this.#sayReplaced(true);
-      } else if (!(typeof quiet === "function" ? quiet(problem) : quiet)) {
+      } else if (problem !== NOT_SAVED && !(typeof quiet === "function" ? quiet(problem) : quiet)) {
         this.#notice = { id: one.number, text: told(problem), refused: true, undo: undefined };
       }
     } else {
@@ -490,7 +513,7 @@ export class Store {
       // One that was closed, or followed by another, does not come back.
       const isLast = !one.told && one.number === this.#writes;
       if (!isOver && (this.#notice?.id === one.number || isLast)) {
-        this.#say(one.number, one.name, result, Promise.resolve(outcome));
+        this.#say(one.number, one.name, result);
       }
     }
     this.#heard(opened);

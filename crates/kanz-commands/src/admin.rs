@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 
 use kanz_core::{Date, Format, Id, history_day};
 use kanz_ops::{Amount, Code, Definition, Door, Kind, Method, Problem};
-use kanz_store::{Connected, admin_log, connections, file_version};
+use kanz_store::{Connected, Machine, admin_log, connections, file_version};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -355,16 +355,25 @@ impl Commands {
         }
     }
 
-    /// Writes a line of the admin log.
-    pub fn log_admin(&self, did: &str) -> Result<(), Problem> {
+    /// Writes a line of the admin log about something that `who` asked.
+    pub fn log_admin(&self, who: Who, did: &str) -> Result<(), Problem> {
         let at = self.clock().now().at;
-        self.machine().log_admin(at, did).map_err(problem)
+        self.machine_for(who)?.log_admin(at, did).map_err(problem)
     }
 
-    fn logged(&self, limit: u32) -> Result<Vec<LogEntry>, Problem> {
-        let entries = admin_log(&self.machine(), limit).map_err(problem)?;
+    /// The latest lines that `who` may read, newest first.
+    fn logged(&self, who: Who, limit: usize) -> Result<Vec<LogEntry>, Problem> {
+        // All of them are read for an assistant. Fewer lines than it asked for would say that some
+        // were left out.
+        let read = match who {
+            Who::Owner => u32::try_from(limit).unwrap_or(u32::MAX),
+            _ => u32::MAX,
+        };
+        let entries = admin_log(&self.machine(), read).map_err(problem)?;
         Ok(entries
             .into_iter()
+            .filter(|entry| who == Who::Owner || !entry.did.starts_with(NETWORK))
+            .take(limit)
             .map(|entry| LogEntry {
                 when: self.moment(entry.at),
                 did: entry.did,
@@ -374,9 +383,25 @@ impl Commands {
 
     /// Makes a connection with a new token.
     pub fn connect(&self, name: &str, kind: &str) -> Result<NewConnection, Problem> {
+        self.connect_in(&self.machine(), name, kind)
+    }
+
+    fn connect_in(
+        &self,
+        machine: &Machine,
+        name: &str,
+        kind: &str,
+    ) -> Result<NewConnection, Problem> {
         let token = new_token();
-        let (id, name) = self.let_in(name, kind, &token_hash(&token))?;
-        self.log_admin(&format!("Connected {name}"))?;
+        let name = named(name)?;
+        let at = self.clock().now().at;
+        let id = machine
+            .add_connection(name, kind, &token_hash(&token), at)
+            .map_err(problem)?;
+        machine
+            .log_admin(at, &format!("Connected {name}"))
+            .map_err(problem)?;
+        let name = name.to_owned();
         Ok(NewConnection { id, name, token })
     }
 
@@ -386,37 +411,31 @@ impl Commands {
             return Err(Problem::invalid("This is not the hash of a token.")
                 .next("kanz devices add makes the token and the file for it."));
         }
-        let (device, name) = self.let_in(name, DEVICE, token_hash)?;
-        self.log_network(&format!("added the device {name}"))?;
+        let name = named(name)?;
+        let at = self.clock().now().at;
+        let machine = self.machine();
+        let device = machine
+            .add_connection(name, DEVICE, token_hash, at)
+            .map_err(problem)?;
+        self.know_device(token_hash, device);
+        machine
+            .log_admin(at, &format!("{NETWORK}added the device {name}"))
+            .map_err(problem)?;
         Ok(NewDevice {
             did: format!("Added the device {name}"),
             device,
         })
     }
 
-    /// Its number, and its name without the spaces around it.
-    fn let_in(&self, name: &str, kind: &str, token_hash: &str) -> Result<(Id, String), Problem> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(Problem::invalid("Give it a name."));
-        }
-        let at = self.clock().now().at;
-        let id = self
-            .machine()
-            .add_connection(name, kind, token_hash, at)
-            .map_err(problem)?;
-        Ok((id, name.to_owned()))
-    }
-
     /// Writes a line of the admin log about the network, which no assistant is shown.
     pub fn log_network(&self, did: &str) -> Result<(), Problem> {
-        self.log_admin(&format!("{NETWORK}{did}"))
+        self.log_admin(Who::Owner, &format!("{NETWORK}{did}"))
     }
 
-    /// Notes what a check found, and says it.
-    pub(crate) fn note_check(&self, problems: Vec<String>) -> Result<Checked, Problem> {
+    /// Notes what a check found that `who` asked for, and says it.
+    pub(crate) fn note_check(&self, who: Who, problems: Vec<String>) -> Result<Checked, Problem> {
         let outcome = outcome(problems.len());
-        self.log_admin(&format!("{CHECKED}: {outcome}"))?;
+        self.log_admin(who, &format!("{CHECKED}: {outcome}"))?;
         let when = self.moment(self.clock().now().at);
         Ok(Checked {
             text: format!("Checked {}, {outcome}", when.text),
@@ -424,6 +443,14 @@ impl Commands {
             fine: problems.is_empty(),
             problems,
         })
+    }
+}
+
+/// The name of a connection, without the spaces around it.
+fn named(name: &str) -> Result<&str, Problem> {
+    match name.trim() {
+        "" => Err(Problem::invalid("Give it a name.")),
+        name => Ok(name),
     }
 }
 
@@ -446,7 +473,7 @@ fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Probl
     let budget = commands.budget();
     let limits = commands.limits();
     let last = commands
-        .logged(1000)?
+        .logged(who, 1000)?
         .into_iter()
         .find(|entry| entry.did.starts_with(CHECKED));
     Ok(Status {
@@ -481,28 +508,25 @@ fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Probl
 fn add_connection(
     input: AddConnectionInput,
     commands: &Commands,
-    _: Who,
+    who: Who,
 ) -> Result<NewConnection, Problem> {
-    commands.connect(&input.name, "token")
+    let machine = commands.machine_for(who)?;
+    commands.connect_in(&machine, &input.name, "token")
 }
 
 /// The name in Settings, and the file where `kanz mcp` finds its token.
 const ASSISTANT: &str = "Assistant on this computer";
 pub const ASSISTANT_FILE: &str = "assistant.json";
 
-fn connect_assistant(_: Nothing, commands: &Commands, _: Who) -> Result<Done, Problem> {
-    let all = connections(&commands.machine()).map_err(problem)?;
-    let earlier = all
-        .into_iter()
-        .filter(|one| one.kind == "mcp" && one.revoked.is_none());
-    for one in earlier {
-        let at = commands.clock().now().at;
-        commands
-            .machine()
-            .revoke_connection(one.id, at)
-            .map_err(problem)?;
-    }
-    let made = commands.connect(ASSISTANT, "mcp")?;
+fn connect_assistant(_: Nothing, commands: &Commands, who: Who) -> Result<Done, Problem> {
+    let at = commands.clock().now().at;
+    let made = commands.cutting(who, |machine| {
+        let all = connections(machine).map_err(problem)?;
+        for one in all.iter().filter(|one| one.kind == "mcp") {
+            commands.cut(machine, one.id, at)?;
+        }
+        commands.connect_in(machine, ASSISTANT, "mcp")
+    })?;
     let kept = json!({"connection": made.id, "token": made.token}).to_string();
     write_private(&commands.path().with_file_name(ASSISTANT_FILE), &kept)
         .map_err(|error| problem(error.into()))?;
@@ -530,34 +554,32 @@ fn revoke_connection(
     who: Who,
 ) -> Result<Done, Problem> {
     let id = input.connection;
-    let all = connections(&commands.machine()).map_err(problem)?;
-    let mut reached = all.into_iter().filter(|one| who.reaches(&one.kind));
-    let named = reached.find(|one| one.id == id).ok_or_else(|| {
-        Problem::new(Code::NotFound, format!("There is no connection {id}."))
-            .next("get_status has the connections with their numbers.")
-    })?;
     let at = commands.clock().now().at;
-    let cut = commands
-        .machine()
-        .revoke_connection(id, at)
-        .map_err(problem)?;
-    if !cut {
-        return Err(Problem::refused(format!(
-            "{} is revoked already.",
-            named.name
-        )));
-    }
-    let did = format!("Revoked {}", named.name);
-    commands.log_admin(&did)?;
-    Ok(Done { did })
+    commands.cutting(who, |machine| {
+        let all = connections(machine).map_err(problem)?;
+        let mut reached = all.into_iter().filter(|one| who.reaches(&one.kind));
+        let named = reached.find(|one| one.id == id).ok_or_else(|| {
+            Problem::new(Code::NotFound, format!("There is no connection {id}."))
+                .next("get_status has the connections with their numbers.")
+        })?;
+        if !commands.cut(machine, id, at)? {
+            return Err(Problem::refused(format!(
+                "{} is revoked already.",
+                named.name
+            )));
+        }
+        let did = format!("Revoked {}", named.name);
+        machine.log_admin(at, &did).map_err(problem)?;
+        Ok(Done { did })
+    })
 }
 
-fn check_books(_: Nothing, commands: &Commands, _: Who) -> Result<Checked, Problem> {
-    commands.note_check(commands.check()?)
+fn check_books(_: Nothing, commands: &Commands, who: Who) -> Result<Checked, Problem> {
+    commands.note_check(who, commands.check()?)
 }
 
-fn make_backup(_: Nothing, commands: &Commands, _: Who) -> Result<Backups, Problem> {
-    backups::make(commands, true)?;
+fn make_backup(_: Nothing, commands: &Commands, who: Who) -> Result<Backups, Problem> {
+    backups::make(commands, who, true)?;
     backups::list(commands)
 }
 
@@ -584,7 +606,7 @@ fn open_backups(_: Nothing, commands: &Commands, _: Who) -> Result<Done, Problem
 fn export_budget(
     input: ExportBudgetInput,
     commands: &Commands,
-    _: Who,
+    who: Who,
 ) -> Result<Exported, Problem> {
     let export = export::everything(commands, input.format)?;
     let folder = commands.path().with_file_name(EXPORTS);
@@ -618,7 +640,7 @@ fn export_budget(
             made => made.map_err(fault)?,
         };
         let written = made.write_all(&export.content).map_err(fault);
-        if let Err(problem) = written.and_then(|()| export.log(commands)) {
+        if let Err(problem) = written.and_then(|()| export.log(commands, who)) {
             // A part of a budget is no export, and neither is one that the log does not have.
             let _ = std::fs::remove_file(&file);
             return Err(problem);
@@ -637,20 +659,17 @@ fn export_budget(
 }
 
 fn get_admin_log(_: Nothing, commands: &Commands, who: Who) -> Result<AdminLog, Problem> {
-    let mut entries = commands.logged(500)?;
-    if who != Who::Owner {
-        entries.retain(|entry| !entry.did.starts_with(NETWORK));
-    }
+    let entries = commands.logged(who, 500)?;
     Ok(AdminLog { entries })
 }
 
-fn devices(commands: &Commands) -> Result<impl Iterator<Item = Connected>, Problem> {
-    let all = connections(&commands.machine()).map_err(problem)?;
+fn devices(machine: &Machine) -> Result<impl Iterator<Item = Connected> + use<>, Problem> {
+    let all = connections(machine).map_err(problem)?;
     Ok(all.into_iter().filter(|one| one.kind == DEVICE))
 }
 
 fn list_devices(_: Nothing, commands: &Commands, _: Who) -> Result<Devices, Problem> {
-    let devices = devices(commands)?.map(|one| Device {
+    let devices = devices(&commands.machine())?.map(|one| Device {
         id: one.id,
         name: one.name,
         created: commands.moment(one.created),
@@ -666,27 +685,24 @@ fn add_device(input: AddDeviceInput, commands: &Commands, _: Who) -> Result<NewD
     commands.add_device(&input.name, &input.token_hash)
 }
 
-fn revoke_device(input: RevokeDeviceInput, commands: &Commands, _: Who) -> Result<Done, Problem> {
+fn revoke_device(input: RevokeDeviceInput, commands: &Commands, who: Who) -> Result<Done, Problem> {
     let id = input.device;
-    let named = devices(commands)?.find(|one| one.id == id).ok_or_else(|| {
-        Problem::new(Code::NotFound, format!("There is no device {id}."))
-            .next("kanz devices list has them with their numbers.")
-    })?;
     let at = commands.clock().now().at;
-    let cut = commands
-        .machine()
-        .revoke_connection(id, at)
-        .map_err(problem)?;
-    if !cut {
-        return Err(Problem::refused(format!(
-            "The device {} is revoked already.",
-            named.name
-        )));
-    }
-    // Before anything that could fail: what it has open must not go on.
-    commands.tell_revoked(id);
-    commands.log_network(&format!("revoked the device {}", named.name))?;
-    Ok(Done {
-        did: format!("Revoked the device {}", named.name),
+    commands.cutting(who, |machine| {
+        let named = devices(machine)?.find(|one| one.id == id).ok_or_else(|| {
+            Problem::new(Code::NotFound, format!("There is no device {id}."))
+                .next("kanz devices list has them with their numbers.")
+        })?;
+        if !commands.cut(machine, id, at)? {
+            return Err(Problem::refused(format!(
+                "The device {} is revoked already.",
+                named.name
+            )));
+        }
+        let did = format!("{NETWORK}revoked the device {}", named.name);
+        machine.log_admin(at, &did).map_err(problem)?;
+        Ok(Done {
+            did: format!("Revoked the device {}", named.name),
+        })
     })
 }

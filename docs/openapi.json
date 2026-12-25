@@ -959,6 +959,11 @@
             "type": "string"
           },
           {
+            "const": "busy",
+            "description": "Too much is asked at once. Nothing was done, and the same can be asked again.",
+            "type": "string"
+          },
+          {
             "const": "internal",
             "description": "A fault in Kanz.",
             "type": "string"

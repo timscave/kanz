@@ -1,5 +1,5 @@
 //! Those who came to the network address without the token of a device: how long each waits for its
-//! refusal, and the line about them in the admin log.
+//! refusal, and the lines about them in the admin log.
 //!
 //! Only a refusal waits. A good token is looked up first and let in at once, so nobody can slow a
 //! device down by trying wrong ones, also not from its own address.
@@ -25,12 +25,39 @@ struct Tried {
     last: Instant,
 }
 
+/// What the admin log gets a line about, now and then.
+#[derive(Default)]
+struct Told {
+    /// Those that the log does not have yet, and where the last one was from.
+    untold: Option<(u64, IpAddr)>,
+    last: Option<Instant>,
+}
+
+impl Told {
+    fn note(&mut self, from: IpAddr) {
+        let before = self.untold.map_or(0, |(count, _)| count);
+        self.untold = Some((before.saturating_add(1), from));
+    }
+
+    /// Those that a line is due about. The first comes at once, and the next has all of the day after
+    /// it.
+    fn due(&mut self, now: Instant) -> Option<(u64, IpAddr)> {
+        let is_soon = |last: &Instant| now.duration_since(*last) < DAY;
+        if self.last.as_ref().is_some_and(is_soon) {
+            return None;
+        }
+        let due = self.untold.take()?;
+        self.last = Some(now);
+        Some(due)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Tries {
     known: HashMap<IpAddr, Tried>,
-    /// Those that the log does not have yet, and where the last one was from.
-    untold: Option<(u64, IpAddr)>,
-    told: Option<Instant>,
+    wrong: Told,
+    /// Those from an address that is on no private network.
+    outside: Told,
 }
 
 /// How long the refusal waits when it is an address's nth.
@@ -44,8 +71,7 @@ fn wait(times: u32) -> Duration {
 impl Tries {
     /// Notes one, and says how long its answer waits.
     pub(crate) fn wrong(&mut self, from: IpAddr, now: Instant) -> Duration {
-        let before = self.untold.map_or(0, |(count, _)| count);
-        self.untold = Some((before.saturating_add(1), from));
+        self.wrong.note(from);
         let is_over = |tried: &Tried| now.duration_since(tried.last) >= FORGOTTEN;
         if self.known.len() >= KNOWN && !self.known.contains_key(&from) {
             self.known.retain(|_, tried| !is_over(tried));
@@ -65,20 +91,30 @@ impl Tries {
         wait(tried.times)
     }
 
-    /// The line that is due. The first comes at once, and the next has all of the day after it.
-    pub(crate) fn line(&mut self, now: Instant) -> Option<String> {
-        let is_soon = |told: &Instant| now.duration_since(*told) < DAY;
-        if self.told.as_ref().is_some_and(is_soon) {
-            return None;
-        }
-        let (count, from) = self.untold.take()?;
-        self.told = Some(now);
-        Some(match count {
+    /// Notes one that came from outside the private networks. It got no answer.
+    pub(crate) fn outside(&mut self, from: IpAddr) {
+        self.outside.note(from);
+    }
+
+    /// The lines that are due.
+    pub(crate) fn lines(&mut self, now: Instant) -> Vec<String> {
+        let wrong = self.wrong.due(now).map(|(count, from)| match count {
             1 => format!("refused a request without the token of a device, from {from}"),
             many => format!(
                 "refused {many} requests without the token of a device, the last from {from}"
             ),
-        })
+        });
+        let outside = self.outside.due(now).map(|(count, from)| {
+            let who = match count {
+                1 => format!("a connection from {from}"),
+                many => format!("{many} connections, the last from {from}"),
+            };
+            format!(
+                "closed {who}, which is not on a private network. The port may be open to the \
+                 internet: look at the router"
+            )
+        });
+        wrong.into_iter().chain(outside).collect()
     }
 }
 
@@ -128,12 +164,12 @@ mod tests {
         let mut tries = Tries::default();
         let start = Instant::now();
         let minute = |number: u32| start + SECOND * 60 * number;
-        assert_eq!(tries.line(start), None);
+        assert_eq!(tries.lines(start), Vec::<String>::new());
         let mut lines = Vec::new();
         // One a minute for two days and a half, from two addresses.
         for number in 0..3600 {
             tries.wrong(address(number % 2), minute(number));
-            lines.extend(tries.line(minute(number)));
+            lines.extend(tries.lines(minute(number)));
         }
         let of_a_day =
             "refused 1440 requests without the token of a device, the last from 10.0.0.0";
@@ -146,9 +182,37 @@ mod tests {
             ]
         );
         // What came after the last line is told too, when nobody comes any more.
-        assert_eq!(tries.line(minute(3600)), None);
-        let rest = tries.line(minute(3 * 1440)).unwrap();
-        assert!(rest.starts_with("refused 719 requests"), "{rest}");
-        assert_eq!(tries.line(minute(9 * 1440)), None);
+        assert!(tries.lines(minute(3600)).is_empty());
+        let rest = tries.lines(minute(3 * 1440));
+        assert_eq!(rest.len(), 1);
+        assert!(rest[0].starts_with("refused 719 requests"), "{rest:?}");
+        assert!(tries.lines(minute(9 * 1440)).is_empty());
+    }
+
+    #[test]
+    fn those_from_outside_have_a_line_of_their_own() {
+        let mut tries = Tries::default();
+        let start = Instant::now();
+        let from: IpAddr = "203.0.113.5".parse().unwrap();
+        // The log had its line about wrong tokens today.
+        tries.wrong(address(1), start);
+        assert_eq!(tries.lines(start).len(), 1);
+        let mut lines = Vec::new();
+        for _ in 0..10_000 {
+            tries.outside(from);
+            lines.extend(tries.lines(start + SECOND));
+        }
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].starts_with("closed a connection from 203.0.113.5, which is not"),
+            "{lines:?}"
+        );
+        assert!(lines[0].contains("open to the internet"), "{lines:?}");
+        let next = tries.lines(start + DAY + SECOND);
+        assert!(
+            next[0].starts_with("closed 9999 connections, the last from 203.0.113.5"),
+            "{next:?}"
+        );
+        assert_eq!(next.len(), 1);
     }
 }

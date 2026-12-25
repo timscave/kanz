@@ -36,6 +36,18 @@ struct One {
     _open: oneshot::Sender<()>,
 }
 
+/// What is known of a connection when a device shows its token on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// It is the device's from now on, and is closed when that one is revoked.
+    First,
+    /// It was the device's already.
+    Before,
+    /// It was closed: the device was revoked, or it made room for another. What came by it counts no
+    /// more.
+    Gone,
+}
+
 pub(crate) struct Connections {
     room: Room,
     next: u64,
@@ -98,20 +110,20 @@ impl Connections {
         self.open.remove(&number);
     }
 
-    /// A device has shown its token on it. True the first time.
-    pub(crate) fn is_of(&mut self, number: u64, device: Id) -> bool {
+    /// A device has shown its token on it.
+    pub(crate) fn is_of(&mut self, number: u64, device: Id) -> Shown {
         let Some(one) = self.open.get_mut(&number) else {
-            return false;
+            return Shown::Gone;
         };
         if one.device == Some(device) {
-            return false;
+            return Shown::Before;
         }
         one.device = Some(device);
         let of_it = |one: &One| one.device == Some(device);
         if self.open.values().filter(|one| of_it(one)).count() > self.room.of_a_device {
             self.close_one(|one| of_it(one).then_some(0));
         }
-        true
+        Shown::First
     }
 
     pub(crate) fn refused(&mut self, number: u64) {
@@ -262,8 +274,9 @@ mod tests {
                     }
                     Step::Device(at, device) => {
                         if let Some(at) = picked(at) {
-                            let first = connections.is_of(open[at].0.number, device);
-                            prop_assert_eq!(first, open[at].2 != Some(device));
+                            let shown = connections.is_of(open[at].0.number, device);
+                            let first = open[at].2 != Some(device);
+                            prop_assert_eq!(shown, if first { Shown::First } else { Shown::Before });
                             open[at].2 = Some(device);
                             open.retain_mut(|(one, _, of)| {
                                 let stays = one.is_open();
@@ -276,6 +289,10 @@ mod tests {
                         connections.cut(device);
                         open.retain_mut(|(one, _, of)| {
                             assert_eq!(one.is_open(), *of != Some(device));
+                            if !one.is_open() {
+                                // Something that it sent is still on its way in.
+                                assert_eq!(connections.is_of(one.number, device), Shown::Gone);
+                            }
                             one.is_open()
                         });
                     }

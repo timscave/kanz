@@ -16,10 +16,13 @@ use crate::{State, admin, events, openapi, operations, page};
 /// What a device may ask: to read and to change the budget. **A route that is not in this list is
 /// not at the network address at all**, so one that is added later is closed there until somebody
 /// writes it down here.
-const FOR_DEVICES: [&str; 39] = [
+///
+/// Two of the budget's own are left out. A budget is started on the main server, by somebody who is
+/// at it. And the document of the API is about the address on this computer: it names the operations
+/// on the file and the devices.
+const FOR_DEVICES: [&str; 37] = [
     "GET /v1/snapshot",
     "GET /v1/events",
-    "GET /v1/openapi.json",
     "GET /v1/overview",
     "GET /v1/months/{month}",
     "GET /v1/categories/{category}",
@@ -53,7 +56,6 @@ const FOR_DEVICES: [&str; 39] = [
     "PATCH /v1/loans/{loan}",
     "POST /v1/setup",
     "PATCH /v1/settings",
-    "POST /v1/start",
     "POST /v1/undo",
     "POST /v1/redo",
 ];

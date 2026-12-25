@@ -8,6 +8,9 @@ Every release, newest first. The notes are for the person who uses the app.
   machine that you let in reads and changes this budget. `kanz devices add laptop --to laptop.kanz` writes the
   file that lets one in, and `kanz devices revoke` cuts it off at once. It is closed until you open
   it: `docs/architecture/server.md` says how. Kanz does not encrypt what passes, so the network has to.
+  `kanz status` says whether the address is open.
+- **Revoking an app stops what it had asked already.** A change that was still waiting when you revoked
+  a script or the assistant could be made after it. Now nothing of it is written any more.
 - **The limits in `kanz.toml` are for scripts.** The assistant on your computer has none any more,
   since each of its changes can be undone. If you had set limits for it, write them under
   `[assistant]`.

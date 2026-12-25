@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::Arc;
@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 
 /// The budget: for everyone who has a token.
 const ALL: &str = "owner assistant script device";
+/// What a device does not need: it starts no budget, and the document is about this computer.
+const HERE: &str = "owner assistant script";
 /// The file and the connected apps.
 const TWO: &str = "owner assistant";
 const OWNER: &str = "owner";
@@ -44,7 +46,7 @@ const TABLE: &[(&str, &str)] = &[
     ("POST /v1/months/{month}/fund-targets", ALL),
     ("POST /v1/move-money", ALL),
     ("PUT /v1/note", ALL),
-    ("GET /v1/openapi.json", ALL),
+    ("GET /v1/openapi.json", HERE),
     ("GET /v1/overview", ALL),
     ("POST /v1/redo", ALL),
     ("GET /v1/reports/income", ALL),
@@ -55,7 +57,7 @@ const TABLE: &[(&str, &str)] = &[
     ("GET /v1/setup", ALL),
     ("POST /v1/setup", ALL),
     ("GET /v1/snapshot", ALL),
-    ("POST /v1/start", ALL),
+    ("POST /v1/start", HERE),
     ("GET /v1/titles", ALL),
     ("GET /v1/transactions", ALL),
     ("POST /v1/transactions", ALL),
@@ -288,6 +290,36 @@ fn the_network_is_told_that_kanz_is_there_and_nothing_else() {
     assert!(said.contains("A device cannot do this."), "{said}");
 }
 
+/// An answer without its date.
+fn undated(said: &str) -> String {
+    let lines = said.lines().filter(|line| !line.starts_with("date: "));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn a_stranger_is_told_nothing_of_the_routes() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let wrong = bearer(&new_device_token());
+    let ask = |method, path, token: Option<&str>| {
+        let stream = server.connect(another(), network);
+        let (status, said) = last_answer(stream, &request(method, path, token, ""));
+        assert!(!said.contains("\r\nallow: "), "{method} {path}: {said}");
+        (status, undated(&said))
+    };
+    let nowhere = ask("GET", "/v1/nowhere", None);
+    assert_eq!(nowhere.0, 401);
+    for path in ["/v1/overview", "/v1/undo", "/v1/admin/status", "/", "/v1/x"] {
+        for method in ["GET", "POST", "PUT", "DELETE", "OPTIONS"] {
+            for token in [None, Some(wrong.as_str())] {
+                assert_eq!(ask(method, path, token), nowhere, "{method} {path}");
+            }
+        }
+    }
+    // Another method there says no more.
+    assert_eq!(ask("POST", "/health", None).0, 405);
+}
+
 /// A client of one connection, which stays open.
 struct Open(TcpStream);
 
@@ -409,6 +441,138 @@ fn a_stream_that_starts_as_its_device_is_revoked_ends_too() {
     }
 }
 
+#[test]
+fn a_write_that_waits_is_not_made_once_its_sender_is_revoked() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let from = another();
+    for kind in ["device", "token", "mcp"] {
+        let (id, token, at, revoke) = if kind == "device" {
+            let (id, token) = device(&server.commands, "Laptop");
+            (id, token, network, "devices")
+        } else {
+            let made = server.commands.connect(kind, kind).unwrap();
+            (made.id, made.token, server.here(), "connections")
+        };
+        let get = request("GET", "/v1/overview", Some(&bearer(&token)), "");
+        let asks = || Open(server.connect(from, at)).ask(&get);
+        assert_eq!(asks(), Some(200));
+        let body = json!({"category": "Fuel", "add": 1}).to_string();
+        let write = request("POST", "/v1/assign", Some(&bearer(&token)), &body);
+        let before = server.commands.budget().version;
+        thread::scope(|scope| {
+            // A long write has the budget.
+            let busy = server.commands.store();
+            let writes: Vec<_> = (0..10)
+                .map(|_| {
+                    let mut stream = server.connect(from, at);
+                    stream.write_all(write.as_bytes()).unwrap();
+                    stream
+                })
+                .collect();
+            thread::sleep(SECOND / 5);
+            let owner = scope.spawn(|| {
+                let path = format!("/v1/admin/{revoke}/{id}");
+                server.send("DELETE", &path, &Value::Null);
+            });
+            thread::sleep(SECOND / 5);
+            assert_eq!(
+                asks(),
+                Some(401),
+                "a {kind} is out while the budget is busy"
+            );
+            assert!(
+                !owner.is_finished(),
+                "the write that runs may be of a {kind}"
+            );
+            drop(busy);
+            owner.join().unwrap();
+            for mut one in writes {
+                let mut said = [0; 12];
+                match one.read(&mut said).unwrap_or(0) {
+                    // Its connection was closed when it was revoked.
+                    0 => assert_eq!(kind, "device"),
+                    _ => assert_eq!(&said, b"HTTP/1.1 401", "{kind}"),
+                }
+            }
+            // The work goes on without the connection, so it has some time to do harm.
+            thread::sleep(SECOND / 2);
+            assert_eq!(server.commands.budget().version, before, "{kind}");
+        });
+    }
+}
+
+#[test]
+fn work_from_the_network_leaves_room_for_this_computer() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let (_, token) = device(&server.commands, "Laptop");
+    let from = another();
+    let get = request("GET", "/v1/overview", Some(&bearer(&token)), "");
+    let body = json!({"category": "Fuel", "add": 1}).to_string();
+    let write = request("POST", "/v1/assign", Some(&bearer(&token)), &body);
+    let ask = |what: &str| last_answer(server.connect(from, network), what);
+    assert_eq!(ask(&get).0, 200);
+    let before = server.commands.budget().version;
+
+    let busy = server.commands.store();
+    // Each sends a write and leaves a moment later. The limit on connections holds none of them.
+    let mut open = VecDeque::new();
+    for _ in 0..600 {
+        let mut stream = server.connect(from, network);
+        stream.write_all(write.as_bytes()).unwrap();
+        open.push_back(stream);
+        if open.len() > 40 {
+            open.pop_front();
+        }
+    }
+    let quick = |ask: &dyn Fn() -> (u16, String)| {
+        let start = Instant::now();
+        let answer = ask();
+        // The file is busy until the end of this, so whoever waits for it waits longer.
+        assert!(start.elapsed() < SECOND * 5, "{:?}", start.elapsed());
+        answer
+    };
+    let owners = request("GET", "/v1/overview", Some(&bearer(TOKEN)), "");
+    let here = || last_answer(server.connect(from, server.here()), &owners);
+    assert_eq!(quick(&here).0, 200);
+    // What does not fit is told so, and to come back.
+    let (status, said) = quick(&|| ask(&write));
+    assert_eq!(status, 503, "{said}");
+    assert!(said.contains(r#""code":"busy""#), "{said}");
+    assert!(said.contains("Try again"), "{said}");
+    // Somebody without a token is refused before any of it, and takes no place.
+    let wrong = request(
+        "GET",
+        "/v1/overview",
+        Some(&bearer(&new_device_token())),
+        "",
+    );
+    assert_eq!(quick(&|| ask(&wrong)).0, 401);
+    drop(busy);
+
+    drop(open);
+    // Only the few that had a place are made, and each gives it back.
+    let start = Instant::now();
+    while ask(&write).0 != 200 {
+        assert!(start.elapsed() < SECOND * 10, "no place was given back");
+        thread::sleep(SECOND / 20);
+    }
+    thread::sleep(SECOND / 2);
+    let made = server.commands.budget().version - before;
+    assert!((1..=17).contains(&made), "{made}");
+
+    // One that only listens has no work, however long it stays.
+    let follow = request("GET", "/v1/events", Some(&bearer(&token)), "");
+    let mut streams: Vec<_> = (0..40)
+        .map(|_| Open(server.connect(from, network)))
+        .collect();
+    for stream in &mut streams {
+        assert_eq!(stream.ask(&follow), Some(200));
+    }
+    assert_eq!(ask(&write).0, 200);
+}
+
 /// The lines of the admin log about the network.
 fn logged(server: &Server) -> Vec<String> {
     let log = server.get("/v1/admin/log")["entries"].clone();
@@ -460,6 +624,40 @@ fn a_flood_of_wrong_tokens_does_not_slow_a_device_at_the_same_address() {
     assert!(lines[0].starts_with("Network: refused "), "{lines:?}");
     assert!(lines[0].ends_with(&format!("from {from}")), "{lines:?}");
     assert!(!lines[0].contains("kanz_device_"), "{lines:?}");
+}
+
+/// `::ffff:127.0.0.1` is 127.0.0.1 by another name, which is on no list of private addresses. So a
+/// connection to it from this computer is to Kanz like one from the internet.
+#[test]
+fn whoever_comes_from_outside_gets_no_answer_and_the_owner_is_told_once() {
+    let server = Server::with_the_sample();
+    let listener = tokio::net::TcpListener::bind("[::ffff:127.0.0.1]:0");
+    let listener = server.runtime.block_on(listener).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    server
+        .runtime
+        .spawn(server.api.clone().serve_devices(listener));
+    let at = SocketAddr::from(([127, 0, 0, 1], port));
+    let laptop = bearer(&device(&server.commands, "Laptop").1);
+    for _ in 0..20 {
+        for token in [None, Some(laptop.as_str())] {
+            for path in ["/health", "/v1/overview"] {
+                let ask = request("GET", path, token, "");
+                let answer = last_answer(server.connect([127, 0, 0, 1], at), &ask);
+                assert_eq!(answer, (0, String::new()), "{path}");
+            }
+        }
+    }
+    let start = Instant::now();
+    while logged(&server).is_empty() && start.elapsed() < SECOND * 5 {
+        thread::sleep(SECOND / 20);
+    }
+    thread::sleep(SECOND / 5);
+    let lines = logged(&server);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let says = "Network: closed a connection from ::ffff:127.0.0.1, which is not on a private";
+    assert!(lines[0].starts_with(says), "{lines:?}");
+    assert!(lines[0].contains("open to the internet"), "{lines:?}");
 }
 
 #[test]

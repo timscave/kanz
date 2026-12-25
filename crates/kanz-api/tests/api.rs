@@ -9,9 +9,9 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use common::{Server, TOKEN};
+use common::{Server, TOKEN, device};
 use kanz_commands::admin::ADMIN;
-use kanz_commands::{ALL, Caller};
+use kanz_commands::{ALL, Caller, Who};
 use kanz_core::{Budget, Change, Snapshot};
 use kanz_ops::Method;
 use serde_json::{Value, json};
@@ -374,6 +374,28 @@ fn a_device_is_named_to_nobody_but_the_command_line() {
     ];
     assert_eq!(logged(TOKEN)[..3], of_the_network);
     assert_eq!(logged(&assistant.token), logged(TOKEN)[3..]);
+    // With more lines than are shown it gets as many as anyone, and none is missing between two.
+    for number in 0..600 {
+        let of_the_file = format!("Line {number}");
+        server.commands.log_admin(Who::Owner, &of_the_file).unwrap();
+        server.commands.log_network("refused a request").unwrap();
+    }
+    assert_eq!(logged(TOKEN).len(), 500);
+    let mut shown = logged(&assistant.token);
+    assert_eq!(shown.len(), 500);
+    // The check of the day falls anywhere among them.
+    shown.retain(|line| !line.starts_with("Checked"));
+    for (line, number) in shown.iter().zip((0..600).rev()) {
+        assert_eq!(*line, format!("Line {number}"));
+    }
+    // And no number is missing among those of the apps.
+    let add = json!({"name": "Mine"});
+    let (_, mine) = ask(&assistant.token, "POST", "/v1/admin/connections", &add);
+    assert_eq!(mine["id"], assistant.id + 1);
+    device(&server.commands, "Second");
+    let (_, mine) = ask(&assistant.token, "POST", "/v1/admin/connections", &add);
+    assert_eq!(mine["id"], assistant.id + 2);
+
     // The hash is no token, and what is no hash is refused.
     let (status, _) = ask(&hash, "GET", "/v1/overview", &Value::Null);
     assert_eq!(status, 401);

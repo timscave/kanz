@@ -18,8 +18,9 @@ use kanz_commands::{Caller, Door, Who, is_device_token, token_hash};
 use kanz_ops::{Code, Problem};
 use subtle::ConstantTimeEq;
 
+use crate::connections::Shown;
 use crate::file::Taken;
-use crate::refusal::status;
+use crate::refusal::{Refusal, status};
 use crate::{State, network};
 
 /// Where a request came in. The router of each listener says it, so no request can.
@@ -85,11 +86,17 @@ async fn caller(
                 }));
             }
         }
-        // Anything else is not worth a look into the file.
+        // Anything else is not worth a hash.
         Listener::Network if !is_device_token(token) => return Ok(None),
         Listener::Network => {}
     }
     let hash = token_hash(token);
+    // Nobody without a token takes one of the few places for work, or gets as far as the file.
+    let file = match listener {
+        Listener::Here => file.clone(),
+        Listener::Network if !file.commands.knows_device(&hash) => return Ok(None),
+        Listener::Network => file.clone().at(state.network.place()?),
+    };
     let expected = move |who| matches!(who, Who::Device(_)) == (listener == Listener::Network);
     let who = file
         .run(move |commands| commands.connected(&hash, expected))
@@ -189,11 +196,19 @@ pub(crate) async fn check(
     let look = async |file: &Taken, headers: &HeaderMap| {
         let look = || let_in(&state, listener, file, headers, admin.as_ref());
         let caller = look().await?;
-        match (peer, caller.who) {
+        let (Some(peer), Who::Device(device)) = (peer, caller.who) else {
+            return Ok(caller);
+        };
+        match state.network.is_of(peer, device) {
+            Shown::Before => Ok(caller),
             // Its connection is closed when it is revoked, from here on. It may have been revoked a
             // moment before.
-            (Some(peer), Who::Device(device)) if state.network.is_of(peer, device) => look().await,
-            _ => Ok(caller),
+            Shown::First => look().await,
+            Shown::Gone => {
+                let problem = Problem::new(Code::Busy, "This connection was closed.")
+                    .next("Nothing was done. Try again on another one.");
+                Err((status(problem.code), Json(problem)))
+            }
         }
     };
     let (mut caller, asked_of) = {
@@ -219,10 +234,21 @@ pub(crate) async fn check(
         Err(unread) => return unread.into_response(),
     };
     let mut request = Request::from_parts(parts, Body::from(body));
-    let file = match *request.method() {
+    // Before a turn is waited for: what waits has a place too.
+    let place = match listener {
+        Listener::Here => None,
+        Listener::Network => match state.network.place() {
+            Ok(place) => Some(place),
+            Err(problem) => return Refusal(problem).into_response(),
+        },
+    };
+    let mut file = match *request.method() {
         Method::GET | Method::HEAD => state.file.to_read(),
         _ => state.file.to_write().await,
     };
+    if let Some(place) = place {
+        file = file.at(place);
+    }
     // Another file took its place meanwhile, and the token has to be one of that file.
     if !file.is(&asked_of) {
         caller = match look(&file, request.headers()).await {

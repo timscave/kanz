@@ -13,7 +13,7 @@ use kanz_store::{
 
 use crate::admin::{Backup, Backups};
 use crate::commands::held;
-use crate::{Commands, Now, problem};
+use crate::{Commands, Now, Who, problem};
 
 const KEPT: usize = 30;
 
@@ -63,7 +63,7 @@ pub(crate) fn list(commands: &Commands) -> Result<Backups, Problem> {
 
 /// Makes the backup of the day, checks it, and removes the oldest past the ones kept. `again` makes
 /// it also when there is one.
-pub(crate) fn make(commands: &Commands, again: bool) -> Result<(), Problem> {
+pub(crate) fn make(commands: &Commands, who: Who, again: bool) -> Result<(), Problem> {
     let _alone = held(&commands.backing_up);
     let folder = folder(commands);
     let backup = folder.join(format!("kanz-{}.db", commands.clock().now().today));
@@ -79,7 +79,11 @@ pub(crate) fn make(commands: &Commands, again: bool) -> Result<(), Problem> {
         .and_then(|store| store.check())
         .map_err(problem)?
         .problems;
-    commands.note_check(problems)?;
+    if let Err(refused) = commands.note_check(who, problems) {
+        // One that the log does not have is no backup.
+        let _ = fs::remove_file(&making);
+        return Err(refused);
+    }
     fs::rename(&making, &backup).map_err(fault)?;
     for old in backups_in(&folder).into_iter().skip(KEPT) {
         fs::remove_file(folder.join(old.name)).map_err(fault)?;
@@ -241,6 +245,6 @@ impl Commands {
         if self.budget().settings().is_none() {
             return Ok(());
         }
-        make(self, false)
+        make(self, Who::Owner, false)
     }
 }

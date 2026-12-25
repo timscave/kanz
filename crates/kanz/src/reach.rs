@@ -7,7 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use kanz_api::client::{Address, Client};
+use kanz_api::client::{Address, AtNetwork, Client};
 use kanz_ops::{Code, Problem};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
@@ -39,7 +39,7 @@ const LOOK: Duration = Duration::from_millis(20);
 pub(crate) struct Near {
     pub(crate) client: Client,
     /// Where devices reach the server that has it.
-    pub(crate) network: Option<String>,
+    pub(crate) network: Option<AtNetwork>,
     own: Option<Own>,
 }
 

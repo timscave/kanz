@@ -1,5 +1,6 @@
 //! Runs the operations on one budget: reads side by side, writes one at a time.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
@@ -8,7 +9,8 @@ use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
 use kanz_store::log::{self, ApplicationHead, Words};
 use kanz_store::{
     Act, ApplicationKind, Applied, Asked, ChangeHead, Connected, Entry, How, Keyed, Machine, Made,
-    Outcome, Store, StoreError, find_connection, open_here, open_reader,
+    Outcome, Store, StoreError, device_hashes, find_connection, is_connected, open_here,
+    open_reader,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -144,8 +146,11 @@ pub struct Commands {
     /// What History is searched by.
     words: Mutex<Words>,
     follower: RwLock<Option<Follower>>,
-    /// Ends what a device has open.
+    /// Ends what a connection has open.
     when_revoked: RwLock<Option<WhenRevoked>>,
+    /// The hash of the token of each device, and its number: all that is needed to say no to somebody
+    /// on the network. Who is let in is always looked up in the file.
+    devices: RwLock<HashMap<String, Id>>,
     /// The day interest was last looked at.
     looked: Mutex<Option<Date>>,
     /// One backup is made at a time.
@@ -183,6 +188,8 @@ impl Commands {
     /// Opens the budget file of this machine and its `queue.db`, and makes them when there are none.
     pub fn open(path: &Path, clock: Clock, limits: Limits) -> Result<Self, Problem> {
         let (machine, store) = open_here(path, &clock.now().name()).map_err(problem)?;
+        let devices = device_hashes(&machine).map_err(problem)?;
+        let devices = devices.into_iter().collect();
         Ok(Self {
             path: path.to_owned(),
             clock,
@@ -197,6 +204,7 @@ impl Commands {
             readers: Mutex::new(Vec::new()),
             follower: RwLock::new(None),
             when_revoked: RwLock::new(None),
+            devices: RwLock::new(devices),
             looked: Mutex::new(None),
             backing_up: Mutex::new(()),
         })
@@ -224,8 +232,8 @@ impl Commands {
         *following = Some(Box::new(follower));
     }
 
-    /// Tells the number of each device that is revoked, as soon as it is, so that what it has open can
-    /// be ended. There is one who is told, and another takes its place.
+    /// Tells the number of each connection that is revoked, whatever its kind and as soon as it is, so
+    /// that what it has open can be ended. There is one who is told, and another takes its place.
     pub fn when_revoked(&self, told: impl Fn(Id) + Send + Sync + 'static) {
         let mut when = self
             .when_revoked
@@ -234,14 +242,77 @@ impl Commands {
         *when = Some(Box::new(told));
     }
 
-    pub(crate) fn tell_revoked(&self, device: Id) {
+    /// The store, for something that `who` asked. Whoever waits for it may be revoked meanwhile, and
+    /// was let in before that. So the machine is asked again here. One that is revoked a moment later
+    /// has this write done before that is answered: see [`Self::cutting`].
+    pub(crate) fn store_for(&self, who: Who) -> Result<MutexGuard<'_, Store>, Problem> {
+        let store = held(&self.store);
+        drop(self.machine_for(who)?);
+        Ok(store)
+    }
+
+    /// What belongs to the machine, for something that `who` asked and that changes no budget. No
+    /// write of the budget holds it up.
+    pub(crate) fn machine_for(&self, who: Who) -> Result<MutexGuard<'_, Machine>, Problem> {
+        let machine = held(&self.machine);
+        if let Some(id) = who.connection()
+            && !is_connected(&machine, id).map_err(problem)?
+        {
+            return Err(Problem::new(Code::Unauthorized, "This token was revoked.")
+                .next("Nothing was changed."));
+        }
+        Ok(machine)
+    }
+
+    /// Runs what cuts somebody off with [`Self::cut`], for something that `who` asked. They are out
+    /// when it has run, however busy the budget is. Then it waits for the write that runs, which may
+    /// be one of theirs: nothing of them is written once they are said to be out.
+    pub(crate) fn cutting<T>(
+        &self,
+        who: Who,
+        run: impl FnOnce(&Machine) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
+        // The machine is let go before the store is waited for, or two could wait for each other.
+        let done = run(&*self.machine_for(who)?);
+        drop(held(&self.store));
+        done
+    }
+
+    /// Cuts a connection off, whatever its kind: the only way to do it while a budget is served. What
+    /// it has open ends now, and what it has waiting is refused by [`Self::store_for`]. False when it
+    /// was cut off already.
+    pub(crate) fn cut(&self, machine: &Machine, id: Id, at: i64) -> Result<bool, Problem> {
+        if !machine.revoke_connection(id, at).map_err(problem)? {
+            return Ok(false);
+        }
+        self.devices
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, device| *device != id);
         let when = self
             .when_revoked
             .read()
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(told) = &*when {
-            told(device);
+            told(id);
         }
+        Ok(true)
+    }
+
+    /// Notes the token of a device that was let in.
+    pub(crate) fn know_device(&self, token_hash: &str, id: Id) {
+        self.devices
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(token_hash.to_owned(), id);
+    }
+
+    /// Whether a token may be one of a device, by its hash and without a look into the file.
+    pub fn knows_device(&self, token_hash: &str) -> bool {
+        self.devices
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(token_hash)
     }
 
     /// Does now what the first request would wait for, and finds out whether the file can be read:
@@ -267,7 +338,8 @@ impl Commands {
         held(&self.store)
     }
 
-    /// What belongs to this machine: who may connect, and the admin log. It holds up no write.
+    /// What belongs to this machine: who may connect, and the admin log. For a moment only, since
+    /// each write of a connected app asks it. Never take the store while it is held.
     pub fn machine(&self) -> impl std::ops::Deref<Target = Machine> + '_ {
         held(&self.machine)
     }
@@ -432,7 +504,7 @@ impl Commands {
     ) -> Result<Value, Problem> {
         let envelope = Envelope::take(&mut input)?;
         let asked = input.to_string();
-        let mut store = held(&self.store);
+        let mut store = self.store_for(caller.who)?;
         if let Some(answer) = again(&store, &envelope, &request(name, &asked))? {
             return to_value(&answer);
         }
@@ -548,7 +620,7 @@ impl Commands {
         let undo = name == "undo";
         let envelope = Envelope::take(&mut input)?;
         let asked = input.to_string();
-        let mut store = held(&self.store);
+        let mut store = self.store_for(caller.who)?;
         if let Some(answer) = again(&store, &envelope, &request(name, &asked))? {
             return to_value(&answer);
         }

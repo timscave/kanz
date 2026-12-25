@@ -52,14 +52,17 @@ parts of a split have a note of their own, the `memo` of a line.
 
 1. The fields every write takes (`dry_run`, `idempotency_key`, `reason`, `based_on`, `patch`) are
    taken out of its input.
-2. A key that was used for the same request answers with the first result. For another request it is
+2. It waits for the store, and who asks is looked up again there. Whoever was revoked meanwhile is
+   refused, and nothing of theirs is written. `Commands::store_for` does it, for the operations on the
+   file too.
+3. A key that was used for the same request answers with the first result. For another request it is
    refused.
-3. The write is planned. For a script the plan is held against its limits: 5 000.00 moved,
+4. The write is planned. For a script the plan is held against its limits: 5 000.00 moved,
    50 lines, 120 changes an hour. The owner and a device of the owner's have none, and the assistant
    the ones the owner sets.
-4. The budget with the plan applied is compared with the budget now. That is the `effect`: Ready to
+5. The budget with the plan applied is compared with the budget now. That is the `effect`: Ready to
    assign, each category's Available and each account's balance, before and after.
-5. A dry run stops here. Otherwise the store commits it, and its follower gets the patch. There is
+6. A dry run stops here. Otherwise the store commits it, and its follower gets the patch. There is
    one follower: the event stream of the server that has the file.
 
 Writes run one at a time. Reads run beside them, on a read-only connection and the budget of the

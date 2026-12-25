@@ -14,7 +14,7 @@ use serde_json::json;
 use zip::write::SimpleFileOptions;
 
 use crate::commands::held;
-use crate::{Caller, Commands, problem};
+use crate::{Caller, Commands, Who, problem};
 
 /// How an export is written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -48,8 +48,8 @@ fn archive(files: Vec<(&'static str, Vec<u8>)>) -> zip::result::ZipResult<Vec<u8
 
 impl Export {
     /// Notes in the admin log that it was taken out. Call it once it was.
-    pub fn log(&self, commands: &Commands) -> Result<(), Problem> {
-        commands.log_admin(&format!("Exported everything as {}", self.word))
+    pub fn log(&self, commands: &Commands, who: Who) -> Result<(), Problem> {
+        commands.log_admin(who, &format!("Exported everything as {}", self.word))
     }
 }
 

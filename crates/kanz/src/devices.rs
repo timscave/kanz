@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Arg, ArgMatches, Command};
 use kanz_commands::{new_device_token, token_hash};
-use kanz_ops::Problem;
+use kanz_ops::{Code, Problem};
 use serde_json::{Value, json};
 
 use crate::admin::ask;
@@ -49,6 +49,11 @@ pub(crate) fn command() -> Command {
         )
 }
 
+/// Whether nobody but the owner of a file can read it. A disk may not keep what was asked of it.
+fn is_for_its_owner(file: &File) -> std::io::Result<bool> {
+    Ok(file.metadata()?.permissions().mode() & 0o077 == 0)
+}
+
 /// The file for a device, which goes again when it was of no use.
 struct Made {
     path: PathBuf,
@@ -72,8 +77,7 @@ impl Made {
             keep: false,
         };
         // Looked at before anything secret is in it.
-        let mode = made.file.metadata().map_err(fault)?.permissions().mode();
-        if mode & 0o077 != 0 {
+        if !is_for_its_owner(&made.file).map_err(fault)? {
             return Err(Problem::refused(format!(
                 "Others could read {}: its disk does not keep who may read a file.",
                 path.display()
@@ -103,9 +107,9 @@ impl Drop for Made {
 fn add(place: &Place, name: &str, to: &Path) -> Result<Value, Stop> {
     let near = Near::reach(place)?;
     let written = settings::read(place)?.network.map(network::url);
-    // What a server has opened counts, and it may have it from its command line.
-    let opened = near.network.clone();
-    let Some(address) = opened.clone().or(written) else {
+    // What a server has counts, and it may have it from its command line.
+    let here = near.network.as_ref();
+    let Some(address) = here.map(|here| here.url.clone()).or(written) else {
         return Err(Problem::refused(
             "This budget has no address on a network yet, so no device could reach it.",
         )
@@ -121,19 +125,41 @@ fn add(place: &Place, name: &str, to: &Path) -> Result<Value, Stop> {
     made.write(&json!({
         "kanz": "device", "name": name.trim(), "address": address, "token": token,
     }))?;
-    let mut answer = ask(
+    let added = ask(
         &near,
         "add_device",
         json!({"name": name, "token_hash": hash}),
-    )?;
+    );
+    let mut answer = added.map_err(|problem| match problem.code {
+        // It may have been done, and only the answer was lost. The file for it is gone either way.
+        Code::Internal => problem.next(format!(
+            "The device may be in the list all the same, and nothing can use it. Look at kanz \
+             devices list. If {} is there, revoke that one first. Then add it again.",
+            name.trim()
+        )),
+        _ => problem,
+    })?;
     made.keep = true;
     answer["address"] = json!(address);
+    answer["address_open"] = json!(here.is_some_and(|here| here.open));
     answer["file"] = json!(made.path);
     let mut next = "The file opens the whole budget. Bring it to that machine, and delete it once \
                     the machine is connected."
         .to_owned();
-    if near.has_a_server() && opened.is_none() {
-        next.push_str(" The server that runs has no address on a network yet: start it again.");
+    match here {
+        Some(here) if here.open => {}
+        Some(here) => {
+            let why = here.why.as_deref().unwrap_or("it could not be opened");
+            next = format!(
+                "Kanz does not answer at {address} yet: {why}. Another program may, and a machine \
+                 with this file would send it the token. So wait until kanz status says that the \
+                 address is open. {next}"
+            );
+        }
+        None if near.has_a_server() => {
+            next.push_str(" The server that runs has no address on a network yet: start it again.");
+        }
+        None => next.push_str(" The address is closed now, and kanz serve opens it."),
     }
     answer["next"] = json!(next);
     Ok(answer)
@@ -165,4 +191,31 @@ pub(crate) fn run(place: &Place, given: &ArgMatches) -> Result<Option<Value>, St
         }
         _ => return Ok(None),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_others_could_read_is_not_taken() {
+        let folder = tempfile::tempdir().unwrap();
+        for (mode, taken) in [
+            (0o600, true),
+            (0o400, true),
+            (0o644, false),
+            (0o640, false),
+            (0o604, false),
+            (0o620, false),
+        ] {
+            let file = File::create(folder.path().join(format!("{mode:o}"))).unwrap();
+            // As on a disk that gives every file the same mode, whatever was asked.
+            file.set_permissions(std::fs::Permissions::from_mode(mode))
+                .unwrap();
+            assert_eq!(is_for_its_owner(&file).unwrap(), taken, "{mode:o}");
+        }
+        let made = folder.path().join("laptop.kanz");
+        assert!(Made::new(&made).is_ok());
+        assert!(!made.exists(), "it was not kept");
+    }
 }

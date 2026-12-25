@@ -2,6 +2,7 @@
 
 use std::future::Future;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -79,6 +80,14 @@ pub(crate) fn open(
     })
 }
 
+/// Writes `server.json`: how this computer reaches the server, and whether the owner's others can.
+fn write(file: &Path, address: &Address) -> Result<(), Problem> {
+    let written = serde_json::to_string(address)
+        .map_err(|error| failed("The address cannot be written", error))?;
+    write_private(file, &written)
+        .map_err(|error| failed(format!("{} cannot be written", file.display()), error))
+}
+
 /// Ends when the system asks this process to.
 fn asked_to_stop() -> std::io::Result<impl Future<Output = ()> + Send> {
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -113,7 +122,10 @@ pub(crate) fn serve(place: &Place, asked_for: &Asked) -> Result<(), Stop> {
     let settings = settings::read(place)?;
     let network = asked_for.network.or(settings.network);
     let mut opened = open(place, lock, settings.limits, asked_for.port, &runtime)?;
-    opened.address.network = network.map(network::url);
+    let network = network.map(|at| (at, runtime.block_on(TcpListener::bind(at))));
+    opened.address.network = network
+        .as_ref()
+        .map(|(at, tried)| network::state(*at, tried));
     let unused = opened.api.unused_for(UNUSED);
     let quit_when_unused = asked_for.quit_when_unused;
     let until = async move {
@@ -122,17 +134,32 @@ pub(crate) fn serve(place: &Place, asked_for: &Asked) -> Result<(), Stop> {
             () = unused, if quit_when_unused => {}
         }
     };
-    let written = serde_json::to_string(&opened.address)
-        .map_err(|error| failed("The address cannot be written", error))?;
     let file = place.address_file();
-    write_private(&file, &written)
-        .map_err(|error| failed(format!("{} cannot be written", file.display()), error))?;
+    write(&file, &opened.address)?;
     println!(
         "Kanz has the budget in {} at {}. Ctrl C stops it.",
         place.folder().display(),
         opened.address.url
     );
-    let devices = network.map(|at| runtime.spawn(network::serve(opened.api.clone(), at)));
+    let devices = network.map(|(at, tried)| {
+        let (file, address) = (file.clone(), opened.address.clone());
+        runtime.spawn(network::serve(
+            opened.api.clone(),
+            at,
+            tried,
+            move |state| {
+                let network = Some(state.clone());
+                // Without it the file goes on to say that it is not open, which harms nobody.
+                let _ = write(
+                    &file,
+                    &Address {
+                        network,
+                        ..address.clone()
+                    },
+                );
+            },
+        ))
+    });
     let served = runtime.block_on(opened.api.serve(opened.listener, until));
     if let Some(devices) = devices {
         let _ = runtime.block_on(devices);

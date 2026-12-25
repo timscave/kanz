@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -129,12 +129,18 @@ fn a_device_gets_a_file_and_is_cut_off_again() {
         "--allow-remote",
     ]);
     let address = kanz.address();
-    assert_eq!(address["network"], network);
+    let open = json!({"url": network, "open": true});
+    assert_eq!(address["network"], open);
     assert_ne!(
         address["port"], port,
         "this computer has a listener of its own"
     );
-    assert_eq!(kanz.ask(&["status"])["server"]["network"], network);
+    assert_eq!(kanz.ask(&["status"])["server"]["network"], open);
+    let said = kanz.run(&["status"]).out;
+    assert!(
+        said.contains(&network) && said.contains("Open  yes"),
+        "{said}"
+    );
 
     let file = kanz.data().with_file_name("laptop.kanz");
     let add = ["devices", "add", " Laptop ", "--to", "laptop.kanz"];
@@ -145,6 +151,7 @@ fn a_device_gets_a_file_and_is_cut_off_again() {
         "{made:?}"
     );
     assert!(made.out.contains(file.to_str().unwrap()), "{made:?}");
+    assert!(!made.out.contains("does not answer"), "{made:?}");
     let mode = std::fs::metadata(&file).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     let content = std::fs::read_to_string(&file).unwrap();
@@ -239,12 +246,40 @@ fn an_address_that_is_not_there_yet_is_opened_later() {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut serving = Serving(command.spawn().unwrap());
     wait(|| kanz.file("server.json").exists());
-    // This computer has the budget meanwhile, and a device can be let in.
+    // This computer has the budget meanwhile, and a device can be let in. Both commands say that it
+    // is something else that answers there now, which would get the token.
     kanz.ask(&["get-overview"]);
-    kanz.ask(&["devices", "add", "Laptop", "--to", "laptop.kanz"]);
+    let network = || kanz.ask(&["status"])["server"]["network"].clone();
+    let closed = network();
+    assert_eq!(
+        (&closed["open"], &closed["url"]),
+        (&json!(false), &json!(format!("http://{at}")))
+    );
+    assert!(
+        closed["why"].as_str().unwrap().contains("in use"),
+        "{closed}"
+    );
+    let made = kanz.ask(&["devices", "add", "Laptop", "--to", "laptop.kanz"]);
+    assert_eq!(made["address_open"], false);
+    let next = made["next"].as_str().unwrap();
+    assert!(
+        next.starts_with(&format!("Kanz does not answer at http://{at} yet: ")),
+        "{next}"
+    );
+    assert!(next.contains("would send it the token"), "{next}");
     let laptop = Laptop::with(&kanz.data().with_file_name("laptop.kanz"));
     drop(first);
     wait(|| laptop.reaches_it());
+    assert_eq!(
+        network(),
+        json!({"url": format!("http://{at}"), "open": true})
+    );
+    let made = kanz.ask(&["devices", "add", "Desk", "--to", "desk.kanz"]);
+    assert_eq!(made["address_open"], true);
+    assert!(
+        made["next"].as_str().unwrap().starts_with("The file opens"),
+        "{made}"
+    );
 
     ask_to_stop(&serving.0.id().to_string());
     assert!(ended(&mut serving.0).success());
@@ -292,8 +327,51 @@ fn a_device_needs_an_address_to_come_to() {
     drop(serving);
     std::fs::remove_file(&file).unwrap();
     let made = kanz.ask(&add);
+    let next = made["next"].as_str().unwrap();
+    assert!(!next.contains("start it again"), "{made}");
     assert!(
-        !made["next"].as_str().unwrap().contains("start it again"),
+        next.contains("closed now, and kanz serve opens it"),
         "{made}"
     );
+    assert_eq!(made["address_open"], false);
+}
+
+/// A server that does what it is asked and is cut off before it says so.
+#[test]
+fn a_device_whose_answer_was_lost_is_looked_for_first() {
+    let kanz = Kanz::with_the_sample();
+    settings(&kanz, "host = \"127.0.0.1\"\nallow_remote = true");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    // It says that it is this process, which runs for as long as it is needed.
+    let pid = std::process::id();
+    let address = json!({
+        "pid": pid, "port": 1, "url": url, "token": "of the launch",
+        "version": env!("CARGO_PKG_VERSION"),
+    });
+    std::fs::write(kanz.file("server.json"), address.to_string()).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut asked = Vec::new();
+            while !asked.windows(4).any(|part| part == b"\r\n\r\n") {
+                let mut part = [0; 1024];
+                let read = stream.read(&mut part).unwrap();
+                asked.extend(&part[..read]);
+            }
+            if asked.starts_with(b"GET /health") {
+                let health = json!({"app": "kanz", "pid": pid}).to_string();
+                let length = health.len();
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{health}"
+                );
+                stream.write_all(answer.as_bytes()).unwrap();
+            }
+        }
+    });
+    let lost = kanz.run(&["devices", "add", "Laptop", "--to", "laptop.kanz"]);
+    assert_eq!(lost.code, 1, "{lost:?}");
+    assert!(lost.err.contains("Look at kanz devices list"), "{lost:?}");
+    assert!(lost.err.contains("revoke that one first"), "{lost:?}");
+    assert!(!kanz.data().with_file_name("laptop.kanz").exists());
 }

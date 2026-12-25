@@ -5,6 +5,7 @@ use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
+use kanz_api::client::AtNetwork;
 use kanz_api::{Api, is_private};
 use kanz_ops::Problem;
 use tokio::net::TcpListener;
@@ -55,26 +56,44 @@ pub(crate) fn url(at: SocketAddr) -> String {
     format!("http://{at}")
 }
 
-/// Answers the devices until the server stops. A service may start before the network does, so an
-/// address that cannot be opened is tried again. The rest of the server does not wait for it.
-pub(crate) async fn serve(api: Api, at: SocketAddr) {
+/// The address as `server.json` has it once it was tried.
+pub(crate) fn state(at: SocketAddr, tried: &std::io::Result<TcpListener>) -> AtNetwork {
+    AtNetwork {
+        url: url(at),
+        open: tried.is_ok(),
+        why: tried.as_ref().err().map(ToString::to_string),
+    }
+}
+
+/// Answers the devices until the server stops. `tried` is how the first try to open the address
+/// ended. A service may start before the network does, so it is tried again. The rest of the server
+/// does not wait for it. `changed` is told what there is to say of the address from then on.
+pub(crate) async fn serve(
+    api: Api,
+    at: SocketAddr,
+    mut tried: std::io::Result<TcpListener>,
+    changed: impl Fn(&AtNetwork),
+) {
+    if let Err(error) = &tried {
+        // Whoever started it may be gone, which is no failure.
+        let _ = writeln!(
+            std::io::stderr(),
+            "Your devices cannot reach the budget at {at} yet: {error}. Kanz goes on trying."
+        );
+    }
+    let mut said = state(at, &tried);
     let open = async {
-        let mut told = false;
         loop {
-            match TcpListener::bind(at).await {
-                Ok(listener) => break listener,
-                Err(error) if !told => {
-                    told = true;
-                    // Whoever started it may be gone, which is no failure.
-                    let _ = writeln!(
-                        std::io::stderr(),
-                        "Your devices cannot reach the budget at {at} yet: {error}. Kanz goes on \
-                         trying."
-                    );
-                }
-                Err(_) => {}
+            if let Ok(listener) = tried {
+                break listener;
             }
             tokio::time::sleep(AGAIN).await;
+            tried = TcpListener::bind(at).await;
+            let now = state(at, &tried);
+            if now != said {
+                changed(&now);
+                said = now;
+            }
         }
     };
     let listener = tokio::select! {

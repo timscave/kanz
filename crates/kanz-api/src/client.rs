@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use kanz_ops::{Code, Definition, Method, Problem};
+use kanz_ops::{Code, Definition, Method, OPENED, Problem};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ureq::http::Request;
@@ -39,6 +39,13 @@ pub struct Client {
     token: String,
     /// What it says it is: `cli` or `mcp`.
     door: &'static str,
+}
+
+/// What the server said.
+struct Heard {
+    body: Result<Vec<u8>, Problem>,
+    /// Which file it is of, `Kanz-Opened`. Nothing when the server did not say.
+    opened: Option<String>,
 }
 
 /// Everything but letters, digits and `-._~`, as `%20`.
@@ -97,6 +104,16 @@ impl Client {
 
     /// Sends a request and gives the body of the answer.
     pub fn ask(&self, method: &str, path: &str, body: Vec<u8>) -> Result<Vec<u8>, Problem> {
+        self.hear(method, path, body, None)?.body
+    }
+
+    fn hear(
+        &self,
+        method: &str,
+        path: &str,
+        body: Vec<u8>,
+        made_for: Option<&str>,
+    ) -> Result<Heard, Problem> {
         let lost = |error: ureq::Error| {
             Problem::new(
                 Code::Internal,
@@ -104,36 +121,53 @@ impl Client {
             )
             .next("Try again. kanz status says whether it runs.")
         };
-        let request = Request::builder()
+        let mut request = Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.url))
             .header("authorization", format!("Bearer {}", self.token))
             .header("content-type", "application/json")
-            .header("kanz-door", self.door)
-            .body(body)
-            .map_err(|error| lost(error.into()))?;
+            .header("kanz-door", self.door);
+        if let Some(opened) = made_for {
+            request = request.header(OPENED, opened);
+        }
+        let request = request.body(body).map_err(|error| lost(error.into()))?;
         let mut answer = self.agent.run(request).map_err(lost)?;
+        let opened = answer.headers().get(OPENED);
+        let opened = opened.and_then(|opened| Some(opened.to_str().ok()?.to_owned()));
         let content = answer
             .body_mut()
             .with_config()
             .limit(1 << 30)
             .read_to_vec()
             .map_err(lost)?;
-        if answer.status().is_success() {
-            return Ok(content);
-        }
-        Err(serde_json::from_slice(&content).unwrap_or_else(|_| {
-            let status = answer.status();
-            Problem::new(Code::Internal, format!("The server answered {status}."))
-        }))
+        let body = if answer.status().is_success() {
+            Ok(content)
+        } else {
+            Err(serde_json::from_slice(&content).unwrap_or_else(|_| {
+                let status = answer.status();
+                Problem::new(Code::Internal, format!("The server answered {status}."))
+            }))
+        };
+        Ok(Heard { body, opened })
     }
 
-    /// Runs an operation at its route, each field where the route has it.
+    /// Runs an operation at its route, on the file that is served when it comes there.
     pub fn run(
         &self,
         definition: &Definition,
-        mut input: Map<String, Value>,
+        input: Map<String, Value>,
     ) -> Result<Value, Problem> {
+        Ok(self.run_for(None, definition, input)?.0)
+    }
+
+    /// Runs an operation at its route, each field where the route has it. `made_for` is the
+    /// `Kanz-Opened` that its numbers are of. The one of the answer comes with it.
+    pub fn run_for(
+        &self,
+        made_for: Option<&str>,
+        definition: &Definition,
+        mut input: Map<String, Value>,
+    ) -> Result<(Value, Option<String>), Problem> {
         let mut path = String::from("/v1");
         for part in definition.path.split('/').skip(1) {
             path.push('/');
@@ -165,9 +199,10 @@ impl Client {
         } else {
             Value::Object(input).to_string().into_bytes()
         };
-        let answer = self.ask(definition.method.word(), &path, body)?;
-        serde_json::from_slice(&answer).map_err(|error| {
+        let heard = self.hear(definition.method.word(), &path, body, made_for)?;
+        let answer = serde_json::from_slice(&heard.body?).map_err(|error| {
             Problem::new(Code::Internal, format!("The answer is not JSON: {error}."))
-        })
+        })?;
+        Ok((answer, heard.opened))
     }
 }

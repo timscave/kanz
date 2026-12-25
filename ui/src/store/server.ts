@@ -4,9 +4,23 @@ export type Operation = keyof typeof ROUTES;
 export type Input = Readonly<Record<string, unknown>>;
 
 /** What a server answers. A connection that is lost is no answer, but an error. */
-export type Reply =
+export type Reply = {
+  /** The opening of a file that it is of. */
+  readonly opened?: string | undefined;
+} & (
   | { readonly result: unknown; readonly problem?: undefined }
-  | { readonly problem: Problem; readonly result?: undefined };
+  | { readonly problem: Problem; readonly result?: undefined }
+);
+
+/** A budget as it came, not read yet. */
+export interface Loaded {
+  /**
+   * Which opening of a budget file it is of, as `<history>-<random>`. The server may change to another
+   * file. A number stands for the same record for as long as the first part is the same.
+   */
+  readonly opened: string;
+  readonly start: Uint8Array;
+}
 
 /** What comes while the event stream is followed. */
 export interface Follower {
@@ -21,10 +35,11 @@ export interface Follower {
 
 /** What the store asks of the server that holds the budget. */
 export interface Server {
-  readonly snapshot: () => Promise<Uint8Array>;
-  /** Follows the changes after a version, until the function it gives back is called. */
-  readonly follow: (after: number, follower: Follower) => () => void;
-  readonly call: (name: Operation, input: Input) => Promise<Reply>;
+  readonly snapshot: () => Promise<Loaded>;
+  /** Follows the changes after a version of a file, until the function it gives back is called. */
+  readonly follow: (after: number, opened: string, follower: Follower) => () => void;
+  /** `opened` is the file that the numbers of a write are of. */
+  readonly call: (name: Operation, input: Input, opened?: string) => Promise<Reply>;
 }
 
 const isProblem = (body: unknown): body is Problem =>
@@ -59,36 +74,36 @@ const LONGEST_WAIT = 4000;
 export const waitBefore = (tries: number): number =>
   Math.min(FIRST_WAIT * 2 ** Math.max(0, tries - 1), LONGEST_WAIT);
 
-/** Which opening of a budget file the snapshot was of: the server may change to another file. */
-let opened = "";
+const OPENED = "kanz-opened";
 
 /** `kanz serve`, at the address the page came from. Whoever hosts the page adds the token (D4). */
 export const httpServer: Server = {
   async snapshot() {
     const response = await fetch("/v1/snapshot");
     if (!response.ok) throw new Error(`The budget cannot be loaded: ${response.status}`);
-    opened = response.headers.get("kanz-opened") ?? "";
-    return new Uint8Array(await response.arrayBuffer());
+    const opened = response.headers.get(OPENED) ?? "";
+    return { opened, start: new Uint8Array(await response.arrayBuffer()) };
   },
 
-  async call(name, input) {
+  async call(name, input, madeFor) {
     const { method } = ROUTES[name];
     const { path, rest } = route(name, input);
     const response = await (method === "GET"
       ? fetch(path + query(rest))
       : fetch(path, {
           method,
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", ...(madeFor && { [OPENED]: madeFor }) },
           body: JSON.stringify(rest),
         }));
     // What is no answer of Kanz (a proxy with no server behind it) counts as a lost connection.
     const body: unknown = await response.json();
-    if (response.ok) return { result: body };
-    if (isProblem(body)) return { problem: body };
+    const opened = response.headers.get(OPENED) ?? undefined;
+    if (response.ok) return { result: body, opened };
+    if (isProblem(body)) return { problem: body, opened };
     throw new Error(`${name} got no answer: ${response.status}`);
   },
 
-  follow(after, follower) {
+  follow(after, opened, follower) {
     let version = after;
     const file = opened && `&opened=${opened}`;
     let tries = 0;

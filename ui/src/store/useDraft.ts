@@ -15,11 +15,13 @@ export interface Draft<Fields extends object> {
 }
 
 /**
- * What is typed in a form, kept when it closes until it is saved or cleared. The `name` says which
- * form it is, and of what: give the component the same `key`.
+ * What is typed in a form, kept when it closes until it is saved or cleared. The `form` says which
+ * form it is, and of what: give the component the same `key`. It stays with the budget it was typed
+ * for: in another one, a number may stand for another record.
  */
-export function useDraft<Fields extends object>(name: string): Draft<Fields> {
+export function useDraft<Fields extends object>(form: string): Draft<Fields> {
   const store = useStore();
+  const [name] = useState(() => `${store.status().history} ${form}`);
   const [all] = useState(() => {
     const found = kept.get(store) ?? new Map<string, object>();
     kept.set(store, found);

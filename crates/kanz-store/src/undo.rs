@@ -403,6 +403,18 @@ impl Store {
         self.outcome(self.plan_redo(change)?)
     }
 
+    /// What a change did to each record, the last time it did or undid it: what is taken back when it
+    /// is undone, and put back when it is redone.
+    pub fn did(&self, change: Id) -> Result<Vec<Change>> {
+        let head = log::head(&self.connection, change)?;
+        let version = if head.applied {
+            self.did_at(&head)?
+        } else {
+            head.version
+        };
+        log::rows(&self.connection, version)
+    }
+
     /// The changes made since that stand in the way of undoing this one, newest first.
     pub fn dependents(&self, change: Id) -> Result<Vec<ChangeHead>> {
         match self.plan_undo(change, How::Alone, usize::MAX) {

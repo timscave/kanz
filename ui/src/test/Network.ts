@@ -1,5 +1,5 @@
 import type { Rules } from "../store/rules";
-import type { Follower, Input, Operation, Reply, Server } from "../store/server";
+import type { Follower, Input, Loaded, Operation, Reply, Server } from "../store/server";
 
 interface Request {
   /** Runs it on the server, once it gets there. */
@@ -14,16 +14,27 @@ interface Published {
   readonly version: number;
 }
 
+/** What `kanz_ops::replaced` says. */
+const REPLACED = "The budget was replaced by another one in the meantime.";
+const historyOf = (opened: string) => opened.split("-")[0];
+
 /**
  * A server with a network in front of it where nothing moves by itself: the test says what arrives,
  * what is lost and when. The server is the stand-in of the mock mode, so it runs the real rules.
  */
 export class Network implements Server {
-  /** The budget at each version it ever had. */
-  readonly history = new Map<number, string>();
+  /** The budget at each version it ever had, by the file and the version. */
+  readonly history = new Map<string, string>();
   readonly #rules: Rules;
   readonly #requests: Request[] = [];
-  #stream: { after: number; readonly follower: Follower; open: boolean } | undefined;
+  /** The keys of the writes that were done on this history. */
+  #keys = new Set<unknown>();
+  /** How many histories there were, and how many files. */
+  #histories = 1;
+  #files = 1;
+  #stream:
+    | { after: number; readonly opened: string; readonly follower: Follower; open: boolean }
+    | undefined;
 
   constructor(rules: Rules, start: object) {
     this.#rules = rules;
@@ -33,12 +44,12 @@ export class Network implements Server {
 
   // ---- What the store sees ----
 
-  readonly snapshot = (): Promise<Uint8Array> => this.#ask(() => this.bytes());
-  readonly call = (name: Operation, input: Input): Promise<Reply> =>
-    this.#ask(() => this.write(name, input));
+  readonly snapshot = (): Promise<Loaded> => this.#ask(() => this.loaded());
+  readonly call = (name: Operation, input: Input, opened?: string): Promise<Reply> =>
+    this.#ask(() => this.write(name, input, opened));
 
-  readonly follow = (after: number, follower: Follower): (() => void) => {
-    const stream = { after, follower, open: false };
+  readonly follow = (after: number, opened: string, follower: Follower): (() => void) => {
+    const stream = { after, opened, follower, open: false };
     this.#stream = stream;
     return () => {
       if (this.#stream === stream) this.#stream = undefined;
@@ -53,12 +64,38 @@ export class Network implements Server {
 
   // ---- What the test does ----
 
-  /** What anybody writes on the server itself. */
-  write(name: Operation, input: Input): Reply {
+  /** The file that is served. */
+  get opened(): string {
+    return `${this.#histories}-${this.#files}`;
+  }
+
+  /** The server is started again on its file, or serves another one of the same history. */
+  serveAgain() {
+    this.#files += 1;
+    this.#remember();
+  }
+
+  /** The server gets another budget. What was done on this one is gone, with its keys. */
+  replace(start: object) {
+    this.#rules.must({ stand_in: { open: { start, transactions: [] } } });
+    this.#histories += 1;
+    this.#keys = new Set();
+    this.serveAgain();
+  }
+
+  /** What anybody writes on the server itself, or the page with the file it was for. */
+  write(name: Operation, input: Input, madeFor = this.opened): Reply {
+    const { opened } = this;
+    const key = input.idempotency_key;
+    if (historyOf(madeFor) !== historyOf(opened) && !this.#keys.has(key)) {
+      return { opened, problem: { code: "stale", message: REPLACED } };
+    }
     const answer = this.#rules.ask({ stand_in: { write: { name, input } } });
     if (answer === "unknown") throw new Error(`The stand-in cannot do ${name}.`);
     this.#remember();
-    return answer.problem ? { problem: answer.problem } : { result: answer.ok };
+    if (answer.problem) return { opened, problem: answer.problem };
+    if (key) this.#keys.add(key);
+    return { opened, result: answer.ok };
   }
 
   /** A request gets to the server, which answers it. */
@@ -97,6 +134,10 @@ export class Network implements Server {
       stream.follower.connected(true);
       return true;
     }
+    if (stream.opened !== this.opened) {
+      this.restart();
+      return true;
+    }
     const [next] = this.#rules.must<Published[]>({
       stand_in: { missed: { after: stream.after } },
     });
@@ -120,7 +161,11 @@ export class Network implements Server {
     stream?.follower.restart();
   }
 
-  bytes = (): Uint8Array => new TextEncoder().encode(JSON.stringify(this.now()));
+  /** The snapshot, as it is now. */
+  loaded = (today?: string): Loaded => ({
+    opened: this.opened,
+    start: new TextEncoder().encode(JSON.stringify({ ...this.now(), ...(today && { today }) })),
+  });
 
   now(): Now {
     return this.#rules.must<Now>({ stand_in: "start" });
@@ -128,7 +173,7 @@ export class Network implements Server {
 
   #remember() {
     const { version, snapshot } = this.now();
-    this.history.set(version, JSON.stringify(snapshot));
+    this.history.set(`${this.opened} ${version}`, JSON.stringify(snapshot));
   }
 }
 

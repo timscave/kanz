@@ -8,10 +8,11 @@ import type {
   Writes,
 } from "../api/generated";
 import { Answers } from "./Answers";
-import { type Look, Looks } from "./Looks";
+import { type Look, Looks, type Shown } from "./Looks";
 import type { Rules, RulesAnswer, Status } from "./rules";
 import {
   type Input,
+  type Loaded,
   type Operation,
   type Reply,
   type Server,
@@ -36,9 +37,11 @@ type OfDevices = `${string}device` | `${string}devices`;
 export type AdminWrite = Exclude<keyof Admin, "get_status" | "get_admin_log" | OfDevices>;
 
 /** What became of a write. */
-export type Outcome =
-  | { readonly result: WriteResult; readonly problem?: undefined }
-  | { readonly problem: Problem; readonly result?: undefined };
+export type Outcome = Pick<Reply, "opened"> &
+  (
+    | { readonly result: WriteResult; readonly problem?: undefined }
+    | { readonly problem: Problem; readonly result?: undefined }
+  );
 
 /** A write on its way: the server's word, and before it what the page expects. */
 export interface Sent extends Promise<Outcome> {
@@ -46,15 +49,14 @@ export interface Sent extends Promise<Outcome> {
   readonly predicted: WriteResult | undefined;
 }
 
-/** What a person had seen when a form was opened. */
-export interface Seen {
-  readonly version: number;
-  /** How many writes of the page were in it. */
-  readonly writes: number;
+/** What a person had seen when a form was opened, or what the list shows that they act on. */
+export interface Seen extends Shown {
+  /** How many writes of the page were in it. Of a list, all of them: a person knows what they did. */
+  readonly writes?: number;
 }
 
 export interface WriteOptions {
-  /** Refuse it when what it touches changed since. From `useOpened`. */
+  /** Refuse it when what it touches changed since. From `useOpened`, or the `seen` of a list. */
   readonly basedOn?: Seen;
   /** The form tells a refusal itself, so the notice does not. Of some alone, as a function. */
   readonly quiet?: boolean | ((problem: Problem) => boolean);
@@ -113,6 +115,8 @@ interface Waiting {
   readonly key: string;
   readonly name: WriteName;
   readonly input: Input;
+  /** The file its numbers are of. */
+  readonly opened: string;
   readonly options: WriteOptions;
   /** Whether the notice told what it would do. */
   readonly told: boolean;
@@ -142,7 +146,9 @@ export class Store {
   readonly #looks: Looks;
   readonly #queue: Waiting[] = [];
   /** The versions the page's own writes took. */
-  #own: { readonly number: number; readonly version: number }[] = [];
+  #own: (Shown & { readonly number: number })[] = [];
+  /** What forms had seen when they were refused for it. */
+  readonly #stale = new WeakSet<Seen>();
   #writes = 0;
   #sending = false;
   #status: Status;
@@ -150,19 +156,24 @@ export class Store {
   #notice: StoreNotice | undefined;
   #unfollow: (() => void) | undefined;
   #loading = false;
-  /** How often the budget was loaded again. */
-  #loads = 0;
+  /** The file that was loaded last. While a write has no answer, the one before is still shown. */
+  #loaded = "";
+  /** Every file that was heard of. */
+  readonly #files = new Set<string>();
   #closed = false;
   /** What waits for its next try. */
   readonly #pauses = new Set<() => void>();
 
-  constructor(rules: Rules, server: Server, snapshot: Uint8Array) {
+  constructor(rules: Rules, server: Server, loaded: Loaded) {
     this.#rules = rules;
     this.#answers = new Answers(rules);
     this.#server = server;
-    this.#looks = new Looks(() => this.#tell());
-    this.#status = rules.load(snapshot);
-    this.#looks.moved(this.#stamp(), this.#loads);
+    this.#looks = new Looks(
+      () => this.#tell(),
+      (opened) => this.#heard(opened),
+    );
+    this.#status = this.#load(loaded);
+    this.#looks.moved(this.#status);
     this.#follow();
   }
 
@@ -189,7 +200,8 @@ export class Store {
   };
 
   seen(): Seen {
-    return { version: this.#status.version, writes: this.#writes };
+    const { opened, version } = this.#status;
+    return { opened, version, writes: this.#writes };
   }
 
   // ---- Reading ----
@@ -264,14 +276,18 @@ export class Store {
     const number = this.#writes;
     const key = newKey();
     const call = { name, input: withMonth(name, input as Input, this.#status.today) };
+    const { basedOn } = options;
+    // The refusal told it, and what the form is about shows as it is now.
+    if (basedOn && this.#stale.has(basedOn)) options = { ...options, basedOn: this.seen() };
+    const opened = options.basedOn?.opened ?? this.#status.opened;
     const { predicted, status } = this.#rules.must<{
       predicted: WriteResult | null;
       status: Status;
-    }>({ write: { key, call } });
+    }>({ write: { key, opened, call } });
     this.#status = status;
     const sent = new Promise<Outcome>((done) => {
       const told = predicted !== null;
-      this.#queue.push({ number, key, ...call, options, told, done });
+      this.#queue.push({ number, key, ...call, opened, options, told, done });
     });
     if (predicted) this.#say(number, name, predicted, sent);
     this.#tell();
@@ -301,13 +317,15 @@ export class Store {
       this.#notice = { id, text: told(reply.problem), refused: true, undo: undefined };
       this.#tell();
     }
+    this.#heard(reply.opened);
     this.#looks.again(lookKey("get_status", {}));
     return reply.result as Admin[Name]["result"] | undefined;
   };
 
-  /** Undoes a change, or the latest one. */
-  readonly undo = (input: UndoInput = this.#next("undo")): Sent => this.run("undo", input);
-  readonly redo = (): Sent => this.run("redo", this.#next("redo"));
+  /** Undoes a change, or the latest one. It is refused when what it touches is not as it was seen. */
+  readonly undo = (input: UndoInput = this.#next("undo"), basedOn: Seen = this.seen()): Sent =>
+    this.run("undo", input, { basedOn });
+  readonly redo = (): Sent => this.run("redo", this.#next("redo"), { basedOn: this.seen() });
 
   /**
    * The change the button names. While something is on its way the page does not know the latest one,
@@ -320,9 +338,10 @@ export class Store {
 
   /** The notice of a write. It has Undo, unless it is an undo itself: that one has Redo above. */
   #say(id: number, name: WriteName, result: WriteResult, sent: Promise<Outcome>) {
+    const { opened } = this.#status;
     const back = async () => {
-      const change = (await sent).result?.change;
-      if (change) this.undo({ change });
+      const { result: done, opened: of = opened } = await sent;
+      if (done?.change) this.undo({ change: done.change }, { opened: of, version: done.version });
     };
     const undo = name === "undo" || name === "redo" ? undefined : back;
     this.#notice = { id, text: result.did, refused: false, undo };
@@ -355,7 +374,7 @@ export class Store {
     };
     for (let tries = 1; !this.#closed; tries += 1) {
       try {
-        return (await this.#server.call(one.name, input)) as Outcome;
+        return (await this.#server.call(one.name, input, one.opened)) as Outcome;
       } catch {
         await this.#pause(tries);
       }
@@ -364,8 +383,10 @@ export class Store {
   }
 
   #settle(one: Waiting, outcome: Outcome) {
-    const { result, problem } = outcome;
+    const { result, problem, opened = "" } = outcome;
     if (problem) {
+      const { basedOn } = one.options;
+      if (problem.code === "stale" && basedOn?.writes !== undefined) this.#stale.add(basedOn);
       this.#status = this.#rules.must({ refused: { key: one.key } });
       if (this.#notice?.id === one.number) this.#notice = undefined;
       const { quiet = false } = one.options;
@@ -374,31 +395,38 @@ export class Store {
       }
     } else {
       const { version, patch } = result;
-      this.#own = [...this.#own.slice(-OWN), { number: one.number, version }];
+      this.#own = [...this.#own.slice(-OWN), { number: one.number, opened, version }];
       // Undoing later changes too takes a version for each. The stream has them one by one.
       const several = one.input.choice === "undo_later";
       this.#status = this.#rules.must({
-        answer: { key: one.key, version, patch: several ? undefined : patch },
+        answer: { key: one.key, opened, version, patch: several ? undefined : patch },
       });
       // One that was closed, or followed by another, does not come back.
       if (this.#notice?.id === one.number || (!one.told && one.number === this.#writes)) {
         this.#say(one.number, one.name, result, Promise.resolve(outcome));
       }
     }
+    this.#heard(opened);
     this.#moved();
   }
 
-  /** The version a form was opened on. The page's own writes that it showed are no surprise. */
-  #basedOn({ version, writes }: Seen): number {
-    const shown = this.#own.filter(({ number }) => number <= writes);
-    return Math.max(version, ...shown.map((one) => one.version));
+  /**
+   * The version a form was opened on. The page's own writes that it showed are no surprise, as long as
+   * nobody else's change is before them.
+   */
+  #basedOn({ opened, version, writes = Number.POSITIVE_INFINITY }: Seen): number {
+    const own = this.#own.filter((one) => one.opened === opened && one.number <= writes);
+    const versions = new Set(own.map((one) => one.version));
+    let last = version;
+    while (versions.has(last + 1)) last += 1;
+    return last;
   }
 
   // ---- Following ----
 
   #follow() {
     this.#unfollow?.();
-    this.#unfollow = this.#server.follow(this.#status.follow, {
+    this.#unfollow = this.#server.follow(this.#status.follow, this.#loaded, {
       connected: (is) => {
         if (is === this.#connected) return;
         this.#connected = is;
@@ -420,16 +448,35 @@ export class Store {
     });
   }
 
+  #load(loaded: Loaded): Status {
+    const status = this.#rules.load(loaded);
+    this.#loaded = loaded.opened;
+    this.#files.add(loaded.opened);
+    return status;
+  }
+
+  /**
+   * An answer may be the first that is heard of another file: the budget is loaded again then. The
+   * server says `<history>-before` for an answer of the file before, which is none to load.
+   */
+  #heard(opened: string | undefined) {
+    if (!opened || opened.endsWith("-before") || this.#files.has(opened)) return;
+    this.#files.add(opened);
+    this.#reload();
+  }
+
   async #reload() {
     if (this.#loading) return;
     this.#loading = true;
     this.#unfollow?.();
     for (let tries = 1; !this.#closed; tries += 1) {
       try {
-        const snapshot = await this.#server.snapshot();
+        const loaded = await this.#server.snapshot();
         if (this.#closed) break;
-        this.#status = this.#rules.load(snapshot);
-        this.#loads += 1;
+        const { history } = this.#status;
+        this.#status = this.#load(loaded);
+        // What the notice is about is not in this budget.
+        if (this.#status.history !== history) this.#notice = undefined;
         this.#follow();
         break;
       } catch {
@@ -457,14 +504,10 @@ export class Store {
     for (const done of [...this.#pauses]) done();
   }
 
-  #stamp(): string {
-    return `${this.#status.version} ${this.#status.today}`;
-  }
-
   #moved() {
     if (this.#status.lost) this.#reload();
     this.#tell();
-    this.#looks.moved(this.#stamp(), this.#loads);
+    this.#looks.moved(this.#status);
   }
 
   #tell() {

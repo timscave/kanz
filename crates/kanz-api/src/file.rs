@@ -29,8 +29,8 @@ async fn away<T: Send + 'static>(
 /// A budget file while it is served.
 pub(crate) struct File {
     pub(crate) commands: Arc<Commands>,
-    /// Another text each time a file is served. Two files can both have a version 813, so a client
-    /// says with this which one its version is of.
+    /// `<history>-<random>`, another text each time a file is served (R50). Two files can both have a
+    /// version 813, so a client says with this which one its version is of.
     pub(crate) opened: String,
     /// Its own, so that no event of one file reaches a client of another.
     pub(crate) events: Hub,
@@ -41,8 +41,8 @@ impl File {
         let events = Hub::new();
         events.follow(&commands);
         Arc::new(Self {
+            opened: format!("{}-{}", commands.history(), new_token()),
             commands,
-            opened: new_token(),
             events,
         })
     }

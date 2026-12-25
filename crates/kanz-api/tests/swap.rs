@@ -58,6 +58,19 @@ fn small(path: &Path) -> Commands {
     commands
 }
 
+/// A copy of a budget that [`small`] made, as one made offline is, with its account named after it. The
+/// history is the same, so a write without `Kanz-Opened` is made on either of them (R53).
+fn copy_of(one: &Commands, path: &Path) -> Commands {
+    kanz_store::copy_file(one.path(), path).unwrap();
+    let copy = open(path);
+    assert_eq!(copy.history(), one.history());
+    let name = |path: &Path| path.file_stem().unwrap().to_str().unwrap().to_owned();
+    let (from, to) = (name(one.path()), name(path));
+    let rename = json!({"action": "rename", "what": "account", "target": from, "name": to});
+    done(&copy, "manage_setup", rename);
+    copy
+}
+
 fn spend(title: &str) -> Value {
     json!({"amount": 1, "title": title, "category": "Food"})
 }
@@ -144,7 +157,7 @@ const SWAPS: usize = 1000;
 fn a_thousand_swaps_lose_no_write_and_give_no_error() {
     let server = Server::on(|path| small(&path.with_file_name("one.db")));
     let paths = [server.place("one.db"), server.place("two.db")];
-    drop(small(&paths[1]));
+    drop(copy_of(&server.commands, &paths[1]));
     let app = server.commands.connect("Script", "token").unwrap().token;
 
     let over = AtomicBool::new(false);
@@ -338,7 +351,7 @@ fn no_file_stays_open_after_a_swap() {
 #[test]
 fn a_swap_waits_for_the_write_before_it_and_no_read_waits() {
     let server = Server::on(|path| small(&path.with_file_name("one.db")));
-    let two = Arc::new(small(&server.place("two.db")));
+    let two = Arc::new(copy_of(&server.commands, &server.place("two.db")));
     let flag = || Arc::new(AtomicBool::new(false));
     let (swapped, second_done) = (flag(), flag());
     let accounts = || server.get("/v1/setup")["accounts"][0]["name"].clone();
@@ -517,7 +530,7 @@ fn slow(
 #[test]
 fn a_request_that_is_slow_to_come_holds_up_nothing() {
     let server = Server::on(|path| small(&path.with_file_name("one.db")));
-    let two = Arc::new(small(&server.place("two.db")));
+    let two = Arc::new(copy_of(&server.commands, &server.place("two.db")));
     let answer = slow(
         &server,
         &two,

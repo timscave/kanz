@@ -2,15 +2,17 @@
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Extension, RawPathParams, RawQuery};
+use axum::http::HeaderValue;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use kanz_commands::admin::Admin;
-use kanz_commands::{Caller, Commands, Operation};
-use kanz_ops::{Definition, Method, Problem};
+use kanz_commands::{Answered, Caller, Commands, Operation};
+use kanz_ops::{Definition, Method, OPENED, Problem};
 use serde_json::Value;
 
 use crate::State;
+use crate::auth::MadeFor;
 use crate::file::Taken;
 use crate::input::Fields;
 use crate::refusal::Refusal;
@@ -21,15 +23,29 @@ pub(crate) fn json(value: &impl serde::Serialize) -> Result<Response, Problem> {
     Ok(([(CONTENT_TYPE, "application/json")], Body::from(body)).into_response())
 }
 
+/// Says that an answer is of another file than the one that is served, so that a client that holds
+/// the budget leaves its version and its patch out (R51).
+fn of_another_file(mut answer: Response, history: &str) -> Response {
+    if let Ok(opened) = HeaderValue::try_from(format!("{history}-before")) {
+        answer.headers_mut().insert(OPENED, opened);
+    }
+    answer
+}
+
 /// A route that reads its input by the schema and answers with what `run` does.
 fn made(
     definition: Definition,
     schema: &Value,
-    run: impl Fn(Value, &Commands, Caller) -> Result<Value, Problem> + Copy + Send + Sync + 'static,
+    run: impl Fn(Value, &Commands, Caller, &str) -> Result<Answered, Problem>
+    + Copy
+    + Send
+    + Sync
+    + 'static,
 ) -> MethodRouter<State> {
     let fields = Fields::of(schema);
     let answer = async move |Extension(file): Extension<Taken>,
                              Extension(caller): Extension<Caller>,
+                             Extension(MadeFor(history)): Extension<MadeFor>,
                              path: RawPathParams,
                              RawQuery(query): RawQuery,
                              body: Bytes|
@@ -42,7 +58,15 @@ fn made(
             .map(|(name, value)| (name.to_owned(), value.to_owned()));
         let input = fields.read(&body, query.into_iter().chain(path))?;
         Ok(file
-            .run(move |commands| json(&run(input, commands, caller)?))
+            .run(move |commands| {
+                let answered = run(input, commands, caller, &history)?;
+                let answer = json(&answered.value)?;
+                Ok(if answered.of_this_file {
+                    answer
+                } else {
+                    of_another_file(answer, &history)
+                })
+            })
             .await?)
     };
     match definition.method {
@@ -58,16 +82,21 @@ pub(crate) fn route(operation: &'static Operation) -> MethodRouter<State> {
     made(
         operation.definition,
         &operation.input_schema(),
-        move |input, commands, caller| commands.call(operation.name(), input, caller),
+        move |input, commands, caller, history| {
+            commands.call_for(history, operation.name(), input, caller)
+        },
     )
 }
 
-/// `auth::check` has made sure that who asks may do it.
+/// `auth::check` has made sure that who asks may do it. What these change belongs to the machine, so
+/// they are done whichever budget is served.
 pub(crate) fn admin_route(operation: &'static Admin) -> MethodRouter<State> {
     let definition = operation.definition;
     made(
         definition,
         &operation.input_schema(),
-        move |input, commands, caller| (operation.run)(input, commands, caller.who),
+        move |input, commands, caller, _| {
+            (operation.run)(input, commands, caller.who).map(Answered::here)
+        },
     )
 }

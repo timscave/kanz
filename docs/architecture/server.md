@@ -252,7 +252,7 @@ Beside its own fields every write takes:
 | `dry_run` | Work out the effect and change nothing. |
 | `idempotency_key` | A text the caller chooses. The same key again answers with the first result and writes nothing. |
 | `reason` | Why, in the caller's words. Kept with the change. |
-| `based_on` | The version the caller had seen. Refused with `stale` when what it touches changed since. |
+| `based_on` | The version the caller had seen. Refused with `stale` when what it touches changed since, by anyone. For an undo or a redo that is every record it would touch, those of later changes that go too as well. What was done with the change itself does not count. A dry run does not compare. |
 | `patch` | Answer with the records too, for a client that holds the budget. |
 
 It answers:
@@ -309,9 +309,12 @@ changes ago, or the version is not of this budget, it gets `event: restart`, the
 loads the snapshot again.
 
 Two files can have the same version with other changes in it, so a version alone does not say what a
-client holds. The snapshot has a header `Kanz-Opened`, another text each time a file is served. A
-client gives it back as `GET /v1/events?after=812&opened=…`, and gets `restart` when another file is
-served by now, or the server was started again. Without `opened` only the version is looked at.
+client holds. Every answer under `/v1` has a header `Kanz-Opened` with the file it is of, a refusal
+too. Only one that came before the file was looked for has none, such as a 401. It is
+`<history>-<random>`: the second part is another text each time a file is served, and the first stays
+for as long as a number stands for the same record. A client gives it back as
+`GET /v1/events?after=812&opened=…`, and gets `restart` when another file is served by now, or the
+server was started again. Without `opened` only the version is looked at.
 
 `event: day` says that the date changed: `{"today": "2026-12-16"}`. The interest of that day came
 before it, as changes.
@@ -326,7 +329,8 @@ and no command does it yet: it is for a copy that has to work while its main ser
 - **One request, one file.** A request takes the file once its body is here, and has that one to its
   answer. Its token is looked up when it comes in, and again when a swap came between.
 - **Writes wait, reads do not.** What is no `GET` takes a turn. A swap waits for the turns that were
-  taken, and later ones wait for the swap and go to the new file. The checking of the books and a
+  taken, and later ones wait for the swap and go to the new file, where one of another history is
+  refused. The checking of the books and a
   backup that were asked for have a turn too, so a swap waits for them, and the writes behind it.
   The daily backup has none. A read goes on with the file it began with.
 - **Each file has its own event stream.** Its clients get `restart` as the last thing, so nothing of
@@ -344,7 +348,18 @@ Each open budget has the hashes of the devices in memory. The next file was open
 reads them again once the swap has its turn: from there on nobody can be let in or revoked before the
 change. Who is let in is asked of `queue.db` each time, so an old hash in memory lets nobody in.
 
-`based_on` is a version too, and is compared with the changes of the file that is served.
+**A write stays with the history it was made for** (R49 to R53 in [Syncing](sync.md)). A client sends
+the `Kanz-Opened` that its numbers are of with each write:
+
+| The header | The write |
+|---|---|
+| The history of the file that is served | is made, and `based_on` is compared with the changes of that file |
+| Another history, or a text that names none, or two of them | is refused with `stale`, also without `based_on` and also a dry run |
+| None, or an empty one | is for the file that was served when the request came in |
+
+The key of a write is looked for before that, in `kanz.db` first when another file beside it is
+served. An answer that is found there has `<history>-before` as its `Kanz-Opened`: its version is not
+one of the file that is served. Reads and the routes under `/v1/admin` do not look at the header.
 
 ## The file and who may connect
 
@@ -417,6 +432,8 @@ the file is replaced.
   for each kind of token, and a budget that was opened before that.
 - `crates/kanz-api/tests/swap.rs`: 1 000 swaps under reads and writes, who waits for a swap, what
   the clients get, the files that stay open, a swap that fails.
+- `crates/kanz-api/tests/opened.rs`: a write that crosses a swap, a restart or a restored backup, its
+  retry, a header that names no file, an undo from an old list.
 - `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample. On the machine
   this was written on, reads take 0.1 to 3.7 ms, writes 1 to 2.3 ms, a six-month report 0.9 ms, the
   snapshot 4.8 ms, opening the file 150 ms and changing to another file 2.8 ms.

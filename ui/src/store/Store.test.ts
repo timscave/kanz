@@ -18,7 +18,7 @@ const settled = () => vi.advanceTimersByTimeAsync(0);
 async function open() {
   const module = await mockModule();
   const network = new Network(await Rules.start(module), budget.start);
-  const store = new Store(await Rules.start(module), network, network.bytes());
+  const store = new Store(await Rules.start(module), network, network.loaded());
   return { network, store };
 }
 
@@ -135,6 +135,7 @@ async function onTwoFiles(ahead: number) {
     return network;
   };
   const [one, two] = [await file(100), await file(200)];
+  two.serveAgain();
   for (let at = 0; at < ahead; at += 1) two.write("assign", { category: "Rent", add: 1 });
   expect(two.now().version).toBe(one.now().version + ahead);
 
@@ -142,22 +143,23 @@ async function onTwoFiles(ahead: number) {
   let follower: Follower | undefined;
   const asked: { readonly of: string; readonly answer: () => Promise<unknown> }[] = [];
   const server: Server = {
-    snapshot: async () => served.bytes(),
-    follow: (_, one) => {
+    snapshot: async () => served.loaded(),
+    follow: (_, __, one) => {
       follower = one;
       return () => {};
     },
     call: () =>
       new Promise<Reply>((done) => {
         const of = served === one ? "one" : "two";
+        const { opened } = served;
         const answer = () => {
-          done({ result: { of } });
+          done({ result: { of }, opened });
           return settled();
         };
         asked.push({ of, answer });
       }),
   };
-  const store = new Store(await Rules.start(module), server, one.bytes());
+  const store = new Store(await Rules.start(module), server, one.loaded());
   const swap = () => {
     served = two;
     follower?.restart();
@@ -199,4 +201,121 @@ test.each([0, 1])("a late answer of the file before is not shown, %i ahead", asy
   expect(asked.map((one) => one.of)).toEqual(["one", "two"]);
   await asked[1]?.answer();
   expect(look()).toMatchObject({ data: { of: "two" }, waiting: false });
+});
+
+/** A network whose server gets another budget: there, Groceries has another number. */
+async function openBeforeReplaced() {
+  const opened = await open();
+  const other = await open();
+  const step = async (...steps: (keyof Pick<Network, "arrive" | "answer" | "event">)[]) => {
+    for (const one of steps) {
+      opened.network[one](0);
+      await settled();
+    }
+  };
+  const replace = () => opened.network.replace({ ...other.network.now(), version: 3 });
+  return { ...opened, step, replace };
+}
+
+const assignedTo = (store: Store, category: string | number) => {
+  const answer = store.read("get_category", { category });
+  return answer !== "unknown" && answer.ok?.category.assigned.text;
+};
+
+test("a write that crosses a new budget is refused, and does not show in it (R49, R51)", async () => {
+  const { network, store, step, replace } = await openBeforeReplaced();
+  const before = assignedTo(store, "Groceries");
+  const sent = store.run("assign", { category: "Groceries", amount: 77 });
+  const late = store.run("assign", { category: "Groceries", amount: 78 });
+  replace();
+  // The stream opens and says that the file is another one. The snapshot is behind the write.
+  await step("event", "event");
+  network.arrive(1);
+  network.answer(0);
+  await settled();
+  expect(store.status()).toMatchObject({ history: "2", version: 3 });
+  expect(assignedTo(store, "Groceries")).toBe(before);
+  await step("arrive", "answer");
+  expect((await sent).problem).toMatchObject({ code: "stale" });
+  expect((await late).problem).toMatchObject({ code: "stale" });
+  expect(store.waiting()).toBe(0);
+  expect(assignedTo(store, "Groceries")).toBe(before);
+  expect(network.now().version).toBe(3);
+});
+
+test("the answer of a file that is not loaded yet loads it, and the write is there (R51)", async () => {
+  const { network, store, step } = await openBeforeReplaced();
+  network.serveAgain();
+  const sent = store.run("assign", { category: "Groceries", amount: 77 });
+  await step("arrive", "answer");
+  expect((await sent).result?.did).toMatch(/Groceries to 77\.00$/);
+  await step("arrive", "answer");
+  expect(store.status()).toMatchObject({ opened: network.opened, version: network.now().version });
+  expect(assignedTo(store, "Groceries")).toBe("77.00");
+});
+
+test("an undo from a notice is refused when somebody changed the same since (R49)", async () => {
+  const { network, store, step } = await openBeforeReplaced();
+  const undone = async () => {
+    store.notice()?.undo?.();
+    await settled();
+    await step("arrive", "answer");
+    return store.notice();
+  };
+  store.run("assign", { category: "Groceries", amount: 77 });
+  await step("arrive", "answer");
+  network.write("assign", { category: "Groceries", amount: 90 });
+  expect(await undone()).toMatchObject({ refused: true, text: /changed since/ });
+
+  store.run("assign", { category: "Rent", amount: 12 });
+  await step("arrive", "answer");
+  network.write("assign", { category: "Groceries", amount: 91 });
+  expect(await undone()).toMatchObject({ refused: false, text: /^Undone: .* Rent to 12\.00$/ });
+});
+
+test("a change of somebody else before an own one is not hidden by it (R49)", async () => {
+  const { network, store, step } = await openBeforeReplaced();
+  const own = store.run("assign", { category: "Rent", amount: 12 });
+  const basedOn = store.seen();
+  network.write("assign", { category: "Groceries", amount: 90 });
+  await step("arrive", "answer");
+  expect((await own).problem).toBeUndefined();
+  const form = store.run("assign", { category: "Groceries", amount: 5 }, { basedOn });
+  await step("arrive", "answer");
+  expect((await form).problem).toMatchObject({ code: "stale" });
+
+  // The form is still open and has told it. The next press is on what it shows by now.
+  const again = store.run("assign", { category: "Groceries", amount: 5 }, { basedOn });
+  await step("event", "event", "event", "arrive", "answer");
+  expect((await again).problem).toMatchObject({ code: "stale" });
+  const third = store.run("assign", { category: "Groceries", amount: 5 }, { basedOn });
+  await step("arrive", "answer");
+  expect((await third).result?.did).toMatch(/Groceries to 5\.00$/);
+});
+
+test("a list of another history is gone at once, and one of the same stays meanwhile (R52)", async () => {
+  const { network, store, step, replace } = await openBeforeReplaced();
+  store.openLook("undo", {}, { ask: async () => ({ result: "lines", opened: network.opened }) });
+  await settled();
+  const { opened, version } = store.status();
+  const look = () => store.look("undo", {});
+  expect(look()).toMatchObject({ data: "lines", seen: { opened, version }, waiting: false });
+
+  let answer = (_: Reply) => {};
+  const later = () => new Promise<Reply>((done) => (answer = done));
+  store.openLook("undo", {}, { ask: later });
+  network.serveAgain();
+  await step("event", "event", "arrive", "answer");
+  expect(look()).toMatchObject({ data: "lines", waiting: true });
+  // This one was asked of a file and answered by the next: it is not shown with this budget.
+  replace();
+  answer({ result: "others", opened: network.opened });
+  await settled();
+  expect(look()).toMatchObject({ data: "lines", waiting: true });
+  await step("arrive", "answer");
+  expect(store.status().history).toBe("2");
+  expect(look()).toEqual({ data: undefined, problem: undefined, waiting: true });
+  answer({ result: "others", opened: network.opened });
+  await settled();
+  expect(look()).toMatchObject({ data: "others", waiting: false });
 });

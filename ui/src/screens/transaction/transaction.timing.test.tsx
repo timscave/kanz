@@ -40,8 +40,7 @@ beforeAll(async () => {
 }, 60_000);
 
 async function show(element: React.ReactNode) {
-  const bytes = new TextEncoder().encode(JSON.stringify(network.now()));
-  const store = new Store(await Rules.start(await mockModule()), network, bytes);
+  const store = new Store(await Rules.start(await mockModule()), network, network.loaded());
   return render(
     <StoreContext value={store}>
       <MemoryRouter>{element}</MemoryRouter>

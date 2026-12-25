@@ -9,13 +9,14 @@ use std::time::Duration;
 use axum::Json;
 use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::{FromRequest, MatchedPath, Request, State as Extract};
+use axum::http::header::Entry;
 use axum::http::header::{AUTHORIZATION, CONNECTION};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use kanz_commands::admin::ADMIN;
 use kanz_commands::{Caller, Door, Who, is_device_token, token_hash};
-use kanz_ops::{Code, Problem};
+use kanz_ops::{Code, OPENED, Problem, history};
 use subtle::ConstantTimeEq;
 
 use crate::connections::Shown;
@@ -34,6 +35,24 @@ pub(crate) enum Listener {
 
 /// A client says with it which door it is, for the change log: `cli` or `mcp`.
 const DOOR: &str = "kanz-door";
+
+/// Which history a write was made for.
+#[derive(Clone)]
+pub(crate) struct MadeFor(pub(crate) String);
+
+impl MadeFor {
+    /// What the client says with `Kanz-Opened`. One that says nothing means the file that is served
+    /// as its request comes in, before it waits for anything (R53). What names no file, such as a text
+    /// that cannot be read or two of them, is the name of no history either, and refused for that.
+    fn of(headers: &HeaderMap, came_to: &Taken) -> Self {
+        let mut says = headers.get_all(OPENED).iter().filter(|one| !one.is_empty());
+        Self(match (says.next().map(HeaderValue::to_str), says.next()) {
+            (None, _) => came_to.commands.history().to_owned(),
+            (Some(Ok(opened)), None) => history(opened).to_owned(),
+            _ => String::new(),
+        })
+    }
+}
 
 /// What is read of a request that is refused.
 const REFUSED: usize = 64 * 1024;
@@ -215,10 +234,10 @@ pub(crate) async fn check(
             }
         }
     };
-    let (mut caller, asked_of) = {
+    let (mut caller, asked_of, made_for) = {
         let file = state.file.to_read();
         match look(&file, request.headers()).await {
-            Ok(caller) => (caller, file.which()),
+            Ok(caller) => (caller, file.which(), MadeFor::of(request.headers(), &file)),
             Err(refusal) => {
                 drop(file);
                 if let (Some(peer), StatusCode::UNAUTHORIZED) = (peer, refusal.0) {
@@ -262,9 +281,16 @@ pub(crate) async fn check(
             Err(refusal) => return refusal.into_response(),
         };
     }
+    let opened = HeaderValue::try_from(file.opened.as_str());
     request.extensions_mut().insert(caller);
+    request.extensions_mut().insert(made_for);
     request.extensions_mut().insert(file);
-    next.run(request).await
+    let mut response = next.run(request).await;
+    // Every answer says which file it is of, a refusal too (R49).
+    if let (Ok(opened), Entry::Vacant(place)) = (opened, response.headers_mut().entry(OPENED)) {
+        place.insert(opened);
+    }
+    response
 }
 
 #[cfg(test)]

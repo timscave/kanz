@@ -48,6 +48,11 @@ impl Envelope {
         }
         Ok(envelope)
     }
+
+    /// The key to look for. A dry run has none: it does nothing that could be done twice.
+    pub(crate) fn key(&self) -> Option<&str> {
+        self.idempotency_key.as_deref().filter(|_| !self.dry_run)
+    }
 }
 
 /// The operation that takes a change back, or puts it back.

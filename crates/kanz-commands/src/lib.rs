@@ -26,7 +26,7 @@ mod transactions;
 
 pub use backups::{Restored, backups_in, restore};
 pub use clock::{Clock, Now};
-pub use commands::{Caller, Commands, Next, Published, SETTINGS_FILE, Start, Who};
+pub use commands::{Answered, Caller, Commands, Next, Published, SETTINGS_FILE, Start, Who};
 pub use details::Detail;
 pub use envelope::{Envelope, NextStep, WriteResult};
 pub use error::problem;

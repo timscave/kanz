@@ -42,7 +42,7 @@ afterEach(() => {
 
 test("a lost stream is opened again after the last change that came, later each time", () => {
   const heard = follower();
-  const stop = httpServer.follow(7, heard);
+  const stop = httpServer.follow(7, "", heard);
   expect(latest().address).toBe("/v1/events?after=7");
   latest().onopen?.();
   expect(heard.connected).toHaveBeenLastCalledWith(true);
@@ -68,7 +68,7 @@ test("a lost stream is opened again after the last change that came, later each 
 
 test("a new day is told, and a restart ends the stream", () => {
   const heard = follower();
-  httpServer.follow(7, heard);
+  httpServer.follow(7, "", heard);
   latest().send("day", '{"today":"2026-12-16"}');
   expect(heard.day).toHaveBeenCalledWith("2026-12-16");
   latest().send("restart", "{}");
@@ -77,16 +77,29 @@ test("a new day is told, and a restart ends the stream", () => {
 });
 
 test("a stream says which file its snapshot was of, also when it is opened again", async () => {
-  const answer = () => new Response("{}", { headers: { "kanz-opened": "a1" } });
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => answer()),
+    vi.fn(async () => new Response("{}", { headers: { "kanz-opened": "a-1" } })),
   );
-  await httpServer.snapshot();
-  httpServer.follow(7, follower());
-  expect(latest().address).toBe("/v1/events?after=7&opened=a1");
+  const { opened } = await httpServer.snapshot();
+  httpServer.follow(7, opened, follower());
+  expect(latest().address).toBe("/v1/events?after=7&opened=a-1");
   latest().send("change", '{"version":8}', "8");
   latest().fail();
   vi.advanceTimersByTime(250);
-  expect(latest().address).toBe("/v1/events?after=8&opened=a1");
+  expect(latest().address).toBe("/v1/events?after=8&opened=a-1");
+});
+
+test("a write says which file it is for, and an answer which one it is of (R49)", async () => {
+  const headers = { "kanz-opened": "a-2" };
+  const fetched = vi.fn<typeof fetch>(async () => Response.json({ version: 8 }, { headers }));
+  vi.stubGlobal("fetch", fetched);
+  const sentWith = () => new Headers(fetched.mock.lastCall?.[1]?.headers).get("kanz-opened");
+  expect(await httpServer.call("undo", {}, "a-1")).toEqual({
+    result: { version: 8 },
+    opened: "a-2",
+  });
+  expect(sentWith()).toBe("a-1");
+  await httpServer.call("undo", {}, "");
+  expect(sentWith()).toBeNull();
 });

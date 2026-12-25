@@ -1,9 +1,9 @@
 import { compile, Rules } from "./rules";
 import { Store } from "./Store";
-import { type Server, waitBefore } from "./server";
+import { type Loaded, type Server, waitBefore } from "./server";
 
 /** The first snapshot. A server that is still starting has it a moment later. */
-async function firstSnapshot(server: Server): Promise<Uint8Array> {
+async function firstSnapshot(server: Server): Promise<Loaded> {
   for (let tries = 1; ; tries += 1) {
     try {
       return await server.snapshot();

@@ -9,7 +9,7 @@ import type {
   Writes,
 } from "../api/generated";
 import { useFromStore, useStore } from "./context";
-import type { Look } from "./Looks";
+import type { Look, Shown } from "./Looks";
 import type { RulesAnswer } from "./rules";
 import {
   type CalendarMonth,
@@ -35,6 +35,8 @@ export interface Asked<T> {
   readonly data: T | undefined;
   readonly problem: Problem | undefined;
   readonly waiting: boolean;
+  /** What it was asked at, for the `basedOn` of a write on what it shows. */
+  readonly seen?: Shown;
 }
 
 export type Answered<Name extends keyof Reads> = Name extends MemoryRead
@@ -108,7 +110,10 @@ const PAGE = 500;
 const FIRST = 100;
 const TIMES = 5;
 
-/** The first lines of a list, as one answer however many pages it takes. */
+/**
+ * The first lines of a list, as one answer however many pages it takes. Pages of two files are no
+ * answer: it is asked again.
+ */
 const inPages =
   (count: number, call: Server["call"]): Server["call"] =>
   async (name, input) => {
@@ -124,15 +129,17 @@ const inPages =
     for (let at = PAGE; at < Math.min(count, found); at += PAGE) offsets.push(at);
     const rest = await Promise.all(offsets.map(page));
     const lines = new Map<number, unknown>();
-    for (const { result, problem } of [first, ...rest]) {
-      if (problem) return { problem };
+    const { opened } = first;
+    for (const { result, problem, opened: of } of [first, ...rest]) {
+      if (of !== opened) throw new Error("The budget file changed in between.");
+      if (problem) return { problem, opened };
       // A line that moved to the next page meanwhile is there once.
       for (const line of (result as Record<string, { id: number }[]>)[list] ?? []) {
         lines.set(line.id, line);
       }
     }
     const { next } = (rest.at(-1)?.result ?? whole) as { next?: number };
-    return { result: { ...whole, [list]: [...lines.values()], next } };
+    return { result: { ...whole, [list]: [...lines.values()], next }, opened };
   };
 
 /**

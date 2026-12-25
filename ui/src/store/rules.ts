@@ -1,9 +1,14 @@
 import type { LaterChange, Problem } from "../api/generated";
+import type { Loaded } from "./server";
 
 /** Where the page stands: what the module says after everything that may move it. */
 export interface Status {
   /** The version the server confirmed. */
   readonly version: number;
+  /** The opening of a budget file that it is of. */
+  readonly opened: string;
+  /** The first part of it. With another one, a number may stand for another record. */
+  readonly history: string;
   /** The version to follow the event stream from. */
   readonly follow: number;
   /** Another number each time what is shown may have changed. */
@@ -78,8 +83,9 @@ export class Rules {
   }
 
   /** Loads a snapshot as it came, without reading it here. */
-  load(snapshot: Uint8Array): Status {
-    const parts = [this.#encoder.encode('{"load":'), snapshot, this.#encoder.encode("}")];
+  load({ opened, start }: Loaded): Status {
+    const before = `{"load":{"opened":${JSON.stringify(opened)},"start":`;
+    const parts = [this.#encoder.encode(before), start, this.#encoder.encode("}}")];
     return certain(JSON.parse(this.text(parts)));
   }
 }

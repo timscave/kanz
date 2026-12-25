@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use kanz_api::client::{Address, answers};
 use kanz_commands::SETTINGS_FILE;
 use kanz_ops::Problem;
+use kanz_store::BUDGET_FILE;
 
 use crate::stop::{Stop, failed};
 
@@ -46,7 +47,7 @@ impl Place {
     }
 
     pub(crate) fn budget(&self) -> PathBuf {
-        self.0.join("kanz.db")
+        self.0.join(BUDGET_FILE)
     }
 
     pub(crate) fn settings(&self) -> PathBuf {

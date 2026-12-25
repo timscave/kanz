@@ -4,11 +4,16 @@
 //! The answer to a write and the change in the event stream are two ways the same version comes,
 //! and either may be first. While a write is sent and has no answer, what comes is kept and not
 //! taken in: it may be that very write, and it would show twice.
+//!
+//! The server may change to another file in the meantime (R49 to R52). Versions of two files say
+//! nothing about each other, so an answer is only taken in when it is of the file that was loaded
+//! last. Between two histories the numbers of the records say nothing either, so a write stays with
+//! the history it was made for and is never shown on another.
 
 use std::collections::BTreeMap;
 
 use kanz_core::{Budget, Change, Date, Entity, Id, Snapshot};
-use kanz_ops::{Context, LaterChange, Problem};
+use kanz_ops::{Context, LaterChange, Problem, history};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -52,6 +57,10 @@ pub enum Kind {
 pub struct Status<'a> {
     /// The version the server confirmed.
     pub version: u64,
+    /// Which opening of a file it is of, `Kanz-Opened`.
+    pub opened: &'a str,
+    /// The first part of it. With another one, a number may stand for another record.
+    pub history: &'a str,
     /// The version to follow the event stream from.
     pub follow: u64,
     /// Another number each time what is shown may have changed.
@@ -71,7 +80,7 @@ enum Stage {
     Queued,
     /// Sent, maybe more than once, with no answer yet.
     Sent,
-    /// Done by the server, at this version.
+    /// Done by the server, at this version of the file that was loaded last.
     Done(u64),
 }
 
@@ -87,11 +96,19 @@ struct Next {
 struct Waiting {
     key: String,
     call: Call,
+    /// The history it was made for: its numbers are of that one.
+    history: String,
     stage: Stage,
     /// The number its first new record gets.
     first: Id,
     /// The records it makes, as it was planned last.
     made: Vec<(Entity, Id)>,
+}
+
+/// A budget as it came, and which opening of a file it is of.
+struct Loaded {
+    start: Start,
+    opened: String,
 }
 
 struct Arrived {
@@ -108,6 +125,8 @@ const HIGHEST_PREDICTED: Id = -1_000_000_000_000;
 
 pub struct Page {
     confirmed: Budget,
+    /// Which opening of a file the confirmed budget is of.
+    opened: String,
     known: Known,
     today: Date,
     next: Next,
@@ -117,7 +136,7 @@ pub struct Page {
     planned: Vec<Change>,
     arrived: BTreeMap<u64, Arrived>,
     /// A budget loaded while a write had no answer.
-    fresh: Option<Start>,
+    fresh: Option<Loaded>,
     /// The numbers the server gave to predicted records.
     real: Names,
     writes: Id,
@@ -158,12 +177,18 @@ impl Names {
         }
         found
     }
+
+    /// Another file of the same history was loaded: it has the records of all that was done before.
+    fn move_to_another_file(&mut self) {
+        self.0.values_mut().for_each(|(_, since)| *since = 0);
+    }
 }
 
 impl Page {
-    pub fn new(start: Start) -> Self {
+    pub fn new(start: Start, opened: String) -> Self {
         let mut page = Self {
             confirmed: Budget::default(),
+            opened: opened.clone(),
             known: Known::default(),
             today: start.today,
             next: Next::default(),
@@ -177,17 +202,16 @@ impl Page {
             turn: 0,
             lost: false,
         };
-        page.load(start);
+        page.load(start, opened);
         page
     }
 
     pub fn status(&self) -> Status<'_> {
         Status {
             version: self.confirmed.version,
-            follow: self
-                .fresh
-                .as_ref()
-                .map_or(self.confirmed.version, |start| start.version),
+            opened: &self.opened,
+            history: history(&self.opened),
+            follow: self.latest().1,
             turn: self.turn,
             today: self.today,
             undo: self.next.undo.as_ref(),
@@ -206,11 +230,24 @@ impl Page {
         self.today
     }
 
-    pub fn load(&mut self, start: Start) {
+    /// The file that was loaded last, and the version it had.
+    fn latest(&self) -> (&str, u64) {
+        match &self.fresh {
+            Some(Loaded { start, opened }) => (opened, start.version),
+            None => (&self.opened, self.confirmed.version),
+        }
+    }
+
+    pub fn load(&mut self, start: Start, opened: String) {
         self.lost = false;
         // The stream comes back with everything after it.
         self.arrived.clear();
-        self.fresh = Some(start);
+        if opened != self.latest().0 {
+            // Another file has every write that was done on the one before (R51).
+            self.waiting
+                .retain(|one| !matches!(one.stage, Stage::Done(_)));
+        }
+        self.fresh = Some(Loaded { start, opened });
         self.settle();
     }
 
@@ -241,17 +278,27 @@ impl Page {
         self.show();
     }
 
-    /// Shows a write. What it would do comes back when it can be told here.
-    pub fn write(&mut self, key: String, call: Call) -> Option<WriteResult> {
+    /// Shows a write. What it would do comes back when it can be told here. `made_for` is the
+    /// opening that its form was of, and the one that is shown when there is none.
+    pub fn write(
+        &mut self,
+        key: String,
+        call: Call,
+        made_for: Option<&str>,
+    ) -> Option<WriteResult> {
         self.writes += 1;
         let mut one = Waiting {
             key,
             call,
+            history: history(made_for.unwrap_or(&self.opened)).to_owned(),
             stage: Stage::Queued,
             first: PREDICTED + self.writes * APART,
             made: Vec::new(),
         };
-        let planned = self.plan(&one.call, one.first).ok();
+        let is_here = one.history == history(&self.opened);
+        let planned = is_here
+            .then(|| self.plan(&one.call, one.first).ok())
+            .flatten();
         self.turn += 1;
         let result = planned.map(|planned| self.take(&mut one, planned));
         self.waiting.push(one);
@@ -266,6 +313,9 @@ impl Page {
             .iter_mut()
             .find(|one| one.key == key)
             .ok_or_else(gone)?;
+        if one.history != history(&self.opened) {
+            return Err(kanz_ops::replaced());
+        }
         let mut input = one.call.input.clone();
         // The server is ahead of what is confirmed here.
         if !self.real.put(&mut input, u64::MAX) {
@@ -283,9 +333,17 @@ impl Page {
         Err(Problem::refused("What this is about is not saved yet."))
     }
 
-    pub fn answered(&mut self, key: &str, version: u64, patch: Option<Vec<Change>>) {
-        if let Some(one) = self.waiting.iter_mut().find(|one| one.key == key) {
+    /// The server did a write. `opened` is the file that the answer is of. When that is another one than
+    /// was loaded last, the write is over, and the version and the patch say nothing here: the snapshot
+    /// has the change, or the stream brings it (R51).
+    pub fn answered(&mut self, key: &str, opened: &str, version: u64, patch: Option<Vec<Change>>) {
+        let (latest, loaded) = self.latest();
+        let is_here = opened == latest;
+        let same_numbers = history(opened) == history(latest);
+        if let Some(at) = self.waiting.iter().position(|one| one.key == key) {
+            let one = &mut self.waiting[at];
             one.stage = Stage::Done(version);
+            let since = if is_here { version } else { 0 };
             let real = made(patch.as_deref().unwrap_or_default());
             for entity in Entity::ALL {
                 let of = |all: &[(Entity, Id)]| -> Vec<Id> {
@@ -294,14 +352,18 @@ impl Page {
                 };
                 let (predicted, real) = (of(&one.made), of(&real));
                 // The server may have made fewer. Which is which is then not told.
-                if predicted.len() == real.len() {
-                    let real = real.into_iter().map(|id| (id, version));
+                if same_numbers && predicted.len() == real.len() {
+                    let real = real.into_iter().map(|id| (id, since));
                     self.real.0.extend(predicted.into_iter().zip(real));
                 }
             }
+            if !is_here {
+                self.waiting.remove(at);
+            }
         }
         if let Some(patch) = patch
-            && version > self.confirmed.version
+            && is_here
+            && version > loaded
         {
             let arrived = Arrived { patch, next: None };
             self.arrived.entry(version).or_insert(arrived);
@@ -354,10 +416,19 @@ impl Page {
 
     /// Takes in what came, as far as it can.
     fn settle(&mut self) {
-        if self.waiting.iter().any(|one| one.stage == Stage::Sent) {
+        // One of another history is never this change, and may wait for long.
+        let here = history(self.latest().0);
+        let unanswered = |one: &Waiting| one.stage == Stage::Sent && one.history == here;
+        if self.waiting.iter().any(unanswered) {
             return;
         }
-        if let Some(start) = self.fresh.take() {
+        if let Some(Loaded { start, opened }) = self.fresh.take() {
+            if history(&opened) != history(&self.opened) {
+                self.real = Names::default();
+            } else if opened != self.opened {
+                self.real.move_to_another_file();
+            }
+            self.opened = opened;
             self.confirmed = Budget::from(start.snapshot);
             self.confirmed.version = start.version;
             self.known = Known::of(&self.confirmed);
@@ -394,6 +465,9 @@ impl Page {
         self.planned.clear();
         let mut waiting = std::mem::take(&mut self.waiting);
         for one in &mut waiting {
+            if one.history != history(&self.opened) {
+                continue;
+            }
             if let Ok(planned) = self.plan(&one.call, one.first) {
                 self.take(one, planned);
             }

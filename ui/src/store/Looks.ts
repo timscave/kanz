@@ -1,6 +1,13 @@
 import type { Problem } from "../api/generated";
-import type { Reply } from "./server";
-import { waitBefore } from "./server";
+import type { Status } from "./rules";
+import { type Reply, waitBefore } from "./server";
+
+/** A version of a file: the one that something on the screen is of. */
+export interface Shown {
+  /** Which opening of a budget file. */
+  readonly opened: string;
+  readonly version: number;
+}
 
 /** What a read of the file has shown so far. */
 export interface Look {
@@ -8,6 +15,8 @@ export interface Look {
   readonly problem: Problem | undefined;
   /** Another answer is on its way. */
   readonly waiting: boolean;
+  /** What it was asked at: it has every change up to there. */
+  readonly seen?: Shown;
 }
 
 export const NOTHING_YET: Look = { data: undefined, problem: undefined, waiting: true };
@@ -31,16 +40,22 @@ const KEPT = 40;
  * The answers that need the file, so they come from the server. Each question has a place of its
  * own: an answer that comes late cannot stand for another question. While a new answer is on its way
  * the old one stays.
+ *
+ * The server may change to another file. An answer is only shown when it is of the file that the rest
+ * of the page shows (R51).
  */
 export class Looks {
   readonly #entries = new Map<string, Entry>();
   readonly #changed: () => void;
+  readonly #heard: (opened: string | undefined) => void;
   #stamp = "";
-  /** How often the whole budget was loaded: it may be of another file each time. */
-  #load = 0;
+  #shown: Shown = { opened: "", version: 0 };
+  #history = "";
 
-  constructor(changed: () => void) {
+  /** `heard` is told of which file each answer is. */
+  constructor(changed: () => void, heard: (opened: string | undefined) => void) {
     this.#changed = changed;
+    this.#heard = heard;
   }
 
   get(key: string): Look {
@@ -75,14 +90,22 @@ export class Looks {
   }
 
   /**
-   * The budget is another one: everything that is shown is asked again. After another `load` too,
-   * when nothing else tells the two apart: two files can have the same version.
+   * The budget is another one: everything that is shown is asked again. Of another history nothing
+   * stays meanwhile, since a number there may stand for another record.
    */
-  moved(state: string, load: number) {
-    const stamp = `${load} ${state}`;
+  moved({ opened, history, version, today }: Status) {
+    const stamp = `${opened} ${version} ${today}`;
     if (stamp === this.#stamp) return;
     this.#stamp = stamp;
-    this.#load = load;
+    this.#shown = { opened, version };
+    if (history !== this.#history) {
+      this.#history = history;
+      for (const [key, entry] of this.#entries) {
+        if (entry.readers === 0) this.#entries.delete(key);
+        else entry.look = NOTHING_YET;
+      }
+      this.#changed();
+    }
     for (const entry of this.#entries.values()) this.#refresh(entry);
   }
 
@@ -108,17 +131,21 @@ export class Looks {
     if (entry.readers === 0 || entry.asking || entry.stamp === this.#stamp) return;
     entry.asking = true;
     const stamp = this.#stamp;
-    const load = this.#load;
+    const seen = this.#shown;
     const { turn } = entry;
     if (!entry.look.waiting) this.#show(entry, { ...entry.look, waiting: true });
     try {
-      const { result, problem } = await entry.ask();
+      const { result, problem, opened = seen.opened } = await entry.ask();
       entry.tries = 0;
-      // One that was asked before the budget was loaded again may be of another file.
-      if (load === this.#load) {
+      // When nothing was loaded meanwhile, it is asked again once another budget is shown.
+      if (seen.opened === this.#shown.opened) {
         entry.stamp = turn === entry.turn ? stamp : undefined;
-        this.#show(entry, { data: result, problem, waiting: entry.stamp !== this.#stamp });
+        if (opened === seen.opened) {
+          const waiting = entry.stamp !== this.#stamp;
+          this.#show(entry, { data: result, problem, waiting, seen });
+        }
       }
+      this.#heard(opened);
     } catch {
       entry.tries += 1;
       setTimeout(() => this.#refresh(entry), waitBefore(entry.tries));

@@ -57,14 +57,20 @@ parts of a split have a note of their own, the `memo` of a line.
    `Commands::machine_for` for what changes only `queue.db`, which waits for no write. Where both are
    held, the budget comes first.
 3. A key that was used for the same request answers with the first result. For another request it is
-   refused.
-4. The write is planned. For a script the plan is held against its limits: 5 000.00 moved,
+   refused. When another file than `kanz.db` is served, the key is looked for in `kanz.db` too.
+4. A write that was made for another history than that of the file is refused with `stale`: its
+   numbers may stand for other records here. `Commands::call_for` takes the history. `Commands::call`
+   is for a caller that has this file.
+5. The write is planned. For a script the plan is held against its limits: 5 000.00 moved,
    50 lines, 120 changes an hour. The owner and a device of the owner's have none, and the assistant
    the ones the owner sets.
-5. The budget with the plan applied is compared with the budget now. That is the `effect`: Ready to
+6. The budget with the plan applied is compared with the budget now. That is the `effect`: Ready to
    assign, each category's Available and each account's balance, before and after.
-6. A dry run stops here. Otherwise the store commits it, and its follower gets the patch. There is
+7. A dry run stops here. Otherwise the store commits it, and its follower gets the patch. There is
    one follower: the event stream of the server that has the file.
+
+An undo and a redo go the same way. `based_on` is compared twice: with what the change did, before
+anything is planned, and with all that the undo would touch.
 
 Writes run one at a time. Reads run beside them, on a read-only connection and the budget of the
 same version.

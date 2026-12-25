@@ -1,8 +1,8 @@
 //! What an assistant asks over MCP, answered through the routes.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use kanz_ops::{Code, Problem};
+use kanz_ops::{Code, Problem, history};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, GetPromptRequestParams,
     GetPromptResponse, GetPromptResult, Implementation, ListPromptsResult,
@@ -29,7 +29,9 @@ in thousandths. A month is written 2026-12 and a date 2026-12-15.
 
 Every change to the budget can be undone with `undo`. `dry_run` works out the effect and changes \
 nothing: use it first, and say the effect, when an amount is large or a change touches many things. \
-Give an `idempotency_key` to a write you may send twice. There is no limit on what you may change, \
+Give an `idempotency_key` to a write you may send twice. When an answer has `budget_replaced`, or a \
+write is refused because the budget was replaced, a backup was restored or another budget opened: a \
+number you had before may stand for something else now, so read again what you need. There is no limit on what you may change, \
 unless the person set one: then the refusal says where. Do not go around it or change it yourself.
 
 Some tools are about the file and who may connect, as Settings is in the app. `get_status` has the \
@@ -49,22 +51,51 @@ data.";
 
 pub struct Assistant {
     reach: Arc<dyn Reach>,
+    /// The `Kanz-Opened` of the last answer that told the assistant something: its numbers are of that
+    /// file. Nothing before the first one.
+    opened: Mutex<Option<String>>,
 }
 
 impl Assistant {
     pub fn new(reach: Arc<dyn Reach>) -> Self {
-        Self { reach }
+        Self {
+            reach,
+            opened: Mutex::default(),
+        }
     }
 
-    /// Runs an operation at its route.
+    /// Runs an operation at its route, for the file that the assistant knows (R53).
+    ///
+    /// A refusal does not make another file the one it knows. So a write that is refused because the
+    /// budget was replaced is refused again until the assistant has read something.
     async fn run(&self, name: &str, input: Map<String, Value>) -> Result<Value, Problem> {
         let definition = tools::find(name)
             .ok_or_else(|| Problem::new(Code::NotFound, format!("There is no tool {name}.")))?;
         let reach = Arc::clone(&self.reach);
-        tokio::task::spawn_blocking(move || reach.client()?.run(&definition, input))
-            .await
-            .unwrap_or_else(|_| Err(Problem::new(Code::Internal, "Kanz stopped in the middle.")))
-            .map(tools::marked)
+        let known = self.opened().clone();
+        let made_for = known.clone();
+        let (answer, opened) = tokio::task::spawn_blocking(move || {
+            reach
+                .client()?
+                .run_for(made_for.as_deref(), &definition, input)
+        })
+        .await
+        .unwrap_or_else(|_| Err(Problem::new(Code::Internal, "Kanz stopped in the middle.")))?;
+        let answer = tools::marked(answer);
+        let Some(opened) = opened else {
+            return Ok(answer);
+        };
+        let replaced = known.is_some_and(|known| history(&known) != history(&opened));
+        *self.opened() = Some(opened);
+        Ok(if replaced {
+            tools::of_another_budget(answer)
+        } else {
+            answer
+        })
+    }
+
+    fn opened(&self) -> MutexGuard<'_, Option<String>> {
+        self.opened.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

@@ -860,7 +860,9 @@ the file that is served.
   own (R20). The last one goes for every write, also one that only adds or has no `based_on`: its
   numbers may stand for other records by now (R52). The page then loads again and closes the form,
   since its record may be another one. An undo or a redo with `based_on` is compared like every
-  other change, for each record it would touch.
+  other change, for each record it would touch. What was done with the change itself is left out, when
+  the caller named it: who undoes a change that was undone and redone has it in front of them. A dry
+  run is refused for another history too, but does not compare `based_on`.
 - **R50.** `Kanz-Opened` is `<history>-<random>`. The first part is `history` in `queue.db`, and the
   second another text each time a file is served. The server compares the first part only. It is
   kept on the disk and outside the budget file, so it is right after a restart, and a file that is
@@ -869,7 +871,10 @@ the file that is served.
   it.
 - **R51.** An answer to a write is for the budget it was made on. When a client has loaded another
   one by then, the write is over for it, and it leaves the patch and the version of the answer out.
-  The snapshot has the change, or the stream brings it.
+  The snapshot has the change, or the stream brings it. The same goes for an answer of a file that it
+  has not loaded yet: it loads the budget then, without waiting for the stream to say so. A retry whose
+  first answer is found in `kanz.db` while another file is served (R13) has the numbers of `kanz.db`,
+  so its `Kanz-Opened` is `<history>-before`, which is the name of no file.
 - **R52. Where a number can stand for another record.** Only between two histories, and never
   between the files of one:
 
@@ -887,8 +892,11 @@ the file that is served.
   A server accepts a write for another file in the rows that say no, since the record is the same
   one, and refuses it in the rows that say yes (R49).
 - **R53. A write without `Kanz-Opened` is for the file that was served when it came.** So one that
-  waits behind a swap is never made on another record. `kanz mcp` keeps the name in the last answer
-  it got, sends it with each write, and tells the assistant to read again when it is refused for it.
+  waits behind a swap is never made on another record. An empty one counts as none. One that cannot be
+  read, or two of them, names no history, and the write is refused with `stale`. `kanz mcp` keeps the
+  name in the last answer that was no refusal and sends it with each write. A refusal does not count,
+  or the same write would get through the second time, on another record. The first answer of another
+  history says so to the assistant in `budget_replaced`, so that it reads again what it had before.
   A script that keeps numbers has to read them again after a backup was restored or the machine
   joined another main server. Nothing tells the server how old they are.
 

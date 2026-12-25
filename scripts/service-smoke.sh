@@ -61,7 +61,13 @@ until_true running
 as_user kanz service status
 [ "$(as_user kanz log --json)" = "$before" ]
 
+echo "== the file of the service is deleted by hand"
+as_user rm /home/tester/.config/systemd/user/kanz.service
+as_user systemctl --user daemon-reload
+running
 as_user kanz service remove
+[ -z "$(as_user find /home/tester/.config/systemd -name 'kanz*')" ]
+process | grep -qx 'MainPID=0'
 [ "$(as_user kanz log --json)" = "$before" ]
 as_user test -f /home/tester/.local/share/kanz/kanz.toml
 echo "service: started, answered, came back with the computer, and left the budget where it was"

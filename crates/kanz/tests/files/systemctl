@@ -17,6 +17,8 @@ if [ "$1" = supervise ]; then
     eval "set -- $line"
     program=${1#:}
     shift
+    # With `slow` it is the same process that takes its time.
+    [ -e "$at/slow" ] && set -- -c 'sleep 1; exec "$@"' slow "$program" "$@" && program=bash
     "$program" "$@" >>"$at/said" 2>&1 &
     echo $! >"$at/pid"
     wait $!
@@ -52,7 +54,8 @@ case "$1" in
     [ -e "$at/loaded" ] && echo LoadState=loaded || echo LoadState=not-found
     if [ -s "$at/pid" ]; then echo ActiveState=active; elif runs; then echo ActiveState=activating; else echo ActiveState=inactive; fi
     echo "MainPID=$(pid || true)"
-    [ -e "$at/enabled" ] && echo UnitFileState=enabled || echo UnitFileState=disabled
+    if ! [ -e "$at/loaded" ]; then echo UnitFileState=; elif [ -e "$at/enabled" ]; then echo UnitFileState=enabled; else echo UnitFileState=disabled; fi
+    [ -e "$at/loaded" ] && ! cmp -s "$(file)" "$at/loaded" && echo NeedDaemonReload=yes || echo NeedDaemonReload=no
     ;;
   daemon-reload)
     if [ -e "$(file)" ]; then cp "$(file)" "$at/loaded"; else rm -f "$at/loaded" "$at/file"; fi
@@ -62,7 +65,10 @@ case "$1" in
     cp "$2" "$at/loaded"
     touch "$at/enabled"
     ;;
-  disable) rm -f "$at/enabled"; stop ;;
+  disable)
+    rm -f "$at/enabled"
+    [ "$2" != --now ] || stop
+    ;;
   start) start ;;
   stop) stop ;;
   restart) stop; start ;;

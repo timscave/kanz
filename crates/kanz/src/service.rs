@@ -6,7 +6,8 @@ use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 use std::time::{Duration, Instant};
@@ -20,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::place::Place;
-use crate::reach::{age, end, newer};
+use crate::reach::{age, compare, end, newer};
 use crate::stop::{Stop, failed};
 use crate::{program, settings};
 
@@ -30,6 +31,8 @@ const UNIT_OF_A_TEST: &str = "KANZ_SERVICE_NAME";
 /// How long an installed service may take to answer: it may have to bring the budget to this version.
 const ANSWERS: Duration = Duration::from_secs(30);
 const LOOK: Duration = Duration::from_millis(50);
+/// How long `status` waits for a service that runs and does not answer yet, as after a restart.
+const COMING: Duration = Duration::from_secs(5);
 /// Runs a program whose path has a quote or a backslash, which systemd does not take as a program.
 const SHELL: &str = r#""/bin/sh" "-c" "exec \"$0\" \"$@\"" "#;
 
@@ -49,26 +52,34 @@ pub(crate) fn command() -> Command {
         .subcommand(Command::new("bring").hide(true))
 }
 
-/// What the data directory keeps of its service, in `service.json`.
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The service of a budget, as its unit says.
+#[derive(Debug, PartialEq, Eq)]
 struct Kept {
     unit: String,
     /// The file of the unit.
     file: PathBuf,
-    /// The program it runs.
+    /// The program it runs. Empty when the file of the unit is gone.
     program: PathBuf,
+}
+
+/// What the data directory keeps of its service, in `service.json`: only where its unit is. The folder
+/// may be a copy of the one that the unit is for, so nothing is done on the word of this alone.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Noted {
+    file: PathBuf,
 }
 
 fn kept_in(place: &Place) -> PathBuf {
     place.folder().join("service.json")
 }
 
-/// Where the program is copied to when its own place goes away, as in an AppImage.
+/// Where the program is copied to when its own place goes away, as in an AppImage. Not `bin/kanz`, which
+/// a person may have put there.
 fn copy_in(place: &Place) -> PathBuf {
-    place.folder().join("bin/kanz")
+    place.folder().join("bin/kanz-of-the-service")
 }
 
-impl Kept {
+impl Noted {
     fn read(place: &Place) -> Option<Self> {
         serde_json::from_str(&std::fs::read_to_string(kept_in(place)).ok()?).ok()
     }
@@ -156,6 +167,8 @@ struct Unit {
     active: String,
     process: u32,
     enabled: bool,
+    /// Whether its file is another one than systemd has read.
+    outdated: bool,
 }
 
 impl Unit {
@@ -164,7 +177,7 @@ impl Unit {
             "show",
             name,
             "-p",
-            "LoadState,ActiveState,MainPID,UnitFileState",
+            "LoadState,ActiveState,MainPID,UnitFileState,NeedDaemonReload",
         ];
         Ok(Self::read(&systemctl(&args.map(OsStr::new))?))
     }
@@ -181,7 +194,13 @@ impl Unit {
             active: of("ActiveState").to_owned(),
             process: of("MainPID").parse().unwrap_or(0),
             enabled: of("UnitFileState") == "enabled",
+            outdated: of("NeedDaemonReload") == "yes",
         }
+    }
+
+    /// Whether it runs or is about to, also when systemd has no file for it any more.
+    fn is_on(&self) -> bool {
+        self.process != 0 || !matches!(&*self.active, "" | "inactive" | "failed")
     }
 
     fn has(&self, server: &Address) -> bool {
@@ -208,12 +227,60 @@ fn quoted(path: &Path) -> Result<String, Problem> {
     Ok(format!("\"{text}\""))
 }
 
-/// The end of the line that starts the server: how a unit is known as the one of this budget.
-fn of_the_budget(place: &Place) -> Result<String, Problem> {
-    Ok(format!(
-        "serve --as-service --data-dir {}\n",
-        quoted(place.folder())?
-    ))
+/// The words of a line that systemd runs, as `text` writes it.
+fn words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = None;
+    let mut is_quoted = false;
+    let mut all = line.chars();
+    while let Some(one) = all.next() {
+        match one {
+            ' ' if !is_quoted => words.extend(word.take()),
+            '"' => {
+                is_quoted = !is_quoted;
+                word.get_or_insert_with(String::new);
+            }
+            // The one after it is what is meant: \\, \" and %%.
+            '\\' | '%' => word.get_or_insert_with(String::new).extend(all.next()),
+            one => word.get_or_insert_with(String::new).push(one),
+        }
+    }
+    words.extend(word);
+    words
+}
+
+/// The program and the data directory of a unit that `text` wrote.
+fn read(unit: &str) -> Option<(PathBuf, PathBuf)> {
+    let line = unit
+        .lines()
+        .find_map(|line| line.strip_prefix("ExecStart=:"))?;
+    match &*words(line) {
+        [.., program, serve, service, data, folder]
+            if [&**serve, &**service, &**data] == ["serve", "--as-service", "--data-dir"] =>
+        {
+            Some((program.into(), folder.into()))
+        }
+        _ => None,
+    }
+}
+
+/// The data directory of a server that systemd runs, as the kernel knows it.
+fn folder_of(process: u32) -> Option<PathBuf> {
+    let line = std::fs::read(format!("/proc/{process}/cmdline")).ok()?;
+    let mut given = line.split(|byte| *byte == 0);
+    given.find(|word| *word == b"--as-service")?;
+    given.find(|word| *word == b"--data-dir")?;
+    given.next().map(|folder| OsStr::from_bytes(folder).into())
+}
+
+/// Whether that is the folder of this budget, by whatever path. A copy of it is another one.
+fn is_of(place: &Place, folder: &Path) -> bool {
+    let known = |folder: &Path| {
+        std::fs::metadata(folder)
+            .map(|it| (it.dev(), it.ino()))
+            .ok()
+    };
+    folder == place.folder() || (known(folder).is_some() && known(folder) == known(place.folder()))
 }
 
 fn text(place: &Place, program: &Path) -> Result<String, Problem> {
@@ -224,7 +291,7 @@ fn text(place: &Place, program: &Path) -> Result<String, Problem> {
     } else {
         format!(":{written}")
     };
-    let budget = of_the_budget(place)?;
+    let folder = quoted(place.folder())?;
     Ok(format!(
         "\
 # Made by `kanz service install`. `kanz service remove` takes it away.
@@ -236,7 +303,8 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=exec
-ExecStart={program} {budget}Restart=on-failure
+ExecStart={program} serve --as-service --data-dir {folder}
+Restart=on-failure
 RestartSec=5
 TimeoutStopSec=5
 
@@ -257,16 +325,40 @@ fn usual_file() -> Result<PathBuf, Problem> {
     Ok(folder.join("systemd/user").join(name))
 }
 
-/// The service of this budget. A unit that lost its `service.json` is still known by its text.
+/// The service of this budget, by the file of its unit: that has the line that starts it. One that lost
+/// its `service.json` is found all the same.
+fn known(place: &Place) -> Option<Kept> {
+    let noted = Noted::read(place).map(|noted| noted.file);
+    let mut files = noted.into_iter().chain(usual_file().ok());
+    files.find_map(|file| {
+        let (program, folder) = read(&std::fs::read_to_string(&file).ok()?)?;
+        is_of(place, &folder).then(|| Kept {
+            unit: name_of(&file),
+            file,
+            program,
+        })
+    })
+}
+
+/// The service of this budget, also when the file of its unit was deleted by hand. systemd may run it
+/// all the same then.
 fn installed(place: &Place) -> Result<Option<Kept>, Problem> {
-    if let Some(kept) = Kept::read(place) {
+    if let Some(kept) = known(place) {
         return Ok(Some(kept));
     }
-    let file = usual_file()?;
-    let is_ours = std::fs::read_to_string(&file)
-        .is_ok_and(|text| of_the_budget(place).is_ok_and(|budget| text.contains(&budget)));
+    let noted = Noted::read(place).map(|noted| noted.file);
+    let is_noted = noted.is_some();
+    let file = noted.map_or_else(usual_file, Ok)?;
+    if file.exists() {
+        return Ok(None);
+    }
+    let unit = name_of(&file);
+    let is_ours = match Unit::ask(&unit)?.process {
+        0 => is_noted,
+        process => folder_of(process).is_some_and(|folder| is_of(place, &folder)),
+    };
     Ok(is_ours.then(|| Kept {
-        unit: name_of(&file),
+        unit,
         file,
         program: PathBuf::new(),
     }))
@@ -312,8 +404,9 @@ fn that_stays(place: &Place) -> Result<PathBuf, Problem> {
     .next("Install the .deb, or put kanz in a folder that stays, and run it from there."))
 }
 
-/// Writes the unit where it differs, and says whether it did.
-fn write(place: &Place, kept: &Kept) -> Result<bool, Problem> {
+/// Has systemd know the unit as it should be, and says whether it did not before. systemd is asked too:
+/// whoever wrote the file may have ended before systemd read it.
+fn write(place: &Place, kept: &Kept, is_outdated: bool) -> Result<bool, Problem> {
     let text = text(place, &kept.program)?;
     let is_there = std::fs::read_to_string(&kept.file).is_ok_and(|there| there == text);
     if !is_there {
@@ -323,13 +416,22 @@ fn write(place: &Place, kept: &Kept) -> Result<bool, Problem> {
             .map_err(|error| failed(format!("{} cannot be written", kept.file.display()), error))?;
     }
     // After the unit: whoever reads it asks systemd for that.
-    if Kept::read(place).as_ref() != Some(kept) {
-        kept.write(place)?;
-    }
-    if !is_there {
+    note(place, kept)?;
+    let is_new = !is_there || is_outdated;
+    if is_new {
         systemctl(&["daemon-reload".as_ref()])?;
     }
-    Ok(!is_there)
+    Ok(is_new)
+}
+
+fn note(place: &Place, kept: &Kept) -> Result<(), Problem> {
+    let noted = Noted {
+        file: kept.file.clone(),
+    };
+    if Noted::read(place).as_ref() == Some(&noted) {
+        return Ok(());
+    }
+    noted.write(place)
 }
 
 /// Whether a server runs in that unit, as the kernel knows it without systemd.
@@ -352,11 +454,25 @@ fn is_fit(program: &Path) -> bool {
 /// there was no service then. Whoever calls it waits for the server to answer.
 pub(crate) fn bring(place: &Place) -> Result<bool, Problem> {
     // The usual case, which costs one look.
-    if !kept_in(place).exists() {
+    if known(place).is_none() {
         return Ok(false);
     }
+    match start(place) {
+        // No older service is in the way, so the caller can have a server of its own.
+        Err(_)
+            if place
+                .server()
+                .is_none_or(|server| age(&server.version) != Ordering::Less) =>
+        {
+            Ok(false)
+        }
+        brought => brought,
+    }
+}
+
+fn start(place: &Place) -> Result<bool, Problem> {
     let _alone = alone(place)?;
-    let Some(mut kept) = Kept::read(place) else {
+    let Some(mut kept) = known(place) else {
         return Ok(false);
     };
     let server = place.server();
@@ -384,19 +500,19 @@ pub(crate) fn bring(place: &Place) -> Result<bool, Problem> {
     // package, takes the place of the program: an older one could not read the budget any more.
     if !is_fit(&kept.program) {
         kept.program = that_stays(place)?;
-        write(place, &kept)?;
+        write(place, &kept, unit.outdated)?;
+    } else if unit.outdated {
+        systemctl(&["daemon-reload".as_ref()])?;
     }
     let what = if is_old { "restart" } else { "start" };
-    match systemctl(&[what.as_ref(), kept.unit.as_ref()]) {
-        Ok(_) => Ok(true),
-        Err(problem) if is_old => Err(problem),
-        Err(_) => Ok(false),
-    }
+    systemctl(&[what.as_ref(), kept.unit.as_ref()])?;
+    // The app looks for it before it asks here.
+    note(place, &kept).map(|()| true)
 }
 
 /// What to do when the budget is needed without a server and the service is the one that has it.
 pub(crate) fn how_to_stop(place: &Place, server: &Address) -> Option<String> {
-    let kept = Kept::read(place)?;
+    let kept = known(place)?;
     let unit = Unit::ask(&kept.unit).ok()?;
     unit.has(server).then(|| {
         format!(
@@ -424,18 +540,64 @@ fn lingers() -> Option<bool> {
     }
 }
 
+/// What systemd says of the unit and which server has the budget. One that was just started gets a
+/// moment to answer.
+fn looked(place: &Place, name: &str) -> Result<(Unit, Option<Address>), Problem> {
+    let begun = Instant::now();
+    loop {
+        let unit = Unit::ask(name)?;
+        let server = place.server();
+        if server.is_some() || unit.active != "active" || begun.elapsed() > COMING {
+            return Ok((unit, server));
+        }
+        std::thread::sleep(LOOK);
+    }
+}
+
+/// What is to be known when the program of the unit is of another version than the server that runs.
+fn after_an_update(kept: &Kept, version: &str, server: &Address) -> String {
+    if compare(version, &server.version) != Ordering::Greater {
+        return format!(
+            "The version that is installed is older than the one that runs, and may not open this \
+             budget. Install Kanz {} or a newer one again.",
+            server.version
+        );
+    }
+    if let Some(part) = program::who_else(&kept.program) {
+        return format!(
+            "The version that is installed does not start by itself, since others can change {}. \
+             Install Kanz where only you or root can write.",
+            part.display()
+        );
+    }
+    if !program::is_at(server.pid, &kept.program) {
+        return format!(
+            "systemctl --user restart {} starts the version that is installed.",
+            kept.unit
+        );
+    }
+    "The version that is installed starts within a few minutes, once nobody uses Kanz.".to_owned()
+}
+
+fn no_service() -> Value {
+    json!({
+        "service": "not installed", "running": false,
+        "next": "kanz service install has Kanz start by itself.",
+    })
+}
+
 fn status(place: &Place) -> Result<Value, Problem> {
     let kept = installed(place)?;
     // Asked also when there is none, so that a computer without systemd says so.
-    let name = kept.as_ref().map_or(UNIT, |kept| &kept.unit);
-    let unit = Unit::ask(name)?;
-    let Some(kept) = kept.filter(|_| unit.loaded) else {
-        return Ok(json!({
-            "service": "not installed", "running": false,
-            "next": "kanz service install has Kanz start by itself.",
-        }));
+    let Some(kept) = kept else {
+        Unit::ask(UNIT)?;
+        return Ok(no_service());
     };
-    let server = place.server();
+    let (unit, server) = looked(place, &kept.unit)?;
+    let has_file = kept.file.exists();
+    if !unit.is_on() && !(unit.loaded && has_file) {
+        return Ok(no_service());
+    }
     let own = server.as_ref().filter(|server| unit.has(server));
     let mut next = Vec::new();
     let state = match (&server, unit.active.as_str()) {
@@ -457,7 +619,10 @@ fn status(place: &Place) -> Result<Value, Problem> {
             }
         }
     };
-    let starts = match (unit.enabled, lingers()) {
+    if !has_file {
+        next.push("The file of the service is gone. kanz service remove stops it.".to_owned());
+    }
+    let starts = match (unit.enabled && has_file, lingers()) {
         (false, _) => {
             next.push("kanz service install has it start by itself again.".to_owned());
             "not by itself"
@@ -493,11 +658,7 @@ fn status(place: &Place) -> Result<Value, Problem> {
             )),
             (Some(version), Some(server)) if *version != server.version => {
                 answer["installed_version"] = json!(version);
-                next.push(
-                    "The version that is installed starts within a few minutes, once nobody uses \
-                     Kanz."
-                        .to_owned(),
-                );
+                next.push(after_an_update(&kept, version, server));
             }
             _ => {}
         }
@@ -535,6 +696,33 @@ fn answers(place: &Place, name: &str) -> Result<(), Problem> {
     .next(format!("journalctl --user -u {name} says why.")))
 }
 
+/// Why there is no service for this budget: its name is the one of another.
+fn taken(place: &Place, file: &Path) -> Problem {
+    let name = name_of(file);
+    let other = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|text| read(&text));
+    let next = match other {
+        Some((_, folder)) if folder.is_dir() => format!(
+            "It is for the one in {}, and a computer has one service. To have it for this one: \
+             kanz --data-dir <that folder> service remove. Then try again.",
+            folder.display()
+        ),
+        Some((_, folder)) => format!(
+            "It is for the one in {}, which is gone. To take it away: systemctl --user disable \
+             --now {name}. Then delete {}, and try again.",
+            folder.display(),
+            file.display()
+        ),
+        None => format!("Look at {}.", file.display()),
+    };
+    Problem::refused(format!(
+        "There is a service {name} already, and it is not for the budget in {}.",
+        place.folder().display()
+    ))
+    .next(next)
+}
+
 fn install(place: &Place) -> Result<Value, Problem> {
     let file = usual_file()?;
     systemctl(&["show".as_ref(), "-p".as_ref(), "Version".as_ref()])?;
@@ -558,15 +746,7 @@ fn install(place: &Place) -> Result<Value, Problem> {
     let held = alone(place)?;
     let there = installed(place)?;
     if there.is_none() && (file.exists() || Unit::ask(&name_of(&file))?.loaded) {
-        return Err(Problem::refused(format!(
-            "There is a service {} already, and it is not for the budget in {}.",
-            name_of(&file),
-            place.folder().display()
-        ))
-        .next(format!(
-            "Look at {}. kanz --data-dir <its folder> service remove takes it away.",
-            file.display()
-        )));
+        return Err(taken(place, &file));
     }
     // One that a newer Kanz installed keeps its program.
     let newer = there
@@ -582,7 +762,8 @@ fn install(place: &Place) -> Result<Value, Problem> {
         file: there.as_ref().map_or(file, |kept| kept.file.clone()),
         program: newer.map_or_else(|| that_stays(place), Ok)?,
     };
-    let is_new = write(place, &kept)?;
+    let is_outdated = Unit::ask(&kept.unit)?.outdated;
+    let is_new = write(place, &kept, is_outdated)?;
     let before = Unit::ask(&kept.unit)?;
     if !before.enabled || !before.loaded {
         // By its path: systemd may have another folder of configuration than this terminal.
@@ -613,8 +794,14 @@ fn remove(place: &Place) -> Result<Value, Problem> {
     let Some(kept) = installed(place)? else {
         return Ok(nothing);
     };
-    if Unit::ask(&kept.unit)?.loaded {
-        systemctl(&["disable".as_ref(), "--now".as_ref(), kept.unit.as_ref()])?;
+    let unit = Unit::ask(&kept.unit)?;
+    if unit.is_on() {
+        systemctl(&["stop".as_ref(), kept.unit.as_ref()])?;
+    }
+    // Takes the links away, also those to a file that is gone. It may be refused when there are none.
+    let disabled = systemctl(&["disable".as_ref(), kept.unit.as_ref()]);
+    if unit.loaded {
+        disabled?;
     }
     let gone = |path: &Path| match std::fs::remove_file(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(failed(
@@ -628,6 +815,7 @@ fn remove(place: &Place) -> Result<Value, Problem> {
     // It is refused when the unit did not fail, which is as good.
     let _ = systemctl(&["reset-failed".as_ref(), kept.unit.as_ref()]);
     gone(&copy_in(place))?;
+    gone(&copy_in(place).with_extension("making"))?;
     let _ = std::fs::remove_dir(place.folder().join("bin"));
     // Last: until here the command can be run again.
     gone(&kept_in(place))?;

@@ -137,9 +137,12 @@ fn start(place: &Place) -> Result<Child, Problem> {
 /// What a server of that version is to this one. Versions are compared as numbers: 0.10.0 is newer
 /// than 0.9.0. One that cannot be read is not known to be older, so its server is left alone.
 pub(crate) fn age(version: &str) -> Ordering {
-    let own = Version::parse(env!("CARGO_PKG_VERSION"));
-    match (Version::parse(version), own) {
-        (Ok(version), Ok(own)) => version.cmp_precedence(&own),
+    compare(version, env!("CARGO_PKG_VERSION"))
+}
+
+pub(crate) fn compare(one: &str, other: &str) -> Ordering {
+    match (Version::parse(one), Version::parse(other)) {
+        (Ok(one), Ok(other)) => one.cmp_precedence(&other),
         _ => Ordering::Equal,
     }
 }

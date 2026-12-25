@@ -136,11 +136,18 @@ fn wait_for(place: &Place) -> Result<Lock, Stop> {
 /// Ends when an update put a newer Kanz in the place of this program and nobody uses this one. Nobody
 /// may be at this computer to start it again.
 async fn updated(api: Api, every: Duration) {
+    let is_there = || async {
+        let looked = tokio::task::spawn_blocking(program::is_updated).await;
+        matches!(looked, Ok(true))
+    };
     loop {
         tokio::time::sleep(every).await;
-        let looked = tokio::task::spawn_blocking(program::is_updated).await;
-        if matches!(looked, Ok(true)) {
-            return api.unused_for(every).await;
+        if is_there().await {
+            // This may take days, and the file may be gone or an older one again by then.
+            api.unused_for(every).await;
+            if is_there().await {
+                return;
+            }
         }
     }
 }

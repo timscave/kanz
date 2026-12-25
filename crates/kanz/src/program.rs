@@ -86,17 +86,34 @@ pub(crate) fn is_updated() -> bool {
     version.is_some_and(|version| age(&version) == Ordering::Greater)
 }
 
+/// The part of the path of a program that others can change. No server takes an update from there.
+pub(crate) fn who_else(program: &Path) -> Option<PathBuf> {
+    let path = program.canonicalize().ok()?;
+    open_to_others(&path, geteuid().as_raw()).map(Path::to_owned)
+}
+
+/// Whether a process was started from that path, whatever is there now.
+pub(crate) fn is_at(process: u32, path: &Path) -> bool {
+    std::fs::read_link(format!("/proc/{process}/exe"))
+        .is_ok_and(|said| before_it_went(&said) == path)
+}
+
+/// Linux adds a word to the path of a file that was removed.
+fn before_it_went(said: &Path) -> &Path {
+    let removed = said.as_os_str().as_bytes().strip_suffix(b" (deleted)");
+    removed.map_or(said, |path| Path::new(OsStr::from_bytes(path)))
+}
+
 /// The file that is now where the program `said` was, when nobody else can change it.
 fn in_its_place(said: &Path) -> Result<PathBuf, Not> {
-    // Linux adds this to the path of a file that was removed. A mount that went away it leaves out
-    // of the path instead.
-    let removed = said.as_os_str().as_bytes().strip_suffix(b" (deleted)");
-    let path = removed.map_or(said, |path| Path::new(OsStr::from_bytes(path)));
+    // A mount that went away is left out of the path instead.
+    let path = before_it_went(said);
     // Without links, so that what is looked at is what is run.
     let Ok(path) = path.canonicalize() else {
-        return Err(Not::Yet(match removed {
-            Some(_) => gone(path),
-            None => taken_away(),
+        return Err(Not::Yet(if path == said {
+            taken_away()
+        } else {
+            gone(path)
         }));
     };
     if let Some(part) = open_to_others(&path, geteuid().as_raw()) {

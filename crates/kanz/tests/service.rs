@@ -225,6 +225,52 @@ impl Computer {
         .count()
     }
 
+    /// A command while systemd does not do one thing: `then` is run in the place of `what`. In it $PPID is
+    /// the command.
+    fn run_without(&self, what: &str, then: &str, program: &Path, args: &[&str]) -> Said {
+        let folder = self.top().join("in the way");
+        std::fs::create_dir_all(&folder).unwrap();
+        let script = format!(
+            "#!/bin/sh\n[ \"$2\" != {what} ] || {{ {then}; exit 1; }}\nPATH=${{PATH#*:}}\nexec systemctl \"$@\"\n"
+        );
+        let file = folder.join("systemctl");
+        // Written by another program, as in `binary_of`.
+        let mut write = Command::new("sh");
+        write.args(["-c", "printf %s \"$1\" >\"$2\" && chmod +x \"$2\"", "sh"]);
+        done(write.arg(&script).arg(&file));
+        let mut command = self.command_of(program, args);
+        let path = command
+            .get_envs()
+            .find_map(|(name, value)| (name == "PATH").then_some(value?))
+            .map_or_else(
+                || std::env::var("PATH").unwrap(),
+                |path| path.to_str().unwrap().to_owned(),
+            );
+        command.env("PATH", format!("{}:{path}", folder.display()));
+        command.output().unwrap().into()
+    }
+
+    /// This version at another place than the one the service has.
+    fn another(&self) -> PathBuf {
+        let program = self.top().join("another/kanz");
+        put(&program, &binary_of(OWN));
+        program
+    }
+
+    /// Whether systemd still has the links that start the service.
+    fn has_links(&self) -> bool {
+        if !is_real() {
+            return self.fake().join("enabled").exists();
+        }
+        let said = self.systemctl(&["show", "-p", "UnitPath"]).out;
+        let folders = said.trim().trim_start_matches("UnitPath=").split(' ');
+        folders.map(Path::new).any(|folder| {
+            [folder.to_owned(), folder.join("default.target.wants")]
+                .iter()
+                .any(|folder| folder.join(&self.unit).symlink_metadata().is_ok())
+        })
+    }
+
     fn mcp(&self) -> Child {
         let mut assistant = self
             .command_of(&self.program, &["mcp"])
@@ -247,7 +293,8 @@ impl Computer {
 impl Drop for Computer {
     fn drop(&mut self) {
         // Whatever failed, nothing of a test stays.
-        self.systemctl(&["disable", "--now", &self.unit]);
+        self.systemctl(&["stop", &self.unit]);
+        self.systemctl(&["disable", &self.unit]);
         let _ = std::fs::remove_file(self.unit_file());
         self.systemctl(&["daemon-reload"]);
         if let Some(address) = self.address() {
@@ -483,6 +530,8 @@ fn an_update_of_the_package_is_one_restart_of_the_service() {
         (&status["version"], &status["installed_version"]),
         (&json!(older()), &json!(OWN))
     );
+    let next = status["next"].as_str().unwrap();
+    assert!(next.contains("starts within a few minutes"), "{next}");
     // All in the same moment: commands, assistants, and the app, which asks with `bring`.
     let mut all = Vec::new();
     let mut assistants = Vec::new();
@@ -541,13 +590,16 @@ fn a_newer_kanz_at_another_place_takes_the_service_along() {
     let mount = computer.top().join("mount");
     let image = mount.join("resources/bin/kanz");
     put(&image, &binary_of(OWN));
+    // What a person put in the folder is theirs.
+    let theirs = computer.data.join("bin/kanz");
+    put(&theirs, &binary_of(&older()));
     let mut bring = computer.command_of(&image, &["service", "bring", "--json"]);
     let said: Said = bring.env("APPDIR", &mount).output().unwrap().into();
     assert_eq!(said.json(), json!({"service": true}));
     std::fs::remove_dir_all(&mount).unwrap();
     assert_eq!(computer.served()["version"], OWN);
     let status = computer.ask(&["service", "status"]);
-    let copy = computer.data.join("bin/kanz");
+    let copy = computer.data.join("bin/kanz-of-the-service");
     assert_eq!(status["program"], json!(copy));
     // After a restart of the computer too, with the app closed.
     computer.systemctl(&["restart", &computer.unit]);
@@ -566,6 +618,7 @@ fn a_newer_kanz_at_another_place_takes_the_service_along() {
     computer.served();
     computer.ask(&["service", "remove"]);
     assert!(!copy.exists());
+    assert!(theirs.exists());
 }
 
 #[test]
@@ -781,6 +834,19 @@ fn the_service_ends_for_an_update_once_nobody_uses_it() {
         std::thread::sleep(Duration::from_millis(1500));
         assert!(serving.0.try_wait().unwrap().is_none(), "{version}");
     }
+    // It is used all the time, so the update waits.
+    let ask = || computer.run_of(&binary_of(&older()), &["get-overview"]);
+    put(&computer.program, &binary_of(OWN));
+    let begun = std::time::Instant::now();
+    while begun.elapsed() < Duration::from_secs(4) {
+        assert_eq!(ask().code, 0);
+        assert!(serving.0.try_wait().unwrap().is_none(), "it is in use");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Nobody uses it any more, and the update was taken back in the meantime.
+    put(&computer.program, &binary_of(&older()));
+    std::thread::sleep(Duration::from_millis(3500));
+    assert!(serving.0.try_wait().unwrap().is_none(), "nothing is newer");
     put(&computer.program, &binary_of(OWN));
     assert_eq!(
         ended(&mut serving.0).code(),
@@ -788,4 +854,234 @@ fn the_service_ends_for_an_update_once_nobody_uses_it() {
         "systemd starts it again"
     );
     assert!(computer.address().is_none());
+}
+
+/// A program that ends between writing the unit and having systemd read it, or that systemd refuses:
+/// the next one makes up for it, and the old version is not started again and again.
+#[test]
+fn a_unit_that_systemd_did_not_read_is_read_the_next_time() {
+    for then in ["kill -9 $PPID", "echo no >&2"] {
+        for what in ["bring", "install"] {
+            let computer = Computer::new();
+            put(&computer.program, &binary_of(&older()));
+            computer.ask(&["service", "install"]);
+            let old = computer.served();
+            let new = computer.another();
+            let said = computer.run_without("daemon-reload", then, &new, &["service", what]);
+            assert_ne!(said.code, 0, "{said:?}");
+            assert_eq!(computer.address().unwrap(), old);
+            let text = std::fs::read_to_string(computer.unit_file()).unwrap();
+            assert!(text.contains(new.to_str().unwrap()), "{text}");
+
+            let said = computer.run_of(&new, &["service", what]);
+            assert_eq!(said.code, 0, "{then}, {what}: {said:?}");
+            assert_eq!(computer.served()["version"], OWN, "{then}, {what}");
+        }
+    }
+}
+
+/// People copy a data folder, and `service.json` comes along.
+#[test]
+fn a_copy_of_the_folder_has_no_service() {
+    let computer = Computer::new();
+    put(&computer.program, &binary_of(&older()));
+    computer.ask(&["service", "install"]);
+    let address = computer.served();
+    let unit = std::fs::read(computer.unit_file()).unwrap();
+    let copy = computer.top().join("copy");
+    done(Command::new("cp").arg("-r").arg(&computer.data).arg(&copy));
+    // This one names the server of the first folder.
+    std::fs::remove_file(copy.join("server.json")).unwrap();
+    let new = computer.another();
+    let of = |program: &Path, folder: &Path, args: &[&str]| -> Said {
+        let mut command = computer.command_of(program, args);
+        let said = command.env("KANZ_DATA_DIR", folder).output();
+        said.unwrap().into()
+    };
+    let is_as_before = |after: &str| {
+        assert_eq!(computer.address().unwrap(), address, "{after}");
+        assert_eq!(
+            std::fs::read(computer.unit_file()).unwrap(),
+            unit,
+            "{after}"
+        );
+        assert_eq!(
+            computer.process(),
+            address["pid"].as_u64().unwrap(),
+            "{after}"
+        );
+    };
+    for program in [&computer.program, &new] {
+        let said = of(program, &copy, &["service", "status", "--json"]).json();
+        assert_eq!(said["service"], "not installed");
+        let said = of(program, &copy, &["service", "bring", "--json"]).json();
+        assert_eq!(said, json!({"service": false}));
+        is_as_before("bring");
+        let said = of(program, &copy, &["service", "remove", "--json"]).json();
+        assert!(
+            said["did"]
+                .as_str()
+                .unwrap()
+                .contains("no service for this budget")
+        );
+        is_as_before("remove");
+        let said = of(program, &copy, &["service", "install"]);
+        assert_eq!(said.code, 1, "{said:?}");
+        assert!(said.err.contains("not for the budget in"), "{said:?}");
+        assert!(
+            said.err.contains(computer.data.to_str().unwrap()),
+            "{said:?}"
+        );
+        assert!(said.err.contains("service remove"), "{said:?}");
+        is_as_before("install");
+    }
+    assert_eq!(of(&new, &copy, &["get-overview"]).code, 0);
+    is_as_before("a command");
+
+    // The same folder by another path is no copy.
+    let link = computer.top().join("link");
+    std::os::unix::fs::symlink(&computer.data, &link).unwrap();
+    let said = of(&computer.program, &link, &["service", "status", "--json"]).json();
+    assert_eq!(said["running"], true);
+
+    // The first folder is gone, as when it was moved: another command helps then.
+    let away = computer.data.with_extension("away");
+    std::fs::rename(&computer.data, &away).unwrap();
+    let said = of(&new, &copy, &["service", "install"]);
+    assert!(said.err.contains("which is gone"), "{said:?}");
+    assert!(said.err.contains("systemctl --user disable"), "{said:?}");
+    std::fs::rename(&away, &computer.data).unwrap();
+}
+
+/// Its file was deleted by hand, and systemd goes on with the process.
+#[test]
+fn a_service_without_its_file_is_seen_and_removed() {
+    for is_noted in [true, false] {
+        let computer = Computer::new();
+        computer.ask(&["service", "install"]);
+        let address = computer.served();
+        std::fs::remove_file(computer.unit_file()).unwrap();
+        computer.systemctl(&["daemon-reload"]);
+        if !is_noted {
+            std::fs::remove_file(computer.data.join("service.json")).unwrap();
+        }
+        let status = computer.ask(&["service", "status"]);
+        assert_eq!(status["running"], true, "{status}");
+        assert_eq!(status["starts"], "not by itself", "{status}");
+        let next = status["next"].as_str().unwrap();
+        assert!(next.contains("kanz service remove stops it"), "{status}");
+        assert_eq!(computer.address().unwrap(), address);
+
+        computer.ask(&["service", "remove"]);
+        assert_eq!(computer.process(), 0);
+        assert!(computer.address().is_none() && !computer.has_links());
+        assert!(!computer.data.join("service.json").exists());
+        assert_eq!(
+            computer.ask(&["service", "status"])["service"],
+            "not installed"
+        );
+    }
+}
+
+/// `status` says that the installed version comes by itself only when it does.
+#[test]
+fn the_status_promises_only_an_update_that_comes() {
+    let next = |computer: &Computer| {
+        let status = computer.ask(&["service", "status"]);
+        assert_ne!(status["version"], status["installed_version"], "{status}");
+        let next = status["next"].as_str().unwrap().to_owned();
+        assert!(!next.contains("few minutes"), "{next}");
+        next
+    };
+    let computer = Computer::new();
+    computer.ask(&["service", "install"]);
+    computer.served();
+    put(&computer.program, &binary_of(&older()));
+    let said = next(&computer);
+    assert!(said.contains("older than the one that runs"), "{said}");
+    computer.ask(&["service", "remove"]);
+
+    // Others could put a program of theirs there.
+    computer.ask(&["service", "install"]);
+    assert_eq!(computer.served()["version"], older());
+    put(&computer.program, &binary_of(OWN));
+    let folder = computer.program.parent().unwrap();
+    done(Command::new("chmod").arg("777").arg(folder));
+    let said = next(&computer);
+    assert!(said.contains("others can change"), "{said}");
+    done(Command::new("chmod").arg("755").arg(folder));
+
+    // The unit has another program than the one that runs, which looks only at its own place.
+    put(&computer.program, &binary_of(&older()));
+    let new = computer.another();
+    let said = computer.run_without("restart", "echo no >&2", &new, &["service", "bring"]);
+    assert_ne!(said.code, 0, "{said:?}");
+    let said = next(&computer);
+    assert!(said.contains("systemctl --user restart"), "{said}");
+}
+
+/// The guide has the two commands in one box.
+#[test]
+fn the_status_right_after_a_restart_waits_for_the_answer() {
+    let computer = Computer::new();
+    computer.ask(&["service", "install"]);
+    computer.served();
+    if !is_real() {
+        std::fs::write(computer.fake().join("slow"), "").unwrap();
+    }
+    computer.systemctl(&["restart", &computer.unit]);
+    let status = computer.ask(&["service", "status"]);
+    assert_eq!(status["running"], true, "{status}");
+}
+
+#[test]
+fn an_update_with_a_broken_service_json_is_still_one_of_the_service() {
+    for broken in [Some("{\"file\": "), None] {
+        let computer = Computer::new();
+        put(&computer.program, &binary_of(&older()));
+        computer.ask(&["service", "install"]);
+        computer.served();
+        let noted = computer.data.join("service.json");
+        let before = std::fs::read(&noted).unwrap();
+        match broken {
+            Some(text) => std::fs::write(&noted, text).unwrap(),
+            None => std::fs::remove_file(&noted).unwrap(),
+        }
+        put(&computer.program, &binary_of(OWN));
+        let mut assistant = computer.mcp();
+        wait(|| {
+            computer
+                .address()
+                .is_some_and(|address| address["version"] == OWN)
+        });
+        assert_eq!(
+            computer.address().unwrap()["pid"].as_u64().unwrap(),
+            computer.process()
+        );
+        drop(assistant.stdin.take());
+        ended(&mut assistant);
+        assert_eq!(std::fs::read(&noted).unwrap(), before, "it is whole again");
+    }
+}
+
+/// The unit or the copy of the program cannot be written. Nothing runs, so the caller has a server of
+/// its own.
+#[test]
+fn a_program_that_cannot_be_put_in_place_keeps_nobody_from_the_budget() {
+    let computer = Computer::new();
+    put(&computer.program, &binary_of(&older()));
+    computer.ask(&["service", "install"]);
+    computer.systemctl(&["stop", &computer.unit]);
+    let new = computer.another();
+    let folder = computer.unit_file().parent().unwrap().to_owned();
+    done(Command::new("chmod").arg("555").arg(&folder));
+    let said = computer.run_of(&new, &["service", "bring", "--json"]);
+    done(Command::new("chmod").arg("755").arg(&folder));
+    assert_eq!(said.json(), json!({"service": false}));
+
+    std::fs::write(computer.data.join("bin"), "in the way").unwrap();
+    let mut bring = computer.command_of(&new, &["service", "bring", "--json"]);
+    bring.env("APPDIR", new.parent().unwrap());
+    let said: Said = bring.output().unwrap().into();
+    assert_eq!(said.json(), json!({"service": false}));
 }

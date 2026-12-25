@@ -369,3 +369,25 @@ fn a_device_whose_answer_was_lost_is_looked_for_first() {
     assert!(lost.err.contains("revoke that one first"), "{lost:?}");
     assert!(!kanz.data().with_file_name("laptop.kanz").exists());
 }
+
+/// The port on this computer is mostly any that is free, and could be the one that was named for the
+/// devices. So the named address is opened first: here both want the same one, and the devices have it.
+#[test]
+fn the_address_for_the_devices_is_opened_before_the_one_on_this_computer() {
+    let kanz = Kanz::with_the_sample();
+    let port = port();
+    settings(
+        &kanz,
+        &format!("host = \"127.0.0.1\"\nport = {port}\nallow_remote = true"),
+    );
+    let mut serve = kanz.command(&["serve", "--port", &port.to_string()]);
+    let mut serving = Serving(serve.stderr(Stdio::piped()).spawn().unwrap());
+    assert_eq!(ended(&mut serving.0).code(), Some(1));
+    let mut said = String::new();
+    let mut from = serving.0.stderr.take().unwrap();
+    from.read_to_string(&mut said).unwrap();
+    assert!(
+        said.contains(&format!("Port {port} cannot be used")),
+        "{said}"
+    );
+}

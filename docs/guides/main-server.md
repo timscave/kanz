@@ -119,6 +119,7 @@ $ kanz service status
 | `There is no budget in … yet.` | Do step 1 first, as the same user |
 | `This computer has no systemd` | Have what starts programs on that computer run `kanz serve`, as your user. The rest of this guide is the same |
 | `systemd does not answer for this user` | Sign in as that user with `ssh` or on the screen. `sudo` and `su` are not enough |
+| `There is a service kanz.service already, and it is not for the budget in …` | A computer has one service. `Next` says for which folder it is, and how to take it away |
 | `The service is installed, and it does not answer.` | `journalctl --user -u kanz.service` says why, in its last lines |
 | `Running  no` | `Next` says what to type |
 
@@ -157,7 +158,8 @@ not have this address now: is Tailscale on, and is the address right? Kanz tries
 so you only have to look again. `Address already in use` means that another program has the port. Write
 another `port`, such as 4766, and start the service again. Do not go on while it says `no`.
 
-**`Running` is `no`:** there is a mistake in the file. `journalctl --user -u kanz.service` names it. Once
+**`Running` is `no`:** when `State` begins with `starting`, look again in a moment. Otherwise there is a
+mistake in the file. `journalctl --user -u kanz.service` names it. Once
 it is right, the service starts by itself within 5 seconds.
 
 ## 4. Let the first computer in
@@ -222,7 +224,8 @@ $ kanz conflicts settle 12 --keep mine
 
 **Updates.** Install the new version on both computers, over the old one. The service sees it and
 starts the new version by itself within a few minutes, once nobody uses Kanz there. To have it at once,
-open Kanz or type `kanz status` on that computer. When you took `kanz` out of the AppImage, do that
+open Kanz or type `kanz status` on that computer. `kanz service status` says when the new version does
+not start by itself, and what to do. When you took `kanz` out of the AppImage, do that
 again with the new AppImage.
 
 **On a computer with a window,** the app uses the service. Closing the window leaves it running.

@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use common::{Kanz, Said, Serving, ask_to_stop, ended, port, wait};
+use common::{Kanz, Said, Serving, ask_to_stop, copy_served, ended, port, wait};
 use serde_json::{Value, json};
 
 const OWN: &str = env!("CARGO_PKG_VERSION");
@@ -936,7 +936,7 @@ fn a_copy_of_the_folder_has_no_service() {
     let address = computer.served();
     let unit = std::fs::read(computer.unit_file()).unwrap();
     let copy = computer.top().join("copy");
-    done(Command::new("cp").arg("-r").arg(&computer.data).arg(&copy));
+    copy_served(&computer.data, &copy);
     let new = computer.another();
     let of = |program: &Path, folder: &Path, args: &[&str]| -> Said {
         let mut command = computer.command_of(program, args);

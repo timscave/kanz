@@ -17,8 +17,13 @@ The data directory is `--data-dir`, or `KANZ_DATA_DIR`, or `$XDG_DATA_HOME/kanz`
 assistant has exported, and the lock file `kanz.lock`. A second server on the same directory exits
 with code 3 and names the first.
 
-With an address on a private network it has `"network": "http://100.64.0.10:4765"` too, also while
-that address cannot be opened yet: see [your own devices](#your-own-devices).
+With an address on a private network it has `network` too: see
+[your own devices](#your-own-devices). `open` says whether the server answers there. While it does
+not, `why` says what is in the way.
+
+```json
+"network": { "url": "http://100.64.0.10:4765", "open": false, "why": "Cannot assign requested address (os error 99)" }
+```
 
 `server.json` may be left from a server that was killed. So it counts only when `GET /health` at its
 address answers `app: kanz` with the same `pid`.
@@ -198,6 +203,8 @@ device, a script and an assistant alike. A revocation does not wait to begin: th
 that runs, and is answered. From there on nothing more of that one is written, in the budget, in the
 admin log or as an export.
 
+The owner's writes do not ask `queue.db`, so another program that locks it does not hold them up.
+
 Everything a device has open is closed as soon as it is revoked. A script or an assistant that was following
 the events still gets them ([#146](https://github.com/timscave/kanz/issues/146)).
 
@@ -214,7 +221,7 @@ Everyone on the network can open a connection. These hold it to little:
 | Addresses that are remembered | 1 024. With that many, the others wait the 2 seconds |
 | What is read of a refused request | 64 KiB, for 1 second |
 | The admin log | A line for the first, then one a day with how many there were. Those from outside a private network have a line of their own |
-| Work for the devices | 16 requests at once, all devices together. More are refused with 503 and the code `busy` |
+| Work for the devices | 16 requests at once, and 8 of one device. More are refused with 503 and the code `busy`, and the connection is closed |
 
 **A good token never waits,** also not from an address that sent wrong ones. So nobody can lock a
 device out by being wrong in its place, and a connection of a device never gives way to a stranger.
@@ -222,13 +229,18 @@ Somebody who fills the network itself can still slow it down for everyone.
 
 **The limit is on the work and not on the connections.** What a request asked for goes on when its
 connection is closed, on one of 512 threads that both listeners share. So a request from the network
-gets one of 16 places, which is given back when its work has ended. Without one it is refused at once:
-nothing was done, and it can be sent again. The listener on this computer never waits for a place. An
-event stream has none while it lasts. The hashes of the tokens of the devices are kept in memory too,
+gets one of 16 places, which is given back when its work has ended. A device has 8 of them at most, so
+one that asks without end leaves room for another. Two that do can fill them all.
+
+The look at the token takes a place, and the work takes one once the whole request is here. A request
+that finds none is refused at once, and its connection is closed, whichever of the two it was: nothing
+was done, and it can be sent again on another connection. One that waits for a swap keeps its place,
+and is not refused for the swap. The listener on this computer never waits for a place. An event
+stream has none while it lasts. The hashes of the tokens of the devices are kept in memory too,
 so a token that is not known is refused without a place and without a look into the file.
 
-`src/network.rs` has the connections and the places, `src/connections.rs` who gives way, and `src/tries.rs` the
-waiting. A connection belongs to a device from its first good token on. When the device is revoked,
+`src/network.rs` has the connections, `src/connections.rs` who gives way, `src/places.rs` the places,
+and `src/tries.rs` the waiting. A connection belongs to a device from its first good token on. When the device is revoked,
 all of its connections are closed, with whatever they were being sent.
 
 ## A write

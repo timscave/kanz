@@ -24,6 +24,7 @@ mod network;
 mod openapi;
 mod operations;
 mod page;
+mod places;
 mod refusal;
 mod routes;
 mod tries;

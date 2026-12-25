@@ -19,14 +19,14 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use kanz_commands::Commands;
 use kanz_core::Id;
-use kanz_ops::{Code, Problem};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
+use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use crate::State;
 use crate::address::is_private;
 use crate::connections::{Connections, Shown};
+use crate::places::Places;
 use crate::tries::Tries;
 
 /// How long a connection may last on which no device has shown its token.
@@ -40,30 +40,16 @@ const HEAD: usize = 32 * 1024;
 /// How often it is looked whether the admin log is due a line.
 const LOOK: Duration = Duration::from_secs(60);
 
-/// How much the devices may have in work at once. A connection that ends does not end what it asked
-/// for, so the connections do not hold that. The threads that do it are shared with this computer's
-/// own listener, and there are 512.
-const WORK: usize = 16;
-
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Who is at the network address.
+#[derive(Default)]
 pub(crate) struct Network {
     connections: Mutex<Connections>,
     tries: Mutex<Tries>,
-    work: Arc<Semaphore>,
-}
-
-impl Default for Network {
-    fn default() -> Self {
-        Self {
-            connections: Mutex::default(),
-            tries: Mutex::default(),
-            work: Arc::new(Semaphore::new(WORK)),
-        }
-    }
+    pub(crate) places: Arc<Places>,
 }
 
 /// The connection a request came by. The loop below puts it in each request.
@@ -74,13 +60,14 @@ pub(crate) struct Peer {
 }
 
 impl Network {
-    /// A place for the work of one request, until it is dropped. Without one the request is refused,
-    /// and nothing of it waits here.
-    pub(crate) fn place(&self) -> Result<OwnedSemaphorePermit, Problem> {
-        Arc::clone(&self.work).try_acquire_owned().map_err(|_| {
-            Problem::new(Code::Busy, "Your devices ask for too much at once.")
-                .next("Nothing was done. Try again in a moment.")
-        })
+    /// Somebody comes in. The second ends when the connection has to be closed.
+    pub(crate) fn enter(&self, from: IpAddr) -> (Peer, oneshot::Receiver<()>) {
+        let (number, closed) = held(&self.connections).enter(from);
+        (Peer { from, number }, closed)
+    }
+
+    pub(crate) fn leave(&self, peer: Peer) {
+        held(&self.connections).leave(peer.number);
     }
 
     /// Closes what a device has open as soon as it is revoked in this budget.
@@ -123,11 +110,11 @@ pub(crate) async fn refused(state: &State, peer: Peer) {
 }
 
 /// Takes a connection out of the count, however it ends.
-struct Leaves(Arc<Network>, u64);
+struct Leaves(Arc<Network>, Peer);
 
 impl Drop for Leaves {
     fn drop(&mut self) {
-        held(&self.0.connections).leave(self.1);
+        self.0.leave(self.1);
     }
 }
 
@@ -139,7 +126,7 @@ async fn answer(
     peer: Peer,
     closed: oneshot::Receiver<()>,
 ) {
-    let _leaves = Leaves(Arc::clone(&state.network), peer.number);
+    let _leaves = Leaves(Arc::clone(&state.network), peer);
     let router = TowerToHyperService::new(router);
     let service = service_fn(move |mut request: hyper::Request<_>| {
         request.extensions_mut().insert(peer);
@@ -201,9 +188,7 @@ pub(crate) async fn serve(state: State, router: Router, listener: TcpListener) {
         match accepted {
             Ok((stream, from)) if is_private(from.ip()) => {
                 let _ = stream.set_nodelay(true);
-                let from = from.ip();
-                let (number, closed) = held(&state.network.connections).enter(from);
-                let peer = Peer { from, number };
+                let (peer, closed) = state.network.enter(from.ip());
                 let (state, router) = (state.clone(), router.clone());
                 answered.spawn(answer(state, router, stream, peer, closed));
             }

@@ -94,8 +94,12 @@ async fn caller(
     // Nobody without a token takes one of the few places for work, or gets as far as the file.
     let file = match listener {
         Listener::Here => file.clone(),
-        Listener::Network if !file.commands.knows_device(&hash) => return Ok(None),
-        Listener::Network => file.clone().at(state.network.place()?),
+        Listener::Network => match file.commands.device(&hash) {
+            None => return Ok(None),
+            // After a swap the request has its place already, and is not refused for a second one.
+            Some(_) if file.has_a_place() => file.clone(),
+            Some(device) => file.clone().at(state.network.places.take(device)?),
+        },
     };
     let expected = move |who| matches!(who, Who::Device(_)) == (listener == Listener::Network);
     let who = file
@@ -235,12 +239,13 @@ pub(crate) async fn check(
     };
     let mut request = Request::from_parts(parts, Body::from(body));
     // Before a turn is waited for: what waits has a place too.
-    let place = match listener {
-        Listener::Here => None,
-        Listener::Network => match state.network.place() {
+    let place = match caller.who {
+        Who::Device(device) => match state.network.places.take(device) {
             Ok(place) => Some(place),
-            Err(problem) => return Refusal(problem).into_response(),
+            // Like the look at its token, which finds no place either then.
+            Err(problem) => return refuse(request, Refusal(problem), listener).await,
         },
+        _ => None,
     };
     let mut file = match *request.method() {
         Method::GET | Method::HEAD => state.file.to_read(),
@@ -260,4 +265,42 @@ pub(crate) async fn check(
     request.extensions_mut().insert(caller);
     request.extensions_mut().insert(file);
     next.run(request).await
+}
+
+#[cfg(test)]
+mod tests {
+    use hyper::service::Service;
+    use hyper_util::service::TowerToHyperService;
+    use kanz_commands::{new_device_token, sample};
+
+    use super::*;
+    use crate::{Api, routes};
+
+    /// Its connection is closed while the token is looked up, and what came by it still runs. That
+    /// takes a moment nobody can choose, so here the connection is one that is not there.
+    #[tokio::test]
+    async fn what_came_by_a_connection_that_is_gone_is_not_done() {
+        let folder = tempfile::tempdir().unwrap();
+        let commands = sample::seed(&folder.path().join("kanz.db"), jiff::tz::TimeZone::UTC);
+        let commands = std::sync::Arc::new(commands.unwrap());
+        let token = new_device_token();
+        commands.add_device("Laptop", &token_hash(&token)).unwrap();
+        let api = Api::new(commands, "the owner's".to_owned());
+        let router = TowerToHyperService::new(routes::on_the_network(&api.state));
+        let from = [127, 0, 0, 1].into();
+        let (there, _open) = api.state.network.enter(from);
+        let (gone, _) = api.state.network.enter(from);
+        api.state.network.leave(gone);
+        for (peer, expected) in [
+            (there, StatusCode::OK),
+            (gone, StatusCode::SERVICE_UNAVAILABLE),
+        ] {
+            let request = Request::get("/v1/overview")
+                .header(AUTHORIZATION, format!("Bearer {token}"))
+                .extension(peer)
+                .body(Body::empty());
+            let answer = router.call(request.unwrap()).await.unwrap();
+            assert_eq!(answer.status(), expected);
+        }
+    }
 }

@@ -9,9 +9,10 @@ use std::sync::{Arc, PoisonError, RwLock, Weak};
 
 use kanz_commands::{Commands, new_token};
 use kanz_ops::{Code, Problem};
-use tokio::sync::{OwnedRwLockReadGuard, OwnedSemaphorePermit};
+use tokio::sync::OwnedRwLockReadGuard;
 
 use crate::events::Hub;
+use crate::places::Place;
 
 /// Runs what may touch a file away from the threads that answer.
 async fn away<T: Send + 'static>(
@@ -55,7 +56,7 @@ pub(crate) struct Taken {
     _turn: Option<Arc<OwnedRwLockReadGuard<()>>>,
     /// One of the places that the network has for work, for a request that came from there. It goes
     /// with the work too, so that leaving makes no room for more.
-    _place: Option<Arc<OwnedSemaphorePermit>>,
+    place: Option<Arc<Place>>,
 }
 
 impl std::ops::Deref for Taken {
@@ -76,11 +77,15 @@ impl Taken {
     }
 
     /// The same, with a place for work until the last of it ends.
-    pub(crate) fn at(self, place: OwnedSemaphorePermit) -> Self {
+    pub(crate) fn at(self, place: Place) -> Self {
         Self {
-            _place: Some(Arc::new(place)),
+            place: Some(Arc::new(place)),
             ..self
         }
+    }
+
+    pub(crate) fn has_a_place(&self) -> bool {
+        self.place.is_some()
     }
 
     /// Which file it is, without keeping it open.
@@ -137,7 +142,7 @@ impl Served {
         Taken {
             file: self.current(),
             _turn: None,
-            _place: None,
+            place: None,
         }
     }
 
@@ -147,7 +152,7 @@ impl Served {
         Taken {
             file: self.current(),
             _turn: Some(Arc::new(turn)),
-            _place: None,
+            place: None,
         }
     }
 

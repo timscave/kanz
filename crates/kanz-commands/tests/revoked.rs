@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use kanz_commands::admin::admin;
-use kanz_commands::{Caller, Commands, Door, Who, sample};
+use kanz_commands::{Caller, Commands, Door, Who, sample, token_hash};
 use kanz_core::Id;
 use kanz_ops::{Code, Problem};
 use serde_json::{Value, json};
@@ -143,7 +143,42 @@ fn whoever_was_revoked_is_refused_at_every_write() {
     assert_eq!(refused.code, Code::Unauthorized);
     let backups = std::fs::read_dir(folder.path().join("backups"));
     assert_eq!(backups.map_or(0, Iterator::count), 0);
+    // An export would stay when Kanz ends between the file and the log, so it is not even begun.
+    assert!(!folder.path().join("exports").exists());
     assert_eq!((commands.budget().version, logged(&commands)), before);
+}
+
+/// Another program can lock `queue.db`, and a script that asks then waits for it. The owner's writes do
+/// not go by that file.
+#[test]
+fn the_owner_writes_while_the_file_of_the_machine_is_busy() {
+    let folder = tempfile::tempdir().unwrap();
+    let commands = sample::seed(&folder.path().join("kanz.db"), TimeZone::UTC).unwrap();
+    let script = commands.connect("Script", "token").unwrap();
+    let locks = rusqlite::Connection::open(folder.path().join("queue.db")).unwrap();
+    locks.execute_batch("BEGIN IMMEDIATE").unwrap();
+    thread::scope(|scope| {
+        let asks = scope.spawn(|| commands.connected(&token_hash(&script.token), |_| true));
+        thread::sleep(Duration::from_millis(200));
+        assert!(!asks.is_finished());
+        let (done, is_done) = std::sync::mpsc::channel();
+        let commands = &commands;
+        scope.spawn(move || {
+            let owner = Caller {
+                door: Door::App,
+                who: Who::Owner,
+            };
+            for number in 4..8 {
+                asks_for(commands, owner, number).unwrap();
+            }
+            done.send(()).unwrap();
+        });
+        let written = is_done.recv_timeout(Duration::from_secs(2));
+        assert!(!asks.is_finished(), "nothing held it up");
+        locks.execute_batch("ROLLBACK").unwrap();
+        written.unwrap();
+        assert_eq!(asks.join().unwrap().unwrap(), Some(Who::Script(script.id)));
+    });
 }
 
 /// R3: the apps are those of the machine, whichever budget is open. What a budget knew when it was
@@ -185,7 +220,9 @@ fn a_budget_that_was_opened_before_reads_the_devices_again() {
     ask(&first, "revoke_device", json!({"device": lost}), Who::Owner).unwrap();
     next.read_devices().unwrap();
     for commands in [&first, &next, &open("last.db")] {
-        let known = hashes.each_ref().map(|hash| commands.knows_device(hash));
+        let known = hashes
+            .each_ref()
+            .map(|hash| commands.device(hash).is_some());
         assert_eq!(known, [true, false, true]);
     }
 }

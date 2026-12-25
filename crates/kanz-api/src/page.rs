@@ -35,6 +35,11 @@ pub(crate) async fn health() -> Json<Value> {
     }))
 }
 
+/// That Kanz is here, and nothing about it: anyone on the network can ask.
+pub(crate) async fn health_on_the_network() -> Json<Value> {
+    Json(json!({"app": "kanz"}))
+}
+
 fn file(body: Cow<'static, [u8]>, kind: &str) -> Response {
     (
         [

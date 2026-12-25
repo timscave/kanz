@@ -30,6 +30,8 @@ pub enum Code {
     KeyReused,
     /// The caller is not allowed in.
     Unauthorized,
+    /// Too much is asked at once. Nothing was done, and the same can be asked again.
+    Busy,
     /// A fault in Kanz.
     Internal,
 }

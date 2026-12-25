@@ -9,9 +9,9 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use common::{Server, TOKEN};
+use common::{Server, TOKEN, device};
 use kanz_commands::admin::ADMIN;
-use kanz_commands::{ALL, Caller};
+use kanz_commands::{ALL, Caller, Who};
 use kanz_core::{Budget, Change, Snapshot};
 use kanz_ops::Method;
 use serde_json::{Value, json};
@@ -91,7 +91,7 @@ fn every_route_opens_to_the_tokens_it_is_for() {
     let connect = |kind| server.commands.connect(kind, kind).unwrap();
     let (script, assistant) = (connect("token"), connect("mcp"));
     // A kind that a later version may write in the file.
-    let unknown = connect("device");
+    let unknown = connect("another");
     let revoked = ["token", "mcp"].map(|kind| {
         let made = connect(kind);
         let path = format!("/v1/admin/connections/{}", made.id);
@@ -283,7 +283,7 @@ fn a_script_has_its_own_token_and_the_limits() {
 fn an_assistant_does_not_reach_a_kind_of_connection_it_does_not_know() {
     let server = Server::with_the_sample();
     let connect = |kind| server.commands.connect(kind, kind).unwrap();
-    let (device, script, assistant) = (connect("device"), connect("token"), connect("mcp"));
+    let (other, script, assistant) = (connect("another"), connect("token"), connect("mcp"));
     let kinds = |token| {
         let (status, answer) = server.ask(token, "GET", "/v1/admin/status", &Value::Null);
         assert_eq!(status, 200);
@@ -293,25 +293,117 @@ fn an_assistant_does_not_reach_a_kind_of_connection_it_does_not_know() {
         kinds.join(" ")
     };
     assert_eq!(kinds(&assistant.token), r#""mcp" "token""#);
-    assert_eq!(kinds(TOKEN), r#""device" "mcp" "token""#);
+    assert_eq!(kinds(TOKEN), r#""another" "mcp" "token""#);
 
     let revoke = |token, id| {
         let path = format!("/v1/admin/connections/{id}");
         server.ask(token, "DELETE", &path, &Value::Null)
     };
-    let (status, refusal) = revoke(&assistant.token, device.id);
+    let (status, refusal) = revoke(&assistant.token, other.id);
     let (none, of_none) = revoke(&assistant.token, 999);
     // It is told the same as of a number that nothing has.
     assert_eq!((status, none), (404, 404));
     let said = refusal["message"].as_str().unwrap();
     assert_eq!(
-        said.replace(&device.id.to_string(), "999"),
+        said.replace(&other.id.to_string(), "999"),
         of_none["message"]
     );
-    let (status, _) = server.ask(&device.token, "GET", "/v1/settings", &Value::Null);
+    let (status, _) = server.ask(&other.token, "GET", "/v1/settings", &Value::Null);
     assert_eq!(status, 200, "it still stands");
     assert_eq!(revoke(&assistant.token, script.id).0, 200);
-    assert_eq!(revoke(TOKEN, device.id).0, 200);
+    assert_eq!(revoke(TOKEN, other.id).0, 200);
+}
+
+#[test]
+fn a_device_is_named_to_nobody_but_the_command_line() {
+    let server = Server::with_the_sample();
+    let connect = |kind| server.commands.connect(kind, kind).unwrap();
+    let (script, assistant) = (connect("token"), connect("mcp"));
+    let ask = |token: &str, method: &str, path: &str, body: &Value| {
+        let (status, answer) = server.ask(token, method, path, body);
+        (status, answer)
+    };
+    let hash = kanz_commands::token_hash(&kanz_commands::new_device_token());
+    let add = json!({"name": "Zanzibar", "token_hash": hash});
+    for token in [&assistant.token, &script.token] {
+        let devices = "/v1/admin/devices";
+        assert_eq!(ask(token, "GET", devices, &Value::Null).0, 403);
+        assert_eq!(ask(token, "POST", devices, &add).0, 403);
+    }
+    let made = server.send("POST", "/v1/admin/devices", &add);
+    assert_eq!(made["did"], "Added the device Zanzibar");
+    let id = made["device"].as_i64().unwrap();
+    let revoke = format!("/v1/admin/devices/{id}");
+    for token in [&assistant.token, &script.token] {
+        assert_eq!(ask(token, "DELETE", &revoke, &Value::Null).0, 403);
+    }
+    let devices = server.get("/v1/admin/devices");
+    assert_eq!(devices["devices"][0]["name"], "Zanzibar");
+    assert!(devices["devices"][0]["revoked"].is_null(), "{devices}");
+    assert!(!devices.to_string().contains(&hash), "{devices}");
+
+    // It is no connected app, for the page of the owner either: that one has a button to revoke it.
+    let as_an_app = format!("/v1/admin/connections/{id}");
+    for token in [TOKEN, &assistant.token] {
+        let (_, status) = ask(token, "GET", "/v1/admin/status", &Value::Null);
+        assert_eq!(status["connections"].as_array().unwrap().len(), 2);
+        assert!(!status.to_string().contains("Zanzibar"), "{status}");
+        assert_eq!(ask(token, "DELETE", &as_an_app, &Value::Null).0, 404);
+    }
+    server.commands.log_network("refused a request").unwrap();
+    server.send("DELETE", &revoke, &Value::Null);
+    assert_eq!(ask(TOKEN, "DELETE", &revoke, &Value::Null).0, 409);
+    assert_eq!(
+        ask(TOKEN, "DELETE", "/v1/admin/devices/999", &Value::Null).0,
+        404
+    );
+
+    // The log says it to the owner, and an assistant has no line about the network.
+    let logged = |token| {
+        let (_, log) = ask(token, "GET", "/v1/admin/log", &Value::Null);
+        let entries = log["entries"].as_array().unwrap().clone();
+        let said = entries
+            .iter()
+            .map(|one| one["did"].as_str().unwrap().to_owned());
+        said.collect::<Vec<_>>()
+    };
+    let of_the_network = [
+        "Network: revoked the device Zanzibar",
+        "Network: refused a request",
+        "Network: added the device Zanzibar",
+    ];
+    assert_eq!(logged(TOKEN)[..3], of_the_network);
+    assert_eq!(logged(&assistant.token), logged(TOKEN)[3..]);
+    // With more lines than are shown it gets as many as anyone, and none is missing between two.
+    for number in 0..600 {
+        let of_the_file = format!("Line {number}");
+        server.commands.log_admin(Who::Owner, &of_the_file).unwrap();
+        server.commands.log_network("refused a request").unwrap();
+    }
+    assert_eq!(logged(TOKEN).len(), 500);
+    let mut shown = logged(&assistant.token);
+    assert_eq!(shown.len(), 500);
+    // The check of the day falls anywhere among them.
+    shown.retain(|line| !line.starts_with("Checked"));
+    for (line, number) in shown.iter().zip((0..600).rev()) {
+        assert_eq!(*line, format!("Line {number}"));
+    }
+    // And no number is missing among those of the apps.
+    let add = json!({"name": "Mine"});
+    let (_, mine) = ask(&assistant.token, "POST", "/v1/admin/connections", &add);
+    assert_eq!(mine["id"], assistant.id + 1);
+    device(&server.commands, "Second");
+    let (_, mine) = ask(&assistant.token, "POST", "/v1/admin/connections", &add);
+    assert_eq!(mine["id"], assistant.id + 2);
+
+    // The hash is no token, and what is no hash is refused.
+    let (status, _) = ask(&hash, "GET", "/v1/overview", &Value::Null);
+    assert_eq!(status, 401);
+    let token = kanz_commands::new_device_token();
+    let add = json!({"name": "Zanzibar", "token_hash": token});
+    let (status, refusal) = ask(TOKEN, "POST", "/v1/admin/devices", &add);
+    assert_eq!(status, 400);
+    assert!(!refusal.to_string().contains(&token), "{refusal}");
 }
 
 #[test]

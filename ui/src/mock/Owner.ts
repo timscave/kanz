@@ -15,6 +15,9 @@ const connection = (id: number, name: string, kind: string, used: string): Conne
   revoked: null,
 });
 
+/** What the page asks about the file and the connected apps. */
+export type OfTheFile = AdminWrite | "get_status" | "get_admin_log";
+
 /** What the sample's server would say of itself: the connected apps, the checks and the backups. */
 export class Owner {
   #status: Status = {
@@ -47,7 +50,7 @@ export class Owner {
     backups: { folder: "/home/sample/.local/share/kanz/backups", kept: 30, files: [] },
   };
 
-  answer(name: AdminWrite | "get_status" | "get_admin_log", input: Input): Reply {
+  answer(name: OfTheFile, input: Input): Reply {
     const { connections } = this.#status;
     const id = 1 + Math.max(...connections.map((one) => one.id));
     const add = (called: string, kind: string) => {

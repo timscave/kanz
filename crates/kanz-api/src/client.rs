@@ -17,6 +17,20 @@ pub struct Address {
     pub url: String,
     pub token: String,
     pub version: String,
+    /// Where the owner's other machines reach it, when it has such an address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<AtNetwork>,
+}
+
+/// The address for the owner's other machines.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtNetwork {
+    pub url: String,
+    /// Whether this server answers there. When it does not, something else may.
+    pub open: bool,
+    /// Why it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 pub struct Client {

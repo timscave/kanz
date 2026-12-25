@@ -1,5 +1,6 @@
 //! Runs the operations on one budget: reads side by side, writes one at a time.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
@@ -8,7 +9,8 @@ use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
 use kanz_store::log::{self, ApplicationHead, Words};
 use kanz_store::{
     Act, ApplicationKind, Applied, Asked, ChangeHead, Connected, Entry, How, Keyed, Machine, Made,
-    Outcome, Store, StoreError, find_connection, open_here, open_reader,
+    Outcome, Store, StoreError, device_hashes, find_connection, is_connected, open_here,
+    open_reader,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -36,29 +38,39 @@ pub enum Who {
     Owner,
     /// The assistant on the owner's computer, by the number of its connection.
     Assistant(Id),
+    /// Another machine of the owner's, by its number. It comes by the network and by no other way.
+    Device(Id),
     /// Any other connected app, by its number.
     Script(Id),
 }
+
+/// The kind of a connection that is another machine of the owner's.
+pub(crate) const DEVICE: &str = "device";
 
 impl Who {
     /// A connected app. A kind this version does not know may do the least.
     pub fn of(one: &Connected) -> Self {
         match one.kind.as_str() {
             "mcp" => Self::Assistant(one.id),
+            DEVICE => Self::Device(one.id),
             _ => Self::Script(one.id),
         }
     }
 
-    /// Whether it may see and revoke connections of a kind. An assistant has the ones it knows: any
-    /// other, like another machine of the owner's, is for the owner alone.
+    /// Whether it may see and revoke connected apps of a kind. A device is none, whoever asks: it
+    /// has operations of its own. An assistant has the kinds it knows.
     pub(crate) fn reaches(self, kind: &str) -> bool {
-        self == Self::Owner || matches!(kind, "mcp" | "token")
+        match kind {
+            "mcp" | "token" => true,
+            DEVICE => false,
+            _ => self == Self::Owner,
+        }
     }
 
     pub fn connection(self) -> Option<Id> {
         match self {
             Self::Owner => None,
-            Self::Assistant(id) | Self::Script(id) => Some(id),
+            Self::Assistant(id) | Self::Device(id) | Self::Script(id) => Some(id),
         }
     }
 }
@@ -117,6 +129,7 @@ pub struct Start {
 }
 
 type Follower = Box<dyn Fn(Arc<Published>) + Send + Sync>;
+type WhenRevoked = Box<dyn Fn(Id) + Send + Sync>;
 
 pub struct Commands {
     path: PathBuf,
@@ -133,6 +146,11 @@ pub struct Commands {
     /// What History is searched by.
     words: Mutex<Words>,
     follower: RwLock<Option<Follower>>,
+    /// Ends what a connection has open.
+    when_revoked: RwLock<Option<WhenRevoked>>,
+    /// The hash of the token of each device, and its number: all that is needed to say no to somebody
+    /// on the network. Who is let in is always looked up in the file.
+    devices: RwLock<HashMap<String, Id>>,
     /// The day interest was last looked at.
     looked: Mutex<Option<Date>>,
     /// One backup is made at a time.
@@ -170,7 +188,7 @@ impl Commands {
     /// Opens the budget file of this machine and its `queue.db`, and makes them when there are none.
     pub fn open(path: &Path, clock: Clock, limits: Limits) -> Result<Self, Problem> {
         let (machine, store) = open_here(path, &clock.now().name()).map_err(problem)?;
-        Ok(Self {
+        let opened = Self {
             path: path.to_owned(),
             clock,
             limits: RwLock::new(limits),
@@ -183,9 +201,13 @@ impl Commands {
             machine: Mutex::new(machine),
             readers: Mutex::new(Vec::new()),
             follower: RwLock::new(None),
+            when_revoked: RwLock::new(None),
+            devices: RwLock::default(),
             looked: Mutex::new(None),
             backing_up: Mutex::new(()),
-        })
+        };
+        opened.read_devices()?;
+        Ok(opened)
     }
 
     pub fn path(&self) -> &Path {
@@ -208,6 +230,99 @@ impl Commands {
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         *following = Some(Box::new(follower));
+    }
+
+    /// Tells the number of each connection that is revoked, whatever its kind and as soon as it is, so
+    /// that what it has open can be ended. There is one who is told, and another takes its place.
+    pub fn when_revoked(&self, told: impl Fn(Id) + Send + Sync + 'static) {
+        let mut when = self
+            .when_revoked
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *when = Some(Box::new(told));
+    }
+
+    /// The store, for something that `who` asked. Whoever waits for it may be revoked meanwhile, and
+    /// was let in before that. So the machine is asked again here. One that is revoked a moment later
+    /// has this write done before that is answered: see [`Self::cutting`].
+    pub(crate) fn store_for(&self, who: Who) -> Result<MutexGuard<'_, Store>, Problem> {
+        let store = held(&self.store);
+        drop(self.machine_for(who)?);
+        Ok(store)
+    }
+
+    /// What belongs to the machine, for something that `who` asked and that changes no budget. No
+    /// write of the budget holds it up.
+    pub(crate) fn machine_for(&self, who: Who) -> Result<MutexGuard<'_, Machine>, Problem> {
+        let machine = held(&self.machine);
+        if let Some(id) = who.connection()
+            && !is_connected(&machine, id).map_err(problem)?
+        {
+            return Err(Problem::new(Code::Unauthorized, "This token was revoked.")
+                .next("Nothing was changed."));
+        }
+        Ok(machine)
+    }
+
+    /// Runs what cuts somebody off with [`Self::cut`], for something that `who` asked. They are out
+    /// when it has run, however busy the budget is. Then it waits for the write that runs, which may
+    /// be one of theirs: nothing of them is written once they are said to be out.
+    pub(crate) fn cutting<T>(
+        &self,
+        who: Who,
+        run: impl FnOnce(&Machine) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
+        // The machine is let go before the store is waited for, or two could wait for each other.
+        let done = run(&*self.machine_for(who)?);
+        drop(held(&self.store));
+        done
+    }
+
+    /// Cuts a connection off, whatever its kind: the only way to do it while a budget is served. What
+    /// it has open ends now, and what it has waiting is refused by [`Self::store_for`]. False when it
+    /// was cut off already.
+    pub(crate) fn cut(&self, machine: &Machine, id: Id, at: i64) -> Result<bool, Problem> {
+        if !machine.revoke_connection(id, at).map_err(problem)? {
+            return Ok(false);
+        }
+        self.devices
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, device| *device != id);
+        let when = self
+            .when_revoked
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(told) = &*when {
+            told(id);
+        }
+        Ok(true)
+    }
+
+    /// Reads who the devices are. They are those of the machine, so a budget that was opened while
+    /// another one was served has to ask again when its turn comes.
+    pub fn read_devices(&self) -> Result<(), Problem> {
+        let machine = self.machine();
+        let found = device_hashes(&machine).map_err(problem)?;
+        let mut devices = self.devices.write().unwrap_or_else(PoisonError::into_inner);
+        *devices = found.into_iter().collect();
+        Ok(())
+    }
+
+    /// Notes the token of a device that was let in.
+    pub(crate) fn know_device(&self, token_hash: &str, id: Id) {
+        self.devices
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(token_hash.to_owned(), id);
+    }
+
+    /// Whether a token may be one of a device, by its hash and without a look into the file.
+    pub fn knows_device(&self, token_hash: &str) -> bool {
+        self.devices
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains_key(token_hash)
     }
 
     /// Does now what the first request would wait for, and finds out whether the file can be read:
@@ -233,7 +348,8 @@ impl Commands {
         held(&self.store)
     }
 
-    /// What belongs to this machine: who may connect, and the admin log. It holds up no write.
+    /// What belongs to this machine: who may connect, and the admin log. For a moment only, since
+    /// each write of a connected app asks it. Never take the store while it is held.
     pub fn machine(&self) -> impl std::ops::Deref<Target = Machine> + '_ {
         held(&self.machine)
     }
@@ -253,18 +369,23 @@ impl Commands {
         Ok(problems)
     }
 
-    /// The app that a token belongs to, by the token's hash. None for one that was revoked. Notes
-    /// that it was used, at most once a minute.
-    pub fn connected(&self, token_hash: &str) -> Result<Option<Connected>, Problem> {
+    /// Whose a token is, by its hash. None for one that was revoked, and for one of somebody who is
+    /// not `expected` where it was shown. Notes that it was used, at most once a minute.
+    pub fn connected(
+        &self,
+        token_hash: &str,
+        expected: impl FnOnce(Who) -> bool,
+    ) -> Result<Option<Who>, Problem> {
         let machine = self.machine();
         let found = find_connection(&machine, token_hash).map_err(problem)?;
-        if let Some(one) = &found {
-            let now = self.clock.now().at;
-            if one.last_used.is_none_or(|at| now - at >= 60) {
-                machine.use_connection(one.id, now).map_err(problem)?;
-            }
+        let Some(one) = found.filter(|one| expected(Who::of(one))) else {
+            return Ok(None);
+        };
+        let now = self.clock.now().at;
+        if one.last_used.is_none_or(|at| now - at >= 60) {
+            machine.use_connection(one.id, now).map_err(problem)?;
         }
-        Ok(found)
+        Ok(Some(Who::of(&one)))
     }
 
     pub fn start(&self) -> Result<Start, Problem> {
@@ -393,7 +514,7 @@ impl Commands {
     ) -> Result<Value, Problem> {
         let envelope = Envelope::take(&mut input)?;
         let asked = input.to_string();
-        let mut store = held(&self.store);
+        let mut store = self.store_for(caller.who)?;
         if let Some(answer) = again(&store, &envelope, &request(name, &asked))? {
             return to_value(&answer);
         }
@@ -470,7 +591,8 @@ impl Commands {
         })
     }
 
-    /// Refuses what is over a limit of who asks. The owner has none.
+    /// Refuses what is over a limit of who asks. The owner has none, and neither has another machine
+    /// of the owner's: that one holds its own assistant and scripts to their limits.
     fn within_limits(
         &self,
         store: &Store,
@@ -479,23 +601,21 @@ impl Commands {
         at: i64,
         context: &Context<'_>,
     ) -> Result<(), Problem> {
-        let Some(connection) = caller.who.connection() else {
-            return Ok(());
-        };
         let limits = self.limits();
-        let (limit, name, next) = match caller.who {
-            Who::Assistant(_) => {
+        let (connection, limit, name, next) = match caller.who {
+            Who::Owner | Who::Device(_) => return Ok(()),
+            Who::Assistant(connection) => {
                 let settings = self.path.with_file_name(SETTINGS_FILE);
                 let next = format!(
                     "The person can make the change in the app, or change the limit under \
                      [assistant] in {}, which Kanz reads when it starts.",
                     settings.display()
                 );
-                (limits.assistant, "The assistant", next)
+                (connection, limits.assistant, "The assistant", next)
             }
-            _ => {
+            Who::Script(connection) => {
                 let next = "Make the change in the app.".to_owned();
-                (limits.scripts, "A connected app", next)
+                (connection, limits.scripts, "A connected app", next)
             }
         };
         // Counted only where it matters.
@@ -510,7 +630,7 @@ impl Commands {
         let undo = name == "undo";
         let envelope = Envelope::take(&mut input)?;
         let asked = input.to_string();
-        let mut store = held(&self.store);
+        let mut store = self.store_for(caller.who)?;
         if let Some(answer) = again(&store, &envelope, &request(name, &asked))? {
             return to_value(&answer);
         }

@@ -155,6 +155,25 @@
         "title": "AddConnectionInput",
         "type": "object"
       },
+      "AddDeviceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "What to call it: \"Laptop\".",
+            "type": "string"
+          },
+          "token_hash": {
+            "description": "The SHA-256 of its token, in hexadecimal digits. The token itself goes into the file for the\ndevice and nowhere else, so the server is not told it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "token_hash"
+        ],
+        "title": "AddDeviceInput",
+        "type": "object"
+      },
       "AddTransactionInput": {
         "additionalProperties": false,
         "properties": {
@@ -940,6 +959,11 @@
             "type": "string"
           },
           {
+            "const": "busy",
+            "description": "Too much is asked at once. Nothing was done, and the same can be asked again.",
+            "type": "string"
+          },
+          {
             "const": "internal",
             "description": "A fault in Kanz.",
             "type": "string"
@@ -1244,6 +1268,64 @@
           "what",
           "field"
         ],
+        "type": "object"
+      },
+      "Device": {
+        "description": "Another machine of the owner's.",
+        "properties": {
+          "created": {
+            "$ref": "#/components/schemas/Moment"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_used": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Moment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Moment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was cut off. It cannot come back: add it again."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created"
+        ],
+        "type": "object"
+      },
+      "Devices": {
+        "properties": {
+          "devices": {
+            "description": "The newest first, revoked ones included.",
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "title": "Devices",
         "type": "object"
       },
       "Direction": {
@@ -2356,6 +2438,11 @@
         "title": "ListChangesInput",
         "type": "object"
       },
+      "ListDevicesInput": {
+        "additionalProperties": false,
+        "title": "Nothing",
+        "type": "object"
+      },
       "ListGoalsInput": {
         "description": "The input of an operation that asks for nothing.",
         "title": "Nothing",
@@ -3177,6 +3264,24 @@
         "title": "NewConnection",
         "type": "object"
       },
+      "NewDevice": {
+        "properties": {
+          "device": {
+            "description": "Its number.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "did": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "did",
+          "device"
+        ],
+        "title": "NewDevice",
+        "type": "object"
+      },
       "NextStep": {
         "description": "The operation that takes a change back, or puts it back.",
         "properties": {
@@ -3745,6 +3850,21 @@
           "connection"
         ],
         "title": "RevokeConnectionInput",
+        "type": "object"
+      },
+      "RevokeDeviceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "description": "Its number.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "title": "RevokeDeviceInput",
         "type": "object"
       },
       "SearchInput": {
@@ -5713,6 +5833,118 @@
         "summary": "Revoke",
         "x-input": {
           "$ref": "#/components/schemas/RevokeConnectionInput"
+        },
+        "x-kind": "destructive",
+        "x-owner": true
+      }
+    },
+    "/v1/admin/devices": {
+      "get": {
+        "description": "The other machines that may reach the budget over the network.",
+        "operationId": "list_devices",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Devices"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Devices",
+        "x-input": {
+          "$ref": "#/components/schemas/ListDevicesInput"
+        },
+        "x-kind": "read",
+        "x-owner": true
+      },
+      "post": {
+        "description": "Lets another machine in over the network, with a token that it gets in a file. It has the whole budget, without limits.",
+        "operationId": "add_device",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDeviceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewDevice"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Add a device",
+        "x-input": {
+          "$ref": "#/components/schemas/AddDeviceInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
+      }
+    },
+    "/v1/admin/devices/{device}": {
+      "delete": {
+        "description": "Cuts a machine off at once, and ends what it has open. What it changed stays, and that can be undone.",
+        "operationId": "revoke_device",
+        "parameters": [
+          {
+            "description": "Its number.",
+            "in": "path",
+            "name": "device",
+            "required": true,
+            "schema": {
+              "description": "Its number.",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeDeviceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Revoke a device",
+        "x-input": {
+          "$ref": "#/components/schemas/RevokeDeviceInput"
         },
         "x-kind": "destructive",
         "x-owner": true

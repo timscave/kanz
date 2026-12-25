@@ -20,6 +20,7 @@ pub(crate) fn status(code: Code) -> StatusCode {
         | Code::NeedsChoice
         | Code::NotSetUp
         | Code::KeyReused => StatusCode::CONFLICT,
+        Code::Busy => StatusCode::SERVICE_UNAVAILABLE,
         Code::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

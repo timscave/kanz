@@ -10,7 +10,7 @@ use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use common::{Kanz, Said, ask_to_stop};
+use common::{Kanz, Said, Serving, ask_to_stop};
 use kanz_api::client::Client;
 use kanz_commands::token_hash;
 use kanz_store::STEPS;
@@ -18,7 +18,7 @@ use rusqlite::Connection;
 use serde_json::Map;
 
 /// Made by 0.2.0 itself. Two apps are let in and one is revoked. The dump has a name in the place of
-/// each hash.
+/// each hash. Two devices are written into it: 0.2.0 makes none, and keeps those it finds.
 const OF_0_2_0: &str = include_str!("../../kanz-store/tests/files/budget-0.2.0.sql");
 const HASHES: [(&str, &str); 2] = [
     ("hash of the assistant", ASSISTANT),
@@ -27,7 +27,9 @@ const HASHES: [(&str, &str); 2] = [
 const ASSISTANT: &str = "the assistant of the test";
 const SHEET: &str = "the sheet of the test";
 /// What the file has of the machine beside the hashes, and what no budget file may have.
-const SECRETS: [&str; 4] = [
+const SECRETS: [&str; 6] = [
+    "Another laptop",
+    "Another desk",
     "Assistant on this computer",
     "Budget sheet",
     "Old script",
@@ -42,6 +44,19 @@ const RESTORE: &[&str] = &["backups", "restore", "2026-12-14"];
 const STATUS: &[&str] = &["status"];
 const COMMANDS: [&[&str]; 5] = [SERVE, MIGRATE, INIT, RESTORE, STATUS];
 
+/// The token of a device, which has a form of its own.
+fn device(digit: &str) -> String {
+    format!("kanz_device_{}", digit.repeat(64))
+}
+
+fn laptop() -> String {
+    device("1")
+}
+
+fn desk() -> String {
+    device("2")
+}
+
 fn write_0_2_0(path: &Path) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let file = Connection::open(path).unwrap();
@@ -52,6 +67,13 @@ fn write_0_2_0(path: &Path) {
         dump = dump.replace(name, &token_hash(token));
     }
     file.execute_batch(&dump).unwrap();
+    file.execute(
+        "INSERT INTO connections VALUES
+         (1000001, 'Another laptop', 'device', ?1, 1797343444, NULL, NULL),
+         (1000002, 'Another desk', 'device', ?2, 1797343444, NULL, NULL)",
+        [token_hash(&laptop()), token_hash(&desk())],
+    )
+    .unwrap();
 }
 
 /// A data directory as 0.2.0 leaves it, with a backup of the day before.
@@ -124,13 +146,28 @@ fn text(file: &Path, sql: &str) -> String {
     file.query_row(sql, [], |row| row.get(0)).unwrap()
 }
 
-/// Everything 0.2.0 had is there, and the apps get in.
-fn nothing_is_lost(kanz: &Kanz, about: &str) {
-    let mut serving = kanz.serve();
+/// Serves the budget to this computer and to devices, both at 127.0.0.1. The two addresses.
+fn serve(kanz: &Kanz) -> (Serving, String, String) {
+    let port = common::port();
+    let on = ["--host", "127.0.0.1", "--port", &port.to_string()];
+    let serving = kanz.serve_with(&[&on[..], &["--allow-remote"]].concat());
     let url = kanz.address()["url"].as_str().unwrap().to_owned();
+    (serving, url, format!("http://127.0.0.1:{port}"))
+}
+
+/// Everything 0.2.0 had is there, and the apps and the devices get in.
+fn nothing_is_lost(kanz: &Kanz, about: &str) {
+    let (mut serving, url, network) = serve(kanz);
     assert!(lets_in(&url, ASSISTANT), "{about}: the assistant is out");
     assert!(lets_in(&url, SHEET), "{about}: the sheet is out");
     assert!(!lets_in(&url, "a token of nobody"), "{about}");
+    // Something else may have had the port for a moment.
+    common::wait(|| lets_in(&network, &laptop()));
+    assert!(lets_in(&network, &desk()), "{about}: the desk is out");
+    assert!(!lets_in(&network, SHEET), "{about}");
+    for device in [laptop(), desk()] {
+        assert!(!lets_in(&url, &device), "{about}: a device is in here");
+    }
     let connections = kanz.ask(&["connections", "list"]);
     let connections: BTreeMap<_, _> = connections
         .as_array()
@@ -180,7 +217,8 @@ fn files(folder: &Path) -> Vec<PathBuf> {
 fn no_budget_file_has_a_secret(kanz: &Kanz, about: &str) {
     let name = text(&kanz.file("queue.db"), "SELECT name FROM machine");
     let history = text(&kanz.file("queue.db"), "SELECT history FROM machine");
-    let hashes = HASHES.map(|(_, token)| token_hash(token));
+    let tokens = [ASSISTANT.to_owned(), SHEET.to_owned(), laptop(), desk()];
+    let hashes = tokens.map(|token| token_hash(&token));
     let hashes = hashes.iter().map(String::as_str);
     let secrets = SECRETS.iter().copied().chain([&*name, &*history]);
     let secrets = secrets.chain(hashes);
@@ -389,7 +427,8 @@ fn a_first_command_that_is_killed_loses_nothing() {
 const AFTER: &str = "the app that was connected after going back";
 
 /// Updated, then back at 0.2.0 with the budget from before the update, where an app was connected
-/// under the number of the assistant and made the last change. The sheet was revoked meanwhile.
+/// under the number of the assistant and made the last change. The sheet and the desk were revoked
+/// meanwhile.
 fn gone_back() -> Kanz {
     let kanz = of_0_2_0();
     let said = kanz.run(MIGRATE);
@@ -397,6 +436,7 @@ fn gone_back() -> Kanz {
     let left_out = "without the connected apps and the admin log";
     assert!(said.out.contains(left_out), "{said:?}");
     assert_eq!(kanz.run(&["tokens", "revoke", "2"]).code, 0);
+    assert_eq!(kanz.run(&["devices", "revoke", "1000002"]).code, 0);
     std::fs::copy(kanz.file("kanz.db.version-3"), kanz.file("kanz.db")).unwrap();
     let file = Connection::open(kanz.file("kanz.db")).unwrap();
     file.execute(
@@ -413,20 +453,29 @@ fn gone_back() -> Kanz {
     kanz
 }
 
-fn all_of_both_is_there(kanz: &Kanz, about: &str) {
-    let serving = kanz.serve();
-    let url = kanz.address()["url"].as_str().unwrap().to_owned();
+/// Whoever was let in is let in, and whoever was revoked stays out.
+fn the_same_get_in(kanz: &Kanz, about: &str) {
+    let (_serving, url, network) = serve(kanz);
     assert!(lets_in(&url, ASSISTANT), "{about}: the assistant is out");
     assert!(lets_in(&url, AFTER), "{about}: the new app is out");
     assert!(!lets_in(&url, SHEET), "{about}: a revoked app is in");
-    drop(serving);
+    common::wait(|| lets_in(&network, &laptop()));
+    assert!(
+        !lets_in(&network, &desk()),
+        "{about}: a revoked device is in"
+    );
+    assert!(!lets_in(&url, &laptop()), "{about}: a device is in here");
+}
+
+fn all_of_both_is_there(kanz: &Kanz, about: &str) {
+    the_same_get_in(kanz, about);
     let queue = kanz.file("queue.db");
     let count = |sql: &str| number(&queue, sql);
-    assert_eq!(count("SELECT count(*) FROM connections"), 4, "{about}");
+    assert_eq!(count("SELECT count(*) FROM connections"), 6, "{about}");
     let line = "SELECT count(*) FROM admin_log WHERE did = 'Connected After'";
     assert_eq!(count(line), 1, "{about}");
     let after = count("SELECT id FROM connections WHERE name = 'After'");
-    assert!(after > 3, "{about}: {after}");
+    assert_eq!(after, 4, "{about}: it is no number of a device");
     let by = |version: i64| {
         let sql = format!("SELECT connection_id FROM applications WHERE version = {version}");
         number(&kanz.file("kanz.db"), &sql)
@@ -462,6 +511,23 @@ fn updating_again_after_going_back_loses_nothing() {
         }
     });
     assert_eq!(reached.into_inner().unwrap().len(), firsts.len());
+}
+
+/// R3: whichever file someone goes back to. The backup that 0.2.0 made still lets in the sheet and
+/// the desk, which were revoked after it.
+#[test]
+fn whoever_was_revoked_stays_out_of_every_file_that_comes_back() {
+    let kanz = gone_back();
+    assert_eq!(kanz.run(MIGRATE).code, 0);
+    let backup = kanz.file("backups/kanz-2026-12-14.db");
+    let lets_in = "SELECT count(*) FROM connections WHERE revoked IS NULL";
+    assert_eq!(number(&backup, lets_in), 4);
+    std::fs::copy(&backup, kanz.file("kanz.db")).unwrap();
+    assert_eq!(kanz.run(MIGRATE).code, 0);
+    the_same_get_in(&kanz, "back to the backup of 0.2.0");
+    let restored = kanz.run(RESTORE);
+    assert_eq!(restored.code, 0, "{restored:?}");
+    the_same_get_in(&kanz, "with the backup restored");
 }
 
 /// A library that is loaded before the C library, and has the disk fail.

@@ -1,19 +1,22 @@
 //! `kanz serve`: one server for a data directory, until it is asked to stop.
 
 use std::future::Future;
+use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use kanz_api::Api;
 use kanz_api::client::Address;
 use kanz_commands::admin::write_private;
-use kanz_commands::{Clock, Commands, new_token};
+use kanz_commands::{Clock, Commands, Limits, new_token};
 use kanz_core::Date;
 use kanz_ops::Problem;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 
+use crate::network;
 use crate::place::{Lock, Place};
 use crate::settings;
 use crate::stop::{Stop, failed};
@@ -51,10 +54,11 @@ pub(crate) fn runtime() -> Result<Runtime, Problem> {
 pub(crate) fn open(
     place: &Place,
     lock: Lock,
+    limits: Limits,
     port: u16,
     runtime: &Runtime,
 ) -> Result<Opened, Problem> {
-    let commands = Commands::open(&place.budget(), clock()?, settings::limits(place)?)?;
+    let commands = Commands::open(&place.budget(), clock()?, limits)?;
     let token = new_token();
     let at = |error| failed(format!("Port {port} cannot be used"), error);
     let listener = runtime
@@ -70,9 +74,18 @@ pub(crate) fn open(
             url: format!("http://127.0.0.1:{port}"),
             token,
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            network: None,
         },
         lock,
     })
+}
+
+/// Writes `server.json`: how this computer reaches the server, and whether the owner's others can.
+fn write(file: &Path, address: &Address) -> Result<(), Problem> {
+    let written = serde_json::to_string(address)
+        .map_err(|error| failed("The address cannot be written", error))?;
+    write_private(file, &written)
+        .map_err(|error| failed(format!("{} cannot be written", file.display()), error))
 }
 
 /// Ends when the system asks this process to.
@@ -89,7 +102,16 @@ fn asked_to_stop() -> std::io::Result<impl Future<Output = ()> + Send> {
     })
 }
 
-pub(crate) fn serve(place: &Place, port: u16, quit_when_unused: bool) -> Result<(), Stop> {
+/// How a server is asked to run.
+pub(crate) struct Asked {
+    /// The port on this computer.
+    pub(crate) port: u16,
+    /// Where devices reach it. Without one, `kanz.toml` may have it.
+    pub(crate) network: Option<SocketAddr>,
+    pub(crate) quit_when_unused: bool,
+}
+
+pub(crate) fn serve(place: &Place, asked_for: &Asked) -> Result<(), Stop> {
     place.make()?;
     let lock = place.lock()?;
     let runtime = runtime()?;
@@ -97,25 +119,51 @@ pub(crate) fn serve(place: &Place, port: u16, quit_when_unused: bool) -> Result<
     let asked = runtime
         .block_on(async { asked_to_stop() })
         .map_err(|error| failed("The signals cannot be followed", error))?;
-    let opened = open(place, lock, port, &runtime)?;
+    let settings = settings::read(place)?;
+    let network = asked_for.network.or(settings.network);
+    let mut opened = open(place, lock, settings.limits, asked_for.port, &runtime)?;
+    let network = network.map(|at| (at, runtime.block_on(TcpListener::bind(at))));
+    opened.address.network = network
+        .as_ref()
+        .map(|(at, tried)| network::state(*at, tried));
     let unused = opened.api.unused_for(UNUSED);
+    let quit_when_unused = asked_for.quit_when_unused;
     let until = async move {
         tokio::select! {
             () = asked => {}
             () = unused, if quit_when_unused => {}
         }
     };
-    let written = serde_json::to_string(&opened.address)
-        .map_err(|error| failed("The address cannot be written", error))?;
     let file = place.address_file();
-    write_private(&file, &written)
-        .map_err(|error| failed(format!("{} cannot be written", file.display()), error))?;
+    write(&file, &opened.address)?;
     println!(
         "Kanz has the budget in {} at {}. Ctrl C stops it.",
         place.folder().display(),
         opened.address.url
     );
+    let devices = network.map(|(at, tried)| {
+        let (file, address) = (file.clone(), opened.address.clone());
+        runtime.spawn(network::serve(
+            opened.api.clone(),
+            at,
+            tried,
+            move |state| {
+                let network = Some(state.clone());
+                // Without it the file goes on to say that it is not open, which harms nobody.
+                let _ = write(
+                    &file,
+                    &Address {
+                        network,
+                        ..address.clone()
+                    },
+                );
+            },
+        ))
+    });
     let served = runtime.block_on(opened.api.serve(opened.listener, until));
+    if let Some(devices) = devices {
+        let _ = runtime.block_on(devices);
+    }
     let _ = std::fs::remove_file(&file);
     // What was being written ends before another server may have the file.
     drop(runtime);

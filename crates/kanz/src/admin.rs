@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::place::Place;
 use crate::reach::Near;
 use crate::stop::{Stop, failed};
-use crate::{server, settings};
+use crate::{devices, server, settings};
 
 pub(crate) fn commands() -> Vec<Command> {
     let needs_one = |command: Command| {
@@ -35,8 +35,21 @@ pub(crate) fn commands() -> Vec<Command> {
                 Arg::new("port")
                     .long("port")
                     .value_parser(clap::value_parser!(u16))
-                    .default_value("0")
-                    .help("The port on this computer. 0 is any that is free"),
+                    .help(
+                        "The port on this computer, any that is free without it. With --host the \
+                         port there, 4765 without it",
+                    ),
+            )
+            .arg(Arg::new("host").long("host").value_name("ADDRESS").help(
+                "An address of this computer on a private network, for your own devices. \
+                         Kanz answers there too",
+            ))
+            .arg(
+                Arg::new("allow-remote")
+                    .long("allow-remote")
+                    .action(ArgAction::SetTrue)
+                    .requires("host")
+                    .help("Let your devices in there. The network has to encrypt what passes"),
             )
             .arg(
                 Arg::new("quit-when-unused")
@@ -59,13 +72,17 @@ pub(crate) fn commands() -> Vec<Command> {
             )
             .subcommand(list("The tokens and when each was last used"))
             .subcommand(revoke.clone()),
-        needs_one(Command::new("connections").about("Everything that may connect"))
-            .subcommand(list("The connected apps and when each was last used"))
+        needs_one(Command::new("connections").about("The apps on this computer that may connect"))
+            .subcommand(list(
+                "The connected apps and when each was last used. Your other machines are under \
+                 kanz devices",
+            ))
             .subcommand(revoke)
             .subcommand(
                 Command::new("assistant")
                     .about("Connect the assistant on this computer, again if it was revoked"),
             ),
+        devices::command(),
         Command::new("export")
             .about("Write everything to a file")
             .arg(
@@ -119,7 +136,7 @@ pub(crate) fn commands() -> Vec<Command> {
 }
 
 /// One of the owner's operations, by its name.
-fn ask(near: &Near, name: &str, input: Value) -> Result<Value, Problem> {
+pub(crate) fn ask(near: &Near, name: &str, input: Value) -> Result<Value, Problem> {
     let admin = kanz_commands::admin::admin(name)
         .ok_or_else(|| Problem::new(Code::Internal, format!("There is no {name}.")))?;
     let input = match input {
@@ -152,9 +169,15 @@ fn revoke(near: &Near, given: &ArgMatches) -> Result<Value, Problem> {
 fn status(near: &Near, place: &Place) -> Result<Value, Problem> {
     let mut status = ask(near, "get_status", Value::Null)?;
     status["server"] = match place.server() {
-        Some(address) => json!({
-            "url": address.url, "process": address.pid, "version": address.version,
-        }),
+        Some(address) => {
+            let mut server = json!({
+                "url": address.url, "process": address.pid, "version": address.version,
+            });
+            if let Some(network) = address.network {
+                server["network"] = json!(network);
+            }
+            server
+        }
         None => json!("not running"),
     };
     Ok(status)
@@ -193,7 +216,7 @@ fn init(place: &Place) -> Result<Value, Stop> {
     place.make()?;
     let _lock = place.lock()?;
     let there = place.has_a_budget();
-    let limits = settings::limits(place)?;
+    let limits = settings::read(place)?.limits;
     Commands::open(&place.budget(), server::clock()?, limits)?;
     let folder = place.folder().display();
     Ok(if there {
@@ -215,7 +238,8 @@ fn migrate(place: &Place) -> Result<Value, Stop> {
     let _lock = place.lock()?;
     // There is none while a restored backup only has to take its place.
     let before = place.budget().exists().then(version).transpose()?;
-    Commands::open(&place.budget(), server::clock()?, settings::limits(place)?)?;
+    let limits = settings::read(place)?.limits;
+    Commands::open(&place.budget(), server::clock()?, limits)?;
     let after = version()?;
     let before = before.unwrap_or(after);
     Ok(if before == after {
@@ -236,7 +260,7 @@ fn migrate(place: &Place) -> Result<Value, Stop> {
 fn seed(place: &Place, large: bool) -> Result<Value, Stop> {
     place.make()?;
     let _lock = place.lock()?;
-    settings::limits(place)?;
+    settings::read(place)?;
     let today = if large {
         sample::seed_large(&place.budget(), TimeZone::system())?;
         sample::LARGE_TODAY
@@ -322,6 +346,7 @@ pub(crate) fn run(
         ("tokens", Some(("list", _))) => connected(&near()?, Some("token"))?,
         ("connections", Some(("list", _))) => connected(&near()?, None)?,
         ("tokens" | "connections", Some(("revoke", given))) => revoke(&near()?, given)?,
+        ("devices", _) => return Ok(devices::run(place, given)?.map(Some)),
         ("connections", Some(("assistant", _))) => ask(&near()?, "connect_assistant", Value::Null)?,
         // The files themselves: a budget that was lost has its backups still.
         ("backups", Some(("list", _))) => json!(backups_in(&place.backups())),

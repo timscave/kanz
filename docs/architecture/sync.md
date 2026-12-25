@@ -144,9 +144,10 @@ and lies beside a `queue.db` that is there already. What was done in 0.2.0 is ta
 
 1. In `kanz.db`, one transaction gives each app the number it has in `queue.db`. An app is the same
    when the token is, or the number and the second it was made. One that `queue.db` does not know
-   keeps its number when that is free and gets a new one when it is not. `connection_id` follows. A
-   number that is one app here and another one there means the one here before the other was made,
-   and the other after. It becomes null in that very second, and when nobody has it.
+   keeps its number when that is free and gets a new one of its kind when it is not: no app gets one
+   of the devices, which begin at 1 000 001. `connection_id` follows. A number that is one app here
+   and another one there means the one here before the other was made, and the other after. It
+   becomes null in that very second, and when nobody has it.
 2. In `queue.db`, one transaction adds the apps and the lines of the admin log that are new. An app
    that is revoked in either file is revoked. `history` becomes another text.
 
@@ -303,23 +304,34 @@ of a new change which is refused while its caller waits (R31). `numbers` stays t
 | A device's, kind `device` | network | yes | none | no | no | yes |
 
 A token on the other listener is answered 401, like one that is not known. A device token lets one
-machine in.
+machine in. Of the budget it has everything but its start: `POST /v1/start` is for somebody who is at
+the main server. It does not have the document of the API either.
+
+A revoked token stops at the main server at once, also for a write that was let in and still waits.
+Nothing of it is saved once the revocation is answered.
 
 `kanz devices add <name> --to <file>` makes one, and writes a file with mode 0600 that has the
 address and the token together. Nothing secret is printed, and a file that is there is never written
 over. The other machine is connected with that file and nothing else, so a token is only ever sent
-to the address it was made for. `queue.db` keeps the hash.
+to the address it was made for. The command makes the token, and the server is told its hash and
+nothing more. `queue.db` keeps that.
 
 ```json
 { "kanz": "device", "name": "laptop", "address": "http://100.64.0.10:4765",
   "token": "kanz_device_3f9c…" }
 ```
 
-`kanz devices list` and `revoke` are the only ways to the devices. `get_status` and
-`revoke_connection`, which an assistant has, leave them out, as if they were not there.
+`kanz devices list` and `revoke` are the only ways to the devices. `get_status`, `revoke_connection`
+and `get_admin_log`, which an assistant has, leave them out, as if they were not there. Their numbers
+begin at 1 000 001, so that none is missing among those of the apps. What a device changed is in
+History like any other change.
 
 The network listener is `kanz serve --host <address> --port <port> --allow-remote`, or the same
-names under `[network]` in `kanz.toml`. It has `/v1` and `/health`, and never the page. Its address
+names under `[network]` in `kanz.toml`. It has `/v1` and `/health`, and never the page. `/health`
+says there that it is Kanz, and neither the version nor the process. A route is closed there until it
+is written in the list for devices. A wrong token is answered later each time, 2 seconds at most, so
+that a copy does not take its main server for silent. [The server](server.md#those-who-have-no-token)
+has the rest of what holds back those without a token. Its address
 is in one of these ranges, and no other is taken: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
 `100.64.0.0/10`, `fc00::/7`, and `127.0.0.0/8` and `::1` for two servers on one machine.
 
@@ -358,7 +370,11 @@ hello is never refused for its headers, since it is how a copy finds out. It kee
 `seen` too, when the identity is its own.
 
 An answer counts as one of Kanz only when its body is a refusal as Kanz writes it, with one of the
-codes here. A 401, 409 or 507 of anything else on the way counts as no answer.
+codes here. A 401, 409, 503 or 507 of anything else on the way counts as no answer.
+
+The devices of a main server have 16 places for work together. A request that gets none is answered
+with 503 and the code `busy`, and nothing was done. It is sent again like one that was not answered,
+and never counts as refused.
 
 - **R9.** hello and these headers only ever get more fields. Two versions of Kanz have to understand
   each other here before they know that they do not elsewhere.
@@ -910,7 +926,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 | `fits` | hello was answered: this budget, this format, `current` and `known` |
 | `unfit` | hello was answered, and one of these is not so. When the log or a write is refused for one of them, the connection counts as broken, and hello says what it is |
 | `unauthorized` | Anything was answered with 401, in the words of Kanz |
-| `silent` | For 3 seconds there was no beat, or no answer to hello or to a change, or hello was answered with something else than Kanz answers. A connection that broke is made again within them, with hello first |
+| `silent` | For 3 seconds there was no beat, or no answer to hello or to a change, or hello was answered with something else than Kanz answers, or anything was answered with `busy`. A connection that broke is made again within them, with hello first |
 | `record` | The log brought a change, and it is the next one |
 | `gap` | The log brought one that does not fit `kanz.db`, or `kanz.db` cannot be read |
 | `broken` | A file that was just downloaded does not pass `check`, or the log does not fit it |
@@ -918,7 +934,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 | `saved` | The change on its way was answered: saved |
 | `refused` | It was answered with a refusal that is no other event here |
 | `stale` | It was answered with `stale` |
-| `fault` | It was answered with a 5xx other than 507 |
+| `fault` | It was answered with a 5xx other than 507 and `busy` |
 | `full` | The disk is full here, or the main server answered 507 |
 | `empty` | `kanz.db` has the version hello named and no row is `queued` or `sent`, while `offline.db` is served |
 | `done` | The same, while `kanz.db` is served |

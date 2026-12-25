@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use kanz_core::Id;
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
+use crate::connections::numbers_of;
 use crate::error::twice;
 use crate::schema::{
     self, FILE_VERSION, Opening, WITH_IDENTITY, file_version, on_the_disk, open_reader,
@@ -227,16 +228,20 @@ fn known<'a>(here: &'a [App], one: &App) -> Option<&'a App> {
 }
 
 /// The number each of these apps gets here: that of the same app, its own when it is free, or a new
-/// one.
-fn numbers(here: &[App], brought: &[App], highest: Id) -> Vec<Id> {
+/// one that nothing has. `used` has more numbers that something has.
+fn numbers(here: &[App], brought: &[App], used: &[Id]) -> Vec<Id> {
     let all = here.iter().chain(brought).map(|app| app.id);
-    let mut last = all.max().unwrap_or(0).max(highest);
+    let mut all: Vec<_> = all.chain(used.iter().copied()).collect();
     let mut give = |one: &App| match known(here, one) {
         Some(app) => app.id,
         None if here.iter().all(|app| app.id != one.id) => one.id,
         None => {
-            last += 1;
-            last
+            // A device has another series, and no app may get a number there.
+            let series = numbers_of(&one.kind);
+            let last = all.iter().filter(|id| series.contains(id)).max();
+            let next = last.map_or(*series.start(), |last| last + 1);
+            all.push(next);
+            next
         }
     };
     brought.iter().map(&mut give).collect()
@@ -269,13 +274,14 @@ fn made_by(connection: Id, at: i64, here: &[App], brought: &[App], numbers: &[Id
 fn renumber(path: &Path, here: &[App], brought: &[App]) -> Result<Vec<App>> {
     let mut sql = schema::connect(path)?;
     let all = sql.transaction()?;
-    let highest = all.query_row(
-        "SELECT max(coalesce((SELECT max(connection_id) FROM changes), 0),
-             coalesce((SELECT max(connection_id) FROM applications), 0))",
-        [],
-        |row| row.get(0),
-    )?;
-    let numbers = numbers(here, brought, highest);
+    let used: Vec<Id> = all
+        .prepare(
+            "SELECT connection_id FROM changes WHERE connection_id IS NOT NULL
+             UNION SELECT connection_id FROM applications WHERE connection_id IS NOT NULL",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let numbers = numbers(here, brought, &used);
     for (table, key) in [("changes", "id"), ("applications", "version")] {
         let mut moved = Vec::new();
         {
@@ -461,7 +467,7 @@ impl Machine {
             return Ok(());
         }
         step("the old numbers are free");
-        let numbers = numbers(&here, &brought.apps, 0);
+        let numbers = numbers(&here, &brought.apps, &[]);
         self.with(|sql| {
             let all = sql.unchecked_transaction()?;
             for (app, number) in brought.apps.iter().zip(numbers) {

@@ -41,6 +41,10 @@ fn what_is_about_the_file_and_the_apps_has_a_command() {
     let kanz = Kanz::with_the_sample();
     let made = kanz.ask(&["tokens", "create", "A script"]);
     let number = made["id"].to_string();
+    let network = "[network]\nhost = \"127.0.0.1\"\nallow_remote = true\n";
+    std::fs::write(kanz.file("kanz.toml"), network).unwrap();
+    let made = kanz.ask(&["devices", "add", "A laptop", "--to", "laptop.kanz"]);
+    let device = made["device"].to_string();
     // The folder is opened by a program of the test.
     let programs = tempfile::tempdir().unwrap();
     let opened = programs.path().join("opened");
@@ -49,7 +53,7 @@ fn what_is_about_the_file_and_the_apps_has_a_command() {
     std::fs::write(&program, script).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
 
-    let commands: [(&str, &[&str]); 9] = [
+    let commands: [(&str, &[&str]); 12] = [
         ("get_status", &["status"]),
         ("add_connection", &["tokens", "create", "Another"]),
         ("connect_assistant", &["connections", "assistant"]),
@@ -59,6 +63,12 @@ fn what_is_about_the_file_and_the_apps_has_a_command() {
         ("export_budget", &["export"]),
         ("open_backups", &["backups", "open"]),
         ("get_admin_log", &["log", "--admin"]),
+        ("list_devices", &["devices", "list"]),
+        (
+            "add_device",
+            &["devices", "add", "Another", "--to", "another.kanz"],
+        ),
+        ("revoke_device", &["devices", "revoke", &device]),
     ];
     for one in ADMIN.iter().filter(|one| one.definition.is_at(Door::Cli)) {
         let command = commands.iter().find(|(name, _)| *name == one.name());

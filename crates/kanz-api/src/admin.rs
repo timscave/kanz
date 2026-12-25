@@ -4,6 +4,7 @@
 use axum::extract::{Extension, RawQuery};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
+use kanz_commands::Who;
 use kanz_commands::export::{ExportFormat, everything};
 use kanz_ops::Problem;
 
@@ -22,11 +23,11 @@ pub(crate) async fn export(
             return Err(Problem::invalid("The format is json or csv.").into());
         }
     };
-    // Its log line goes to the same file.
+    // Nobody but the owner gets here: see `auth::opens`. The log line goes to the same file.
     let export = file
         .run(move |commands| {
             let export = everything(commands, format)?;
-            export.log(commands)?;
+            export.log(commands, Who::Owner)?;
             Ok(export)
         })
         .await?;

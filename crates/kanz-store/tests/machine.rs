@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use kanz_store::{
     Connected, FILE_VERSION, Here, MACHINE_FILE, Machine, REAL_NUMBERS_END, Replacement, Store,
-    StoreError, admin_log, connections, copy_before_migration, copy_file, find_connection,
-    is_there, new_file, open_here, open_to_replace,
+    StoreError, admin_log, connections, copy_before_migration, copy_file, device_hashes,
+    find_connection, is_there, new_file, open_here, open_to_replace,
 };
 use rusqlite::Connection;
 
@@ -149,6 +149,8 @@ fn every_app_and_every_line_of_the_log_moves_out_of_the_budget() {
         let found = find_connection(&machine, hash).unwrap();
         assert_eq!(found.as_ref(), Some(app));
     }
+    let device = ("hash of a device".to_owned(), 7);
+    assert_eq!(device_hashes(&machine).unwrap(), [device]);
     let log = admin_log(&machine, 100).unwrap();
     assert_eq!(log.len(), 7);
     assert_eq!(log[1].did, "Revoked Old script");
@@ -291,6 +293,7 @@ fn an_app_that_was_revoked_after_going_back_stays_out() {
     ] {
         assert_eq!(find_connection(&machine, hash).unwrap(), None, "{hash}");
     }
+    assert_eq!(device_hashes(&machine).unwrap(), []);
     assert!(
         find_connection(&machine, "hash of an odd one")
             .unwrap()
@@ -357,6 +360,54 @@ fn an_app_that_was_connected_after_going_back_gets_in_under_a_number_of_its_own(
     let (machine, _) = folder.open();
     assert_eq!(machine.standing().unwrap(), standing);
     assert_eq!(connections(&machine).unwrap().len(), 6);
+}
+
+/// R3: who was let in on a private network and who was cut off, for each file that someone can go back
+/// to. An app never gets a number of a device: an assistant is shown the numbers of the apps.
+#[test]
+fn the_devices_stay_as_they_are_when_someone_goes_back() {
+    let start = Folder::of_0_2_0();
+    let as_it_was = std::fs::read(start.budget()).unwrap();
+    drop(start.open());
+    let without_apps = std::fs::read(copy_before_migration(&start.budget(), 3)).unwrap();
+    for (old, has_apps) in [(without_apps, false), (as_it_was, true)] {
+        let folder = Folder::of_0_2_0();
+        let (machine, _) = folder.open();
+        let add = |name, hash| machine.add_connection(name, "device", hash, 10).unwrap();
+        assert_eq!(add("Desk", "hash of a desk"), 1_000_001);
+        assert_eq!(add("Lost", "hash of a lost one"), 1_000_002);
+        for lost in [7, 1_000_002] {
+            assert!(machine.revoke_connection(lost, 11).unwrap());
+        }
+        let before = connections(&machine).unwrap();
+        drop(machine);
+
+        std::fs::write(folder.budget(), &old).unwrap();
+        let file = Connection::open(folder.budget()).unwrap();
+        file.execute(
+            "INSERT INTO connections (id, name, kind, token_hash, created)
+             VALUES (?1, 'After', 'token', 'hash of a new one', 1797400000)",
+            [if has_apps { 10 } else { 1 }],
+        )
+        .unwrap();
+        drop(file);
+        // The second time changes nothing.
+        for _ in 0..2 {
+            let (machine, _) = folder.open();
+            let desk = ("hash of a desk".to_owned(), 1_000_001);
+            assert_eq!(device_hashes(&machine).unwrap(), [desk]);
+            for out in ["hash of a device", "hash of a lost one"] {
+                assert_eq!(find_connection(&machine, out).unwrap(), None, "{out}");
+            }
+            let mut after = connections(&machine).unwrap();
+            let new = after.iter().position(|one| one.name == "After").unwrap();
+            assert_eq!(after.remove(new).id, 10, "the next one of the apps");
+            assert_eq!(after, before);
+        }
+        let (machine, _) = folder.open();
+        let next = |kind| machine.add_connection("Next", kind, kind, 12).unwrap();
+        assert_eq!((next("token"), next("device")), (11, 1_000_003));
+    }
 }
 
 #[test]

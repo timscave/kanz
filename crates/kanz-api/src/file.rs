@@ -9,7 +9,7 @@ use std::sync::{Arc, PoisonError, RwLock, Weak};
 
 use kanz_commands::{Commands, new_token};
 use kanz_ops::{Code, Problem};
-use tokio::sync::OwnedRwLockReadGuard;
+use tokio::sync::{OwnedRwLockReadGuard, OwnedSemaphorePermit};
 
 use crate::events::Hub;
 
@@ -53,6 +53,9 @@ pub(crate) struct Taken {
     file: Arc<File>,
     /// Goes with the work, which goes on when the client that asked is gone.
     _turn: Option<Arc<OwnedRwLockReadGuard<()>>>,
+    /// One of the places that the network has for work, for a request that came from there. It goes
+    /// with the work too, so that leaving makes no room for more.
+    _place: Option<Arc<OwnedSemaphorePermit>>,
 }
 
 impl std::ops::Deref for Taken {
@@ -70,6 +73,14 @@ impl Taken {
     ) -> Result<T, Problem> {
         let taken = self.clone();
         away(move || work(&taken.commands)).await
+    }
+
+    /// The same, with a place for work until the last of it ends.
+    pub(crate) fn at(self, place: OwnedSemaphorePermit) -> Self {
+        Self {
+            _place: Some(Arc::new(place)),
+            ..self
+        }
     }
 
     /// Which file it is, without keeping it open.
@@ -126,6 +137,7 @@ impl Served {
         Taken {
             file: self.current(),
             _turn: None,
+            _place: None,
         }
     }
 
@@ -135,6 +147,7 @@ impl Served {
         Taken {
             file: self.current(),
             _turn: Some(Arc::new(turn)),
+            _place: None,
         }
     }
 
@@ -151,6 +164,9 @@ impl Served {
         .await?;
         let old = {
             let _alone = self.turns.write().await;
+            // Until now somebody could be let in while the old file was served.
+            let made_ready = Arc::clone(&next);
+            away(move || made_ready.read_devices()).await?;
             // Nothing is waited for from here to the end of the block, so that it happens whole or
             // not at all, also when whoever asked for the swap gives it up.
             let mut current = self.current.write().unwrap_or_else(PoisonError::into_inner);

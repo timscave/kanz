@@ -12,15 +12,6 @@ struct Budget {
     _folder: tempfile::TempDir,
 }
 
-const SCRIPT: Caller = Caller {
-    door: Door::Api,
-    who: Who::Script(1),
-};
-const ASSISTANT: Caller = Caller {
-    door: Door::Mcp,
-    who: Who::Assistant(2),
-};
-
 impl Budget {
     fn sample() -> Self {
         let folder = tempfile::tempdir().unwrap();
@@ -41,6 +32,17 @@ impl Budget {
             commands,
             _folder: folder,
         }
+    }
+
+    /// Somebody who is connected.
+    fn caller(&self, kind: &str) -> Caller {
+        let id = self.commands.connect(kind, kind).unwrap().id;
+        let (door, who) = match kind {
+            "mcp" => (Door::Mcp, Who::Assistant(id)),
+            "device" => (Door::Api, Who::Device(id)),
+            _ => (Door::Api, Who::Script(id)),
+        };
+        Caller { door, who }
     }
 
     /// 10 000.00 in a current account, and the categories Food, Fun and Debt.
@@ -938,23 +940,24 @@ fn a_figure_is_explained_by_parts_that_add_up() {
 #[test]
 fn a_script_has_limits_and_the_owner_none() {
     let budget = Budget::sample();
+    let script = budget.caller("token");
     let big = json!({"amount": 6000, "account": "Current account", "category": "Vacation"});
     let over = budget
         .commands
-        .call("add_transaction", big.clone(), SCRIPT)
+        .call("add_transaction", big.clone(), script)
         .unwrap_err();
     assert_eq!(over.code, Code::OverLimit);
     assert_eq!(over.next.as_deref(), Some("Make the change in the app."));
     for _ in 0..120 {
         budget
             .commands
-            .call("assign", json!({"category": "Fuel", "add": 1}), SCRIPT)
+            .call("assign", json!({"category": "Fuel", "add": 1}), script)
             .unwrap();
     }
     let one = json!({"category": "Fuel", "add": 1});
     let often = budget
         .commands
-        .call("assign", one.clone(), SCRIPT)
+        .call("assign", one.clone(), script)
         .unwrap_err();
     assert_eq!(often.code, Code::OverLimit);
     budget.done("assign", one);
@@ -963,16 +966,30 @@ fn a_script_has_limits_and_the_owner_none() {
     clock.set("2026-12-15".parse().unwrap(), 11, 0);
     budget
         .commands
-        .call("assign", json!({"category": "Fuel", "add": 1}), SCRIPT)
+        .call("assign", json!({"category": "Fuel", "add": 1}), script)
         .unwrap();
+}
+
+/// It holds its own assistant and scripts to their limits, and sends what the owner did there too.
+#[test]
+fn a_device_has_no_limits() {
+    let budget = Budget::sample();
+    let device = budget.caller("device");
+    let call = |name, input| budget.commands.call(name, input, device).unwrap();
+    let big = json!({"amount": 600_000, "account": "Current account", "category": "Vacation"});
+    call("add_transaction", big);
+    for _ in 0..200 {
+        call("assign", json!({"category": "Fuel", "add": 1}));
+    }
 }
 
 #[test]
 fn an_assistant_has_the_limits_the_owner_sets_and_no_others() {
     let budget = Budget::sample();
+    let assistant = budget.caller("mcp");
     let assign = |commands: &Commands, amount: i64| {
         let input = json!({"category": "Fuel", "add": amount});
-        commands.call("assign", input, ASSISTANT)
+        commands.call("assign", input, assistant)
     };
     assign(&budget.commands, 20_000).unwrap();
     for _ in 0..200 {
@@ -1019,7 +1036,7 @@ fn an_assistant_has_the_limits_the_owner_sets_and_no_others() {
         "The assistant may make 3 changes an hour."
     );
     // To take one back counts too.
-    let undo = set.call("undo", json!({}), ASSISTANT).unwrap_err();
+    let undo = set.call("undo", json!({}), assistant).unwrap_err();
     assert_eq!(undo.code, Code::OverLimit);
     set.call("undo", json!({}), Caller::OWNER).unwrap();
 }

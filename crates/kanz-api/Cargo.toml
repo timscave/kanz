@@ -11,6 +11,8 @@ publish.workspace = true
 [dependencies]
 axum.workspace = true
 futures-util = { version = "0.3", default-features = false }
+hyper.workspace = true
+hyper-util.workspace = true
 kanz-commands.workspace = true
 kanz-core.workspace = true
 kanz-ops.workspace = true
@@ -26,6 +28,7 @@ ureq.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
+proptest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 

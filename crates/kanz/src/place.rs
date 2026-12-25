@@ -74,7 +74,7 @@ impl Place {
 
     /// The server that has this budget.
     pub(crate) fn server(&self) -> Option<Address> {
-        self.address().filter(|address| answers(&address.url))
+        self.address().filter(answers)
     }
 
     /// Takes the budget. `None` when another process has it.

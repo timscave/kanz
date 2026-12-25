@@ -17,6 +17,8 @@ kanz-core.workspace = true
 kanz-mcp.workspace = true
 kanz-ops.workspace = true
 kanz-store.workspace = true
+rustix.workspace = true
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "signal", "sync"] }

@@ -1,6 +1,14 @@
 /** Against the stand-in for `kanz serve`, as real processes. */
 import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -11,6 +19,7 @@ import {
   type Options,
   readServerInfo,
   type Server,
+  type ServerInfo,
 } from "../src/server.ts";
 
 const binary = resolve(import.meta.dirname, "../fake/kanz.mjs");
@@ -26,8 +35,16 @@ const ensure = async (changes: Partial<Options> = {}) => {
   return server;
 };
 
-function serveApart(): ChildProcess {
-  const other = spawn(binary, ["serve", "--data-dir", options.data], { stdio: "ignore" });
+/** The version of the stand-in: the app's. */
+const { version } = JSON.parse(
+  readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8"),
+) as { version: string };
+
+function serveApart(pretended = version, program = binary): ChildProcess {
+  const other = spawn(program, ["serve", "--data-dir", options.data], {
+    stdio: "ignore",
+    env: { ...process.env, KANZ_FAKE_VERSION: pretended },
+  });
   others.push(other);
   return other;
 }
@@ -38,11 +55,31 @@ function script(name: string, text: string): string {
   return path;
 }
 
+/** A stand-in that ends only by force. */
+function stubbornBinary(): string {
+  const path = join(root, "stubborn.mjs");
+  writeFileSync(
+    path,
+    `#!/usr/bin/env node
+await import(${JSON.stringify(binary)});
+process.removeAllListeners("SIGTERM");
+process.on("SIGTERM", () => {});\n`,
+    { mode: 0o755 },
+  );
+  return path;
+}
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "kanz-desktop-"));
   const data = join(root, "data");
   mkdirSync(data);
-  options = { binary, data, log: join(root, "app/serve.log"), record: join(root, "app/record") };
+  options = {
+    binary,
+    version,
+    data,
+    log: join(root, "app/serve.log"),
+    record: join(root, "app/record"),
+  };
 });
 
 afterEach(async () => {
@@ -73,16 +110,7 @@ describe("a server the app starts", () => {
   });
 
   it("is killed when it does not stop in time", async () => {
-    // Ends its own life only by force.
-    const stubborn = join(root, "stubborn.mjs");
-    writeFileSync(
-      stubborn,
-      `#!/usr/bin/env node
-await import(${JSON.stringify(binary)});
-process.removeAllListeners("SIGTERM");
-process.on("SIGTERM", () => {});\n`,
-      { mode: 0o755 },
-    );
+    const stubborn = stubbornBinary();
     const server = await ensure({ binary: stubborn, stopMs: 200 });
     await server.stop();
     expect(alive(server.info.pid)).toBe(false);
@@ -153,6 +181,51 @@ describe("a server that somebody else started", () => {
   });
 });
 
+describe("a server of another version", () => {
+  const served = (other: ChildProcess) =>
+    expect.poll(() => readServerInfo(options.data)?.pid, { timeout: 5000 }).toBe(other.pid);
+
+  it("gives way when it is older", async () => {
+    const old = serveApart("0.0.9");
+    await served(old);
+    const server = await ensure();
+    expect(old.exitCode).toBe(0);
+    expect(server.info.version).toBe(version);
+    expect(server.owned).toBe(true);
+    expect(await healthy(server.info)).toBe(true);
+  });
+
+  it("is ended by force when it is older and does not stop", async () => {
+    const stubborn = serveApart("0.0.9", stubbornBinary());
+    await served(stubborn);
+    const server = await ensure({ stopMs: 200 });
+    expect(stubborn.signalCode).toBe("SIGKILL");
+    expect(server.info.version).toBe(version);
+  });
+
+  it("is left alone when it is newer, and the app says what to do", async () => {
+    const other = serveApart("99.10.0");
+    await served(other);
+    await expect(ensure()).rejects.toThrow(/Kanz 99\.10\.0 has your budget.*open Kanz again/);
+    expect(await healthy(readServerInfo(options.data) as ServerInfo)).toBe(true);
+    expect(other.exitCode).toBeNull();
+  });
+
+  it("ends as one new server when several notice it at once", async () => {
+    const old = serveApart("0.0.9");
+    await served(old);
+    const all = await Promise.all(
+      [1, 2, 3, 4].map((app) =>
+        ensure({ log: join(root, `app${app}/log`), record: join(root, `app${app}/record`) }),
+      ),
+    );
+    expect(new Set(all.map((server) => server.info.pid)).size).toBe(1);
+    expect(all.filter((server) => server.owned)).toHaveLength(1);
+    expect(all[0]?.info.version).toBe(version);
+    expect(old.exitCode).toBe(0);
+  });
+});
+
 describe("server.json", () => {
   const write = (info: unknown) =>
     writeFileSync(
@@ -170,6 +243,7 @@ describe("server.json", () => {
   it("is not believed when its process is gone or something else answers there", async () => {
     const running = await ensure();
     expect(await healthy({ ...running.info, pid: 2 ** 22 + 1 })).toBe(false);
+    expect(await healthy({ ...running.info, pid: process.pid })).toBe(false);
     expect(await healthy({ ...running.info, url: `${running.info.url}/v1` })).toBe(false);
     expect(await healthy({ ...running.info, url: "nonsense" })).toBe(false);
   });

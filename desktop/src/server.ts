@@ -8,11 +8,13 @@ import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "nod
 import { get } from "node:http";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { compareVersions } from "./version.ts";
 
 export interface ServerInfo {
   readonly pid: number;
   readonly url: string;
   readonly token: string;
+  readonly version: string;
 }
 
 export interface Server {
@@ -29,6 +31,8 @@ export interface Server {
 
 export interface Options {
   readonly binary: string;
+  /** The app's own. An older server is replaced, and a newer one is left alone. */
+  readonly version: string;
   readonly data: string;
   /** Where a started server's stderr goes. */
   readonly log: string;
@@ -55,7 +59,8 @@ export function readServerInfo(data: string): ServerInfo | null {
       info.pid > 0 &&
       typeof info.url === "string" &&
       typeof info.token === "string" &&
-      info.token !== "";
+      info.token !== "" &&
+      typeof info.version === "string";
     return complete ? info : null;
   } catch {
     return null;
@@ -72,7 +77,7 @@ export function alive(pid: number): boolean {
   }
 }
 
-/** Whether a Kanz server answers there. */
+/** Whether the server of this address answers there. Another one may have its port by now. */
 export async function healthy(info: ServerInfo, timeoutMs = 2000): Promise<boolean> {
   if (!alive(info.pid)) return false;
   return new Promise((resolve) => {
@@ -87,7 +92,8 @@ export async function healthy(info: ServerInfo, timeoutMs = 2000): Promise<boole
         response.on("error", no);
         response.on("end", () => {
           try {
-            resolve(response.statusCode === 200 && JSON.parse(text).app === "kanz");
+            const { app, pid } = JSON.parse(text);
+            resolve(response.statusCode === 200 && app === "kanz" && pid === info.pid);
           } catch {
             no();
           }
@@ -109,6 +115,37 @@ function read(path: string): string {
   }
 }
 
+/** Asks a server to stop, and ends it by force when it takes too long. */
+async function end(info: ServerInfo, stopMs: number): Promise<void> {
+  // Asked first: once the server is gone its pid may belong to another program.
+  if (!(await healthy(info))) return;
+  try {
+    process.kill(info.pid, "SIGTERM");
+    const deadline = Date.now() + stopMs;
+    while (alive(info.pid) && Date.now() < deadline) await sleep(POLL_MS);
+    if (alive(info.pid)) process.kill(info.pid, "SIGKILL");
+  } catch {
+    // It ended between the question and the signal.
+  }
+}
+
+/**
+ * Makes way for a server of this version: the only place where a server that something else started is
+ * stopped. `ensureServer` then starts the new one, or finds the one that another program started in
+ * the meantime.
+ */
+async function replace(old: ServerInfo, stopMs: number): Promise<void> {
+  await end(old, stopMs);
+  if (await healthy(old)) {
+    throw new Error(
+      `Kanz ${old.version} has your budget and does not stop. Restart the computer, then open Kanz again.`,
+    );
+  }
+}
+
+const newer = (server: string, app: string) =>
+  `Kanz ${server} has your budget, and this window is the older ${app}. Close it and open Kanz again. If this page comes back, install the newest Kanz.`;
+
 const lastWords = (log: string) => read(log).slice(-2000);
 
 function found(info: ServerInfo, owned: boolean, stopMs: number): Server {
@@ -118,16 +155,7 @@ function found(info: ServerInfo, owned: boolean, stopMs: number): Server {
     onExit: () => {},
     gone: () => !alive(info.pid),
     async stop() {
-      // Asked first: once the server is gone its pid may belong to another program.
-      if (!owned || !(await healthy(info))) return;
-      try {
-        process.kill(info.pid, "SIGTERM");
-        const deadline = Date.now() + stopMs;
-        while (alive(info.pid) && Date.now() < deadline) await sleep(POLL_MS);
-        if (alive(info.pid)) process.kill(info.pid, "SIGKILL");
-      } catch {
-        // It ended between the question and the signal.
-      }
+      if (owned) await end(info, stopMs);
     },
   };
 }
@@ -192,7 +220,17 @@ export async function ensureServer(options: Options): Promise<Server> {
   for (;;) {
     const running = readServerInfo(options.data);
     if (running && (await healthy(running))) {
-      return found(running, read(options.record) === hash(running.token), stopMs);
+      const age = compareVersions(running.version, options.version);
+      if (age > 0) throw new Error(newer(running.version, options.version));
+      if (age === 0) {
+        return found(running, read(options.record) === hash(running.token), stopMs);
+      }
+      if (Date.now() > deadline) {
+        throw new Error(
+          `Kanz ${running.version} has your budget and comes back when it is stopped.`,
+        );
+      }
+      await replace(running, stopMs);
     }
     const child = launch(options);
     while (!child.over) {

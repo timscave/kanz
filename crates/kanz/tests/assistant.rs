@@ -248,3 +248,28 @@ fn a_server_is_started_when_there_is_none_and_text_from_outside_is_marked() {
     assert_eq!(kanz.address()["pid"], second);
     stop(&second);
 }
+
+#[test]
+fn an_older_server_is_replaced_under_the_assistant_and_a_newer_one_is_not() {
+    let kanz = Kanz::with_the_sample();
+    let mut old = kanz.serve();
+    let mut session = Session::start(&kanz);
+    session.call("get_overview", json!({})).unwrap();
+    let pretend = |version: &str| {
+        let mut address = kanz.address();
+        address["version"] = json!(version);
+        std::fs::write(kanz.file("server.json"), address.to_string()).unwrap();
+    };
+    pretend("0.0.9");
+    session.call("get_overview", json!({})).unwrap();
+    assert!(old.0.wait().unwrap().success());
+    let new = kanz.address();
+    assert_eq!(new["version"], env!("CARGO_PKG_VERSION"));
+
+    pretend("99.0.0");
+    let refused = session.call("get_overview", json!({})).unwrap_err();
+    assert!(refused["next"].as_str().unwrap().contains("start again"));
+    assert_eq!(kanz.run(&["serve"]).code, 3, "it still runs");
+    ask_to_stop(&new["pid"].to_string());
+    wait(|| !kanz.file("server.json").exists());
+}

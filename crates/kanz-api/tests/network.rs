@@ -1013,6 +1013,51 @@ fn a_device_works_with_the_whole_budget() {
     assert!(matches!(status, 0 | 414 | 431), "{status}");
 }
 
+/// R19: a change that a device made yesterday is of yesterday, and nobody else can say so.
+#[test]
+fn a_device_says_when_it_made_a_change_and_nobody_else_does() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let laptop = device(&server.commands, "Laptop").1;
+    let connect = |kind| server.commands.connect(kind, kind).unwrap().token;
+    let (assistant, script) = (connect("mcp"), connect("token"));
+    let today = server.commands.clock().now();
+    let yesterday = today.today.plus_days(-1).unwrap();
+    let input = json!({
+        "amount": 5, "account": "Cash", "title": "Bakery", "patch": true,
+        "made_at": today.at - 86_400, "made_on": yesterday
+    });
+    let version = server.commands.budget().version;
+    let send = |token: &str, path: &str, input: &Value| {
+        let request = request("POST", path, Some(&bearer(token)), &input.to_string());
+        last_answer(server.connect(another(), network), &request)
+    };
+    for token in [TOKEN, &assistant, &script] {
+        for path in ["/v1/transactions", "/v1/undo", "/v1/redo"] {
+            let (status, refused) = server.ask(token, "POST", path, &input);
+            assert_eq!(status, 400, "{path}: {refused}");
+            let said = refused["message"].as_str().unwrap();
+            assert!(said.starts_with("Only another device"), "{path}: {said}");
+            // On the network they are nobody.
+            assert_eq!(send(token, path, &input).0, 401, "{path}");
+        }
+    }
+    assert_eq!(server.commands.budget().version, version);
+
+    let (status, said) = send(&laptop, "/v1/transactions", &input);
+    assert_eq!(status, 200, "{said}");
+    let made: Value = serde_json::from_str(said.split_once("\r\n\r\n").unwrap().1).unwrap();
+    let spent = made["patch"].as_array().unwrap().iter();
+    let mut spent = spent.filter(|one| one["entity"] == "transaction");
+    assert_eq!(spent.next().unwrap()["after"]["date"], json!(yesterday));
+    let last = server.get("/v1/changes?limit=1")["changes"][0].clone();
+    assert_eq!(last["day"], "Today");
+    assert_eq!(
+        last["made"],
+        json!({"date": yesterday, "text": "Made yesterday"})
+    );
+}
+
 #[test]
 fn a_server_that_stops_does_not_wait_for_the_network() {
     let mut server = Server::with_the_sample();

@@ -63,7 +63,7 @@ test("a temporary number is the same one everywhere in the page", async () => {
     },
   };
   const network = new Network(await Rules.start(module), start);
-  const store = new Store(await Rules.start(module), network, network.bytes());
+  const store = new Store(await Rules.start(module), network, network.loaded());
   expect(store.status().version).toBe(6_000_000_000_001);
   const add = { action: "add", what: "category", name: "Climbing", group: "Health" } as const;
   const made = store.run("manage_setup", add);

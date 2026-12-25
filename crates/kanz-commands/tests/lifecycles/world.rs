@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use jiff::tz::TimeZone;
-use kanz_commands::{Caller, Clock, Commands, Door, Limit, Limits, Published, Who};
+use kanz_commands::{Caller, Clock, Commands, Door, Limits, Published, Who, token_hash};
 use kanz_core::{Budget, Date, Id, LoanKind, Snapshot};
 use kanz_ops::{Code, Problem};
 use kanz_store::Numbers;
@@ -23,7 +23,7 @@ pub fn tell() {
 /// Another machine of the owner's.
 pub const DEVICE: Caller = Caller {
     door: Door::App,
-    who: Who::Device(1),
+    who: Who::Device(1_000_001),
 };
 
 pub struct World {
@@ -46,7 +46,9 @@ impl World {
         let clock = Clock::fixed(TimeZone::UTC, 0);
         clock.set("2027-01-05".parse().unwrap(), 9, 0);
         let path = folder.path().join("kanz.db");
-        let commands = Commands::open(&path, clock, limits()).unwrap();
+        let commands = Commands::open(&path, clock, Limits::default()).unwrap();
+        let hash = token_hash("laptop");
+        commands.add_device("Laptop", &hash).unwrap();
         let heard = Arc::new(Mutex::new(Vec::new()));
         let page = RefCell::new(Budget::from(commands.start().unwrap().snapshot));
         let hears = Arc::clone(&heard);
@@ -322,14 +324,6 @@ impl World {
 
     pub fn ready(&self) -> i64 {
         milli(&self.done("get_overview", json!({}))["ready_to_assign"])
-    }
-}
-
-/// None for a device. The issue about devices takes them away from it (R34).
-fn limits() -> Limits {
-    Limits {
-        scripts: Limit::default(),
-        ..Limits::default()
     }
 }
 

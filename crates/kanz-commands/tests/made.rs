@@ -5,14 +5,14 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use jiff::tz::{Offset, TimeZone};
-use kanz_commands::{ALL, Caller, Clock, Commands, Door, Limits, Who};
+use kanz_commands::{ALL, Caller, Clock, Commands, Door, Limits, Who, token_hash};
 use kanz_core::Date;
 use kanz_ops::{Code, Problem};
 use serde_json::{Value, json};
 
 const DEVICE: Caller = Caller {
     door: Door::App,
-    who: Who::Device(1),
+    who: Who::Device(1_000_001),
 };
 
 struct Main {
@@ -40,6 +40,8 @@ impl Main {
             commands: Commands::open(&path, clock, Limits::default()).unwrap(),
             _folder: folder,
         };
+        let hash = token_hash("laptop");
+        main.commands.add_device("Laptop", &hash).unwrap();
         let make = |name: &str, input: Value| {
             let answer = main.commands.call(name, input, Caller::OWNER);
             answer.unwrap_or_else(|problem| panic!("{name}: {problem}"));
@@ -499,6 +501,9 @@ fn a_change_that_waited_long_keeps_its_day_after_it_was_compared_again() {
 #[test]
 fn only_a_device_says_when_a_change_was_made() {
     let main = Main::on("2026-12-15");
+    for name in ["one", "two", "three"] {
+        main.commands.connect(name, "token").unwrap();
+    }
     let who = |door, who| Caller { door, who };
     let input = json!({"amount": 5, "account": "Cash", "title": "Bakery"});
     let with = |fields: Value| {
@@ -633,6 +638,29 @@ fn a_change_of_the_next_month_is_compared_before_its_interest() {
     assert_eq!(refused.code, Code::Stale);
     let said: Vec<_> = refused.changes.iter().map(|one| one.did.as_str()).collect();
     assert_eq!(said, ["Changed the payment of Car loan to 300.00 a month"]);
+    assert_eq!(main.interest(), [""; 0]);
+}
+
+/// The same for an undo: the interest that comes first is nothing its maker had to see.
+#[test]
+fn an_undo_of_the_next_month_is_compared_before_its_interest() {
+    let main = Main::on("2026-12-01").with_interest();
+    main.go_to("2026-12-31");
+    main.done("set_loan", json!({"loan": "Car loan", "payment": 300}));
+    let version = main.commands.budget().version;
+    let undo = json!({"based_on": version});
+    let undone = main.sent("undo", undo.clone(), "2027-01-01");
+    assert_eq!(undone["version"], version + 2);
+    assert_eq!(main.interest(), ["2027-01-01"]);
+
+    // What somebody else did is in the way, and then there is no interest either.
+    let main = Main::on("2026-12-01").with_interest();
+    main.go_to("2026-12-31");
+    main.done("set_loan", json!({"loan": "Car loan", "payment": 300}));
+    main.done("set_loan", json!({"loan": "Car loan", "payment": 350}));
+    let refused = main.later("undo", undo, "2027-01-01").unwrap_err();
+    assert_eq!(refused.code, Code::Stale);
+    assert_eq!(refused.changes.len(), 1, "{refused:?}");
     assert_eq!(main.interest(), [""; 0]);
 }
 

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::export::{self, ExportFormat};
-use crate::{Commands, Limit, backups, new_token, problem, token_hash};
+use crate::{Commands, Limit, Who, backups, new_token, problem, token_hash};
 
 /// How a log line about a check starts, which is also how the last one is found.
 const CHECKED: &str = "Checked the books";
@@ -26,7 +26,7 @@ const EXPORTS: &str = "exports";
 
 pub struct Admin {
     pub definition: Definition,
-    pub run: fn(Value, &Commands) -> Result<Value, Problem>,
+    pub run: fn(Value, &Commands, Who) -> Result<Value, Problem>,
 }
 
 impl Admin {
@@ -215,8 +215,8 @@ macro_rules! admin {
                 input: || schemars::schema_for!($input),
                 output: Some(|| schemars::schema_for!($output)),
             },
-            run: |input, commands| {
-                let answer: $output = $function(kanz_ops::read_input(input)?, commands)?;
+            run: |input, commands, who| {
+                let answer: $output = $function(kanz_ops::read_input(input)?, commands, who)?;
                 serde_json::to_value(answer)
                     .map_err(|error| Problem::new(Code::Internal, error.to_string()))
             },
@@ -349,7 +349,7 @@ fn outcome(problems: usize) -> String {
     }
 }
 
-fn get_status(_: Nothing, commands: &Commands) -> Result<Status, Problem> {
+fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Problem> {
     let (connections, file_version, last_change) = commands.reading(|reading| {
         Ok((
             connections(reading.sql).map_err(problem)?,
@@ -372,6 +372,7 @@ fn get_status(_: Nothing, commands: &Commands) -> Result<Status, Problem> {
         last_change: last_change.map(|head| head.did),
         connections: connections
             .into_iter()
+            .filter(|one| who.reaches(&one.kind))
             .map(|one| commands.connection(one))
             .collect(),
         limits: LimitsView::new(limits.scripts, budget.format()),
@@ -394,6 +395,7 @@ fn get_status(_: Nothing, commands: &Commands) -> Result<Status, Problem> {
 fn add_connection(
     input: AddConnectionInput,
     commands: &Commands,
+    _: Who,
 ) -> Result<NewConnection, Problem> {
     commands.connect(&input.name, "token")
 }
@@ -402,7 +404,7 @@ fn add_connection(
 const ASSISTANT: &str = "Assistant on this computer";
 pub const ASSISTANT_FILE: &str = "assistant.json";
 
-fn connect_assistant(_: Nothing, commands: &Commands) -> Result<Done, Problem> {
+fn connect_assistant(_: Nothing, commands: &Commands, _: Who) -> Result<Done, Problem> {
     let all = connections(commands.store().connection()).map_err(problem)?;
     let earlier = all
         .into_iter()
@@ -436,10 +438,15 @@ pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(making, path)
 }
 
-fn revoke_connection(input: RevokeConnectionInput, commands: &Commands) -> Result<Done, Problem> {
+fn revoke_connection(
+    input: RevokeConnectionInput,
+    commands: &Commands,
+    who: Who,
+) -> Result<Done, Problem> {
     let id = input.connection;
     let all = connections(commands.store().connection()).map_err(problem)?;
-    let named = all.into_iter().find(|one| one.id == id).ok_or_else(|| {
+    let mut reached = all.into_iter().filter(|one| who.reaches(&one.kind));
+    let named = reached.find(|one| one.id == id).ok_or_else(|| {
         Problem::new(Code::NotFound, format!("There is no connection {id}."))
             .next("get_status has the connections with their numbers.")
     })?;
@@ -459,16 +466,16 @@ fn revoke_connection(input: RevokeConnectionInput, commands: &Commands) -> Resul
     Ok(Done { did })
 }
 
-fn check_books(_: Nothing, commands: &Commands) -> Result<Checked, Problem> {
+fn check_books(_: Nothing, commands: &Commands, _: Who) -> Result<Checked, Problem> {
     commands.note_check(commands.check()?)
 }
 
-fn make_backup(_: Nothing, commands: &Commands) -> Result<Backups, Problem> {
+fn make_backup(_: Nothing, commands: &Commands, _: Who) -> Result<Backups, Problem> {
     backups::make(commands, true)?;
     backups::list(commands)
 }
 
-fn open_backups(_: Nothing, commands: &Commands) -> Result<Done, Problem> {
+fn open_backups(_: Nothing, commands: &Commands, _: Who) -> Result<Done, Problem> {
     let folder = backups::folder(commands);
     std::fs::create_dir_all(&folder)
         .and_then(|()| {
@@ -488,7 +495,11 @@ fn open_backups(_: Nothing, commands: &Commands) -> Result<Done, Problem> {
     })
 }
 
-fn export_budget(input: ExportBudgetInput, commands: &Commands) -> Result<Exported, Problem> {
+fn export_budget(
+    input: ExportBudgetInput,
+    commands: &Commands,
+    _: Who,
+) -> Result<Exported, Problem> {
     let export = export::everything(commands, input.format)?;
     let folder = commands.path().with_file_name(EXPORTS);
     let fault = |error: std::io::Error| {
@@ -539,6 +550,6 @@ fn export_budget(input: ExportBudgetInput, commands: &Commands) -> Result<Export
     ))
 }
 
-fn get_admin_log(_: Nothing, commands: &Commands) -> Result<AdminLog, Problem> {
+fn get_admin_log(_: Nothing, commands: &Commands, _: Who) -> Result<AdminLog, Problem> {
     commands.logged(500).map(|entries| AdminLog { entries })
 }

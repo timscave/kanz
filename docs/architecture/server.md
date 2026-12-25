@@ -17,6 +17,35 @@ The data directory is `--data-dir`, or `KANZ_DATA_DIR`, or `$XDG_DATA_HOME/kanz`
 assistant has exported, and the lock file `kanz.lock`. A second server on the same directory exits
 with code 3 and names the first.
 
+`server.json` may be left from a server that was killed. So it counts only when `GET /health` at its
+address answers `app: kanz` with the same `pid`.
+
+## A server of another version
+
+A new package does not stop the server that runs. So the app, `kanz` and `kanz mcp` compare `version`
+in `server.json` with their own, as numbers: 0.10.0 is newer than 0.9.0.
+
+| The server is | What happens |
+|---|---|
+| the same version | It is used. |
+| older | It is asked to stop with SIGTERM, whoever started it. It finishes the requests it has. After 5 seconds it is ended with SIGKILL. Then a server of this version is started. |
+| newer | It is left alone, and the caller says to update. |
+| older, and its process is not found here | It is left alone, and the caller says to stop it where it runs. |
+| of a version that cannot be read | It is used: nothing says that it is older. |
+
+Before the signal, the process must have `kanz.lock` of the data directory open. In a container that
+shares the folder and the network, a server can have a number that is another program here.
+
+An update can replace the binary under an app that is open. The server which that app then starts is
+newer than the app, so the app ends it and says to open Kanz again.
+
+A write is one transaction, so one that SIGKILL cuts off is not made at all. When several programs
+notice the old server at once, each asks it to stop and each starts a new one. The lock lets one of
+those have the budget, and the others find it.
+
+The stop is in one function on each side: `replace` in `crates/kanz/src/reach.rs` and in
+`desktop/src/server.ts`. A server that a service manager runs would be restarted there.
+
 ## Routes
 
 | Route | What |
@@ -48,6 +77,9 @@ What a token may do goes by the kind of its connection in the file, never by the
 | the owner's, of this launch | all | all | none |
 | `mcp`, the assistant on this computer | all | the operations at the door `mcp`, and not the export as an answer | those of `[assistant]`, none by itself |
 | `token`, a script, and any kind this version does not know | all | nothing | those of `[limits]` |
+
+An assistant sees and revokes the connections of the kinds `mcp` and `token`. Of any other kind it is
+told what it is told of a number that nothing has.
 
 `docs/openapi.json` is the document of this version, for the page's generated types. After changing an
 operation, write it again with `KANZ_WRITE=1 cargo test -p kanz-api --test api`. Beside what OpenAPI
@@ -115,10 +147,42 @@ data: {"version": 813, "change": 813, "kind": "do", "did": "…", "patch": [ {�
 A client applies patches in the order of their version. After a lost connection it sends
 `Last-Event-ID`, which counts before `after`, and gets what it missed. When that is more than 500
 changes ago, or the version is not of this budget, it gets `event: restart`, the stream ends, and it
-loads the snapshot again. `event: day` says that the date changed: `{"today": "2026-12-16"}`. The
-interest of that day came before it, as changes.
+loads the snapshot again.
+
+Two files can have the same version with other changes in it, so a version alone does not say what a
+client holds. The snapshot has a header `Kanz-Opened`, another text each time a file is served. A
+client gives it back as `GET /v1/events?after=812&opened=…`, and gets `restart` when another file is
+served by now, or the server was started again. Without `opened` only the version is looked at.
+
+`event: day` says that the date changed: `{"today": "2026-12-16"}`. The interest of that day came
+before it, as changes.
 
 When the server stops, it ends the streams and finishes the requests it has.
+
+## Changing to another file
+
+A server can go on with another budget file while clients ask (`Api::swap`, `src/file.rs`). No route
+and no command does it yet: it is for a copy that has to work while its main server is away.
+
+- **One request, one file.** A request takes the file once its body is here, and has that one to its
+  answer. Its token is looked up in that same file: when a swap came between, it is looked up again.
+- **Writes wait, reads do not.** What is no `GET` takes a turn. A swap waits for the turns that were
+  taken, and later ones wait for the swap and go to the new file. The checking of the books and a
+  copy that were asked for have a turn too, so a swap waits for them, and the writes behind it. The
+  daily copy has none. A read goes on with the file it began with.
+- **Each file has its own event stream.** Its clients get `restart` as the last thing, so nothing of
+  the old file comes after it and nothing of the new one before it.
+- **The old file is closed** when its last reader has ended, and only then does the swap return.
+- **A swap that fails** changed nothing. All that can fail is done before: the new file is another
+  one, is there, can be read, and has its interest of the day.
+
+The tokens of connected apps are in the budget file. After a swap an app is let in only when the new
+file knows its token, and by the number and the state it has there. A copy knows the apps that were
+connected when it was made. One that was connected later gets 401, and one that was revoked later is
+let in again, so whoever swaps has to take care of that. The owner's token is of the launch, and
+stays.
+
+`based_on` is a version too, and is compared with the changes of the file that is served.
 
 ## The file and who may connect
 
@@ -163,14 +227,26 @@ Over one, the answer says which file has it. The owner's own app and command lin
 
 Once a day, while it runs, the server copies the budget to `backups/kanz-<date>.db`. The copy is
 opened and checked before it takes its name, which is also the daily check of the books. The last 30
-are kept. `kanz backups restore <date>` puts one back when no server runs. The budget it replaces goes
-to `backups/replaced-…`, and an app that was revoked since the copy was made stays out.
+are kept.
+
+A copy has the name of its day and lies in `backups/` beside the file, whichever file is served. Two
+files in one folder would share it, and a copy that is asked for would take the place of the other
+file's. So only the main budget file, `kanz.db`, may have daily copies. The code does not hold a
+second file in the folder to that yet: it comes with
+[#119](https://github.com/timscave/kanz/issues/119), before anything swaps a file.
+
+`kanz backups restore <date>` puts one back when no server runs. The budget it replaces goes to
+`backups/replaced-…`, and an app that was revoked since the copy was made stays out.
 
 ## Tests
 
-- `crates/kanz-api/tests/api.rs`: every route against every kind of token, the document, two clients that follow
-  each other, a stale write, limits, export, copies.
+- `crates/kanz-api/tests/api.rs`: every route against every kind of token, the document, two
+  clients that follow each other, a stale write, limits, export, copies.
+- `crates/kanz-api/tests/swap.rs`: 1 000 swaps under reads and writes, who waits for a swap, what
+  the clients get, the files that stay open, a swap that fails.
 - `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample. On the machine
   this was written on, reads take 0.1 to 3.7 ms, writes 1 to 2.3 ms, a six-month report 0.9 ms, the
-  snapshot 4.8 ms and opening the file 150 ms.
+  snapshot 4.8 ms, opening the file 150 ms and changing to another file 2.8 ms.
 - `crates/kanz/tests/commands.rs`: the lock, stopping, a server that was killed.
+- `crates/kanz/tests/versions.rs`: a server of another version, and the writes it had when it was asked
+  to stop.

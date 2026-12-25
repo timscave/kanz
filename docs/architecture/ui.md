@@ -59,7 +59,7 @@ which is the first with the second on top. Reads and previews are answered from 
 
 | Read | Where it is answered |
 |---|---|
-| `find_transactions`, `list_changes`, `get_change`, `explain` | the server, over HTTP: they need the file. Asked again when the version changes; the last answer stays until the next one is there |
+| `find_transactions`, `list_changes`, `get_change`, `explain` | the server, over HTTP: they need the file. Asked again when the version or the day changes, and when the whole budget was loaded again, which may be of another file with the same version. An answer that was asked for before that is dropped. The last answer stays until the next one is there |
 | every other | the page, at once. The answer is kept until the budget changes, and an answer that is the same draws nothing |
 
 A **write** is planned in the page and shown before anything is sent. Then it goes to the server with

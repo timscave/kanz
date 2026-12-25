@@ -36,6 +36,8 @@ export class Looks {
   readonly #entries = new Map<string, Entry>();
   readonly #changed: () => void;
   #stamp = "";
+  /** How often the whole budget was loaded: it may be of another file each time. */
+  #load = 0;
 
   constructor(changed: () => void) {
     this.#changed = changed;
@@ -72,10 +74,15 @@ export class Looks {
     };
   }
 
-  /** The budget is another one: everything that is shown is asked again. */
-  moved(stamp: string) {
+  /**
+   * The budget is another one: everything that is shown is asked again. After another `load` too,
+   * when nothing else tells the two apart: two files can have the same version.
+   */
+  moved(state: string, load: number) {
+    const stamp = `${load} ${state}`;
     if (stamp === this.#stamp) return;
     this.#stamp = stamp;
+    this.#load = load;
     for (const entry of this.#entries.values()) this.#refresh(entry);
   }
 
@@ -101,13 +108,17 @@ export class Looks {
     if (entry.readers === 0 || entry.asking || entry.stamp === this.#stamp) return;
     entry.asking = true;
     const stamp = this.#stamp;
+    const load = this.#load;
     const { turn } = entry;
     if (!entry.look.waiting) this.#show(entry, { ...entry.look, waiting: true });
     try {
       const { result, problem } = await entry.ask();
-      entry.stamp = turn === entry.turn ? stamp : undefined;
       entry.tries = 0;
-      this.#show(entry, { data: result, problem, waiting: entry.stamp !== this.#stamp });
+      // One that was asked before the budget was loaded again may be of another file.
+      if (load === this.#load) {
+        entry.stamp = turn === entry.turn ? stamp : undefined;
+        this.#show(entry, { data: result, problem, waiting: entry.stamp !== this.#stamp });
+      }
     } catch {
       entry.tries += 1;
       setTimeout(() => this.#refresh(entry), waitBefore(entry.tries));

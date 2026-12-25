@@ -34,6 +34,7 @@ const connection = new Connection({
   connect: async () =>
     ensureServer({
       binary: serverBinary(process.env, install),
+      version: app.getVersion(),
       data: dataDir(process.env),
       log: userFile("serve.log"),
       record: userFile("server-record"),

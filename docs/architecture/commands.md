@@ -54,7 +54,8 @@ parts of a split have a note of their own, the `memo` of a line.
    50 lines, 120 changes an hour. The owner has none, and the assistant the ones the owner sets.
 4. The budget with the plan applied is compared with the budget now. That is the `effect`: Ready to
    assign, each category's Available and each account's balance, before and after.
-5. A dry run stops here. Otherwise the store commits it, and its followers get the patch.
+5. A dry run stops here. Otherwise the store commits it, and its follower gets the patch. There is
+   one follower: the event stream of the server that has the file.
 
 Writes run one at a time. Reads run beside them, on a read-only connection and the budget of the
 same version.

@@ -1,18 +1,18 @@
 //! Everything as a file, for the owner's own app and command line. An assistant has `export_budget`,
 //! which writes the file and does not send it.
 
-use axum::extract::{RawQuery, State as Extract};
+use axum::extract::{Extension, RawQuery};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use kanz_commands::export::{ExportFormat, everything};
 use kanz_ops::Problem;
 
-use crate::State;
+use crate::file::Taken;
 use crate::refusal::Refusal;
 
 /// `GET /v1/admin/export?format=json` or `csv`.
 pub(crate) async fn export(
-    Extract(state): Extract<State>,
+    Extension(file): Extension<Taken>,
     RawQuery(query): RawQuery,
 ) -> Result<Response, Refusal> {
     let (format, kind) = match query.as_deref() {
@@ -22,7 +22,8 @@ pub(crate) async fn export(
             return Err(Problem::invalid("The format is json or csv.").into());
         }
     };
-    let export = state
+    // Its log line goes to the same file.
+    let export = file
         .run(move |commands| {
             let export = everything(commands, format)?;
             export.log(commands)?;

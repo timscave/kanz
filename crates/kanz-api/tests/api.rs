@@ -280,6 +280,41 @@ fn a_script_has_its_own_token_and_the_limits() {
 }
 
 #[test]
+fn an_assistant_does_not_reach_a_kind_of_connection_it_does_not_know() {
+    let server = Server::with_the_sample();
+    let connect = |kind| server.commands.connect(kind, kind).unwrap();
+    let (device, script, assistant) = (connect("device"), connect("token"), connect("mcp"));
+    let kinds = |token| {
+        let (status, answer) = server.ask(token, "GET", "/v1/admin/status", &Value::Null);
+        assert_eq!(status, 200);
+        let all = answer["connections"].as_array().unwrap().clone();
+        let mut kinds: Vec<_> = all.iter().map(|one| one["kind"].to_string()).collect();
+        kinds.sort();
+        kinds.join(" ")
+    };
+    assert_eq!(kinds(&assistant.token), r#""mcp" "token""#);
+    assert_eq!(kinds(TOKEN), r#""device" "mcp" "token""#);
+
+    let revoke = |token, id| {
+        let path = format!("/v1/admin/connections/{id}");
+        server.ask(token, "DELETE", &path, &Value::Null)
+    };
+    let (status, refusal) = revoke(&assistant.token, device.id);
+    let (none, of_none) = revoke(&assistant.token, 999);
+    // It is told the same as of a number that nothing has.
+    assert_eq!((status, none), (404, 404));
+    let said = refusal["message"].as_str().unwrap();
+    assert_eq!(
+        said.replace(&device.id.to_string(), "999"),
+        of_none["message"]
+    );
+    let (status, _) = server.ask(&device.token, "GET", "/v1/settings", &Value::Null);
+    assert_eq!(status, 200, "it still stands");
+    assert_eq!(revoke(&assistant.token, script.id).0, 200);
+    assert_eq!(revoke(TOKEN, device.id).0, 200);
+}
+
+#[test]
 fn a_refused_write_leaves_its_connection_open() {
     let server = Server::with_the_sample();
     let address = server.url.strip_prefix("http://").unwrap();

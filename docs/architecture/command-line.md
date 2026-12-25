@@ -6,7 +6,8 @@ rule, and neither opens the budget past the server.
 ## Reaching the budget
 
 1. A server that has the data directory is used: `server.json` says where, and `GET /health` that it
-   is alive.
+   is alive. An older one is replaced by a server in the background, and a newer one is left alone and
+   the command refused: see [the server](server.md#a-server-of-another-version).
 2. Without one, a command takes the lock and runs the same server inside itself, on a free port, for
    as long as the command. So there is one way in, and a second process cannot have the file.
 3. When something has the lock and does not answer, it is starting or stopping: it is waited for, up

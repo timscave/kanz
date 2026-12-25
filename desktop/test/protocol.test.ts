@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
@@ -20,8 +20,10 @@ beforeAll(async () => {
   writeFileSync(join(root, "ui/assets/a b.js"), "script");
   writeFileSync(join(root, "secret.txt"), "secret");
   writeFileSync(join(root, "ui-private/secret.txt"), "secret");
+  const own = readFileSync(resolve(import.meta.dirname, "../package.json"), "utf8");
   server = await ensureServer({
     binary: resolve(import.meta.dirname, "../fake/kanz.mjs"),
+    version: JSON.parse(own).version,
     data: join(root, "data"),
     log: join(root, "serve.log"),
     record: join(root, "record"),

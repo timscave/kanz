@@ -148,6 +148,8 @@ export class Store {
   #notice: StoreNotice | undefined;
   #unfollow: (() => void) | undefined;
   #loading = false;
+  /** How often the budget was loaded again. */
+  #loads = 0;
   #closed = false;
   /** What waits for its next try. */
   readonly #pauses = new Set<() => void>();
@@ -158,7 +160,7 @@ export class Store {
     this.#server = server;
     this.#looks = new Looks(() => this.#tell());
     this.#status = rules.load(snapshot);
-    this.#looks.moved(this.#stamp());
+    this.#looks.moved(this.#stamp(), this.#loads);
     this.#follow();
   }
 
@@ -425,6 +427,7 @@ export class Store {
         const snapshot = await this.#server.snapshot();
         if (this.#closed) break;
         this.#status = this.#rules.load(snapshot);
+        this.#loads += 1;
         this.#follow();
         break;
       } catch {
@@ -459,7 +462,7 @@ export class Store {
   #moved() {
     if (this.#status.lost) this.#reload();
     this.#tell();
-    this.#looks.moved(this.#stamp());
+    this.#looks.moved(this.#stamp(), this.#loads);
   }
 
   #tell() {

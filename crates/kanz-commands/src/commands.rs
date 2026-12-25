@@ -1,7 +1,7 @@
 //! Runs the operations on one budget: reads side by side, writes one at a time.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use kanz_core::{Budget, Change, Date, Id, Snapshot};
 use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
@@ -47,6 +47,12 @@ impl Who {
             "mcp" => Self::Assistant(one.id),
             _ => Self::Script(one.id),
         }
+    }
+
+    /// Whether it may see and revoke connections of a kind. An assistant has the ones it knows: any
+    /// other, like another machine of the owner's, is for the owner alone.
+    pub(crate) fn reaches(self, kind: &str) -> bool {
+        self == Self::Owner || matches!(kind, "mcp" | "token")
     }
 
     pub fn connection(self) -> Option<Id> {
@@ -121,7 +127,7 @@ pub struct Commands {
     store: Mutex<Store>,
     /// The latest version, for reads while a write runs.
     latest: RwLock<Latest>,
-    follower: OnceLock<Follower>,
+    follower: RwLock<Option<Follower>>,
     /// The day interest was last looked at.
     looked: Mutex<Option<Date>>,
     /// One copy of the file is made at a time.
@@ -169,7 +175,7 @@ impl Commands {
             }),
             store: Mutex::new(store),
             readers: Mutex::new(Vec::new()),
-            follower: OnceLock::new(),
+            follower: RwLock::new(None),
             looked: Mutex::new(None),
             copying: Mutex::new(()),
         })
@@ -187,9 +193,21 @@ impl Commands {
         *self.limits.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Tells about every change once, in the order of their versions. Only the first call counts.
+    /// Tells about every change once, in the order of their versions. There is one follower, and
+    /// another takes its place.
     pub fn follow(&self, follower: impl Fn(Arc<Published>) + Send + Sync + 'static) {
-        let _ = self.follower.set(Box::new(follower));
+        let mut following = self
+            .follower
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *following = Some(Box::new(follower));
+    }
+
+    /// Does now what the first request would wait for, and finds out whether the file can be read:
+    /// for a budget that is about to be served.
+    pub fn ready(&self) -> Result<(), Problem> {
+        self.new_day()?;
+        self.reading(|_| Ok(()))
     }
 
     pub fn budget(&self) -> Arc<Budget> {
@@ -580,7 +598,8 @@ impl Commands {
                 Arc::make_mut(&mut latest.register).apply(&one.changes);
                 latest.budget = one.budget;
             }
-            if let Some(follower) = self.follower.get() {
+            let following = self.follower.read().unwrap_or_else(PoisonError::into_inner);
+            if let Some(follower) = &*following {
                 follower(Arc::new(Published {
                     version: one.version,
                     change: one.change,

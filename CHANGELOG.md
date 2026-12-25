@@ -10,7 +10,8 @@ Every release, newest first. The notes are for the person who uses the app.
   it: `docs/architecture/server.md` says how. Kanz does not encrypt what passes, so the network has to.
   `kanz status` says whether the address is open.
 - **Revoking an app stops what it had asked already.** A change that was still waiting when you revoked
-  a script or the assistant could be made after it. Now nothing of it is written any more.
+  a script or the assistant could be made after it. Now nothing of it is written any more. And an app
+  that was following your changes as they happen went on getting them. It gets no more of them now.
 - **The limits in `kanz.toml` are for scripts.** The assistant on your computer has none any more,
   since each of its changes can be undone. If you had set limits for it, write them under
   `[assistant]`.

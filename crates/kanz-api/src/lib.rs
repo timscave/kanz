@@ -1,12 +1,14 @@
 //! The HTTP API: the only way to the budget. The routes are made from the registry, and each hands
 //! its input to [`Commands`] and its answer back.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
 use kanz_commands::Commands;
+use kanz_core::Id;
 use kanz_ops::Problem;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -45,6 +47,23 @@ pub(crate) struct Shared {
     stopped: watch::Receiver<bool>,
     idle: idle::Idle,
     network: Arc<network::Network>,
+    /// Who was revoked since the server started. A number is never given to another one.
+    revoked: watch::Sender<HashSet<Id>>,
+}
+
+impl Shared {
+    /// Ends what somebody has open as soon as they are revoked in this budget: the connections of a
+    /// device, and the event streams of anybody.
+    fn follow(&self, commands: &Commands) {
+        // Not the whole of it, which has the budget.
+        let (network, revoked) = (Arc::clone(&self.network), self.revoked.clone());
+        commands.when_revoked(move |one| {
+            revoked.send_modify(|all| {
+                all.insert(one);
+            });
+            network.cut(one);
+        });
+    }
 }
 
 impl std::ops::Deref for State {
@@ -67,18 +86,16 @@ impl Api {
     /// `token` is the owner's.
     pub fn new(commands: Arc<Commands>, token: String) -> Self {
         let (stop, stopped) = watch::channel(false);
-        let network = Arc::<network::Network>::default();
-        network.follow(&commands);
-        Self {
-            state: State(Arc::new(Shared {
-                file: file::Served::new(commands),
-                token,
-                stopped,
-                idle: idle::Idle::new(),
-                network,
-            })),
-            stop,
-        }
+        let state = State(Arc::new(Shared {
+            file: file::Served::new(Arc::clone(&commands)),
+            token,
+            stopped,
+            idle: idle::Idle::new(),
+            network: Arc::default(),
+            revoked: watch::Sender::default(),
+        }));
+        state.follow(&commands);
+        Self { state, stop }
     }
 
     /// Ends when nobody asked anything and nobody followed the events for this long.
@@ -108,7 +125,7 @@ impl Api {
     ///
     /// Never wait for it inside a request: it waits for the requests on the old file to end.
     pub async fn swap(&self, next: Arc<Commands>) -> Result<(), Problem> {
-        self.state.network.follow(&next);
+        self.state.follow(&next);
         self.state.file.swap(next).await
     }
 

@@ -111,7 +111,7 @@ const save = async () => {
 | `useDay(date)`, `useMonth(month)` | a date in words, `short` without the weekday; a month in words, with the ones around it |
 | `useMonths(count, from)` | months in a row, for a calendar or a list to choose from |
 | `useToday()`, `useSettings()` | today by the server's clock; the currency and the formats |
-| `useStatus()` | the file, the connected apps, the limits, the last check and the copies. Asked each time it is shown |
+| `useStatus()` | the file, the connected apps, the limits, the last check and the backups. Asked each time it is shown |
 | `useAdmin()` | `run(name, input)` for what is about the file and the connected apps, under `/v1/admin`. It is not in History. A refusal is in the notice |
 | `useConnection()` | whether the server is there, and how many writes wait for it |
 

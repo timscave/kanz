@@ -423,7 +423,7 @@
     "kind": "write",
     "name": "make_backup",
     "not_at": {
-      "app": "A copy is made each day by itself."
+      "app": "A backup is made each day by itself."
     },
     "route": "POST /v1/admin/backups"
   },
@@ -455,7 +455,7 @@
     "kind": "read",
     "name": "get_admin_log",
     "not_at": {
-      "app": "Settings has what stands now: the apps, the last check and the copies."
+      "app": "Settings has what stands now: the apps, the last check and the backups."
     },
     "route": "GET /v1/admin/log"
   }

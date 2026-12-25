@@ -210,7 +210,7 @@ fn script(kanz: &Kanz) -> (Client, String) {
 }
 
 #[test]
-fn an_assistant_checks_copies_exports_and_revokes() {
+fn an_assistant_checks_backs_up_exports_and_revokes() {
     let kanz = Kanz::with_the_sample();
     let _serving = kanz.serve();
     let mut session = Session::start(&kanz);
@@ -219,10 +219,10 @@ fn an_assistant_checks_copies_exports_and_revokes() {
 
     let checked = session.call("check_books", nothing()).unwrap();
     assert_eq!(checked["fine"], true, "{checked}");
-    let copies = session.call("make_backup", nothing()).unwrap();
+    let backups = session.call("make_backup", nothing()).unwrap();
     let folder = kanz.file("backups");
-    assert_eq!(copies["folder"], json!(folder));
-    let name = copies["copies"][0]["name"].as_str().unwrap();
+    assert_eq!(backups["folder"], json!(folder));
+    let name = backups["files"][0]["name"].as_str().unwrap();
     assert!(folder.join(name).exists());
 
     // The budget goes to a file, and not to the conversation.

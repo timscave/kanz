@@ -6,17 +6,18 @@ nothing of HTTP or of the words shown to a person: a change arrives with its sen
 ## One write
 
 ```
-changes ──► copy of the Budget ── apply ──► proved ──► one SQLite transaction ──► the copy is the budget
-             (memory, 0.1 ms)                          records, totals, log
+changes ──► a second Budget ── apply ──► proved ──► one SQLite transaction ──► the second is the budget
+             (memory, 0.1 ms)                        records, totals, log
 ```
 
 1. `based_on`: when a record the write touches changed after that version, it is refused with the
    changes that did it. A change elsewhere does not matter.
 2. The transactions are compared with the file, the other records with the budget in memory. A
    change that does not find what it replaces is refused.
-3. The balance identity is proved on the copy. A write that breaks it never reaches the file.
+3. The balance identity is proved on the second budget. A write that breaks it never reaches the
+   file.
 4. The records, the totals that moved, the log and the new version are written in one transaction.
-5. The copy takes the place of the budget. A reader that held the old one keeps it.
+5. The second budget takes the place of the first. A reader that held the old one keeps it.
 
 A dry run stops after step 3.
 
@@ -24,8 +25,8 @@ A dry run stops after step 3.
 
 - WAL and `synchronous = NORMAL`: a commit survives a crash of the program at once, and a power cut
   once SQLite has moved the log into the file.
-- Migrations are numbered SQL files, applied in one transaction. Before one runs, the file is copied
-  beside itself as `kanz.db.version-N`. A file of a later version is refused. One that was in a
+- Migrations are numbered SQL files, applied in one transaction. Before one runs, the file is backed
+  up beside itself as `kanz.db.version-N`. A file of a later version is refused. One that was in a
   release is never edited. `tests/upgrade.rs` opens a budget made with each release, whose dump is in
   `tests/files/`.
 - A migration that takes a field away takes it out of the log too, since the log is read into the

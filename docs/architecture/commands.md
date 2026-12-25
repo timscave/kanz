@@ -19,7 +19,7 @@ the doors that do not have it and the types of its input and result, whose schem
   one sentence that says what it did. History, the notice in the app and every other door show that
   sentence.
 
-Neither touches a file or a clock. The page runs the same functions on its own copy of the budget
+Neither touches a file or a clock. The page runs the same functions on the budget it holds in memory
 (D13, `crates/kanz-wasm`), so what it shows before the server answers is what the server will answer.
 The schemas are the `schema` feature of `kanz-ops`, which the page leaves out.
 

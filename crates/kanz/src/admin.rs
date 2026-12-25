@@ -1,4 +1,4 @@
-//! The commands about the budget as a file: making it, checking it, copies, who may connect.
+//! The commands about the budget as a file: making it, checking it, backups, who may connect.
 
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -7,7 +7,7 @@ use std::path::Path;
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use jiff::tz::TimeZone;
-use kanz_commands::{Commands, copies, restore, sample};
+use kanz_commands::{Commands, backups_in, restore, sample};
 use kanz_core::Date;
 use kanz_ops::{Code, Problem};
 use serde_json::{Map, Value, json};
@@ -46,7 +46,7 @@ pub(crate) fn commands() -> Vec<Command> {
             ),
         Command::new("mcp").about("The budget for an assistant on this computer, over MCP"),
         Command::new("status")
-            .about("The file, the server, the connected apps, the last check and the copies"),
+            .about("The file, the server, the connected apps, the last check and the backups"),
         Command::new("migrate").about("Bring the budget file to this version of Kanz"),
         Command::new("check")
             .about("Work every month out again, and compare. Exits with 4 if wrong"),
@@ -94,15 +94,15 @@ pub(crate) fn commands() -> Vec<Command> {
                     .action(ArgAction::SetTrue)
                     .help("What was done to the file and the connections instead"),
             ),
-        needs_one(Command::new("backups").about("The copies made each day"))
-            .subcommand(list("The copies"))
-            .subcommand(Command::new("make").about("Make today's copy again"))
+        needs_one(Command::new("backups").about("The backups made each day"))
+            .subcommand(list("The backups, newest first"))
+            .subcommand(Command::new("make").about("Make today's backup again"))
             .subcommand(Command::new("open").about("Open their folder in the file manager"))
             .subcommand(
                 Command::new("restore")
-                    .about("Put a copy back. The budget it replaces is kept")
+                    .about("Restore a backup. The budget it replaces is kept")
                     .arg(
-                        Arg::new("copy")
+                        Arg::new("backup")
                             .required(true)
                             .help("Its date, like 2026-12-15, or a file"),
                     ),
@@ -221,7 +221,7 @@ fn migrate(place: &Place) -> Result<Value, Stop> {
     } else {
         json!({
             "did": format!("Brought the budget file from version {before} to version {after}"),
-            "next": "A copy of it as it was is beside it",
+            "next": "A backup of it as it was is beside it",
         })
     })
 }
@@ -244,22 +244,22 @@ fn seed(place: &Place, large: bool) -> Result<Value, Stop> {
 }
 
 fn put_back(place: &Place, which: &str) -> Result<Value, Stop> {
-    let copy = match which.parse::<Date>() {
+    let backup = match which.parse::<Date>() {
         Ok(date) => place.backups().join(format!("kanz-{date}.db")),
         Err(_) => Path::new(which).to_owned(),
     };
-    if !copy.is_file() {
+    if !backup.is_file() {
         return Err(Problem::new(
             Code::NotFound,
-            format!("There is no copy {}.", copy.display()),
+            format!("There is no backup {}.", backup.display()),
         )
         .next("kanz backups list has them.")
         .into());
     }
     let _lock = place.lock()?;
-    let restored = restore(&place.budget(), &copy, server::clock()?.now())?;
+    let restored = restore(&place.budget(), &backup, server::clock()?.now())?;
     Ok(json!({
-        "did": format!("Put back {}", copy.display()),
+        "did": format!("Put back {}", backup.display()),
         "replaced": restored.kept,
         "connect_again": restored.cut,
     }))
@@ -315,12 +315,12 @@ pub(crate) fn run(
         ("connections", Some(("list", _))) => connected(&near()?, None)?,
         ("tokens" | "connections", Some(("revoke", given))) => revoke(&near()?, given)?,
         ("connections", Some(("assistant", _))) => ask(&near()?, "connect_assistant", Value::Null)?,
-        // The files themselves: a budget that was lost has its copies still.
-        ("backups", Some(("list", _))) => json!(copies(&place.backups())),
+        // The files themselves: a budget that was lost has its backups still.
+        ("backups", Some(("list", _))) => json!(backups_in(&place.backups())),
         ("backups", Some(("make", _))) => ask(&near()?, "make_backup", Value::Null)?,
         ("backups", Some(("open", _))) => ask(&near()?, "open_backups", Value::Null)?,
         ("backups", Some(("restore", given))) => {
-            let which = given.get_one::<String>("copy").map_or("", |one| one);
+            let which = given.get_one::<String>("backup").map_or("", |one| one);
             put_back(place, which)?
         }
         _ => return Ok(None),

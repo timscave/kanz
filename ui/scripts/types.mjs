@@ -64,7 +64,7 @@ const operations = Object.entries(paths)
         name: one.operationId,
         method: method.toUpperCase(),
         path,
-        // `/v1/admin` is about the file and who may connect: the export, the checks, the copies.
+        // `/v1/admin` is about the file and who may connect: the export, the checks, the backups.
         owner: path.startsWith("/v1/admin/"),
         reads: one["x-kind"] === "read",
         input: typeOf(one["x-input"]),

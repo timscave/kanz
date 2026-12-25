@@ -130,8 +130,8 @@ pub struct Commands {
     follower: RwLock<Option<Follower>>,
     /// The day interest was last looked at.
     looked: Mutex<Option<Date>>,
-    /// One copy of the file is made at a time.
-    pub(crate) copying: Mutex<()>,
+    /// One backup is made at a time.
+    pub(crate) backing_up: Mutex<()>,
 }
 
 /// The budget and its register at one version.
@@ -177,7 +177,7 @@ impl Commands {
             readers: Mutex::new(Vec::new()),
             follower: RwLock::new(None),
             looked: Mutex::new(None),
-            copying: Mutex::new(()),
+            backing_up: Mutex::new(()),
         })
     }
 
@@ -221,7 +221,7 @@ impl Commands {
             .clone()
     }
 
-    /// The store, for what is no operation: connections, copies and checks. No write runs while it
+    /// The store, for what is no operation: connections, backups and checks. No write runs while it
     /// is held.
     pub fn store(&self) -> impl std::ops::DerefMut<Target = Store> + '_ {
         held(&self.store)

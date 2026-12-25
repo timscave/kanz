@@ -211,7 +211,7 @@ export function usePreview<Name extends WriteName>(
  */
 export const useWrite = (): Store["run"] => useStore().run;
 
-/** The file, the connected apps, the limits and the copies. Asked each time it is shown. */
+/** The file, the connected apps, the limits and the backups. Asked each time it is shown. */
 export const useStatus = (): Asked<Status> =>
   useLook("get_status", {}, { keeps: true, fresh: true }) as Asked<Status>;
 

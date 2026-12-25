@@ -33,9 +33,9 @@ Give an `idempotency_key` to a write you may send twice. There is no limit on wh
 unless the person set one: then the refusal says where. Do not go around it or change it yourself.
 
 Some tools are about the file and who may connect, as Settings is in the app. `get_status` has the \
-file, the connected apps, the limits, the last check and the copies, and `get_admin_log` what was \
-done there. `check_books` works every month out again and compares. `make_backup` copies the budget \
-now, and `open_backups` shows the folder of the copies on the person's screen. `export_budget` writes \
+file, the connected apps, the limits, the last check and the backups, and `get_admin_log` what was \
+done there. `check_books` works every month out again and compares. `make_backup` backs the budget up \
+now, and `open_backups` shows the folder of the backups on the person's screen. `export_budget` writes \
 everything to a file and answers with where it is: say where, and do not read the file unless the \
 person asks. `add_connection` makes a token for a script. Make one only when the person asks for it, \
 and show it to nobody else. `revoke_connection` cuts an app off, you included. None of these are in \

@@ -198,12 +198,11 @@ command says to look at the list and to revoke that one first.
 
 Who asks is looked up when a request comes in, and a write may wait for the budget after that. **So
 `queue.db` is asked again once the write has the budget** (`store_for` in `kanz-commands`), for a
-device, a script and an assistant alike. A revocation does not wait to begin: the next request gets
+device, a script and an assistant alike. The owner's writes do not ask it, so another program that
+locks that file does not hold them up. A revocation does not wait to begin: the next request gets
 401, however busy the budget is, and the writes that wait are refused. Then it waits for the write
 that runs, and is answered. From there on nothing more of that one is written, in the budget, in the
 admin log or as an export.
-
-The owner's writes do not ask `queue.db`, so another program that locks it does not hold them up.
 
 Everything a device has open is closed as soon as it is revoked. A script or an assistant that was following
 the events still gets them ([#146](https://github.com/timscave/kanz/issues/146)).

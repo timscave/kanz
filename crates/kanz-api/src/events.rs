@@ -1,7 +1,7 @@
 //! What a client that holds the budget needs: the snapshot to start from, then every change once,
 //! in the order of the versions.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,8 +10,8 @@ use axum::extract::{Extension, RawQuery, State as Extract};
 use axum::http::HeaderMap;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use kanz_commands::{Commands, Published};
-use kanz_core::Date;
+use kanz_commands::{Caller, Commands, Published};
+use kanz_core::{Date, Id};
 use kanz_ops::Problem;
 use tokio::sync::{broadcast, watch};
 
@@ -131,6 +131,9 @@ struct Stream {
     receiver: broadcast::Receiver<Sent>,
     replaced: watch::Receiver<bool>,
     stopped: watch::Receiver<bool>,
+    /// The connection whose token opened it. The owner has none.
+    of: Option<Id>,
+    revoked: watch::Receiver<HashSet<Id>>,
     /// The last version that was sent, or was there at the start.
     version: u64,
     over: bool,
@@ -145,7 +148,13 @@ impl Stream {
     }
 
     async fn next(mut self) -> Option<(Result<Event, Infallible>, Self)> {
+        let of = self.of;
+        let is_out = move |revoked: &HashSet<Id>| of.is_some_and(|id| revoked.contains(&id));
         loop {
+            // It may have been revoked before the stream began, and gets nothing it missed then.
+            if is_out(&self.revoked.borrow()) {
+                return None;
+            }
             if let Some(event) = self.waiting.pop_front() {
                 return Some((Ok(event), self));
             }
@@ -155,6 +164,7 @@ impl Stream {
             let sent = tokio::select! {
                 // In this order: once the file is closed, the receiver has ended too.
                 biased;
+                _ = self.revoked.wait_for(is_out) => return None,
                 Ok(_) = self.replaced.wait_for(|replaced| *replaced) => None,
                 _ = self.stopped.wait_for(|stopped| *stopped) => return None,
                 sent = self.receiver.recv() => Some(sent),
@@ -183,6 +193,7 @@ impl Stream {
 pub(crate) async fn stream(
     Extract(state): Extract<State>,
     Extension(file): Extension<Taken>,
+    Extension(caller): Extension<Caller>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, Refusal> {
@@ -203,6 +214,8 @@ pub(crate) async fn stream(
         receiver,
         replaced,
         stopped: state.stopped.clone(),
+        of: caller.who.connection(),
+        revoked: state.revoked.subscribe(),
         version: missed.0,
         over: false,
     };

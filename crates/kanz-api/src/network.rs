@@ -17,7 +17,6 @@ use hyper::server::conn::http1;
 use hyper::service::{Service, service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
-use kanz_commands::Commands;
 use kanz_core::Id;
 use kanz_ops::{Code, Problem};
 use tokio::net::{TcpListener, TcpStream};
@@ -83,11 +82,9 @@ impl Network {
         })
     }
 
-    /// Closes what a device has open as soon as it is revoked in this budget.
-    pub(crate) fn follow(self: &Arc<Self>, commands: &Commands) {
-        let network = Arc::clone(self);
-        // An app that is revoked has nothing here.
-        commands.when_revoked(move |one| held(&network.connections).cut(one));
+    /// Closes what a device has open. An app has nothing here.
+    pub(crate) fn cut(&self, device: Id) {
+        held(&self.connections).cut(device);
     }
 
     /// A device has shown its token on a connection, which is closed from now on when that device is

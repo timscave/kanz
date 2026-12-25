@@ -198,8 +198,9 @@ device, a script and an assistant alike. A revocation does not wait to begin: th
 that runs, and is answered. From there on nothing more of that one is written, in the budget, in the
 admin log or as an export.
 
-Everything a device has open is closed as soon as it is revoked. A script or an assistant that was following
-the events still gets them ([#146](https://github.com/timscave/kanz/issues/146)).
+Everything a device has open is closed as soon as it is revoked. The event stream of a script or an
+assistant ends then too, whichever file is served. It gets nothing more, also when it was revoked in
+the moment in which the stream began.
 
 ### Those who have no token
 

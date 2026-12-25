@@ -1,0 +1,247 @@
+# Setting up a main server
+
+Kanz can run on a computer that is always on, with no window open and nobody signed in. That computer
+is then your **main server**: it has the budget, and your other computers follow it.
+
+You need two Linux computers:
+
+- **The main server**: the one that is always on. It may have no screen.
+- **The first computer**: the one that has your budget now.
+
+Two parts of this are not in Kanz yet. They are marked **Not there yet**. Until they are, the main
+server runs and has your budget, and you use Kanz on that computer only.
+
+Type what is in the grey boxes in a terminal, without the `$`. Under each one is what you should see.
+The dates, numbers and paths are different for you.
+
+## Before you begin
+
+1. Both computers need **the same version of Kanz, 0.3.0 or later**. Type this on each:
+
+   ```
+   $ kanz --version
+   kanz 0.3.0
+   ```
+
+   **It says `command not found`:** you have the AppImage, or Kanz is not installed. The AppImage does
+   not install the command `kanz`. Either install the `.deb`, or take the command out of the AppImage,
+   in the folder where that is:
+
+   ```
+   $ ./Kanz-0.3.0-x86_64.AppImage --appimage-extract resources/bin/kanz
+   $ mkdir -p ~/.local/bin
+   $ mv squashfs-root/resources/bin/kanz ~/.local/bin/kanz
+   ```
+
+   Sign out and in again, and try `kanz --version` once more. If it is still not found, type
+   `~/.local/bin/kanz` wherever this guide says `kanz`.
+
+2. Both computers need to be on **a private network that encrypts**, such as
+   [Tailscale](https://tailscale.com). Kanz does not encrypt what passes. The Wi-Fi at home is not
+   enough.
+
+3. The main server should be a computer whose users you trust.
+
+## 1. Bring the budget to the main server
+
+Do steps 1 to 4 one after the other. What you change on the first computer after the backup is not on
+the main server.
+
+**On the first computer:** close the Kanz window. Then make a backup:
+
+```
+$ kanz backups make
+Files   kanz-2026-12-15.db, kanz-2026-12-14.db
+Folder  /home/you/.local/share/kanz/backups
+Kept    30
+```
+
+The first one under `Files` is the new one. Bring it to the main server, with a USB stick or like this.
+`main` is the name of the main server on your network:
+
+```
+$ scp ~/.local/share/kanz/backups/kanz-2026-12-15.db main:
+```
+
+**Bring this one file and nothing else. Never copy the whole folder `kanz`.** It also has what belongs
+to the first computer, and two computers would then take themselves for the same one.
+
+**On the main server,** as the user who is going to have the budget. Sign in to it as that user, on its
+screen or with `ssh`:
+
+```
+$ kanz backups restore kanz-2026-12-15.db
+Put back kanz-2026-12-15.db
+```
+
+**It says that a server has the budget:** Kanz is open there. Close it, wait ten minutes if an
+assistant used it, and try again. When the service is installed already, the message says how to stop
+it. If there is a budget on the main server that you want to keep, stop here: restoring puts yours in
+its place. The one that was there is kept in `~/.local/share/kanz/backups`, in a file whose name begins
+with `replaced`.
+
+## 2. Have it run by itself
+
+**On the main server:**
+
+```
+$ kanz service install
+Installed the service, and started it
+Address  http://127.0.0.1:41873
+Budget   /home/you/.local/share/kanz
+File     /home/you/.config/systemd/user/kanz.service
+Next     To have it run also when nobody is signed in: loginctl enable-linger
+Program  /opt/Kanz/resources/bin/kanz
+Running  yes
+Service  kanz.service
+Starts   when you sign in, and stops when you sign out
+State    running
+Version  0.3.0
+```
+
+Now let it run when nobody is signed in:
+
+```
+$ loginctl enable-linger
+```
+
+It says nothing when it worked. If it asks for a password or is refused, type
+`sudo loginctl enable-linger $USER`. Then look:
+
+```
+$ kanz service status
+```
+
+`Running` is `yes`, and `Starts` is `with the computer, also when nobody signs in`.
+
+| It says | What to do |
+|---|---|
+| `There is no budget in … yet.` | Do step 1 first, as the same user |
+| `This computer has no systemd` | Have what starts programs on that computer run `kanz serve`, as your user. The rest of this guide is the same |
+| `systemd does not answer for this user` | Sign in as that user with `ssh` or on the screen. `sudo` and `su` are not enough |
+| `The service is installed, and it does not answer.` | `journalctl --user -u kanz.service` says why, in its last lines |
+| `Running  no` | `Next` says what to type |
+
+## 3. Give it an address on your network
+
+**On the main server,** ask for its address. With Tailscale:
+
+```
+$ tailscale ip -4
+100.64.0.10
+```
+
+Open the file `~/.local/share/kanz/kanz.toml` in an editor, such as `nano`. At its end is `[network]`.
+Take the `#` and the space after it away from the three lines, and write your address:
+
+```toml
+[network]
+host = "100.64.0.10"
+port = 4765
+allow_remote = true
+```
+
+Start the service again, and look:
+
+```
+$ systemctl --user restart kanz
+$ kanz service status
+…
+Network
+  Open  yes
+  Url   http://100.64.0.10:4765
+```
+
+**`Open` is `no`:** `Why` has the reason. `Cannot assign requested address` means that the computer does
+not have this address now: is Tailscale on, and is the address right? Kanz tries again every 2 seconds,
+so you only have to look again. `Address already in use` means that another program has the port. Write
+another `port`, such as 4766, and start the service again. Do not go on while it says `no`.
+
+**`Running` is `no`:** there is a mistake in the file. `journalctl --user -u kanz.service` names it. Once
+it is right, the service starts by itself within 5 seconds.
+
+## 4. Let the first computer in
+
+**On the main server:**
+
+```
+$ kanz devices add laptop --to laptop.kanz
+Added the device laptop
+Address       http://100.64.0.10:4765
+Address open  yes
+Device        1000001
+File          /home/you/laptop.kanz
+Next          The file opens the whole budget. Bring it to that machine, and delete it once the machine is connected.
+```
+
+`laptop` is a name you choose. **Whoever has this file has your whole budget.** Do not send it by email.
+
+**On the first computer,** bring the file over:
+
+```
+$ scp main:laptop.kanz .
+```
+
+### Not there yet: connecting it
+
+> This part comes with [#116](https://github.com/timscave/kanz/issues/116). Until then the command
+> `kanz connect` does not exist. Leave the first computer as it is, use the main server, and delete
+> `laptop.kanz` on both computers.
+
+**On the first computer:**
+
+```
+$ kanz connect laptop.kanz
+$ kanz sync status
+```
+
+It says that everything is synced. Open Kanz: it is the same budget as before, and what you change goes
+to the main server. Delete the file on both computers:
+
+```
+$ rm laptop.kanz
+```
+
+### Not there yet: changes you made too late
+
+> This part comes with [#126](https://github.com/timscave/kanz/issues/126).
+
+What you changed on the first computer after the backup is not lost. It is in the list of conflicts:
+
+```
+$ kanz conflicts list
+```
+
+For each one you choose: `mine` makes the change on the main server too, and `theirs` leaves it out.
+
+```
+$ kanz conflicts settle 12 --keep mine
+```
+
+## Afterwards
+
+**Updates.** Install the new version on both computers, over the old one. The service sees it and
+starts the new version by itself within a few minutes, once nobody uses Kanz there. To have it at once,
+open Kanz or type `kanz status` on that computer. When you took `kanz` out of the AppImage, do that
+again with the new AppImage.
+
+**On a computer with a window,** the app uses the service. Closing the window leaves it running.
+
+**Restoring a backup on the main server.** Close the app, stop the service, restore, and start it:
+
+```
+$ systemctl --user stop kanz
+$ kanz backups restore 2026-12-14
+$ systemctl --user start kanz
+```
+
+**To take the service away:**
+
+```
+$ kanz service remove
+Removed the service
+Next  The budget and kanz.toml are still in /home/you/.local/share/kanz.
+```
+
+The budget stays, and Kanz then runs while its window is open, as before. Do this before you uninstall
+Kanz.

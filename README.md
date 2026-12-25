@@ -47,6 +47,11 @@ stays.
 It is in `~/.local/share/kanz`. Each day the app is used, it keeps a backup in `backups/`, and the last
 30 stay. Settings opens that folder, and exports everything as JSON or CSV.
 
+## On a computer that is always on
+
+`kanz service install` has Kanz run in the background, with no window and nobody signed in.
+[Setting up a main server](docs/guides/main-server.md) goes through it step by step.
+
 ## With an assistant
 
 The `.deb` also installs the command `kanz`. An assistant that speaks MCP can use the budget when it

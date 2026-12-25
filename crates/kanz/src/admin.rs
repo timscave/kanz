@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::place::Place;
 use crate::reach::Near;
 use crate::stop::{Stop, failed};
-use crate::{devices, server, settings};
+use crate::{devices, server, service, settings};
 
 pub(crate) fn commands() -> Vec<Command> {
     let needs_one = |command: Command| {
@@ -56,7 +56,24 @@ pub(crate) fn commands() -> Vec<Command> {
                     .long("quit-when-unused")
                     .action(ArgAction::SetTrue)
                     .help("Stop after ten minutes without a request"),
+            )
+            .arg(
+                Arg::new("as-service")
+                    .long("as-service")
+                    .action(ArgAction::SetTrue)
+                    .hide(true)
+                    .help("How the unit of kanz service runs it"),
+            )
+            .arg(
+                Arg::new("look-every")
+                    .long("look-every")
+                    .value_name("SECONDS")
+                    .value_parser(clap::value_parser!(u64).range(1..))
+                    .requires("as-service")
+                    .hide(true)
+                    .help("How often the service looks for an update of its program"),
             ),
+        service::command(),
         Command::new("mcp").about("The budget for an assistant on this computer, over MCP"),
         Command::new("status")
             .about("The file, the server, the connected apps, the last check and the backups"),
@@ -347,6 +364,7 @@ pub(crate) fn run(
         ("connections", Some(("list", _))) => connected(&near()?, None)?,
         ("tokens" | "connections", Some(("revoke", given))) => revoke(&near()?, given)?,
         ("devices", _) => return Ok(devices::run(place, given)?.map(Some)),
+        ("service", _) => return Ok(service::run(place, given)?.map(Some)),
         ("connections", Some(("assistant", _))) => ask(&near()?, "connect_assistant", Value::Null)?,
         // The files themselves: a budget that was lost has its backups still.
         ("backups", Some(("list", _))) => json!(backups_in(&place.backups())),

@@ -14,7 +14,7 @@ writes `server.json` in the data directory, readable by the owner only, and remo
 
 The data directory is `--data-dir`, or `KANZ_DATA_DIR`, or `$XDG_DATA_HOME/kanz`, or
 `~/.local/share/kanz`. It holds `kanz.db`, `queue.db`, `kanz.toml`, `backups/`, `exports/` once an
-assistant has exported, and the lock file `kanz.lock`. A second server on the same directory exits
+assistant has exported, `service.json` with [the service](#the-service), and the lock file `kanz.lock`. A second server on the same directory exits
 with code 3 and names the first.
 
 With an address on a private network it has `network` too: see
@@ -80,7 +80,60 @@ notice the old server at once, each asks it to stop and each starts a new one. T
 those have the budget, and the others find it.
 
 The stop is in one function on each side: `replace` in `crates/kanz/src/reach.rs` and in
-`desktop/src/server.ts`. A server that a service manager runs would be restarted there.
+`desktop/src/server.ts`. Both ask for [the service](#the-service) first, which is not stopped but
+started again.
+
+## The service
+
+`kanz service install` has the server run as a service of the person's own systemd, with no window and
+nobody signed in. The guide for a person is [`guides/main-server.md`](../guides/main-server.md).
+
+The unit is `~/.config/systemd/user/kanz.service`, or in `$XDG_CONFIG_HOME`. It runs `kanz serve
+--as-service --data-dir <the folder>` by the whole path of the binary, and is enabled by the path of
+its file, since systemd may have another folder of configuration than the terminal. `service.json` in
+the data directory names the unit, its file and the program. **While it is there, the service is the
+server of this budget:** whoever needs one and finds none asks for the service and starts nothing else.
+
+`bring` in `crates/kanz/src/service.rs` is the one place that starts it or starts it again, one caller
+at a time under `service.lock`. The app runs it as `kanz service bring`, so only the binary knows
+systemd.
+
+| What `bring` finds | What it does |
+|---|---|
+| no `service.json`, or a unit that systemd does not know | Nothing. The caller starts a server of its own, as without a service |
+| another server has the budget | Nothing. An older one is stopped as above |
+| the service answers, in this version or a newer one | Nothing. The caller uses it, or says to update |
+| the service answers and is older | `systemctl --user restart`, once |
+| nothing answers | `systemctl --user start` |
+
+- **The program.** Before a start the program of the unit is asked for its version. A package puts the
+  new one at the same path, and that is all. When it is older than the caller, or gone, the unit gets
+  the caller's own path: this is an app beside an older service. The files of an AppImage go when it is
+  closed, so its binary is copied to `bin/kanz` in the data directory. The version only goes up. An older
+  program could not open a budget that a newer one brought to its version.
+- **An update that nobody notices.** The service looks every minute whether a newer binary is at its
+  path. Once nobody asked it anything on this computer or the network for a minute, and no window
+  follows it, it ends with code 1 and systemd starts the new version.
+- **Never two.** Every server takes `kanz.lock`. The service waits for it where another `kanz serve`
+  ends with code 3, so it comes when an app or a command lets go. `kanz service install` asks a server
+  that runs to stop first.
+- **Whose it is.** The app knows a server as its own by the token it started it with. The service has
+  another one at each start, so closing the app leaves it.
+- **When it does not come** within 10 seconds, the caller starts a server of its own: the budget can be
+  used all the same. When systemd cannot be asked and the old server is in the unit's control group, it
+  is left alone and the caller says why.
+- **It does not give up.** `Restart=on-failure` after 5 seconds, with no limit, since nobody may be at
+  that computer. A stop that a person asks for is no failure.
+- **It makes no budget.** Without one it ends and is tried again, as when the disk with the budget is not
+  there yet.
+- **The network** need not be up: the address is [tried again](#your-own-devices). The address and its
+  port are in `kanz.toml`, so they are the same after each start.
+
+`kanz service status` asks systemd and the server. It says `running` only when the server that answers
+is the process of the unit. "With the computer" needs `loginctl enable-linger`, which Kanz never runs.
+`remove` stops it and deletes the unit, `service.json` and the copy of the program, and nothing else.
+
+`KANZ_SERVICE_NAME` gives the unit another name, for tests.
 
 ## Routes
 

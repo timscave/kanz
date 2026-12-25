@@ -3,6 +3,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use kanz_ops::Problem;
@@ -18,6 +19,7 @@ mod print;
 mod program;
 mod reach;
 mod server;
+mod service;
 mod settings;
 mod stop;
 
@@ -70,6 +72,10 @@ fn asked_for(given: &ArgMatches) -> Result<server::Asked, Problem> {
         port: if network.is_some() { None } else { port }.unwrap_or(0),
         network,
         quit_when_unused: given.get_flag("quit-when-unused"),
+        as_service: given
+            .get_flag("as-service")
+            .then(|| given.get_one("look-every").copied().unwrap_or(60))
+            .map(Duration::from_secs),
     })
 }
 

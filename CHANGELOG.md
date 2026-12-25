@@ -9,6 +9,11 @@ Every release, newest first. The notes are for the person who uses the app.
   file that lets one in, and `kanz devices revoke` cuts it off at once. It is closed until you open
   it: `docs/architecture/server.md` says how. Kanz does not encrypt what passes, so the network has to.
   `kanz status` says whether the address is open.
+- **Kanz runs in the background.** `kanz service install` has it start by itself, with no window and
+  nobody signed in, on Linux with systemd. The app uses it too, and closing the window leaves it
+  running. An update is taken up by itself. `kanz service status` says how it is, and `kanz service
+  remove` takes it away and leaves the budget. `docs/guides/main-server.md` goes through it step by
+  step.
 - **Revoking an app stops what it had asked already.** A change that was still waiting when you revoked
   a script or the assistant could be made after it. Now nothing of it is written any more. And an app
   that was following your changes as they happen went on getting them. It gets no more of them now.

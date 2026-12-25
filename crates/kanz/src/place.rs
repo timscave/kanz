@@ -9,6 +9,7 @@ use kanz_commands::SETTINGS_FILE;
 use kanz_ops::Problem;
 use kanz_store::BUDGET_FILE;
 
+use crate::service;
 use crate::stop::{Stop, failed};
 
 pub(crate) struct Place(PathBuf);
@@ -121,11 +122,14 @@ impl Place {
     /// Takes the budget, or says who has it.
     pub(crate) fn lock(&self) -> Result<Lock, Stop> {
         self.try_lock()?.ok_or_else(|| {
-            let who = self.address().map_or_else(
+            let server = self.address();
+            let who = server.as_ref().map_or_else(
                 || "Another kanz has".to_owned(),
                 |address| format!("A server has, process {}, at {},", address.pid, address.url),
             );
-            Stop::InUse(format!("{who} the budget in {}.", self.0.display()))
+            let how = server.and_then(|server| service::how_to_stop(self, &server));
+            let how = how.map(|how| format!(" {how}")).unwrap_or_default();
+            Stop::InUse(format!("{who} the budget in {}.{how}", self.0.display()))
         })
     }
 

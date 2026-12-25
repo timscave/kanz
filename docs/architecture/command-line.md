@@ -15,6 +15,8 @@ rule, and neither opens the budget past the server.
 
 `kanz mcp` starts `kanz serve --quit-when-unused` in the background instead of 2, because an assistant
 asks many times. That server stops after ten minutes without a request or a window that follows it.
+What happens when Kanz was updated or removed since the assistant started is in
+[the server](server.md#an-update-under-an-assistant).
 
 `init`, `migrate`, `seed` and `backups restore` work on the file itself, under the lock.
 

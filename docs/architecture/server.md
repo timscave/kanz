@@ -38,6 +38,25 @@ shares the folder and the network, a server can have a number that is another pr
 An update can replace the binary under an app that is open. The server which that app then starts is
 newer than the app, so the app ends it and says to open Kanz again.
 
+### An update under an assistant
+
+`kanz mcp` runs for as long as the assistant, often for days, and an update replaces its file in the
+meantime. A server that runs already is used by the table above. When there is none, `kanz mcp` looks
+at the file that is at its path now, and asks another file than its own for its `--version` before it
+starts anything:
+
+| At the path is | What happens |
+|---|---|
+| its own file | A server is started from it. |
+| another file of the same version | A server is started from that one, and the assistant notices nothing. |
+| another version, newer or older | Nothing is started. The assistant reads which version was installed, and that the person has to start the assistant again. |
+| a file that does not say its version | Nothing is started. The assistant reads to install Kanz again. |
+| nothing: Kanz was removed, or it was in an AppImage that was closed | The same. |
+
+A server of another version is not tried, because this `kanz mcp` could not use it, and a newer one
+may migrate the budget as it starts. The refusal comes with every call until the assistant is started
+again, or until a server of its own version runs.
+
 A write is one transaction, so one that SIGKILL cuts off is not made at all. When several programs
 notice the old server at once, each asks it to stop and each starts a new one. The lock lets one of
 those have the budget, and the others find it.
@@ -232,3 +251,4 @@ second file in the folder to that yet: it comes with
 - `crates/kanz/tests/commands.rs`: the lock, stopping, a server that was killed.
 - `crates/kanz/tests/versions.rs`: a server of another version, and the writes it had when it was asked
   to stop.
+- `crates/kanz/tests/assistant.rs`: a file that is replaced or removed under `kanz mcp`.

@@ -2,8 +2,11 @@
 //! long as the command. Either way it goes through the routes, so there is one way in.
 
 use std::cmp::Ordering;
+use std::ffi::OsStr;
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -106,10 +109,83 @@ impl Drop for Near {
     }
 }
 
+/// The path a program was started from, when its file is no longer the one there: Linux says so after
+/// the path.
+fn replaced(program: &Path) -> Option<&Path> {
+    let path = program.as_os_str().as_bytes().strip_suffix(b" (deleted)")?;
+    Some(Path::new(OsStr::from_bytes(path)))
+}
+
+/// The binary to start a server from. An update may have put another file in the place of this
+/// program since it started, as under an assistant that stays open for days. That one is used when
+/// it is of this version. A server of another version would be of no use here, so none is started.
+fn program() -> Result<PathBuf, Problem> {
+    let own = std::env::current_exe().map_err(|error| failed("kanz is not found", error))?;
+    let replaced = replaced(&own);
+    let path = replaced.unwrap_or(&own);
+    // Without a word from Linux too: the files of an AppImage go away with their mount.
+    if !path.exists() {
+        return Err(gone(path));
+    }
+    if replaced.is_some() {
+        let version = version_of(path)?;
+        if version != env!("CARGO_PKG_VERSION") {
+            return Err(updated(&version));
+        }
+    }
+    Ok(path.to_owned())
+}
+
+/// What the binary at `path` says of its version. It opens no budget for that.
+fn version_of(path: &Path) -> Result<String, Problem> {
+    let said = Command::new(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    said.ok()
+        .filter(|said| said.status.success())
+        .and_then(|said| String::from_utf8(said.stdout).ok())
+        .and_then(|said| Some(said.trim().strip_prefix("kanz ")?.to_owned()))
+        .ok_or_else(|| {
+            Problem::new(
+                Code::Refused,
+                format!(
+                    "Kanz was replaced while this was open, and {} does not say its version.",
+                    path.display()
+                ),
+            )
+            .next(format!("Install Kanz again. {START_AGAIN}"))
+        })
+}
+
+const START_AGAIN: &str = "Then start again what was open, such as the assistant.";
+
+fn updated(version: &str) -> Problem {
+    let own = env!("CARGO_PKG_VERSION");
+    Problem::new(
+        Code::Refused,
+        format!("Kanz {version} was installed while this was open, and this is still {own}."),
+    )
+    .next("Start again what was open during the update, such as the assistant.")
+}
+
+fn gone(path: &Path) -> Problem {
+    Problem::new(
+        Code::Refused,
+        format!(
+            "Kanz was removed or moved while this was open: {} is no longer there.",
+            path.display()
+        ),
+    )
+    .next(format!(
+        "Install Kanz again. {START_AGAIN} The files of an AppImage are there only while it is open."
+    ))
+}
+
 /// Starts a server that outlives this process.
 fn start(place: &Place) -> Result<Child, Problem> {
-    let program = std::env::current_exe().map_err(|error| failed("kanz is not found", error))?;
-    Command::new(program)
+    Command::new(program()?)
         .args(["serve", "--quit-when-unused", "--data-dir"])
         .arg(place.folder())
         .stdin(Stdio::null())
@@ -254,6 +330,13 @@ pub(crate) fn server_or_start(place: &Place) -> Result<Address, Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_that_was_replaced_is_known_by_its_path() {
+        let at = |path| replaced(Path::new(path));
+        assert_eq!(at("/opt/kanz"), None);
+        assert_eq!(at("/opt/kanz (deleted)"), Some(Path::new("/opt/kanz")));
+    }
 
     #[test]
     fn versions_are_compared_as_numbers() {

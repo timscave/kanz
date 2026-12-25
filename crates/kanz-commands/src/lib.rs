@@ -21,6 +21,7 @@ mod limits;
 mod log;
 mod made;
 mod numbers;
+mod opener;
 mod register;
 mod registry;
 pub mod sample;

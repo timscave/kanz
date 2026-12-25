@@ -126,6 +126,12 @@ systemd.
 - **Never two.** Every server takes `kanz.lock`. The service waits for it where another `kanz serve`
   ends with code 3, so it comes when an app or a command lets go. `kanz service install` asks a server
   that runs to stop first.
+- **The screen.** The service may be older than the sign-in, and then it knows no screen. So before it
+  opens the folder of the backups it asks `systemctl --user show-environment`, which a desktop tells
+  its screen as it starts. `xdg-open` runs in a scope of its own there, so that the file manager stays
+  when the service ends. It is waited for up to a second. Without a screen, or when it fails, the
+  answer is a refusal that names the folder. Any other server uses the screen it was started on, and
+  asks systemd when it has none.
 - **Whose it is.** The app knows a server as its own by the token it started it with. The service has
   another one at each start, so closing the app leaves it.
 - **When it does not come** within 10 seconds, the caller starts a server of its own: the budget can be

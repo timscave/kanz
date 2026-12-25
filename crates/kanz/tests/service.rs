@@ -1132,3 +1132,43 @@ fn a_program_that_cannot_be_put_in_place_keeps_nobody_from_the_budget() {
     let said: Said = bring.output().unwrap().into();
     assert_eq!(said.json(), json!({"service": false}));
 }
+
+/// The service may start with the computer, before there is a screen. A desktop tells systemd its screen
+/// at the sign-in.
+#[test]
+fn the_backups_open_on_the_screen_of_who_signed_in_after_the_service_started() {
+    if is_real() {
+        // It would open a window. scripts/service-smoke.sh does this with a systemd of its own.
+        return;
+    }
+    let computer = Computer::new();
+    let mut install = computer.command_of(&computer.program, &["service", "install"]);
+    install.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
+    done(install.stdout(Stdio::null()));
+    computer.served();
+    let folder = computer.data.join("backups");
+    let folder = folder.to_str().unwrap();
+    let is_refused = || {
+        let refused = computer.run(&["backups", "open"]);
+        assert_eq!(refused.code, 1, "{refused:?}");
+        assert!(refused.err.contains("could not be opened"), "{refused:?}");
+        assert!(refused.err.contains(folder), "{refused:?}");
+    };
+    let put = |name: &str, text: &str| std::fs::write(computer.fake().join(name), text).unwrap();
+    let opened = || std::fs::read_to_string(computer.fake().join("opened"));
+
+    is_refused();
+    put("environment", "HOME=/home/you\n");
+    is_refused();
+    assert!(opened().is_err(), "nothing was tried without a screen");
+
+    put("environment", "HOME=/home/you\nDISPLAY=:7\n");
+    let said = computer.ask(&["backups", "open"]);
+    assert_eq!(said["did"], format!("Opened {folder}"));
+    assert_eq!(opened().unwrap(), format!(":7 {folder}\n"));
+
+    put("stays", "");
+    computer.ask(&["backups", "open"]);
+    put("no-manager", "");
+    is_refused();
+}

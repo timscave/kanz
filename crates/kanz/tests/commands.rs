@@ -74,7 +74,8 @@ fn what_is_about_the_file_and_the_apps_has_a_command() {
         let command = commands.iter().find(|(name, _)| *name == one.name());
         let (_, args) = command.unwrap_or_else(|| panic!("{} has no command", one.name()));
         let mut command = kanz.command(args);
-        command.env("PATH", programs.path());
+        // A screen, and no systemd that knows of another.
+        command.env("PATH", programs.path()).env("DISPLAY", ":7");
         let done = command.output().unwrap();
         assert!(done.status.success(), "{args:?}: {done:?}");
         assert!(!done.stdout.is_empty(), "{args:?}");

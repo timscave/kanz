@@ -57,6 +57,7 @@ case "$1" in
     if ! [ -e "$at/loaded" ]; then echo UnitFileState=; elif [ -e "$at/enabled" ]; then echo UnitFileState=enabled; else echo UnitFileState=disabled; fi
     [ -e "$at/loaded" ] && ! cmp -s "$(file)" "$at/loaded" && echo NeedDaemonReload=yes || echo NeedDaemonReload=no
     ;;
+  show-environment) cat "$at/environment" 2>/dev/null || true ;;
   daemon-reload)
     if [ -e "$(file)" ]; then cp "$(file)" "$at/loaded"; else rm -f "$at/loaded" "$at/file"; fi
     ;;

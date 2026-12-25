@@ -1,0 +1,18 @@
+/* The dark values of the tokens, tried in the mocks of syncing. The app is light only: tokens.css is
+   what it uses, and nothing reads this file yet. */
+:root{
+  --bg:#14171D;
+  --side:#1D232E;
+  --line:#2C323D;
+  --ink:#E7EAF0;
+  --slate:#A3ABB9;
+  --blue:#7BA2FF;
+  --red:#F28B7C;
+  --needs:#DDAE55;
+  --faint:#6F7786;
+  --off:#5B6372;
+  --rest:#7C8594;
+  --mark:#5B6372;
+  --ondark:#5F6675;
+  color-scheme:dark;
+}

@@ -9,11 +9,14 @@ this file says how to read them.
 | [`logo.svg`](logo.svg) | the mark |
 | [`icons/`](icons) | 25 icons, one SVG each |
 | [`sample.json`](sample.json) | the invented budget every mock shows |
-| [`mocks/`](mocks) | 34 screens as plain HTML |
-| [`screens/`](screens) | a picture of each mock at 1280x800, and the whole page for the long ones |
+| [`mocks/`](mocks) | 58 screens as plain HTML |
+| [`dark.css`](dark.css) | dark values of the tokens, tried in the mocks of syncing only |
+| [`screens/`](screens) | a picture of each mock at 1280x800, and the whole page for the long ones. `-dark` is the dark side of the mocks of syncing |
 
 Desktop only: one layout, built for 1280x800 and wider, that does not break down to about 1100 px.
-Light only.
+Light only. The mocks of [syncing](#syncing) also have a dark side, for a browser that asks for it, to
+see that nothing in them depends on the light one. The app does not have it yet
+([#139](https://github.com/timscave/kanz/issues/139)).
 
 ## How to read the mocks
 
@@ -93,6 +96,124 @@ form (the category field becomes a short list of category and amount lines whose
 "Add account" from the sidebar (a form in the band: name, kind, balance today; a loan asks for its
 terms).
 
+## Syncing
+
+Two computers with one budget: [`../architecture/sync.md`](../architecture/sync.md) says how it works,
+and [the words of syncing](../plan.md#the-words-of-syncing) has every sentence. These screens are made
+of the parts above and add none.
+
+| Mock | What it shows |
+|---|---|
+| `sync-states` | The end of the sidebar and the lines in Settings, for each state and each reason |
+| `settings-alone`, `settings-copy`, `settings-offline`, `settings-attention` | Settings on a computer without a main server, and on a copy: up to date, offline with a queue, and when something is asked |
+| `settings-connect`, `settings-connecting`, `settings-connect-refused`, `settings-connect-replace` | Connecting: the form, the wait, a refusal, and another budget on this computer |
+| `sync-refusals` | What the form says for each refusal |
+| `settings-disconnect` | Disconnecting while changes are queued |
+| `first-run-connect`, `sync-no-budget` | A new computer that gets its budget from a main server, and a copy whose budget is not there |
+| `history-queued` | Queued changes in History, one of them open |
+| `home-conflict` | A conflict among the things to do |
+| `conflicts` | The list, with every kind |
+| `conflicts-open`, `conflicts-several`, `conflicts-only-here`, `conflicts-needs-both` | One conflict: with a later change, with several changes on the other side, with none, and with a later change that needs another conflict too |
+| `conflicts-refused`, `conflicts-unreadable` | One that cannot be kept yet, and one that cannot be kept |
+| `conflicts-theirs`, `conflicts-empty` | After Keep theirs, and after Keep mine on the last one |
+
+### The status
+
+- It is one line above Settings in the sidebar, on a copy, and it opens Settings at "Where the budget
+  lives". A main server has none, unless it was replaced.
+- The mark is a dot: pale when up to date, dark while syncing, a ring when offline, brown when
+  something is asked. The words always say the same, so nothing depends on the colour.
+- Offline is normal: no colour, no notice, no question. Only "Needs attention" is brown.
+- Above it is "2 conflicts" while there are some, on a main server too. It opens the list. Home counts
+  them among the things to do.
+- The three lines stay at the bottom of the sidebar, and the accounts scroll behind them. So going
+  offline moves nothing: one line changes its words.
+- A state is shown once it has lasted a second, so a short one does not flicker. Before the first one
+  is known the place is empty.
+- A screen reader is told of offline, of needs attention, of a conflict, and of up to date after one
+  of these. It is not told of syncing.
+- The notice after a change is the same when the change is queued. History has the mark "Queued"
+  after its sentence, where "Undone" is, and Undo works.
+
+### A conflict
+
+- **Mine** is the change that waits, and it is not in the budget. **Theirs** is what the budget has
+  now. So Keep theirs leaves every figure as it is on the screen, and Keep mine changes it. The two
+  captions say so.
+- Each side has what was done, when, and what it leaves. Its button is under it, and both buttons are
+  on one line. They look the same, since neither is the better one.
+- Where the other side did nothing, "The budget as it is, without this change." is in its place.
+- "Later changes that need it" names each one. When one needs another conflict too, a sentence names
+  that one: it is the number that is under `with` of both.
+- When `choices` has no `mine`, a sentence is in the place of the button and says why. The button
+  comes by itself when the way is free.
+- After a choice the conflict that takes its place in the list opens, as on Home. When it was the
+  last, the band closes and the list says that it is empty.
+- After Keep mine the usual notice has Undo. After Keep theirs it has "Keep mine after all" in the
+  place of Undo. That notice stays until it is closed or something else is done, because no list has
+  a change that was dropped. It has no such button for one that cannot be kept.
+- Keep mine can be refused after all. The conflict then stays, with the refusal as its title, and
+  the notice says the same.
+
+### By keyboard
+
+| Where | The order |
+|---|---|
+| To the list | G then C, or Tab to "2 conflicts" in the sidebar and Enter |
+| In the list | Up and Down move, Enter opens the band and takes the focus there. The name of the band is the title and what to do |
+| In the band | Tab: Keep mine, Keep theirs, Close. Enter or Space presses. Esc closes it and goes back to the line |
+| After a choice | The band of the next conflict has the focus, and none of its buttons, so a second Enter settles nothing. After the last one the focus is on the title of the page |
+| The notice | Tab from the end of the page reaches Undo or "Keep mine after all" |
+| On Home | Up and Down in the list, Enter, then Tab: Keep mine, Keep theirs. After a choice the focus is on the next thing to do |
+| Connect | The field has the focus. Tab: Choose the file, Connect, Cancel, Close. Enter in the field connects. After a refusal the focus is in the field again, and the line under it is read out |
+| Replace the budget here | The band has the focus, and no button. Tab: Replace the budget here, Keep this one, Close |
+| Disconnect | The same: Tab: Disconnect, Cancel, Close |
+
+A screen reader hears each side before its button: the button is described by the sentence, the time
+and what it leaves.
+
+### What each button asks
+
+Nothing here is only on the screen: an assistant and a script have the same operation. In the mocks
+`data-op` on a button names it.
+
+| Button | Operation | Command |
+|---|---|---|
+| The status, and the lines in Settings | `get_sync` | `kanz sync status` |
+| Sync now | `sync_now` | `kanz sync now` |
+| Connect, Connect again | `connect_main` with `file` | `kanz connect <file>` |
+| Replace the budget here | `connect_main` with `replace` | `kanz connect <file> --replace` |
+| Disconnect | `disconnect_main` | `kanz disconnect` |
+| Disconnect all the same | `disconnect_main` with `even_if_queued` | `kanz disconnect --even-if-queued` |
+| The list of conflicts | `list_conflicts` | `kanz conflicts list` |
+| Keep mine, Keep mine after all | `settle_conflict` with `mine` | `kanz conflicts settle <number> --keep mine` |
+| Keep theirs | `settle_conflict` with `theirs` | `kanz conflicts settle <number> --keep theirs` |
+| Queued in History | `list_changes` | `kanz list-changes` |
+| Undo of a queued change | `undo` | `kanz undo` |
+
+Keep this one and Cancel ask nothing. Choose the file only fills the field with a path. The path can
+be typed too, so connecting never depends on the window of the desktop app.
+
+### Settings
+
+- "Connect" opens the form in the band. The file is the only field: no address and no token is typed
+  or shown.
+- "Connect again" is there when a new file is what helps: `other_budget`, `replaced` and `revoked`.
+  With the other reasons it is Sync now, which tries again.
+- Disconnect always opens the band, which says what it means. The brown line and "all the same" are
+  there only while changes are queued.
+- While it connects, the band can be closed and it goes on. The notice after it says "Connected. This
+  computer has a copy of the budget now."
+- Before a budget is replaced, the band has the message of `needs_choice`: how much is in it, when it
+  was last changed, how many changes wait, and where it is kept.
+- The first run has "My budget is on another computer" beside its button. It opens
+  `first-run-connect`, so nobody has to start a budget to get theirs. This and the next one are
+  [#140](https://github.com/timscave/kanz/issues/140).
+- `sync-no-budget` takes the place of every screen while the server answers `no_budget`. While the
+  file is downloaded its title is "Getting your budget" and its sentence "The main server has it, and
+  it is on its way. This can take a minute.", without buttons. For a reason of needs attention it has
+  that reason and what to do.
+
 ## Keyboard
 
 A first map, to adjust in use:
@@ -102,7 +223,7 @@ A first map, to adjust in use:
 | Ctrl K | Search |
 | N | Add transaction, from any screen |
 | Ctrl Z, Ctrl Shift Z | Undo, Redo |
-| G then H, B, S, G, R, Y | Home, Budget, Spending, Goals, Reports, History |
+| G then H, B, S, G, R, Y, C | Home, Budget, Spending, Goals, Reports, History, Conflicts |
 | Up, Down, Enter, Esc | Move in a list, open in the band, close the band |
 | A, M | Assign and Move money, with a category selected |
 | Left, Right | Previous and next month on Budget |

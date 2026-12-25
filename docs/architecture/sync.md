@@ -436,7 +436,9 @@ them either.
 
 - `role` is `main` or `copy`. On a main server `state` is null, and `reason` is `replaced` once it
   was told that it was replaced.
-- `reason` is there with `needs_attention`. `next` then says what to do.
+- `reason` is there with `needs_attention`, and `next` then says what to do. Otherwise there is
+  nothing to do and `next` is null, except on a main server that was replaced. The sentences of each
+  state and reason are in [`../plan.md`](../plan.md#the-words-of-syncing).
 - `queued` counts the rows that are `queued` or `sent`. `conflicts` counts the choices there are to
   make: what waits for another conflict is part of it.
 
@@ -449,30 +451,38 @@ temporary one.
 ```json
 { "conflicts": [
   { "conflict": 12, "why": "changed",
-    "message": "It changed in the meantime.",
+    "message": "The same thing was changed twice.",
     "next": "Look at both, and keep one.",
     "mine": { "operation": "edit_transaction", "input": {"transaction": 512, "amount": 48},
               "did": "Changed the amount to 48.00 for Pharmacy",
               "when": {"at": 1797325918, "text": "today at 09:11"},
-              "leaves": "Leaves 252.00 in Health." },
+              "leaves": "Leaves 300.00 in Health." },
     "theirs": [ { "change": 846, "did": "Changed the amount to 45.00 for Pharmacy",
                   "when": {"at": 1797325800, "text": "today at 09:10"} } ],
     "with": [ { "conflict": 13, "did": "Deleted −48.00 for Pharmacy in Health",
                 "when": {"at": 1797325930, "text": "today at 09:12"} } ],
+    "theirs_leaves": "Leaves 255.00 in Health.",
     "choices": ["mine", "theirs"] } ] }
 ```
+
+The newest of `mine` is first, as in History.
 
 | `why` | What happened | `theirs` |
 |---|---|---|
 | `changed` | Someone else changed what this change replaces | The changes that did it |
-| `refused` | The main server did not allow it. `message` is its refusal | Those the refusal names |
+| `refused` | The main server did not allow it. `message` is its refusal, as long as it would be refused again | Those the refusal names |
 | `only_here` | It was made on a main server that was replaced, or taken away by a backup | None |
 | `unreadable` | It cannot be sent as it is: it could not be brought to the data format of this version, or it names a record whose number means nothing any more | None. `choices` has `theirs` alone |
 
 A row that waits for another conflict is never in the list by itself. It is under `with` of each one
 it waits for, and is settled after them. One that had a reason of its own before is in the list with
-that reason once it waits for nothing. `mine.leaves` is what keeping it would leave now, from a dry
-run. It is null when that is refused.
+that reason once it waits for nothing.
+
+`mine.leaves` is what keeping it would leave now, from a dry run of it and of all that is kept with
+it. `theirs_leaves` has the same figures as they are without it. Both are null when that is refused,
+and when the change moves no figure, as a new category does. So a client never reads from them
+whether `mine` can be chosen: `choices` says that. It leaves `mine` out while the dry run is refused,
+and has it again once it is not.
 
 ### `settle_conflict`
 
@@ -495,7 +505,11 @@ the answer is the refusal, and it stays in the list with that reason.
 **A dropped change can still be kept.** `mine` works on its number for as long as it has its input,
 and takes along what was dropped with it. One that waits for another is kept after that one. So
 `theirs` can be taken back at any time, and the notice after it offers that. `theirs` on a change
-that is dropped already does nothing.
+that is dropped already does nothing. The answer to `theirs` counts what was dropped:
+
+```json
+{ "did": "Kept theirs. 2 changes were left out.", "changes": [], "queued": false, "conflicts": 0 }
+```
 
 ### `connect_main` and `disconnect_main`
 

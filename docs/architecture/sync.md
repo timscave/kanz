@@ -56,7 +56,8 @@ main server, also one that never heard of syncing.
   it is sent (R25), and set aside when it does not fit any more.
 - **R3. What belongs to the machine stays on the machine.** Its name, its tokens and the address of
   its main server are in `queue.db` and nowhere else. No budget file, backup or download has one of
-  them, so none can arrive with a file. The server looks a token up in `queue.db`, whichever budget
+  them, so none can arrive with a file. A copy of `queue.db` has them, so each one gets mode 0600,
+  which `VACUUM INTO` does not give it. The server looks a token up in `queue.db`, whichever budget
   is served and whatever the machine is. So a swap, a restored backup or a change of role lets
   nobody in and shuts nobody out, an app that is connected while offline stays connected, and one
   that is revoked never works again on that machine.
@@ -119,10 +120,12 @@ CREATE TABLE budget (
 What is in the file already gets `version || '-' || at` as its stamp, so that two files of one
 budget that are migrated apart still agree.
 
-The first start with this version makes `queue.db`, with the connected apps and the admin log of
-`kanz.db`, in one transaction. Only then does `0004` run. A crash between the two loses nothing: the
-next start finds `queue.db` and goes on with `0004`. A file that is migrated beside a `queue.db`
-that is there already, such as an old backup, brings no apps along.
+Whoever opens the `kanz.db` of this machine first makes `queue.db` before `0004` runs: the server,
+`migrate`, `init`, and `backups restore` from the file that is there, if it can be read. The
+connected apps and the admin log of `kanz.db` go into it, in one transaction with the row in
+`machine`. A `queue.db` without its row in `machine` counts as not made. A crash between the two
+loses nothing: whoever comes next finds `queue.db` and goes on with `0004`. A file that is migrated
+beside a `queue.db` that is there already, such as an old backup, brings no apps along.
 
 `connection_id` in `applications` stays, for the limits of this machine. It is a number in the list
 of `queue.db`. It is null in every file that is sent, and `restore` empties it in a machine that had
@@ -213,7 +216,8 @@ CREATE TABLE queue (
     waits_for TEXT NOT NULL DEFAULT '[]',
     -- The version it has in `kanz.db`. Nothing for one that had nothing left to do.
     version INTEGER,
-    -- Why it is a conflict: changed, refused, only_here, unreadable or waits.
+    -- Why it is a conflict: changed, refused, only_here, unreadable or waits. On a queued row
+    -- `waits` says that the log released it (R25).
     why TEXT,
     -- And the refusal, as every refusal is written.
     problem TEXT,
@@ -543,8 +547,9 @@ that waited are made there, and joining again later finds what only it has.
 - **R16. One at a time.** Changes are sent in the order of `position`. The next one goes when
   `kanz.db` has the last one, or that one was set aside or had nothing left to do.
 - **R17. Not every answer is a refusal.** `key_reused` for its own key means that the main server
-  has the change: the row waits for the log. `stale` is compared again (R25). A 5xx is sent again
-  after a second, three times in all, and only then counts as refused.
+  has the change: the row waits for the log. `stale` is compared again (R25), as soon as `kanz.db` is
+  past the version it was sent with, which may already be so. A 5xx is sent again after a second,
+  three times in all, and only then counts as refused.
 
 ### A change means the same there as here
 
@@ -592,10 +597,14 @@ that waited are made there, and joining again later finds what only it has.
   It is in conflict when a change after its `based_on` touched something it rests on. Two kinds are
   left out: what the budget does by itself, and what this machine sent. It sent a change when the
   key has a row here that is `sent` or `saved`. The name in the key does not count.
+  For a row that was set aside and is released by the log, nothing of this machine is left out. Its
+  maker has not seen what was done here since. `why` of such a row stays `waits` until the row is
+  over, so this holds after a restart too, and `mine` empties it.
 - **R26. The main server compares one number.** A copy sends every change with the version it was
   compared at as `based_on`. For a device the main server refuses with `stale` when its own version
-  is another one, whatever changed. That is no conflict: the copy waits for the log to bring what
-  changed and compares again (R25), and only the copy decides. So nothing slips in between, a late
+  is another one, whatever changed. That is no conflict: it is compared again (R25) as soon as
+  `kanz.db` is past the version it was sent with, which may already be so, since the log and the
+  answer do not wait for each other. Only the copy decides. So nothing slips in between, a late
   request is made only when it still fits, and an undo needs no rule of its own here.
 - **R27. Nothing left to do is no conflict.** When every record is already as the change would leave
   it, the refusal has the code `nothing_to_do`, the row is `saved` without a version, and nobody is
@@ -653,8 +662,8 @@ that waited are made there, and joining again later finds what only it has.
   queues.
 - **R38.** When `queue.db` is opened by a newer version, every row that still has its input is
   brought from format to format, one step for each, in one transaction and after a backup of the
-  file. One that cannot be becomes a conflict with `unreadable`. An input that comes back from
-  `applications` (R44) goes through the same steps from its own `format`.
+  file, with mode 0600. One that cannot be becomes a conflict with `unreadable`. An input that comes
+  back from `applications` (R44) goes through the same steps from its own `format`.
 - **R39.** From `0005` on, a migration of `kanz.db` gives the same result on every machine and adds
   no version. A copy keeps its file through an update.
 
@@ -670,9 +679,15 @@ that waited are made there, and joining again later finds what only it has.
   server again with `kanz promote`.
 - **R42.** A copy goes on when hello says `known`, and takes over a higher count. Otherwise it needs
   attention, also when the count is the same.
-- **R43.** A main server makes every change that is `queued` in its `queue.db`, in order, with their
-  keys and by the same rules: at each start, when it was a copy before, when a conflict was settled,
-  and when a change that others waited for is saved. One that R41 stops makes none.
+- **R43.** A main server makes every change that is `queued` or `sent` in its `queue.db`, in order,
+  with their keys and by the same rules. Each is marked `sent` first, as on a copy. It does so at
+  each start, when it was a copy before, when a conflict was settled, and when a change that others
+  waited for is saved. One that R41 stops makes none.
+  - A row that is `sent` may have never arrived: the main server was lost while the change was on its
+    way, which is the usual moment to promote. If it did arrive there, both have it under one key
+    (R7), and nobody is asked about it when that machine joins.
+  - The mark is for a crash after the change is saved. Without it R14 would take the change for one
+    of another machine, and the next change to that record would be a conflict with it.
 - **R44. A history that is replaced takes its numbers with it.** When a backup is restored, and when
   a machine joins, the records and changes made after the last version with the same stamp lose
   their numbers: the main server will give the same ones to others. In every row that still has its
@@ -685,7 +700,7 @@ that waited are made there, and joining again later finds what only it has.
   version and with that as its `problem`, so nothing undoes a backup by itself. What waits there
   stays. The copies that are further offer the rest when they connect again. A backup without an
   identity, from before `0004`, takes the one in `queue.db`. One of another budget is refused on a
-  machine that has a budget.
+  machine that has a budget. A budget that was not started counts as none, as in joining.
 
 ### Two files, one server
 
@@ -827,15 +842,15 @@ happen are in the table with what is done should they come all the same.
 | `connected` | `write` | `connected` | When its turn comes it is checked on `kanz.db`, queued and sent (R47) |
 | `connected` | `saved` | `connected` | Nothing. The log brings the change |
 | `connected` | `refused` | `connected` | The caller of a new change gets the refusal and the row goes. Otherwise it is set aside (R31) |
-| `connected` | `stale` | `connected` | Once the log has brought what changed, the write is checked again from the start, the caller's own `based_on` too |
+| `connected` | `stale` | `connected` | The write is checked again from the start, the caller's own `based_on` too, as soon as `kanz.db` is past the version it was sent with. That may already be so |
 | `connected` | `fault` | `connected` | It is sent again. The third time it is as `refused` |
-| `connected` | `full` | `needs_attention` | A change that is not in the queue is refused. One that is stays there |
+| `connected` | `full` | `needs_attention` | A change that is not in the queue is refused. When one is on its way, as for `silent`, without the next try. When it is the disk here that is full, its caller is told `queued` all the same |
 | `connected` | `empty` | `connected` | Cannot happen: `offline.db` is not served. It is left |
 | `connected` | `done` | `connected` | Nothing |
 | `connected` | `mine` | `syncing` | The rows go to the end of the queue and are sent |
 | `connected` | `theirs` | `connected` | The rows are dropped |
 | `connected` | `connect` | `syncing` | It starts with the new main server |
-| `connected` | `disconnect` | none | The machine is a main server. It makes the queued changes itself (R43) |
+| `connected` | `disconnect` | none | The machine is a main server. It makes what is `queued` or `sent` itself (R43) |
 | `syncing` | `try` | `syncing` | Nothing. It is under way |
 | `syncing` | `fits` | `syncing` | After a short cut. The log is opened after the last version, and a change on its way is sent again if the log did not bring it |
 | `syncing` | `unfit` | `needs_attention` | The rest stays queued, in its order. When `kanz.db` is served and something waits, `offline.db` is made as from `connected` |
@@ -847,9 +862,9 @@ happen are in the table with what is done should they come all the same.
 | `syncing` | `write` | `syncing` | On `offline.db` it goes to the end of the queue. On `kanz.db` it waits for its turn (R47) |
 | `syncing` | `saved` | `syncing` | Nothing. The log brings the change |
 | `syncing` | `refused` | `syncing` | It is set aside with what depends on it, and the next one is sent. The caller of a new change gets the refusal and the row goes (R31) |
-| `syncing` | `stale` | `syncing` | It is compared again once the log has brought what changed |
+| `syncing` | `stale` | `syncing` | It is compared again as soon as `kanz.db` is past the version it was sent with. That may already be so |
 | `syncing` | `fault` | `syncing` | It is sent again. The third time it is as `refused` |
-| `syncing` | `full` | `needs_attention` | As for `unfit` |
+| `syncing` | `full` | `needs_attention` | As for `unfit`, and as from `connected` when it is the disk here |
 | `syncing` | `empty` | `syncing` | The server swaps to `kanz.db`, and the queue is looked at again (R48). What came in meanwhile is sent |
 | `syncing` | `done` | `connected` | `offline.db` is deleted. The changes that wait for their turn go on |
 | `syncing` | `mine` | `syncing` | The rows go to the end of the queue. If there is an `offline.db`, it is made again |
@@ -917,6 +932,7 @@ mark as sent and send, **4** the main server saves and answers, **5** the log br
 | Power cut on the copy | Every row, and every change the log brought: both files are written in full (R8) | As after a crash |
 | `kanz.db` of the copy is lost | `queue.db` has the rows, and the last version with its stamp | It is downloaded again. When the main server does not have that stamp, see [Joining](#joining-a-main-server) |
 | `queue.db` of the copy is lost | `kanz.db` | What was not sent is lost. The machine is a main server with a new name, and `kanz connect` makes it a copy again |
+| The main server is lost for good, and this copy is promoted | `queued`, and `sent` for the one that was on its way | This machine makes both, in their order and with their keys (R43) |
 | Refused, the caller of a new change waits | The row is removed | The caller gets the refusal |
 | Refused later | `conflict` | It is set aside with what depends on it, and the rest is sent |
 
@@ -999,8 +1015,9 @@ Each was walked through the table above.
   touches the new one (R44).
 - **Two copies are promoted.** Both have the same count, and their stamps differ. No copy goes from
   one to the other unnoticed. A person connects one of them to the other.
-- **The disk is full.** On the copy, a change is refused before anyone is told that it is safe. On
-  the main server, the change stays in the queue.
+- **The disk is full.** On the copy, a change is refused before anyone is told that it is safe. One
+  that is on its way is in the queue already, so its caller is told `queued`. On the main server,
+  the change stays in the queue.
 
 ## The first time
 
@@ -1009,7 +1026,7 @@ of Kanz or a later one, so that the file has its identity.
 
 1. On the computer with the budget: stop Kanz, make a backup with `kanz backups make`, and bring the
    file to the other machine.
-2. On the other machine, with an empty data folder: `kanz backups restore <file>`. It keeps the
+2. On the other machine, where no budget was started: `kanz backups restore <file>`. It keeps the
    identity and the count goes up. It is the main server. No connected app came along, and nothing
    that belongs to the first computer.
 3. There, turn on the network address, and run `kanz devices add laptop --to laptop.kanz`.
@@ -1038,11 +1055,12 @@ machines would have one name.
    - **No budget, or one that was not started:** nothing to ask.
    - **Another budget:** refused with `needs_choice`. The message says how many accounts and changes
      it has, how many changes wait in its queue, when it was last changed, and where it would be
-     kept. With `replace` it goes on: `queue.db` is copied beside the replaced file, and the queue
-     here starts empty.
+     kept. With `replace` it goes on: `queue.db` is copied beside the replaced file, with mode 0600,
+     and the queue here starts empty.
    - **The same budget:** nothing to ask either, since nothing is lost.
-3. The file is downloaded beside `kanz.db`, and checked. When hello said `known`, this is not
-   needed, and only the address, the token and the count change.
+3. The file is downloaded beside `kanz.db`, and checked. When hello said `known` and
+   `kanz.db` can be read, this is not needed: one transaction in `queue.db` writes the address, the
+   token, the count, and the last version of `kanz.db` with its stamp, and the machine is a copy.
 4. From here on it is the replacement of R4. Nothing is served, so no write can come between the
    comparison and the new file. Its one transaction in `queue.db` does all of this:
    - The last version with the same stamp in both files is found. The numbers given after it become
@@ -1059,27 +1077,34 @@ machines would have one name.
 When `kanz.db` was lost here and the main server does not have the stamp in `queue.db`, there is
 nothing to compare with, and nobody can say which real numbers still mean the same. Every row that
 still has its input and names a real number becomes a conflict with `unreadable`. The others name
-only what was made here, and are compared from the beginning: their `based_on` becomes 0. So does a
-`saved` row with a version whose key is not in the new history, so that the person hears of it.
+only what was made here, and are compared from the beginning: their `based_on` becomes 0. Every pair
+in `numbers` is undone, and made again when the new history has its key. A `saved` row with a
+version whose key is not in the new history becomes `unreadable` too, so that the person hears of
+it. It has no input any more.
+
+The same goes for a backup that is restored where `kanz.db` cannot be read. Only the `saved` rows
+that the backup does not have become `dropped`, as after every restored backup (R45).
 
 After a crash before the end of 4 the machine is what it was. After it, the next start finishes 5.
 
-`disconnect_main` is one transaction too: the address and the token go. The server then makes the
-queued changes on `kanz.db` (R43) before it serves it.
+`disconnect_main` is one transaction too: the address and the token go. The server then makes what is
+`queued` or `sent` on `kanz.db` (R43) before it serves it. Without a `kanz.db` that can be read it is
+refused, as `kanz promote` is.
 
 ## Making a copy the main server
 
 `kanz promote`, on the copy, on its files and under the lock.
 
-1. It finishes a replacement that was not finished (R4). A copy without a `kanz.db` cannot be
-   promoted.
+1. It finishes a replacement that was not finished (R4). A copy without a `kanz.db` that can be read
+   cannot be promoted.
 2. It asks. It says when the copy last synced, how many changes are queued, and that later changes
    on the main server are not here. When the main server answers, it is refused without
    `--even-if-it-answers`.
 3. `kanz.db` is copied to `backups/`.
 4. One transaction in `queue.db`: the count goes up (R40), and the address and the token of the main
    server become `old_address` and `old_token`. **With this the machine is the main server.**
-5. It writes the count to `kanz.db`, and makes the queued changes (R43). Conflicts stay in the list.
+5. It writes the count to `kanz.db`, and makes what is `queued` or `sent` (R43). Conflicts stay in
+   the list.
 6. It says hello to `old_address` every five minutes, with the new count, until the answer is not
    `current` any more. Then the two are emptied.
 
@@ -1102,7 +1127,7 @@ their queues.
   - every change someone made is in History once, had nothing left to do, was taken away by a
     restored backup, or was dropped by a person. One that a person dropped was not made after that;
   - no change replaced what its maker had not seen, or left out a part of what it was made for,
-    unless a person chose it;
+    unless a person chose it. This goes for the changes of its own machine too;
   - every change touched the record its maker meant, whatever its number is now;
   - a change that had nothing left to do left the budget as it would have;
   - no machine undid a restored backup by itself;

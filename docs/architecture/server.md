@@ -235,7 +235,7 @@ one that asks without end leaves room for another. Two that do can fill them all
 The look at the token takes a place, and the work takes one once the whole request is here. A request
 that finds none is refused at once, and its connection is closed, whichever of the two it was: nothing
 was done, and it can be sent again on another connection. One that waits for a swap keeps its place,
-and is not refused for the swap. The listener on this computer never waits for a place. An event
+and is never `busy` because of the swap. The listener on this computer never waits for a place. An event
 stream has none while it lasts. The hashes of the tokens of the devices are kept in memory too,
 so a token that is not known is refused without a place and without a look into the file.
 
@@ -310,7 +310,8 @@ loads the snapshot again.
 
 Two files can have the same version with other changes in it, so a version alone does not say what a
 client holds. Every answer under `/v1` has a header `Kanz-Opened` with the file it is of, a refusal
-too. Only one that came before the file was looked for has none, such as a 401. It is
+too, at both addresses. Only one that came before the file was looked for has none, and a 401 never
+has one: it would tell a stranger that a budget is there, and when another one was opened. It is
 `<history>-<random>`: the second part is another text each time a file is served, and the first stays
 for as long as a number stands for the same record. A client gives it back as
 `GET /v1/events?after=812&opened=…`, and gets `restart` when another file is served by now, or the
@@ -360,6 +361,10 @@ the `Kanz-Opened` that its numbers are of with each write:
 The key of a write is looked for before that, in `kanz.db` first when another file beside it is
 served. An answer that is found there has `<history>-before` as its `Kanz-Opened`: its version is not
 one of the file that is served. Reads and the routes under `/v1/admin` do not look at the header.
+
+Whoever was revoked while the write waited gets 401 before any of this, and never `stale`. At both
+addresses the history is taken when the request comes in (`MadeFor` in `src/auth.rs`), before it
+waits for its body, a place or a swap.
 
 ## The file and who may connect
 
@@ -433,7 +438,8 @@ the file is replaced.
 - `crates/kanz-api/tests/swap.rs`: 1 000 swaps under reads and writes, who waits for a swap, what
   the clients get, the files that stay open, a swap that fails.
 - `crates/kanz-api/tests/opened.rs`: a write that crosses a swap, a restart or a restored backup, its
-  retry, a header that names no file, an undo from an old list.
+  retry, a header that names no file, an undo from an old list. The same at the network address, and
+  that nobody without a token learns which file is served.
 - `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample. On the machine
   this was written on, reads take 0.1 to 3.7 ms, writes 1 to 2.3 ms, a six-month report 0.9 ms, the
   snapshot 4.8 ms, opening the file 150 ms and changing to another file 2.8 ms.

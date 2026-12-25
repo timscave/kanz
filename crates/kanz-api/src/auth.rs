@@ -286,7 +286,11 @@ pub(crate) async fn check(
     request.extensions_mut().insert(made_for);
     request.extensions_mut().insert(file);
     let mut response = next.run(request).await;
-    // Every answer says which file it is of, a refusal too (R49).
+    // Every answer says which file it is of, a refusal too (R49). Only somebody without a token is not
+    // told that there is one, and that is also who was revoked while the write waited.
+    if response.status() == StatusCode::UNAUTHORIZED {
+        return response;
+    }
     if let (Ok(opened), Entry::Vacant(place)) = (opened, response.headers_mut().entry(OPENED)) {
         place.insert(opened);
     }

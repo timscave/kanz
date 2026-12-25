@@ -845,7 +845,8 @@ the file that is served.
   still add to the queue. So the copy looks once more when the swap to `kanz.db` has returned, and
   only an empty queue makes the state `connected` and deletes `offline.db`.
 - **R49. `based_on` is a version of one file.** The snapshot and every other answer say with
-  `Kanz-Opened` which file they are of. A client sends it with each write, with the value it had
+  `Kanz-Opened` which file they are of, at both addresses. A 401 does not, since it goes to somebody
+  who may be a stranger. A client sends it with each write, with the value it had
   when the form was opened. Another file is no reason to refuse. The records are compared, from this
   version on:
 

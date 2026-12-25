@@ -3,12 +3,14 @@
 
 mod common;
 
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use common::{Heard, Server, TOKEN};
+use common::{Heard, Server, TOKEN, device, last_answer, request};
 use jiff::tz::TimeZone;
 use kanz_commands::{Caller, Clock, Commands, Limits, restore};
 use kanz_core::Id;
@@ -508,4 +510,155 @@ fn an_undo_is_refused_for_a_record_that_only_the_later_changes_touch() {
     assert_eq!(heard.body["changes"][0]["change"], later);
     assert_eq!(assigned(&server.commands, shoes), 20);
     is_made(&undo(list + 1));
+}
+
+/// Asks at a listener with a token, and with a `Kanz-Opened` when there is one.
+fn ask_at(
+    server: &Server,
+    (to, token): (SocketAddr, &str),
+    opened: Option<&str>,
+    (method, path): (&str, &str),
+    body: &Value,
+) -> Heard {
+    let body = if body.is_null() {
+        String::new()
+    } else {
+        body.to_string()
+    };
+    let bearer = format!("Bearer {token}");
+    let mut request = request(method, path, Some(&bearer), &body);
+    if let Some(opened) = opened {
+        let named = format!("\r\nkanz-opened: {opened}\r\n");
+        request = request.replacen("\r\n", &named, 1);
+    }
+    // Each from another machine: one that sends wrong tokens has to wait.
+    static NEXT: AtomicU32 = AtomicU32::new(0x7f02_0000);
+    let from = Ipv4Addr::from_bits(NEXT.fetch_add(1, Ordering::Relaxed));
+    let (status, said) = last_answer(server.connect(from, to), &request);
+    let (head, body) = said.split_once("\r\n\r\n").unwrap();
+    let named = head
+        .lines()
+        .find_map(|line| line.strip_prefix("kanz-opened: "));
+    Heard {
+        status,
+        opened: named.map(str::to_owned),
+        body: serde_json::from_str(body).unwrap(),
+    }
+}
+
+/// A place to ask at, and a token that opens it: one for each listener.
+fn both(server: &Server) -> [(SocketAddr, String); 2] {
+    let (network, _) = server.open_to_devices();
+    let (_, laptop) = device(&server.commands, "Laptop");
+    [(server.here(), TOKEN.to_owned()), (network, laptop)]
+}
+
+const ASSIGN: (&str, &str) = ("POST", "/v1/assign");
+
+/// R49, R53: which file a write is for is known from when it came, at each of the two listeners.
+#[test]
+fn a_write_stays_with_its_budget_at_both_listeners() {
+    for listener in [0, 1] {
+        let server = server();
+        let two = another(&server);
+        let [here, network] = both(&server);
+        let (to, token) = if listener == 0 { here } else { network };
+        let ask = |opened, amount| ask_at(&server, (to, &token), opened, ASSIGN, &assign(amount));
+        let (_, opened) = server.snapshot();
+        // With and without the header, on the file that is served.
+        for (amount, says) in [(20, Some(opened.as_str())), (30, None)] {
+            let heard = ask(says, amount);
+            is_made(&heard);
+            assert_eq!(heard.opened.as_ref(), Some(&opened));
+            assert_eq!(assigned(&server.commands, 5), amount);
+        }
+        // One that says nothing and waits is for the file that was there when it came.
+        let heard = behind_a_swap(&server, &two, || ask(None, 77));
+        is_replaced(&heard);
+        let (_, now) = server.snapshot();
+        assert_eq!(heard.opened.as_ref(), Some(&now));
+        is_replaced(&ask(Some(&opened), 78));
+        assert_eq!(assigned(&two, 5), 0);
+        is_made(&ask(Some(&now), 79));
+        assert_eq!(assigned(&two, 5), 79);
+    }
+}
+
+#[test]
+fn every_answer_to_a_device_says_which_file_it_is_of() {
+    // R49
+    let server = server();
+    let [_, (network, token)] = both(&server);
+    let (_, opened) = server.snapshot();
+    for (what, body, status) in [
+        (("GET", "/v1/setup"), &Value::Null, 200),
+        (("GET", "/v1/transactions"), &Value::Null, 200),
+        (("GET", "/v1/categories/Nothing"), &Value::Null, 404),
+        (ASSIGN, &assign(2), 200),
+        (ASSIGN, &json!({"nonsense": 1}), 400),
+        // It is not for a device, and says so to one.
+        (("GET", "/v1/admin/status"), &Value::Null, 403),
+    ] {
+        let heard = ask_at(&server, (network, &token), None, what, body);
+        assert_eq!(heard.status, status, "{what:?}: {heard:?}");
+        assert_eq!(heard.opened.as_ref(), Some(&opened), "{what:?}");
+    }
+}
+
+/// It would say that a budget is there, and when another one was opened.
+#[test]
+fn somebody_without_a_token_is_not_told_which_file_is_served() {
+    let server = server();
+    let [(here, owner), (network, laptop)] = both(&server);
+    let (revoked, lost) = device(&server.commands, "Lost");
+    let path = format!("/v1/admin/devices/{revoked}");
+    server.send("DELETE", &path, &Value::Null);
+    let (_, opened) = server.snapshot();
+    for (to, token) in [
+        (here, "wrong"),
+        (here, &*laptop),
+        (network, "wrong"),
+        (network, &*owner),
+        (network, &*lost),
+    ] {
+        for says in [None, Some(opened.as_str()), Some("other-1")] {
+            for (what, body) in [
+                (("GET", "/v1/setup"), Value::Null),
+                (("GET", "/v1/nowhere"), Value::Null),
+                (ASSIGN, assign(5)),
+            ] {
+                let heard = ask_at(&server, (to, token), says, what, &body);
+                assert_eq!((heard.status, &heard.opened), (401, &None), "{what:?}");
+            }
+        }
+    }
+}
+
+/// Who asks is looked at first, also once the write has the budget: `stale` is for somebody who may
+/// write at all.
+#[test]
+fn whoever_was_revoked_while_a_write_waits_is_not_told_that_it_is_stale() {
+    let server = server();
+    let made = server.commands.connect("Script", "token").unwrap();
+    let write = || {
+        let who = (server.here(), made.token.as_str());
+        ask_at(&server, who, Some("other-1"), ASSIGN, &assign(5))
+    };
+    is_replaced(&write());
+    let heard = thread::scope(|scope| {
+        let busy = server.commands.store();
+        let waits = scope.spawn(write);
+        thread::sleep(Duration::from_millis(300));
+        let revoke = scope.spawn(|| {
+            let path = format!("/v1/admin/connections/{}", made.id);
+            server.send("DELETE", &path, &Value::Null)
+        });
+        thread::sleep(Duration::from_millis(300));
+        assert!(!waits.is_finished());
+        drop(busy);
+        revoke.join().unwrap();
+        waits.join().unwrap()
+    });
+    assert_eq!((heard.status, &heard.opened), (401, &None), "{heard:?}");
+    assert_eq!(heard.body["message"], "This token was revoked.");
 }

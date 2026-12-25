@@ -139,6 +139,14 @@ fn whoever_was_revoked_is_refused_at_every_write() {
         let refused = commands.call("assign", input, caller).unwrap_err();
         assert_eq!(refused.code, Code::Unauthorized);
     }
+    // And not that it was made for another history.
+    for (name, input) in [
+        ("assign", json!({"category": "Fuel", "add": 1})),
+        ("undo", json!({})),
+    ] {
+        let refused = commands.call_for("another", name, input, caller);
+        assert_eq!(refused.unwrap_err().code, Code::Unauthorized, "{name}");
+    }
     let refused = ask(&commands, "make_backup", json!({}), caller.who).unwrap_err();
     assert_eq!(refused.code, Code::Unauthorized);
     let backups = std::fs::read_dir(folder.path().join("backups"));

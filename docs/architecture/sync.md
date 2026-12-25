@@ -436,7 +436,10 @@ them either.
 
 - `role` is `main` or `copy`. On a main server `state` is null, and `reason` is `replaced` once it
   was told that it was replaced.
-- `reason` is there with `needs_attention`. `next` then says what to do.
+- `reason` is there with `needs_attention`, and `next` then says what to do. Otherwise there is
+  nothing to do and `next` is null, except on a main server that was replaced. On a copy without a
+  budget (R4) `next` does not say that changes are kept here, since none can be made. The sentences
+  of each state and reason are in [`../plan.md`](../plan.md#the-words-of-syncing).
 - `queued` counts the rows that are `queued` or `sent`. `conflicts` counts the choices there are to
   make: what waits for another conflict is part of it.
 
@@ -447,37 +450,81 @@ temporary one.
 ### `list_conflicts`
 
 ```json
-{ "conflicts": [
+{ "version": 849, "conflicts": [
   { "conflict": 12, "why": "changed",
-    "message": "It changed in the meantime.",
-    "next": "Look at both, and keep one.",
+    "message": "The same thing was changed twice.",
+    "next": "Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it.",
     "mine": { "operation": "edit_transaction", "input": {"transaction": 512, "amount": 48},
               "did": "Changed the amount to 48.00 for Pharmacy",
               "when": {"at": 1797325918, "text": "today at 09:11"},
-              "leaves": "Leaves 252.00 in Health." },
+              "here": true,
+              "leaves": "Leaves 300.00 in Health." },
     "theirs": [ { "change": 846, "did": "Changed the amount to 45.00 for Pharmacy",
                   "when": {"at": 1797325800, "text": "today at 09:10"} } ],
+    "theirs_leaves": "Leaves 303.00 in Health.",
     "with": [ { "conflict": 13, "did": "Deleted −48.00 for Pharmacy in Health",
-                "when": {"at": 1797325930, "text": "today at 09:12"} } ],
-    "choices": ["mine", "theirs"] } ] }
+                "when": {"at": 1797325930, "text": "today at 09:12"},
+                "why": null, "also_needs": [],
+                "then": "It is made with mine, and dropped with theirs." } ],
+    "choices": ["mine", "theirs"], "cannot_keep": null } ] }
 ```
 
-| `why` | What happened | `theirs` |
-|---|---|---|
-| `changed` | Someone else changed what this change replaces | The changes that did it |
-| `refused` | The main server did not allow it. `message` is its refusal | Those the refusal names |
-| `only_here` | It was made on a main server that was replaced, or taken away by a backup | None |
-| `unreadable` | It cannot be sent as it is: it could not be brought to the data format of this version, or it names a record whose number means nothing any more | None. `choices` has `theirs` alone |
+The newest of `mine` is first, as in History. `version` is the one of `kanz.db` the list was made at.
+Every sentence is in [`../plan.md`](../plan.md#the-words-of-syncing).
 
-A row that waits for another conflict is never in the list by itself. It is under `with` of each one
-it waits for, and is settled after them. One that had a reason of its own before is in the list with
-that reason once it waits for nothing. `mine.leaves` is what keeping it would leave now, from a dry
-run. It is null when that is refused.
+| `why` | What happened |
+|---|---|
+| `changed` | Someone else changed what this change replaces |
+| `refused` | The main server did not allow it |
+| `only_here` | It was made on a main server that was replaced, or taken away by a backup |
+| `unreadable` | It cannot be sent as it is: it could not be brought to the data format of this version, it names a record whose number means nothing any more, or its input is gone |
+
+**`theirs` is worked out in one way for every `why`:** the changes after the `based_on` of the row
+that touched something it rests on (R24, R25), and for a refusal also those that it names. It is
+empty when there are none, and always for `unreadable`. A row that is `only_here` has it too. Its
+`based_on` is the last version with the same stamp, or an earlier one that it had (R44), and the
+history that was downloaded has every change after that one with its rows. So the server knows what the other side did to the same
+record since both had the same budget, and Keep mine never replaces it without a word. For such a
+row only that is left out which this machine had made before the change itself.
+
+**`choices` depends on the change alone.** It is planned on `kanz.db` as it is now, without those
+under `with`. `mine` is left out in three cases:
+
+- The plan is refused, whatever `why` is: what was edited here may be deleted there. `message` and
+  `next` are then about this refusal, in the place of the sentences of `why`. `nothing_to_do` does
+  not count, since such a change is taken (R27).
+- `why` is `unreadable`.
+- This machine is a main server that was replaced (R41). It can still list its conflicts, and
+  `theirs` works. `mine` is there again once the machine is connected.
+
+`cannot_keep` is the sentence for the place of the button, and null when `mine` is there. The
+choice comes back by itself once the plan is not refused any more.
+
+**The figures.** `mine.leaves` is what keeping it would leave now, with those under `with` that
+would be made at once. `theirs_leaves` has the same figures as they are without it. Both name the
+categories that change and Ready to assign. When no category changes they name the account: a
+transaction without a category leaves another balance. With more than two categories they name
+Ready to assign, when it changes, and say how many changed: "Changes 4 categories." Both are null
+only when `mine` cannot be kept, and when neither a category, nor Ready to assign, nor an account
+has another figure after it, as with a new category. A client never reads from them whether `mine`
+can be chosen: `choices` says that.
+
+`mine.here` is false when the change came to this machine in a history, and was made on another
+one.
+
+**`with`** has every row that waits for this one, directly or not. Such a row is never in the list
+by itself while it waits. It is under `with` of each conflict that it waits for.
+
+| Field | What |
+|---|---|
+| `why` | The reason of its own, or null. One that has a reason is in the list with it once it waits for nothing |
+| `also_needs` | The numbers of the other conflicts in the list that it waits for |
+| `then` | What becomes of it after each choice, in a sentence |
 
 ### `settle_conflict`
 
-`{"keep": "mine"}` answers with what it did and the changes that came of it, for the notice and its
-Undo:
+`{"keep": "mine", "based_on": 849}` answers with what it did and the changes that came of it, for
+the notice and its Undo:
 
 ```json
 { "did": "Changed the amount to 48.00 for Pharmacy", "changes": [851, 852], "queued": false,
@@ -492,10 +539,23 @@ Undo:
 It goes to the end because it is what the person decided last (R29). When `mine` is refused again,
 the answer is the refusal, and it stays in the list with that reason.
 
+**Nobody keeps mine over something they did not see.** `based_on` is the `version` of the list, and
+the app always sends it. When `theirs` has a change after that version, `mine` is refused with
+`stale`, and nothing is settled. A dropped change is then back in the list, so that it can be looked
+at again. Without `based_on` it is not compared.
+
+When there is nothing left to do (R27), `mine` is saved without a version. `changes` is empty, `did`
+says that the budget has it already, and the notice has no Undo.
+
 **A dropped change can still be kept.** `mine` works on its number for as long as it has its input,
 and takes along what was dropped with it. One that waits for another is kept after that one. So
 `theirs` can be taken back at any time, and the notice after it offers that. `theirs` on a change
-that is dropped already does nothing.
+that is dropped already does nothing. Either choice on a change that is saved already is `refused`:
+it was kept before, or came with the log. The answer to `theirs` counts what was dropped:
+
+```json
+{ "did": "Kept theirs. 2 changes were left out.", "changes": [], "queued": false, "conflicts": 0 }
+```
 
 ### `connect_main` and `disconnect_main`
 
@@ -511,7 +571,8 @@ described [below](#joining-a-main-server).
 
 `disconnect_main` takes `even_if_queued`. Without it, it is refused with `needs_choice` while
 changes wait. After it the machine is a main server on its own, with the same identity: the changes
-that waited are made there, and joining again later finds what only it has.
+that waited are made there, one that does not fit becomes a conflict (R43), and joining again later
+finds what only it has.
 
 ## The rules
 
@@ -649,7 +710,7 @@ that waited are made there, and joining again later finds what only it has.
 - **R33. Interest that is only on `offline.db` cannot be changed.** It is added there as on a main
   server, also between two queued changes when that file is made again, so that loans look right,
   and it goes with the file. Nothing in the queue can point to it: to edit it, delete it or put it
-  in another category is refused, and the sentence says to do it when the main server is back.
+  in another category is refused, and the sentence says to do it when this machine is up to date.
 - **R34. Limits are checked where the assistant runs,** before the change is queued, with the
   changes its connection made in the last hour by `made_at`. The main server has none for a device.
 - **R35.** A dry run is answered by the copy and queues nothing. So is every read.
@@ -1049,14 +1110,16 @@ machines would have one name.
    changes. So is a main server with the name of this machine: it is this very machine, or its data
    folder was copied. `next` says to begin on one of the two with an empty data folder, and to keep
    the old one. When the count here is the higher one, the other machine stops (R41), and it is
-   refused too: `next` says to run `kanz promote` on the machine that shall go on, and to connect
-   again.
+   refused too. This machine can be a copy that heard of a newer main server, so `next` never says to
+   run `kanz promote`: it says to make the file on the machine that is the main server now.
 2. What is on this machine:
    - **No budget, or one that was not started:** nothing to ask.
    - **Another budget:** refused with `needs_choice`. The message says how many accounts and changes
-     it has, how many changes wait in its queue, when it was last changed, and where it would be
-     kept. With `replace` it goes on: `queue.db` is copied beside the replaced file, with mode 0600,
-     and the queue here starts empty.
+     it has, how many changes wait in its queue, how many conflicts are not settled, when it was
+     last changed, and where it would be kept. What waits is not in the file that is kept (R1), is
+     never sent, and leaves the list, and the message says so. To keep it, the person disconnects
+     first: the changes are then made in the budget here. With `replace` it goes on: `queue.db` is
+     copied beside the replaced file, with mode 0600, and the queue here starts empty.
    - **The same budget:** nothing to ask either, since nothing is lost.
 3. The file is downloaded beside `kanz.db`, and checked. When hello said `known` and
    `kanz.db` can be read, this is not needed: one transaction in `queue.db` writes the address, the
@@ -1066,7 +1129,8 @@ machines would have one name.
    - The last version with the same stamp in both files is found. The numbers given after it become
      temporary (R44).
    - Each application after it that has a key, and whose key the downloaded history does not have,
-     becomes a conflict with `only_here`, with its own key and before the rows that are there. If it
+     becomes a conflict with `only_here`, with its own key and before the rows that are there. Its
+     `based_on` is the last version with the same stamp, unless it has an earlier one. If it
      has a row here already, that row is used, and loses its version. One from before `0004` has no
      `input`: it is `unreadable`, with `old/<stamp>` as its key.
    - What depends on one of these waits with it (R29).

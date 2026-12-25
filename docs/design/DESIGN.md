@@ -9,7 +9,7 @@ this file says how to read them.
 | [`logo.svg`](logo.svg) | the mark |
 | [`icons/`](icons) | 25 icons, one SVG each |
 | [`sample.json`](sample.json) | the invented budget every mock shows |
-| [`mocks/`](mocks) | 58 screens as plain HTML |
+| [`mocks/`](mocks) | 63 screens as plain HTML |
 | [`dark.css`](dark.css) | dark values of the tokens, tried in the mocks of syncing only |
 | [`screens/`](screens) | a picture of each mock at 1280x800, and the whole page for the long ones. `-dark` is the dark side of the mocks of syncing |
 
@@ -106,7 +106,7 @@ of the parts above and add none.
 |---|---|
 | `sync-states` | The end of the sidebar and the lines in Settings, for each state and each reason |
 | `settings-alone`, `settings-copy`, `settings-offline`, `settings-attention` | Settings on a computer without a main server, and on a copy: up to date, offline with a queue, and when something is asked |
-| `settings-connect`, `settings-connecting`, `settings-connect-refused`, `settings-connect-replace` | Connecting: the form, the wait, a refusal, and another budget on this computer |
+| `settings-connect`, `settings-connecting`, `settings-connect-refused`, `settings-connect-replace`, `settings-connect-replace-queue` | Connecting: the form, the wait, a refusal, and another budget on this computer, without and with a queue |
 | `sync-refusals` | What the form says for each refusal |
 | `settings-disconnect` | Disconnecting while changes are queued |
 | `first-run-connect`, `sync-no-budget` | A new computer that gets its budget from a main server, and a copy whose budget is not there |
@@ -114,7 +114,10 @@ of the parts above and add none.
 | `home-conflict` | A conflict among the things to do |
 | `conflicts` | The list, with every kind |
 | `conflicts-open`, `conflicts-several`, `conflicts-only-here`, `conflicts-needs-both` | One conflict: with a later change, with several changes on the other side, with none, and with a later change that needs another conflict too |
-| `conflicts-refused`, `conflicts-unreadable` | One that cannot be kept yet, and one that cannot be kept |
+| `conflicts-only-here-both` | One that only this computer has, where the other side changed the same thing |
+| `conflicts-later` | A later change with a reason of its own |
+| `conflicts-refused`, `conflicts-deleted`, `conflicts-unreadable` | Without Keep mine: a name that is taken, changed here and deleted there, and one that can never be kept |
+| `conflicts-settled-elsewhere` | The open conflict was settled by an assistant, on the command line or by the log |
 | `conflicts-theirs`, `conflicts-empty` | After Keep theirs, and after Keep mine on the last one |
 
 ### The status
@@ -133,27 +136,42 @@ of the parts above and add none.
 - A screen reader is told of offline, of needs attention, of a conflict, and of up to date after one
   of these. It is not told of syncing.
 - The notice after a change is the same when the change is queued. History has the mark "Queued"
-  after its sentence, where "Undone" is, and Undo works.
+  after its sentence, where "Undone" is, and Undo works. Its band says "The main server has not
+  confirmed it yet", which is true in every state, also when the change arrived and the answer was
+  lost.
 
 ### A conflict
 
-- **Mine** is the change that waits, and it is not in the budget. **Theirs** is what the budget has
-  now. So Keep theirs leaves every figure as it is on the screen, and Keep mine changes it. The two
-  captions say so.
+- What to do is a line of its own under the title. Keep mine makes the change **on top of** the budget
+  as it is, and takes nothing of theirs back: an amount changed here and a title changed there both
+  stand. So no sentence says that one of the two is kept and the other is gone.
+- **Mine** is the change that waits, and it is not in the budget. Its caption says "made on this
+  computer, not in the budget", and only "not in the budget" when `mine.here` is false. **Theirs** is
+  what the budget has now. It can have been made on this computer too, so its caption says only "in
+  the budget now".
 - Each side has what was done, when, and what it leaves. Its button is under it, and both buttons are
   on one line. They look the same, since neither is the better one.
 - Where the other side did nothing, "The budget as it is, without this change." is in its place.
-- "Later changes that need it" names each one. When one needs another conflict too, a sentence names
-  that one: it is the number that is under `with` of both.
-- When `choices` has no `mine`, a sentence is in the place of the button and says why. The button
-  comes by itself when the way is free.
+- "Later changes that need it" names each one, with its `then` under it: what becomes of it after
+  each choice.
+- When `choices` has no `mine`, `cannot_keep` is in the place of the button, and the title and the
+  line under it say why and what to do. The page never leaves a button out without that sentence.
 - After a choice the conflict that takes its place in the list opens, as on Home. When it was the
   last, the band closes and the list says that it is empty.
-- After Keep mine the usual notice has Undo. After Keep theirs it has "Keep mine after all" in the
-  place of Undo. That notice stays until it is closed or something else is done, because no list has
-  a change that was dropped. It has no such button for one that cannot be kept.
+- After Keep mine the usual notice has Undo, unless `changes` is empty. After Keep theirs it has
+  "Keep mine after all" in the place of Undo. That notice stays until it is closed or something else
+  is done, because no list has a change that was dropped. It has no such button for one that cannot
+  be kept.
+- **While that notice is there, Ctrl Z and Undo at the top do "Keep mine after all".** They do
+  nothing while a notice of settling has no button. So Ctrl Z never undoes an older change by
+  surprise, and never takes the notice away.
 - Keep mine can be refused after all. The conflict then stays, with the refusal as its title, and
   the notice says the same.
+- **A conflict can leave by itself:** an assistant, the command line or the log settled it. The band
+  stays, says "This conflict was settled elsewhere." and has Next conflict and Close, or Close alone
+  when it was the last. The next one never takes its place by itself. On Home the pane does the same.
+- **What the open one shows can change:** `theirs`, `choices` or a figure. The band then says "This
+  conflict has changed. Look at it again." over its title. The focus goes as below.
 
 ### By keyboard
 
@@ -163,7 +181,8 @@ of the parts above and add none.
 | In the list | Up and Down move, Enter opens the band and takes the focus there. The name of the band is the title and what to do |
 | In the band | Tab: Keep mine, Keep theirs, Close. Enter or Space presses. Esc closes it and goes back to the line |
 | After a choice | The band of the next conflict has the focus, and none of its buttons, so a second Enter settles nothing. After the last one the focus is on the title of the page |
-| The notice | Tab from the end of the page reaches Undo or "Keep mine after all" |
+| It was settled elsewhere, or has changed | The band has the focus, and the sentence is read out. The focus never stays on a button, so Enter settles nothing that was not read |
+| The notice | Tab from the end of the page reaches Undo or "Keep mine after all". Ctrl Z does the same |
 | On Home | Up and Down in the list, Enter, then Tab: Keep mine, Keep theirs. After a choice the focus is on the next thing to do |
 | Connect | The field has the focus. Tab: Choose the file, Connect, Cancel, Close. Enter in the field connects. After a refusal the focus is in the field again, and the line under it is read out |
 | Replace the budget here | The band has the focus, and no button. Tab: Replace the budget here, Keep this one, Close |
@@ -200,19 +219,23 @@ be typed too, so connecting never depends on the window of the desktop app.
   or shown.
 - "Connect again" is there when a new file is what helps: `other_budget`, `replaced` and `revoked`.
   With the other reasons it is Sync now, which tries again.
+- Backups on a copy are "Made on the main server". There is no Open the folder, since they are in the
+  folder of that one.
 - Disconnect always opens the band, which says what it means. The brown line and "all the same" are
-  there only while changes are queued.
+  there only while changes are queued. One that does not fit comes up under Conflicts.
 - While it connects, the band can be closed and it goes on. The notice after it says "Connected. This
   computer has a copy of the budget now."
 - Before a budget is replaced, the band has the message of `needs_choice`: how much is in it, when it
-  was last changed, how many changes wait, and where it is kept.
+  was last changed, and where it is kept. When changes are queued or conflicts are not settled, the
+  brown lines say that they are never sent and leave the list, and how to have the changes in the
+  budget first. Kanz keeps a copy of `queue.db` beside the budget, and never uses it again.
 - The first run has "My budget is on another computer" beside its button. It opens
   `first-run-connect`, so nobody has to start a budget to get theirs. This and the next one are
   [#140](https://github.com/timscave/kanz/issues/140).
 - `sync-no-budget` takes the place of every screen while the server answers `no_budget`. While the
   file is downloaded its title is "Getting your budget" and its sentence "The main server has it, and
   it is on its way. This can take a minute.", without buttons. For a reason of needs attention it has
-  that reason and what to do.
+  that reason and what to do, and never that changes are kept here: none can be made without a budget.
 
 ## Keyboard
 

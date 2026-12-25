@@ -87,7 +87,9 @@ One word per thing, in the interface, the API, MCP and the command line.
 ### The words of syncing
 
 What a person reads about syncing is written once, by the server, and is the same in the app, over MCP
-and in the command line. The mocks are named in [`design/DESIGN.md`](design/DESIGN.md#syncing).
+and in the command line. The mocks are named in [`design/DESIGN.md`](design/DESIGN.md#syncing). A
+sentence is true in every state it can be shown in, and promises nothing that depends on something
+else.
 
 `text` and `next` of `get_sync`. The sidebar shows `text`, with "Needs attention" over it when that is
 the state. Settings shows both.
@@ -96,35 +98,77 @@ the state. Settings shows both.
 |---|---|---|
 | `connected` | Up to date | |
 | `syncing`, with changes to send | Sending 2 of 3 changes | |
+| `syncing`, with one change to send | Sending 1 change | |
+| `syncing`, nothing is sent yet, with a queue | Syncing, 3 changes queued | |
 | `syncing`, nothing to send | Getting the latest changes | |
 | `syncing`, the file is downloaded | Getting the whole budget | |
 | `offline` | Offline | |
 | `offline`, with a queue | Offline, 3 changes queued | |
-| `other_format`, older here | Kanz is older here than on the main server | Update Kanz on this computer. What you change is kept here and sent after that. |
-| `other_format`, older there | Kanz is older on the main server than here | Update Kanz on the main server. What you change is kept here and sent after that. |
-| `other_budget` | The main server has another budget | Make a file there with `kanz devices add`, connect again with it, and choose which budget to keep. What you change is kept here until then. |
-| `replaced`, on a copy | The main server was replaced | Another computer took its place, or it went back to a backup. Make a file with `kanz devices add` on the one that is the main server now, and connect again with it. What you change is kept here and sent after that. |
+| `other_format`, older here | Kanz is older here than on the main server | Update Kanz on this computer. What you change meanwhile is kept here. |
+| `other_format`, older there | Kanz is older on the main server than here | Update Kanz on the main server. What you change meanwhile is kept here. |
+| `other_budget` | The main server has another budget | Make a file there with `kanz devices add`, connect again with it, and choose which budget to keep. What you change meanwhile is kept here. |
+| `replaced`, on a copy | The main server has changed | Another computer took its place, or its budget was put back to an earlier day. Make a file with `kanz devices add` on the computer that is the main server now, and connect again with it. What you change meanwhile is kept here. |
 | `replaced`, on the main server | This computer is not the main server any more | You can look at the budget here, and change nothing. Make a file with `kanz devices add` on the new main server, and connect with it. |
-| `disk_full`, here | The disk of this computer is full | Make room on it. Until then no change can be saved here. |
-| `disk_full`, there | The disk of the main server is full | Make room on the main server. What you change is kept here and sent after that. |
-| `revoked` | This computer has lost its access | It was taken away on the main server. Make a new file there with `kanz devices add`, and connect again with it. What you change is kept here and sent after that. |
-| `damaged` | The budget on the main server does not add up | Run `kanz check` on the main server. The budget here is as it was. What you change is kept here and sent after that. |
+| `disk_full`, here | The disk of this computer is full | Make room on it. No change can be made here until then. |
+| `disk_full`, there | The disk of the main server is full | Make room on the main server. What you change meanwhile is kept here. |
+| `revoked` | This computer has lost its access | Make a new file on the main server with `kanz devices add`, and connect again with it. What you change meanwhile is kept here. |
+| `damaged` | What came from the main server does not add up | Run `kanz check` on the main server. Once the budget adds up there, sync now. What you change meanwhile is kept here. |
 
-One of them is "1 change queued". While `offline`, Settings says under `text`, in words of its own:
-"The main server does not answer. Go on as usual: what you change is kept here and sent when it is
-back." and "Last synced today at 09:12." The line above it is "Has the budget" or "Has a copy of the
-budget", and a computer without a main server has "None. This computer works on its own".
+- One of them is "1 change queued".
+- **On a copy without a budget** `next` has "No change can be made here until the budget is here." in
+  the place of "What you change meanwhile is kept here.".
+- "Sync now" is the button, `sync_now` and `kanz sync now`. Kanz does not try again by itself after
+  `damaged`.
+- Words of Settings alone: while `offline`, under `text`, "The main server does not answer. Go on as
+  usual: what you change is kept here until it is back." and "Last synced today at 09:12." With a
+  queue and "Needs attention", "3 changes queued." comes before `next`.
+- The line above it is "Has the budget" or "Has a copy of the budget", and "Has the budget as it was"
+  on a main server that was replaced. A computer that is no copy has "This computer is the main
+  server", with copies or without. Backups are "One a day, the last 30 are kept" there, and "Made on
+  the main server" on a copy.
 
 `message` and `next` of `list_conflicts`, and the short words for it in the list:
 
 | `why` | In the list | `message` | `next` |
 |---|---|---|---|
-| `changed` | Changed twice | The same thing was changed twice. | Look at both, and keep one. |
-| `refused`, it would work now | Not in the budget | The main server did not take this change. | Keep mine to try again, or keep theirs to go on without it. |
-| `refused`, it would be refused again | Not possible yet | The refusal: There is one called Travel card already. | What to do first: Rename that one first. Then you can keep mine. |
-| `only_here` | Not in the budget | The budget does not have this change. | Keep mine to make it again, or keep theirs to go on without it. |
-| `unreadable`, a number that means nothing | Cannot be kept | What this change was about cannot be found any more. | If you still want it, make it again yourself. Then keep theirs, to take it off this list. |
+| `changed` | Changed twice | The same thing was changed twice. | Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it. |
+| `refused`, it would work now | Not in the budget | This change could not be made before. | Keep mine to try again, or keep theirs to go on without it. |
+| `only_here`, `theirs` is empty | Not in the budget | The budget does not have this change. | Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it. |
+| `only_here`, with `theirs` | Changed twice | The budget does not have this change, and the same thing was changed there too. | Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it. |
+| `unreadable`, a number that means nothing | Cannot be kept | What this change was about cannot be found any more. | If you still want it, make it again yourself. Then keep theirs to take it off this list. |
 | `unreadable`, the format | Cannot be kept | This version of Kanz cannot read this change. | The same |
+| `unreadable`, the input is gone | Cannot be kept | The budget does not have this change any more, and this computer did not keep what it needs to make it again. | The same |
+
+**When `choices` has no `mine`,** these take the place of the sentences above, for every `why` but
+`unreadable`. `cannot_keep` is what stands where the button was.
+
+| When | In the list | `message` | `next` | `cannot_keep` |
+|---|---|---|---|---|
+| It is refused, and something else has to be done first | Not possible now | The refusal: This transaction is deleted. | What to do, and the choice: Restore it first. Then keep mine, or keep theirs to go on without it. | It cannot be kept as the budget is now. When that changes, the choice is there again. |
+| The name is taken | Not possible now | There is one called Travel card already. | Rename that one first. Then keep mine, or keep theirs to go on without it. | The same |
+| It is refused, and its `next` asks for something else to be typed | Not possible now | The refusal | Make it again the way you want it. Then keep theirs to take this one off the list. | The same |
+| This main server was replaced | Not possible now | This computer is not the main server any more. | Connect it with the new main server, then choose. Or keep theirs to go on without it. | It can be kept again once this computer is connected. |
+| `unreadable` | Cannot be kept | As above | As above | It cannot be kept. |
+
+`then` of a later change under `with`. The name is the `did` of the other one.
+
+| When | `then` |
+|---|---|
+| It waits for this one alone | It is made with mine, and dropped with theirs. |
+| It waits for another one too | It also needs “Added the category Sports in Everyday”. It is made once you keep mine in both, and dropped once you keep theirs in one of them. |
+| The other one cannot be kept now | It also needs “Added the account Travel card, with 0.00”, which cannot be kept as the budget is now. It waits for that one after you keep mine, and is dropped once you keep theirs in one of them. |
+| The other one is `unreadable` | It also needs “Put −38.00 for Boulangerie in Eating out”, which cannot be kept. So it is not made, whatever you choose here. |
+| It has a reason of its own | It has a reason of its own to wait: The same thing was changed twice. It comes into this list after you keep mine, and is dropped with theirs. |
+| This one cannot be kept | It is dropped with theirs. |
+
+The answers and refusals of `settle_conflict`:
+
+| When | `message`, or `did` | `next` |
+|---|---|---|
+| Keep mine, and nothing is left to do | The budget has this already. Nothing was changed. | |
+| `stale`: something was changed there since the list was read | This conflict has changed. | Look at it again, then choose. |
+| It is settled already, and the change is in the budget | This conflict is settled already. | To take the change back, undo it in History. |
+| It came with the log, or is not a conflict | There is no such conflict any more. | Look at the list again. |
 
 The refusals of `connect_main`. Nothing has changed on this computer after any of them.
 
@@ -132,16 +176,34 @@ The refusals of `connect_main`. Nothing has changed on this computer after any o
 |---|---|---|
 | Any other file | This is not a file that `kanz devices add` made. | Choose the one it made on the main server. |
 | No answer | The main server does not answer. | See that it is on and on the same private network, then connect again. |
-| A wrong or revoked token | This file does not let this computer in any more. | Make a new one on the main server with `kanz devices add`. |
+| A wrong or revoked token | The main server does not accept this file. | Make a new one on the main server with `kanz devices add`. |
 | Another format, older here | Kanz is older here than on the main server. | Update Kanz on this computer, then connect again. |
 | Another format, older there | Kanz is older on the main server than here. | Update Kanz on the main server, then connect again. |
 | Not `current` | That computer is not the main server. | Make the file on the one that is. |
 | No budget there | There is no budget on the main server yet. | Start one there, or bring one with `kanz backups restore`, then connect again. |
-| The count here is higher | Both computers say that they are the main server. | Run `kanz promote` on the one that shall go on, then connect the other one to it. |
+| The count here is higher | Another computer has taken the place of that one as the main server. | Make the file on the computer that is the main server now. If it is this one, connect that computer to this one. |
 | The name of this machine | This file leads back to this computer, or to one that Kanz was copied to with its whole folder. | Start one of the two with an empty data folder, and keep the old folder. |
 | The disk here is full | The disk of this computer is full. | Make room on it, then connect again. |
 | The disk there is full | The disk of the main server is full. | Make room on the main server, then connect again. |
-| The download fails `check` | The budget on the main server does not add up. | Run `kanz check` on the main server, then connect again. |
+| The download fails `check` | What came from the main server does not add up. | Run `kanz check` on the main server, then connect again. |
+| `needs_choice`: another budget is here | This computer has another budget: 6 accounts and 668 changes, last changed today at 09:12. | To put the one of the main server in its place, connect with `replace`. The one that is here is kept in `backups/replaced-2026-12-15.db`. |
+| The same, and changes or conflicts wait | The same, and: 3 changes are queued and 2 conflicts are not settled. If you replace the budget, they are never sent and leave the list. | To have the 3 changes in this budget first, keep it and disconnect. To replace it, connect with `replace`. The one that is here is kept in `backups/replaced-2026-12-15.db`, without them. |
+
+The refusals of `disconnect_main`:
+
+| When | `message` | `next` |
+|---|---|---|
+| `needs_choice`: changes are queued | 3 changes are still queued. | To make them in the budget here and send them no more, disconnect with `even_if_queued`. One that does not fit comes up under Conflicts. |
+| `no_budget`: no budget here that can be read | The budget is not on this computer yet, so it cannot go on by itself. | Disconnect once the budget is here. |
+
+The refusals of any other write that come from syncing:
+
+| When | `message` | `next` |
+|---|---|---|
+| `disk_full`: the disk here is full | The disk of this computer is full, so nothing was changed. | Make room on it, then try again. |
+| `replaced`: this main server was replaced | This computer is not the main server any more, so nothing was changed. | Make a file with `kanz devices add` on the new main server, and connect with it. |
+| `no_budget`: a copy without its budget | The budget is not on this computer yet. | It comes by itself once the main server answers. When something is asked, the `next` of `get_sync`. |
+| Interest that the main server has not added yet (R33) | This interest is not final until the main server has added it. | Change it once this computer is up to date again. |
 
 ## Waves
 

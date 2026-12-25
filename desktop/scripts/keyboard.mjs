@@ -17,11 +17,28 @@ const LINES = 60;
 /** Runs in the page: what the walk asks of it. */
 function helpers() {
   const LIST = "[role=list], [role=group], section, main";
+  const USABLE = "a[href], button, input, select, textarea, [role=button], [role=combobox]";
   const nameOf = (element) => {
     const by = element.getAttribute("aria-labelledby")?.split(" ") ?? [];
     const texts = by.map((id) => document.getElementById(id)?.textContent);
     const label = element.getAttribute("aria-label") ?? element.labels?.[0]?.textContent;
     return (texts.join(" ") || label || element.textContent || "").trim().replace(/\s+/g, " ");
+  };
+
+  /**
+   * What the walk knows an element by. A long list draws only what is near the view, and hears of a
+   * scroll a frame late, so it may take a line out of the page and draw it again as another element.
+   * A line there is known by its place, and what is in the line by its place in it.
+   */
+  const lists = [];
+  const lineOf = (element) => element.closest("li[data-index]");
+  const numberOf = (element) => Number(lineOf(element)?.dataset.index);
+  const placeOf = (element) => {
+    const line = lineOf(element);
+    if (!line) return element;
+    if (!lists.includes(line.parentElement)) lists.push(line.parentElement);
+    const inLine = [...line.querySelectorAll(USABLE)].indexOf(element);
+    return `${lists.indexOf(line.parentElement)} ${numberOf(element)} ${inLine}`;
   };
 
   /** How an element and what is around it are drawn: one of these shows the focus. */
@@ -80,8 +97,11 @@ function helpers() {
     element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
 
   window.walk = {
-    stops: new Set(),
+    /** What had the focus, by its place, as the element it was the last time. */
+    stops: new Map(),
     longLists: new Set(),
+    /** The lines that the arrows went past. They may not be drawn any more when it is asked. */
+    passed: [],
 
     /** The next Tab goes to the first stop of the page, or of the dialog that is open. */
     start() {
@@ -90,8 +110,9 @@ function helpers() {
       (document.querySelector("dialog[open]") ?? document.body).prepend(mark);
       mark.focus();
       mark.remove();
-      this.stops = new Set();
+      this.stops = new Map();
       this.longLists = new Set();
+      this.passed = [];
       this.last = undefined;
     },
 
@@ -102,22 +123,36 @@ function helpers() {
 
     /** Back to where the arrows started, so that Tab goes on from there. */
     back(name) {
-      const named = [...this.stops].filter((one) => one.isConnected && nameOf(one) === name);
-      named[0]?.focus({ focusVisible: true, preventScroll: true });
-      this.last = named[0];
+      const drawnNow = [...this.stops.values()].filter((one) => one.isConnected);
+      const named = drawnNow.find((one) => nameOf(one) === name);
+      named?.focus({ focusVisible: true, preventScroll: true });
+      this.last = named && placeOf(named);
+    },
+
+    /** The same as `stop`, after an arrow that goes down by one line. */
+    down() {
+      const from = this.lastLine;
+      const stop = this.stop();
+      for (let line = from + 1; line < this.lastLine; line += 1) {
+        this.passed.push(`line ${line + 1}, before ${stop.name}`);
+      }
+      return stop;
     },
 
     /** What has the focus now, and whether it is where it was. Nothing when it left the page. */
     stop() {
       const element = document.activeElement;
       if (!element || element === document.body) return undefined;
-      const isSame = element === this.last;
-      this.last = element;
-      if (isSame || this.stops.has(element)) {
+      const place = placeOf(element);
+      const isSame = place === this.last;
+      const wasSeen = this.stops.has(place);
+      this.last = place;
+      this.lastLine = numberOf(element);
+      this.stops.set(place, element);
+      if (isSame || wasSeen) {
         const isAmount = element.hasAttribute("data-assigned");
         return { isSame, isSeen: true, isAmount, name: nameOf(element) };
       }
-      this.stops.add(element);
       const box = element.getBoundingClientRect();
       const focused = drawn(element);
       element.blur();
@@ -140,19 +175,20 @@ function helpers() {
 
     /** What can be used with the pointer and was not reached. */
     missed() {
-      const usable = "a[href], button, input, select, textarea, [role=button], [role=combobox]";
+      const wasReached = (element) => this.stops.has(placeOf(element));
       const isMissed = (element) => {
-        if (this.stops.has(element) || element.disabled || !isSeen(element)) return false;
+        if (wasReached(element) || element.disabled || !isSeen(element)) return false;
         // One of a set has the focus, and the arrows choose another.
         if (element.type === "radio") return false;
         const inLong = [...this.longLists].some((list) => list?.contains(element));
         if (inLong && element.tabIndex === -1) return false;
         // Space chooses the line that has the focus, and Enter opens a change with its Undo.
         const line = element.closest("li")?.querySelector("[data-row]");
-        return !(element.tabIndex === -1 && line && line !== element && this.stops.has(line));
+        return !(element.tabIndex === -1 && line && line !== element && wasReached(line));
       };
       const within = document.querySelector("dialog[open]") ?? document;
-      return [...within.querySelectorAll(usable)].filter(isMissed).map(nameOf);
+      const missed = [...within.querySelectorAll(USABLE)].filter(isMissed).map(nameOf);
+      return [...missed, ...this.passed];
     },
 
     /** The texts that are too faint, each once. */
@@ -190,7 +226,7 @@ async function goDown(page, { arrows, name }, note, isAmongAmounts = false) {
   let moves = 0;
   for (; moves < LINES; moves += 1) {
     await page.keyboard.press(arrows);
-    const next = await page.evaluate(() => window.walk.stop());
+    const next = await page.evaluate(() => window.walk.down());
     if (next.isSame) break;
     if (!next.isSeen) note(next);
     if (!isAmongAmounts) continue;
@@ -319,7 +355,13 @@ async function settle(page) {
   let before;
   for (let same = 0; same < 2; ) {
     await page.waitForTimeout(40);
-    const now = await page.evaluate(() => document.body.innerHTML);
+    // A slow frame may take longer than that, and what it draws is in the page after it.
+    const now = await page.evaluate(async () => {
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      await frame();
+      await frame();
+      return document.body.innerHTML;
+    });
     same = now === before ? same + 1 : 0;
     before = now;
   }
@@ -347,10 +389,10 @@ async function onAnApp(prepare, walk) {
   }
 }
 
-/** Every screen of the sample budget. */
-async function everyScreen(page) {
+/** Goes through screens of the sample budget, one after the other. */
+async function goThroughAll(page, screens) {
   const wrong = [];
-  for (const [name, address, ...keys] of SCREENS) {
+  for (const [name, address, ...keys] of screens) {
     for (const key of keys) {
       await press(page, key);
       await settle(page);
@@ -363,13 +405,56 @@ async function everyScreen(page) {
   return wrong;
 }
 
+/** Has the page hear of each scroll so many milliseconds late, as when its frames are slow. */
+const scrollLate = (page, late) =>
+  page.evaluate((ms) => {
+    window.late = ms;
+    if (window.isLate) return;
+    window.isLate = true;
+    const hold = (event) => {
+      if (!event.isTrusted) return;
+      event.stopImmediatePropagation();
+      const { target } = event;
+      setTimeout(() => target.dispatchEvent(new Event("scroll")), window.late);
+    };
+    addEventListener("scroll", hold, { capture: true });
+  }, late);
+
+/** Has the arrow that comes to one line of a long list go on to the next. */
+const skipALine = (page, line) =>
+  page.evaluate((skipped) => {
+    addEventListener("keydown", (event) => {
+      const at = document.activeElement?.closest("li")?.dataset.index;
+      if (!event.isTrusted || event.key !== "ArrowDown" || at !== skipped) return;
+      const again = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true });
+      document.activeElement.dispatchEvent(again);
+    });
+  }, String(line));
+
+/** The walk itself: it reaches every line also when frames are slow, and finds one that is not. */
+async function slowFrames(page) {
+  const lists = SCREENS.filter(([name]) => /^(Spending|Spending, with a t.*|History)$/.test(name));
+  const wrong = [];
+  for (const late of [60, 250]) {
+    await scrollLate(page, late);
+    const found = await goThroughAll(page, lists);
+    wrong.push(...found.map((one) => `${late} ms late: ${one}`));
+    await page.keyboard.press("Escape");
+  }
+  await skipALine(page, 3);
+  const found = await goThroughAll(page, lists.slice(0, 1));
+  assert.match(found.join("\n"), /^Spending: not reached: line 4, before /m);
+  return wrong;
+}
+
 export async function keyboard() {
   const seed = (data) => {
     const seeded = spawnSync(kanz, ["seed", "--data-dir", data]);
     assert.equal(seeded.status, 0, String(seeded.stderr));
   };
   await Promise.all([
-    onAnApp(seed, everyScreen),
+    onAnApp(seed, (page) => goThroughAll(page, SCREENS)),
+    onAnApp(seed, slowFrames),
     onAnApp(
       () => {},
       (page) => goThrough(page, "First run"),

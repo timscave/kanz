@@ -93,6 +93,9 @@ A package reads only the last one.
   - `keyboard.mjs` goes over every screen with the keys alone: Tab and the arrows reach all that can
     be used, what has the focus shows it and has a name, and no text is under the contrast of WCAG AA.
     Amounts that are zero and what cannot be used are left out. A new screen is added to its table.
+    A line of a long list is known by its place, since the list may draw it again as another element.
+    The walk is tried itself on Spending and History: with the scrolls heard late, as when frames are
+    slow, and with an arrow that skips a line, which it has to find.
   - `month.mjs` is a month of budgeting from an empty budget, over three days, with nothing but what
     is on the screen. `assistant.mjs` asks for the same through `kanz mcp`, and both end with the same
     figures.

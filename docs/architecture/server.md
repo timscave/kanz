@@ -321,10 +321,16 @@ and no command does it yet: it is for a copy that has to work while its main ser
   the old file comes after it and nothing of the new one before it.
 - **The old file is closed** when its last reader has ended, and only then does the swap return.
 - **A swap that fails** changed nothing. All that can fail is done before: the new file is another
-  one, is there, can be read, and has its interest of the day.
+  one, is there, can be read, has its interest of the day, and knows the devices.
 
-The connected apps and the admin log are in `queue.db` and belong to the machine, whichever file is
-served. A swap lets nobody in and shuts nobody out. The owner's token is of the launch, and stays.
+The connected apps, the devices and the admin log are in `queue.db` and belong to the machine,
+whichever file is served. A swap lets nobody in and shuts nobody out. The owner's token is of the
+launch, and stays. A connection of a device goes on as that of the same device, and closes when it is
+revoked, whichever file was served when it began.
+
+Each open budget has the hashes of the devices in memory. The next file was opened a while ago, so it
+reads them again once the swap has its turn: from there on nobody can be let in or revoked before the
+change. Who is let in is asked of `queue.db` each time, so an old hash in memory lets nobody in.
 
 `based_on` is a version too, and is compared with the changes of the file that is served.
 
@@ -380,9 +386,9 @@ second file in the folder to that yet: it comes with
 [#119](https://github.com/timscave/kanz/issues/119), before anything swaps a file.
 
 `kanz backups restore <date>` restores one when no server runs. The budget it replaces goes to
-`backups/replaced-…`, whatever state it is in. The connected apps are not in a backup, so they stay
-as they are: one that was let in is let in, and one that was revoked stays out. In an empty data
-directory it brings the budget and no app. A file that does not add up or is no budget is refused,
+`backups/replaced-…`, whatever state it is in. The connected apps and the devices are not in a backup,
+so they stay as they are: one that was let in is let in, and one that was revoked stays out. In an
+empty data directory it brings the budget and none of them. A file that does not add up or is no budget is refused,
 and so is the backup of another budget where one was started. [The store](store.md#queuedb) says how
 the file is replaced.
 
@@ -391,19 +397,22 @@ the file is replaced.
 - `crates/kanz-api/tests/api.rs`: every route against every kind of token, the document, two
   clients that follow each other, a stale write, limits, export, backups.
 - `crates/kanz-api/tests/network.rs`: the table of who each route is for, held against every kind of
-  token on both listeners. A device that is revoked, also while its writes wait, 600 writes at once
+  token on both listeners, also a device that is in `queue.db` from before. A device that is revoked,
+  also while its writes wait, one that is let in or revoked around a swap, 600 writes at once
   beside a read on this computer, a flood of wrong tokens beside a device, those who say nothing or
   come from outside, a server that stops. All of it at `127.0.0.1`.
 - `crates/kanz-commands/tests/revoked.rs`: 60 writes that wait while the one who sent them is revoked,
-  for each kind of token.
+  for each kind of token, and a budget that was opened before that.
 - `crates/kanz-api/tests/swap.rs`: 1 000 swaps under reads and writes, who waits for a swap, what
   the clients get, the files that stay open, a swap that fails.
 - `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample. On the machine
   this was written on, reads take 0.1 to 3.7 ms, writes 1 to 2.3 ms, a six-month report 0.9 ms, the
   snapshot 4.8 ms, opening the file 150 ms and changing to another file 2.8 ms.
 - `crates/kanz/tests/commands.rs`: the lock, stopping, a server that was killed.
-- `crates/kanz/tests/update.rs`: the first command after an update from 0.2.0, cut at every step.
-- `crates/kanz-commands/tests/restore.rs`: what a restored backup changes, and which are refused.
+- `crates/kanz/tests/update.rs`: the first command after an update from 0.2.0, cut at every step, and
+  who gets in after it, after going back and after a restored backup.
+- `crates/kanz-commands/tests/restore.rs`: what a restored backup changes, who is let in after it, and
+  which are refused.
 - `crates/kanz/tests/devices.rs`: the addresses that are refused, the file of a device, where its token
   is not, an address that something else has first, and an answer that is lost.
 - `crates/kanz/tests/versions.rs`: a server of another version, and the writes it had when it was asked

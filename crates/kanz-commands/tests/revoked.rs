@@ -146,6 +146,50 @@ fn whoever_was_revoked_is_refused_at_every_write() {
     assert_eq!((commands.budget().version, logged(&commands)), before);
 }
 
+/// R3: the apps are those of the machine, whichever budget is open. What a budget knew when it was
+/// opened says nothing of who was revoked since.
+#[test]
+fn a_budget_that_was_opened_before_asks_the_machine() {
+    let folder = tempfile::tempdir().unwrap();
+    let open = |name| sample::seed(&folder.path().join(name), TimeZone::UTC).unwrap();
+    let (first, next) = (open("kanz.db"), open("next.db"));
+    first.connect("First", "token").unwrap();
+    for kind in ["device", "token", "mcp"] {
+        let (id, caller) = connection(&first, kind);
+        for number in 4..8 {
+            asks_for(&next, caller, number).unwrap();
+        }
+        revoke(&first, id, caller);
+        let before = (next.budget().version, logged(&next));
+        for number in 0..8 {
+            let refused = asks_for(&next, caller, number).unwrap_err();
+            assert_eq!(refused.code, Code::Unauthorized, "{number} of a {kind}");
+        }
+        assert_eq!((next.budget().version, logged(&next)), before, "{kind}");
+    }
+}
+
+/// A budget has the devices in memory for those who are not let in. It reads them again before it is
+/// served.
+#[test]
+fn a_budget_that_was_opened_before_reads_the_devices_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let open = |name| sample::seed(&folder.path().join(name), TimeZone::UTC).unwrap();
+    let first = open("kanz.db");
+    let add = |name, hash: &str| first.add_device(name, hash).unwrap().device;
+    let hashes = ["1", "2", "3"].map(|digit| digit.repeat(64));
+    add("Before", &hashes[0]);
+    let lost = add("Lost", &hashes[1]);
+    let next = open("next.db");
+    add("Later", &hashes[2]);
+    ask(&first, "revoke_device", json!({"device": lost}), Who::Owner).unwrap();
+    next.read_devices().unwrap();
+    for commands in [&first, &next, &open("last.db")] {
+        let known = hashes.each_ref().map(|hash| commands.knows_device(hash));
+        assert_eq!(known, [true, false, true]);
+    }
+}
+
 #[test]
 fn every_revocation_is_told_whatever_its_kind() {
     let folder = tempfile::tempdir().unwrap();

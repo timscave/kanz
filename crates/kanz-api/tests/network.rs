@@ -6,6 +6,7 @@ mod common;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use common::{Server, TOKEN, device, last_answer, request};
 use jiff::tz::TimeZone;
-use kanz_commands::{new_device_token, new_token, sample};
+use kanz_commands::{Clock, Commands, Limits, new_device_token, new_token, sample, token_hash};
 use serde_json::{Value, json};
 
 /// The budget: for everyone who has a token.
@@ -371,9 +372,9 @@ fn a_revoked_device_is_out_at_once_and_its_stream_ends() {
     let get = |path, token: &str| request("GET", path, Some(&bearer(token)), "");
     let revoke = |id| server.send("DELETE", &format!("/v1/admin/devices/{id}"), &Value::Null);
 
-    let round = |commands: &kanz_commands::Commands| {
+    let round = |commands: &Commands| {
         let (id, token) = device(commands, "Laptop");
-        let (_, other) = device(commands, "Desk");
+        let (other_id, other) = device(commands, "Desk");
         let (mut stream, mut waits, mut stays) = (open(), open(), open());
         assert_eq!(stream.ask(&get("/v1/events", &token)), Some(200));
         assert_eq!(waits.ask(&get("/v1/overview", &token)), Some(200));
@@ -390,24 +391,142 @@ fn a_revoked_device_is_out_at_once_and_its_stream_ends() {
             true
         }) {}
         stays.0.set_read_timeout(Some(SECOND * 20)).unwrap();
-        (token, stays)
+        (other_id, other, stays)
     };
-    let (_, mut before) = round(&server.commands);
+    let (desk, token, mut before) = round(&server.commands);
 
-    // In another budget the tokens of this one are no good, and its own can be revoked.
+    // With another file of this machine the stream is over, and its connection carries the next
+    // request of the same device.
     let next = Arc::new(sample::seed(&server.place("next.db"), TimeZone::UTC).unwrap());
-    let (_, token) = device(&server.commands, "Of the first");
     server.swap(Arc::clone(&next)).unwrap();
     let mut rest = Vec::new();
-    // The stream is over, and its connection can carry the next request.
     while !rest.ends_with(b"\r\n0\r\n\r\n") {
         let mut byte = [0];
         before.0.read_exact(&mut byte).unwrap();
         rest.push(byte[0]);
     }
     assert!(String::from_utf8(rest).unwrap().contains("event: restart"));
+    assert_eq!(before.ask(&get("/v1/events", &token)), Some(200));
+    // Revoking it now ends what it opened while the first file was served.
+    revoke(desk);
+    assert!(before.closes_in() < SECOND);
     assert_eq!(open().ask(&get("/v1/overview", &token)), Some(401));
     round(&next);
+}
+
+/// Asks on a new connection of the network. The status.
+fn asks(server: &Server, network: SocketAddr, token: &str) -> u16 {
+    let get = request("GET", "/v1/overview", Some(&bearer(token)), "");
+    last_answer(server.connect(another(), network), &get).0
+}
+
+fn again(path: &Path) -> Arc<Commands> {
+    let clock = Clock::fixed(TimeZone::UTC, 0);
+    clock.set("2026-12-15".parse().unwrap(), 9, 0);
+    Arc::new(Commands::open(path, clock, Limits::default()).unwrap())
+}
+
+/// The devices are those of the machine, whichever file is served (R3).
+#[test]
+fn a_device_gets_in_whichever_file_is_served() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let revoke = |id| server.send("DELETE", &format!("/v1/admin/devices/{id}"), &Value::Null);
+    let (first_id, first) = device(&server.commands, "First");
+    let (lost_id, lost) = device(&server.commands, "Lost");
+    let next = Arc::new(sample::seed(&server.place("next.db"), TimeZone::UTC).unwrap());
+    // What the next file did not see when it was opened.
+    let (_, later) = device(&server.commands, "Later");
+    revoke(lost_id);
+    let all = |tokens: [&str; 4]| tokens.map(|token| asks(&server, network, token));
+    let last = new_device_token();
+    let tokens = [&*first, &*later, &*lost, &*last];
+    assert_eq!(all(tokens), [200, 200, 401, 401]);
+    server.swap(next).unwrap();
+    assert_eq!(all(tokens), [200, 200, 401, 401]);
+
+    // And back to the first one, which is open since the beginning.
+    revoke(first_id);
+    let body = json!({"name": "Last", "token_hash": token_hash(&last)});
+    server.send("POST", "/v1/admin/devices", &body);
+    assert_eq!(all(tokens), [401, 200, 401, 200]);
+    server.swap(Arc::clone(&server.commands)).unwrap();
+    assert_eq!(all(tokens), [401, 200, 401, 200]);
+    server.swap(again(&server.place("next.db"))).unwrap();
+    assert_eq!(all(tokens), [401, 200, 401, 200]);
+}
+
+#[test]
+fn a_device_that_is_let_in_while_a_swap_waits_gets_in_after_it() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let next = Arc::new(sample::seed(&server.place("next.db"), TimeZone::UTC).unwrap());
+    let token = new_device_token();
+    let body = json!({"name": "Laptop", "token_hash": token_hash(&token)});
+    thread::scope(|scope| {
+        // The owner's request has its turn already, and the swap is ready for the change.
+        let busy = server.commands.machine();
+        let adds = scope.spawn(|| server.send("POST", "/v1/admin/devices", &body));
+        thread::sleep(SECOND / 5);
+        let swap = scope.spawn(|| server.swap(next));
+        thread::sleep(SECOND / 2);
+        assert!(!adds.is_finished() && !swap.is_finished());
+        drop(busy);
+        adds.join().unwrap();
+        swap.join().unwrap().unwrap();
+    });
+    assert_eq!(asks(&server, network, &token), 200);
+}
+
+/// A device that is in `queue.db` from before, also one that this version did not make. Here it is
+/// nobody: no script, and not even somebody who was seen.
+#[test]
+fn a_device_in_the_file_of_the_machine_is_nobody_on_this_computer() {
+    let (token, odd) = (new_device_token(), new_token());
+    let server = Server::on(|path| {
+        let commands = sample::seed(path, TimeZone::UTC).unwrap();
+        for token in [&token, &odd] {
+            let machine = commands.machine();
+            let hash = token_hash(token);
+            machine
+                .add_connection("Laptop", "device", &hash, 1)
+                .unwrap();
+        }
+        drop(commands);
+        sample::seed(&path.with_file_name("other.db"), TimeZone::UTC).unwrap()
+    });
+    let (network, _) = server.open_to_devices();
+    let kinds = || {
+        let all = kanz_store::connections(&server.commands.machine()).unwrap();
+        let all = all.into_iter().map(|one| (one.kind, one.last_used));
+        all.collect::<Vec<_>>()
+    };
+    let never_used = vec![("device".to_owned(), None); 2];
+    assert_eq!(kinds(), never_used);
+    let version = server.commands.budget().version;
+    let wrong = new_device_token();
+    let here = |token: &str, method, path, body: &Value| {
+        let sent = request(method, path, Some(&bearer(token)), &body.to_string());
+        undated(&last_answer(server.connect(another(), server.here()), &sent).1)
+    };
+    let assign = json!({"category": "Fuel", "add": 1});
+    for (method, path) in [
+        ("GET", "/v1/overview"),
+        ("GET", "/v1/events"),
+        ("POST", "/v1/assign"),
+        ("GET", "/v1/admin/status"),
+    ] {
+        let unknown = here(&wrong, method, path, &assign);
+        assert!(unknown.starts_with("HTTP/1.1 401 "), "{unknown}");
+        for token in [&token, &odd] {
+            assert_eq!(here(token, method, path, &assign), unknown, "{path}");
+        }
+    }
+    assert_eq!(server.commands.budget().version, version);
+    assert_eq!(kinds(), never_used);
+    // On the network it is the one it was made for, when its token has the form of one.
+    assert_eq!(asks(&server, network, &token), 200);
+    assert_eq!(asks(&server, network, &odd), 401);
 }
 
 #[test]

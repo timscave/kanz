@@ -164,6 +164,9 @@ impl Served {
         .await?;
         let old = {
             let _alone = self.turns.write().await;
+            // Until now somebody could be let in while the old file was served.
+            let made_ready = Arc::clone(&next);
+            away(move || made_ready.read_devices()).await?;
             // Nothing is waited for from here to the end of the block, so that it happens whole or
             // not at all, also when whoever asked for the swap gives it up.
             let mut current = self.current.write().unwrap_or_else(PoisonError::into_inner);

@@ -2,6 +2,8 @@
 //! belong to the machine and are in its `queue.db`, outside the change log, so they cannot be
 //! undone. The operations of `ADMIN` in `kanz-commands` reach them.
 
+use std::ops::RangeInclusive;
+
 use kanz_core::Id;
 use rusqlite::{Row, params};
 
@@ -25,6 +27,14 @@ const DEVICE: &str = "device";
 /// Devices have the numbers above this one. An assistant sees the numbers of the apps, and one that
 /// is missing there would say that there is a device.
 const NO_DEVICE: Id = 1_000_000;
+
+/// The numbers that one of this kind can get.
+pub(crate) fn numbers_of(kind: &str) -> RangeInclusive<Id> {
+    match kind {
+        DEVICE => NO_DEVICE + 1..=Id::MAX,
+        _ => 1..=NO_DEVICE,
+    }
+}
 
 const CONNECTED: &str = "SELECT id, name, kind, created, last_used, revoked FROM connections";
 
@@ -105,16 +115,13 @@ pub fn admin_log(machine: &Machine, limit: u32) -> Result<Vec<AdminEntry>> {
 
 impl Machine {
     pub fn add_connection(&self, name: &str, kind: &str, token_hash: &str, at: i64) -> Result<Id> {
-        let (after, last) = match kind {
-            DEVICE => (NO_DEVICE, Id::MAX),
-            _ => (0, NO_DEVICE),
-        };
+        let numbers = numbers_of(kind);
         self.with(|sql| {
             sql.execute(
                 "INSERT INTO connections (id, name, kind, token_hash, created)
-                 SELECT coalesce(max(id), ?5) + 1, ?1, ?2, ?3, ?4 FROM connections
-                 WHERE id > ?5 AND id <= ?6",
-                params![name, kind, token_hash, at, after, last],
+                 SELECT coalesce(max(id) + 1, ?5), ?1, ?2, ?3, ?4 FROM connections
+                 WHERE id BETWEEN ?5 AND ?6",
+                params![name, kind, token_hash, at, numbers.start(), numbers.end()],
             )?;
             Ok(sql.last_insert_rowid())
         })

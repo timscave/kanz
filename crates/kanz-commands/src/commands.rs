@@ -188,9 +188,7 @@ impl Commands {
     /// Opens the budget file of this machine and its `queue.db`, and makes them when there are none.
     pub fn open(path: &Path, clock: Clock, limits: Limits) -> Result<Self, Problem> {
         let (machine, store) = open_here(path, &clock.now().name()).map_err(problem)?;
-        let devices = device_hashes(&machine).map_err(problem)?;
-        let devices = devices.into_iter().collect();
-        Ok(Self {
+        let opened = Self {
             path: path.to_owned(),
             clock,
             limits: RwLock::new(limits),
@@ -204,10 +202,12 @@ impl Commands {
             readers: Mutex::new(Vec::new()),
             follower: RwLock::new(None),
             when_revoked: RwLock::new(None),
-            devices: RwLock::new(devices),
+            devices: RwLock::default(),
             looked: Mutex::new(None),
             backing_up: Mutex::new(()),
-        })
+        };
+        opened.read_devices()?;
+        Ok(opened)
     }
 
     pub fn path(&self) -> &Path {
@@ -297,6 +297,16 @@ impl Commands {
             told(id);
         }
         Ok(true)
+    }
+
+    /// Reads who the devices are. They are those of the machine, so a budget that was opened while
+    /// another one was served has to ask again when its turn comes.
+    pub fn read_devices(&self) -> Result<(), Problem> {
+        let machine = self.machine();
+        let found = device_hashes(&machine).map_err(problem)?;
+        let mut devices = self.devices.write().unwrap_or_else(PoisonError::into_inner);
+        *devices = found.into_iter().collect();
+        Ok(())
     }
 
     /// Notes the token of a device that was let in.

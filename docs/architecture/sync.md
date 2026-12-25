@@ -144,9 +144,10 @@ and lies beside a `queue.db` that is there already. What was done in 0.2.0 is ta
 
 1. In `kanz.db`, one transaction gives each app the number it has in `queue.db`. An app is the same
    when the token is, or the number and the second it was made. One that `queue.db` does not know
-   keeps its number when that is free and gets a new one when it is not. `connection_id` follows. A
-   number that is one app here and another one there means the one here before the other was made,
-   and the other after. It becomes null in that very second, and when nobody has it.
+   keeps its number when that is free and gets a new one of its kind when it is not: no app gets one
+   of the devices, which begin at 1 000 001. `connection_id` follows. A number that is one app here
+   and another one there means the one here before the other was made, and the other after. It
+   becomes null in that very second, and when nobody has it.
 2. In `queue.db`, one transaction adds the apps and the lines of the admin log that are new. An app
    that is revoked in either file is revoked. `history` becomes another text.
 

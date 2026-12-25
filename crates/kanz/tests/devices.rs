@@ -9,17 +9,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Stdio;
 
-use common::{Kanz, Said, Serving, ask_to_stop, ended, wait};
+use common::{Kanz, Said, Serving, ask_to_stop, ended, port, wait};
 use kanz_api::client::Client;
 use kanz_commands::operation;
 use kanz_ops::{Code, Problem};
 use serde_json::{Map, Value, json};
-
-/// A port that is free now.
-fn port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
-}
 
 fn settings(kanz: &Kanz, network: &str) {
     std::fs::write(kanz.file("kanz.toml"), format!("[network]\n{network}\n")).unwrap();

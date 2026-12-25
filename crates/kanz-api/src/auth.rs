@@ -249,7 +249,8 @@ pub(crate) async fn check(
     if let Some(place) = place {
         file = file.at(place);
     }
-    // Another file took its place meanwhile, and the token has to be one of that file.
+    // Another file took its place meanwhile. The token is one of the machine, whichever file is
+    // served, but it may have been revoked while the body came or the swap was waited for.
     if !file.is(&asked_of) {
         caller = match look(&file, request.headers()).await {
             Ok(caller) => caller,

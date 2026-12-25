@@ -52,9 +52,10 @@ parts of a split have a note of their own, the `memo` of a line.
 
 1. The fields every write takes (`dry_run`, `idempotency_key`, `reason`, `based_on`, `patch`) are
    taken out of its input.
-2. It waits for the store, and who asks is looked up again there. Whoever was revoked meanwhile is
-   refused, and nothing of theirs is written. `Commands::store_for` does it, for the operations on the
-   file too.
+2. It waits for the budget, and who asks is looked up again in `queue.db`. Whoever was revoked
+   meanwhile is refused, and nothing of theirs is written. `Commands::store_for` does it, and
+   `Commands::machine_for` for what changes only `queue.db`, which waits for no write. Where both are
+   held, the budget comes first.
 3. A key that was used for the same request answers with the first result. For another request it is
    refused.
 4. The write is planned. For a script the plan is held against its limits: 5 000.00 moved,

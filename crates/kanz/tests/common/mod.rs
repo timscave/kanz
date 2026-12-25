@@ -1,6 +1,7 @@
 //! Runs the `kanz` binary on a data directory of its own.
 #![allow(dead_code, unreachable_pub)]
 
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -45,6 +46,12 @@ impl Drop for Serving {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+/// A port that is free now, at 127.0.0.1.
+pub fn port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port()
 }
 
 /// Asks a process to stop, as the system does.

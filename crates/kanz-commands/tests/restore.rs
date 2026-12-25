@@ -4,7 +4,10 @@
 use std::path::{Path, PathBuf};
 
 use jiff::tz::TimeZone;
-use kanz_commands::{Caller, Clock, Commands, Limits, Restored, restore, sample};
+use kanz_commands::admin::admin;
+use kanz_commands::{
+    Caller, Clock, Commands, Door, Limits, Restored, Who, restore, sample, token_hash,
+};
 use kanz_ops::{Code, Problem};
 use kanz_store::{Standing, connections, copy_file};
 use rusqlite::Connection;
@@ -127,6 +130,63 @@ fn a_restored_backup_counts_more_and_is_another_history() {
     let third = commands.machine().standing().unwrap();
     assert_eq!(third.replaced, 2);
     assert!(![&first.history, &second.history].contains(&&third.history));
+}
+
+/// R3: the devices are not in a backup. Whoever was let in since is let in, and whoever was cut off
+/// since stays out, also with the number it had in the changes of the backup.
+#[test]
+fn a_restored_backup_changes_nothing_of_who_is_let_in() {
+    let folder = Folder::sample();
+    let commands = folder.open();
+    let add = |commands: &Commands, name| {
+        let hash = token_hash(name);
+        Who::Device(commands.add_device(name, &hash).unwrap().device)
+    };
+    let write = |commands: &Commands, who| {
+        let input = json!({"category": "Fuel", "add": 1});
+        let door = Door::Api;
+        commands.call("assign", input, Caller { door, who })
+    };
+    let (kept, lost) = (add(&commands, "Laptop"), add(&commands, "Lost"));
+    write(&commands, kept).unwrap();
+    write(&commands, lost).unwrap();
+    let backup = folder.backup();
+    let revoke = admin("revoke_device").unwrap().run;
+    let number = json!({"device": lost.connection()});
+    revoke(number, &commands, Who::Owner).unwrap();
+    let later = add(&commands, "Later");
+    drop(commands);
+
+    for backup in [
+        backup.clone(),
+        folder.restore(&backup).unwrap().kept.unwrap(),
+    ] {
+        folder.restore(&backup).unwrap();
+        let commands = folder.open();
+        let lets_in = |name| {
+            let hash = token_hash(name);
+            let who = commands.connected(&hash, |_| true).unwrap();
+            assert_eq!(commands.knows_device(&hash), who.is_some(), "{name}");
+            who
+        };
+        let who = ["Laptop", "Later", "Lost"].map(lets_in);
+        assert_eq!(who, [Some(kept), Some(later), None]);
+        write(&commands, kept).unwrap();
+        write(&commands, later).unwrap();
+        let version = commands.budget().version;
+        let refused = write(&commands, lost).unwrap_err();
+        assert_eq!(refused.code, Code::Unauthorized);
+        assert_eq!(commands.budget().version, version);
+    }
+
+    // And another machine lets nobody in.
+    let other = Folder::empty();
+    other.restore(&backup).unwrap();
+    let there = other.open();
+    for name in ["Laptop", "Later", "Lost"] {
+        assert!(!there.knows_device(&token_hash(name)), "{name}");
+        assert_eq!(there.connected(&token_hash(name), |_| true).unwrap(), None);
+    }
 }
 
 #[test]

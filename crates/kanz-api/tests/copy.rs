@@ -602,6 +602,110 @@ fn only_a_device_of_this_budget_says_that_the_main_server_was_replaced() {
     assert_eq!(copy.told("/v1/copy/log?after=0", &[]), replaced);
     // An ordinary client of the network goes on.
     assert_eq!(copy.told("/v1/overview", &[]), (200, String::new()));
+
+    // Once it is the main server again, a log goes on as before.
+    let queue = Connection::open(server.commands.path().with_file_name("queue.db")).unwrap();
+    queue
+        .execute("UPDATE machine SET replaced = 1000", [])
+        .unwrap();
+    assert!(copy.hello().current);
+    let mut log = copy.follow(version, &stamp);
+    log.beats(2);
+}
+
+/// One header that cannot be read takes nothing from the others: hello is how a machine that was
+/// replaced finds out.
+#[test]
+fn hello_reads_each_header_by_itself() {
+    let (server, copy) = with_the_network();
+    let budget = server.commands.store().identity().to_owned();
+    let b = ("kanz-budget", &*budget);
+    let (f, r) = ("kanz-format", "kanz-replaced");
+    let cases: &[(Headers<'_>, i64)] = &[
+        (&[b, (f, "1"), (r, "x")], 0),
+        (&[b, b, (r, "9")], 0),
+        (&[b, (f, "x"), (r, "3")], 3),
+        (&[b, (f, "1"), (f, "1"), (r, "4")], 4),
+    ];
+    for (headers, count) in cases {
+        copy.hello_with("", headers);
+        assert_eq!(seen(&server), *count, "{headers:?}");
+    }
+}
+
+/// A server that is only there for a few calls stays for a copy, and one that wants to start again
+/// does not wait for it.
+#[test]
+fn a_copy_that_follows_is_of_use_and_keeps_no_update_waiting() {
+    let (server, copy) = with_the_network();
+    let (version, stamp) = last(&server.commands);
+    let mut log = copy.follow(version, &stamp);
+    let by_anyone = server
+        .runtime
+        .spawn(server.api.unused_by_anyone_for(SECOND));
+    let but_copies = server
+        .runtime
+        .spawn(server.api.unused_except_by_copies_for(SECOND));
+    log.beats(3);
+    assert!(but_copies.is_finished() && !by_anyone.is_finished());
+    drop(log);
+    until("nobody follows", || by_anyone.is_finished());
+
+    // A page counts for both, and each counts for itself.
+    let page = server.follow(None);
+    let by_anyone = server
+        .runtime
+        .spawn(server.api.unused_by_anyone_for(SECOND));
+    let but_copies = server
+        .runtime
+        .spawn(server.api.unused_except_by_copies_for(SECOND));
+    thread::sleep(SECOND * 3);
+    assert!(!but_copies.is_finished() && !by_anyone.is_finished());
+    drop(page);
+    until("nobody follows", || {
+        by_anyone.is_finished() && but_copies.is_finished()
+    });
+}
+
+/// What a copy gets when the history here is damaged: all that comes before, then a word that it is
+/// no use to come again.
+#[test]
+fn a_change_that_cannot_be_read_is_told_to_the_copy_and_the_owner() {
+    let (server, copy) = with_the_network();
+    let file = Connection::open(server.commands.path()).unwrap();
+    let damage = "UPDATE applications SET effect = '{\"month' WHERE version = 300";
+    assert_eq!(file.execute(damage, []).unwrap(), 1);
+    drop(file);
+    for _ in 0..2 {
+        let mut said = String::new();
+        let mut log = copy
+            .get("/v1/copy/log?after=0", &[])
+            .into_body()
+            .into_reader();
+        log.read_to_string(&mut said).unwrap();
+        assert_eq!(said.matches("event: change").count(), 299);
+        let (_, last) = said.rsplit_once("event: damaged\ndata: ").unwrap();
+        let problem: Value = serde_json::from_str(last.trim_end()).unwrap();
+        assert!(
+            problem["message"].as_str().unwrap().contains("version 300"),
+            "{problem}"
+        );
+        assert_eq!(problem["next"], "Run kanz check on the main server.");
+    }
+    // What comes after it goes on.
+    let mut log = copy.follow(300, &stamp_at(&server, 300));
+    assert_eq!(log.next().unwrap().version, 301);
+
+    let log = server.get("/v1/admin/log").to_string();
+    assert_eq!(log.matches("from version 300 on").count(), 1, "{log}");
+    let found = server.commands.check().unwrap();
+    assert_eq!(found, ["Version 300 of the history cannot be read."]);
+}
+
+fn stamp_at(server: &Server, version: u64) -> String {
+    let store = server.commands.store();
+    let origin = kanz_store::log::origin(store.connection(), version).unwrap();
+    origin.unwrap().stamp
 }
 
 #[test]
@@ -913,15 +1017,21 @@ fn many_logs_leave_every_place_free() {
 #[test]
 fn what_a_crash_left_is_removed() {
     let (server, copy) = with_the_network();
-    let left = sending_file(server.commands.path());
-    let mine = tempfile::tempdir().unwrap();
-    std::fs::write(&left, b"half of it").unwrap();
-    copy.download(&mine.path().join("kanz.db"));
-    assert!(!left.exists(), "by the next download");
-    std::fs::write(&left, b"half of it").unwrap();
     let path = server.commands.path().to_owned();
+    let first = path.with_file_name("kanz.db.sending-first");
+    let left = [sending_file(&path), first];
+    let crash = || {
+        left.iter()
+            .for_each(|one| std::fs::write(one, b"half of it").unwrap())
+    };
+    let is_left = || left.iter().any(|one| one.exists());
+    let mine = tempfile::tempdir().unwrap();
+    crash();
+    copy.download(&mine.path().join("kanz.db"));
+    assert!(!is_left(), "by the next download");
+    crash();
     drop(open(&path));
-    assert!(!left.exists(), "by the next start");
+    assert!(!is_left(), "by the next start");
 }
 
 fn find(content: &[u8], text: &[u8]) -> bool {

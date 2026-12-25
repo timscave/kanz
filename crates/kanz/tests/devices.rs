@@ -417,8 +417,16 @@ fn a_main_server_without_room_says_so() {
     );
     kanz.ask(&["devices", "add", "Laptop", "--to", "laptop.kanz"]);
     let token = Laptop::with(&kanz.data().with_file_name("laptop.kanz")).token;
-    // In blocks of 512 or of 1024 bytes, whichever shell it is.
-    for (blocks, hello) in [(8192, 200), (512, 507)] {
+    // In blocks of 512 bytes. What is made needs the size of the budget twice and 16 MB more. The first
+    // limit has room for that, and the second for the 16 MB and one and a half of the two.
+    let size = std::fs::metadata(kanz.file("kanz.db")).unwrap().len();
+    let blocks = |more: u64| ((16 << 20) + more) / 512;
+    let limits = [
+        (blocks(size * 4), 200, 200),
+        (blocks(size * 3 / 2), 507, 200),
+        (512, 507, 507),
+    ];
+    for (blocks, file, hello) in limits {
         let serve = kanz.command(&["serve"]);
         let limited = format!("trap '' XFSZ; ulimit -f {blocks}; exec \"$0\" \"$@\"");
         let mut command = std::process::Command::new("sh");
@@ -442,11 +450,12 @@ fn a_main_server_without_room_says_so() {
             assert!(refusal["next"].is_string(), "{refusal}");
         };
         wait(|| gets(port, &token, "/v1/overview").0 == 200);
-        full("/v1/copy/file");
-        if hello == 507 {
-            full("/v1/copy/hello");
-        } else {
-            assert_eq!(gets(port, &token, "/v1/copy/hello").0, hello);
+        for (path, status) in [("/v1/copy/file", file), ("/v1/copy/hello", hello)] {
+            if status == 507 {
+                full(path);
+            } else {
+                assert_eq!(gets(port, &token, path).0, status, "{path}, {blocks}");
+            }
         }
         let names = std::fs::read_dir(kanz.data()).unwrap();
         for name in names.map(|file| file.unwrap().file_name().into_string().unwrap()) {

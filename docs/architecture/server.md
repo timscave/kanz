@@ -252,6 +252,10 @@ is in [syncing](sync.md#between-the-two-servers).
   for a copy that is slow, and nothing is missed. While it waits it does not have the file. All logs
   together have 4 places to read in, apart from the 16 for requests: each change wakes all of them, and
   no request may be refused for that.
+- A copy that follows the log, or gets the file, keeps a server up that stops when nobody needs it
+  (`Api::unused_by_anyone_for`). It does not hold up one that wants to start again, such as after an
+  update (`Api::unused_except_by_copies_for`).
+- A change that cannot be read ends the log with `event: damaged` and has a line in the admin log.
 - A download lets go of the budget before its first byte, and keeps its place for work until its last.
 - The system closes a connection of the network when nothing that was sent is taken for 30 seconds.
 

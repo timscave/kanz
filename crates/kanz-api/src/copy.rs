@@ -18,7 +18,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use flate2::Compression;
 use flate2::read::GzEncoder;
-use kanz_commands::{Commands, CopySays, Last};
+use kanz_commands::{Commands, CopySays, Last, LogPart};
 use kanz_core::Id;
 use kanz_ops::{Code, Problem};
 use kanz_store::Logged;
@@ -85,6 +85,16 @@ fn says(headers: &HeaderMap) -> Result<CopySays, Problem> {
     })
 }
 
+/// The same for hello, which refuses none: what cannot be read says nothing, and the others count.
+fn says_at_least(headers: &HeaderMap) -> CopySays {
+    let number = |name| number(headers, name).ok().flatten();
+    CopySays {
+        budget: header(headers, BUDGET).ok().flatten().map(str::to_owned),
+        format: number(FORMAT),
+        replaced: number(REPLACED),
+    }
+}
+
 /// Refuses a request of a copy that is not for this main server. Only for one of the network, with
 /// the token of a device: anywhere else these headers mean nothing.
 pub(crate) async fn check(
@@ -136,8 +146,7 @@ pub(crate) async fn hello(
 ) -> Result<Response, Refusal> {
     let query = query.as_deref();
     let last = last(field(query, "version"), field(query, "stamp"))?;
-    // What cannot be read says nothing.
-    let says = says(&headers).unwrap_or_default();
+    let says = says_at_least(&headers);
     let network = Arc::clone(&state.network);
     let hello = file
         .run(move |commands| commands.hello(&says, last.as_ref(), || network.is_replaced()))
@@ -145,11 +154,15 @@ pub(crate) async fn hello(
     Ok(json(&hello)?)
 }
 
-/// A file while it is packed, and the place for work of the request.
-type Packing = (GzEncoder<fs::File>, Option<Arc<Place>>);
+/// What a request keeps until its file is sent: its place for work, and a sign that the server is of
+/// use to somebody.
+type Kept = (Option<Arc<Place>>, watch::Receiver<u64>);
+
+/// A file while it is packed.
+type Packing = (GzEncoder<fs::File>, Kept);
 
 /// The next part of a file. An error ends the connection, so the copy sees that it is not whole.
-async fn pack((mut packed, place): Packing) -> io::Result<Option<(Bytes, Packing)>> {
+async fn pack((mut packed, kept): Packing) -> io::Result<Option<(Bytes, Packing)>> {
     let read = move || {
         let mut part = vec![0; PART];
         let bytes = packed.read(&mut part)?;
@@ -159,7 +172,7 @@ async fn pack((mut packed, place): Packing) -> io::Result<Option<(Bytes, Packing
     let (part, packed) = tokio::task::spawn_blocking(read)
         .await
         .map_err(io::Error::other)??;
-    Ok((!part.is_empty()).then(|| (part.into(), (packed, place))))
+    Ok((!part.is_empty()).then(|| (part.into(), (packed, kept))))
 }
 
 /// `GET /v1/copy/file`
@@ -167,10 +180,10 @@ pub(crate) async fn file(Extension(taken): Extension<Taken>) -> Result<Response,
     let made = taken.run(Commands::file_to_send).await?;
     // The budget is let go of before the first byte, so nothing here waits for a slow network. The
     // place is kept until the last one.
-    let place = taken.place();
+    let kept = (taken.place(), taken.events.versions());
     drop(taken);
     let packed = GzEncoder::new(made.file, Compression::default());
-    let parts = futures_util::stream::try_unfold((packed, place), pack);
+    let parts = futures_util::stream::try_unfold((packed, kept), pack);
     let head = [
         (CONTENT_TYPE.as_str(), "application/vnd.sqlite3".to_owned()),
         (CONTENT_ENCODING.as_str(), "gzip".to_owned()),
@@ -187,6 +200,8 @@ struct Follows {
     /// The last version that was sent.
     version: u64,
     waiting: VecDeque<Event>,
+    /// Nothing comes after what waits.
+    is_over: bool,
     /// Another version each time something is saved.
     versions: watch::Receiver<u64>,
     ends: Ends,
@@ -197,7 +212,7 @@ struct Ends {
     /// Another file takes the place of this one.
     file: watch::Receiver<bool>,
     /// Another machine took the place of this one.
-    machine: watch::Receiver<bool>,
+    machine: watch::Receiver<()>,
     server: watch::Receiver<bool>,
 }
 
@@ -205,7 +220,7 @@ impl Ends {
     async fn come(&mut self) {
         tokio::select! {
             _ = self.file.wait_for(|ends| *ends) => {}
-            _ = self.machine.wait_for(|ends| *ends) => {}
+            _ = self.machine.changed() => {}
             _ = self.server.wait_for(|ends| *ends) => {}
         }
     }
@@ -219,18 +234,46 @@ fn event(logged: &Logged) -> Result<(u64, Event), Problem> {
     Ok((logged.version, event))
 }
 
-/// The next of the log after a version. Nothing once the file is closed or cannot be read.
-async fn page(
-    file: &Weak<File>,
-    network: &Arc<Network>,
-    version: u64,
-) -> Option<Vec<(u64, Event)>> {
+/// A part of the log as it is sent.
+enum Page {
+    Next(Vec<(u64, Event)>),
+    /// What tells a copy that no more can come before the budget here is repaired.
+    Damaged(Event),
+}
+
+/// The next of the log after a version. Nothing once the file is closed or could not be read this
+/// time: the log ends then, and the copy comes again.
+async fn page(file: &Weak<File>, network: &Arc<Network>, after: u64) -> Option<Page> {
     let place = network.place_for_a_log().await?;
     let taken = Taken::of(file.upgrade()?);
+    let network = Arc::clone(network);
     let read = move |commands: &Commands| {
         // Goes with the work, which goes on when the copy is gone.
         let _place = place;
-        commands.log_after(version)?.iter().map(event).collect()
+        // The owner looks at the log of the machine, and there is nobody else to tell.
+        let tell = |version, problem: &Problem| {
+            if network.is_news(version) {
+                let did = format!("cannot send the history from version {version} on: {problem}");
+                let _ = commands.log_network(&did);
+            }
+        };
+        match commands.log_after(after) {
+            Ok(LogPart::Next(all)) => all
+                .iter()
+                .map(event)
+                .collect::<Result<_, _>>()
+                .map(Page::Next),
+            Ok(LogPart::Damaged(problem)) => {
+                tell(after + 1, &problem);
+                let event = Event::default().event("damaged");
+                let data = serde_json::to_string(&problem);
+                Ok(Page::Damaged(event.data(data.unwrap_or_default())))
+            }
+            Err(problem) => {
+                tell(after + 1, &problem);
+                Err(problem)
+            }
+        }
     };
     taken.run(read).await.ok()
 }
@@ -241,12 +284,23 @@ impl Follows {
             if let Some(event) = self.waiting.pop_front() {
                 return Some((Ok(event), self));
             }
+            if self.is_over {
+                return None;
+            }
             // Before the file is read, so that what is saved from here on wakes it again.
             self.versions.borrow_and_update();
             let page = tokio::select! {
                 biased;
                 () = self.ends.come() => return None,
                 page = page(&self.file, &self.network, self.version) => page?,
+            };
+            let page = match page {
+                Page::Next(page) => page,
+                Page::Damaged(event) => {
+                    self.is_over = true;
+                    self.waiting.push_back(event);
+                    continue;
+                }
             };
             if page.is_empty() {
                 tokio::select! {
@@ -280,6 +334,7 @@ pub(crate) async fn log(
         network: Arc::clone(&state.network),
         version,
         waiting: VecDeque::new(),
+        is_over: false,
         versions: taken.events.versions(),
         ends: Ends {
             file: taken.events.ends(),

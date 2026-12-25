@@ -116,6 +116,15 @@ of each write, and the record of the log. `docs/data-format.json` has a hash for
 
 Another comment, another order and another name of a type need nothing.
 
+**The test compares schemas, so there are changes it does not see.** They need a higher number too when
+the other machine would read or refuse something else:
+
+- another name that a field is read under too, with `serde(alias)`;
+- a limit or a rule in code, such as the largest amount or which fields go together;
+- what a text is read as, such as an amount, a name or a day, and a reader written by hand;
+- a field whose schema is written by hand, with `schemars(with = …)` or `schemars(skip)`;
+- what a write does with the same fields, and what `key`, `request`, `door` and `operation` mean.
+
 ## The samples
 
 `sample/budget.json` is the budget of the mocks as 640 operations, each at its day and time.

@@ -374,8 +374,8 @@ since it is the count of a budget. A header that is there twice or cannot be rea
 A machine that has no budget yet sends `Kanz-Format` alone.
 
 hello is never refused for its headers, since it is how a copy finds out. It keeps a higher count in
-`seen` too, when the identity is its own. What it cannot read, and a count that is too high, it leaves
-out.
+`seen` too, when the identity is its own. It reads each header by itself, and leaves out one that it
+cannot read and a count that is too high.
 
 On the listener of this computer these routes answer 403 to everyone who has a token there.
 
@@ -417,11 +417,13 @@ the version it is at. It is made with `VACUUM INTO`, so nothing that was deleted
 bytes, and every `connection_id` is null in it. A download that was cut starts again from its
 beginning.
 
-It is made beside the budget as `kanz.db.sending`, one at a time, and no write waits for it. It loses
-its name before the first byte is sent, so the disk has its room again when the download ends, however
-it ends. What a crash leaves while it is made is removed by the next download and by the next start.
-There has to be room for it and 16 MB more, or the answer is 507. A swap does not wait for a download.
-One whose other end takes nothing for 30 seconds is closed.
+It is made beside the budget as `kanz.db.sending`, one at a time, and no write waits for it. A first
+copy loses the `connection_id`s, and the file is written anew from that one: SQLite leaves parts of
+what it deletes in the pages of a file. It loses its name before the first byte is sent, so the disk
+has its room again when the download ends, however it ends. What a crash leaves while it is made is
+removed by the next download and by the next start. There has to be room for both copies and 16 MB
+more, or the answer is 507. A swap does not wait for a download. One whose other end takes nothing
+for 30 seconds is closed.
 
 A machine that is no main server, or was told that it was replaced, answers 409 with `replaced`, here
 and for the log, whatever the headers say.
@@ -455,9 +457,24 @@ changes too is several applications, and the last one has the key.
 no input, and 0 for an input that is not exact.
 
 The log ends when another file is served, when the machine hears that it was replaced, when the device
-is revoked and when the server stops. The copy then says hello again. It is read in parts, up to 256
-applications or about 512 KB at a time. The logs have 4 places of their own to read in, so they take
-none of the 16 for requests.
+is revoked and when the server stops. The copy then says hello again, and goes on after the last
+version it has.
+
+A change that the main server cannot read, because its file is damaged, is another end. What comes before
+it is sent, then this, and then the log ends:
+
+```
+event: damaged
+data: {"code": "internal", "message": "…at version 300.", "next": "Run kanz check on the main server."}
+```
+
+The copy keeps what it has and takes this as `broken` in [its states](#the-states-of-a-copy): it needs
+attention with `damaged`, and does not try by itself, since the next log would end at the same change.
+The main server writes a line in the admin log, once for each version, and `kanz check` there names the
+version. A read that failed and may do the next time ends the log like any other end.
+
+The log is read in parts, up to 256 applications or about 512 KB at a time. The logs have 4 places of
+their own to read in, so they take none of the 16 for requests.
 
 - **R10.** A copy writes the log to `kanz.db` in order, each application in one transaction, with
   every number as the main server gave it, after proving the balance identity. A version that is not
@@ -828,9 +845,9 @@ finds what only it has.
   `docs/data-format.json` has a hash of what the number stands for: the route and the fields of each
   write, the fields every write takes, and the record of the log with its effect and its rows. The
   test `data_format` in `kanz-commands` fails when one of them is another one and the number is not
-  higher. A comment, the order of fields and the name of a type change none. A write that refuses
-  something else than before with the same fields is not seen there: whoever changes that has to think
-  of it.
+  higher. A comment, the order of fields and the name of a type change none.
+  [The operations](commands.md#the-data-format) list what the test does not see, such as a limit in
+  code.
 - **R37.** With two formats nothing is sent in either direction. Both machines go on, and the copy
   queues.
 - **R38.** When `queue.db` is opened by a newer version, every row that still has its input is
@@ -999,7 +1016,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 | `silent` | For 3 seconds there was no beat, or no answer to hello or to a change, or hello was answered with something else than Kanz answers, or anything was answered with `busy`. A connection that broke is made again within them, with hello first |
 | `record` | The log brought a change, and it is the next one |
 | `gap` | The log brought one that does not fit `kanz.db`, or `kanz.db` cannot be read |
-| `broken` | A file that was just downloaded does not pass `check`, or the log does not fit it |
+| `broken` | A file that was just downloaded does not pass `check`, or the log does not fit it, or the log brought `event: damaged` |
 | `write` | A change is made on this machine |
 | `saved` | The change on its way was answered: saved |
 | `refused` | It was answered with a refusal that is no other event here |
@@ -1026,7 +1043,7 @@ happen are in the table with what is done should they come all the same.
 | `connected` | `silent` | `offline` | When a change is on its way, the copy makes `offline.db` with it and swaps. Then the caller is told `queued` (R46). The next try is in a second |
 | `connected` | `record` | `connected` | It is written to `kanz.db` and sent to the page. If it has the key of a row, that row is saved and its caller answered |
 | `connected` | `gap` | `syncing` | The file is downloaded again (R4) |
-| `connected` | `broken` | `needs_attention` | Cannot happen: a download is only made in `syncing`. The old file stays |
+| `connected` | `broken` | `needs_attention` | The main server cannot read its own history. As for `silent`, without the next try. The old file stays |
 | `connected` | `write` | `connected` | When its turn comes it is checked on `kanz.db`, queued and sent (R47) |
 | `connected` | `saved` | `connected` | Nothing. The log brings the change |
 | `connected` | `refused` | `connected` | The caller of a new change gets the refusal and the row goes. Otherwise it is set aside (R31) |

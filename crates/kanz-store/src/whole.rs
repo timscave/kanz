@@ -147,8 +147,8 @@ fn read_rows(sql: &Connection, logged: &mut Logged) -> Result<usize> {
     Ok(bytes)
 }
 
-/// The applications after a version, the oldest first: as many as go into one page. Nothing when
-/// there is none yet.
+/// The applications after a version, the oldest first: as many as go into one page, or that come
+/// before one that cannot be read. Nothing when there is none yet.
 pub fn whole_after(sql: &Connection, version: u64) -> Result<Vec<Logged>> {
     let mut statement = sql.prepare_cached(&format!(
         "SELECT {WHOLE} FROM applications a JOIN changes c ON c.id = a.change_id
@@ -158,20 +158,49 @@ pub fn whole_after(sql: &Connection, version: u64) -> Result<Vec<Logged>> {
     let mut page = Vec::new();
     let mut bytes = 0;
     while let Some(row) = found.next()? {
-        let mut logged = read(row)?;
+        let whole = read(row).and_then(|mut logged| {
+            bytes += read_rows(sql, &mut logged)?;
+            Ok(logged)
+        });
+        let logged = match whole {
+            Ok(logged) => logged,
+            Err(_) if !page.is_empty() => break,
+            Err(error) if error.is_damage() => {
+                let version: i64 = row.get(0)?;
+                return Err(StoreError::Unreadable(format!(
+                    "a change that cannot be read, at version {version}"
+                )));
+            }
+            Err(error) => return Err(error),
+        };
         let texts = [&logged.effect, &logged.input];
         bytes += texts
             .into_iter()
             .flatten()
             .map(|text| text.get().len())
             .sum::<usize>();
-        bytes += read_rows(sql, &mut logged)?;
         page.push(logged);
         if bytes >= PAGE {
             break;
         }
     }
     Ok(page)
+}
+
+/// The versions of the log that another machine could not be sent, whatever their rows have.
+pub(crate) fn unreadable(sql: &Connection) -> Result<Vec<i64>> {
+    let mut statement = sql.prepare(&format!(
+        "SELECT {WHOLE} FROM applications a JOIN changes c ON c.id = a.change_id ORDER BY a.version"
+    ))?;
+    let mut found = statement.query([])?;
+    let mut versions = Vec::new();
+    while let Some(row) = found.next()? {
+        match read(row) {
+            Err(error) if error.is_damage() => versions.push(row.get(0)?),
+            read => drop(read?),
+        }
+    }
+    Ok(versions)
 }
 
 /// Writes an application as the other machine has it: the same numbers, the same stamp, the same

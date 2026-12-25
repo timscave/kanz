@@ -57,8 +57,10 @@ pub(crate) struct Network {
     tries: Mutex<Tries>,
     pub(crate) places: Arc<Places>,
     logs: Arc<Semaphore>,
-    /// Turns true when this machine hears that another one took its place.
-    replaced: watch::Sender<bool>,
+    /// Changes when this machine hears that another one took its place.
+    replaced: watch::Sender<()>,
+    /// The last version of the history that could not be read, so that each is noted once.
+    unread: Mutex<Option<u64>>,
 }
 
 impl Default for Network {
@@ -68,7 +70,8 @@ impl Default for Network {
             tries: Mutex::default(),
             places: Arc::default(),
             logs: Arc::new(Semaphore::new(LOGS)),
-            replaced: watch::Sender::new(false),
+            replaced: watch::Sender::new(()),
+            unread: Mutex::default(),
         }
     }
 }
@@ -98,10 +101,15 @@ impl Network {
 
     /// Ends every log that is sent. The copies then ask what is so.
     pub(crate) fn is_replaced(&self) {
-        self.replaced.send_replace(true);
+        self.replaced.send_replace(());
     }
 
-    pub(crate) fn replaced(&self) -> watch::Receiver<bool> {
+    /// Whether this is the first time that this version of the history could not be read.
+    pub(crate) fn is_news(&self, version: u64) -> bool {
+        held(&self.unread).replace(version) != Some(version)
+    }
+
+    pub(crate) fn replaced(&self) -> watch::Receiver<()> {
         self.replaced.subscribe()
     }
 

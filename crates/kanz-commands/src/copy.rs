@@ -68,6 +68,15 @@ pub struct Last {
     pub stamp: String,
 }
 
+/// The next of the log, as much as goes into one page.
+#[derive(Debug)]
+pub enum LogPart {
+    /// The oldest first. None when there is no more yet.
+    Next(Vec<Logged>),
+    /// The next change is in the file and cannot be read, now or later.
+    Damaged(Problem),
+}
+
 fn is_main(standing: &Standing) -> bool {
     !standing.is_copy && !standing.was_replaced()
 }
@@ -213,10 +222,16 @@ impl Commands {
         }
     }
 
-    /// The log after a version, the oldest first: as much as goes into one page, and nothing when
-    /// there is no more yet. What it has is on the disk (R8).
-    pub fn log_after(&self, version: u64) -> Result<Vec<Logged>, Problem> {
-        self.reading(|reading| whole_after(reading.sql, version).map_err(problem))
+    /// The log after a version. What it has is on the disk (R8).
+    pub fn log_after(&self, version: u64) -> Result<LogPart, Problem> {
+        self.reading(|reading| match whole_after(reading.sql, version) {
+            Ok(page) => Ok(LogPart::Next(page)),
+            Err(error) if error.is_damage() => Ok(LogPart::Damaged(
+                Problem::new(Code::Internal, format!("{error}."))
+                    .next("Run kanz check on the main server."),
+            )),
+            Err(error) => Err(problem(error)),
+        })
     }
 
     /// The whole budget, for a machine that has none or another history. One is made at a time.

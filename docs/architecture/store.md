@@ -74,7 +74,8 @@ of one that was cut before. A damaged file is kept as it is, with its `-wal`.
 
 Nothing is ever removed from the log. Replaying it from the start gives the budget: `kanz check` does
 that and compares every record and every total, works out the months once more from the transactions
-alone, and checks the two sides of each transfer.
+alone, and checks the two sides of each transfer. It names each version that could not be sent to
+another machine because it cannot be read.
 
 `src/whole.rs` has one application with everything that is kept of it, as another machine gets it.
 `whole_after` reads them a page at a time, and `Store::accept` writes the next one with the numbers, the

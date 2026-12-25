@@ -11,7 +11,9 @@ use kanz_core::{
     Snapshot, TargetKind, Transaction, TransactionKind, Transfer, Weekday, fold, from_number,
 };
 use kanz_store::log::{self, AreaCounts, Listing, Words};
-use kanz_store::{Act, Area, Entry, How, Numbers, Outcome, Store, StoreError, open_reader};
+use kanz_store::{
+    Act, Area, Entry, How, Numbers, Outcome, Store, StoreError, copy_file, open_reader, to_send,
+};
 use proptest::prelude::*;
 
 const CASH: Id = 1;
@@ -431,6 +433,53 @@ fn a_write_based_on_an_old_version_is_refused_only_for_what_it_touches() {
         .commit(&entry("Same"), &Act::default(), vec![same], Some(seen))
         .unwrap_err();
     assert_eq!(names(refused), ["Assigned 300"]);
+}
+
+/// The numbers of the apps are of this machine. SQLite leaves parts of what it deletes in its pages, so
+/// the bytes are searched and not the rows.
+#[test]
+fn the_number_of_an_app_leaves_no_trace_in_the_file_that_is_sent() {
+    const APP: Id = 0x7a5f_3c91_d7e2_b469;
+    let mut one = Budgeted::new();
+    let act = Act {
+        connection: Some(APP),
+        ..Act::default()
+    };
+    for amount in 1..80 {
+        let change = one
+            .budget()
+            .assignment(FOOD, month("2026-12"), units(amount));
+        let changes = change.into_iter().collect();
+        one.store
+            .commit(&entry("Assigned"), &act, changes, None)
+            .unwrap();
+    }
+    let holds = |file: &mut dyn std::io::Read| {
+        let mut content = Vec::new();
+        file.read_to_end(&mut content).unwrap();
+        content.windows(8).any(|part| part == APP.to_be_bytes())
+    };
+    let copy = one.store.path().with_file_name("copy.db");
+    copy_file(one.store.path(), &copy).unwrap();
+    assert!(holds(&mut std::fs::File::open(copy).unwrap()));
+    assert!(!holds(&mut to_send(one.store.path()).unwrap().file));
+}
+
+#[test]
+fn a_history_that_cannot_be_read_is_found() {
+    let find = |damage: &str| {
+        let one = Budgeted::new();
+        one.store.connection().execute_batch(damage).unwrap();
+        one.store.check().unwrap().problems
+    };
+    let unread = "Version 1 of the history cannot be read.";
+    assert_eq!(find("UPDATE applications SET effect = '{'"), [unread]);
+    assert_eq!(
+        find("UPDATE applications SET input = 'x', format = 1"),
+        [unread]
+    );
+    let rows = find("UPDATE application_rows SET after = '{' WHERE position = 0");
+    assert_eq!(rows, ["The history cannot be read after version 0."]);
 }
 
 #[test]

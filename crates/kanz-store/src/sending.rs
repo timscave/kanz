@@ -22,47 +22,58 @@ pub struct ToSend {
     pub version: u64,
 }
 
-/// Where the copy lies while it is made: `kanz.db.sending`. The next one, or whoever opens the budget
-/// next, removes one that is left of a crash.
+/// Where the file to send lies while it is made: `kanz.db.sending`. The next one, or whoever opens the
+/// budget next, removes one that is left of a crash.
 pub fn sending_file(path: &Path) -> PathBuf {
     beside(path, ".sending")
 }
 
-/// What has to be free beside the copy, so that the changes made meanwhile have room.
+/// A first copy, which still has what belongs to this machine.
+fn first_copy(path: &Path) -> PathBuf {
+    beside(path, ".sending-first")
+}
+
+/// Removes what a crash left of a file to send.
+pub(crate) fn remove_sending(path: &Path) -> Result<()> {
+    remove_whole(&first_copy(path))?;
+    remove_whole(&sending_file(path))
+}
+
+/// What has to be free beside the two copies, so that the changes made meanwhile have room.
 const SPARE: u64 = 16 << 20;
 
 /// Copies the budget at `path` for another machine, while it is in use. No write waits for it. Make
 /// one at a time.
 pub fn to_send(path: &Path) -> Result<ToSend> {
-    let to = sending_file(path);
-    remove_whole(&to)?;
+    remove_sending(path)?;
     let size = |path: &Path| fs::metadata(path).map_or(0, |file| file.len());
     let bytes = size(path) + size(&beside(path, "-wal"));
     let folder = path.parent().unwrap_or(Path::new("."));
-    if !has_room(folder, bytes + SPARE)? {
+    if !has_room(folder, bytes * 2 + SPARE)? {
         return Err(StoreError::Io(ErrorKind::StorageFull.into()));
     }
-    let made = make(path, &to);
-    // Its name goes at once, whether it is whole or not.
-    remove_whole(&to)?;
+    let made = make(path);
+    // The names go at once, whether it is whole or not.
+    remove_sending(path)?;
     made
 }
 
-fn make(path: &Path, to: &Path) -> Result<ToSend> {
-    // What was deleted is in no page of it.
-    copy_unsaved(&open_reader(path)?, to)?;
-    let sql = Connection::open(to)?;
+/// Copies it twice. The numbers of the apps are taken out of the first copy, and SQLite leaves parts
+/// of what it deletes in its pages, also with `secure_delete`. The second one is written anew from what
+/// the first one says, so it has none of that.
+fn make(path: &Path) -> Result<ToSend> {
+    let (first, to) = (first_copy(path), sending_file(path));
+    copy_unsaved(&open_reader(path)?, &first)?;
+    let sql = Connection::open(&first)?;
     sql.pragma_update_and_check(None, "journal_mode", "off", |_| Ok(()))?;
     sql.pragma_update(None, "synchronous", "off")?;
-    // The numbers it loses leave no trace either.
-    sql.pragma_update(None, "secure_delete", true)?;
     forget_connections(&sql)?;
     let version = sql.query_row(
         "SELECT coalesce(max(version), 0) FROM applications",
         [],
         |row| read_version(row, 0),
     )?;
-    sql.close().map_err(|(_, error)| error)?;
+    copy_unsaved(&sql, &to)?;
     let file = File::open(to)?;
     Ok(ToSend { file, version })
 }

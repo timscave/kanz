@@ -454,7 +454,8 @@ impl Commands {
         };
         let now = self.clock.now().at;
         if one.last_used.is_none_or(|at| now - at >= 60) {
-            machine.use_connection(one.id, now).map_err(problem)?;
+            // Nobody is shut out because it could not be noted, as on a full disk.
+            let _ = machine.use_connection(one.id, now);
         }
         Ok(Some(Who::of(&one)))
     }

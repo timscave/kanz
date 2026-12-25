@@ -65,6 +65,11 @@ impl Hub {
         self.sender.receiver_count()
     }
 
+    /// How many follow the log or get the file, for a copy.
+    pub(crate) fn copies(&self) -> usize {
+        self.version.receiver_count()
+    }
+
     pub(crate) fn follow(&self, commands: &Commands) {
         let (sender, version) = (self.sender.clone(), self.version.clone());
         commands.follow(move |published| {

@@ -17,7 +17,7 @@ use crate::log;
 use crate::schema::{
     self, FILE_VERSION, Opening, WITH_IDENTITY, file_version, on_the_disk, open_reader,
 };
-use crate::sending::sending_file;
+use crate::sending::remove_sending;
 use crate::step::step;
 use crate::{Numbers, Result, Store, StoreError};
 
@@ -80,7 +80,7 @@ pub struct Replacement<'a> {
 /// `when` is for the name of a file that was replaced.
 pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Store)> {
     // One that was being sent when Kanz was killed.
-    remove_whole(&sending_file(path))?;
+    remove_sending(path)?;
     let machine = Machine::open(path, false)?;
     machine.finish(path, when)?;
     let store = machine.budget(path)?;
@@ -90,7 +90,7 @@ pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Store)> {
 /// The same for one that puts another file in its place. It makes no budget, and a file that is
 /// damaged is no reason to stop.
 pub fn open_to_replace(path: &Path, when: &str) -> Result<(Machine, Here)> {
-    remove_whole(&sending_file(path))?;
+    remove_sending(path)?;
     let machine = Machine::open(path, true)?;
     machine.finish(path, when)?;
     if !path.exists() {

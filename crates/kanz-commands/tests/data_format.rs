@@ -3,8 +3,19 @@
 //! does not, one of them would write what the other cannot read (R36 in
 //! `docs/architecture/sync.md`).
 //!
-//! Words for people, the order of fields and the names of types change nothing of it. What a write
-//! refuses for another reason than its schema is not seen here.
+//! Words for people, the order of fields and the names of types change nothing of it.
+//!
+//! **What this does not see.** Whoever changes one of these thinks of the number:
+//!
+//! - another name that a field is read under too: `serde(alias)`;
+//! - a limit or a rule in code, such as how large an amount or how long a name may be, and which
+//!   fields go together;
+//! - what a text is read as: an amount, a name, a date or a month, and a reader written by hand
+//!   (`deserialize_with`, or `impl Deserialize`);
+//! - a field whose schema is written by hand (`schemars(with = …)` or `schemars(skip)`). `made_at` and
+//!   `made_on` are looked at below;
+//! - what a write does with the same fields, and what the texts of the log mean: `key`, `request`,
+//!   `door`, `operation`.
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -191,5 +191,5 @@ to `backups/replaced-…`, and an app that was revoked since the copy was made s
   the clients get, the files that stay open, a swap that fails.
 - `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample. On the machine
   this was written on, reads take 0.1 to 3.7 ms, writes 1 to 2.3 ms, a six-month report 0.9 ms, the
-  snapshot 4.8 ms and opening the file 150 ms.
+  snapshot 4.8 ms, opening the file 150 ms and changing to another file 2.8 ms.
 - `crates/kanz/tests/commands.rs`: the lock, stopping, a server that was killed.

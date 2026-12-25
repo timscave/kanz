@@ -19,6 +19,8 @@ schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
+# For the CSV export, as they are.
+zip = { version = "8", default-features = false }
 
 [dev-dependencies]
 proptest.workspace = true

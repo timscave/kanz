@@ -30,7 +30,7 @@ pub static ALL: &[Read] = &[
 /// Defines a read from its input type, its output type and its function.
 macro_rules! define_read {
     ($name:ident = $function:ident($input:ty) -> $output:ty, $path:literal,
-     $title:literal, $description:literal) => {
+     $title:literal, $description:literal $(, not at $door:ident: $why:literal)*) => {
         pub const $name: crate::Read = crate::Read {
             definition: crate::Definition {
                 name: stringify!($function),
@@ -39,6 +39,7 @@ macro_rules! define_read {
                 kind: crate::Kind::Read,
                 title: $title,
                 description: $description,
+                not_at: &[$((crate::Door::$door, $why)),*],
                 #[cfg(feature = "schema")]
                 input: || schemars::schema_for!($input),
                 #[cfg(feature = "schema")]

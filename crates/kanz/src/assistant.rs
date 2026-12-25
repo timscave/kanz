@@ -1,10 +1,10 @@
-//! `kanz mcp`: the assistant's way in. It has a token of its own, so that it has limits and can be
-//! cut off, and it starts a server when the app is closed.
+//! `kanz mcp`: the assistant's way in. It has a token of its own, so that it can be cut off and
+//! given limits, and it starts a server when the app is closed.
 
 use std::sync::Arc;
 
 use kanz_api::client::Client;
-use kanz_commands::admin::{ADMIN, ASSISTANT_FILE};
+use kanz_commands::admin::{ASSISTANT_FILE, admin};
 use kanz_mcp::Reach;
 use kanz_ops::{Code, Problem};
 use serde_json::{Map, Value};
@@ -29,9 +29,7 @@ impl Reach for Here {
         if self.token().is_none() {
             // The first time. Once it was revoked the file is still there, and this does not make
             // another: only the owner lets it in again.
-            let connect = ADMIN
-                .iter()
-                .find(|one| one.definition.name == "connect_assistant")
+            let connect = admin("connect_assistant")
                 .ok_or_else(|| Problem::new(Code::Internal, "It cannot be connected."))?;
             Client::new(address.url.clone(), address.token, "mcp")
                 .run(&connect.definition, Map::new())?;

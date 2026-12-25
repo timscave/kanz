@@ -1,13 +1,15 @@
-//! Who asks. Each launch has a token for the owner, and a connected app has one of its own.
+//! Who asks. Each launch has a token for the owner, and a connected app has one of its own. What a
+//! token may do goes by whose it is, and never by what the client says it is.
 
 use axum::Json;
 use axum::body::{Body, Bytes, to_bytes};
-use axum::extract::{FromRequest, Request, State as Extract};
+use axum::extract::{FromRequest, MatchedPath, Request, State as Extract};
 use axum::http::header::{AUTHORIZATION, CONNECTION};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use kanz_commands::{Caller, Door, token_hash};
+use kanz_commands::admin::ADMIN;
+use kanz_commands::{Caller, Door, Who, token_hash};
 use kanz_ops::{Code, Problem};
 use subtle::ConstantTimeEq;
 
@@ -15,7 +17,7 @@ use crate::State;
 use crate::file::Taken;
 use crate::refusal::status;
 
-/// A client says with it which door it is: `cli` or `mcp`.
+/// A client says with it which door it is, for the change log: `cli` or `mcp`.
 const DOOR: &str = "kanz-door";
 
 /// What is read of a request that is refused.
@@ -52,7 +54,7 @@ async fn caller(
     if bool::from(token.as_bytes().ct_eq(state.token.as_bytes())) {
         return Ok(Some(Caller {
             door: says.unwrap_or(Door::App),
-            connection: None,
+            who: Who::Owner,
         }));
     }
     let hash = token_hash(token);
@@ -65,9 +67,35 @@ async fn caller(
             } else {
                 Door::Api
             }),
-            connection: Some(one.id),
+            who: Who::of(&one),
         });
     Ok(connected)
+}
+
+/// What is asked under `/v1/admin`.
+struct Admin {
+    method: Method,
+    /// The path as the router has it. There is none for an address that nothing answers at.
+    route: Option<MatchedPath>,
+}
+
+/// Whether a token opens a route under `/v1/admin`: the owner's opens all, the assistant's what the
+/// operations have at its door, and a script's none.
+fn opens(who: Who, asked: &Admin) -> bool {
+    match who {
+        Who::Owner => true,
+        Who::Assistant(_) => (asked.route.as_ref())
+            .and_then(|route| route.as_str().strip_prefix("/v1"))
+            .is_some_and(|route| {
+                ADMIN.iter().any(|one| {
+                    let definition = one.definition;
+                    definition.is_at(Door::Mcp)
+                        && definition.path == route
+                        && definition.method.word() == asked.method.as_str()
+                })
+            }),
+        Who::Script(_) => false,
+    }
 }
 
 /// Who asks, or why the file does not let it in.
@@ -75,7 +103,7 @@ async fn let_in(
     state: &State,
     file: &Taken,
     headers: &HeaderMap,
-    admin: bool,
+    admin: Option<&Admin>,
 ) -> Result<Caller, (StatusCode, Json<Problem>)> {
     let refused = |status, problem| Err((status, Json(problem)));
     let caller = match caller(state, file, headers).await {
@@ -87,15 +115,19 @@ async fn let_in(
         }
         Err(problem) => return refused(status(problem.code), problem),
     };
-    if admin && caller.connection.is_some() {
-        let problem = Problem::new(Code::Unauthorized, "A connected app cannot do this.")
+    if admin.is_some_and(|asked| !opens(caller.who, asked)) {
+        let who = match caller.who {
+            Who::Assistant(_) => "An assistant",
+            _ => "A connected app",
+        };
+        let problem = Problem::new(Code::Unauthorized, format!("{who} cannot do this."))
             .next("Do it in the app, or with kanz on the computer that has the budget.");
         return refused(StatusCode::FORBIDDEN, problem);
     }
     Ok(caller)
 }
 
-/// Lets a request under `/v1` in when it has a token, and only the owner's under `/v1/admin`. Gives
+/// Lets a request under `/v1` in when it has a token, and under `/v1/admin` when that opens it. Gives
 /// it the file it works with.
 pub(crate) async fn check(
     Extract(state): Extract<State>,
@@ -106,10 +138,13 @@ pub(crate) async fn check(
     if path != "/v1" && !path.starts_with("/v1/") {
         return next.run(request).await;
     }
-    let admin = path.starts_with("/v1/admin");
+    let admin = path.starts_with("/v1/admin").then(|| Admin {
+        method: request.method().clone(),
+        route: request.extensions().get().cloned(),
+    });
     let (mut caller, asked_of) = {
         let file = state.file.to_read();
-        match let_in(&state, &file, request.headers(), admin).await {
+        match let_in(&state, &file, request.headers(), admin.as_ref()).await {
             Ok(caller) => (caller, file.which()),
             Err(refusal) => {
                 drop(file);
@@ -133,7 +168,7 @@ pub(crate) async fn check(
     };
     // Another file took its place meanwhile, and the token has to be one of that file.
     if !file.is(&asked_of) {
-        caller = match let_in(&state, &file, request.headers(), admin).await {
+        caller = match let_in(&state, &file, request.headers(), admin.as_ref()).await {
             Ok(caller) => caller,
             Err(refusal) => return refusal.into_response(),
         };

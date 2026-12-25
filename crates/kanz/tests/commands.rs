@@ -5,7 +5,8 @@ mod common;
 use std::os::unix::fs::PermissionsExt;
 
 use common::{Kanz, ask_to_stop, wait};
-use kanz_commands::ALL;
+use kanz_commands::admin::ADMIN;
+use kanz_commands::{ALL, Door};
 use serde_json::{Value, json};
 
 #[test]
@@ -33,6 +34,44 @@ fn every_operation_is_a_command() {
             assert!(has, "{name} does not take {field}:\n{}", help.out);
         }
     }
+}
+
+#[test]
+fn what_is_about_the_file_and_the_apps_has_a_command() {
+    let kanz = Kanz::with_the_sample();
+    let made = kanz.ask(&["tokens", "create", "A script"]);
+    let number = made["id"].to_string();
+    // The folder is opened by a program of the test.
+    let programs = tempfile::tempdir().unwrap();
+    let opened = programs.path().join("opened");
+    let script = format!("#!/bin/sh\necho \"$1\" > \"{}\"\n", opened.display());
+    let program = programs.path().join("xdg-open");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let commands: [(&str, &[&str]); 9] = [
+        ("get_status", &["status"]),
+        ("add_connection", &["tokens", "create", "Another"]),
+        ("connect_assistant", &["connections", "assistant"]),
+        ("revoke_connection", &["connections", "revoke", &number]),
+        ("check_books", &["check"]),
+        ("make_backup", &["backups", "make"]),
+        ("export_budget", &["export"]),
+        ("open_backups", &["backups", "open"]),
+        ("get_admin_log", &["log", "--admin"]),
+    ];
+    for one in ADMIN.iter().filter(|one| one.definition.is_at(Door::Cli)) {
+        let command = commands.iter().find(|(name, _)| *name == one.name());
+        let (_, args) = command.unwrap_or_else(|| panic!("{} has no command", one.name()));
+        let mut command = kanz.command(args);
+        command.env("PATH", programs.path());
+        let done = command.output().unwrap();
+        assert!(done.status.success(), "{args:?}: {done:?}");
+        assert!(!done.stdout.is_empty(), "{args:?}");
+    }
+    wait(|| std::fs::read_to_string(&opened).is_ok_and(|folder| folder.ends_with('\n')));
+    let folder = std::fs::read_to_string(&opened).unwrap();
+    assert_eq!(folder.trim_end(), kanz.file("backups").to_str().unwrap());
 }
 
 #[test]
@@ -225,7 +264,13 @@ fn a_copy_is_put_back() {
 fn the_limits_are_those_of_the_file() {
     let kanz = Kanz::with_the_sample();
     std::fs::write(kanz.file("kanz.toml"), "[limits]\namount = 99.5\n").unwrap();
-    assert_eq!(kanz.ask(&["limits"])["amount"]["milli"], 99_500);
+    let limits = kanz.ask(&["limits"]);
+    assert_eq!(limits["amount"]["milli"], 99_500);
+    assert_eq!(limits["assistant"], "no limits");
+    std::fs::write(kanz.file("kanz.toml"), "[assistant]\nlines = 7\n").unwrap();
+    let limits = kanz.ask(&["limits"]);
+    assert_eq!(limits["assistant"]["lines"], 7);
+    assert_eq!(limits["lines"], 50);
     std::fs::write(kanz.file("kanz.toml"), "[limits]\namounts = 5\n").unwrap();
     let refused = kanz.run(&["limits"]);
     assert_eq!(refused.code, 2);

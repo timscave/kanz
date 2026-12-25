@@ -278,8 +278,8 @@ export class Store {
   };
 
   /**
-   * Does what only the owner can: connecting an app, checking the books. It is not in History and
-   * cannot be undone. Nothing comes back when it was not done, and the notice says why.
+   * Does what is about the file and the connected apps: connecting one, checking the books. It is not
+   * in History and cannot be undone. Nothing comes back when it was not done, and the notice says why.
    */
   readonly admin = async <Name extends AdminWrite>(
     name: Name,

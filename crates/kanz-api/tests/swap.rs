@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use common::{Server, TOKEN};
 use jiff::tz::TimeZone;
 use kanz_api::Api;
-use kanz_commands::{Caller, Clock, Commands, Limits};
+use kanz_commands::{Caller, Clock, Commands, Limit, Limits};
 use kanz_core::{Budget, Change, Snapshot};
 use kanz_ops::Code;
 use serde_json::{Value, json};
@@ -25,7 +25,10 @@ fn open(path: &Path) -> Commands {
     let clock = Clock::fixed(TimeZone::UTC, 0);
     clock.set("2026-12-15".parse().unwrap(), 9, 0);
     let limits = Limits {
-        changes_an_hour: u32::MAX,
+        scripts: Limit {
+            changes_an_hour: None,
+            ..Limits::default().scripts
+        },
         ..Limits::default()
     };
     Commands::open(path, clock, limits).unwrap()
@@ -491,21 +494,19 @@ async fn the_daily_work_is_done_for_the_new_file_too() {
     serving.abort();
 }
 
-#[test]
-fn a_request_that_is_slow_to_come_holds_up_nothing() {
-    let server = Server::on(|path| small(&path.with_file_name("one.db")));
-    let body = spend("Slow").to_string();
+/// Sends the head of a request, swaps, and sends its body. The answer is the whole of it.
+fn slow(server: &Server, next: &Arc<Commands>, token: &str, path: &str, body: &Value) -> String {
+    let body = body.to_string();
     let mut connection = TcpStream::connect(server.url.strip_prefix("http://").unwrap()).unwrap();
     let head = format!(
-        "POST /v1/transactions HTTP/1.1\r\nhost: kanz\r\nauthorization: Bearer {TOKEN}\r\n\
+        "POST {path} HTTP/1.1\r\nhost: kanz\r\nauthorization: Bearer {token}\r\n\
          connection: close\r\ncontent-length: {}\r\n\r\n",
         body.len()
     );
     connection.write_all(head.as_bytes()).unwrap();
     thread::sleep(Duration::from_millis(100));
-    let two = Arc::new(small(&server.place("two.db")));
     let api = server.api.clone();
-    let next = Arc::clone(&two);
+    let next = Arc::clone(next);
     server.runtime.block_on(async move {
         let swap = api.swap(next);
         tokio::time::timeout(Duration::from_secs(10), swap)
@@ -516,6 +517,14 @@ fn a_request_that_is_slow_to_come_holds_up_nothing() {
     connection.write_all(body.as_bytes()).unwrap();
     let mut answer = String::new();
     connection.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+#[test]
+fn a_request_that_is_slow_to_come_holds_up_nothing() {
+    let server = Server::on(|path| small(&path.with_file_name("one.db")));
+    let two = Arc::new(small(&server.place("two.db")));
+    let answer = slow(&server, &two, TOKEN, "/v1/transactions", &spend("Slow"));
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
     assert_eq!(titles(&two).get("Slow"), Some(&1));
     assert_eq!(titles(&server.commands).get("Slow"), None);
@@ -569,6 +578,71 @@ fn a_connected_app_is_known_by_the_file_that_is_served() {
     server.swap(Arc::new(open(&copy))).unwrap();
     assert_eq!((asks(&first.token), asks(&later.token)), (200, 401));
     assert_eq!(asks(TOKEN), 200);
+}
+
+/// What a token opens is asked of the file that does the work, as the token is.
+#[test]
+fn what_a_token_opens_is_known_by_the_file_that_is_served() {
+    let server = Server::on(|path| small(&path.with_file_name("one.db")));
+    let assistant = server.commands.connect("Assistant", "mcp").unwrap();
+    let copy = |name: &str, kind: &str| {
+        let path = server.place(name);
+        kanz_store::copy_file(server.commands.path(), &path).unwrap();
+        let copy = open(&path);
+        let sql = "UPDATE connections SET kind = ?1";
+        copy.store().connection().execute(sql, [kind]).unwrap();
+        Arc::new(open(&path))
+    };
+    let (still, script) = (copy("still.db", "mcp"), copy("script.db", "token"));
+    let asks = |next| {
+        let path = "/v1/admin/connections";
+        slow(
+            &server,
+            next,
+            &assistant.token,
+            path,
+            &json!({"name": "New"}),
+        )
+    };
+    let connected = |commands: &Commands| {
+        kanz_store::connections(commands.store().connection())
+            .unwrap()
+            .len()
+    };
+    let answer = asks(&still);
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    let answer = asks(&script);
+    assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+    assert_eq!((connected(&still), connected(&script)), (2, 1));
+}
+
+#[test]
+fn an_export_is_logged_in_the_file_it_is_of() {
+    let server = Server::on(|path| small(&path.with_file_name("one.db")));
+    let two = Arc::new(small(&server.place("two.db")));
+    let exports = || {
+        let sent = server.get("/v1/admin/export");
+        let written = server.send("POST", "/v1/admin/export", &json!({"format": "json"}));
+        let path = written["file"].as_str().unwrap();
+        let written: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        [sent, written].map(|whole| whole["accounts"][0]["name"].clone())
+    };
+    let logged = || {
+        server.get("/v1/admin/log")["entries"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let before = logged();
+    assert_eq!(exports(), ["one", "one"]);
+    assert_eq!(logged(), before + 2);
+    let one = logged();
+    server.swap(Arc::clone(&two)).unwrap();
+    let before = logged();
+    assert_eq!(exports(), ["two", "two"]);
+    assert_eq!(logged(), before + 2);
+    server.swap(Arc::new(open(server.commands.path()))).unwrap();
+    assert_eq!(logged(), one);
 }
 
 /// A swap holds back what is no `GET`, so a `GET` must be a read.

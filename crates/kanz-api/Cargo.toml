@@ -23,8 +23,6 @@ serde_json.workspace = true
 subtle = "2.6"
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "sync", "time"] }
 ureq.workspace = true
-# For the CSV export, as they are.
-zip = { version = "8", default-features = false }
 
 [dev-dependencies]
 jiff.workspace = true

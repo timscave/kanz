@@ -11,7 +11,7 @@ repository = "https://github.com/timscave/kanz"
 publish = false
 
 [workspace.dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
 clap = { version = "4.6", default-features = false, features = ["error-context", "help", "std", "string", "suggestions", "usage"] }
 jiff = { version = "0.2", features = ["serde"] }
 kanz-api = { path = "crates/kanz-api" }

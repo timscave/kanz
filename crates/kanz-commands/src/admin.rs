@@ -1,27 +1,53 @@
-//! What only the owner can do: who may connect, taking everything out, checking the books, copies.
-//! None of it is in the registry, so no connected app and no assistant reaches it. The routes under
-//! `/v1/admin` and the admin commands are made from [`ADMIN`].
+//! What is about the file and who may connect: taking everything out, checking the books, copies,
+//! the connected apps. It is no change to the budget, so it is not in History and cannot be undone.
+//! The owner may do it, and the assistant on the owner's computer what is at its door. A script
+//! never. The routes under `/v1/admin`, the MCP tools and the admin commands are made from [`ADMIN`].
 
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use kanz_core::{Date, Id, history_day};
-use kanz_ops::{Amount, Code, Definition, Kind, Method, Problem};
+use kanz_core::{Date, Format, Id, history_day};
+use kanz_ops::{Amount, Code, Definition, Door, Kind, Method, Problem};
 use kanz_store::{Connected, admin_log, connections, file_version};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Commands, backups, new_token, problem, token_hash};
+use crate::export::{self, ExportFormat};
+use crate::{Commands, Limit, Who, backups, new_token, problem, token_hash};
 
 /// How a log line about a check starts, which is also how the last one is found.
 const CHECKED: &str = "Checked the books";
 
+/// The folder of the exports, beside the budget.
+const EXPORTS: &str = "exports";
+
 pub struct Admin {
     pub definition: Definition,
-    pub run: fn(Value, &Commands) -> Result<Value, Problem>,
+    pub run: fn(Value, &Commands, Who) -> Result<Value, Problem>,
+}
+
+impl Admin {
+    pub fn name(&self) -> &'static str {
+        self.definition.name
+    }
+
+    pub fn input_schema(&self) -> Value {
+        (self.definition.input)().to_value()
+    }
+
+    /// The schema of what it answers.
+    pub fn output_schema(&self) -> Value {
+        let output = self.definition.output;
+        output.map_or(Value::Null, |output| output().to_value())
+    }
+}
+
+/// One of [`ADMIN`], by its name.
+pub fn admin(name: &str) -> Option<&'static Admin> {
+    ADMIN.iter().find(|one| one.name() == name)
 }
 
 /// A moment, as a sentence has it: "today at 09:12", "yesterday at 19:30", "2 Dec at 08:00".
@@ -44,13 +70,24 @@ pub struct Connection {
     pub revoked: Option<Moment>,
 }
 
+/// What an app may do in one go. What is null has no limit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LimitsView {
     /// The most money one change may move.
-    pub amount: Amount,
+    pub amount: Option<Amount>,
     /// The most transactions and assignments one change may touch.
-    pub lines: u32,
-    pub changes_an_hour: u32,
+    pub lines: Option<u32>,
+    pub changes_an_hour: Option<u32>,
+}
+
+impl LimitsView {
+    fn new(limit: Limit, format: Format) -> Self {
+        Self {
+            amount: limit.amount.map(|amount| Amount::new(amount, format)),
+            lines: limit.lines,
+            changes_an_hour: limit.changes_an_hour,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -87,6 +124,12 @@ pub struct LogEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AdminLog {
+    /// The newest first.
+    pub entries: Vec<LogEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Status {
     /// Of Kanz.
     pub version: String,
@@ -100,7 +143,10 @@ pub struct Status {
     pub last_change: Option<String>,
     /// The newest first, revoked ones included.
     pub connections: Vec<Connection>,
+    /// For the connected apps that are scripts.
     pub limits: LimitsView,
+    /// For the assistant on this computer. It has none, unless `kanz.toml` sets some.
+    pub assistant_limits: LimitsView,
     /// The last check of the books. A copy is checked each day.
     pub checked: Option<Checked>,
     pub backups: Backups,
@@ -137,10 +183,26 @@ pub struct Done {
     pub did: String,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ExportBudgetInput {
+    /// `json` is one file. `csv` is a zip with a table for each kind of record. Without it, `json`.
+    #[serde(default)]
+    format: ExportFormat,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Exported {
+    pub did: String,
+    /// Where it is, on the computer that has the budget.
+    pub file: String,
+    pub bytes: u64,
+}
+
 /// Defines an operation of the owner's.
 macro_rules! admin {
     ($function:ident($input:ty) -> $output:ty, $method:ident $path:literal, $kind:ident,
-     $title:literal, $description:literal) => {
+     $title:literal, $description:literal $(, not at $door:ident: $why:literal)*) => {
         Admin {
             definition: Definition {
                 name: stringify!($function),
@@ -149,11 +211,12 @@ macro_rules! admin {
                 kind: Kind::$kind,
                 title: $title,
                 description: $description,
+                not_at: &[$((Door::$door, $why)),*],
                 input: || schemars::schema_for!($input),
                 output: Some(|| schemars::schema_for!($output)),
             },
-            run: |input, commands| {
-                let answer: $output = $function(kanz_ops::read_input(input)?, commands)?;
+            run: |input, commands, who| {
+                let answer: $output = $function(kanz_ops::read_input(input)?, commands, who)?;
                 serde_json::to_value(answer)
                     .map_err(|error| Problem::new(Code::Internal, error.to_string()))
             },
@@ -167,22 +230,35 @@ pub static ADMIN: LazyLock<Vec<Admin>> = LazyLock::new(|| {
             "The file, the connected apps, the limits, the last check and the copies."),
         admin!(add_connection(AddConnectionInput) -> NewConnection, Post "/admin/connections",
             Write, "Connect an app",
-            "Makes a token for a script or an app. It is shown once."),
+            "Makes a token for a script or an app. It is shown once. A script has the limits, and \
+             cannot do what is under /v1/admin."),
         admin!(connect_assistant(Nothing) -> Done, Post "/admin/assistant", Write,
             "Connect the assistant on this computer",
-            "Lets `kanz mcp` in, with a token of its own. An earlier one stops working."),
+            "Lets `kanz mcp` in, with a token of its own. An earlier one stops working.",
+            not at Mcp: "An assistant that asks is connected, and one that was cut off must not let \
+                         itself in again."),
         admin!(revoke_connection(RevokeConnectionInput) -> Done,
             Delete "/admin/connections/{connection}", Destructive, "Revoke",
-            "Cuts a connected app off at once. What it changed stays and can be undone."),
+            "Cuts a connected app off at once. It cannot be undone: the app has to be connected again. \
+             What it changed stays, and that can be undone. get_status has the apps with their \
+             numbers."),
         admin!(check_books(Nothing) -> Checked, Post "/admin/check", Write, "Check the books",
             "Works every month out again from the change log, and compares."),
         admin!(make_backup(Nothing) -> Backups, Post "/admin/backups", Write, "Copy the budget now",
-            "Makes today's copy of the budget again."),
+            "Makes today's copy of the budget again, and checks it. Answers with the folder and the \
+             copies in it.",
+            not at App: "A copy is made each day by itself."),
+        admin!(export_budget(ExportBudgetInput) -> Exported, Post "/admin/export", Write,
+            "Export everything",
+            "Writes every record to a new file on the computer that has the budget, and answers \
+             with where it is. The budget itself is not in the answer."),
         admin!(open_backups(Nothing) -> Done, Post "/admin/backups/open", Write,
             "Open the folder of the copies",
             "Opens the folder in the file manager of the computer that has the budget."),
-        admin!(get_admin_log(Nothing) -> Vec<LogEntry>, Get "/admin/log", Read, "Admin log",
-            "What was done here, newest first. It is apart from History and cannot be undone."),
+        admin!(get_admin_log(Nothing) -> AdminLog, Get "/admin/log", Read, "Admin log",
+            "What was done to the file and the connected apps, newest first. It is apart from \
+             History and cannot be undone.",
+            not at App: "Settings has what stands now: the apps, the last check and the copies."),
     ]
 });
 
@@ -273,7 +349,7 @@ fn outcome(problems: usize) -> String {
     }
 }
 
-fn get_status(_: Nothing, commands: &Commands) -> Result<Status, Problem> {
+fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Problem> {
     let (connections, file_version, last_change) = commands.reading(|reading| {
         Ok((
             connections(reading.sql).map_err(problem)?,
@@ -296,13 +372,11 @@ fn get_status(_: Nothing, commands: &Commands) -> Result<Status, Problem> {
         last_change: last_change.map(|head| head.did),
         connections: connections
             .into_iter()
+            .filter(|one| who.reaches(&one.kind))
             .map(|one| commands.connection(one))
             .collect(),
-        limits: LimitsView {
-            amount: Amount::new(limits.amount, budget.format()),
-            lines: limits.lines,
-            changes_an_hour: limits.changes_an_hour,
-        },
+        limits: LimitsView::new(limits.scripts, budget.format()),
+        assistant_limits: LimitsView::new(limits.assistant, budget.format()),
         checked: last.map(|entry| {
             let found = entry.did[CHECKED.len()..]
                 .trim_start_matches(": ")
@@ -321,6 +395,7 @@ fn get_status(_: Nothing, commands: &Commands) -> Result<Status, Problem> {
 fn add_connection(
     input: AddConnectionInput,
     commands: &Commands,
+    _: Who,
 ) -> Result<NewConnection, Problem> {
     commands.connect(&input.name, "token")
 }
@@ -329,7 +404,7 @@ fn add_connection(
 const ASSISTANT: &str = "Assistant on this computer";
 pub const ASSISTANT_FILE: &str = "assistant.json";
 
-fn connect_assistant(_: Nothing, commands: &Commands) -> Result<Done, Problem> {
+fn connect_assistant(_: Nothing, commands: &Commands, _: Who) -> Result<Done, Problem> {
     let all = connections(commands.store().connection()).map_err(problem)?;
     let earlier = all
         .into_iter()
@@ -363,10 +438,15 @@ pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     std::fs::rename(making, path)
 }
 
-fn revoke_connection(input: RevokeConnectionInput, commands: &Commands) -> Result<Done, Problem> {
+fn revoke_connection(
+    input: RevokeConnectionInput,
+    commands: &Commands,
+    who: Who,
+) -> Result<Done, Problem> {
     let id = input.connection;
     let all = connections(commands.store().connection()).map_err(problem)?;
-    let named = all.into_iter().find(|one| one.id == id).ok_or_else(|| {
+    let mut reached = all.into_iter().filter(|one| who.reaches(&one.kind));
+    let named = reached.find(|one| one.id == id).ok_or_else(|| {
         Problem::new(Code::NotFound, format!("There is no connection {id}."))
             .next("get_status has the connections with their numbers.")
     })?;
@@ -386,16 +466,16 @@ fn revoke_connection(input: RevokeConnectionInput, commands: &Commands) -> Resul
     Ok(Done { did })
 }
 
-fn check_books(_: Nothing, commands: &Commands) -> Result<Checked, Problem> {
+fn check_books(_: Nothing, commands: &Commands, _: Who) -> Result<Checked, Problem> {
     commands.note_check(commands.check()?)
 }
 
-fn make_backup(_: Nothing, commands: &Commands) -> Result<Backups, Problem> {
+fn make_backup(_: Nothing, commands: &Commands, _: Who) -> Result<Backups, Problem> {
     backups::make(commands, true)?;
     backups::list(commands)
 }
 
-fn open_backups(_: Nothing, commands: &Commands) -> Result<Done, Problem> {
+fn open_backups(_: Nothing, commands: &Commands, _: Who) -> Result<Done, Problem> {
     let folder = backups::folder(commands);
     std::fs::create_dir_all(&folder)
         .and_then(|()| {
@@ -415,6 +495,61 @@ fn open_backups(_: Nothing, commands: &Commands) -> Result<Done, Problem> {
     })
 }
 
-fn get_admin_log(_: Nothing, commands: &Commands) -> Result<Vec<LogEntry>, Problem> {
-    commands.logged(500)
+fn export_budget(
+    input: ExportBudgetInput,
+    commands: &Commands,
+    _: Who,
+) -> Result<Exported, Problem> {
+    let export = export::everything(commands, input.format)?;
+    let folder = commands.path().with_file_name(EXPORTS);
+    let fault = |error: std::io::Error| {
+        let place = folder.display();
+        Problem::new(
+            Code::Internal,
+            format!("The export cannot be written in {place}: {error}."),
+        )
+    };
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)
+        .map_err(fault)?;
+    let bytes = u64::try_from(export.content.len()).unwrap_or(u64::MAX);
+    let (stem, ending) = (&export.stem, export.ending);
+    // Never over an export that is there.
+    for number in 1.. {
+        let file = folder.join(match number {
+            1 => format!("{stem}.{ending}"),
+            _ => format!("{stem}-{number}.{ending}"),
+        });
+        let made = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&file);
+        let mut made = match made {
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            made => made.map_err(fault)?,
+        };
+        let written = made.write_all(&export.content).map_err(fault);
+        if let Err(problem) = written.and_then(|()| export.log(commands)) {
+            // A part of a budget is no export, and neither is one that the log does not have.
+            let _ = std::fs::remove_file(&file);
+            return Err(problem);
+        }
+        let file = file.display().to_string();
+        return Ok(Exported {
+            did: format!("Wrote everything to {file}"),
+            file,
+            bytes,
+        });
+    }
+    Err(Problem::new(
+        Code::Internal,
+        "There is no name left for it.",
+    ))
+}
+
+fn get_admin_log(_: Nothing, commands: &Commands, _: Who) -> Result<AdminLog, Problem> {
+    commands.logged(500).map(|entries| AdminLog { entries })
 }

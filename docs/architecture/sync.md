@@ -54,13 +54,16 @@ main server, also one that never heard of syncing.
 - **R2.** `offline.db` is never trusted: it is made again from `kanz.db` and the queue at each
   start. Nothing is only in `offline.db`. Each change is compared and planned again then, as before
   it is sent (R25), and set aside when it does not fit any more.
-- **R3. What belongs to the machine stays on the machine.** Its name, its tokens and the address of
-  its main server are in `queue.db` and nowhere else. No budget file, backup or download has one of
-  them, so none can arrive with a file. A copy of `queue.db` has them, so each one gets mode 0600,
-  which `VACUUM INTO` does not give it. The server looks a token up in `queue.db`, whichever budget
-  is served and whatever the machine is. So a swap, a restored backup or a change of role lets
-  nobody in and shuts nobody out, an app that is connected while offline stays connected, and one
-  that is revoked never works again on that machine.
+- **R3. What belongs to the machine stays on the machine.** Its tokens and the address of its main
+  server are in `queue.db` and nowhere else. No budget file, backup or download has one of them, so
+  none can arrive with a file. Its name is there too, and a budget file has it in one place only: as
+  the first part of the keys in `applications` (R7). A machine reads its own name from `queue.db`
+  and never from a budget file, so one that gets a file full of the keys of another machine keeps
+  its own name. A copy of `queue.db` has all of them, so each one gets mode 0600, which `VACUUM
+  INTO` does not give it. The server looks a token up in `queue.db`, whichever budget is served and
+  whatever the machine is. So a swap, a restored backup or a change of role lets nobody in and shuts
+  nobody out, an app that is connected while offline stays connected, and one that is revoked never
+  works again on that machine.
 - **R4. `kanz.db` is replaced while nothing is served.** One way for a download, a join and a
   restored backup:
   1. The new file is written whole beside the old one as `kanz.new.db`. It passes `check`, and is on
@@ -172,9 +175,9 @@ no budget.
   input and with the key `<name>/<key of the caller>`. The name is that of the machine where the
   change was made, a main server or a copy. When the caller sent no key, a random text takes its
   place. No machine ever gives a change another key. Only what the budget does by itself, such as
-  interest, has none. This is not built yet: it comes with
-  [#117](https://github.com/timscave/kanz/issues/117), and
-  [#145](https://github.com/timscave/kanz/issues/145) asks how it goes with R3.
+  interest, has none. The name may be in the file for this: it is random, says nothing about the
+  computer or its owner, and lets nobody in. This is not built yet: it comes with
+  [#117](https://github.com/timscave/kanz/issues/117).
 - **R8.** `synchronous = FULL`, in both files. A change is on the disk before it is answered and
   before the log sends it.
 

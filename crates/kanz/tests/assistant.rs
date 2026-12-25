@@ -113,8 +113,8 @@ fn the_tools_are_the_registry() {
         .map(|one| (one.definition, one.input_schema(), one.output_schema()));
     let of_the_file = ADMIN
         .iter()
-        // The one that lets an assistant in is not for an assistant.
-        .filter(|one| one.name() != "connect_assistant")
+        // Neither the one that lets an assistant in nor the owner's other machines.
+        .filter(|one| one.name() != "connect_assistant" && !one.name().contains("device"))
         .map(|one| (one.definition, one.input_schema(), one.output_schema()));
     let operations: Vec<_> = of_the_budget.chain(of_the_file).collect();
     assert_eq!(tools.len(), operations.len());
@@ -137,6 +137,42 @@ fn the_tools_are_the_registry() {
     }
     let revoke = &tools["revoke_connection"]["annotations"];
     assert_eq!(revoke["destructiveHint"], true);
+}
+
+#[test]
+fn an_assistant_does_not_find_out_that_there_is_a_device() {
+    let kanz = Kanz::with_the_sample();
+    let network = "[network]\nhost = \"127.0.0.1\"\nallow_remote = true\n";
+    std::fs::write(kanz.file("kanz.toml"), network).unwrap();
+    let made = kanz.ask(&["devices", "add", "Zanzibar", "--to", "laptop.kanz"]);
+    // The server must not open the address: another test may have the port.
+    std::fs::write(kanz.file("kanz.toml"), "").unwrap();
+    let _serving = kanz.serve();
+    let device = made["device"].clone();
+    let mut session = Session::start(&kanz);
+    let status = session.call("get_status", json!({})).unwrap();
+    assert_eq!(status["connections"].as_array().unwrap().len(), 1);
+    session.call("get_admin_log", json!({})).unwrap();
+    let revoke = session.call("revoke_connection", json!({"connection": device}));
+    assert_eq!(revoke.unwrap_err()["code"], "not_found");
+    let hash = kanz_commands::token_hash("a token");
+    for (tool, input) in [
+        ("list_devices", json!({})),
+        ("add_device", json!({"name": "Mine", "token_hash": hash})),
+        ("revoke_device", json!({"device": device})),
+    ] {
+        let answer = session.answer("tools/call", json!({"name": tool, "arguments": input}));
+        let refused = !answer["error"].is_null() || answer["result"]["isError"] == true;
+        assert!(refused, "{tool}: {answer}");
+    }
+    session.ask("tools/list", json!({}));
+    let heard = session.heard.to_lowercase();
+    for word in ["zanzibar", "network: ", "laptop"] {
+        assert!(!heard.contains(word), "{word}");
+    }
+    let devices = kanz.ask(&["devices", "list"]);
+    assert_eq!(devices.as_array().unwrap().len(), 1);
+    assert!(devices[0]["revoked"].is_null(), "{devices}");
 }
 
 #[test]
@@ -269,7 +305,7 @@ fn an_assistant_checks_backs_up_exports_and_revokes() {
 
     // A script gained nothing.
     for one in ADMIN.iter() {
-        let input = json!({"connection": 1, "name": "x"});
+        let input = json!({"connection": 1, "device": 1, "name": "x"});
         let refused = as_script(&script, one.name(), input).unwrap_err();
         assert_eq!(refused.code, Code::Unauthorized, "{}", one.name());
         assert_eq!(refused.message, "A connected app cannot do this.");

@@ -38,7 +38,7 @@ pub use log::{
     GetChangeInput, ListChangesInput, Part, RedoInput, UndoInput,
 };
 pub use registry::{ALL, Operation, Run, operation};
-pub use token::{new_token, token_hash};
+pub use token::{is_device_token, new_device_token, new_token, token_hash};
 pub use transactions::{FindTransactionsInput, Found, Show};
 
 /// The number of a connected app.

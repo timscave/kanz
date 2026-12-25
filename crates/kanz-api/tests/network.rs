@@ -1,0 +1,570 @@
+//! The address on a private network: which token opens what at each of the two listeners, and what
+//! somebody without one can do there. Every listener here is at 127.0.0.1.
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use common::{Server, TOKEN, device, last_answer, request};
+use jiff::tz::TimeZone;
+use kanz_commands::{new_device_token, new_token, sample};
+use serde_json::{Value, json};
+
+/// The budget: for everyone who has a token.
+const ALL: &str = "owner assistant script device";
+/// The file and the connected apps.
+const TWO: &str = "owner assistant";
+const OWNER: &str = "owner";
+
+/// **Every route, and who it opens to.** The owner, an assistant and a script come by the listener for
+/// this computer, and a device by the one on the network. A route that is not here fails the test: say
+/// who it is for. For a device it has to be in `FOR_DEVICES` of `routes.rs` too.
+const TABLE: &[(&str, &str)] = &[
+    ("POST /v1/accounts/{account}/reconcile", ALL),
+    ("POST /v1/assign", ALL),
+    ("GET /v1/categories/{category}", ALL),
+    ("PUT /v1/categories/{category}/goal", ALL),
+    ("PUT /v1/categories/{category}/pin", ALL),
+    ("GET /v1/changes", ALL),
+    ("GET /v1/changes/{change}", ALL),
+    ("GET /v1/events", ALL),
+    ("GET /v1/explain", ALL),
+    ("GET /v1/goals", ALL),
+    ("GET /v1/loans/{loan}", ALL),
+    ("PATCH /v1/loans/{loan}", ALL),
+    ("POST /v1/loans/{loan}/payments", ALL),
+    ("GET /v1/months/{month}", ALL),
+    ("POST /v1/months/{month}/cover-overspending", ALL),
+    ("POST /v1/months/{month}/fund-targets", ALL),
+    ("POST /v1/move-money", ALL),
+    ("PUT /v1/note", ALL),
+    ("GET /v1/openapi.json", ALL),
+    ("GET /v1/overview", ALL),
+    ("POST /v1/redo", ALL),
+    ("GET /v1/reports/income", ALL),
+    ("GET /v1/reports/spending", ALL),
+    ("GET /v1/search", ALL),
+    ("GET /v1/settings", ALL),
+    ("PATCH /v1/settings", ALL),
+    ("GET /v1/setup", ALL),
+    ("POST /v1/setup", ALL),
+    ("GET /v1/snapshot", ALL),
+    ("POST /v1/start", ALL),
+    ("GET /v1/titles", ALL),
+    ("GET /v1/transactions", ALL),
+    ("POST /v1/transactions", ALL),
+    ("POST /v1/transactions/category", ALL),
+    ("DELETE /v1/transactions/{transaction}", ALL),
+    ("PATCH /v1/transactions/{transaction}", ALL),
+    ("POST /v1/transactions/{transaction}/restore", ALL),
+    ("POST /v1/transfers", ALL),
+    ("POST /v1/undo", ALL),
+    ("POST /v1/admin/assistant", OWNER),
+    ("POST /v1/admin/backups", TWO),
+    ("POST /v1/admin/backups/open", TWO),
+    ("POST /v1/admin/check", TWO),
+    ("POST /v1/admin/connections", TWO),
+    ("DELETE /v1/admin/connections/{connection}", TWO),
+    ("GET /v1/admin/devices", OWNER),
+    ("POST /v1/admin/devices", OWNER),
+    ("DELETE /v1/admin/devices/{device}", OWNER),
+    ("GET /v1/admin/export", OWNER),
+    ("POST /v1/admin/export", TWO),
+    ("GET /v1/admin/log", TWO),
+    ("GET /v1/admin/status", TWO),
+];
+
+/// What is no route.
+const NOWHERE: [&str; 14] = [
+    "/",
+    "/index.html",
+    "/v1",
+    "/v1/",
+    "/v1/x",
+    "/v1/overview/",
+    "//v1/overview",
+    "/V1/overview",
+    "/v1/admin",
+    "/v1/admin/x",
+    "/v1/admin/status/",
+    "/v1/%61dmin/status",
+    "/v1/../v1/admin/status",
+    "/health/",
+];
+
+const METHODS: [&str; 7] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+const SECOND: Duration = Duration::from_secs(1);
+
+fn bearer(token: &str) -> String {
+    format!("Bearer {token}")
+}
+
+/// Another machine every third time: so many wrong tokens from one address have no wait, and there
+/// are not more addresses than are known at once.
+fn another() -> Ipv4Addr {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    Ipv4Addr::from_bits(0x7f01_0000 + NEXT.fetch_add(1, Ordering::Relaxed) / 3)
+}
+
+/// The status of a request that a new machine sends.
+fn status(server: &Server, to: SocketAddr, authorization: Option<&str>, what: (&str, &str)) -> u16 {
+    let (method, path) = what;
+    // What gets in is refused for its body, so that nothing is done.
+    let body = if matches!(method, "GET" | "HEAD") {
+        ""
+    } else {
+        "[1]"
+    };
+    let stream = server.connect(another(), to);
+    last_answer(stream, &request(method, path, authorization, body)).0
+}
+
+#[test]
+fn every_route_is_written_in_the_table() {
+    let written: BTreeSet<_> = TABLE.iter().map(|(route, _)| (*route).to_owned()).collect();
+    let there: BTreeSet<_> = kanz_api::routes().into_iter().collect();
+    assert_eq!(written, there, "say in the table who a new route is for");
+    // And there is no other place that makes one.
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let ways = [
+            "Router::new",
+            ".route(",
+            ".route_service(",
+            ".nest(",
+            ".merge(",
+            ".fallback(",
+        ];
+        let makes = ways.iter().any(|way| text.contains(way));
+        assert_eq!(makes, path.ends_with("routes.rs"), "{}", path.display());
+    }
+}
+
+#[test]
+fn every_token_at_every_route_of_both_listeners() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let connect = |kind| server.commands.connect(kind, kind).unwrap().token;
+    let revoked = device(&server.commands, "Old laptop");
+    server.send(
+        "DELETE",
+        &format!("/v1/admin/devices/{}", revoked.0),
+        &Value::Null,
+    );
+    let laptop = device(&server.commands, "Laptop").1;
+    let digits = laptop.strip_prefix("kanz_device_").unwrap().to_owned();
+
+    // The whole header, and who it is.
+    let tokens: Vec<(&str, Option<String>)> = vec![
+        ("owner", Some(bearer(TOKEN))),
+        ("assistant", Some(bearer(&connect("mcp")))),
+        ("script", Some(bearer(&connect("token")))),
+        // A kind that a later version may write in the file.
+        ("script", Some(bearer(&connect("another")))),
+        ("device", Some(bearer(&laptop))),
+        ("nobody", None),
+        ("nobody", Some(bearer(""))),
+        ("nobody", Some(laptop.clone())),
+        ("nobody", Some(bearer(&digits))),
+        ("nobody", Some(bearer(&new_token()))),
+        ("nobody", Some(bearer(&new_device_token()))),
+        ("nobody", Some(bearer(&revoked.1))),
+    ];
+
+    let mut paths: BTreeMap<String, BTreeMap<&str, &str>> = BTreeMap::new();
+    for &(route, who) in TABLE {
+        let (method, path) = route.split_once(' ').unwrap();
+        let mut path = path.replace(['{', '}'], "");
+        if path == "/v1/events" {
+            // One that is let in would never end.
+            path.push_str("?after=x");
+        }
+        let methods = paths.entry(path).or_default();
+        methods.insert(method, who);
+        if method == "GET" {
+            // What an assistant may do to the file goes by its exact method.
+            methods.insert("HEAD", if *who == *TWO { OWNER } else { who });
+        }
+    }
+    let tokens = &tokens;
+    let server = &server;
+    let paths: Vec<_> = paths.into_iter().collect();
+    thread::scope(|scope| {
+        for part in paths.chunks(paths.len().div_ceil(4)) {
+            scope.spawn(move || {
+                for (path, methods) in part {
+                    for method in METHODS {
+                        let what = (method, path.as_str());
+                        let Some(who) = methods.get(method) else {
+                            // A method that nobody wrote down opens nowhere.
+                            let of = |who: &str| {
+                                let found = tokens.iter().find(|(one, _)| *one == who);
+                                found.unwrap().1.as_deref()
+                            };
+                            let here = status(server, server.here(), of("owner"), what);
+                            assert_eq!(here, 405, "{method} {path} for the owner");
+                            assert_eq!(
+                                status(server, network, of("device"), what),
+                                403,
+                                "{what:?}"
+                            );
+                            assert_eq!(status(server, network, None, what), 401, "{what:?}");
+                            continue;
+                        };
+                        for (one, authorization) in tokens {
+                            let ask = |to| status(server, to, authorization.as_deref(), what);
+                            let is_let_in = |status| !matches!(status, 0 | 401 | 403 | 405);
+                            let is_for = who.split(' ').any(|who| who == *one);
+
+                            let here = ask(server.here());
+                            let expected = is_for && *one != "device";
+                            assert_eq!(is_let_in(here), expected, "{one} here, {what:?}: {here}");
+                            if matches!(*one, "device" | "nobody") {
+                                assert_eq!(here, 401, "{one} here, {what:?}");
+                            }
+
+                            let there = ask(network);
+                            if *one != "device" {
+                                assert_eq!(there, 401, "{one} on the network, {what:?}");
+                            } else if is_for {
+                                assert!(is_let_in(there), "{what:?}: {there}");
+                            } else {
+                                assert_eq!(there, 403, "{what:?}");
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+    let device = bearer(&laptop);
+    for path in NOWHERE {
+        for method in ["GET", "POST"] {
+            let ask = |token| status(server, network, token, (method, path));
+            assert_eq!(ask(None), 401, "{method} {path}");
+            assert_eq!(ask(Some(&device)), 403, "{method} {path}");
+        }
+    }
+    // Nothing was done by any of it.
+    let devices = server.get("/v1/admin/devices")["devices"].clone();
+    assert_eq!(devices.as_array().unwrap().len(), 2);
+    let status = server.get("/v1/admin/status");
+    assert_eq!(status["connections"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn the_network_is_told_that_kanz_is_there_and_nothing_else() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let ask = |to, path, token: Option<&str>| {
+        last_answer(
+            server.connect(another(), to),
+            &request("GET", path, token, ""),
+        )
+    };
+    let (status, said) = ask(network, "/health", None);
+    assert_eq!(status, 200);
+    assert_eq!(said.split_once("\r\n\r\n").unwrap().1, r#"{"app":"kanz"}"#);
+    assert!(ask(server.here(), "/health", None).1.contains("version"));
+    assert_eq!(ask(server.here(), "/", None).0, 200, "the page is here");
+
+    let (_, said) = ask(network, "/v1/overview", None);
+    let (head, refusal) = said.split_once("\r\n\r\n").unwrap();
+    assert!(head.contains("connection: close"), "{head}");
+    let refusal: Value = serde_json::from_str(refusal).unwrap();
+    assert_eq!(refusal["code"], "unauthorized");
+    assert_eq!(refusal["message"], "This needs the token of a device.");
+    let laptop = bearer(&device(&server.commands, "Laptop").1);
+    let (_, said) = ask(network, "/v1/admin/status", Some(&laptop));
+    assert!(said.contains("A device cannot do this."), "{said}");
+}
+
+/// A client of one connection, which stays open.
+struct Open(TcpStream);
+
+impl Open {
+    /// The status of an answer that has a length.
+    fn ask(&mut self, request: &str) -> Option<u16> {
+        self.0.write_all(request.as_bytes()).ok()?;
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            let mut byte = [0];
+            self.0.read_exact(&mut byte).ok()?;
+            head.push(byte[0]);
+        }
+        let head = String::from_utf8(head).unwrap();
+        let length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "));
+        let mut body = vec![0; length.map_or(0, |length| length.parse().unwrap())];
+        self.0.read_exact(&mut body).ok()?;
+        head.split(' ').nth(1)?.parse().ok()
+    }
+
+    /// How long it takes until the server has closed it. One that goes on says something now and
+    /// then, so the time of a single read is not enough.
+    fn closes_in(&mut self) -> Duration {
+        let start = Instant::now();
+        self.0.set_read_timeout(Some(SECOND / 10)).unwrap();
+        while start.elapsed() < SECOND * 8 {
+            match self.0.read(&mut [0; 1024]) {
+                Ok(0) => return start.elapsed(),
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(error) => {
+                    assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+                    return start.elapsed();
+                }
+            }
+        }
+        panic!("it is still open");
+    }
+}
+
+#[test]
+fn a_revoked_device_is_out_at_once_and_its_stream_ends() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let from = another();
+    let open = || Open(server.connect(from, network));
+    let get = |path, token: &str| request("GET", path, Some(&bearer(token)), "");
+    let revoke = |id| server.send("DELETE", &format!("/v1/admin/devices/{id}"), &Value::Null);
+
+    let round = |commands: &kanz_commands::Commands| {
+        let (id, token) = device(commands, "Laptop");
+        let (_, other) = device(commands, "Desk");
+        let (mut stream, mut waits, mut stays) = (open(), open(), open());
+        assert_eq!(stream.ask(&get("/v1/events", &token)), Some(200));
+        assert_eq!(waits.ask(&get("/v1/overview", &token)), Some(200));
+        assert_eq!(stays.ask(&get("/v1/events", &other)), Some(200));
+        revoke(id);
+        assert!(stream.closes_in() < SECOND);
+        assert!(waits.closes_in() < SECOND);
+        assert_eq!(open().ask(&get("/v1/overview", &token)), Some(401));
+        assert_eq!(open().ask(&get("/v1/overview", &other)), Some(200));
+        // The other one goes on.
+        stays.0.set_read_timeout(Some(SECOND / 5)).unwrap();
+        while stays.0.read(&mut [0; 64]).is_ok_and(|read| {
+            assert!(read > 0, "it was closed");
+            true
+        }) {}
+        stays.0.set_read_timeout(Some(SECOND * 20)).unwrap();
+        (token, stays)
+    };
+    let (_, mut before) = round(&server.commands);
+
+    // In another budget the tokens of this one are no good, and its own can be revoked.
+    let next = Arc::new(sample::seed(&server.place("next.db"), TimeZone::UTC).unwrap());
+    let (_, token) = device(&server.commands, "Of the first");
+    server.swap(Arc::clone(&next)).unwrap();
+    let mut rest = Vec::new();
+    // The stream is over, and its connection can carry the next request.
+    while !rest.ends_with(b"\r\n0\r\n\r\n") {
+        let mut byte = [0];
+        before.0.read_exact(&mut byte).unwrap();
+        rest.push(byte[0]);
+    }
+    assert!(String::from_utf8(rest).unwrap().contains("event: restart"));
+    assert_eq!(open().ask(&get("/v1/overview", &token)), Some(401));
+    round(&next);
+}
+
+#[test]
+fn a_stream_that_starts_as_its_device_is_revoked_ends_too() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    for round in 0..12 {
+        let (id, token) = device(&server.commands, "Laptop");
+        let follow = request("GET", "/v1/events", Some(&bearer(&token)), "");
+        let from = another();
+        thread::scope(|scope| {
+            let mut streams = Vec::new();
+            for _ in 0..12 {
+                let (server, follow) = (&server, &follow);
+                streams.push(scope.spawn(move || {
+                    let mut stream = Open(server.connect(from, network));
+                    let _ = stream.0.write_all(follow.as_bytes());
+                    stream
+                }));
+            }
+            // A little later each time, so that it falls in the middle of them.
+            thread::sleep(Duration::from_micros(300 * round));
+            server.send("DELETE", &format!("/v1/admin/devices/{id}"), &Value::Null);
+            let revoked = Instant::now();
+            for stream in streams {
+                stream.join().unwrap().closes_in();
+            }
+            // Those that came after it wait for their refusal: 2 seconds at most.
+            assert!(revoked.elapsed() < SECOND * 4, "one goes on");
+        });
+    }
+}
+
+/// The lines of the admin log about the network.
+fn logged(server: &Server) -> Vec<String> {
+    let log = server.get("/v1/admin/log")["entries"].clone();
+    let said = log.as_array().unwrap().iter();
+    said.map(|one| one["did"].as_str().unwrap().to_owned())
+        .filter(|did| did.starts_with("Network: ") && !did.contains(" the device "))
+        .collect()
+}
+
+#[test]
+fn a_flood_of_wrong_tokens_does_not_slow_a_device_at_the_same_address() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let (_, token) = device(&server.commands, "Laptop");
+    let get = request("GET", "/v1/overview", Some(&bearer(&token)), "");
+    let from = another();
+    let over = AtomicBool::new(false);
+    let wrong = new_device_token();
+    let refused = AtomicU32::new(0);
+    thread::scope(|scope| {
+        for _ in 0..12 {
+            scope.spawn(|| {
+                while !over.load(Ordering::Relaxed) {
+                    let wrong = request("GET", "/v1/overview", Some(&bearer(&wrong)), "");
+                    let (status, _) = last_answer(server.connect(from, network), &wrong);
+                    // Without a status it was closed, to make room for another.
+                    assert!(matches!(status, 401 | 0), "{status}");
+                    refused.fetch_add(u32::from(status == 401), Ordering::Relaxed);
+                }
+            });
+        }
+        // And those that say nothing at all: more than there is room for.
+        let silent: Vec<_> = (0..100).map(|_| server.connect(from, network)).collect();
+        let start = Instant::now();
+        while start.elapsed() < SECOND * 3 {
+            let asked = Instant::now();
+            assert_eq!(Open(server.connect(from, network)).ask(&get), Some(200));
+            assert!(asked.elapsed() < SECOND, "{:?}", asked.elapsed());
+        }
+        over.store(true, Ordering::Relaxed);
+        drop(silent);
+    });
+    // Each of the twelve waited, so there were few. Without the wait it is thousands.
+    let refused = refused.load(Ordering::Relaxed);
+    assert!((3..100).contains(&refused), "{refused}");
+    // One line, however many they were, and no token in it.
+    let lines = logged(&server);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].starts_with("Network: refused "), "{lines:?}");
+    assert!(lines[0].ends_with(&format!("from {from}")), "{lines:?}");
+    assert!(!lines[0].contains("kanz_device_"), "{lines:?}");
+}
+
+#[test]
+fn a_connection_that_shows_no_token_is_closed_and_there_is_room_for_few() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let from = another();
+    let start = Instant::now();
+    let mut silent: Vec<_> = (0..100)
+        .map(|_| Open(server.connect(from, network)))
+        .collect();
+    // One that sends its request a byte at a time, and one that only asks whether Kanz is there.
+    let mut slow = server.connect(another(), network);
+    let mut asks = Open(server.connect(another(), network));
+    let health = request("GET", "/health", None, "");
+    let mut sent = 0;
+    let mut told = 0;
+    while start.elapsed() < SECOND * 9 {
+        let byte = b"GET /v1/overview HTTP/1.1\r\n"
+            .get(sent)
+            .copied()
+            .unwrap_or(b'x');
+        let goes_on = slow.write_all(&[byte]).is_ok();
+        sent += usize::from(goes_on);
+        told += usize::from(asks.ask(&health).is_some());
+        thread::sleep(SECOND / 5);
+        if !goes_on && start.elapsed() > SECOND * 7 {
+            break;
+        }
+    }
+    assert!((15..35).contains(&sent), "{sent}");
+    assert!((15..35).contains(&told), "{told}");
+    // The first 36 had to make room at once, and nobody is left.
+    for one in &mut silent {
+        assert!(one.closes_in() < SECOND / 2);
+    }
+    assert_eq!(
+        logged(&server),
+        Vec::<String>::new(),
+        "they showed nothing wrong"
+    );
+}
+
+#[test]
+fn a_device_works_with_the_whole_budget() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let (_, token) = device(&server.commands, "Laptop");
+    let send = |path, body: &Value| {
+        let request = request("POST", path, Some(&bearer(&token)), &body.to_string());
+        let (status, said) = last_answer(server.connect(another(), network), &request);
+        assert_eq!(status, 200, "{said}");
+        serde_json::from_str::<Value>(said.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    // Over every limit of a script, and longer than the head of a request may be.
+    let title = "Long ".repeat(10);
+    let splits: Vec<_> = (0..900)
+        .map(|_| json!({"category": "Groceries", "amount": 10, "memo": title}))
+        .collect();
+    let long = json!({"amount": 9000, "account": "Cash", "title": "Shop", "splits": splits});
+    assert!(long.to_string().len() > 64 * 1024);
+    let made = send("/v1/transactions", &long);
+    // It reads in History like any other, and the owner takes it back here.
+    let last = server.get("/v1/changes?limit=1")["changes"][0].clone();
+    assert_eq!(last["did"], made["did"]);
+    let undone = send("/v1/undo", &json!({}));
+    assert!(undone["did"].as_str().unwrap().starts_with("Undone: "));
+
+    // A head that is too long is refused before anything else.
+    let long = "x".repeat(200 * 1024);
+    let request = request(
+        "GET",
+        &format!("/v1/search?text={long}"),
+        Some(&bearer(&token)),
+        "",
+    );
+    let (status, _) = last_answer(server.connect(another(), network), &request);
+    assert!(matches!(status, 0 | 414 | 431), "{status}");
+}
+
+#[test]
+fn a_server_that_stops_does_not_wait_for_the_network() {
+    let mut server = Server::with_the_sample();
+    let (network, served) = server.open_to_devices();
+    let (_, token) = device(&server.commands, "Laptop");
+    let follow = request("GET", "/v1/events", Some(&bearer(&token)), "");
+    let mut stream = Open(server.connect(another(), network));
+    assert_eq!(stream.ask(&follow), Some(200));
+    let _silent = server.connect(another(), network);
+    let mut half = server.connect(another(), network);
+    half.write_all(b"POST /v1/undo HTTP/1.1\r\nauthorization: ")
+        .unwrap();
+    // A device that sent half of what it wants to write.
+    let mut writes = server.connect(another(), network);
+    let whole = request("POST", "/v1/undo", Some(&bearer(&token)), &" ".repeat(500));
+    writes
+        .write_all(&whole.as_bytes()[..whole.len() - 100])
+        .unwrap();
+    thread::sleep(SECOND / 5);
+    let start = Instant::now();
+    server.stop();
+    assert!(stream.closes_in() < SECOND);
+    let ended = async { tokio::time::timeout(SECOND * 10, served).await };
+    let ended = server.runtime.block_on(ended);
+    ended.expect("it never stopped").unwrap();
+    // One that is updated has 5 seconds before it is ended by force.
+    assert!(start.elapsed() < SECOND * 4, "{:?}", start.elapsed());
+}

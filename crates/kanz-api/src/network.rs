@@ -1,0 +1,187 @@
+//! The address on a private network, for the owner's own devices.
+//!
+//! Everyone on that network reaches it, so a connection is worth little until a device has shown its
+//! token on it: it has a few seconds, it makes room for the next one, and a refusal ends it.
+
+use std::io::ErrorKind;
+use std::net::IpAddr;
+use std::pin::pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::extract::Request;
+use hyper::server::conn::http1;
+use hyper::service::{Service, service_fn};
+use hyper_util::rt::{TokioIo, TokioTimer};
+use hyper_util::service::TowerToHyperService;
+use kanz_commands::Commands;
+use kanz_core::Id;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
+
+use crate::State;
+use crate::address::is_private;
+use crate::connections::Connections;
+use crate::tries::Tries;
+
+/// How long a connection may last on which no device has shown its token.
+const STRANGER: Duration = Duration::from_secs(5);
+/// How long one of a device may wait for its next request.
+const UNUSED: Duration = Duration::from_secs(120);
+/// How long what was asked may take once the server stops. One that is updated has 5 seconds.
+const STOPPING: Duration = Duration::from_secs(3);
+/// The most that is kept of a request before its body.
+const HEAD: usize = 32 * 1024;
+/// How often it is looked whether the admin log is due a line.
+const LOOK: Duration = Duration::from_secs(60);
+
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Who is at the network address.
+#[derive(Default)]
+pub(crate) struct Network {
+    connections: Mutex<Connections>,
+    tries: Mutex<Tries>,
+}
+
+/// The connection a request came by. The loop below puts it in each request.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Peer {
+    from: IpAddr,
+    number: u64,
+}
+
+impl Network {
+    /// Closes what a device has open as soon as it is revoked in this budget.
+    pub(crate) fn follow(self: &Arc<Self>, commands: &Commands) {
+        let network = Arc::clone(self);
+        commands.when_revoked(move |device| held(&network.connections).cut(device));
+    }
+
+    /// A device has shown its token on a connection, which is closed from now on when that device is
+    /// revoked. True the first time: then it has to be asked again whether the token still counts.
+    pub(crate) fn is_of(&self, peer: Peer, device: Id) -> bool {
+        held(&self.connections).is_of(peer.number, device)
+    }
+
+    fn line(&self) -> Option<String> {
+        held(&self.tries).line(Instant::now())
+    }
+}
+
+/// Writes in the admin log what is due.
+async fn tell(state: &State) {
+    if let Some(line) = state.network.line() {
+        let file = state.file.to_read();
+        // A disk that is full must not end anything here.
+        let _ = file.run(move |commands| commands.log_network(&line)).await;
+    }
+}
+
+/// Notes a request without the token of a device, and returns once it may have its refusal.
+pub(crate) async fn refused(state: &State, peer: Peer) {
+    held(&state.network.connections).refused(peer.number);
+    let wait = held(&state.network.tries).wrong(peer.from, Instant::now());
+    tell(state).await;
+    tokio::time::sleep(wait).await;
+}
+
+/// Takes a connection out of the count, however it ends.
+struct Leaves(Arc<Network>, u64);
+
+impl Drop for Leaves {
+    fn drop(&mut self) {
+        held(&self.0.connections).leave(self.1);
+    }
+}
+
+/// Answers one connection. Whatever ends this closes it, and what it was being answered.
+async fn answer(
+    state: State,
+    router: Router,
+    stream: TcpStream,
+    peer: Peer,
+    closed: oneshot::Receiver<()>,
+) {
+    let _leaves = Leaves(Arc::clone(&state.network), peer.number);
+    let router = TowerToHyperService::new(router);
+    let service = service_fn(move |mut request: hyper::Request<_>| {
+        request.extensions_mut().insert(peer);
+        router.call(request)
+    });
+    let connection = http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(UNUSED)
+        .max_buf_size(HEAD)
+        .serve_connection(TokioIo::new(stream), service);
+    let mut connection = pin!(connection);
+    let is_a_stranger_for_too_long = async {
+        tokio::time::sleep(STRANGER).await;
+        if !held(&state.network.connections).is_a_strangers(peer.number) {
+            std::future::pending::<()>().await;
+        }
+    };
+    let mut stopped = state.stopped.clone();
+    tokio::select! {
+        _ = connection.as_mut() => return,
+        _ = closed => return,
+        () = is_a_stranger_for_too_long => return,
+        _ = stopped.wait_for(|stopped| *stopped) => {}
+    }
+    connection.as_mut().graceful_shutdown();
+    let _ = tokio::time::timeout(STOPPING, connection).await;
+}
+
+/// Answers the owner's devices until the server stops, and then what they have asked already.
+pub(crate) async fn serve(state: State, router: Router, listener: TcpListener) {
+    let mut stopped = state.stopped.clone();
+    let mut answered = JoinSet::new();
+    let mut look = tokio::time::interval(LOOK);
+    loop {
+        let accepted = tokio::select! {
+            _ = stopped.wait_for(|stopped| *stopped) => break,
+            Some(_) = answered.join_next() => continue,
+            _ = look.tick() => {
+                // Apart, since a long write would hold up those who come.
+                let state = state.clone();
+                answered.spawn(async move { tell(&state).await });
+                continue;
+            }
+            accepted = listener.accept() => accepted,
+        };
+        match accepted {
+            // One from elsewhere came through a hole in the network, such as an open port of a
+            // router. It gets no answer.
+            Ok((stream, from)) if is_private(from.ip()) => {
+                let _ = stream.set_nodelay(true);
+                let from = from.ip();
+                let (number, closed) = held(&state.network.connections).enter(from);
+                let peer = Peer { from, number };
+                let (state, router) = (state.clone(), router.clone());
+                answered.spawn(answer(state, router, stream, peer, closed));
+            }
+            Ok(_) => {}
+            // It left before it was answered.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::ConnectionAborted
+                        | ErrorKind::ConnectionRefused
+                        | ErrorKind::ConnectionReset
+                ) => {}
+            // Such as no more files that this process may open. It passes.
+            Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+        }
+    }
+    drop(listener);
+    while answered.join_next().await.is_some() {}
+}
+
+/// The connection of a request at the network address.
+pub(crate) fn peer(request: &Request) -> Option<Peer> {
+    request.extensions().get().copied()
+}

@@ -1,5 +1,4 @@
 import {
-  type Admin,
   type ChangeDetail,
   type ChangeList,
   type ChangeView,
@@ -10,7 +9,7 @@ import {
 } from "../api/generated";
 import type { Rules } from "../store/rules";
 import type { Follower, Input, Operation, Reply, Server } from "../store/server";
-import { Owner } from "./Owner";
+import { type OfTheFile, Owner } from "./Owner";
 
 /** A read of the file as `crates/kanz-wasm/tests/recorded.rs` recorded it. */
 export interface RecordedRead {
@@ -25,8 +24,7 @@ export interface Sample {
   readonly changes: readonly object[];
 }
 
-const isAdmin = (name: Operation): name is keyof Admin =>
-  ROUTES[name].path.startsWith("/v1/admin/");
+const isAdmin = (name: Operation): name is OfTheFile => ROUTES[name].path.startsWith("/v1/admin/");
 
 const LISTS: Readonly<Record<string, string>> = {
   find_transactions: "transactions",

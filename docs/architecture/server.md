@@ -17,6 +17,9 @@ The data directory is `--data-dir`, or `KANZ_DATA_DIR`, or `$XDG_DATA_HOME/kanz`
 assistant has exported, and the lock file `kanz.lock`. A second server on the same directory exits
 with code 3 and names the first.
 
+With an address on a private network it has `"network": "http://100.64.0.10:4765"` too, also while
+that address cannot be opened yet: see [your own devices](#your-own-devices).
+
 `server.json` may be left from a server that was killed. So it counts only when `GET /health` at its
 address answers `app: kanz` with the same `pid`.
 
@@ -83,7 +86,7 @@ The stop is in one function on each side: `replace` in `crates/kanz/src/reach.rs
 | `GET /v1/snapshot` | Everything the page needs to start: see below. |
 | `GET /v1/events` | The event stream: see below. |
 | `GET /v1/openapi.json` | The document made from the registry. |
-| `/v1/admin/…` | Connections, tokens, export and backups. For the owner, and for the assistant on the owner's computer. A script gets 403. |
+| `/v1/admin/…` | Connections, tokens, devices, export and backups. For the owner, and for the assistant on the owner's computer. A script gets 403. |
 | anything else | The page, from the files built into the binary. |
 
 Every `/v1` route asks for `Authorization: Bearer <token>` and answers 401 without it. In the desktop
@@ -107,11 +110,90 @@ What a token may do goes by the kind of its connection in the file, never by the
 | `token`, a script, and any kind this version does not know | all | nothing | those of `[limits]` |
 
 An assistant sees and revokes the connections of the kinds `mcp` and `token`. Of any other kind it is
-told what it is told of a number that nothing has.
+told what it is told of a number that nothing has. A `device` is no connected app for anyone, the
+owner's page included: it has [routes of its own](#your-own-devices). Here its token is answered 401.
 
 `docs/openapi.json` is the document of this version, for the page's generated types. After changing an
 operation, write it again with `KANZ_WRITE=1 cargo test -p kanz-api --test api`. Beside what OpenAPI
 asks for, each operation has `x-kind` and `x-input`, its whole input as one type.
+
+## Your own devices
+
+`kanz serve --host 100.64.0.10 --allow-remote` opens a second listener, for the owner's other
+machines on a private network. The first one stays as it is. `[network]` in `kanz.toml` says the
+same, for a server that is started without flags:
+
+```toml
+[network]
+host = "100.64.0.10"
+port = 4765            # this one without it
+allow_remote = true
+```
+
+**The network has to encrypt.** Kanz speaks plain HTTP there, so somebody who can listen on the way
+reads the budget and the token. Tailscale and WireGuard encrypt. The Wi-Fi of a home does not do it
+between its machines.
+
+Only an address of a private network is opened: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
+`100.64.0.0/10`, `fc00::/7`, and `127.0.0.0/8` and `::1` for two servers on one machine. `0.0.0.0`
+and every other one is refused, with exit code 2. A connection that comes from outside these ranges
+is closed without an answer, as when a router passes a port on.
+
+An address that cannot be opened is tried again every 2 seconds, because a service may start before
+the network does. The local listener does not wait for it. A command that runs a server for itself
+never opens it.
+
+### What a device may ask
+
+| | On this computer | On the network |
+|---|---|---|
+| Whose token counts | the owner's, `mcp`, `token` | `device`, and no other |
+| `/v1/…` | all | what is in the list `FOR_DEVICES` |
+| `/v1/admin/…`, the page | as [above](#routes) | never |
+| `GET /health` | `app`, `version` and `pid` | `{"app": "kanz"}` |
+| Without a good token | 401 | 401 for every path, also for one that does not exist |
+
+`crates/kanz-api/src/routes.rs` makes every route of both listeners. **One that is added is closed on
+the network until it is written in `FOR_DEVICES`,** and the test fails until it is in its table with
+whom it is for. A device has the whole budget without limits, and gets 403 for the rest.
+
+### Letting one in
+
+`kanz devices add laptop --to laptop.kanz` writes a file with the address and the token. It is
+readable by its owner only. A disk that does not keep that, like many USB sticks, is refused before
+anything is in the file. The command makes the token itself and tells the server only the hash, so the
+token is in that file and nowhere else.
+
+| Route | What |
+|---|---|
+| `GET /v1/admin/devices` | The devices, revoked ones included |
+| `POST /v1/admin/devices` | Lets one in, by the hash of its token |
+| `DELETE /v1/admin/devices/{device}` | Cuts one off, and closes all it has open |
+
+They are for the command line: the app and MCP do not have them. The lines of the admin log about
+devices and the network start with `Network: `, and an assistant does not get them.
+
+### Those who have no token
+
+Everyone on the network can open a connection. These hold it to little:
+
+| What | How much |
+|---|---|
+| A connection without a good token | 5 seconds, and one refusal closes it |
+| Such connections | 64 from one address and 256 in all. One more takes the place of another: of the address with the most, one that was refused, then the oldest |
+| Connections of one device | 64. The oldest gives way |
+| A refusal | At once for the first 3 of an address, then after 250 ms, twice as long each time, 2 seconds at most. Forgotten after 10 minutes |
+| Addresses that are remembered | 1 024. With that many, the others wait the 2 seconds |
+| What is read of a refused request | 64 KiB, for 1 second |
+| The admin log | A line for the first, then one a day with how many there were |
+
+**A good token never waits,** also not from an address that sent wrong ones. So nobody can lock a
+device out by being wrong in its place, and a connection of a device never gives way to a stranger.
+Somebody who fills the network itself can still slow it down for everyone.
+
+`src/network.rs` has the connections, `src/connections.rs` who gives way, and `src/tries.rs` the
+waiting. A connection belongs to a device from its first good token on. When the device is revoked,
+all of its connections are closed, with whatever they were being sent.
 
 ## A write
 
@@ -230,7 +312,7 @@ Nothing deletes the budget.
 
 ## Limits
 
-`kanz.toml` in the data directory has them, and the server reads it when it starts. It makes the file
+`kanz.toml` in the data directory has them, and the server reads it when it starts. A device has none. It makes the file
 when there is none.
 
 ```toml
@@ -271,6 +353,9 @@ the file is replaced.
 
 - `crates/kanz-api/tests/api.rs`: every route against every kind of token, the document, two
   clients that follow each other, a stale write, limits, export, backups.
+- `crates/kanz-api/tests/network.rs`: the table of who each route is for, held against every kind of
+  token on both listeners. A device that is revoked, a flood of wrong tokens beside a device, those
+  who say nothing, a server that stops. All of it at `127.0.0.1`.
 - `crates/kanz-api/tests/swap.rs`: 1 000 swaps under reads and writes, who waits for a swap, what
   the clients get, the files that stay open, a swap that fails.
 - `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample. On the machine
@@ -279,6 +364,8 @@ the file is replaced.
 - `crates/kanz/tests/commands.rs`: the lock, stopping, a server that was killed.
 - `crates/kanz/tests/update.rs`: the first command after an update from 0.2.0, cut at every step.
 - `crates/kanz-commands/tests/restore.rs`: what a restored backup changes, and which are refused.
+- `crates/kanz/tests/devices.rs`: the addresses that are refused, the file of a device, where its token
+  is not, and an address that can be opened only later.
 - `crates/kanz/tests/versions.rs`: a server of another version, and the writes it had when it was asked
   to stop.
 - `crates/kanz/tests/assistant.rs`: a file that is replaced or removed under `kanz mcp`.

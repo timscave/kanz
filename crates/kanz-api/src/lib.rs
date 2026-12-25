@@ -6,26 +6,32 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use kanz_commands::admin::ADMIN;
-use kanz_commands::{ALL, Commands};
+use kanz_commands::Commands;
 use kanz_ops::Problem;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+mod address;
 mod admin;
 mod auth;
 pub mod client;
+mod connections;
 mod events;
 mod file;
 mod idle;
 mod input;
+mod network;
 mod openapi;
 mod operations;
 mod page;
 mod refusal;
+mod routes;
+mod tries;
 
+pub use address::is_private;
 pub use input::Fields;
 pub use openapi::document;
+pub use routes::routes;
 
 /// What every request works with.
 #[derive(Clone)]
@@ -37,6 +43,7 @@ pub(crate) struct Shared {
     /// Turns true when the server stops.
     stopped: watch::Receiver<bool>,
     idle: idle::Idle,
+    network: Arc<network::Network>,
 }
 
 impl std::ops::Deref for State {
@@ -59,12 +66,15 @@ impl Api {
     /// `token` is the owner's.
     pub fn new(commands: Arc<Commands>, token: String) -> Self {
         let (stop, stopped) = watch::channel(false);
+        let network = Arc::<network::Network>::default();
+        network.follow(&commands);
         Self {
             state: State(Arc::new(Shared {
                 file: file::Served::new(commands),
                 token,
                 stopped,
                 idle: idle::Idle::new(),
+                network,
             })),
             stop,
         }
@@ -97,32 +107,12 @@ impl Api {
     ///
     /// Never wait for it inside a request: it waits for the requests on the old file to end.
     pub async fn swap(&self, next: Arc<Commands>) -> Result<(), Problem> {
+        self.state.network.follow(&next);
         self.state.file.swap(next).await
     }
 
     pub fn router(&self) -> Router {
-        let mut router = Router::new()
-            .route("/v1/snapshot", axum::routing::get(events::snapshot))
-            .route("/v1/events", axum::routing::get(events::stream))
-            .route("/v1/openapi.json", axum::routing::get(openapi::serve));
-        for operation in ALL.iter() {
-            let path = format!("/v1{}", operation.definition.path);
-            router = router.route(&path, operations::route(operation));
-        }
-        for operation in ADMIN.iter() {
-            let path = format!("/v1{}", operation.definition.path);
-            router = router.route(&path, operations::admin_route(operation));
-        }
-        router
-            .route("/v1/admin/export", axum::routing::get(admin::export))
-            .fallback(page::serve)
-            .layer(axum::middleware::from_fn_with_state(
-                self.state.clone(),
-                auth::check,
-            ))
-            // The only thing that is told to anyone.
-            .route("/health", axum::routing::get(page::health))
-            .with_state(self.state.clone())
+        routes::here(&self.state)
     }
 
     /// Answers until `until` is over, then ends the event streams and finishes what was asked. Does
@@ -151,5 +141,20 @@ impl Api {
                 let _ = self.stop.send(true);
             })
             .await
+    }
+
+    /// Answers the owner's devices at an address of a private network, beside `serve`. It ends when
+    /// `serve` was asked to, and what the devices had asked is finished.
+    pub async fn serve_devices(self, listener: TcpListener) {
+        let router = routes::on_the_network(&self.state);
+        network::serve(self.state, router, listener).await;
+    }
+
+    /// Ends when the server is asked to stop.
+    pub fn stopped(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut stopped = self.state.stopped.clone();
+        async move {
+            let _ = stopped.wait_for(|stopped| *stopped).await;
+        }
     }
 }

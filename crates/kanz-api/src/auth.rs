@@ -1,5 +1,10 @@
 //! Who asks. Each launch has a token for the owner, and a connected app has one of its own. What a
 //! token may do goes by whose it is, and never by what the client says it is.
+//!
+//! There are two listeners. The one for this computer lets everyone in but the devices, and the one
+//! on the network lets in nobody but them. A token at the other one is like one that is not known.
+
+use std::time::Duration;
 
 use axum::Json;
 use axum::body::{Body, Bytes, to_bytes};
@@ -9,26 +14,45 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use kanz_commands::admin::ADMIN;
-use kanz_commands::{Caller, Door, Who, token_hash};
+use kanz_commands::{Caller, Door, Who, is_device_token, token_hash};
 use kanz_ops::{Code, Problem};
 use subtle::ConstantTimeEq;
 
-use crate::State;
 use crate::file::Taken;
 use crate::refusal::status;
+use crate::{State, network};
+
+/// Where a request came in. The router of each listener says it, so no request can.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Listener {
+    /// The address that only this computer reaches.
+    Here,
+    /// The one on a private network.
+    Network,
+}
 
 /// A client says with it which door it is, for the change log: `cli` or `mcp`.
 const DOOR: &str = "kanz-door";
 
 /// What is read of a request that is refused.
 const REFUSED: usize = 64 * 1024;
+/// How long that may take on the network.
+const READ: Duration = Duration::from_secs(1);
 
 /// Refuses a request once its body is read, so that its connection can carry the next one: the
-/// server closes one that has a body nobody read, and says so to nobody.
-async fn refuse(request: Request, refusal: impl IntoResponse) -> Response {
-    let whole = to_bytes(request.into_body(), REFUSED).await.is_ok();
+/// server closes one that has a body nobody read, and says so to nobody. On the network it ends the
+/// connection, and the body is read so that the client gets to the answer.
+async fn refuse(request: Request, refusal: impl IntoResponse, listener: Listener) -> Response {
+    let body = to_bytes(request.into_body(), REFUSED);
+    let stays = match listener {
+        Listener::Here => body.await.is_ok(),
+        Listener::Network => {
+            let _ = tokio::time::timeout(READ, body).await;
+            false
+        }
+    };
     let mut response = refusal.into_response();
-    if !whole {
+    if !stays {
         let close = HeaderValue::from_static("close");
         response.headers_mut().insert(CONNECTION, close);
     }
@@ -37,6 +61,7 @@ async fn refuse(request: Request, refusal: impl IntoResponse) -> Response {
 
 async fn caller(
     state: &State,
+    listener: Listener,
     file: &Taken,
     headers: &HeaderMap,
 ) -> Result<Option<Caller>, Problem> {
@@ -51,25 +76,31 @@ async fn caller(
         Some("mcp") => Some(Door::Mcp),
         _ => None,
     };
-    if bool::from(token.as_bytes().ct_eq(state.token.as_bytes())) {
-        return Ok(Some(Caller {
-            door: says.unwrap_or(Door::App),
-            who: Who::Owner,
-        }));
+    match listener {
+        Listener::Here => {
+            if bool::from(token.as_bytes().ct_eq(state.token.as_bytes())) {
+                return Ok(Some(Caller {
+                    door: says.unwrap_or(Door::App),
+                    who: Who::Owner,
+                }));
+            }
+        }
+        // Anything else is not worth a look into the file.
+        Listener::Network if !is_device_token(token) => return Ok(None),
+        Listener::Network => {}
     }
     let hash = token_hash(token);
-    let connected = file
-        .run(move |commands| commands.connected(&hash))
-        .await?
-        .map(|one| Caller {
-            door: says.unwrap_or(if one.kind == "mcp" {
-                Door::Mcp
-            } else {
-                Door::Api
-            }),
-            who: Who::of(&one),
-        });
-    Ok(connected)
+    let expected = move |who| matches!(who, Who::Device(_)) == (listener == Listener::Network);
+    let who = file
+        .run(move |commands| commands.connected(&hash, expected))
+        .await?;
+    Ok(who.map(|who| Caller {
+        door: says.unwrap_or(match who {
+            Who::Assistant(_) => Door::Mcp,
+            _ => Door::Api,
+        }),
+        who,
+    }))
 }
 
 /// What is asked under `/v1/admin`.
@@ -94,23 +125,28 @@ fn opens(who: Who, asked: &Admin) -> bool {
                         && definition.method.word() == asked.method.as_str()
                 })
             }),
-        Who::Script(_) => false,
+        Who::Device(_) | Who::Script(_) => false,
     }
 }
 
 /// Who asks, or why the file does not let it in.
 async fn let_in(
     state: &State,
+    listener: Listener,
     file: &Taken,
     headers: &HeaderMap,
     admin: Option<&Admin>,
 ) -> Result<Caller, (StatusCode, Json<Problem>)> {
     let refused = |status, problem| Err((status, Json(problem)));
-    let caller = match caller(state, file, headers).await {
+    let caller = match caller(state, listener, file, headers).await {
         Ok(Some(caller)) => caller,
         Ok(None) => {
-            let problem = Problem::new(Code::Unauthorized, "This needs a token of the budget.")
-                .next("Send it as Authorization: Bearer <token>. One that was revoked is made again in Settings.");
+            let problem = match listener {
+                Listener::Here => Problem::new(Code::Unauthorized, "This needs a token of the budget.")
+                    .next("Send it as Authorization: Bearer <token>. One that was revoked is made again in Settings."),
+                Listener::Network => Problem::new(Code::Unauthorized, "This needs the token of a device.")
+                    .next("Make one with kanz devices add, on the computer that has the budget."),
+            };
             return refused(StatusCode::UNAUTHORIZED, problem);
         }
         Err(problem) => return refused(status(problem.code), problem),
@@ -128,27 +164,48 @@ async fn let_in(
 }
 
 /// Lets a request under `/v1` in when it has a token, and under `/v1/admin` when that opens it. Gives
-/// it the file it works with.
+/// it the file it works with. On the network nothing goes past it, and what a device may not ask is
+/// not there.
 pub(crate) async fn check(
-    Extract(state): Extract<State>,
+    Extract((state, listener)): Extract<(State, Listener)>,
     request: Request,
     next: Next,
 ) -> Response {
     let path = request.uri().path();
-    if path != "/v1" && !path.starts_with("/v1/") {
+    if listener == Listener::Here && path != "/v1" && !path.starts_with("/v1/") {
         return next.run(request).await;
     }
-    let admin = path.starts_with("/v1/admin").then(|| Admin {
+    let is_admin = listener == Listener::Here && path.starts_with("/v1/admin");
+    let admin = is_admin.then(|| Admin {
         method: request.method().clone(),
         route: request.extensions().get().cloned(),
     });
+    // The loop of the network says which connection a request came by. Without that, nothing could
+    // end what a revoked device has open.
+    let peer = network::peer(&request);
+    if listener == Listener::Network && peer.is_none() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let look = async |file: &Taken, headers: &HeaderMap| {
+        let look = || let_in(&state, listener, file, headers, admin.as_ref());
+        let caller = look().await?;
+        match (peer, caller.who) {
+            // Its connection is closed when it is revoked, from here on. It may have been revoked a
+            // moment before.
+            (Some(peer), Who::Device(device)) if state.network.is_of(peer, device) => look().await,
+            _ => Ok(caller),
+        }
+    };
     let (mut caller, asked_of) = {
         let file = state.file.to_read();
-        match let_in(&state, &file, request.headers(), admin.as_ref()).await {
+        match look(&file, request.headers()).await {
             Ok(caller) => (caller, file.which()),
             Err(refusal) => {
                 drop(file);
-                return refuse(request, refusal).await;
+                if let (Some(peer), StatusCode::UNAUTHORIZED) = (peer, refusal.0) {
+                    network::refused(&state, peer).await;
+                }
+                return refuse(request, refusal, listener).await;
             }
         }
     };
@@ -168,7 +225,7 @@ pub(crate) async fn check(
     };
     // Another file took its place meanwhile, and the token has to be one of that file.
     if !file.is(&asked_of) {
-        caller = match let_in(&state, &file, request.headers(), admin.as_ref()).await {
+        caller = match look(&file, request.headers()).await {
             Ok(caller) => caller,
             Err(refusal) => return refusal.into_response(),
         };

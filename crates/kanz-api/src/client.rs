@@ -17,6 +17,9 @@ pub struct Address {
     pub url: String,
     pub token: String,
     pub version: String,
+    /// Where the owner's other machines reach it, when it has such an address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
 }
 
 pub struct Client {

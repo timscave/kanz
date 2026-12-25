@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 
 mod admin;
 mod assistant;
+mod devices;
+mod network;
 mod operations;
 mod place;
 mod print;
@@ -56,6 +58,21 @@ fn command_line() -> Command {
         .subcommands(operations::commands())
 }
 
+/// How `kanz serve` was asked to run. With `--host` the port is the one there.
+fn asked_for(given: &ArgMatches) -> Result<server::Asked, Problem> {
+    let port = given.get_one::<u16>("port").copied();
+    let allowed = given.get_flag("allow-remote");
+    let network = given
+        .get_one::<String>("host")
+        .map(|host| network::address(host, port, allowed, "add --allow-remote"))
+        .transpose()?;
+    Ok(server::Asked {
+        port: if network.is_some() { None } else { port }.unwrap_or(0),
+        network,
+        quit_when_unused: given.get_flag("quit-when-unused"),
+    })
+}
+
 /// What a command answers. `None` when it has written it already.
 fn run(given: &ArgMatches) -> Result<Option<Value>, Stop> {
     let place = Place::find(given.get_one::<PathBuf>("data-dir").map(PathBuf::as_path))?;
@@ -64,8 +81,7 @@ fn run(given: &ArgMatches) -> Result<Option<Value>, Stop> {
     };
     match name {
         "serve" => {
-            let port = given.get_one("port").copied().unwrap_or(0);
-            return server::serve(&place, port, given.get_flag("quit-when-unused")).map(|()| None);
+            return server::serve(&place, &asked_for(given)?).map(|()| None);
         }
         "mcp" => return assistant::serve(place).map(|()| None),
         _ => {}

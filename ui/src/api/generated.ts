@@ -27,6 +27,13 @@ export interface AddConnectionInput {
   readonly name: string;
 }
 
+export interface AddDeviceInput {
+  /** What to call it: "Laptop". */
+  readonly name: string;
+  /** The SHA-256 of its token, in hexadecimal digits. The token itself goes into the file for the device and nowhere else, so the server is not told it. */
+  readonly token_hash: string;
+}
+
 export interface AddTransactionInput {
   /** The account it went through. It can be left out when there is only one. */
   readonly account?: Named | null;
@@ -279,6 +286,21 @@ export interface Detail {
   readonly field: string;
   /** The record: "Groceries", "Marché central, 15 Dec". */
   readonly what: string;
+}
+
+/** Another machine of the owner's. */
+export interface Device {
+  readonly created: Moment;
+  readonly id: number;
+  readonly last_used?: Moment | null;
+  readonly name: string;
+  /** When it was cut off. It cannot come back: add it again. */
+  readonly revoked?: Moment | null;
+}
+
+export interface Devices {
+  /** The newest first, revoked ones included. */
+  readonly devices: readonly Device[];
 }
 
 /** Which way the money went. */
@@ -562,6 +584,8 @@ export interface ListChangesInput {
   readonly text?: string | null;
 }
 
+export type ListDevicesInput = Readonly<Record<string, never>>;
+
 /** The input of an operation that asks for nothing. */
 export type ListGoalsInput = Readonly<Record<string, never>>;
 
@@ -770,6 +794,12 @@ export interface NewConnection {
   readonly token: string;
 }
 
+export interface NewDevice {
+  /** Its number. */
+  readonly device: number;
+  readonly did: string;
+}
+
 /** The operation that takes a change back, or puts it back. */
 export interface NextStep {
   readonly change: number;
@@ -892,6 +922,11 @@ export interface RestoreTransactionInput {
 export interface RevokeConnectionInput {
   /** Its number. */
   readonly connection: number;
+}
+
+export interface RevokeDeviceInput {
+  /** Its number. */
+  readonly device: number;
 }
 
 export interface SearchInput {
@@ -1285,14 +1320,17 @@ export interface Writes {
 /** What is about the file and the connected apps. None of it is in History. */
 export interface Admin {
   add_connection: { input: AddConnectionInput; result: NewConnection };
+  add_device: { input: AddDeviceInput; result: NewDevice };
   check_books: { input: CheckBooksInput; result: Checked };
   connect_assistant: { input: ConnectAssistantInput; result: Done };
   export_budget: { input: ExportBudgetInput; result: Exported };
   get_admin_log: { input: GetAdminLogInput; result: AdminLog };
   get_status: { input: GetStatusInput; result: Status };
+  list_devices: { input: ListDevicesInput; result: Devices };
   make_backup: { input: MakeBackupInput; result: Backups };
   open_backups: { input: OpenBackupsInput; result: Done };
   revoke_connection: { input: RevokeConnectionInput; result: Done };
+  revoke_device: { input: RevokeDeviceInput; result: Done };
 }
 
 /** Where each operation is. A part in braces is a field of its input. */
@@ -1303,6 +1341,7 @@ export const ROUTES: Readonly<
   >
 > = {
   add_connection: { method: "POST", path: "/v1/admin/connections" },
+  add_device: { method: "POST", path: "/v1/admin/devices" },
   add_transaction: { method: "POST", path: "/v1/transactions" },
   assign: { method: "POST", path: "/v1/assign" },
   check_books: { method: "POST", path: "/v1/admin/check" },
@@ -1325,6 +1364,7 @@ export const ROUTES: Readonly<
   get_status: { method: "GET", path: "/v1/admin/status" },
   income_report: { method: "GET", path: "/v1/reports/income" },
   list_changes: { method: "GET", path: "/v1/changes" },
+  list_devices: { method: "GET", path: "/v1/admin/devices" },
   list_goals: { method: "GET", path: "/v1/goals" },
   list_titles: { method: "GET", path: "/v1/titles" },
   make_backup: { method: "POST", path: "/v1/admin/backups" },
@@ -1337,6 +1377,7 @@ export const ROUTES: Readonly<
   redo: { method: "POST", path: "/v1/redo" },
   restore_transaction: { method: "POST", path: "/v1/transactions/{transaction}/restore" },
   revoke_connection: { method: "DELETE", path: "/v1/admin/connections/{connection}" },
+  revoke_device: { method: "DELETE", path: "/v1/admin/devices/{device}" },
   search: { method: "GET", path: "/v1/search" },
   set_category: { method: "POST", path: "/v1/transactions/category" },
   set_goal: { method: "PUT", path: "/v1/categories/{category}/goal" },

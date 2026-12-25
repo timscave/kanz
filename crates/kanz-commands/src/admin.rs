@@ -2,6 +2,8 @@
 //! the connected apps. It is no change to the budget, so it is not in History and cannot be undone.
 //! The owner may do it, and the assistant on the owner's computer what is at its door. A script
 //! never. The routes under `/v1/admin`, the MCP tools and the admin commands are made from [`ADMIN`].
+//!
+//! The devices are for the command line alone. No other operation names one, whoever asks.
 
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -15,11 +17,17 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::commands::DEVICE;
 use crate::export::{self, ExportFormat};
+use crate::token::is_token_hash;
 use crate::{Commands, Limit, Who, backups, new_token, problem, token_hash};
 
 /// How a log line about a check starts, which is also how the last one is found.
 const CHECKED: &str = "Checked the books";
+
+/// How a log line about the network starts: about a device, or about who tried to get in. Such a
+/// line is for the owner alone, since it says that there is a device.
+const NETWORK: &str = "Network: ";
 
 /// The folder of the exports, beside the budget.
 const EXPORTS: &str = "exports";
@@ -183,6 +191,47 @@ pub struct Done {
     pub did: String,
 }
 
+/// Another machine of the owner's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Device {
+    pub id: Id,
+    pub name: String,
+    pub created: Moment,
+    pub last_used: Option<Moment>,
+    /// When it was cut off. It cannot come back: add it again.
+    pub revoked: Option<Moment>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Devices {
+    /// The newest first, revoked ones included.
+    pub devices: Vec<Device>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AddDeviceInput {
+    /// What to call it: "Laptop".
+    name: String,
+    /// The SHA-256 of its token, in hexadecimal digits. The token itself goes into the file for the
+    /// device and nowhere else, so the server is not told it.
+    token_hash: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct NewDevice {
+    pub did: String,
+    /// Its number.
+    pub device: Id,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RevokeDeviceInput {
+    /// Its number.
+    device: Id,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ExportBudgetInput {
@@ -259,6 +308,22 @@ pub static ADMIN: LazyLock<Vec<Admin>> = LazyLock::new(|| {
             "What was done to the file and the connected apps, newest first. It is apart from \
              History and cannot be undone.",
             not at App: "Settings has what stands now: the apps, the last check and the backups."),
+        admin!(list_devices(Nothing) -> Devices, Get "/admin/devices", Read, "Devices",
+            "The other machines that may reach the budget over the network.",
+            not at App: "A device has the whole budget, so it is for the command line alone.",
+            not at Mcp: "An assistant is not told which machines there are."),
+        admin!(add_device(AddDeviceInput) -> NewDevice, Post "/admin/devices", Write,
+            "Add a device",
+            "Lets another machine in over the network, with a token that it gets in a file. It has \
+             the whole budget, without limits.",
+            not at App: "A device has the whole budget, so it is for the command line alone.",
+            not at Mcp: "An assistant must not let another machine in."),
+        admin!(revoke_device(RevokeDeviceInput) -> Done, Delete "/admin/devices/{device}",
+            Destructive, "Revoke a device",
+            "Cuts a machine off at once, and ends what it has open. What it changed stays, and that \
+             can be undone.",
+            not at App: "A device has the whole budget, so it is for the command line alone.",
+            not at Mcp: "An assistant is not told which machines there are."),
     ]
 });
 
@@ -309,22 +374,43 @@ impl Commands {
 
     /// Makes a connection with a new token.
     pub fn connect(&self, name: &str, kind: &str) -> Result<NewConnection, Problem> {
+        let token = new_token();
+        let (id, name) = self.let_in(name, kind, &token_hash(&token))?;
+        self.log_admin(&format!("Connected {name}"))?;
+        Ok(NewConnection { id, name, token })
+    }
+
+    /// Lets another machine in with the token of this hash.
+    pub fn add_device(&self, name: &str, token_hash: &str) -> Result<NewDevice, Problem> {
+        if !is_token_hash(token_hash) {
+            return Err(Problem::invalid("This is not the hash of a token.")
+                .next("kanz devices add makes the token and the file for it."));
+        }
+        let (device, name) = self.let_in(name, DEVICE, token_hash)?;
+        self.log_network(&format!("added the device {name}"))?;
+        Ok(NewDevice {
+            did: format!("Added the device {name}"),
+            device,
+        })
+    }
+
+    /// Its number, and its name without the spaces around it.
+    fn let_in(&self, name: &str, kind: &str, token_hash: &str) -> Result<(Id, String), Problem> {
         let name = name.trim();
         if name.is_empty() {
             return Err(Problem::invalid("Give it a name."));
         }
-        let token = new_token();
         let at = self.clock().now().at;
         let id = self
             .machine()
-            .add_connection(name, kind, &token_hash(&token), at)
+            .add_connection(name, kind, token_hash, at)
             .map_err(problem)?;
-        self.log_admin(&format!("Connected {name}"))?;
-        Ok(NewConnection {
-            id,
-            name: name.to_owned(),
-            token,
-        })
+        Ok((id, name.to_owned()))
+    }
+
+    /// Writes a line of the admin log about the network, which no assistant is shown.
+    pub fn log_network(&self, did: &str) -> Result<(), Problem> {
+        self.log_admin(&format!("{NETWORK}{did}"))
     }
 
     /// Notes what a check found, and says it.
@@ -550,6 +636,57 @@ fn export_budget(
     ))
 }
 
-fn get_admin_log(_: Nothing, commands: &Commands, _: Who) -> Result<AdminLog, Problem> {
-    commands.logged(500).map(|entries| AdminLog { entries })
+fn get_admin_log(_: Nothing, commands: &Commands, who: Who) -> Result<AdminLog, Problem> {
+    let mut entries = commands.logged(500)?;
+    if who != Who::Owner {
+        entries.retain(|entry| !entry.did.starts_with(NETWORK));
+    }
+    Ok(AdminLog { entries })
+}
+
+fn devices(commands: &Commands) -> Result<impl Iterator<Item = Connected>, Problem> {
+    let all = connections(&commands.machine()).map_err(problem)?;
+    Ok(all.into_iter().filter(|one| one.kind == DEVICE))
+}
+
+fn list_devices(_: Nothing, commands: &Commands, _: Who) -> Result<Devices, Problem> {
+    let devices = devices(commands)?.map(|one| Device {
+        id: one.id,
+        name: one.name,
+        created: commands.moment(one.created),
+        last_used: one.last_used.map(|at| commands.moment(at)),
+        revoked: one.revoked.map(|at| commands.moment(at)),
+    });
+    Ok(Devices {
+        devices: devices.collect(),
+    })
+}
+
+fn add_device(input: AddDeviceInput, commands: &Commands, _: Who) -> Result<NewDevice, Problem> {
+    commands.add_device(&input.name, &input.token_hash)
+}
+
+fn revoke_device(input: RevokeDeviceInput, commands: &Commands, _: Who) -> Result<Done, Problem> {
+    let id = input.device;
+    let named = devices(commands)?.find(|one| one.id == id).ok_or_else(|| {
+        Problem::new(Code::NotFound, format!("There is no device {id}."))
+            .next("kanz devices list has them with their numbers.")
+    })?;
+    let at = commands.clock().now().at;
+    let cut = commands
+        .machine()
+        .revoke_connection(id, at)
+        .map_err(problem)?;
+    if !cut {
+        return Err(Problem::refused(format!(
+            "The device {} is revoked already.",
+            named.name
+        )));
+    }
+    // Before anything that could fail: what it has open must not go on.
+    commands.tell_revoked(id);
+    commands.log_network(&format!("revoked the device {}", named.name))?;
+    Ok(Done {
+        did: format!("Revoked the device {}", named.name),
+    })
 }

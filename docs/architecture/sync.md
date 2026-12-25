@@ -308,7 +308,8 @@ machine in.
 `kanz devices add <name> --to <file>` makes one, and writes a file with mode 0600 that has the
 address and the token together. Nothing secret is printed, and a file that is there is never written
 over. The other machine is connected with that file and nothing else, so a token is only ever sent
-to the address it was made for. `queue.db` keeps the hash.
+to the address it was made for. The command makes the token, and the server is told its hash and
+nothing more. `queue.db` keeps that.
 
 ```json
 { "kanz": "device", "name": "laptop", "address": "http://100.64.0.10:4765",
@@ -319,7 +320,11 @@ to the address it was made for. `queue.db` keeps the hash.
 `revoke_connection`, which an assistant has, leave them out, as if they were not there.
 
 The network listener is `kanz serve --host <address> --port <port> --allow-remote`, or the same
-names under `[network]` in `kanz.toml`. It has `/v1` and `/health`, and never the page. Its address
+names under `[network]` in `kanz.toml`. It has `/v1` and `/health`, and never the page. `/health`
+says there that it is Kanz, and neither the version nor the process. A route is closed there until it
+is written in the list for devices. A wrong token is answered later each time, 2 seconds at most, so
+that a copy does not take its main server for silent. [The server](server.md#those-who-have-no-token)
+has the rest of what holds back those without a token. Its address
 is in one of these ranges, and no other is taken: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`,
 `100.64.0.0/10`, `fc00::/7`, and `127.0.0.0/8` and `::1` for two servers on one machine.
 

@@ -1,18 +1,22 @@
 //! A server on a budget of its own, and a plain client for it.
 #![allow(dead_code, unreachable_pub)]
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use kanz_api::Api;
-use kanz_commands::{Commands, sample};
+use kanz_commands::{Commands, new_device_token, sample, token_hash};
+use kanz_core::Id;
 use kanz_ops::Problem;
 use serde_json::Value;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 pub const TOKEN: &str = "the-token-of-this-launch";
 
@@ -147,10 +151,70 @@ impl Server {
         Events(BufReader::new(Box::new(answer.into_body().into_reader())))
     }
 
-    /// Asks it to stop. Returns once every answer has ended.
+    /// Lets devices in at another address of this computer. Never at one that others reach.
+    pub fn open_to_devices(&self) -> (SocketAddr, JoinHandle<()>) {
+        let listener = self.runtime.block_on(TcpListener::bind("127.0.0.1:0"));
+        let listener = listener.unwrap();
+        let at = listener.local_addr().unwrap();
+        let served = self.runtime.spawn(self.api.clone().serve_devices(listener));
+        (at, served)
+    }
+
+    /// The address of the listener for this computer.
+    pub fn here(&self) -> SocketAddr {
+        self.url.strip_prefix("http://").unwrap().parse().unwrap()
+    }
+
+    /// A connection from any address of 127.0.0.0/8, each like another machine.
+    pub fn connect(&self, from: impl Into<IpAddr>, to: SocketAddr) -> TcpStream {
+        let stream = self.runtime.block_on(async {
+            let socket = TcpSocket::new_v4().unwrap();
+            socket.bind((from.into(), 0).into()).unwrap();
+            socket.connect(to).await.unwrap()
+        });
+        let stream = stream.into_std().unwrap();
+        stream.set_nonblocking(false).unwrap();
+        let patience = Some(Duration::from_secs(20));
+        stream.set_read_timeout(patience).unwrap();
+        stream
+    }
+
+    /// Asks to stop. Returns once every answer has ended.
     pub fn stop(&mut self) {
         let _ = self.stop.take().unwrap().send(());
     }
+}
+
+/// Lets a device in. Its number and its token.
+pub fn device(commands: &Commands, name: &str) -> (Id, String) {
+    let token = new_device_token();
+    let made = commands.add_device(name, &token_hash(&token)).unwrap();
+    (made.device, token)
+}
+
+/// A request as it is sent. `authorization` is the whole value of the header.
+pub fn request(method: &str, path: &str, authorization: Option<&str>, body: &str) -> String {
+    let authorization =
+        authorization.map_or(String::new(), |value| format!("authorization: {value}\r\n"));
+    let length = body.len();
+    format!(
+        "{method} {path} HTTP/1.1\r\nhost: kanz\r\n{authorization}content-length: {length}\r\n\r\n{body}"
+    )
+}
+
+/// Sends a request and reads to the end of the connection. The status, and everything it said.
+pub fn last_answer(mut stream: TcpStream, request: &str) -> (u16, String) {
+    let closes = request.replacen("\r\n", "\r\nconnection: close\r\n", 1);
+    // It may have been closed already.
+    let _ = stream.write_all(closes.as_bytes());
+    let mut said = Vec::new();
+    let _ = stream.read_to_end(&mut said);
+    let said = String::from_utf8_lossy(&said).into_owned();
+    let status = said
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok());
+    (status.unwrap_or(0), said)
 }
 
 /// An event stream, read as it comes.

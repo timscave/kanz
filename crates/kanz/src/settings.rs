@@ -1,10 +1,14 @@
-//! `kanz.toml`: the limits of scripts and of the assistant. No operation changes them, whoever asks.
+//! `kanz.toml`: the limits of scripts and of the assistant, and the address on a private network. No
+//! operation changes them, whoever asks.
+
+use std::net::SocketAddr;
 
 use kanz_commands::{Limit, Limits};
 use kanz_core::Format;
 use kanz_ops::{AmountInput, Problem};
 use serde::Deserialize;
 
+use crate::network;
 use crate::place::Place;
 use crate::stop::failed;
 
@@ -27,13 +31,57 @@ changes_an_hour = 120
 # amount = 5000
 # lines = 50
 # changes_an_hour = 120
+
+# Your own other machines can reach this budget over a private network, such as Tailscale. Kanz does
+# not encrypt what passes, so the network has to. To open it, take away the # and give the address
+# this computer has there. `kanz devices add` then lets a machine in.
+[network]
+# host = \"100.64.0.10\"
+# port = 4765
+# allow_remote = true
 ";
+
+/// What the file says.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Settings {
+    pub(crate) limits: Limits,
+    /// Where devices reach the budget.
+    pub(crate) network: Option<SocketAddr>,
+}
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
-struct Settings {
+struct Whole {
     limits: Written,
     assistant: Written,
+    network: Network,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct Network {
+    host: Option<String>,
+    port: Option<u16>,
+    allow_remote: Option<bool>,
+}
+
+impl Network {
+    fn address(self) -> Result<Option<SocketAddr>, String> {
+        let Some(host) = self.host else {
+            return if self.port.is_some() || self.allow_remote.is_some() {
+                Err("[network] has no host: the address this computer has there.".to_owned())
+            } else {
+                Ok(None)
+            };
+        };
+        let allowed = self.allow_remote == Some(true);
+        network::address(&host, self.port, allowed, "write allow_remote = true")
+            .map(Some)
+            .map_err(|problem| {
+                let next = problem.next.unwrap_or_default();
+                format!("[network] {} {next}", problem.message)
+            })
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -60,17 +108,20 @@ impl Written {
     }
 }
 
-fn read(text: &str) -> Result<Limits, String> {
-    let written: Settings = toml::from_str(text).map_err(|error| error.to_string())?;
+fn understood(text: &str) -> Result<Settings, String> {
+    let written: Whole = toml::from_str(text).map_err(|error| error.to_string())?;
     let usual = Limits::default();
-    Ok(Limits {
-        scripts: written.limits.over("limits", usual.scripts)?,
-        assistant: written.assistant.over("assistant", usual.assistant)?,
+    Ok(Settings {
+        limits: Limits {
+            scripts: written.limits.over("limits", usual.scripts)?,
+            assistant: written.assistant.over("assistant", usual.assistant)?,
+        },
+        network: written.network.address()?,
     })
 }
 
-/// The limits in effect. Writes the file when there is none, so that there is something to edit.
-pub(crate) fn limits(place: &Place) -> Result<Limits, Problem> {
+/// The settings in effect. Writes the file when there is none, so that there is something to edit.
+pub(crate) fn read(place: &Place) -> Result<Settings, Problem> {
     let path = place.settings();
     if !path.exists() {
         std::fs::write(&path, DEFAULT)
@@ -78,13 +129,13 @@ pub(crate) fn limits(place: &Place) -> Result<Limits, Problem> {
     }
     let text = std::fs::read_to_string(&path)
         .map_err(|error| failed(format!("{} cannot be read", path.display()), error))?;
-    read(&text).map_err(|error| {
+    understood(&text).map_err(|error| {
         Problem::invalid(format!(
             "{} cannot be used. {}",
             path.display(),
             error.trim()
         ))
-        .next("Correct it, or delete it to have the usual limits.")
+        .next("Correct it, or delete it to have the usual settings.")
     })
 }
 
@@ -94,10 +145,46 @@ mod tests {
 
     use super::*;
 
+    fn read(text: &str) -> Result<Limits, String> {
+        understood(text).map(|settings| settings.limits)
+    }
+
     #[test]
-    fn the_file_it_makes_has_the_usual_limits() {
-        assert_eq!(read(DEFAULT).unwrap(), Limits::default());
-        assert_eq!(read("").unwrap(), Limits::default());
+    fn the_file_it_makes_has_the_usual_limits_and_no_address() {
+        let usual = || Settings {
+            limits: Limits::default(),
+            network: None,
+        };
+        assert_eq!(understood(DEFAULT).unwrap(), usual());
+        assert_eq!(understood("").unwrap(), usual());
+    }
+
+    #[test]
+    fn an_address_is_opened_when_it_is_whole() {
+        let network = |text: &str| understood(&format!("[network]\n{text}")).map(|all| all.network);
+        let set = DEFAULT
+            .replace("# host", "host")
+            .replace("# port", "port")
+            .replace("# allow_remote", "allow_remote");
+        let set = understood(&set).unwrap().network;
+        assert_eq!(set, Some("100.64.0.10:4765".parse().unwrap()));
+        let found = network("host = \"::1\"\nport = 81\nallow_remote = true").unwrap();
+        assert_eq!(found, Some("[::1]:81".parse().unwrap()));
+        for (text, says) in [
+            ("host = \"10.0.0.1\"", "allow_remote = true"),
+            (
+                "host = \"10.0.0.1\"\nallow_remote = false",
+                "allow_remote = true",
+            ),
+            ("host = \"0.0.0.0\"\nallow_remote = true", "every address"),
+            ("host = \"8.8.8.8\"\nallow_remote = true", "private network"),
+            ("allow_remote = true", "no host"),
+            ("port = 80", "no host"),
+            ("hosts = \"10.0.0.1\"", "hosts"),
+        ] {
+            let said = network(text).unwrap_err();
+            assert!(said.contains(says), "{text}: {said}");
+        }
     }
 
     #[test]

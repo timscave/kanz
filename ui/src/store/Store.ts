@@ -31,7 +31,9 @@ const FILE_READS: ReadonlySet<string> = new Set<FileRead>([
 export const isFileRead = (name: keyof Reads): name is FileRead => FILE_READS.has(name);
 
 export type WriteName = keyof Writes;
-export type AdminWrite = Exclude<keyof Admin, "get_status" | "get_admin_log">;
+/** The owner's other machines are for the command line alone, so the page cannot ask for them. */
+type OfDevices = `${string}device` | `${string}devices`;
+export type AdminWrite = Exclude<keyof Admin, "get_status" | "get_admin_log" | OfDevices>;
 
 /** What became of a write. */
 export type Outcome =

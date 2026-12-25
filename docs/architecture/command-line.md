@@ -31,10 +31,12 @@ says what one takes.
 |---|---|
 | `init` | An empty budget and `kanz.toml` |
 | `serve [--port N] [--quit-when-unused]` | The server |
+| `serve --host ADDRESS --allow-remote [--port N]` | The same, and [your own devices](server.md#your-own-devices) reach it at an address of a private network. The port is the one there, 4765 without it |
 | `mcp` | The budget for an assistant |
 | `status`, `limits`, `check`, `migrate` | The file and what holds for it. `limits` has those of scripts and of the assistant |
 | `tokens create\|list\|revoke` | Tokens for scripts |
-| `connections list\|revoke\|assistant` | All that may connect; `assistant` lets `kanz mcp` in again |
+| `connections list\|revoke\|assistant` | The apps that may connect; `assistant` lets `kanz mcp` in again |
+| `devices add NAME --to FILE`, `list`, `revoke` | Your other machines. `add` writes the file that lets one in, and prints nothing secret |
 | `export [--format json\|csv] [--to FILE]` | Everything, never over a file that is there |
 | `log [--limit N] [--admin]` | The changes, or what was done to the file and the connections |
 | `backups list\|make\|open\|restore` | The daily backups |
@@ -65,7 +67,8 @@ command.
   and cannot be undone. `export_budget` writes a file in `exports/` beside the budget and answers with
   where it is, so the budget does not go through the conversation.
 - **What it does not have**: `connect_assistant`, because one that was cut off must not let itself in
-  again, and what only the command line has, like `backups restore`.
+  again, what only the command line has, like `backups restore`, and the devices: an assistant is not
+  told that there are any.
 - **Resources**: `budget://overview`, `budget://setup` and `budget://month/2026-12`.
 - **Prompts**: `monthly-review`, `weekly-check-in`, `clear-to-dos` and `can-i-afford`.
 - **Text from outside.** An answer with titles, notes or sentences that quote them has a field

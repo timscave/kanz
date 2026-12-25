@@ -20,6 +20,7 @@ use tokio::task::JoinHandle;
 use crate::place::{Lock, Place};
 use crate::program;
 use crate::server;
+use crate::settings;
 use crate::stop::{Stop, exit, failed};
 
 /// How long a server that is starting may take to answer.
@@ -37,6 +38,8 @@ const LOOK: Duration = Duration::from_millis(20);
 /// The budget, for one command.
 pub(crate) struct Near {
     pub(crate) client: Client,
+    /// Where devices reach the server that has it.
+    pub(crate) network: Option<String>,
     own: Option<Own>,
 }
 
@@ -53,6 +56,11 @@ fn client(address: Address) -> Client {
 }
 
 impl Near {
+    /// Whether a server has it that goes on after this command.
+    pub(crate) fn has_a_server(&self) -> bool {
+        self.own.is_none()
+    }
+
     pub(crate) fn reach(place: &Place) -> Result<Self, Stop> {
         let begun = Instant::now();
         let lock = loop {
@@ -64,6 +72,7 @@ impl Near {
                     Ordering::Less => server_or_start(place)?,
                 };
                 return Ok(Self {
+                    network: address.network.clone(),
                     client: client(address),
                     own: None,
                 });
@@ -79,13 +88,16 @@ impl Near {
             std::thread::sleep(LOOK);
         };
         let runtime = server::runtime()?;
-        let opened = server::open(place, lock, 0, &runtime)?;
+        // Never the address on a network: this is over in a moment.
+        let limits = settings::read(place)?.limits;
+        let opened = server::open(place, lock, limits, 0, &runtime)?;
         let (stop, stopped) = oneshot::channel();
         let served = runtime.spawn(opened.api.answer(opened.listener, async {
             let _ = stopped.await;
         }));
         Ok(Self {
             client: client(opened.address),
+            network: None,
             own: Some(Own {
                 runtime,
                 stop,

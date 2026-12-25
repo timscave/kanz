@@ -20,6 +20,10 @@ const ASSISTANT: Caller = Caller {
     door: Door::Mcp,
     who: Who::Assistant(2),
 };
+const DEVICE: Caller = Caller {
+    door: Door::Api,
+    who: Who::Device(3),
+};
 
 impl Budget {
     fn sample() -> Self {
@@ -965,6 +969,18 @@ fn a_script_has_limits_and_the_owner_none() {
         .commands
         .call("assign", json!({"category": "Fuel", "add": 1}), SCRIPT)
         .unwrap();
+}
+
+/// It holds its own assistant and scripts to their limits, and sends what the owner did there too.
+#[test]
+fn a_device_has_no_limits() {
+    let budget = Budget::sample();
+    let call = |name, input| budget.commands.call(name, input, DEVICE).unwrap();
+    let big = json!({"amount": 600_000, "account": "Current account", "category": "Vacation"});
+    call("add_transaction", big);
+    for _ in 0..200 {
+        call("assign", json!({"category": "Fuel", "add": 1}));
+    }
 }
 
 #[test]

@@ -24,6 +24,8 @@ export interface ServerInfo {
   readonly url: string;
   readonly token: string;
   readonly version: string;
+  /** The data directory it has, as the system knows it. A server from before this says nothing. */
+  readonly folder?: string;
 }
 
 export interface Server {
@@ -65,6 +67,13 @@ const POLL_MS = 15;
 /** `kanz serve` found another server on the data directory. */
 const ALREADY_SERVED = 3;
 
+/** A folder by its device and its number there: a copy of it has another one. */
+function known(folder: string): string {
+  const { dev, ino } = statSync(folder, { bigint: true });
+  return `${dev}:${ino}`;
+}
+
+/** The server that `server.json` names. A copy of the folder of a server has the file too: null then. */
 export function readServerInfo(data: string): ServerInfo | null {
   try {
     const info = JSON.parse(readFileSync(join(data, "server.json"), "utf8")) as ServerInfo;
@@ -75,7 +84,7 @@ export function readServerInfo(data: string): ServerInfo | null {
       typeof info.token === "string" &&
       info.token !== "" &&
       typeof info.version === "string";
-    return complete ? info : null;
+    return complete && (info.folder === undefined || info.folder === known(data)) ? info : null;
   } catch {
     return null;
   }
@@ -297,8 +306,10 @@ export async function ensureServer(options: Options): Promise<Server> {
   let held = "";
   for (;;) {
     const running = readServerInfo(options.data);
-    if (running && (await healthy(running))) {
-      const age = compareVersions(running.version, options.version);
+    const age = running ? compareVersions(running.version, options.version) : 0;
+    // One that does not say its folder has to have the lock of this one before it is used.
+    const isHere = running?.folder !== undefined || age !== 0;
+    if (running && (isHere || hasOpen(options.data, running.pid)) && (await healthy(running))) {
       if (age > 0) throw new Error(newer(running.version, options.version));
       if (age === 0) {
         return found(running, read(options.record) === hash(running.token), options.data, stopMs);

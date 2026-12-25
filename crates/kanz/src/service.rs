@@ -7,7 +7,7 @@ use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ use rustix::process::geteuid;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::place::Place;
+use crate::place::{self, Place};
 use crate::reach::{age, compare, end, newer};
 use crate::stop::{Stop, failed};
 use crate::{program, settings};
@@ -275,12 +275,8 @@ fn folder_of(process: u32) -> Option<PathBuf> {
 
 /// Whether that is the folder of this budget, by whatever path. A copy of it is another one.
 fn is_of(place: &Place, folder: &Path) -> bool {
-    let known = |folder: &Path| {
-        std::fs::metadata(folder)
-            .map(|it| (it.dev(), it.ino()))
-            .ok()
-    };
-    folder == place.folder() || (known(folder).is_some() && known(folder) == known(place.folder()))
+    let it = place::known(folder);
+    folder == place.folder() || (it.is_some() && it == place::known(place.folder()))
 }
 
 fn text(place: &Place, program: &Path) -> Result<String, Problem> {

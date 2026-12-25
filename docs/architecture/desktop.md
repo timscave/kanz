@@ -9,7 +9,8 @@ The main process looks for the server and opens the window at the same time. The
 from the shell, so the page draws before the server is ready, and its first requests wait for it.
 
 1. `server.json` in the data directory names a server. If its process is there and `GET /health`
-   answers `app: kanz` with the same `pid`, that server is used. An older one is stopped first, and at
+   answers `app: kanz` with the same `pid`, that server is used. In a copy of the directory the file
+   counts for nothing: see [the server](server.md#finding-it). An older one is stopped first, and at
    a newer one the app says to update: see [the server](server.md#a-server-of-another-version).
 2. Otherwise, with `service.json` in the data directory, the shell runs `kanz service bring` and waits up
    to 10 seconds for [the service](server.md#the-service). It is never the app's own. An older one is

@@ -278,3 +278,40 @@ fn every_write_that_was_answered_is_kept() {
     assert!(made.len() <= answered.len() + 4);
     assert_eq!(kanz.ask(&["check"])["fine"], true);
 }
+
+/// A server from before `server.json` had its folder.
+#[test]
+fn an_old_file_that_came_along_with_a_copy_harms_nobody() {
+    let kanz = Kanz::with_the_sample();
+    let mut serving = kanz.serve();
+    let without_folder = |version: &str| {
+        let mut address = kanz.address();
+        address.as_object_mut().unwrap().remove("folder");
+        std::fs::write(kanz.file("server.json"), address.to_string()).unwrap();
+        pretend(&kanz, version);
+        kanz.copied()
+    };
+    let add = [
+        "add-transaction",
+        "--amount",
+        "1",
+        "--account",
+        "Cash",
+        "--title",
+        "made in the copy",
+    ];
+    let same = without_folder(OWN);
+    same.ask(&add);
+    assert_eq!(made(&same).len(), 1);
+    assert_eq!(kanz.ask(&["status"])["server"]["process"], serving.0.id());
+
+    let older = without_folder(OLDER);
+    let refused = older.run(&add);
+    assert!(
+        refused.err.contains("cannot be stopped from here"),
+        "{refused:?}"
+    );
+    assert!(runs(&mut serving));
+    pretend(&kanz, OWN);
+    assert_eq!(made(&kanz).len(), 0);
+}

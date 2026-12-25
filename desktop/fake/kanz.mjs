@@ -19,6 +19,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
@@ -137,7 +138,9 @@ const server = createServer(async (request, response) => {
 
 server.listen(0, "127.0.0.1", () => {
   const { port } = server.address();
-  const info = { pid: process.pid, port, url: `http://127.0.0.1:${port}`, token, version };
+  const { dev, ino } = statSync(data, { bigint: true });
+  const url = `http://127.0.0.1:${port}`;
+  const info = { pid: process.pid, port, url, token, version, folder: `${dev}:${ino}` };
   const path = join(data, "server.json");
   writeFileSync(`${path}.new`, JSON.stringify(info), { mode: 0o600 });
   renameSync(`${path}.new`, path);

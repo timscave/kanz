@@ -495,6 +495,22 @@ fn a_server_is_started_when_there_is_none_and_text_from_outside_is_marked() {
 }
 
 #[test]
+fn an_assistant_on_a_copy_of_the_folder_has_a_server_of_the_copy() {
+    let kanz = Kanz::with_the_sample();
+    let _serving = kanz.serve();
+    let (address, before) = (kanz.address(), kanz.ask(&["get-overview"]));
+    let copy = kanz.copied();
+    let mut session = Session::start(&copy);
+    let input = json!({"category": "Groceries", "add": "50"});
+    session.call("assign", input).unwrap();
+    assert_eq!(kanz.address(), address);
+    assert_eq!(kanz.ask(&["get-overview"]), before);
+    assert_ne!(copy.ask(&["get-overview"]), before);
+    ask_to_stop(&copy.address()["pid"].to_string());
+    wait(|| !copy.file("server.json").exists());
+}
+
+#[test]
 fn an_older_server_is_replaced_under_the_assistant_and_a_newer_one_is_not() {
     let kanz = Kanz::with_the_sample();
     let mut old = kanz.serve();

@@ -96,7 +96,7 @@ pub fn effect(before: &Budget, after: &Budget, month: Month, notes: Vec<String>)
     categories.extend(
         gone.filter_map(|one| moved(one.id, &one.name, available(before, one.id), Money::ZERO)),
     );
-    let balance = |budget: &Budget, id| budget.balance(id).working;
+    let balance = |budget: &Budget, id| budget.balance(id);
     let mut accounts: Vec<_> = after
         .accounts()
         .into_iter()

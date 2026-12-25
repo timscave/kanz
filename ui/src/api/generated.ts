@@ -4,24 +4,19 @@ export type AccountKind = "cash" | "current" | "savings" | "loan";
 
 /** What a person did with an account, and what is in it. */
 export interface AccountView {
-  /** Everything entered. */
   readonly balance: Amount;
-  /** What the bank has. */
-  readonly cleared: Amount;
   readonly closed: boolean;
   readonly id: number;
   readonly kind: AccountKind;
   /** What kind of loan it is, when it is one. */
   readonly loan?: LoanKind | null;
   readonly name: string;
-  readonly not_cleared: Amount;
-  readonly not_cleared_count: number;
   /** Whether its money is in the budget. */
   readonly on_budget: boolean;
   readonly reconciled?: Date | null;
   /** "Last reconciled 3 Dec", or that it never was. */
   readonly reconciled_text: string;
-  /** It has transactions since it was last reconciled or added, a week ago or more. */
+  /** Its balance is not the one it was last matched at, a week ago or more. */
   readonly to_reconcile: boolean;
 }
 
@@ -37,19 +32,16 @@ export interface AddTransactionInput {
   readonly account?: Named | null;
   /** Always above zero: `direction` says which way it went. A sum is fine: "120+35.50". */
   readonly amount: AmountInput;
-  /** Left out: the payee's usual category, or Ready to assign for money that came in. Null: none yet, and it waits on Home. */
+  /** Left out: the category this title had last, or Ready to assign for money that came in. Null: none yet, and it waits on Home. */
   readonly category?: Named | null;
-  /** Whether the bank has it already. */
-  readonly cleared?: boolean;
   /** Today when left out. */
   readonly date?: Date | null;
   /** Spent when left out. */
   readonly direction?: Direction;
-  readonly memo?: string;
-  /** Who was paid, or who paid. A name that is not known yet makes a new payee. */
-  readonly payee?: Named | null;
   /** Several categories in place of one. The parts add up to the amount. */
   readonly splits?: readonly SplitInput[];
+  /** What it was, in a few words: the shop, what was bought, anything. */
+  readonly title?: string;
 }
 
 /** An amount in a result: exact, and as a person reads it. */
@@ -223,10 +215,8 @@ export interface ChoiceView {
   readonly would: string;
 }
 
-export type Cleared = "uncleared" | "cleared" | "reconciled";
-
 /** What kind of refusal it is. A program reads this; a person reads the message. */
-export type Code = "invalid_input" | "not_found" | "ambiguous" | "refused" | "locked" | "differs" | "stale" | "needs_choice" | "over_limit" | "not_set_up" | "key_reused" | "unauthorized" | "internal";
+export type Code = "invalid_input" | "not_found" | "ambiguous" | "refused" | "differs" | "stale" | "needs_choice" | "over_limit" | "not_set_up" | "key_reused" | "unauthorized" | "internal";
 
 /** A part of a month's column. */
 export interface ColumnPart {
@@ -276,8 +266,6 @@ export type DateFormat = "15 Dec 2026" | "15/12/2026" | "12/15/2026" | "2026-12-
 export interface DeleteTransactionInput {
   /** The number of the transaction. */
   readonly transaction: number;
-  /** Deletes a reconciled one too. */
-  readonly unlock?: boolean;
 }
 
 /** One field of one record that a change set. */
@@ -303,18 +291,14 @@ export interface EditTransactionInput {
   readonly amount?: AmountInput | null;
   /** One category in place of what there is, a split included. Null leaves it without one. */
   readonly category?: Named | null;
-  readonly cleared?: boolean | null;
   readonly date?: Date | null;
   readonly direction?: Direction | null;
-  readonly memo?: string | null;
-  /** Null takes the payee away. */
-  readonly payee?: Named | null;
   /** Several categories. The parts add up to the amount. */
   readonly splits?: readonly SplitInput[];
+  /** An empty one takes the title away. */
+  readonly title?: string | null;
   /** The number of the transaction. */
   readonly transaction: number;
-  /** Unlocks a reconciled transaction. The account no longer matches the balance it was reconciled at. */
-  readonly unlock?: boolean;
 }
 
 export interface Effect {
@@ -366,9 +350,8 @@ export interface FindTransactionsInput {
   readonly month?: Month | null;
   /** How many to skip, for the next page. */
   readonly offset?: number | null;
-  readonly payee?: Named | null;
   readonly show?: Show;
-  /** A part of a payee, a category, an account or a memo, or an amount. */
+  /** A part of a title, a note, a category or an account, or an amount. */
   readonly text?: string | null;
   /** Up to and with this day. */
   readonly to?: Date | null;
@@ -396,7 +379,6 @@ export interface Found {
   readonly needs_category: number;
   /** The offset of the next page. Nothing on the last one. */
   readonly next?: number | null;
-  readonly not_cleared: number;
   /** What they add up to. */
   readonly total: Amount;
   /** Newest first. */
@@ -515,6 +497,14 @@ export interface IncomeRow {
   readonly spent: Amount;
 }
 
+export interface KnownTitle {
+  /** The day it was last used. */
+  readonly last: Date;
+  readonly title: string;
+  /** The category it had last. */
+  readonly usual_category?: Reference | null;
+}
+
 /** A change that stands in the way of a write or an undo. */
 export interface LaterChange {
   readonly change: number;
@@ -555,6 +545,13 @@ export interface ListChangesInput {
 
 /** The input of an operation that asks for nothing. */
 export type ListGoalsInput = Readonly<Record<string, never>>;
+
+export interface ListTitlesInput {
+  /** How many, 100 when left out. */
+  readonly limit?: number | null;
+  /** A part of a title. Every title when left out. */
+  readonly text?: string | null;
+}
 
 export type LoanKind = "interest" | "flexible" | "lent";
 
@@ -677,13 +674,6 @@ export interface ManageSetupInput {
   readonly what: What;
 }
 
-export interface MarkClearedInput {
-  /** False marks them not cleared. */
-  readonly cleared?: boolean;
-  /** The numbers of the transactions. */
-  readonly transactions: readonly number[];
-}
-
 /** A moment, as a sentence has it: "today at 09:12", "yesterday at 19:30", "2 Dec at 08:00". */
 export interface Moment {
   /** Seconds since 1970. */
@@ -776,12 +766,9 @@ export type OpenBackupsInput = Readonly<Record<string, never>>;
 export interface Overview {
   readonly accounts: readonly AccountView[];
   readonly assigned: Amount;
-  /** The part of it the banks have. */
-  readonly cleared: Amount;
   /** What the accounts of the budget hold together. */
   readonly in_accounts: Amount;
   readonly month: Month;
-  readonly not_cleared: Amount;
   /** The categories pinned to Home. */
   readonly pinned: readonly CategoryView[];
   readonly ready_to_assign: Amount;
@@ -864,7 +851,7 @@ export interface RecordLoanPaymentInput {
   readonly date?: Date | null;
   /** The loan, by the name or number of its account. */
   readonly loan: Named;
-  readonly memo?: string;
+  readonly title?: string;
 }
 
 export interface RedoInput {
@@ -898,7 +885,6 @@ export interface SearchInput {
 export interface SearchResults {
   readonly accounts: readonly AccountView[];
   readonly categories: readonly FoundCategory[];
-  readonly payees: readonly SetupPayee[];
 }
 
 export interface SetCategoryInput {
@@ -973,8 +959,6 @@ export interface Setup {
   readonly groups: readonly SetupGroup[];
   /** Everything in the accounts, less what is owed. */
   readonly net_worth: Amount;
-  /** By name. */
-  readonly payees: readonly SetupPayee[];
 }
 
 export interface SetupCategory {
@@ -997,18 +981,8 @@ export interface SetupGroup {
   readonly name: string;
 }
 
-export interface SetupPayee {
-  readonly hidden: boolean;
-  readonly id: number;
-  readonly name: string;
-  /** How many transactions it has. */
-  readonly uses: number;
-  /** The category it was last used with. */
-  readonly usual_category?: Reference | null;
-}
-
 /** Which transactions a list keeps. */
-export type Show = "all" | "needs_category" | "not_cleared" | "deleted";
+export type Show = "all" | "needs_category" | "deleted";
 
 export interface SpendingReport {
   readonly category?: Reference | null;
@@ -1131,6 +1105,11 @@ export interface TargetView {
   readonly yearly: boolean;
 }
 
+export interface Titles {
+  /** The one that is the text itself, then the last used first. */
+  readonly titles: readonly KnownTitle[];
+}
+
 /** What waits for a person. */
 export interface ToDo {
   readonly count: number;
@@ -1150,7 +1129,6 @@ export interface TransactionView {
   readonly amount: Amount;
   /** What the account held after it, in a list of one account. */
   readonly balance?: Amount | null;
-  readonly cleared: Cleared;
   readonly date: Date;
   /** "Tue 8 Dec". */
   readonly date_text: string;
@@ -1162,27 +1140,27 @@ export interface TransactionView {
   readonly kind: TransactionKind;
   /** Where it counts: one line, or several when it is split. */
   readonly lines: readonly LineView[];
-  readonly memo: string;
   readonly needs_category: boolean;
   /** The transaction on the other side of a transfer. */
   readonly other_side?: number | null;
-  readonly payee?: Reference | null;
-  /** The payee, or what stands for one: "To Savings", "Interest", "Payment from Savings". */
+  /** What was typed, or what stands for it: "To Savings", "Interest", "Payment from Savings". */
   readonly title: string;
   /** The account on the other side of a transfer. */
   readonly transfer?: Reference | null;
+  /** Nothing was typed. */
+  readonly untitled: boolean;
 }
 
 export interface TransferInput {
   readonly amount: AmountInput;
   /** The category the money comes out of, when it goes to an account beside the budget. A loan has its own. */
   readonly category?: Named | null;
-  readonly cleared?: boolean;
   /** Today when left out. */
   readonly date?: Date | null;
   /** The account the money leaves. */
   readonly from: Named;
-  readonly memo?: string;
+  /** What it was for, in a few words. */
+  readonly title?: string;
   /** The account it goes to. */
   readonly to: Named;
 }
@@ -1205,7 +1183,7 @@ export interface UpdateSettingsInput {
 export type Weekday = "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
 
 /** What an action is about. */
-export type What = "account" | "group" | "category" | "payee";
+export type What = "account" | "group" | "category";
 
 /** A plan with another payment, against the one there is. */
 export interface WhatIf {
@@ -1252,6 +1230,7 @@ export interface Reads {
   income_report: { input: IncomeReportInput; result: IncomeReport };
   list_changes: { input: ListChangesInput; result: ChangeList };
   list_goals: { input: ListGoalsInput; result: Goals };
+  list_titles: { input: ListTitlesInput; result: Titles };
   search: { input: SearchInput; result: SearchResults };
   spending_report: { input: SpendingReportInput; result: SpendingReport };
 }
@@ -1265,7 +1244,6 @@ export interface Writes {
   edit_transaction: EditTransactionInput;
   fund_targets: FundTargetsInput;
   manage_setup: ManageSetupInput;
-  mark_cleared: MarkClearedInput;
   move_money: MoveMoneyInput;
   pin_category: PinCategoryInput;
   reconcile: ReconcileInput;
@@ -1324,9 +1302,9 @@ export const ROUTES: Readonly<
   income_report: { method: "GET", path: "/v1/reports/income" },
   list_changes: { method: "GET", path: "/v1/changes" },
   list_goals: { method: "GET", path: "/v1/goals" },
+  list_titles: { method: "GET", path: "/v1/titles" },
   make_backup: { method: "POST", path: "/v1/admin/backups" },
   manage_setup: { method: "POST", path: "/v1/setup" },
-  mark_cleared: { method: "POST", path: "/v1/transactions/cleared" },
   move_money: { method: "POST", path: "/v1/move-money" },
   open_backups: { method: "POST", path: "/v1/admin/backups/open" },
   pin_category: { method: "PUT", path: "/v1/categories/{category}/pin" },

@@ -51,7 +51,6 @@ pub fn json(commands: &Commands) -> Result<Vec<u8>, Problem> {
         "accounts": snapshot.accounts,
         "groups": snapshot.groups,
         "categories": snapshot.categories,
-        "payees": snapshot.payees,
         "loans": snapshot.loans,
         "targets": snapshot.targets,
         "notes": snapshot.notes,
@@ -135,24 +134,18 @@ pub fn csv(commands: &Commands) -> Result<Vec<(&'static str, Vec<u8>)>, Problem>
             (one.id, (group, one.name.as_str()))
         })
         .collect();
-    let payees: BTreeMap<Id, &str> = snapshot
-        .payees
-        .iter()
-        .map(|one| (one.id, one.name.as_str()))
-        .collect();
 
     let mut transactions = Table::default();
     transactions.row([
         "transaction",
         "date",
         "account",
-        "payee",
+        "title",
         "transfer_account",
         "group",
         "category",
-        "memo",
+        "note",
         "amount",
-        "cleared",
         "deleted",
     ]);
     for one in &everything.transactions {
@@ -172,26 +165,18 @@ pub fn csv(commands: &Commands) -> Result<Vec<(&'static str, Vec<u8>)>, Problem>
                 Counts::Category(id) => categories.get(&id).copied().unwrap_or_default(),
                 Counts::Uncategorised => ("", ""),
             };
-            let memo = if line.memo.is_empty() {
-                &one.memo
-            } else {
-                &line.memo
-            };
             transactions.row([
                 &one.id.to_string(),
                 &one.date.to_string(),
                 accounts.get(&one.account).copied().unwrap_or_default(),
-                one.payee
-                    .and_then(|id| payees.get(&id).copied())
-                    .unwrap_or_default(),
+                &one.title,
                 one.transfer
                     .and_then(|other| accounts.get(&other.account).copied())
                     .unwrap_or_default(),
                 group,
                 category,
-                memo,
+                &line.memo,
                 &decimal(line.amount),
-                &word(&one.cleared),
                 &one.deleted.map(|date| date.to_string()).unwrap_or_default(),
             ]);
         }
@@ -248,7 +233,7 @@ pub fn csv(commands: &Commands) -> Result<Vec<(&'static str, Vec<u8>)>, Problem>
             &word(&one.kind),
             yes(one.on_budget),
             yes(one.closed),
-            &decimal(budget.balance(one.id).working),
+            &decimal(budget.balance(one.id)),
             &of_loan(|loan| word(&loan.kind)),
             &of_loan(|loan| decimal(loan.original)),
             &of_loan(|loan| format!("{}.{:02}", loan.rate / 100, loan.rate % 100)),
@@ -293,11 +278,6 @@ pub fn csv(commands: &Commands) -> Result<Vec<(&'static str, Vec<u8>)>, Problem>
             ]);
         }
     }
-    let mut people = Table::default();
-    people.row(["payee", "name", "hidden"]);
-    for one in &snapshot.payees {
-        people.row([&one.id.to_string(), &one.name, yes(one.hidden)]);
-    }
     let mut notes = Table::default();
     notes.row(["month", "note"]);
     for one in &snapshot.notes {
@@ -320,7 +300,6 @@ pub fn csv(commands: &Commands) -> Result<Vec<(&'static str, Vec<u8>)>, Problem>
         ("months.csv", months.0.into_bytes()),
         ("accounts.csv", table.0.into_bytes()),
         ("categories.csv", names.0.into_bytes()),
-        ("payees.csv", people.0.into_bytes()),
         ("notes.csv", notes.0.into_bytes()),
         ("changes.csv", changes.0.into_bytes()),
     ])

@@ -1,5 +1,4 @@
-import { type KeyboardEvent, memo, useCallback, useMemo, useRef } from "react";
-import { ClearedMark } from "../../parts/ClearedMark";
+import { type KeyboardEvent, memo, useCallback, useMemo, useRef, useState } from "react";
 import { classes } from "../../parts/classes";
 import { ColumnHeading } from "../../parts/GroupHeading";
 import { Icon } from "../../parts/Icon";
@@ -11,12 +10,18 @@ import { countOf } from "./fields";
 import "./transaction.css";
 
 const COLUMNS = "var(--transaction-columns)";
-const MARKS = { uncleared: "no", cleared: "yes", reconciled: "reconciled" } as const;
+/** How high a part of a split is. In `transaction.css` too. */
+const PART = 26;
 const MONTH = "2026-12".length;
 const monthOf = (one: TransactionView) => one.date.slice(0, MONTH);
 const startsMonth = (one: TransactionView, before: TransactionView | undefined) =>
   !before || monthOf(one) !== monthOf(before);
 const keyOf = (one: TransactionView) => one.id;
+const isSplit = (one: TransactionView) => one.lines.length > 1;
+const NOTHING: ReadonlySet<number> = new Set();
+/** How high the parts under a line are. */
+const partsOf = (one: TransactionView, isExpanded: boolean) =>
+  isExpanded && isSplit(one) ? one.lines.length * PART : 0;
 
 interface TransactionListProps {
   /** Newest first. */
@@ -36,7 +41,8 @@ interface TransactionListProps {
 
 /**
  * The lines of Spending and of an account. The square at the start of a line chooses it, and with
- * Shift the ones between; on the keyboard Space does, and Shift with Up or Down.
+ * Shift the ones between; on the keyboard Space does, and Shift with Up or Down. A split shows its
+ * parts under it with a click on its words, or with Right, and Left puts them away.
  */
 export function TransactionList(props: TransactionListProps) {
   const { lines, months, balance = false, open, onOpen, chosen, onChoose, onEnd } = props;
@@ -44,6 +50,22 @@ export function TransactionList(props: TransactionListProps) {
   /** Where a choice of several starts. */
   const anchor = useRef<number>(undefined);
   if (chosen.size === 0) anchor.current = undefined;
+
+  /** The splits whose parts are shown. */
+  const [expanded, setExpanded] = useState(NOTHING);
+  const expand = useCallback((id: number, on: boolean) => {
+    setExpanded((before) => {
+      if (before.has(id) === on) return before;
+      const next = new Set(before);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const under = useCallback(
+    (one: TransactionView) => partsOf(one, expanded.has(one.id)),
+    [expanded],
+  );
 
   const latest = useRef({ lines, chosen, onChoose, onOpen });
   latest.current = { lines, chosen, onChoose, onOpen };
@@ -67,6 +89,11 @@ export function TransactionList(props: TransactionListProps) {
     if (event.key === " ") {
       event.preventDefault();
       choose(index, event.shiftKey);
+    } else if (!event.shiftKey && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+      const one = lines[index];
+      if (!one || !isSplit(one)) return;
+      event.preventDefault();
+      expand(one.id, event.key === "ArrowRight");
     } else if (event.shiftKey && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       const to = index + (event.key === "ArrowDown" ? 1 : -1);
       if (!lines[to]) return;
@@ -84,7 +111,7 @@ export function TransactionList(props: TransactionListProps) {
           name={month?.name ?? ""}
           words={month && countOf(month.count, "transaction")}
           columns={COLUMNS}
-          span={5}
+          span={3}
           heads={[
             balance ? { name: "Balance", end: true } : { name: "Account" },
             { name: "Amount", end: true },
@@ -104,12 +131,14 @@ export function TransactionList(props: TransactionListProps) {
         isToday={one.date === today}
         isOpen={one.id === open}
         isChosen={chosen.has(one.id)}
+        isExpanded={expanded.has(one.id)}
         balance={balance}
         onOpen={openLine}
         onChoose={choose}
+        onExpand={expand}
       />
     ),
-    [lines, chosen, open, today, balance, choose, openLine],
+    [lines, chosen, expanded, open, today, balance, choose, expand, openLine],
   );
 
   return (
@@ -125,6 +154,7 @@ export function TransactionList(props: TransactionListProps) {
         startsGroup={startsMonth}
         heading={heading}
         row={row}
+        under={under}
         selected={open}
         onEnd={onEnd}
       />
@@ -140,14 +170,19 @@ interface TransactionRowProps {
   readonly isToday: boolean;
   readonly isOpen: boolean;
   readonly isChosen: boolean;
+  /** Its parts are shown, when it is split. */
+  readonly isExpanded: boolean;
   readonly balance: boolean;
   readonly onOpen: (id: number) => void;
   readonly onChoose: (index: number, through: boolean) => void;
+  readonly onExpand: (id: number, on: boolean) => void;
 }
 
 /** Kept while it stays in view, so that a scroll draws only the lines that come in. */
 const TransactionRow = memo(function TransactionRow(props: TransactionRowProps) {
   const { one, index, isSameDay, isToday, isOpen, isChosen, balance, onOpen, onChoose } = props;
+  const { isExpanded, onExpand } = props;
+  const split = isSplit(one);
   return (
     <>
       {/* biome-ignore lint/a11y/useSemanticElements: a click with Shift chooses several */}
@@ -155,6 +190,8 @@ const TransactionRow = memo(function TransactionRow(props: TransactionRowProps) 
         type="button"
         role="checkbox"
         className="transaction-choose"
+        // Beside the line itself, above its parts.
+        style={{ bottom: partsOf(one, isExpanded) }}
         tabIndex={-1}
         aria-checked={isChosen}
         aria-label={`Choose ${one.title}, ${one.date_text}, ${one.amount.text}`}
@@ -162,7 +199,14 @@ const TransactionRow = memo(function TransactionRow(props: TransactionRowProps) 
       >
         <i>{isChosen && <Icon name="check" size={11} stroke={3} />}</i>
       </button>
-      <Row columns={COLUMNS} same={isSameDay} selected={isOpen} onOpen={() => onOpen(one.id)}>
+      <Row
+        columns={COLUMNS}
+        same={isSameDay}
+        selected={isOpen}
+        holds={split}
+        expanded={split ? isExpanded : undefined}
+        onOpen={() => onOpen(one.id)}
+      >
         <span className={classes("transaction-day", isToday && "today")}>
           <span className="unseen">
             {isChosen && "Chosen, "}
@@ -170,12 +214,14 @@ const TransactionRow = memo(function TransactionRow(props: TransactionRowProps) 
           </span>
           {!isSameDay && <span aria-hidden="true">{one.day_text}</span>}
         </span>
-        <ClearedMark cleared={MARKS[one.cleared]} />
         <RowName>
           <span className="transaction-name">{one.title}</span>
         </RowName>
-        <Where one={one} />
-        <RowWords>{one.memo}</RowWords>
+        {split ? (
+          <Split one={one} isExpanded={isExpanded} onExpand={onExpand} />
+        ) : (
+          <Where one={one} />
+        )}
         {balance ? (
           <span className="transaction-balance">{one.balance?.text}</span>
         ) : (
@@ -183,39 +229,85 @@ const TransactionRow = memo(function TransactionRow(props: TransactionRowProps) 
         )}
         <RowFigure>{one.amount.text}</RowFigure>
       </Row>
+      {split && isExpanded && <Parts one={one} />}
     </>
   );
 });
 
-/** Where it counts: a category, several, another account, or nowhere yet. */
+interface SplitProps {
+  readonly one: TransactionView;
+  readonly isExpanded: boolean;
+  readonly onExpand: (id: number, on: boolean) => void;
+}
+
+/** In place of its category, what shows the parts of a split and puts them away. */
+function Split({ one, isExpanded, onExpand }: SplitProps) {
+  const categories = new Set(one.lines.map(({ category }) => category?.id)).size;
+  return (
+    <button
+      type="button"
+      className={classes("transaction-category", one.needs_category ? "none" : "other")}
+      tabIndex={-1}
+      aria-expanded={isExpanded}
+      // The focus stays in the list, where Right and Left do the same.
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => onExpand(one.id, !isExpanded)}
+    >
+      <Icon name={isExpanded ? "chevD" : "chevR"} size={14} />
+      <span>
+        {one.needs_category
+          ? "Split, needs a category"
+          : `Split, ${categories} ${categories === 1 ? "category" : "categories"}`}
+      </span>
+    </button>
+  );
+}
+
+/** What went to each category of a split. */
+function Parts({ one }: { readonly one: TransactionView }) {
+  return (
+    <ul className="transaction-parts" aria-label={`Parts of ${one.title}`}>
+      {one.lines.map((line, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the parts have no number of their own
+        <li key={index} style={{ gridTemplateColumns: COLUMNS }}>
+          <RowWords>{line.memo}</RowWords>
+          <Category line={line} />
+          <span className="transaction-part">{line.amount.text}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Where it counts: a category, another account, or nowhere yet. */
 function Where({ one }: { readonly one: TransactionView }) {
   const { transfer, lines, needs_category: needs } = one;
   const [line] = lines;
-  const isSplit = lines.length > 1;
-  if (needs) {
-    return (
-      <span className="transaction-category none">
-        <span>{isSplit ? "Split, needs a category" : "Needs a category"}</span>
-      </span>
-    );
-  }
-  if (transfer || isSplit) {
-    const categories = new Set(lines.map(({ category }) => category?.id)).size;
+  if (transfer && !needs) {
     return (
       <span className="transaction-category other">
-        <Icon name={transfer ? "swap" : "split"} size={14} />
+        <Icon name="swap" size={14} />
         <span>
-          {transfer
-            ? `Transfer ${one.amount.milli < 0 ? "to" : "from"} ${transfer.name}`
-            : `Split, ${categories} ${categories === 1 ? "category" : "categories"}`}
+          Transfer {one.amount.milli < 0 ? "to" : "from"} {transfer.name}
         </span>
       </span>
     );
   }
+  return (needs || line) && <Category line={line} />;
+}
+
+function Category({ line }: { readonly line?: TransactionView["lines"][number] }) {
+  if (!line?.category) {
+    return (
+      <span className="transaction-category none">
+        <span>Needs a category</span>
+      </span>
+    );
+  }
   return (
-    <span className={classes("transaction-category", !line?.colour && "other")}>
-      {line?.colour && <Square colour={line.colour} />}
-      <span>{line?.category?.name}</span>
+    <span className={classes("transaction-category", !line.colour && "other")}>
+      {line.colour && <Square colour={line.colour} />}
+      <span>{line.category.name}</span>
     </span>
   );
 }

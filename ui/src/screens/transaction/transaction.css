@@ -2,29 +2,17 @@
   --transaction-band: clamp(224px, 18.44vw, 236px) minmax(0, 1fr) clamp(142px, 15.32vw, 196px);
 }
 .transactions {
-  --transaction-columns: 64px 12px 186px 210px minmax(0, 1fr) 124px 92px;
+  --transaction-columns: 64px minmax(0, 1fr) 236px 136px 92px;
 }
 .transactions.of-account {
-  --transaction-columns: 64px 12px 186px 210px minmax(0, 1fr) 92px 96px;
+  --transaction-columns: 64px minmax(0, 1fr) 236px 92px 96px;
 }
 @media (max-width: 1220px) {
   .transactions {
-    --transaction-columns: 64px 12px 150px 164px minmax(0, 1fr) 106px 84px;
+    --transaction-columns: 64px minmax(0, 1fr) 190px 116px 84px;
   }
   .transactions.of-account {
-    --transaction-columns: 64px 12px 150px 164px minmax(0, 1fr) 84px 84px;
-  }
-}
-/* No room for the memo here: the band has it. */
-@media (max-width: 1060px) {
-  .transactions {
-    --transaction-columns: 60px 12px 150px minmax(0, 1fr) 0 104px 92px;
-  }
-  .transactions.of-account {
-    --transaction-columns: 60px 12px 150px minmax(0, 1fr) 0 88px 92px;
-  }
-  .transactions .row-words {
-    visibility: hidden;
+    --transaction-columns: 64px minmax(0, 1fr) 190px 84px 84px;
   }
 }
 .transaction-day {
@@ -60,6 +48,32 @@
 .transaction-category.none {
   color: var(--needs);
   font-weight: 500;
+}
+button.transaction-category:hover {
+  color: var(--ink);
+}
+button.transaction-category:hover .icon {
+  color: inherit;
+}
+.transaction-parts li {
+  display: grid;
+  align-items: center;
+  gap: 14px;
+  height: 26px;
+  white-space: nowrap;
+}
+.transaction-parts .row-words {
+  grid-column: 2;
+}
+.transaction-parts .transaction-category {
+  grid-column: 3;
+  font-size: 15px;
+}
+.transaction-part {
+  grid-column: -2;
+  font-size: 15px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .transaction-account,
 .transaction-balance {
@@ -135,6 +149,13 @@
   display: grid;
   grid-template-columns: 1.25fr 1.25fr 1fr;
   gap: 8px 12px;
+}
+/* The title takes what the others leave of its line. */
+.transaction-form > :first-child {
+  grid-column: span 2;
+}
+.transaction-form.of-transfer > :first-child {
+  grid-column: 1 / -1;
 }
 @media (max-width: 1100px) {
   .band:has(.transaction-form) {

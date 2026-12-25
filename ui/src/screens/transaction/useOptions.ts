@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { plain } from "../../parts/match";
 import type { SelectOption } from "../../parts/Select";
 import { type AccountView, type TransactionView, useRead } from "../../store";
 
@@ -37,23 +38,21 @@ export function useCategoryOptions(ready: boolean, one?: TransactionView): reado
   }, [month, ready, lines]);
 }
 
-/** The payees by name, each with its usual category. */
-export function usePayees(one?: TransactionView) {
-  const payees = useRead("get_setup", {}).data?.payees;
-  const own = one?.payee;
-  const options = useMemo(() => {
-    const known = (payees ?? [])
-      .filter((payee) => !payee.hidden)
-      .map(({ id, name, usual_category: usual }) => ({
-        id,
-        name,
+/** The titles used before that have what is typed, each with its usual category. */
+export function useTitles(typed: string) {
+  const titles = useRead("list_titles", { text: typed }).data?.titles;
+  const options = useMemo(
+    () =>
+      (titles ?? []).map(({ title, usual_category: usual }) => ({
+        id: title,
+        name: title,
         words: usual ? `usually ${usual.name}` : undefined,
-      }));
-    return withMissing(known, own ? [own] : []);
-  }, [payees, own]);
-  const usualOf = (id: number | string | null) =>
-    payees?.find((payee) => payee.id === id)?.usual_category;
-  return { options, usualOf };
+      })),
+    [titles],
+  );
+  const wanted = plain(typed.trim());
+  const usual = titles?.find(({ title }) => plain(title) === wanted)?.usual_category;
+  return { options, usual };
 }
 
 const NO_ACCOUNTS: readonly AccountView[] = [];

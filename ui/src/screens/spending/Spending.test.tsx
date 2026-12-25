@@ -8,7 +8,9 @@ const rows = async () =>
   within(await list())
     .getAllByRole("button")
     .map((row) => row.getAttribute("aria-labelledby"))
-    .map((id) => document.getElementById(id ?? "")?.textContent);
+    // A split has a button of its own in its row.
+    .filter((id) => id !== null)
+    .map((id) => document.getElementById(id)?.textContent);
 const row = (name: RegExp) => screen.findByRole("button", { name });
 const search = () => screen.getByRole<HTMLInputElement>("searchbox");
 const said = (text: string) =>
@@ -33,8 +35,6 @@ test("every transaction of the month, newest first, each with its date", async (
   expect(fourth).toContain("Split, 2 categories");
   const header = screen.getByRole("banner").textContent;
   expect(header).toContain("51\u202f113.00 in the budget accounts");
-  expect(header).toContain("51\u202f318.00 cleared");
-  expect(header).toContain("−205.00 not cleared yet");
 });
 
 test("filters, months and accounts are in the address, and Back goes through them", async () => {
@@ -92,7 +92,7 @@ test("a list with nothing says so in a sentence", async () => {
 });
 
 test("one that is not in the list opens too, and one that does not exist says so", async () => {
-  const { router } = await openApp("/spending?show=needs_category&open=547");
+  const { router } = await openApp("/spending?show=needs_category&open=502");
   await screen.findByRole("region", { name: "Café du coin" });
   expect(await rows()).toHaveLength(1);
   await router.navigate("/spending?open=99999");
@@ -106,10 +106,44 @@ test("Enter opens a line, Esc closes it and the focus is back on it", async () =
   await user.keyboard("{ArrowDown}");
   await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
   await screen.findByRole("region", { name: "Café du coin" });
-  expect(router.state.location.search).toBe("?open=547");
+  expect(router.state.location.search).toBe("?open=502");
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
   expect(document.activeElement).toBe(await row(/^Sun 13.*Café du coin/));
+});
+
+test("a split shows its parts in place, by mouse and by keyboard", async () => {
+  const user = userEvent.setup();
+  const { router } = await openApp("/spending");
+  const split = await row(/^Sat 12.*Supermarché.*Split, 2 categories/);
+  const next = await row(/^Sat 12.*Station service/);
+  const top = () => Number.parseFloat(next.closest("li")?.style.top ?? "");
+  const folded = top();
+  const parts = () => screen.queryByRole("list", { name: "Parts of Supermarché" });
+  expect(split.getAttribute("aria-expanded")).toBe("false");
+  expect(next.getAttribute("aria-expanded")).toBeNull();
+
+  const words = await screen.findByRole("button", { name: "Split, 2 categories" });
+  await user.click(words);
+  expect(split.getAttribute("aria-expanded")).toBe("true");
+  const lines = within(parts() as HTMLElement).getAllByRole("listitem");
+  expect(lines.map((one) => one.textContent)).toEqual(["Groceries−560.00", "Household−82.50"]);
+  expect(top()).toBeGreaterThan(folded);
+  expect(router.state.location.search).toBe("");
+  await user.click(words);
+  expect(parts()).toBeNull();
+  expect(top()).toBe(folded);
+
+  split.focus();
+  await user.keyboard("{ArrowRight}");
+  expect(parts()).not.toBeNull();
+  await user.keyboard("{ArrowDown}");
+  expect(document.activeElement).toBe(next);
+  await user.keyboard("{ArrowRight}{ArrowUp}{ArrowLeft}");
+  expect(parts()).toBeNull();
+  expect(document.activeElement).toBe(split);
+  await user.keyboard("{Enter}");
+  await screen.findByRole("region", { name: "Supermarché" });
 });
 
 test("what another screen asked for is said in the bar, and can be taken off", async () => {
@@ -122,7 +156,7 @@ test("what another screen asked for is said in the bar, and can be taken off", a
   expect(router.state.location.search).toBe("?month=2026-12");
 });
 
-test("several are chosen from the keyboard and marked cleared in one change", async () => {
+test("several are chosen from the keyboard and get a category in one change", async () => {
   const user = userEvent.setup();
   const { store } = await openApp("/spending");
   const first = await row(/^Today.*Marché central/);
@@ -131,17 +165,17 @@ test("several are chosen from the keyboard and marked cleared in one change", as
   expect(document.activeElement).toBe(first);
   await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
   await said("2 transactions");
-  await user.click(screen.getByRole("button", { name: "Mark cleared" }));
-  await said("Marked 2 transactions cleared in Cash");
+  await user.type(screen.getByRole("combobox", { name: "Category" }), "Household{Enter}");
+  await user.click(screen.getByRole("button", { name: "Give" }));
+  await said("Put 2 transactions in Household");
   await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
-  expect(screen.getByRole("banner").textContent).toContain("0.00 not cleared yet");
   await user.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
-  await waitFor(() => expect(store.status().redo?.did).toContain("Marked 2 transactions"));
+  await waitFor(() => expect(store.status().redo?.did).toContain("Put 2 transactions"));
 });
 
 test("several are chosen with the pointer and get a category", async () => {
   const user = userEvent.setup();
-  await openApp("/spending?open=547");
+  await openApp("/spending?open=502");
   await screen.findByRole("region", { name: "Café du coin" });
   await user.click(await screen.findByRole("checkbox", { name: /Pharmacie Atlas/ }));
   await user.keyboard("{Shift>}");

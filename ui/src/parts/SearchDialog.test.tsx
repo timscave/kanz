@@ -6,7 +6,7 @@ import { SearchDialog } from "./SearchDialog";
 
 const SECTIONS = [
   { title: "Categories", hits: [{ id: "1", name: "Car insurance", words: "Car" }] },
-  { title: "Payees", hits: [] },
+  { title: "Goals", hits: [] },
   {
     title: "Accounts",
     hits: [

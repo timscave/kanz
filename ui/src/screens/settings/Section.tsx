@@ -6,11 +6,10 @@ import { Bar, Filters } from "../../parts/Bar";
 import { classes } from "../../parts/classes";
 import "./Settings.css";
 
-export type SectionId = "general" | "categories" | "payees" | "accounts" | "apps";
+export type SectionId = "general" | "categories" | "accounts" | "apps";
 const SECTIONS: readonly { readonly id: SectionId; readonly name: string }[] = [
   { id: "general", name: "General" },
   { id: "categories", name: "Groups and categories" },
-  { id: "payees", name: "Payees" },
   { id: "accounts", name: "Accounts" },
   { id: "apps", name: "Connected apps" },
 ];

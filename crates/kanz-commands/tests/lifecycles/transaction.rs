@@ -1,4 +1,4 @@
-//! A transaction: entered, cleared, reconciled, deleted and restored.
+//! A transaction: entered, changed, deleted and restored.
 
 use kanz_core::Id;
 use kanz_ops::Code;
@@ -19,20 +19,13 @@ enum Kind {
 
 #[derive(Clone, Debug)]
 enum Step {
-    /// Marked, or by editing it.
-    Clear(bool),
-    Unclear(bool),
+    /// Its account is matched to the real balance, which changes nothing here.
     Reconcile,
-    Unlock,
-    Delete {
-        unlock: bool,
-    },
+    Delete,
     Restore,
     Wait(u8),
-    Amount {
-        unlock: bool,
-    },
-    Memo,
+    Amount,
+    Title,
     /// Any change made on it, not only the last.
     Undo(Index),
     Redo(Index),
@@ -40,15 +33,12 @@ enum Step {
 
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
-        3 => any::<bool>().prop_map(Step::Clear),
-        1 => any::<bool>().prop_map(Step::Unclear),
-        3 => Just(Step::Reconcile),
-        1 => Just(Step::Unlock),
-        2 => any::<bool>().prop_map(|unlock| Step::Delete { unlock }),
+        2 => Just(Step::Reconcile),
+        2 => Just(Step::Delete),
         2 => Just(Step::Restore),
         1 => (1..40_u8).prop_map(Step::Wait),
-        2 => any::<bool>().prop_map(|unlock| Step::Amount { unlock }),
-        1 => Just(Step::Memo),
+        2 => Just(Step::Amount),
+        1 => Just(Step::Title),
         3 => any::<Index>().prop_map(Step::Undo),
         2 => any::<Index>().prop_map(Step::Redo),
     ]
@@ -56,50 +46,37 @@ fn step() -> impl Strategy<Value = Step> {
 
 /// What a step does to a transaction in a state.
 enum Expected {
-    /// By these transitions of the diagram, one after the other.
-    Goes(&'static [(&'static str, &'static str)]),
+    /// By this transition of the diagram: to where, and its words.
+    Goes(&'static str, &'static str),
     /// It changes, and stays in its state.
     Stays,
     Refused(Code),
 }
 use Expected::{Goes, Refused, Stays};
 
-const UNLOCK: (&str, &str) = ("Cleared", "unlock");
-
 fn expected(step: &Step, state: &str, can_restore: bool) -> Expected {
     match (step, state) {
-        (Step::Clear(_), "Uncleared") => Goes(&[("Cleared", "mark cleared")]),
-        (Step::Unclear(_), "Cleared") => Goes(&[("Uncleared", "unmark")]),
-        (Step::Unclear(true), "Reconciled") => Refused(Code::Locked),
-        (Step::Unlock, "Reconciled") => Goes(&[UNLOCK]),
-        (Step::Delete { .. }, "Uncleared" | "Cleared") => Goes(&[("Deleted", "delete")]),
-        // Both in one call: the question is asked once.
-        (Step::Delete { unlock: true }, "Reconciled") => Goes(&[UNLOCK, ("Deleted", "delete")]),
-        (Step::Amount { unlock: true }, "Reconciled") => Goes(&[UNLOCK]),
-        (Step::Delete { .. } | Step::Amount { .. }, "Reconciled") => Refused(Code::Locked),
-        (Step::Restore, "Deleted") if can_restore => Goes(&[("Uncleared", "restore")]),
-        (Step::Amount { .. }, "Uncleared" | "Cleared") => Stays,
-        (Step::Memo, "Uncleared" | "Cleared" | "Reconciled") => Stays,
+        (Step::Delete, "Entered") => Goes("Deleted", "delete"),
+        (Step::Restore, "Deleted") if can_restore => Goes("Entered", "restore"),
+        (Step::Amount | Step::Title, "Entered") => Stays,
         _ => Refused(Code::Refused),
     }
 }
 
 fn state(view: &Value) -> &'static str {
-    match view["cleared"].as_str().unwrap() {
-        _ if !view["deleted"].is_null() => "Deleted",
-        "uncleared" => "Uncleared",
-        "cleared" => "Cleared",
-        _ => "Reconciled",
+    if view["deleted"].is_null() {
+        "Entered"
+    } else {
+        "Deleted"
     }
 }
 
 /// What an undo can change of it. The rest of a view follows the day.
 fn facts(view: &Value) -> Value {
     json!([
-        view["cleared"],
         view["deleted"],
         view["amount"],
-        view["memo"],
+        view["title"],
         view["lines"]
     ])
 }
@@ -116,10 +93,10 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
     let world = World::started();
     let add = match kind {
         Kind::Plain => json!({
-            "amount": 100, "account": "Current", "payee": "Corner shop", "category": "Food"
+            "amount": 100, "account": "Current", "title": "Corner shop", "category": "Food"
         }),
         Kind::Split => json!({
-            "amount": 100, "account": "Current", "payee": "Corner shop",
+            "amount": 100, "account": "Current", "title": "Corner shop",
             "splits": [{"category": "Food", "amount": 60}, {"category": null, "amount": 40}]
         }),
         Kind::Transfer => json!({"amount": 100, "from": "Current", "to": "Cash"}),
@@ -134,57 +111,32 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
         json!({"limit": 1, "account": "Current"}),
     );
     let id = list["transactions"][0]["id"].as_i64().unwrap();
-    diagram.take(OUTSIDE, "Uncleared", "add");
+    diagram.take(OUTSIDE, "Entered", "add");
     let mut now = world.transaction(id);
-    assert_eq!(state(&now), "Uncleared");
+    assert_eq!(state(&now), "Entered");
 
     let mut made: Vec<Made> = vec![];
     let mut deleted = world.today();
     for (turn, step) in steps.iter().enumerate() {
         let from = state(&now);
         let written = match step {
-            Step::Clear(edit) | Step::Unclear(edit) => {
-                let cleared = matches!(step, Step::Clear(_));
-                if *edit {
-                    world.change(
-                        "edit_transaction",
-                        json!({"transaction": id, "cleared": cleared}),
-                    )
-                } else {
-                    world.change(
-                        "mark_cleared",
-                        json!({"transactions": [id], "cleared": cleared}),
-                    )
-                }
-            }
             Step::Reconcile => {
-                let balance = milli(&world.account("Current")["cleared"]) / 1000;
+                let balance = milli(&world.account("Current")["balance"]) / 1000;
                 let input = json!({"account": "Current", "balance": balance});
-                // It locks the others too, so it may change something whatever this one is.
-                let written = world.change("reconcile", input);
-                if from != "Cleared" {
-                    now = world.transaction(id);
-                    assert_eq!(state(&now), from);
-                    continue;
-                }
-                written
+                // It can be refused: once a day is enough when nothing moved.
+                let _ = world.call("reconcile", input);
+                assert_eq!(facts(&world.transaction(id)), facts(&now));
+                continue;
             }
-            Step::Unlock => world.change(
-                "edit_transaction",
-                json!({"transaction": id, "unlock": true}),
-            ),
-            Step::Delete { unlock } => world.change(
-                "delete_transaction",
-                json!({"transaction": id, "unlock": unlock}),
-            ),
+            Step::Delete => world.change("delete_transaction", json!({"transaction": id})),
             Step::Restore => world.change("restore_transaction", json!({"transaction": id})),
             Step::Wait(days) => {
                 world.wait(*days);
                 continue;
             }
-            Step::Amount { unlock } => {
+            Step::Amount => {
                 let amount = 101 + turn;
-                let mut input = json!({"transaction": id, "amount": amount, "unlock": unlock});
+                let mut input = json!({"transaction": id, "amount": amount});
                 if matches!(kind, Kind::Split) {
                     input["splits"] = json!([
                         {"category": "Fun", "amount": 50},
@@ -193,9 +145,9 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
                 }
                 world.change("edit_transaction", input)
             }
-            Step::Memo => world.change(
+            Step::Title => world.change(
                 "edit_transaction",
-                json!({"transaction": id, "memo": format!("Memo {turn}")}),
+                json!({"transaction": id, "title": format!("Title {turn}")}),
             ),
             Step::Undo(at) | Step::Redo(at) => {
                 let undo = matches!(step, Step::Undo(_));
@@ -211,10 +163,6 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
                     let (was, to) = (facts(&one.before), facts(&one.after));
                     if facts(&now) == to {
                         assert_eq!(facts(&after), was, "{name} is exact");
-                    } else if from == "Reconciled" && state(&one.after) != "Reconciled" {
-                        // A lock is not gone round by taking back what came before it.
-                        assert_ne!(state(&after), "Deleted", "{name} of a locked one");
-                        assert_eq!(after["amount"], now["amount"], "{name} of a locked one");
                     }
                     (one.applied, one.before, one.after) = (!undo, now, after.clone());
                 }
@@ -225,17 +173,9 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
         let days = world.today().days_since_epoch() - deleted.days_since_epoch();
         let after = world.transaction(id);
         match expected(step, from, days <= 30) {
-            _ if matches!(step, Step::Reconcile) => {
-                diagram.take(from, "Reconciled", "reconcile");
-                assert_eq!(state(&after), "Reconciled");
-            }
-            Goes(path) => {
-                let mut at = from;
-                for &(to, words) in path {
-                    diagram.take(at, to, words);
-                    at = to;
-                }
-                assert_eq!(state(&after), at, "after {step:?} from {from}");
+            Goes(to, words) => {
+                diagram.take(from, to, words);
+                assert_eq!(state(&after), to, "after {step:?} from {from}");
             }
             Stays => assert_eq!(state(&after), from, "after {step:?}"),
             Refused(code) => {
@@ -266,7 +206,7 @@ fn a_transaction_goes_where_the_reference_says() {
         "tx",
         &[
             (OUTSIDE, "Fix", "conflicts", phone),
-            ("Fix", "Uncleared", "keep", phone),
+            ("Fix", "Entered", "keep", phone),
             ("Fix", "Deleted", "discard", phone),
         ],
     );

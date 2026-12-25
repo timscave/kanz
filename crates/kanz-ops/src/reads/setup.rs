@@ -1,6 +1,8 @@
 //! What the budget is made of, its settings, and finding things in it.
 
-use kanz_core::{Account, Category, DateFormat, Id, NumberFormat, Payee, Weekday, fold};
+use std::cmp::Reverse;
+
+use kanz_core::{Account, Category, DateFormat, Id, NumberFormat, Weekday, fold};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -63,50 +65,27 @@ pub struct SetupGroup {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct SetupPayee {
-    pub id: Id,
-    pub name: String,
-    pub hidden: bool,
-    /// How many transactions it has.
-    pub uses: u32,
-    /// The category it was last used with.
-    pub usual_category: Option<Reference>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Setup {
     pub accounts: Vec<AccountView>,
     /// Everything in the accounts, less what is owed.
     pub net_worth: Amount,
     pub groups: Vec<SetupGroup>,
-    /// By name.
-    pub payees: Vec<SetupPayee>,
 }
 
 define_read!(
     GET_SETUP = get_setup(Nothing) -> Setup,
     "/setup",
-    "Accounts, categories and payees",
-    "Every account, group, category and payee with its number, hidden and closed ones included."
+    "Accounts and categories",
+    "Every account, group and category with its number, hidden and closed ones included."
 );
 
 fn get_setup(_: Nothing, context: &Context<'_>) -> Result<Setup, Problem> {
     let budget = context.budget;
     let month = context.this_month();
     let categories = budget.categories();
-    let mut payees: Vec<_> = budget
-        .payees()
-        .map(|payee| (fold(&payee.name), payee_view(payee, context)))
-        .collect();
-    payees.sort_by(|(a, _), (b, _)| a.cmp(b));
     let accounts = budget.accounts();
     Ok(Setup {
-        net_worth: context.amount(
-            accounts
-                .iter()
-                .map(|one| budget.balance(one.id).working)
-                .sum(),
-        ),
+        net_worth: context.amount(accounts.iter().map(|one| budget.balance(one.id)).sum()),
         accounts: accounts
             .into_iter()
             .map(|one| context.account_view(one))
@@ -137,27 +116,70 @@ fn get_setup(_: Nothing, context: &Context<'_>) -> Result<Setup, Problem> {
                     .collect(),
             })
             .collect(),
-        payees: payees.into_iter().map(|(_, payee)| payee).collect(),
     })
 }
 
-fn payee_view(payee: &Payee, context: &Context<'_>) -> SetupPayee {
+#[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ListTitlesInput {
+    /// A part of a title. Every title when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// How many, 100 when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct KnownTitle {
+    pub title: String,
+    /// The day it was last used.
+    pub last: kanz_core::Date,
+    /// The category it had last.
+    pub usual_category: Option<Reference>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Titles {
+    /// The one that is the text itself, then the last used first.
+    pub titles: Vec<KnownTitle>,
+}
+
+define_read!(
+    LIST_TITLES = list_titles(ListTitlesInput) -> Titles,
+    "/titles",
+    "Titles",
+    "The titles transactions had, the last used first, each with the category it had last. It says \
+     how something was filed before."
+);
+
+fn list_titles(input: ListTitlesInput, context: &Context<'_>) -> Result<Titles, Problem> {
     let budget = context.budget;
-    let usual = budget.last_use(payee.id).and_then(|last| {
-        if last.category == kanz_core::READY_TO_ASSIGN {
-            return Some(Reference::new(last.category, "Ready to assign"));
+    let typed = fold(input.text.as_deref().unwrap_or_default());
+    let mut known: Vec<_> = budget
+        .last_uses()
+        .filter(|(title, _)| title.contains(&typed))
+        .collect();
+    known.sort_by_key(|&(title, one)| (title != typed, Reverse((one.date, one.transaction))));
+    known.truncate(input.limit.unwrap_or(100).into());
+    let usual = |category: Id| {
+        if category == kanz_core::READY_TO_ASSIGN {
+            return Some(Reference::new(category, "Ready to assign"));
         }
         budget
-            .category(last.category)
+            .category(category)
             .map(|one| Reference::new(one.id, &one.name))
-    });
-    SetupPayee {
-        id: payee.id,
-        name: payee.name.clone(),
-        hidden: payee.hidden,
-        uses: budget.uses(payee.id),
-        usual_category: usual,
-    }
+    };
+    Ok(Titles {
+        titles: known
+            .into_iter()
+            .map(|(_, one)| KnownTitle {
+                title: one.title.clone(),
+                last: one.date,
+                usual_category: one.category.and_then(usual),
+            })
+            .collect(),
+    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -183,15 +205,14 @@ pub struct FoundCategory {
 pub struct SearchResults {
     pub categories: Vec<FoundCategory>,
     pub accounts: Vec<AccountView>,
-    pub payees: Vec<SetupPayee>,
 }
 
 define_read!(
     SEARCH = search(SearchInput) -> SearchResults,
     "/search",
     "Search",
-    "Categories, accounts and payees by a part of their name, the best fit first, each with its \
-     figure. For transactions use `find_transactions`."
+    "Categories and accounts by a part of their name, the best fit first, each with its figure. For \
+     transactions use `find_transactions`, for the titles used before `list_titles`."
 );
 
 /// The best fits first; those that fit alike keep the order they came in.
@@ -218,23 +239,12 @@ fn search(input: SearchInput, context: &Context<'_>) -> Result<SearchResults, Pr
         return Ok(SearchResults {
             categories: vec![],
             accounts: vec![],
-            payees: vec![],
         });
     }
     let month = context.this_month();
     let categories = budget.categories().into_iter();
     let categories = categories.filter(|one| !budget.is_hidden(one));
     let accounts = budget.accounts().into_iter().filter(|one| !one.closed);
-    let payees = budget.payees().filter(|one| !one.hidden);
-    let mut payees = best(&typed, usize::MAX, payees, |one: &Payee| &one.name);
-    // Among payees that fit alike, the one used most.
-    payees.sort_by_key(|one| {
-        (
-            fit(&fold(&one.name), &typed),
-            std::cmp::Reverse(budget.uses(one.id)),
-        )
-    });
-    payees.truncate(limit);
     Ok(SearchResults {
         categories: best(&typed, limit, categories, |one: &Category| &one.name)
             .into_iter()
@@ -252,10 +262,6 @@ fn search(input: SearchInput, context: &Context<'_>) -> Result<SearchResults, Pr
         accounts: best(&typed, limit, accounts, |one: &Account| &one.name)
             .into_iter()
             .map(|one| context.account_view(one))
-            .collect(),
-        payees: payees
-            .into_iter()
-            .map(|one| payee_view(one, context))
             .collect(),
     })
 }

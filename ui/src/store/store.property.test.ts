@@ -22,11 +22,8 @@ const SET_UP: readonly (readonly [WriteName, object])[] = [
   ["manage_setup", { action: "add", what: "group", name: "Daily" }],
   ["manage_setup", { action: "add", what: "category", name: "Food", group: "Daily" }],
   ["manage_setup", { action: "add", what: "category", name: "Fun", group: "Daily" }],
-  ["add_transaction", { amount: 40, payee: "Market", account: "Cash", category: "Food" }],
-  [
-    "add_transaction",
-    { amount: 15, payee: "Cinema", account: "Current", category: null, memo: "first" },
-  ],
+  ["add_transaction", { amount: 40, title: "Market", account: "Cash", category: "Food" }],
+  ["add_transaction", { amount: 15, title: "Cinema", account: "Current", category: null }],
 ];
 
 const which = fc.nat({ max: 9 });
@@ -58,7 +55,7 @@ interface Records {
 const pick = (from: readonly number[], at: number): number => from[at % from.length] ?? 0;
 
 /** The operation and its input, for the records its author sees. Some of these are refused. */
-function written({ do: what, which: at, amount: units }: Doing, records: Records, memo: string) {
+function written({ do: what, which: at, amount: units }: Doing, records: Records, title: string) {
   const category = pick(records.categories, at);
   const transaction = pick(records.transactions, at);
   const write = <Name extends WriteName>(name: Name, input: Writes[Name]) => ({ name, input });
@@ -77,15 +74,14 @@ function written({ do: what, which: at, amount: units }: Doing, records: Records
       return write("add_transaction", {
         amount: units,
         account: pick(records.accounts, at),
-        payee: `Payee ${at % 4}`,
-        // One without a category is in the budget with its memo, so it can be counted.
+        // One without a category is in the budget with its title, so it can be counted.
         category: units % 2 > 0 ? category : null,
-        memo,
+        title,
       });
     case "settle":
       return write("edit_transaction", { transaction, category });
     case "edit":
-      return write("edit_transaction", { transaction, amount: units, payee: `Payee ${units % 6}` });
+      return write("edit_transaction", { transaction, amount: units, title });
     case "delete":
       return write("delete_transaction", { transaction });
     case "category":
@@ -134,7 +130,7 @@ const step = fc.oneof(
 interface Snapshot {
   readonly categories: readonly { readonly id: number }[];
   readonly accounts: readonly { readonly id: number }[];
-  readonly needs_category: readonly { readonly id: number; readonly memo: string }[];
+  readonly needs_category: readonly { readonly id: number; readonly title: string }[];
 }
 
 /** The records in a budget. Of the transactions, the ones in it and a few that were made. */
@@ -178,8 +174,8 @@ test("after any writes and any network, the page shows what the server holds", a
 
       /** With nothing of its own on its way, what is shown is what the server had then. */
       const check = () => {
-        const memos = shown().needs_category.map((one) => one.memo);
-        expect(new Set(memos).size, "a write shows twice").toBe(memos.length);
+        const titles = shown().needs_category.map((one) => one.title);
+        expect(new Set(titles).size, "a write shows twice").toBe(titles.length);
         if (store.waiting() > 0 || answered > store.status().version) return;
         tally.checks += 1;
         expect(JSON.stringify(shown())).toBe(network.history.get(store.status().version));
@@ -188,8 +184,8 @@ test("after any writes and any network, the page shows what the server holds", a
       for (const one of steps) {
         if ("who" in one) {
           if (one.who === "page") {
-            const memo = `own ${outcomes.length}`;
-            const { name, input } = written(one.doing, recordsOf(shown(), made), memo);
+            const title = `own ${outcomes.length}`;
+            const { name, input } = written(one.doing, recordsOf(shown(), made), title);
             const sent = store.run(name, input, one.seen ? { basedOn: store.seen() } : {});
             tally[sent.predicted ? "predicted" : "unknown"] += 1;
             if (sent.predicted?.record) made.push(sent.predicted.record);

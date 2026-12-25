@@ -23,7 +23,7 @@ pub mod writes;
 
 pub use amount::{Amount, AmountInput};
 pub use effect::{Effect, Figures, Moved, effect};
-pub use names::{Named, Place, account, category, fit, group, payee, place};
+pub use names::{Named, Place, account, category, fit, group, place};
 pub use problem::{Candidate, Code, LaterChange, Problem};
 
 /// The transactions an operation needs beside the budget. The server has them all. The page has the
@@ -38,9 +38,7 @@ pub trait Ledger {
 /// Which transactions to select, newest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which {
-    /// Cleared in an account and not reconciled yet.
-    ToReconcile(Id),
-    /// Every one that names an account, a category or a payee, deleted ones included.
+    /// Every one that names an account or a category, deleted ones included.
     Naming(Id),
     /// The latest of a category in a month.
     InCategory(Id, Month),

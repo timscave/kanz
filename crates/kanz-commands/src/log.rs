@@ -396,7 +396,7 @@ mod tests {
         );
         for whole in [
             "Reconciled Current account at 14\u{202f}320.00",
-            "Marked 6 transactions cleared in Current account",
+            "Funded 14 targets",
             "Started the budget",
             "",
         ] {

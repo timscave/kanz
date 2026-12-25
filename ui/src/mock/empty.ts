@@ -10,7 +10,6 @@ export const NO_BUDGET = {
     accounts: [],
     groups: [],
     categories: [],
-    payees: [],
     loans: [],
     targets: [],
     notes: [],

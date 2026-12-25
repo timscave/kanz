@@ -7,7 +7,7 @@ import { mockModule } from "./page";
 const GROUPS = 20;
 const CATEGORIES = 60;
 const MONTHS = 60;
-const PAYEES_A_MONTH = 5;
+const TITLES_A_MONTH = 5;
 
 /**
  * A budget as large as `kanz_commands::sample::seed_large` makes: 60 categories in 20 groups, 15
@@ -52,11 +52,11 @@ export async function largeBudget(): Promise<Network> {
       date: `${month}-09`,
       splits: names.map((category) => ({ category, amount: 90 })),
     });
-    for (let payee = 0; payee < PAYEES_A_MONTH; payee += 1) {
+    for (let one = 0; one < TITLES_A_MONTH; one += 1) {
       write("add_transaction", {
-        amount: 10 + payee,
-        payee: `Payee ${at * PAYEES_A_MONTH + payee}`,
-        category: names[payee],
+        amount: 10 + one,
+        title: `Title ${at * TITLES_A_MONTH + one}`,
+        category: names[one],
         date: `${month}-11`,
       });
     }

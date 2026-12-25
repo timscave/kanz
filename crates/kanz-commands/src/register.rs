@@ -1,7 +1,7 @@
 //! Every transaction in short, in memory, so that searching 30 000 of them takes no time. The
 //! records themselves stay in the file.
 
-use kanz_core::{Change, Cleared, Counts, Date, Id, Money, READY_TO_ASSIGN, Transaction, fold};
+use kanz_core::{Change, Counts, Date, Id, Money, READY_TO_ASSIGN, Transaction, fold};
 use kanz_store::{Result, TRANSACTION, read_transactions};
 use rusqlite::Connection;
 
@@ -11,36 +11,32 @@ pub struct Row {
     pub date: Date,
     pub id: Id,
     pub account: Id,
-    pub payee: Option<Id>,
     /// The account on the other side of a transfer.
     pub transfer: Option<Id>,
     pub amount: Money,
-    pub cleared: Cleared,
     pub deleted: bool,
     pub categories: Box<[Id]>,
-    /// The memos, folded.
-    pub memo: Box<str>,
+    /// The title and the notes of the parts, folded.
+    pub words: Box<str>,
 }
 
 impl Row {
     fn of(transaction: &Transaction) -> Self {
-        let mut memo = fold(&transaction.memo);
+        let mut words = fold(&transaction.title);
         for line in transaction
             .lines
             .iter()
             .filter(|line| !line.memo.is_empty())
         {
-            memo.push('\n');
-            memo.push_str(&fold(&line.memo));
+            words.push('\n');
+            words.push_str(&fold(&line.memo));
         }
         Self {
             date: transaction.date,
             id: transaction.id,
             account: transaction.account,
-            payee: transaction.payee,
             transfer: transaction.transfer.map(|other| other.account),
             amount: transaction.amount,
-            cleared: transaction.cleared,
             deleted: transaction.deleted.is_some(),
             categories: transaction
                 .lines
@@ -51,7 +47,7 @@ impl Row {
                     Counts::Uncategorised => None,
                 })
                 .collect(),
-            memo: memo.into(),
+            words: words.into(),
         }
     }
 }

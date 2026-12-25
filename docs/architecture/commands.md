@@ -34,9 +34,14 @@ later ones lean on is not planned past the first 25: the choices are there, with
 
 ## Names
 
-Accounts, groups, categories and payees are named by their number or by what a person types. Case
+Accounts, groups and categories are named by their number or by what a person types. Case
 and accents do not count. A part of a name is enough when it fits one record. When it fits several,
 or none, the refusal has the candidates: nothing is guessed.
+
+A transaction has a `title`, which is any text on one line. It is no record: nothing has to be made or
+matched for it. The budget keeps how each title was last used, however it is written, and that gives
+a new transaction its category when none is named. `list_titles` has them, the last used first. The
+parts of a split have a note of their own, the `memo` of a line.
 
 ## What a write goes through
 
@@ -64,7 +69,7 @@ earlier month is undone, the interest it saved is added on the next day.
 
 ## The samples
 
-`sample/budget.json` is the budget of the mocks as 670 operations, each at its day and time.
+`sample/budget.json` is the budget of the mocks as 640 operations, each at its day and time.
 `sample::seed` runs them. A test holds the result against every figure the mocks show, except those
 of [#57](https://github.com/timscave/kanz/issues/57).
 

@@ -159,10 +159,10 @@ mod tests {
                     ("account", "3"),
                     ("limit", "20"),
                     ("text", "12"),
-                    ("payee", "Marché")
+                    ("category", "Marché")
                 ]
             ),
-            json!({"account": 3, "limit": 20, "text": "12", "payee": "Marché"})
+            json!({"account": 3, "limit": 20, "text": "12", "category": "Marché"})
         );
         assert_eq!(
             read(
@@ -177,11 +177,11 @@ mod tests {
             "the month it is"
         );
         assert_eq!(
-            read("mark_cleared", &[("transactions", "[4, 5]")]),
-            read("mark_cleared", &[("transactions", "4, 5")]),
+            read("set_category", &[("transactions", "[4, 5]")]),
+            read("set_category", &[("transactions", "4, 5")]),
         );
         assert_eq!(
-            read("mark_cleared", &[("transactions", "4,5")]),
+            read("set_category", &[("transactions", "4,5")]),
             json!({"transactions": [4, 5]})
         );
     }

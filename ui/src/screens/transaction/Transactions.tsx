@@ -154,7 +154,6 @@ export function Transactions({ title, figures, account, action, band }: Transact
 const NOTHING: Readonly<Record<Show, string>> = {
   all: "There are no transactions",
   needs_category: "Nothing needs a category",
-  not_cleared: "Everything is cleared",
   deleted: "Nothing is deleted",
 };
 const nothing = (show: Show, text: string, month: string | undefined) =>
@@ -186,7 +185,7 @@ function Search({ text, onSearch }: SearchProps) {
     const timer = setTimeout(() => search.current(typed.trim()), PAUSE);
     return () => clearTimeout(timer);
   }, [typed]);
-  return <SearchField label="Search payee, memo or category" value={typed} onChange={setTyped} />;
+  return <SearchField label="Search title, note or category" value={typed} onChange={setTyped} />;
 }
 
 interface ShowChoiceProps {
@@ -209,7 +208,6 @@ function ShowChoice({ data, show, takesCategory, onChange }: ShowChoiceProps) {
               { id: "needs_category", name: "Needs a category", count: some(data?.needs_category) },
             ] as const)
           : []),
-        { id: "not_cleared", name: "Not cleared", count: some(data?.not_cleared) },
         ...(deleted || show === "deleted"
           ? ([{ id: "deleted", name: "Deleted", count: deleted }] as const)
           : []),
@@ -278,13 +276,12 @@ function Narrowed({ narrowed, onRemove }: NarrowedProps) {
   const lists = {
     category: groups.flatMap((group) => group.categories),
     group: groups,
-    payee: setup?.payees ?? [],
   };
   return (Object.entries(narrowed) as [Narrow, number][]).map(([name, id]) => {
     const what = lists[name].find((one) => one.id === id)?.name ?? `${name} ${id}`;
     return (
       <span key={name} className="narrowed">
-        {name === "payee" ? "At" : "In"} {what}
+        In {what}
         <IconButton
           icon="plus"
           turned

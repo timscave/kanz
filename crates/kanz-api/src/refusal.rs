@@ -15,7 +15,6 @@ pub(crate) fn status(code: Code) -> StatusCode {
         Code::NotFound => StatusCode::NOT_FOUND,
         Code::Ambiguous
         | Code::Refused
-        | Code::Locked
         | Code::Differs
         | Code::Stale
         | Code::NeedsChoice

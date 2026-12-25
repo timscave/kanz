@@ -25,7 +25,7 @@ test("a letter typed in Search is drawn within a frame, on the large sample", as
   const field = screen.getByRole("combobox");
   await withinBudget("A letter in Search", FRAME, async () => {
     const times = Array.from({ length: 45 }, (_, at) => {
-      const value = "payee 12"[at % 8] + String(at % 5);
+      const value = "titles 1"[at % 8] + String(at % 5);
       const before = performance.now();
       fireEvent.change(field, { target: { value } });
       return performance.now() - before;

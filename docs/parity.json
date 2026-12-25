@@ -51,6 +51,11 @@
   },
   {
     "kind": "read",
+    "name": "list_titles",
+    "route": "GET /v1/titles"
+  },
+  {
+    "kind": "read",
     "name": "find_transactions",
     "route": "GET /v1/transactions"
   },
@@ -88,11 +93,6 @@
     "kind": "write",
     "name": "restore_transaction",
     "route": "POST /v1/transactions/{transaction}/restore"
-  },
-  {
-    "kind": "write",
-    "name": "mark_cleared",
-    "route": "POST /v1/transactions/cleared"
   },
   {
     "kind": "write",

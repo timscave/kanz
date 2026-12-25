@@ -26,10 +26,10 @@ pub use format::{
 pub use loan::{Instalment, NeverPaidOff, Schedule, monthly_interest};
 pub use money::Money;
 pub use records::{
-    Account, AccountKind, Assignment, Category, CategoryTarget, Change, Cleared, Delta, Entity,
-    Group, Id, Line, Loan, LoanKind, Note, Payee, READY_TO_ASSIGN, Record, Settings, TargetKind,
-    Transaction, TransactionKind, Transfer, from_number, to_number,
+    Account, AccountKind, Assignment, Category, CategoryTarget, Change, Delta, Entity, Group, Id,
+    Line, Loan, LoanKind, Note, READY_TO_ASSIGN, Record, Settings, TargetKind, Transaction,
+    TransactionKind, Transfer, from_number, to_number,
 };
 pub use report::{IncomeAndSpending, Parts, Spent, Window, average, parts};
-pub use state::{AccountMonth, Balance, Broken, Budget, LastUse, Snapshot, Touched, Unfit};
+pub use state::{AccountMonth, Broken, Budget, LastUse, Snapshot, Touched, Unfit};
 pub use target::{Owed, Target, TargetState, TargetStatus, each_month, fund};

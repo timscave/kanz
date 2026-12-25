@@ -134,7 +134,7 @@ fn a_month_of_budgeting_reads_in_history_like_any_other() {
         (
             "add_transaction",
             json!({
-                "amount": 45, "payee": "Marché central", "category": "Groceries", "account": "Cash",
+                "amount": 45, "title": "Marché central", "category": "Groceries", "account": "Cash",
             }),
         ),
     ];
@@ -227,11 +227,8 @@ fn resources_and_prompts_are_there() {
 fn a_server_is_started_when_there_is_none_and_text_from_outside_is_marked() {
     let kanz = Kanz::with_the_sample();
     let mut session = Session::start(&kanz);
-    let found = session.call("find_transactions", json!({"text": "Full tank"}));
-    assert_eq!(
-        found.unwrap()["text_from_outside"],
-        json!(["memo", "payee"])
-    );
+    let found = session.call("find_transactions", json!({"text": "Station service"}));
+    assert_eq!(found.unwrap()["text_from_outside"], json!(["title"]));
     let settings = session.call("get_settings", json!({})).unwrap();
     assert!(settings.get("text_from_outside").is_none());
 

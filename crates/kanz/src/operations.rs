@@ -77,7 +77,7 @@ fn argument(operation: &Operation, name: &str, field: &Value, schema: &Value) ->
         arg = arg.alias(name.to_owned());
     }
     if is_yes_or_no(field) {
-        // `--cleared` and `--cleared=no`.
+        // `--adjust` and `--adjust=no`.
         arg.num_args(0..=1)
             .require_equals(true)
             .default_missing_value("true")

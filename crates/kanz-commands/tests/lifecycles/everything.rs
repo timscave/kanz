@@ -58,7 +58,7 @@ pub fn busy() -> World {
         ),
         (
             "add_transaction",
-            json!({"amount": 80, "account": "Cash", "payee": "Bakery", "category": "Fun"}),
+            json!({"amount": 80, "account": "Cash", "title": "Bakery", "category": "Fun"}),
         ),
         ("assign", json!({"category": "Food", "amount": 400})),
     ] {

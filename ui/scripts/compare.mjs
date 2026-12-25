@@ -39,13 +39,13 @@ const SCREENS = {
   "goals-change": "/goals?open=74&change=yes",
   "goals-new": "/goals?open=new",
   "loan-pay": "/accounts/75?open=payment",
-  "loan-flexible": "/accounts/414",
-  "loan-lent": "/accounts/491",
+  "loan-flexible": "/accounts/370",
+  "loan-lent": "/accounts/447",
   "reports-group": "/reports?group=15",
   "reports-cat": "/reports?category=18",
   "reports-income": "/reports?show=income",
-  "history-open": "/history?open=696",
-  "spending-open": "/spending?open=547",
+  "history-open": "/history?open=667",
+  "spending-open": "/spending?open=502",
   "spending-uncat": "/spending?show=needs_category",
   "account-reconcile": "/accounts/1?open=reconcile",
   "account-differs": "/accounts/1?open=reconcile",
@@ -120,7 +120,7 @@ const STEPS = {
       await page.keyboard.press("n");
       await page.getByRole("textbox", { name: "Amount" }).fill("45.00");
     }
-    await page.getByRole("combobox", { name: "Payee" }).fill("Caf");
+    await page.getByRole("combobox", { name: "Title" }).fill("Caf");
   },
   "account-reconcile": count,
   "account-differs": async (page) => {

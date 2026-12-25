@@ -25,7 +25,12 @@ A dry run stops after step 3.
 - WAL and `synchronous = NORMAL`: a commit survives a crash of the program at once, and a power cut
   once SQLite has moved the log into the file.
 - Migrations are numbered SQL files, applied in one transaction. Before one runs, the file is copied
-  beside itself as `budget.db.version-N`. A file of a later version is refused.
+  beside itself as `kanz.db.version-N`. A file of a later version is refused. One that was in a
+  release is never edited. `tests/upgrade.rs` opens a budget made with each release, whose dump is in
+  `tests/files/`.
+- A migration that takes a field away takes it out of the log too, since the log is read into the
+  records of today. What a change did to that field alone is then gone: the change stays in History,
+  and undoing it changes nothing.
 - A line of a transaction keeps its date, so that the transactions of a category in a month come
   from one index. The lines of a deleted transaction have none.
 - `category_id` in a line is a category, 0 for Ready to assign, or nothing when it needs one.
@@ -48,7 +53,6 @@ alone, and checks the two sides of each transfer.
   keeps the note.
 - Amounts assigned go back by their **difference**: undoing "Assigned 300" when 450 is assigned now
   leaves 150.
-- A payee made by the change stays when other transactions use it.
 - When a later change replaced the same field, or uses a record this one made, the undo is refused
   with those changes, and the caller chooses. A later change that gave the old value back is one of
   them: a transaction that was deleted and restored would be deleted again when both are undone, the
@@ -60,8 +64,6 @@ alone, and checks the two sides of each transfer.
     everything after stays. It is the undo of the change, so Redo takes them out again. It exists
     only for changes that moved money in transactions or assigned it;
   - **keep it**.
-- A transaction that was reconciled since keeps its account, date and amount: undoing what set them
-  depends on the reconcile.
 - An account cannot be left with money when it is closed, nor a loan with more paid than was owed
   (`Budget::unfit`). The closing, or the payments since, are then what the undo depends on.
 - When a balancing change uses a record that has to go, it is taken out and its change is undone the

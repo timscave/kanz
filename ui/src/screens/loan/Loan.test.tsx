@@ -78,7 +78,7 @@ test("a payment is recorded from the loan, and undone", async () => {
 
 test("a payment larger than the loan is refused in the form", async () => {
   const user = userEvent.setup();
-  const { store } = await openApp("/accounts/414?open=payment");
+  const { store } = await openApp("/accounts/370?open=payment");
   await title("Family loan");
   const { version } = store.status();
   // What the month asks for is offered.
@@ -154,7 +154,7 @@ test("a payment that does not cover the interest never ends the loan", async () 
 
 test("a loan without interest has a month to finish by, and another payment can be tried", async () => {
   const user = userEvent.setup();
-  await openApp("/accounts/414");
+  await openApp("/accounts/370");
   await title("Family loan");
   expect(figures()).toBe(n("15 000.00 still owed5 000.00 paid of 20 000.00no interest"));
   expect(page()).toContain("643.00 more needed");
@@ -176,7 +176,7 @@ test("a loan without interest has a month to finish by, and another payment can 
 
 test("money that was lent comes back as a payment, and the loan is closed and reopened", async () => {
   const user = userEvent.setup();
-  await openApp("/accounts/491");
+  await openApp("/accounts/447");
   await title("Lent to a friend");
   expect(figures()).toBe(n("3 000.00 still owed to you0.00 paid back of 3 000.00"));
   expect(screen.queryByRole("button", { name: "Close the loan" })).toBeNull();

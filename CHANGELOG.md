@@ -2,6 +2,25 @@
 
 Every release, newest first. The notes are for the person who uses the app.
 
+## 0.2.0
+
+Entering a transaction is simpler: one title, and nothing to mark as cleared.
+
+- A transaction counts from the moment you enter it. The cleared marks are gone, and an account has
+  one balance.
+- Reconcile compares that balance with the real one, and no longer locks anything. An account that
+  did not change since is not asked about again.
+- A payment split over several categories opens in the list, with a line for each category.
+- A transaction has one title, in your own words, in place of a payee and a memo. Titles you used
+  before are suggested as you type, with their usual category. The ones you have keep both: "Market"
+  with the memo "Fruit" is now "Market: Fruit".
+- For an assistant or a script: a transaction has `title` where it had `payee` and `memo`, and there
+  is no `cleared` any more.
+
+**Before you update**: the first time 0.2.0 opens your budget it changes the file to its new form, and
+0.1.0 cannot open it after that. A copy of the file as it was stays beside it, with a name that ends
+in `.version-1`.
+
 ## 0.1.0
 
 The first release: a budget on your own computer, for Linux on x64. There is no account to make, and

@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { kanz, place, quit, stop, until } from "./app.mjs";
+import { kanz, place, quit, stop } from "./app.mjs";
 import { assistant } from "./assistant.mjs";
 
 const PAYDAY = "2027-03-01";
@@ -23,6 +23,8 @@ function person(page) {
     press: (name, within) => button(name, within).click(),
     type: (field, text, within = page) =>
       within.getByRole("textbox", { name: field, exact: true }).fill(text),
+    /** Typed whole, whatever is suggested. */
+    title: (text, within) => within.getByRole("combobox", { name: "Title" }).fill(text),
     async choose(field, name, within = page) {
       // Typed over what is there, as fill() is no change when it is the same.
       await within.getByRole("combobox", { name: field, exact: true }).selectText();
@@ -36,17 +38,6 @@ function person(page) {
     reads: (text, within = main) => within.getByText(text, { exact: true }).first().waitFor(),
     has: (name) => button(name, main).waitFor(),
     heading: (name) => page.getByRole("heading", { level: 1, name, exact: true }).waitFor(),
-    /** Marks all that is on the screen of an account and is not cleared yet. */
-    async markCleared() {
-      const show = page.getByRole("group", { name: "Show" });
-      const filter = show.getByRole("button", { name: /^Not cleared \d/ });
-      const count = Number((await filter.innerText()).match(/\d+/)[0]);
-      await filter.click();
-      const lines = page.getByRole("checkbox", { name: /^Choose/ });
-      await until(`${count} lines`, async () => (await lines.count()) === count);
-      for (const line of await lines.all()) await line.click();
-      await self.press("Mark cleared");
-    },
     async reconcile(name, balance, adjust) {
       await self.press("Reconcile");
       const form = band(`Reconcile ${name}`);
@@ -73,7 +64,7 @@ function person(page) {
       if (kind) await form.getByRole("radio", { name: kind }).check({ force: true });
       await self.type("Amount", amount, form);
       for (const [field, value] of Object.entries(fields)) {
-        if (field === "Memo") await self.type(field, value, form);
+        if (field === "Title") await self.title(value, form);
         else await self.choose(field, value, form);
       }
       await self.press("Add", form);
@@ -127,7 +118,7 @@ async function payday(me) {
     "Car payment",
   );
 
-  await me.spend("1850", { Payee: "Employer", Memo: "March pay" }, "Income");
+  await me.spend("1850", { Title: "March pay" }, "Income");
 
   await me.go("Budget");
   await me.heading("March 2027");
@@ -149,7 +140,7 @@ async function payday(me) {
   await goal.waitFor({ state: "detached" });
   await me.press(/^Fund targets/);
 
-  await me.spend("700", { Payee: "Landlord", Category: "Rent", Account: "Current account" });
+  await me.spend("700", { Title: "Landlord", Category: "Rent", Account: "Current account" });
   await me.spend("100", { From: "Current account", To: "Cash" }, "Transfer");
 }
 
@@ -161,11 +152,11 @@ async function middle(me) {
   await me.reads("Payment from Current account");
 
   const current = { Account: "Current account" };
-  await me.spend("62.40+18.10", { Payee: "Supermarket", Category: "Groceries", ...current });
+  await me.spend("62.40+18.10", { Title: "Supermarket", Category: "Groceries", ...current });
   await me.press("Add transaction");
   const form = me.band("New transaction");
   await me.type("Amount", "90", form);
-  await me.choose("Payee", "Supermarket", form);
+  await me.title("Supermarket", form);
   await me.choose("Account", "Current account", form);
   await me.press("Split over categories", form);
   await me.choose("Category 1", "Groceries", form);
@@ -174,8 +165,8 @@ async function middle(me) {
   await me.type("Amount 2", "20", form);
   await me.press("Add", form);
   await form.waitFor({ state: "detached" });
-  await me.spend("55", { Payee: "Café", Category: "Eating out", Account: "Cash" });
-  await me.spend("12", { Payee: "Kiosk", ...current });
+  await me.spend("55", { Title: "Café", Category: "Eating out", Account: "Cash" });
+  await me.spend("12", { Title: "Kiosk", ...current });
 
   await me.go("Home");
   await me.press(/^Kiosk/);
@@ -190,14 +181,12 @@ async function middle(me) {
   await me.press("Check", me.band("Savings"));
   await me.has("Undo: Reconciled Savings at 800.00");
 
-  await me.spend("500", { Payee: "Landlord", Category: "Rent", ...current });
+  await me.spend("500", { Title: "Landlord", Category: "Rent", ...current });
   await me.press("Undo", me.page.getByRole("status"));
 
   await me.account(/^Current account/);
-  await me.markCleared();
   await me.reconcile("Current account", "1867.50");
   await me.account(/^Cash/);
-  await me.markCleared();
   await me.reconcile("Cash", "103", "Add an adjustment, −2.00");
   await me.go("Home");
   await me.reads("Nothing waits for you.");
@@ -212,12 +201,6 @@ async function next(me) {
   await me.go("Reports");
   await me.heading("Reports");
 }
-
-/** An input with every transaction of an account that is not cleared yet. */
-const notCleared = (account) => async (session) => {
-  const found = await session.call("find_transactions", { account, show: "not_cleared" });
-  return { transactions: found.transactions.map(({ id }) => id) };
-};
 
 /**
  * The same as an assistant asks for it, day by day. An input that needs what was done before is made
@@ -254,10 +237,9 @@ const ASKED = {
       {
         amount: 1850,
         direction: "received",
-        payee: "Employer",
+        title: "March pay",
         category: "Ready to assign",
         account: "Current account",
-        memo: "March pay",
       },
     ],
     ...Object.entries(ASSIGNED).map(([category, amount]) => ["assign", { category, amount }]),
@@ -265,7 +247,7 @@ const ASKED = {
     ["fund_targets", {}],
     [
       "add_transaction",
-      { amount: 700, payee: "Landlord", category: "Rent", account: "Current account" },
+      { amount: 700, title: "Landlord", category: "Rent", account: "Current account" },
     ],
     ["transfer", { from: "Current account", to: "Cash", amount: 100 }],
   ],
@@ -275,7 +257,7 @@ const ASKED = {
       "add_transaction",
       {
         amount: "62.40+18.10",
-        payee: "Supermarket",
+        title: "Supermarket",
         category: "Groceries",
         account: "Current account",
       },
@@ -284,7 +266,7 @@ const ASKED = {
       "add_transaction",
       {
         amount: 90,
-        payee: "Supermarket",
+        title: "Supermarket",
         account: "Current account",
         splits: [
           { category: "Groceries", amount: 70 },
@@ -292,19 +274,17 @@ const ASKED = {
         ],
       },
     ],
-    ["add_transaction", { amount: 55, payee: "Café", category: "Eating out", account: "Cash" }],
-    ["add_transaction", { amount: 12, payee: "Kiosk", account: "Current account" }],
+    ["add_transaction", { amount: 55, title: "Café", category: "Eating out", account: "Cash" }],
+    ["add_transaction", { amount: 12, title: "Kiosk", account: "Current account" }],
     ["set_category", (_, last) => ({ transactions: [last], category: "Transport" })],
     ["cover_overspending", { category: "Eating out", from: "Ready to assign" }],
     ["reconcile", { account: "Savings", balance: 800 }],
     [
       "add_transaction",
-      { amount: 500, payee: "Landlord", category: "Rent", account: "Current account" },
+      { amount: 500, title: "Landlord", category: "Rent", account: "Current account" },
     ],
     ["undo", {}],
-    ["mark_cleared", notCleared("Current account")],
     ["reconcile", { account: "Current account", balance: "1867.50" }],
-    ["mark_cleared", notCleared("Cash")],
     ["reconcile", { account: "Cash", balance: 103, adjust: true }],
   ],
   [NEXT]: [["assign", { like: "last_month" }]],

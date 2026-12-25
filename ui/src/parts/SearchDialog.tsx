@@ -31,7 +31,7 @@ interface SearchDialogProps<Found extends Hit> {
   readonly onClose: () => void;
 }
 
-/** Ctrl K: categories, accounts and payees as you type, with their figure. */
+/** Ctrl K: categories and accounts as you type, with their figure. */
 export function SearchDialog<Found extends Hit>(props: SearchDialogProps<Found>) {
   const { text, onText, sections, onOpen, onTransactions, onClose } = props;
   const id = useId();
@@ -66,7 +66,7 @@ export function SearchDialog<Found extends Hit>(props: SearchDialogProps<Found>)
           aria-controls={`${id}-list`}
           aria-activedescendant={hits.length > 0 ? `${id}-${at}` : undefined}
           aria-autocomplete="list"
-          placeholder="A category, an account or a payee"
+          placeholder="A category or an account"
           value={text}
           autoComplete="off"
           spellCheck={false}

@@ -1,27 +1,13 @@
-import {
-  type CSSProperties,
-  type KeyboardEvent,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
 import { classes } from "./classes";
 import { Labelled } from "./Fields";
 import { Icon } from "./Icon";
 import { matching, plain } from "./match";
+import { DRAWN, type Option, OptionLine, Options } from "./Options";
 import { Square } from "./Square";
 import "./Select.css";
 
-export interface SelectOption {
-  readonly id: string | number;
-  readonly name: string;
-  /** A few words on the right: "usually Eating out", or what is available. */
-  readonly words?: string;
-  /** The colour of its group. */
-  readonly colour?: string;
-}
+export type SelectOption = Option;
 
 interface SelectProps {
   readonly label: string;
@@ -50,23 +36,6 @@ interface SelectProps {
   readonly error?: string;
 }
 
-/** Drawn at most: past it, typing is the way to the others. */
-const DRAWN = 100;
-const HEIGHT = 290;
-const MARGIN = 1.25;
-
-/** Below the field, or above it when there is more room there, whatever it is inside of. */
-function placeUnder(field: DOMRect): CSSProperties {
-  const below = window.innerHeight - field.bottom;
-  const above = below < HEIGHT && field.top > below;
-  const side = above
-    ? { bottom: window.innerHeight - field.top + MARGIN }
-    : { top: field.bottom + MARGIN };
-  const room = (above ? field.top : below) - 12;
-  const left = Math.max(8, Math.min(field.left, window.innerWidth - 338));
-  return { ...side, left, minWidth: field.width, maxHeight: Math.min(HEIGHT, room) };
-}
-
 /**
  * One of a list, found by typing. Down or a click opens the list, Enter and Tab take the line that
  * is lit, Esc closes it and changes nothing.
@@ -79,12 +48,10 @@ export function Select(props: SelectProps) {
   const id = useId();
   const isLabelled = look === "labelled" || look === "row";
   const field = useRef<HTMLSpanElement>(null);
-  const list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   /** What was typed since the list opened. Nothing typed is not the same as an empty text. */
   const [typed, setTyped] = useState<string>();
   const [lit, setLit] = useState(0);
-  const [place, setPlace] = useState<CSSProperties>();
 
   const names = useMemo(() => options.map(({ name }) => plain(name)), [options]);
   const found = useMemo(() => (open ? matching(names, typed ?? "") : []), [open, names, typed]);
@@ -93,25 +60,6 @@ export function Select(props: SelectProps) {
   const isNew = onNew !== undefined && wanted !== "" && !names.includes(plain(wanted));
   const count = drawn.length + (isNew ? 1 : 0);
   const chosen = options.find((option) => option.id === value);
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    const follow = () => {
-      if (field.current) setPlace(placeUnder(field.current.getBoundingClientRect()));
-    };
-    follow();
-    window.addEventListener("resize", follow);
-    window.addEventListener("scroll", follow, true);
-    return () => {
-      window.removeEventListener("resize", follow);
-      window.removeEventListener("scroll", follow, true);
-    };
-  }, [open]);
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `lit` and `place` decide what is in view
-  useLayoutEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
-  }, [lit, place]);
 
   const show = () => {
     if (open || disabled) return;
@@ -211,17 +159,7 @@ export function Select(props: SelectProps) {
         !onNew && <Icon name="chevD" size={14} />
       )}
       {open && (
-        <div
-          ref={list}
-          id={`${id}-list`}
-          role="listbox"
-          aria-label={label}
-          className="options"
-          style={place}
-          // The focus stays in the field, so that a click on a line is not a way out of it.
-          onPointerDown={(event) => event.preventDefault()}
-          onMouseDown={(event) => event.preventDefault()}
-        >
+        <Options id={`${id}-list`} label={label} field={field} lit={lit}>
           {drawn.map((index, line) => {
             const option = options[index];
             return (
@@ -251,7 +189,7 @@ export function Select(props: SelectProps) {
             </p>
           )}
           {found.length > DRAWN && <p className="options-none">Type to find the others.</p>}
-        </div>
+        </Options>
       )}
     </span>
   );
@@ -261,32 +199,5 @@ export function Select(props: SelectProps) {
     <Labelled label={label} htmlFor={id} error={error} row={look === "row"}>
       {input}
     </Labelled>
-  );
-}
-
-interface OptionLineProps {
-  readonly id: string;
-  readonly option: SelectOption;
-  readonly lit: boolean;
-  /** The line that adds a new name. */
-  readonly fresh?: boolean;
-  readonly onTake: () => void;
-}
-
-function OptionLine({ id, option, lit, fresh, onTake }: OptionLineProps) {
-  return (
-    // biome-ignore lint/a11y/useKeyWithClickEvents: the keys are the field's, which keeps the focus
-    // biome-ignore lint/a11y/useFocusableInteractive: as above
-    <div
-      id={id}
-      role="option"
-      aria-selected={lit}
-      className={classes("option", fresh && "fresh")}
-      onClick={onTake}
-    >
-      {option.colour && <Square colour={option.colour} />}
-      {option.name}
-      {option.words !== undefined && <span>{option.words}</span>}
-    </div>
   );
 }

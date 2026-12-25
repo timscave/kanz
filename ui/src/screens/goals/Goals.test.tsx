@@ -61,7 +61,7 @@ test("a loan opens on its own screen", async () => {
   const { router } = await openApp("/goals");
   await list();
   await user.click(rowOf("Family loan"));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/accounts/414"));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/accounts/370"));
 });
 
 test("a goal is funded for this month, and that is undone", async () => {

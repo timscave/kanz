@@ -3,13 +3,13 @@
 use std::time::{Duration, Instant};
 
 use kanz_core::{
-    Account, AccountKind, Category, Change, Cleared, Group, Id, Line, Money, Month, Payee,
-    READY_TO_ASSIGN, Transaction, TransactionKind, from_number,
+    Account, AccountKind, Category, Change, Group, Id, Line, Money, Month, READY_TO_ASSIGN,
+    Transaction, TransactionKind, from_number,
 };
 use kanz_store::{Act, Area, Entry, Store};
 
 const TRANSACTIONS: Id = 30_000;
-const PAYEES: Id = 200;
+const TITLES: Id = 200;
 const CATEGORIES: Id = 60;
 
 fn entry() -> Entry {
@@ -33,14 +33,12 @@ fn transaction(id: Id, offset: i32, category: Id, amount: i64) -> Transaction {
             .plus_days(offset)
             .unwrap(),
         account: 1 + id % 3,
-        payee: Some(100 + id % PAYEES),
-        memo: if id % 5 == 0 {
+        title: if id % 5 == 0 {
             format!("Note {id}")
         } else {
-            String::new()
+            format!("Shop {}", id % TITLES)
         },
         amount,
-        cleared: Cleared::Reconciled,
         kind: TransactionKind::Normal,
         transfer: None,
         deleted: None,
@@ -64,6 +62,7 @@ fn fill(store: &mut Store) {
                 closed: false,
                 added: "2026-01-01".parse().unwrap(),
                 reconciled: None,
+                matched: None,
             })
         })
         .collect();
@@ -83,13 +82,6 @@ fn fill(store: &mut Store) {
             hidden: false,
             pinned: None,
             note: String::new(),
-        })
-    }));
-    set_up.extend((0..PAYEES).map(|n| {
-        Change::new(Payee {
-            id: 100 + n,
-            name: format!("Payee {n}"),
-            hidden: false,
         })
     }));
     store

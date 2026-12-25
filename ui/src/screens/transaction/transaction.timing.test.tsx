@@ -22,15 +22,14 @@ const line = (id: number): TransactionView => ({
   id,
   account: { id: 1, name: "Current" },
   amount: { milli: -1_234_567_890, text: "−1\u202f234\u202f567.89" },
-  cleared: "cleared",
   date: `2026-12-${String(28 - Math.floor(id / (LINES / 28))).padStart(2, "0")}`,
   date_text: "Tue 8",
   day_text: "Tue 8",
   kind: "normal",
   lines: [{ amount: { milli: -1, text: "" }, category: { id: 2, name: "Groceries" }, memo: "" }],
-  memo: "Something for the week",
   needs_category: false,
-  title: `Payee ${id}`,
+  title: `Title ${id}`,
+  untitled: false,
 });
 const lines = Array.from({ length: LINES }, (_, id) => line(id));
 const months = [{ month: "2026-12", name: "December", title: "December 2026", count: LINES }];
@@ -82,7 +81,7 @@ test("scrolling 30 000 transactions", async () => {
   expect(screen.getAllByRole("listitem").length).toBeLessThan(80);
 });
 
-test("a keystroke in the form, over five years and 300 payees", async () => {
+test("a keystroke in the form, over five years and 300 titles", async () => {
   await show(<TransactionForm onClose={() => {}} />);
   const type = (field: HTMLElement, text: (at: number) => string) => () =>
     Promise.resolve(each(30, (at) => fireEvent.change(field, { target: { value: text(at) } })));
@@ -92,7 +91,7 @@ test("a keystroke in the form, over five years and 300 payees", async () => {
     FRAME,
     type(amount, (at) => `120+${at}`),
   );
-  const payee = screen.getByRole("combobox", { name: "Payee" });
-  const names = (at: number) => "payee".slice(0, (at % 5) + 1);
-  await withinBudget("A key in the payee", FRAME, type(payee, names));
+  const title = screen.getByRole("combobox", { name: "Title" });
+  const names = (at: number) => "title".slice(0, (at % 5) + 1);
+  await withinBudget("A key in the title", FRAME, type(title, names));
 });

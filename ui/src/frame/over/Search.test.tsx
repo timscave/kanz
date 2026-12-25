@@ -18,13 +18,12 @@ const names = (section: string) =>
     .getAllByRole("option")
     .map((option) => option.querySelector("b")?.textContent);
 
-test("Ctrl K finds categories, accounts and payees, each with its figure", async () => {
+test("Ctrl K finds categories and accounts, each with its figure", async () => {
   await search("ca");
   expect(names("Categories")).toEqual(
     expect.arrayContaining(["Car loan payment", "Car insurance", "Car tax"]),
   );
   expect(names("Accounts")).toEqual(expect.arrayContaining(["Cash", "Car loan"]));
-  expect(names("Payees")).toContain("Café du coin");
   expect(screen.getByRole("option", { name: /^Car loan ?Loan/ }).textContent).toContain(
     "\u221248\u202f500.00",
   );

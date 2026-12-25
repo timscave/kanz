@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use kanz_core::{
-    Account, AccountKind, Broken, Budget, Category, CategoryTarget, Change, Cleared, Counts, Date,
-    DateFormat, Group, Id, Line, Money, Month, Note, NumberFormat, Payee, READY_TO_ASSIGN,
-    Settings, Snapshot, TargetKind, Transaction, TransactionKind, Transfer, Weekday, from_number,
+    Account, AccountKind, Broken, Budget, Category, CategoryTarget, Change, Counts, Date,
+    DateFormat, Group, Id, Line, Money, Month, Note, NumberFormat, READY_TO_ASSIGN, Settings,
+    Snapshot, TargetKind, Transaction, TransactionKind, Transfer, Weekday, from_number,
 };
 use kanz_store::{Act, Area, Entry, How, Outcome, Store, StoreError};
 use proptest::prelude::*;
@@ -16,8 +16,7 @@ const CURRENT: Id = 2;
 const GROUP: Id = 3;
 const FOOD: Id = 4;
 const FUN: Id = 5;
-const MARKET: Id = 6;
-const FIRST_FREE: Id = 7;
+const FIRST_FREE: Id = 6;
 
 struct Budgeted {
     store: Store,
@@ -64,10 +63,8 @@ fn spent(id: Id, on: &str, category: Option<Id>, amount: Money) -> Transaction {
         id,
         date: date(on),
         account: CASH,
-        payee: Some(MARKET),
-        memo: String::new(),
+        title: "Marché central".into(),
         amount,
-        cleared: Cleared::Uncleared,
         kind: TransactionKind::Normal,
         transfer: None,
         deleted: None,
@@ -82,7 +79,7 @@ fn spent(id: Id, on: &str, category: Option<Id>, amount: Money) -> Transaction {
 fn transfer(id: Id, on: &str, amount: Money) -> [Change; 2] {
     let side = |id, other, account, to, amount| {
         let mut side = spent(id, on, None, amount);
-        side.payee = None;
+        side.title.clear();
         side.lines.clear();
         side.account = account;
         side.transfer = Some(Transfer {
@@ -110,6 +107,7 @@ impl Budgeted {
             closed: false,
             added: date("2026-01-01"),
             reconciled: None,
+            matched: None,
         };
         let changes = vec![
             Change::new(Settings {
@@ -130,11 +128,6 @@ impl Budgeted {
             }),
             Change::new(category(FOOD, "Groceries")),
             Change::new(category(FUN, "Eating out")),
-            Change::new(Payee {
-                id: MARKET,
-                name: "Marché central".into(),
-                hidden: false,
-            }),
         ];
         store
             .commit(&entry("Started the budget"), &Act::default(), changes, None)
@@ -202,7 +195,7 @@ fn names(error: StoreError) -> Vec<String> {
 fn a_budget_is_read_back_as_it_was_written() {
     let mut one = Budgeted::new();
     let mut lunch = spent(10, "2026-12-13", Some(FUN), units(-64));
-    lunch.memo = "Déjeuner".into();
+    lunch.title = "Déjeuner".into();
     one.make(
         "Added",
         vec![
@@ -330,13 +323,13 @@ fn an_undo_that_later_changes_depend_on_is_a_choice() {
         let first = spent(10, "2026-12-13", Some(FUN), units(-64));
         let mut dearer = first.clone();
         (dearer.amount, dearer.lines[0].amount) = (units(-70), units(-70));
-        let locked = Transaction {
-            cleared: Cleared::Reconciled,
+        let noted = Transaction {
+            title: "Lunch".into(),
             ..dearer.clone()
         };
         let added = one.make("Added", vec![Change::new(first.clone())]);
         one.make("Edited", vec![Change::replace(first, dearer.clone())]);
-        one.make("Reconciled", vec![Change::replace(dearer, locked)]);
+        one.make("Noted", vec![Change::replace(dearer, noted)]);
         added
     };
 
@@ -350,7 +343,7 @@ fn an_undo_that_later_changes_depend_on_is_a_choice() {
         .into_iter()
         .map(|head| head.did)
         .collect();
-    assert_eq!(later, ["Reconciled", "Edited"]);
+    assert_eq!(later, ["Noted", "Edited"]);
     assert_eq!(names(one.undo(added, How::Alone).unwrap_err()), later);
 
     // Undo those too.
@@ -363,8 +356,7 @@ fn an_undo_that_later_changes_depend_on_is_a_choice() {
     let added = edited(&mut two);
     two.undo(added, How::Balance(date("2026-12-15"))).unwrap();
     assert_eq!(two.available(FUN), units(-6));
-    assert_eq!(two.budget().balance(CASH).working, units(-6));
-    assert_eq!(two.budget().balance(CASH).cleared, units(-70));
+    assert_eq!(two.budget().balance(CASH), units(-6));
     two.sound();
     two.store.redo(added, &Act::default()).unwrap();
     assert_eq!(two.available(FUN), units(-70));
@@ -400,35 +392,12 @@ fn a_category_that_is_used_since_goes_with_what_uses_it() {
 }
 
 #[test]
-fn a_payee_that_others_use_stays_when_its_first_transaction_goes() {
-    let mut one = Budgeted::new();
-    let at = |id| Transaction {
-        payee: Some(30),
-        ..spent(id, "2026-12-08", Some(FUN), units(-5))
-    };
-    let payee = Payee {
-        id: 30,
-        name: "Librairie".into(),
-        hidden: false,
-    };
-    let first = one.make("First", vec![Change::new(payee), Change::new(at(31))]);
-    let second = one.make("Second", vec![Change::new(at(32))]);
-    one.undo(first, How::Alone).unwrap();
-    assert!(one.budget().payee(30).is_some());
-    one.undo(second, How::Alone).unwrap();
-    one.store.redo(first, &Act::default()).unwrap();
-    assert_eq!(one.available(FUN), units(-5));
-    one.sound();
-}
-
-#[test]
 fn a_transfer_goes_back_on_both_sides() {
     let mut one = Budgeted::new();
     let moved = one.make("Moved", transfer(10, "2026-12-10", units(200)).to_vec());
     one.undo(moved, How::Balance(date("2026-12-15"))).unwrap();
     for account in [CASH, CURRENT] {
-        assert_eq!(one.budget().balance(account).working, Money::ZERO);
-        assert_eq!(one.budget().balance(account).uncleared, 2);
+        assert_eq!(one.budget().balance(account), Money::ZERO);
     }
     one.sound();
 }
@@ -475,12 +444,12 @@ fn check_finds_what_was_changed_behind_its_back() {
             "UPDATE category_months SET activity = activity - 10",
         ),
         (
-            "UPDATE balances SET cleared = 5",
-            "UPDATE balances SET cleared = 0",
+            "UPDATE balances SET working = working + 5",
+            "UPDATE balances SET working = working - 5",
         ),
         (
-            "UPDATE transactions SET memo = 'x'",
-            "UPDATE transactions SET memo = ''",
+            "UPDATE transactions SET title = title || 'x'",
+            "UPDATE transactions SET title = rtrim(title, 'x')",
         ),
         (
             "UPDATE categories SET note = 'x'",

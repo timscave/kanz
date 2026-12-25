@@ -104,7 +104,7 @@ fn the_server_is_fast_on_five_years() {
     });
 
     let assign = json!({"category": "Food, every day", "add": 1});
-    let add = json!({"amount": 12, "payee": "Market North", "account": "Cash",
+    let add = json!({"amount": 12, "title": "Market North", "account": "Cash",
         "category": "Food, every day"});
     let writes: [(&str, &str, &Value); 4] = [
         ("POST", "/v1/assign", &assign),

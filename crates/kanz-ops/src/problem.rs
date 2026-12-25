@@ -16,8 +16,6 @@ pub enum Code {
     Ambiguous,
     /// The budget does not allow it.
     Refused,
-    /// The transaction was reconciled. It has to be unlocked first.
-    Locked,
     /// The real balance is not what the budget has.
     Differs,
     /// What it touches changed since the version it was based on.

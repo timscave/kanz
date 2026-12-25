@@ -60,6 +60,8 @@ pub struct Account {
     pub added: Date,
     /// The day it last matched the real balance.
     pub reconciled: Option<Date>,
+    /// The balance it matched that day. A budget of 0.1.0 did not keep it.
+    pub matched: Option<Money>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,13 +84,6 @@ pub struct Category {
     /// Its place among the pinned categories of Home; `None` when it is not one.
     pub pinned: Option<i64>,
     pub note: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Payee {
-    pub id: Id,
-    pub name: String,
-    pub hidden: bool,
 }
 
 texts! {
@@ -195,16 +190,6 @@ pub struct Note {
 }
 
 texts! {
-    Cleared {
-        Uncleared,
-        /// The bank has it.
-        Cleared,
-        /// Checked against the real balance, and locked.
-        Reconciled,
-    }
-}
-
-texts! {
     TransactionKind {
         Normal,
         /// The balance an account began with.
@@ -235,11 +220,10 @@ pub struct Transaction {
     pub id: Id,
     pub date: Date,
     pub account: Id,
-    pub payee: Option<Id>,
-    pub memo: String,
+    /// What it is called, in the words of the person. Empty when nothing was typed.
+    pub title: String,
     /// Below zero when money leaves the account.
     pub amount: Money,
-    pub cleared: Cleared,
     pub kind: TransactionKind,
     /// The other side of a transfer.
     pub transfer: Option<Transfer>,
@@ -370,7 +354,6 @@ records! {
     Account Account, |account| account.id;
     Group Group, |group| group.id;
     Category Category, |category| category.id;
-    Payee Payee, |payee| payee.id;
     Loan Loan, |loan| loan.account;
     Target CategoryTarget, |target| target.category;
     Assignment Assignment, |assignment| Assignment::id(assignment.category, assignment.month);

@@ -153,7 +153,7 @@ is found in any recorded list.
 To record one more, add the call to a file of your screen in `mock/calls/`, then write the answers:
 
 ```json
-[{ "name": "find_transactions", "input": { "show": "not_cleared" } },
+[{ "name": "find_transactions", "input": { "show": "deleted" } },
  { "name": "find_transactions", "input": {}, "each": "account" }]
 ```
 
@@ -300,18 +300,20 @@ letter by letter.
 around them.
 
 - `Transactions.tsx` is the page: the bar, the list and the band. `usePlace.ts` reads and changes the
-  address, `/spending?open=&show=&text=&account=&month=&category=&group=&payee=`. Without `month` it
-  is this month, or every month when a category, a group or a payee is given. Those three have no
+  address, `/spending?open=&show=&text=&account=&month=&category=&group=`. Without `month` it
+  is this month, or every month when a category or a group is given. Those two have no
   field of their own, so the bar says them, with a button that takes them off.
 - `TransactionList.tsx` draws the lines in view. A date is written once for its day, and a screen
   reader is told it on every line. A line is chosen with the square before it, with Space, or with
   Shift and the arrows, and the band then has what can be done with all of them. The focus stays in
-  the list.
+  the list. A split shows its parts under it with a click on "Split, 2 categories" or with Right, and
+  Left puts them away. `under` of `VirtualList` tells how much room they take.
 - `OpenTransaction.tsx` asks for one transaction by its number when it is not among the lines that
   are loaded. A deleted one shows what it was, and Restore.
-- `TransactionForm.tsx` adds and edits. A reconciled transaction has its amount, date, account and
-  cleared mark locked until Unlock. `frame/over/AddTransaction.tsx` opens it on every screen, and it
-  closes when something is opened in the screen under it.
+- `TransactionForm.tsx` adds and edits. Its title is a `SuggestField`: what is typed is what it holds,
+  and a title used before is only taken with the arrows or the pointer. One that was used before brings
+  its category, until another is chosen. `frame/over/AddTransaction.tsx` opens it on every screen, and
+  it closes when something is opened in the screen under it.
 
 ### An account
 

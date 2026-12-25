@@ -1,8 +1,11 @@
 //! The records and the kept totals, in and out of their tables.
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+
 use kanz_core::{
-    AccountMonth, Balance, Budget, Change, Entity, Id, LastUse, Line, Money, MonthFlow, Snapshot,
-    Touched, Transaction, Transfer, from_number, to_number,
+    AccountMonth, Budget, Change, Entity, Id, LastUse, Line, Money, MonthFlow, Snapshot, Touched,
+    Transaction, Transfer, fold, from_number, to_number,
 };
 use rusqlite::types::{Value as Sql, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -55,6 +58,7 @@ fn table(entity: Entity) -> Option<Table> {
                 ("closed", "closed", Flag),
                 ("added", "added", Plain),
                 ("reconciled", "reconciled", Plain),
+                ("matched", "matched", Plain),
             ],
         },
         Entity::Group => Table {
@@ -79,15 +83,6 @@ fn table(entity: Entity) -> Option<Table> {
                 ("hidden", "hidden", Flag),
                 ("pinned", "pinned", Plain),
                 ("note", "note", Plain),
-            ],
-        },
-        Entity::Payee => Table {
-            name: "payees",
-            key: &["id"],
-            columns: &[
-                ("id", "id", Plain),
-                ("name", "name", Plain),
-                ("hidden", "hidden", Flag),
             ],
         },
         Entity::Loan => Table {
@@ -256,7 +251,6 @@ pub fn write(connection: &Connection, change: &Change) -> Result<()> {
         Change::Account(delta) => plain!(delta),
         Change::Group(delta) => plain!(delta),
         Change::Category(delta) => plain!(delta),
-        Change::Payee(delta) => plain!(delta),
         Change::Loan(delta) => plain!(delta),
         Change::Target(delta) => plain!(delta),
         Change::Assignment(delta) => plain!(delta),
@@ -304,12 +298,11 @@ fn write_transaction(
 ) -> Result<()> {
     connection
         .prepare_cached(
-            "INSERT INTO transactions (id, date, account_id, payee_id, memo, amount, cleared, kind,
+            "INSERT INTO transactions (id, date, account_id, title, amount, kind,
                  transfer_id, transfer_account_id, deleted)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT (id) DO UPDATE SET date = excluded.date, account_id = excluded.account_id,
-                 payee_id = excluded.payee_id, memo = excluded.memo, amount = excluded.amount,
-                 cleared = excluded.cleared, kind = excluded.kind,
+                 title = excluded.title, amount = excluded.amount, kind = excluded.kind,
                  transfer_id = excluded.transfer_id,
                  transfer_account_id = excluded.transfer_account_id, deleted = excluded.deleted",
         )?
@@ -317,10 +310,8 @@ fn write_transaction(
             transaction.id,
             transaction.date.to_string(),
             transaction.account,
-            transaction.payee,
-            transaction.memo,
+            transaction.title,
             transaction.amount.milli(),
-            word(&transaction.cleared)?,
             word(&transaction.kind)?,
             transaction.transfer.map(|other| other.transaction),
             transaction.transfer.map(|other| other.account),
@@ -361,13 +352,13 @@ fn write_transaction(
 }
 
 /// The columns [`read_transaction`] expects, of a table called `t`.
-pub const TRANSACTION: &str = "t.id, t.date, t.account_id, t.payee_id, t.memo, t.amount, t.cleared,
-     t.kind, t.transfer_id, t.transfer_account_id, t.deleted";
+pub const TRANSACTION: &str = "t.id, t.date, t.account_id, t.title, t.amount, t.kind,
+     t.transfer_id, t.transfer_account_id, t.deleted";
 
 /// A transaction from a row of [`TRANSACTION`], with its lines.
 pub fn read_transaction(connection: &Connection, row: &Row<'_>) -> Result<Transaction> {
     let id: Id = row.get(0)?;
-    let transfer: (Option<Id>, Option<Id>) = (row.get(8)?, row.get(9)?);
+    let transfer: (Option<Id>, Option<Id>) = (row.get(6)?, row.get(7)?);
     let mut lines = connection.prepare_cached(
         "SELECT category_id, amount, memo FROM transaction_lines WHERE transaction_id = ?1
          ORDER BY position",
@@ -385,11 +376,9 @@ pub fn read_transaction(connection: &Connection, row: &Row<'_>) -> Result<Transa
         id,
         date: read_text(row.get_ref(1)?.as_str().unwrap_or_default())?,
         account: row.get(2)?,
-        payee: row.get(3)?,
-        memo: row.get(4)?,
-        amount: Money::from_milli(row.get(5)?),
-        cleared: read_word(row.get(6)?)?,
-        kind: read_word(row.get(7)?)?,
+        title: row.get(3)?,
+        amount: Money::from_milli(row.get(4)?),
+        kind: read_word(row.get(5)?)?,
         transfer: match transfer {
             (Some(transaction), Some(account)) => Some(Transfer {
                 transaction,
@@ -398,7 +387,7 @@ pub fn read_transaction(connection: &Connection, row: &Row<'_>) -> Result<Transa
             _ => None,
         },
         deleted: row
-            .get::<_, Option<String>>(10)?
+            .get::<_, Option<String>>(8)?
             .map(|date| read_text(&date))
             .transpose()?,
         lines,
@@ -491,20 +480,14 @@ pub fn write_totals(connection: &Connection, budget: &Budget, touched: &Touched)
     }
     for &account in &touched.balances {
         let balance = budget.balance(account);
-        if balance == Balance::default() {
+        if balance.is_zero() {
             connection
                 .prepare_cached("DELETE FROM balances WHERE account_id = ?1")?
                 .execute([account])?;
         } else {
             connection
-                .prepare_cached("INSERT OR REPLACE INTO balances VALUES (?1, ?2, ?3, ?4, ?5)")?
-                .execute(params![
-                    account,
-                    balance.working.milli(),
-                    balance.cleared.milli(),
-                    balance.uncleared,
-                    balance.to_reconcile,
-                ])?;
+                .prepare_cached("INSERT OR REPLACE INTO balances VALUES (?1, ?2)")?
+                .execute(params![account, balance.milli()])?;
         }
     }
     Ok(())
@@ -574,21 +557,10 @@ pub fn load(connection: &Connection) -> Result<Snapshot> {
     }
 
     let balances = connection
-        .prepare("SELECT account_id, working, cleared, uncleared, to_reconcile FROM balances")?
-        .query_map([], |row| {
-            Ok((
-                row.get(0)?,
-                Balance {
-                    working: money(row, 1)?,
-                    cleared: money(row, 2)?,
-                    uncleared: row.get(3)?,
-                    to_reconcile: row.get(4)?,
-                },
-            ))
-        })?
+        .prepare("SELECT account_id, working FROM balances")?
+        .query_map([], |row| Ok((row.get(0)?, money(row, 1)?)))?
         .collect::<Result<_, _>>()?;
 
-    let payees: Vec<kanz_core::Payee> = all(connection, Entity::Payee)?;
     Ok(Snapshot {
         version: version
             .and_then(|version| u64::try_from(version).ok())
@@ -613,14 +585,10 @@ pub fn load(connection: &Connection) -> Result<Snapshot> {
             ),
             [],
         )?,
-        last_uses: last_uses(connection, &payees)?,
-        payees,
+        last_uses: last_uses(connection)?,
         uses: connection
             .prepare(
                 "SELECT account_id, count(*) FROM transactions GROUP BY account_id
-                 UNION ALL
-                 SELECT payee_id, count(*) FROM transactions WHERE payee_id IS NOT NULL
-                 GROUP BY payee_id
                  UNION ALL
                  SELECT category_id, count(*) FROM transaction_lines WHERE category_id > 0
                  GROUP BY category_id",
@@ -630,32 +598,42 @@ pub fn load(connection: &Connection) -> Result<Snapshot> {
     })
 }
 
-/// The last transaction of each payee that has one category.
-fn last_uses(connection: &Connection, payees: &[kanz_core::Payee]) -> Result<Vec<(Id, LastUse)>> {
+/// How far back a title is looked for, and how many are kept: enough to suggest from, and nothing
+/// a budget of many years waits for when it opens.
+const LOOKED_AT: i64 = 10_000;
+const TITLES: usize = 2_000;
+
+/// How each title was last used, with the last category it had by itself.
+fn last_uses(connection: &Connection) -> Result<Vec<LastUse>> {
     let mut latest = connection.prepare(
-        "SELECT t.date, t.id, max(l.category_id) FROM transactions t
-         JOIN transaction_lines l ON l.transaction_id = t.id
-         WHERE t.payee_id = ?1 AND t.deleted IS NULL
-         GROUP BY t.date, t.id HAVING count(*) = 1 AND max(l.category_id) IS NOT NULL
-         ORDER BY t.date DESC, t.id DESC LIMIT 1",
+        "SELECT t.title, t.date, t.id,
+             (SELECT CASE count(*) WHEN 1 THEN max(l.category_id) END
+              FROM transaction_lines l WHERE l.transaction_id = t.id)
+         FROM transactions t
+         WHERE t.deleted IS NULL AND t.kind = 'normal' AND t.transfer_id IS NULL AND t.title <> ''
+         ORDER BY t.date DESC, t.id DESC LIMIT ?1",
     )?;
-    let mut uses = Vec::new();
-    for payee in payees {
-        let last = latest
-            .query_row([payee.id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?))
-            })
-            .optional()?;
-        if let Some((date, transaction, category)) = last {
-            uses.push((
-                payee.id,
-                LastUse {
-                    date: read_text(&date)?,
-                    transaction,
+    let mut rows = latest.query([LOOKED_AT])?;
+    let mut uses: BTreeMap<String, LastUse> = BTreeMap::new();
+    while let Some(row) = rows.next()? {
+        let title: String = row.get(0)?;
+        let category = row.get(3)?;
+        let has_room = uses.len() < TITLES;
+        match uses.entry(fold(&title)) {
+            Entry::Occupied(mut last) => {
+                let last = last.get_mut();
+                last.category = last.category.or(category);
+            }
+            Entry::Vacant(new) if has_room => {
+                new.insert(LastUse {
+                    title,
+                    date: read_text(row.get_ref(1)?.as_str().unwrap_or_default())?,
+                    transaction: row.get(2)?,
                     category,
-                },
-            ));
+                });
+            }
+            Entry::Vacant(_) => {}
         }
     }
-    Ok(uses)
+    Ok(uses.into_values().collect())
 }

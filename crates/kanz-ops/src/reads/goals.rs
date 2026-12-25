@@ -128,7 +128,7 @@ fn list_goals(_: Nothing, context: &Context<'_>) -> Result<Goals, Problem> {
 
 /// What is owed, above zero whoever owes it.
 fn owed(loan: &Loan, context: &Context<'_>) -> Money {
-    let balance = context.budget.balance(loan.account).working;
+    let balance = context.budget.balance(loan.account);
     if loan.kind == LoanKind::Lent {
         balance
     } else {

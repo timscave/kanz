@@ -262,7 +262,7 @@ fn two_clients_end_with_the_same_numbers_after_any_mix_of_writes() {
                         server.ask(TOKEN, "POST", "/v1/undo", &json!({}));
                         continue;
                     }
-                    let body = json!({"amount": 10 + writer, "payee": format!("Shop {writer}"),
+                    let body = json!({"amount": 10 + writer, "title": format!("Shop {writer}"),
                         "account": "Cash", "category": "Groceries"});
                     server.send("POST", "/v1/transactions", &body);
                 }

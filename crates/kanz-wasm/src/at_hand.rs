@@ -112,18 +112,14 @@ impl Ledger for AtHand<'_> {
 /// The same as the server's store selects, newest first.
 #[cfg(feature = "stand-in")]
 fn select(known: &Known, which: Which) -> Vec<Transaction> {
-    use kanz_core::{Cleared, Counts};
+    use kanz_core::Counts;
     let counts_in = |one: &Transaction, id| {
         let counts = Counts::Category(id);
         one.lines.iter().any(|line| line.category == counts)
     };
     let fits = |one: &&Transaction| match which {
-        Which::ToReconcile(account) => {
-            one.account == account && one.cleared == Cleared::Cleared && one.deleted.is_none()
-        }
         Which::Naming(id) => {
             one.account == id
-                || one.payee == Some(id)
                 || one.transfer.is_some_and(|other| other.account == id)
                 || counts_in(one, id)
         }

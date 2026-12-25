@@ -24,6 +24,7 @@ pub static ALL: &[Read] = &[
     setup::GET_SETTINGS,
     setup::GET_SETUP,
     setup::SEARCH,
+    setup::LIST_TITLES,
 ];
 
 /// Defines a read from its input type, its output type and its function.

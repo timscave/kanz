@@ -8,8 +8,8 @@ use kanz_ops::Kind;
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{Value, json};
 
-/// The fields that hold what a person typed or a shop is called. An answer that has some says which.
-const FROM_OUTSIDE: [&str; 6] = ["did", "memo", "note", "payee", "payees", "reason"];
+/// The fields that hold what a person typed. An answer that has some says which.
+const FROM_OUTSIDE: [&str; 6] = ["did", "memo", "note", "reason", "title", "titles"];
 
 /// The field of an answer that names them.
 pub(crate) const MARK: &str = "text_from_outside";

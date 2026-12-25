@@ -333,7 +333,7 @@ fn reports_are_as_in_their_mocks() {
 
 #[test]
 fn history_begins_as_in_its_mock() {
-    let changes = ask("list_changes", json!({"limit": 14}));
+    let changes = ask("list_changes", json!({"limit": 13}));
     let said: Vec<_> = changes["changes"]
         .as_array()
         .unwrap()
@@ -350,23 +350,22 @@ fn history_begins_as_in_its_mock() {
     assert_eq!(
         said,
         [
-            "Today 09:12 Added −120.00 at Marché central in Groceries",
+            "Today 09:12 Added −120.00 for Marché central in Groceries",
             "Today 08:40 Moved 300.00 from Eating out to Groceries",
             "Yesterday 21:04 Reconciled Current account at 14 320.00",
-            "Yesterday 20:58 Marked 6 transactions cleared in Current account",
-            "Yesterday 19:30 Added −85.00 at Pharmacie Atlas, with no category yet",
+            "Yesterday 19:30 Added −85.00 for Pharmacie Atlas, with no category yet",
             "Yesterday 08:15 Assigned 150.00 to Clothing",
-            "Sun 13 Dec 18:42 Added −64.00 at Café du coin in Eating out",
+            "Sun 13 Dec 18:42 Added −64.00 for Café du coin in Eating out",
             "Sun 13 Dec 11:05 Changed the Vacation goal to 12 000.00 by Aug 2027",
-            "Sat 12 Dec 17:20 Added −642.50 at Supermarché, split over Groceries and Household",
-            "Sat 12 Dec 17:02 Added −300.00 at Station service in Fuel",
-            "Sat 12 Dec 09:48 Added −14.00 at Parking in Parking and tolls",
-            "Fri 11 Dec 20:11 Added −312.00 at Eau et électricité in Electricity and water",
-            "Fri 11 Dec 08:03 Added −38.00 at Boulangerie in Groceries",
+            "Sat 12 Dec 17:20 Added −642.50 for Supermarché, split over Groceries and Household",
+            "Sat 12 Dec 17:02 Added −300.00 for Station service in Fuel",
+            "Sat 12 Dec 09:48 Added −14.00 for Parking in Parking and tolls",
+            "Fri 11 Dec 20:11 Added −312.00 for Eau et électricité in Electricity and water",
+            "Fri 11 Dec 08:03 Added −38.00 for Boulangerie in Groceries",
             "Thu 10 Dec 12:30 Transferred 2 000.00 from Current account to Savings",
         ]
     );
-    assert_eq!(changes["changes"][5]["undone"], true);
+    assert_eq!(changes["changes"][4]["undone"], true);
     let funded = ask("list_changes", json!({"text": "funded 14"}));
     assert_eq!(
         funded["changes"][0]["did"]
@@ -400,5 +399,4 @@ fn an_account_has_its_running_balance() {
     assert_eq!(found["months"][0]["count"], 13);
     assert_eq!(found["months"][0]["name"], "December");
     assert_eq!(found["needs_category"], 1);
-    assert_eq!(found["not_cleared"], 2);
 }

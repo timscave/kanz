@@ -59,7 +59,7 @@ command.
   something away.
 - **Resources**: `budget://overview`, `budget://setup` and `budget://month/2026-12`.
 - **Prompts**: `monthly-review`, `weekly-check-in`, `clear-to-dos` and `can-i-afford`.
-- **Text from outside.** An answer with payees, memos, notes or sentences that quote them has a field
+- **Text from outside.** An answer with titles, notes or sentences that quote them has a field
   `text_from_outside` that names those fields. The instructions of the server say that they are data.
 - **The token.** The first call makes a connection of its own and keeps its token in
   `assistant.json`, readable by the owner only. So the assistant has the limits, and Settings can cut

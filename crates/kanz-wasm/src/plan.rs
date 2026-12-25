@@ -106,7 +106,6 @@ pub fn made(changes: &[Change]) -> Vec<(Entity, Id)> {
         Change::Account(delta) => delta.before.is_none(),
         Change::Group(delta) => delta.before.is_none(),
         Change::Category(delta) => delta.before.is_none(),
-        Change::Payee(delta) => delta.before.is_none(),
         Change::Transaction(delta) => delta.before.is_none(),
         _ => false,
     };
@@ -121,8 +120,8 @@ pub fn made(changes: &[Change]) -> Vec<(Entity, Id)> {
 const OF_A_KIND: Id = 10_000;
 
 /// Numbers the new records of each kind apart from the others. A write is planned again when
-/// something else changed, and may find its payee there by then: its transaction keeps its number,
-/// which a form or a later write may have.
+/// something else changed, and may make fewer records by then: the others keep their numbers, which a
+/// form or a later write may have.
 fn number_by_kind(plan: &mut Plan, first: Id) -> serde_json::Result<()> {
     let mut counts = BTreeMap::new();
     let mut names = BTreeMap::new();

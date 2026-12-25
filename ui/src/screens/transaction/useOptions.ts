@@ -38,9 +38,9 @@ export function useCategoryOptions(ready: boolean, one?: TransactionView): reado
   }, [month, ready, lines]);
 }
 
-/** The titles used before, the last used first, each with its usual category. */
-export function useTitles() {
-  const titles = useRead("list_titles", {}).data?.titles;
+/** The titles used before that have what is typed, each with its usual category. */
+export function useTitles(typed: string) {
+  const titles = useRead("list_titles", { text: typed }).data?.titles;
   const options = useMemo(
     () =>
       (titles ?? []).map(({ title, usual_category: usual }) => ({
@@ -50,11 +50,9 @@ export function useTitles() {
       })),
     [titles],
   );
-  const usualOf = (typed: string) => {
-    const wanted = plain(typed.trim());
-    return titles?.find(({ title }) => plain(title) === wanted)?.usual_category;
-  };
-  return { options, usualOf };
+  const wanted = plain(typed.trim());
+  const usual = titles?.find(({ title }) => plain(title) === wanted)?.usual_category;
+  return { options, usual };
 }
 
 const NO_ACCOUNTS: readonly AccountView[] = [];

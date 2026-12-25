@@ -1,5 +1,7 @@
 //! What the budget is made of, its settings, and finding things in it.
 
+use std::cmp::Reverse;
+
 use kanz_core::{Account, Category, DateFormat, Id, NumberFormat, Weekday, fold};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -123,7 +125,7 @@ pub struct ListTitlesInput {
     /// A part of a title. Every title when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
-    /// How many, 2000 when left out.
+    /// How many, 100 when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u16>,
 }
@@ -139,7 +141,7 @@ pub struct KnownTitle {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Titles {
-    /// The last used first.
+    /// The one that is the text itself, then the last used first.
     pub titles: Vec<KnownTitle>,
 }
 
@@ -156,10 +158,10 @@ fn list_titles(input: ListTitlesInput, context: &Context<'_>) -> Result<Titles, 
     let typed = fold(input.text.as_deref().unwrap_or_default());
     let mut known: Vec<_> = budget
         .last_uses()
-        .filter(|one| typed.is_empty() || fold(&one.title).contains(&typed))
+        .filter(|(title, _)| title.contains(&typed))
         .collect();
-    known.sort_by_key(|one| std::cmp::Reverse((one.date, one.transaction)));
-    known.truncate(input.limit.unwrap_or(2000).into());
+    known.sort_by_key(|&(title, one)| (title != typed, Reverse((one.date, one.transaction))));
+    known.truncate(input.limit.unwrap_or(100).into());
     let usual = |category: Id| {
         if category == kanz_core::READY_TO_ASSIGN {
             return Some(Reference::new(category, "Ready to assign"));
@@ -171,7 +173,7 @@ fn list_titles(input: ListTitlesInput, context: &Context<'_>) -> Result<Titles, 
     Ok(Titles {
         titles: known
             .into_iter()
-            .map(|one| KnownTitle {
+            .map(|(_, one)| KnownTitle {
                 title: one.title.clone(),
                 last: one.date,
                 usual_category: one.category.and_then(usual),

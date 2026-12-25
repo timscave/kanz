@@ -51,7 +51,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
   );
   const lastUsed = useDraft<{ readonly account: number }>("account used last");
   const accounts = useAccounts();
-  const titles = useTitles();
   const today = useToday();
   const run = useWrite();
   const see = useSeen();
@@ -77,10 +76,11 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
       };
 
   const kind = typed.kind ?? before.kind;
+  const titles = useTitles(typed.title ?? before.title);
   /** A title brings its usual category, until another is chosen. */
   const brought = () => {
     if (kind === "transfer") return null;
-    const of = typed.title ? titles.usualOf(typed.title) : undefined;
+    const of = typed.title ? titles.usual : undefined;
     return of?.id ?? (!one && kind === "income" ? READY : null);
   };
   const now: Fields = { ...before, category: before.category ?? brought(), ...typed };

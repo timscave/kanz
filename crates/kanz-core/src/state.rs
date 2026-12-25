@@ -9,6 +9,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -85,8 +86,9 @@ pub struct Budget {
     account_months: BTreeMap<(Id, Month), AccountMonth>,
     balances: BTreeMap<Id, Money>,
     needs_category: BTreeMap<Id, Transaction>,
-    /// By the title, folded.
-    last_uses: BTreeMap<String, LastUse>,
+    /// By the title, folded. There may be thousands, and a budget is copied for every write and every
+    /// preview, so the copies share them.
+    last_uses: Arc<BTreeMap<Arc<str>, Arc<LastUse>>>,
     uses: BTreeMap<Id, u32>,
     /// The categories to work out again, from their first month touched.
     dirty: BTreeMap<Id, Month>,
@@ -310,12 +312,14 @@ impl Budget {
 
     /// How this title was last used, however it is written.
     pub fn last_use(&self, title: &str) -> Option<&LastUse> {
-        self.last_uses.get(&fold(title))
+        self.last_uses.get(&*fold(title)).map(|last| &**last)
     }
 
-    /// The titles used before, by name.
-    pub fn last_uses(&self) -> impl Iterator<Item = &LastUse> {
-        self.last_uses.values()
+    /// The titles used before, by name, each with its folded text.
+    pub fn last_uses(&self) -> impl Iterator<Item = (&str, &LastUse)> {
+        self.last_uses
+            .iter()
+            .map(|(title, last)| (&**title, &**last))
     }
 
     /// Whether any transaction names it, deleted ones included.
@@ -749,12 +753,13 @@ impl Budget {
             transaction: transaction.id,
             category,
         };
-        match self.last_uses.entry(fold(&transaction.title)) {
+        let title = Arc::from(fold(&transaction.title));
+        match Arc::make_mut(&mut self.last_uses).entry(title) {
             Entry::Vacant(new) => {
-                new.insert(now);
+                new.insert(Arc::new(now));
             }
             Entry::Occupied(mut known) => {
-                let last = known.get_mut();
+                let last = Arc::make_mut(known.get_mut());
                 if (now.date, now.transaction) >= (last.date, last.transaction) {
                     let category = now.category.or(last.category);
                     *last = LastUse { category, ..now };
@@ -854,7 +859,7 @@ impl Budget {
                 .map(|(&id, &balance)| (id, balance))
                 .collect(),
             needs_category: self.needs_category.values().cloned().collect(),
-            last_uses: self.last_uses.values().cloned().collect(),
+            last_uses: self.last_uses().map(|(_, last)| last.clone()).collect(),
             uses: self.uses.iter().map(|(&id, &uses)| (id, uses)).collect(),
         }
     }
@@ -896,11 +901,12 @@ impl From<Snapshot> for Budget {
                 .collect(),
             balances: from.balances.into_iter().collect(),
             needs_category: by_id(from.needs_category),
-            last_uses: from
-                .last_uses
-                .into_iter()
-                .map(|last| (fold(&last.title), last))
-                .collect(),
+            last_uses: Arc::new(
+                from.last_uses
+                    .into_iter()
+                    .map(|last| (Arc::from(fold(&last.title)), Arc::new(last)))
+                    .collect(),
+            ),
             uses: from.uses.into_iter().collect(),
             dirty: BTreeMap::new(),
             touched: Touched::default(),

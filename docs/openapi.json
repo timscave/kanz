@@ -2304,7 +2304,7 @@
         "additionalProperties": false,
         "properties": {
           "limit": {
-            "description": "How many, 2000 when left out.",
+            "description": "How many, 100 when left out.",
             "format": "uint16",
             "maximum": 65535,
             "minimum": 0,
@@ -4815,7 +4815,7 @@
       "Titles": {
         "properties": {
           "titles": {
-            "description": "The last used first.",
+            "description": "The one that is the text itself, then the last used first.",
             "items": {
               "$ref": "#/components/schemas/KnownTitle"
             },
@@ -6962,12 +6962,12 @@
         "operationId": "list_titles",
         "parameters": [
           {
-            "description": "How many, 2000 when left out.",
+            "description": "How many, 100 when left out.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "description": "How many, 2000 when left out.",
+              "description": "How many, 100 when left out.",
               "format": "uint16",
               "maximum": 65535,
               "minimum": 0,

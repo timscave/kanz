@@ -547,7 +547,7 @@ export interface ListChangesInput {
 export type ListGoalsInput = Readonly<Record<string, never>>;
 
 export interface ListTitlesInput {
-  /** How many, 2000 when left out. */
+  /** How many, 100 when left out. */
   readonly limit?: number | null;
   /** A part of a title. Every title when left out. */
   readonly text?: string | null;
@@ -1106,7 +1106,7 @@ export interface TargetView {
 }
 
 export interface Titles {
-  /** The last used first. */
+  /** The one that is the text itself, then the last used first. */
   readonly titles: readonly KnownTitle[];
 }
 

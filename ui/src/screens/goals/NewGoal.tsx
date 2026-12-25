@@ -16,6 +16,7 @@ import {
   usePreview,
   useRead,
   useSettings,
+  useUnsaved,
   useWrite,
 } from "../../store";
 
@@ -49,6 +50,9 @@ export function NewGoal({ onClose }: { readonly onClose: () => void }) {
   const [by, setBy] = useState<string>();
   const [yearly, setYearly] = useState(false);
   const typed = useAmount(amount);
+  useUnsaved(
+    name !== undefined || category !== undefined || amount.trim() !== "" || by !== undefined,
+  );
 
   const categories = useMemo(
     () =>

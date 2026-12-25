@@ -1,9 +1,10 @@
 import { type ComponentProps, type ReactNode, useLayoutEffect, useRef } from "react";
 import { RouterProvider } from "react-router";
 import { FrameContext } from "./frame/FrameData";
+import { Notice } from "./parts/Notice";
 import { FirstRun } from "./screens/first-run/FirstRun";
 import { useSettings } from "./store";
-import { StoreContext, useFromStore } from "./store/context";
+import { StoreContext, useFromStore, useStore } from "./store/context";
 import type { Store } from "./store/Store";
 import { useFrameData } from "./store/useFrameData";
 
@@ -35,7 +36,22 @@ function Budget({ router }: Pick<AppProps, "router">) {
     const place = pathname.startsWith("/accounts/") ? "/" : pathname;
     if (search || place !== pathname) router.navigate(place, { replace: true });
   }, [history, router]);
-  return started ? <Framed key={history} router={router} /> : <FirstRun key={history} />;
+  if (started) return <Framed key={history} router={router} />;
+  return (
+    <>
+      <FirstRun key={history} />
+      <Told />
+    </>
+  );
+}
+
+/** The notice, where there is no frame around the screen. */
+function Told() {
+  const { dismissNotice } = useStore();
+  const notice = useFromStore((store) => store.notice());
+  if (!notice) return null;
+  const { id, text, refused, undo } = notice;
+  return <Notice key={id} did={text} refused={refused} onUndo={undo} onDismiss={dismissNotice} />;
 }
 
 function Framed({ router }: Pick<AppProps, "router">) {

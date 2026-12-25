@@ -21,6 +21,7 @@ import {
   usePreview,
   useRead,
   useSettings,
+  useUnsaved,
   useWrite,
 } from "../../store";
 
@@ -127,11 +128,13 @@ function PaymentForm({ view, usual, onClose }: PaymentFormProps) {
   const isLent = loan.kind === "lent";
   const accounts =
     useRead("get_overview", {}).data?.accounts.filter((one) => one.on_budget && !one.closed) ?? [];
-  const [amount, setAmount] = useState(() => {
+  const [expected] = useState(() => {
     if (paid_this_month || loan.monthly.milli === 0) return "";
     return (loan.monthly.milli < loan.owed.milli ? loan.monthly : loan.owed).text;
   });
+  const [amount, setAmount] = useState(expected);
   const [chosen, setChosen] = useState<number>();
+  useUnsaved(amount !== expected || chosen !== undefined);
   useKeys({ close: onClose });
 
   const usualOpen = accounts.find((one) => one.id === usual);

@@ -22,6 +22,9 @@ export interface Loaded {
   readonly start: Uint8Array;
 }
 
+/** The history that an opening is of: the first part of it. */
+export const historyOf = (opened: string): string => opened.split("-", 1)[0] ?? "";
+
 /** What comes while the event stream is followed. */
 export interface Follower {
   /** The stream is there, or is lost and being looked for. */

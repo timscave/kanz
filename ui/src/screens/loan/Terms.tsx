@@ -11,6 +11,7 @@ import {
   useOpened,
   usePreview,
   useSettings,
+  useUnsaved,
   useWrite,
 } from "../../store";
 import { PaidFrom } from "./PaidFrom";
@@ -41,6 +42,7 @@ export function TermsBand({ view, onClose }: FormProps) {
   const isSame = fields === before && category === loan.category?.id;
   const input = { loan: loan.account.id, ...termsOf(fields), category };
   const preview = usePreview("set_loan", isSame ? undefined : input);
+  useUnsaved(!isSame);
 
   const save = async () => {
     const sent = run("set_loan", input, { basedOn: opened });
@@ -86,6 +88,7 @@ export function TargetBand({ view, onClose }: FormProps) {
       ? { category: category.id, kind: "pay_off" as const, loan: loan.account.id, by }
       : undefined;
   const preview = usePreview("set_goal", input);
+  useUnsaved(input !== undefined);
 
   const save = async () => {
     if (!input) return;

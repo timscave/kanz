@@ -10,13 +10,17 @@ import type { Follower, Server } from "./store/server";
 import { mockModule, openSample } from "./test/page";
 
 /** The app on the sample, with a server that can go on with another budget, or be started again. */
-async function openSwapping(at: string) {
-  const [one, two] = [(await openSample()).server, (await openSample("started")).server];
+async function openSwapping(at: string, next: "started" | "new" = "started") {
+  const [one, two] = [(await openSample()).server, (await openSample(next)).server];
   let served: { readonly of: MockServer; readonly opened: string } = { of: one, opened: "a-1" };
   let follower: Follower | undefined;
+  /** What an answer waits for, once the server has done its write. */
+  let held: Promise<unknown> | undefined;
   const call = vi.fn<Server["call"]>(async (name, input) => {
     const { of, opened } = served;
-    return { ...(await of.call(name, input)), opened };
+    const reply = { ...(await of.call(name, input)), opened };
+    await held;
+    return reply;
   });
   const server: Server = {
     snapshot: async () => ({ ...(await served.of.snapshot()), opened: served.opened }),
@@ -40,6 +44,16 @@ async function openSwapping(at: string) {
     store,
     router,
     call,
+    /** Keeps the answers back until the function it gives back is called. */
+    hold: () => {
+      let release = () => {};
+      held = new Promise<void>((done) => (release = done));
+      return () =>
+        act(async () => {
+          release();
+          held = undefined;
+        });
+    },
     startAgain: () => serve({ of: one, opened: "a-2" }),
     replace: () => serve({ of: two, opened: "b-3" }),
   };
@@ -48,6 +62,10 @@ async function openSwapping(at: string) {
 const place = ({ state }: Awaited<ReturnType<typeof openSwapping>>["router"]) =>
   state.location.pathname + state.location.search;
 const title = () => screen.queryByRole<HTMLInputElement>("combobox", { name: "Title" });
+const REPLACED = "The budget was replaced by another one.";
+const LOST = `${REPLACED} What you were changing is not in it, so make the change again if you still want it.`;
+const told = () => screen.queryByRole("alert")?.textContent;
+
 const add = async () => {
   fireEvent.click(await screen.findByRole("button", { name: /add transaction/i }));
   return waitFor(() => {
@@ -62,10 +80,12 @@ test("a form stays when the server was started again, and closes for another bud
   fireEvent.change(await add(), { target: { value: "Market" } });
   await startAgain();
   expect(title()?.value).toBe("Market");
+  expect(told()).toBeUndefined();
 
   await replace();
   expect(title()).toBeNull();
   expect(place(router)).toBe("/budget");
+  expect(told()).toBe(LOST);
   // What was typed was about the budget before.
   expect((await add()).value).toBe("");
 });
@@ -75,6 +95,8 @@ test("an address that names a record is left with its budget (R52)", async () =>
   await screen.findAllByRole("region", { name: /./ });
   await replace();
   expect(place(router)).toBe("/goals");
+  // Nothing was being changed.
+  expect(told()).toBe(REPLACED);
 
   const account = await openSwapping("/accounts/1");
   await account.replace();
@@ -92,4 +114,69 @@ test("an undo from a list says what the list had seen (R49)", async () => {
     expect.objectContaining({ change: 667, based_on: seen }),
     "a-1",
   );
+});
+
+/** The field of an amount that is typed in place. */
+async function assignedField() {
+  onTestFinished(() => localStorage.clear());
+  fireEvent.click(await screen.findByRole("radio", { name: "Figures" }));
+  return screen.findByRole("textbox", { name: "Assigned to Groceries" });
+}
+
+test("what was typed in place is told with the next budget (R49)", async () => {
+  const { replace } = await openSwapping("/budget/2026-12", "new");
+  fireEvent.change(await assignedField(), { target: { value: "77" } });
+  await replace();
+  // This one was not started, so its first screen is there, with the notice.
+  await screen.findByRole("heading", { name: "Set up your budget" });
+  expect(told()).toBe(LOST);
+});
+
+test("a field that was put back as it was has nothing to lose (R49)", async () => {
+  const { replace } = await openSwapping("/budget/2026-12");
+  const field = await assignedField();
+  fireEvent.change(field, { target: { value: "77" } });
+  fireEvent.keyDown(field, { key: "Escape" });
+  await replace();
+  expect(told()).toBe(REPLACED);
+});
+
+test.each([
+  ["/budget", "Add account", "Name"],
+  ["/goals", "New goal", "Amount"],
+])("what was typed at %s in the form %s is told too (R49)", async (at, form, name) => {
+  const { replace } = await openSwapping(at);
+  fireEvent.click(await screen.findByRole("button", { name: form }));
+  const band = within(await screen.findByRole("region", { name: form }));
+  fireEvent.change(band.getByRole("textbox", { name }), { target: { value: "12" } });
+  await replace();
+  expect(screen.queryByRole("region", { name: form })).toBeNull();
+  expect(told()).toBe(LOST);
+});
+
+test("a late answer of the budget before goes nowhere in the next one (R51, R52)", async () => {
+  const { router, call, hold, replace } = await openSwapping("/budget");
+  fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
+  const band = within(await screen.findByRole("region", { name: "Add account" }));
+  fireEvent.change(band.getByRole("textbox", { name: "Name" }), { target: { value: "Bank" } });
+  const release = hold();
+  fireEvent.click(band.getByRole("button", { name: "Add the account" }));
+  await waitFor(() => expect(call).toHaveBeenCalledWith("manage_setup", expect.anything(), "a-1"));
+  await replace();
+  await release();
+  expect(place(router)).toBe("/budget");
+  expect(told()).toBe(LOST);
+});
+
+test("an account that was added is opened (R51)", async () => {
+  const { router, startAgain, hold } = await openSwapping("/budget");
+  fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
+  const band = within(await screen.findByRole("region", { name: "Add account" }));
+  fireEvent.change(band.getByRole("textbox", { name: "Name" }), { target: { value: "Bank" } });
+  const release = hold();
+  fireEvent.click(band.getByRole("button", { name: "Add the account" }));
+  // Another file of the same history gives the number to the same account.
+  await startAgain();
+  await release();
+  await waitFor(() => expect(place(router)).toMatch(/^\/accounts\/\d+$/));
 });

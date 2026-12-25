@@ -49,7 +49,9 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
   const { typed, type, clear, restore } = useDraft<Fields>(
     one ? `transaction ${one.id}` : "new transaction",
   );
-  const lastUsed = useDraft<{ readonly account: number }>("account used last");
+  const lastUsed = useDraft<{ readonly account: number }>("account used last", {
+    isMemory: true,
+  });
   const accounts = useAccounts();
   const today = useToday();
   const run = useWrite();

@@ -277,6 +277,20 @@ impl StandIn {
         if let Some(seen) = based_on.filter(|_| !dry) {
             self.changed_since(seen, &one.patch, named)?;
         }
+        if undo && !dry && call.input["choice"] == "undo_later" {
+            let touched = |later: &&Done| {
+                let same = |a: &Change, b: &Change| (a.entity(), a.id()) == (b.entity(), b.id());
+                let mut patch = later.patch.iter();
+                later.applied && patch.any(|a| one.patch.iter().any(|b| same(a, b)))
+            };
+            let later = self.done[at + 1..].iter().rev().filter(touched);
+            for change in later.map(|later| later.id).collect::<Vec<_>>() {
+                let input = json!({"change": change});
+                let name = "undo".to_owned();
+                self.back(&Call { name, input }, None, false)?;
+            }
+        }
+        let one = &self.done[at];
         let steps: Vec<Change> = if undo {
             one.patch
                 .iter()

@@ -1,7 +1,14 @@
 import { type KeyboardEvent, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { classes } from "../../parts/classes";
-import { type CategoryView, type Seen, useAmount, useSeen, useWrite } from "../../store";
+import {
+  type CategoryView,
+  type Seen,
+  useAmount,
+  useSeen,
+  useUnsaved,
+  useWrite,
+} from "../../store";
 
 const FIELD = "[data-assigned]";
 const fieldsBeside = (field: Element) => [
@@ -34,6 +41,7 @@ export function AssignedField({ category, month }: AssignedFieldProps) {
   const errorId = useId();
   const seen = useSeen();
   const run = useWrite();
+  useUnsaved(typed !== undefined);
   // An amount that was emptied is nothing.
   const text = typed?.trim() || "0";
   const { amount, problem } = useAmount(text);

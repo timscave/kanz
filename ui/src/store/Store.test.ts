@@ -319,3 +319,189 @@ test("a list of another history is gone at once, and one of the same stays meanw
   await settled();
   expect(look()).toMatchObject({ data: "others", waiting: false });
 });
+
+const REPLACED = "The budget was replaced by another one.";
+const LOST = `${REPLACED} What you were changing is not in it, so make the change again if you still want it.`;
+
+test("a write refused for another budget is told, and still when that one is loaded (R49)", async () => {
+  const { store, step, replace } = await openBeforeReplaced();
+  store.run("assign", { category: "Groceries", amount: 77 });
+  replace();
+  await step("arrive", "answer");
+  expect(store.status().history).toBe("1");
+  const told = store.notice();
+  expect(told).toMatchObject({ text: LOST, refused: true, undo: undefined });
+  await step("arrive", "answer");
+  expect(store.status().history).toBe("2");
+  expect(store.notice()).toBe(told);
+});
+
+test("a refusal that its form tells is told by the page too, since the form closes (R49)", async () => {
+  const { store, step, replace } = await openBeforeReplaced();
+  store.run("assign", { category: "Groceries", amount: 77 }, { quiet: true });
+  replace();
+  await step("arrive", "answer");
+  store.dismissNotice();
+  await step("arrive", "answer");
+  expect(store.status().history).toBe("2");
+  expect(store.notice()).toMatchObject({ text: LOST, refused: true });
+});
+
+test("another budget that is loaded before a write is refused is told, once (R49)", async () => {
+  const { network, store, step, replace } = await openBeforeReplaced();
+  store.run("assign", { category: "Groceries", amount: 77 });
+  expect(store.notice()).toMatchObject({ refused: false });
+  replace();
+  await step("event", "event");
+  network.arrive(1);
+  network.answer(0);
+  await settled();
+  expect(store.status().history).toBe("2");
+  const told = store.notice();
+  expect(told).toMatchObject({ text: LOST, refused: true });
+  await step("arrive", "answer");
+  expect(store.waiting()).toBe(0);
+  expect(store.notice()).toBe(told);
+});
+
+test("another budget is told when nothing was lost with it, and a refusal before it stays", async () => {
+  const load = async (before: (store: Store) => void) => {
+    const { store, step, replace } = await openBeforeReplaced();
+    before(store);
+    if (store.waiting() > 0) await step("arrive", "answer", "event", "event");
+    replace();
+    await step("event", "event", "arrive", "answer");
+    expect(store.status().history).toBe("2");
+    return store.notice();
+  };
+  const plain = { text: REPLACED, refused: true, undo: undefined };
+  expect(await load(() => {})).toMatchObject(plain);
+  // What was done was done on the budget before.
+  const done = await load((store) => store.run("assign", { category: "Groceries", amount: 77 }));
+  expect(done).toMatchObject(plain);
+  const refused = await load((store) => store.run("redo", {}));
+  expect(refused?.text).toBe(`There is nothing to redo. ${REPLACED}`);
+});
+
+test("a late answer of the budget before gives no notice with an Undo (R51)", async () => {
+  const { network, store, step, replace } = await openBeforeReplaced();
+  store.run("assign", { category: "Groceries", amount: 77 });
+  await step("arrive", "answer");
+  // The page cannot tell what an undo does, so its notice waits for the answer.
+  const undone = store.undo();
+  expect(undone.predicted).toBeUndefined();
+  network.arrive(0);
+  replace();
+  await step("event", "event", "event");
+  network.arrive(0);
+  network.answer(1);
+  await settled();
+  expect(store.status().history).toBe("2");
+  await step("answer");
+  expect((await undone).result?.did).toMatch(/^Undone/);
+  expect(store.notice()).toMatchObject({ text: LOST, refused: true, undo: undefined });
+});
+
+test("what is typed or kept in a draft is lost with its budget, and what was saved is not", async () => {
+  const load = async (...typed: ("kept" | "saved")[]) => {
+    const { store, step, replace } = await openBeforeReplaced();
+    for (const one of typed) {
+      const save = store.unsaved();
+      if (one === "saved") save();
+    }
+    replace();
+    await step("event", "event", "arrive", "answer");
+    const first = store.notice()?.text;
+    // It is told once: the next budget takes nothing with it.
+    store.dismissNotice();
+    replace();
+    await step("event", "event", "arrive", "answer");
+    expect(store.notice()?.text).toBe(REPLACED);
+    return first;
+  };
+  expect(await load("saved")).toBe(REPLACED);
+  expect(await load("saved", "kept")).toBe(LOST);
+});
+
+test.each(["the button of the frame", "the band of the change"])(
+  "a redo at once after an undo that took later changes along is made, with %s (R49)",
+  async (by) => {
+    const { network, store, step } = await openBeforeReplaced();
+    const assign = (amount: number) =>
+      network.write("assign", { category: "Groceries", amount }) as { result: { change: number } };
+    const { change } = assign(10).result;
+    assign(20);
+    assign(30);
+    await step("event", "event", "event", "event");
+    const { opened, version } = store.status();
+    store.run("undo", { change, choice: "undo_later" }, { basedOn: store.seen() });
+    await step("arrive", "answer");
+    expect(network.now().version).toBe(version + 3);
+    // The stream has brought none of the three yet, and the band was read again after the first.
+    expect(store.status().version).toBe(version);
+    const redo = () =>
+      by === "the button of the frame"
+        ? store.redo()
+        : store.run("redo", { change }, { basedOn: { opened, version: version + 1 } });
+    const redone = redo();
+    await step("arrive", "answer");
+    expect((await redone).result).toMatchObject({ change, did: /^Redone: .* to 10\.00$/ });
+
+    // What somebody else did after the undo is a reason to refuse it still.
+    store.run("undo", { change }, { basedOn: store.seen() });
+    await step("arrive", "answer");
+    assign(90);
+    const late = redo();
+    await step("arrive", "answer");
+    expect((await late).problem).toMatchObject({ code: "stale" });
+  },
+);
+
+test.each(["a form", "a list"])(
+  "%s that was open while the server was started again goes on (R49, R50)",
+  async (what) => {
+    const { network, store, step } = await openBeforeReplaced();
+    const list = { opened: store.status().opened, version: store.status().version };
+    network.serveAgain();
+    // The form shows the write that waits. Of a list, a person knows what they did after it.
+    store.run("assign", { category: "Groceries", amount: 77 });
+    const basedOn = what === "a form" ? store.seen() : list;
+    await step("arrive", "answer", "arrive", "answer");
+    expect(basedOn.opened).not.toBe(store.status().opened);
+    const own = store.run("assign", { category: "Groceries", amount: 78 }, { basedOn });
+    await step("arrive", "answer");
+    expect((await own).problem).toBeUndefined();
+    expect(assignedTo(store, "Groceries")).toBe("78.00");
+  },
+);
+
+test.each(["before it has its answer", "after it"])(
+  "an undo pressed right after an own write takes that one back, %s (R49)",
+  async (when) => {
+    const { network, store, step } = await openBeforeReplaced();
+    // The page knows this one as the latest, and it is not the one to take back.
+    store.run("assign", { category: "Rent", amount: 11 });
+    await step("arrive", "answer", "event", "event");
+    expect(store.status()).toMatchObject({
+      next_is_known: true,
+      undo: { did: expect.any(String) },
+    });
+    // Somebody else changes another record just before, and the stream has not brought it.
+    network.write("assign", { category: "Groceries", amount: 90 });
+    store.run("assign", { category: "Rent", amount: 12 });
+    if (when === "after it") await step("arrive", "answer");
+    const undone = store.undo();
+    const redone = store.redo();
+    if (when !== "after it") await step("arrive", "answer");
+    await step("arrive", "answer");
+    expect((await undone).result?.did).toMatch(/^Undone: .* Rent to 12\.00$/);
+    await step("arrive", "answer");
+    expect((await redone).result?.did).toMatch(/^Redone: .* Rent to 12\.00$/);
+
+    // A change of the same since then refuses it still.
+    network.write("assign", { category: "Rent", amount: 13 });
+    const late = store.undo();
+    await step("arrive", "answer");
+    expect((await late).problem).toMatchObject({ code: "stale" });
+  },
+);

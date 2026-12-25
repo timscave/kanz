@@ -859,16 +859,21 @@ the file that is served.
   The number alone decides the first three, since the versions of `offline.db` have a range of their
   own (R20). The last one goes for every write, also one that only adds or has no `based_on`: its
   numbers may stand for other records by now (R52). The page then loads again and closes the form,
-  since its record may be another one. An undo or a redo with `based_on` is compared like every
+  since its record may be another one. It always says so in the notice, and also when a write or
+  something that was typed is lost with it. An undo or a redo with `based_on` is compared like every
   other change, for each record it would touch. What was done with the change itself is left out, when
-  the caller named it: who undoes a change that was undone and redone has it in front of them. A dry
+  the caller named it: who undoes a change that was undone and redone has it in front of them. The
+  page names it also for an Undo or a Redo right after a write of its own, and sends the version of
+  that write when it is the later one. A dry
   run is refused for another history too, but does not compare `based_on`.
 - **R50.** `Kanz-Opened` is `<history>-<random>`. The first part is `history` in `queue.db`, and the
   second another text each time a file is served. The server compares the first part only. It is
   kept on the disk and outside the budget file, so it is right after a restart, and a file that is
   brought back cannot bring an old one. A restored backup, a join that leaves the last stamp behind
   and another budget make a new one. A swap, a download of the same history and `kanz promote` keep
-  it.
+  it. `history` is random on each machine, also for the same budget. So a copy compares the
+  `Kanz-Opened` of a client itself and never hands it on to its main server, which would take it for
+  another history and refuse the write.
 - **R51.** An answer to a write is for the budget it was made on. When a client has loaded another
   one by then, the write is over for it, and it leaves the patch and the version of the answer out.
   The snapshot has the change, or the stream brings it. The same goes for an answer of a file that it

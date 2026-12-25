@@ -3,7 +3,7 @@ import { Actions } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { TextField } from "../../parts/Fields";
 import { Select, type SelectOption } from "../../parts/Select";
-import { type ManageSetupInput, usePreview, useWrite, type What } from "../../store";
+import { type ManageSetupInput, usePreview, useUnsaved, useWrite, type What } from "../../store";
 
 interface OneOf {
   readonly what: What;
@@ -17,6 +17,7 @@ export function Rename({ what, id, name }: OneOf & { readonly name: string }) {
   const input: ManageSetupInput = { action: "rename", what, target: id, name: typed };
   const isOther = typed.trim() !== name;
   const { problem } = usePreview("manage_setup", isOther ? input : undefined);
+  useUnsaved(isOther);
 
   const rename = (event: FormEvent) => {
     event.preventDefault();

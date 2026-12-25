@@ -19,6 +19,7 @@ import {
   type LookOptions,
   type MemoryRead,
   type MonthNames,
+  type Outcome,
   type Seen,
   type Store,
   type WriteName,
@@ -215,8 +216,35 @@ export function usePreview<Name extends WriteName>(
  *     const run = useWrite();
  *     const sent = run("assign", { category: 14, add: "120+35.50" });
  *     if (sent.predicted || (await sent).result) close();
+ *
+ * An answer that comes when another budget is shown is never told: the form that waits for it is
+ * closed, and a number in it may stand for another record (R52).
  */
-export const useWrite = (): Store["run"] => useStore().run;
+export function useWrite(): Store["run"] {
+  const store = useStore();
+  return useCallback(
+    (name, input, options) => {
+      const { history } = store.status();
+      const sent = store.run(name, input, options);
+      const told = new Promise<Outcome>((done) => {
+        sent.then((outcome) => {
+          if (store.status().history === history) done(outcome);
+        });
+      });
+      return Object.assign(told, { predicted: sent.predicted });
+    },
+    [store],
+  );
+}
+
+/**
+ * Says that something is typed in a form and not saved yet. When another budget takes the place of
+ * this one, the form closes and the notice says that it is gone. A `useDraft` says it itself.
+ */
+export function useUnsaved(is: boolean) {
+  const store = useStore();
+  useEffect(() => (is ? store.unsaved() : undefined), [store, is]);
+}
 
 /** The file, the connected apps, the limits and the backups. Asked each time it is shown. */
 export const useStatus = (): Asked<Status> =>

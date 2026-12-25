@@ -204,6 +204,15 @@ The refusals of any other write that come from syncing:
 | `replaced`: this main server was replaced | This computer is not the main server any more, so nothing was changed. | Make a file with `kanz devices add` on the new main server, and connect with it. |
 | `no_budget`: a copy without its budget | The budget is not on this computer yet. | It comes by itself once the main server answers. When something is asked, the `next` of `get_sync`. |
 | Interest that the main server has not added yet (R33) | This interest is not final until the main server has added it. | Change it once this computer is up to date again. |
+| A write for a budget that is not here any more (R49) | The budget was replaced by another one in the meantime. | Look at it again, then make the change again. A number may stand for something else now. |
+
+What the page says itself, in the notice, when another budget takes the place of the one it shows
+(R49). It is there from the first answer that tells it and after the new budget is loaded:
+
+| When | Text |
+|---|---|
+| Nothing was lost with it | The budget was replaced by another one. |
+| A write was refused for it, or something was typed and not saved | The budget was replaced by another one. What you were changing is not in it, so make the change again if you still want it. |
 
 ## Waves
 

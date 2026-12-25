@@ -483,3 +483,29 @@ fn an_undo_that_takes_later_changes_along_compares_those_too() {
             .all(|one| one["title"] != "Bakery" && one["title"] != "Market")
     );
 }
+
+#[test]
+fn an_undo_is_refused_for_a_record_that_only_the_later_changes_touch() {
+    // R49: adding the category touches no amount. The changes that go with it do.
+    let server = server();
+    let add = json!({"action": "add", "what": "category", "name": "Shoes", "group": "Daily"});
+    let added = server.send("POST", "/v1/setup", &add);
+    let shoes = added["record"].as_i64().unwrap();
+    let put = |amount: i64| {
+        let input = json!({"category": shoes, "amount": amount});
+        server.send("POST", "/v1/assign", &input)["change"].clone()
+    };
+    put(10);
+    let list = server.commands.budget().version;
+    let later = put(20);
+    let undo = |based_on| {
+        let input =
+            json!({"change": added["change"], "choice": "undo_later", "based_on": based_on});
+        server.ask_of(&[], "POST", "/v1/undo", &input)
+    };
+    let heard = undo(list);
+    is_stale(&heard);
+    assert_eq!(heard.body["changes"][0]["change"], later);
+    assert_eq!(assigned(&server.commands, shoes), 20);
+    is_made(&undo(list + 1));
+}

@@ -254,3 +254,34 @@ fn what_was_made_on_the_file_before_is_found_on_the_next() {
     };
     assert_eq!(found["category"]["name"], "Fun");
 }
+
+/// R20, R52: the versions of two files of one history are in two ranges, so the next file may have a
+/// lower one. It has the record all the same, and the page finds it by the number it made up.
+#[test]
+fn what_was_made_is_found_on_a_file_with_a_lower_version() {
+    let folder = tempfile::tempdir().unwrap();
+    let one = budget(&folder.path().join("kanz.db"), ["Food", "Rent"]);
+    let mut page = Page::new(start(&one), "a-1".to_owned());
+    let new = call(
+        "manage_setup",
+        json!({"action": "add", "what": "category", "name": "Fun", "group": "Daily"}),
+    );
+    let predicted = page.write("new".to_owned(), new, None).unwrap();
+    let mut input = page.send("new").unwrap();
+    input["patch"] = json!(true);
+    let answer = done(&one, "manage_setup", input);
+    let version = answer["version"].as_u64().unwrap();
+    page.answered("new", "a-1", version, over_the_wire(&answer["patch"]));
+
+    let mut next = start(&one);
+    next.version = version - 2;
+    page.load(next, "a-2".to_owned());
+    assert_eq!(page.status().version, version - 2);
+    let asked = page.read(call("get_category", json!({"category": predicted.record})));
+    let Answer::Ok(found) = asked else {
+        panic!("{asked:?}")
+    };
+    assert_eq!(found["category"]["name"], "Fun");
+    let on_it = page.preview(&call("assign", add(json!(predicted.record), 5)));
+    assert!(matches!(on_it, Answer::Ok(_)), "{on_it:?}");
+}

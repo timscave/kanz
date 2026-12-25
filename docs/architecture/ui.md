@@ -75,8 +75,14 @@ another one (R49 to R53 in [Syncing](sync.md)):
   file before, or of one that is not loaded yet, ends its write, and its version and patch are left
   out: the budget that is loaded has the change.
 - **Another history**, such as a restored backup. A number may stand for another record. So every form
-  closes, an address that names a record is left, and drafts, lists and the notice go. A write that was
-  not sent is refused in the page, and one that was sent by the server.
+  closes, an address that names a record is left, and drafts and lists go. A write that was not sent is
+  refused in the page, and one that was sent by the server.
+  - The notice always says that the budget was replaced, and stays like a refusal. When a write was
+    refused for it, or something was typed and not saved, it says that too. The sentences are in
+    [the plan](../plan.md#the-words-of-syncing). A notice about something that was done goes, and one
+    about a refusal stays before it.
+  - A form that waits for its answer is never told one of the budget before. So it goes to no address
+    with a number out of it.
 
 While a write has no answer, what the event stream brings is kept and not yet taken in. It may be that
 very write, and would show twice.
@@ -118,6 +124,7 @@ const save = async () => {
 | `useOpened()` | what had been seen when the form opened: with it as `basedOn`, a change of the same thing by another since then refuses the write. The form can stay open: the next press is on what it shows by then |
 | `useSeen()` | a function that gives the same at a moment of your choice, for a field that is typed in place |
 | `useDraft(name)` | what is `typed` in a form, kept when it closes until `clear`, for as long as the budget is the same one. Only the fields a person touched, so the others follow the budget |
+| `useUnsaved(is)` | nothing. It says that something is typed and not saved, so that the notice tells when it is lost with its budget. A form of the budget that is typed in and has no `useDraft` has it |
 | `useAmount(text)` | the amount in a field, or what is wrong with it |
 | `useDay(date)`, `useMonth(month)` | a date in words, `short` without the weekday; a month in words, with the ones around it |
 | `useMonths(count, from)` | months in a row, for a calendar or a list to choose from |
@@ -300,6 +307,9 @@ letter by letter.
 
 - `get_change` has all the words of the band: `title` and `words` are the sentence in two, `taking_back`
   says what Undo or Redo does, and `choices` what each choice does when later changes need this one.
+- Undo or Redo of the frame, right after a write of the page, waits for the answer to that write and then
+  names its change. It is based on that write, and what somebody else did elsewhere just before does
+  not refuse it. A second Undo in the same moment names no change, and may be refused for that.
 - Undo in a line runs at once. When the answer is `needs_choice` there is no notice: the change opens,
   and the band has the choice.
 - Undo in a line is out of the tab order, which would stop at thousands of them. From the keyboard,

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::commands::DEVICE;
 use crate::export::{self, ExportFormat};
 use crate::token::is_token_hash;
-use crate::{Commands, Limit, Who, backups, new_token, problem, token_hash};
+use crate::{Commands, Limit, Who, backups, new_token, opener, problem, token_hash};
 
 /// How a log line about a check starts, which is also how the last one is found.
 const CHECKED: &str = "Checked the books";
@@ -585,19 +585,10 @@ fn make_backup(_: Nothing, commands: &Commands, who: Who) -> Result<Backups, Pro
 
 fn open_backups(_: Nothing, commands: &Commands, _: Who) -> Result<Done, Problem> {
     let folder = backups::folder(commands);
-    std::fs::create_dir_all(&folder)
-        .and_then(|()| {
-            std::process::Command::new("xdg-open")
-                .arg(&folder)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-        })
-        .map_err(|_| {
-            Problem::refused("The folder could not be opened here.")
-                .next(format!("It is {}.", folder.display()))
-        })?;
+    if std::fs::create_dir_all(&folder).is_err() || !opener::open(&folder) {
+        return Err(Problem::refused("The folder could not be opened here.")
+            .next(format!("It is {}.", folder.display())));
+    }
     Ok(Done {
         did: format!("Opened {}", folder.display()),
     })

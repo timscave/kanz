@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stand-in for systemd-run --user --scope: runs the program that comes after the options.
+while case "$1" in --*) true ;; *) false ;; esac; do shift; done
+exec "$@"

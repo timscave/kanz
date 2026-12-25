@@ -19,6 +19,7 @@ FROM $image
 RUN if command -v apt-get; then apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install \
   -y -qq --no-install-recommends systemd systemd-sysv dbus-user-session libpam-systemd; fi
 RUN useradd --create-home tester
+RUN printf '#!/bin/sh\\necho "\$DISPLAY \$1" >/tmp/opened\\n' >/usr/bin/xdg-open && chmod +x /usr/bin/xdg-open
 STOPSIGNAL SIGRTMIN+3
 ENTRYPOINT ["/lib/systemd/systemd"]
 DOCKER
@@ -60,6 +61,15 @@ until_true running
 [ "$(process)" != "$first" ]
 as_user kanz service status
 [ "$(as_user kanz log --json)" = "$before" ]
+
+echo "== the folder of the backups, with nobody signed in and after a sign-in"
+backups=/home/tester/.local/share/kanz/backups
+if said="$(as_user kanz backups open 2>&1)"; then exit 1; fi
+grep -q "It is $backups" <<<"$said"
+# As a desktop does when it starts.
+as_user systemctl --user set-environment DISPLAY=:7
+as_user kanz backups open
+[ "$(as_user cat /tmp/opened)" = ":7 $backups" ]
 
 echo "== the file of the service is deleted by hand"
 as_user rm /home/tester/.config/systemd/user/kanz.service

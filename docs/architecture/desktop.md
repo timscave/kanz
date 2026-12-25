@@ -9,7 +9,8 @@ The main process looks for the server and opens the window at the same time. The
 from the shell, so the page draws before the server is ready, and its first requests wait for it.
 
 1. `server.json` in the data directory names a server. If its process is there and `GET /health`
-   answers `app: kanz` with the same `pid`, that server is used. An older one is stopped first, and at
+   answers `app: kanz` with the same `pid`, that server is used. In a copy of the directory the file
+   counts for nothing: see [the server](server.md#finding-it). An older one is stopped first, and at
    a newer one the app says to update: see [the server](server.md#a-server-of-another-version).
 2. Otherwise, with `service.json` in the data directory, the shell runs `kanz service bring` and waits up
    to 10 seconds for [the service](server.md#the-service). It is never the app's own. An older one is
@@ -93,6 +94,9 @@ A package reads only the last one.
   - `keyboard.mjs` goes over every screen with the keys alone: Tab and the arrows reach all that can
     be used, what has the focus shows it and has a name, and no text is under the contrast of WCAG AA.
     Amounts that are zero and what cannot be used are left out. A new screen is added to its table.
+    A line of a long list is known by its place, since the list may draw it again as another element.
+    The walk is tried itself on Spending and History: with the scrolls heard late, as when frames are
+    slow, and with an arrow that skips a line, which it has to find.
   - `month.mjs` is a month of budgeting from an empty budget, over three days, with nothing but what
     is on the screen. `assistant.mjs` asks for the same through `kanz mcp`, and both end with the same
     figures.

@@ -17,6 +17,10 @@ pub struct Address {
     pub url: String,
     pub token: String,
     pub version: String,
+    /// The data directory it has, as the system knows it: a copy of that has this file too, and is
+    /// another one. A server from before this says nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     /// Where the owner's other machines reach it, when it has such an address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub network: Option<AtNetwork>,

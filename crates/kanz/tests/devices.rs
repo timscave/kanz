@@ -5,7 +5,7 @@ mod common;
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -339,9 +339,11 @@ fn a_device_whose_answer_was_lost_is_looked_for_first() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     // It says that it is this process, which runs for as long as it is needed.
     let pid = std::process::id();
+    let folder = std::fs::metadata(kanz.data()).unwrap();
     let address = json!({
         "pid": pid, "port": 1, "url": url, "token": "of the launch",
         "version": env!("CARGO_PKG_VERSION"),
+        "folder": format!("{}:{}", folder.dev(), folder.ino()),
     });
     std::fs::write(kanz.file("server.json"), address.to_string()).unwrap();
     std::thread::spawn(move || {

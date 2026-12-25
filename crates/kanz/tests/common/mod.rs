@@ -73,6 +73,15 @@ impl Kanz {
         kanz
     }
 
+    /// A copy of the data directory as it is now, also while a server has it.
+    pub fn copied(&self) -> Self {
+        let copy = Self::empty();
+        let mut cp = Command::new("cp");
+        let done = cp.arg("-r").args([self.data(), copy.data()]).status();
+        assert!(done.unwrap().success());
+        copy
+    }
+
     /// The data directory. It is not there before the first command makes it.
     pub fn data(&self) -> PathBuf {
         self.folder.path().join("data")

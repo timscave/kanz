@@ -172,6 +172,7 @@ fn no_budget_file_has_anything_of_the_machine() {
     drop(store);
     let standing = machine.standing().unwrap();
     let mut secrets = vec![
+        // From #117 on, the keys in `applications` start with it, and only they may have it (R7).
         standing.name,
         standing.history,
         "Revoked Old script".to_owned(),

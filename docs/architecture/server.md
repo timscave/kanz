@@ -42,17 +42,26 @@ newer than the app, so the app ends it and says to open Kanz again.
 ### An update under an assistant
 
 `kanz mcp` runs for as long as the assistant, often for days, and an update replaces its file in the
-meantime. A server that runs already is used by the table above. When there is none, `kanz mcp` looks
-at the file that is at its path now, and asks another file than its own for its `--version` before it
-starts anything:
+meantime. Before it starts a server, and before it stops an older one, it looks at the file that is at
+its path now. A file is its own when the device and the number of the file are those of the program
+that runs. Another one is asked for its `--version`:
 
 | At the path is | What happens |
 |---|---|
 | its own file | A server is started from it. |
 | another file of the same version | A server is started from that one, and the assistant notices nothing. |
 | another version, newer or older | Nothing is started. The assistant reads which version was installed, and that the person has to start the assistant again. |
-| a file that does not say its version | Nothing is started. The assistant reads to install Kanz again. |
-| nothing: Kanz was removed, or it was in an AppImage that was closed | The same. |
+| a file that somebody else could change | It is not run, not even for its version. The assistant reads to install Kanz where only the person or root can write. |
+| a file that does not say its version within 3 seconds | It is tried again for 2 seconds, because an update may be writing it. Then the assistant reads to wait for the update, or to install Kanz again. |
+| nothing: Kanz was removed | The same. |
+| nothing, and the mount is gone, as when an AppImage is closed | The assistant reads to open the AppImage again, and to be given the path of a `kanz` that stays in place. |
+
+When nothing can be started, an older server that runs is left alone, so the app that uses it goes on.
+
+The file and every folder above it must belong to root or to the user, and nobody else may be able to
+write to them. A folder like `/tmp`, where each can only replace their own files, may be above them.
+The group may write when it is root's or has the number of the user, as many systems set it up. Access
+lists are not looked at.
 
 A server of another version is not tried, because this `kanz mcp` could not use it, and a newer one
 may migrate the budget as it starts. The refusal comes with every call until the assistant is started

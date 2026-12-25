@@ -13,10 +13,13 @@ use std::time::{Duration, Instant};
 
 use common::{Server, TOKEN};
 use jiff::tz::TimeZone;
+use kanz_api::Api;
 use kanz_commands::{Caller, Clock, Commands, Limits};
 use kanz_core::{Budget, Change, Snapshot};
 use kanz_ops::Code;
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
 
 fn open(path: &Path) -> Commands {
     let clock = Clock::fixed(TimeZone::UTC, 0);
@@ -398,6 +401,94 @@ fn a_swap_waits_for_the_write_before_it_and_no_read_waits() {
     let (one, two) = (titles(&server.commands), titles(&two));
     assert_eq!((one.get("First"), one.get("Second")), (Some(&1), None));
     assert_eq!((two.get("First"), two.get("Second")), (None, Some(&1)));
+}
+
+/// Swaps beside the test. The flag is set when the swap has returned.
+fn swap_beside(server: &Server, next: &Arc<Commands>) -> (JoinHandle<()>, Arc<AtomicBool>) {
+    let returned = Arc::new(AtomicBool::new(false));
+    let (api, next, told) = (server.api.clone(), Arc::clone(next), Arc::clone(&returned));
+    let swap = server.runtime.spawn(async move {
+        api.swap(next).await.unwrap();
+        told.store(true, Ordering::Relaxed);
+    });
+    (swap, returned)
+}
+
+fn served(server: &Server) -> Value {
+    server.get("/v1/setup")["accounts"][0]["name"].clone()
+}
+
+#[test]
+fn a_write_whose_client_is_gone_still_ends_before_the_swap() {
+    let server = Server::on(|path| small(&path.with_file_name("one.db")));
+    let two = Arc::new(small(&server.place("two.db")));
+    let slow = server.commands.store();
+    let body = spend("Nobody waits").to_string();
+    let mut client = TcpStream::connect(server.url.strip_prefix("http://").unwrap()).unwrap();
+    let request = format!(
+        "POST /v1/transactions HTTP/1.1\r\nhost: kanz\r\nauthorization: Bearer {TOKEN}\r\n\
+         content-length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    client.write_all(request.as_bytes()).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    drop(client);
+    thread::sleep(Duration::from_millis(100));
+
+    let (swap, returned) = swap_beside(&server, &two);
+    thread::sleep(Duration::from_millis(200));
+    // The new file would answer already if the swap had not waited.
+    assert_eq!(served(&server), "one");
+    assert!(!returned.load(Ordering::Relaxed));
+    drop(slow);
+    server.runtime.block_on(swap).unwrap();
+    assert_eq!(served(&server), "two");
+    assert_eq!(titles(&server.commands).get("Nobody waits"), Some(&1));
+}
+
+#[test]
+fn a_swap_returns_when_the_last_reader_has_left_the_old_file() {
+    let server = Server::on(|path| small(&path.with_file_name("one.db")));
+    let two = Arc::new(small(&server.place("two.db")));
+    thread::scope(|scope| {
+        // What a change would undo is looked up with the file held.
+        let slow = server.commands.store();
+        let reader = scope.spawn(|| server.get("/v1/changes/1"));
+        thread::sleep(Duration::from_millis(100));
+        let (swap, returned) = swap_beside(&server, &two);
+        until("the new file is served", || served(&server) == "two");
+        thread::sleep(Duration::from_millis(100));
+        assert!(!returned.load(Ordering::Relaxed));
+        assert!(!reader.is_finished());
+        drop(slow);
+        reader.join().unwrap();
+        server.runtime.block_on(swap).unwrap();
+    });
+}
+
+/// The clock of the server runs ahead whenever nothing is done, so the test does not wait.
+#[tokio::test(start_paused = true)]
+async fn the_daily_work_is_done_for_the_new_file_too() {
+    let folder = tempfile::tempdir().unwrap();
+    let place = |name: &str| {
+        let own = folder.path().join(name);
+        std::fs::create_dir(&own).unwrap();
+        own.join("kanz.db")
+    };
+    let copy = |path: &Path| path.with_file_name("backups/kanz-2026-12-15.db");
+    let (one, two) = (place("one"), place("two"));
+    let api = Api::new(Arc::new(small(&one)), TOKEN.to_owned());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let serving = tokio::spawn(api.clone().serve(listener, std::future::pending()));
+    let a_while = || tokio::time::sleep(Duration::from_secs(60));
+    a_while().await;
+    assert!(copy(&one).exists());
+
+    // It is the same day, and the work of the first file is done.
+    api.swap(Arc::new(small(&two))).await.unwrap();
+    a_while().await;
+    assert!(copy(&two).exists());
+    serving.abort();
 }
 
 #[test]

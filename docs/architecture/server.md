@@ -180,8 +180,16 @@ one, the answer is `over_limit` and says to make the change in the app.
 
 Once a day, while it runs, the server copies the budget to `backups/kanz-<date>.db`. The copy is
 opened and checked before it takes its name, which is also the daily check of the books. The last 30
-are kept. `kanz backups restore <date>` puts one back when no server runs. The budget it replaces goes
-to `backups/replaced-…`, and an app that was revoked since the copy was made stays out.
+are kept.
+
+A copy has the name of its day and lies in `backups/` beside the file, whichever file is served. Two
+files in one folder would share it, and a copy that is asked for would take the place of the other
+file's. So only the main budget file, `kanz.db`, may have daily copies. The code does not hold a
+second file in the folder to that yet: it comes with
+[#119](https://github.com/timscave/kanz/issues/119), before anything swaps a file.
+
+`kanz backups restore <date>` puts one back when no server runs. The budget it replaces goes to
+`backups/replaced-…`, and an app that was revoked since the copy was made stays out.
 
 ## Tests
 

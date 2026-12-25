@@ -9,7 +9,7 @@ use kanz_core::{
     Snapshot, TargetKind, Transaction, TransactionKind, Transfer, Weekday, fold, from_number,
 };
 use kanz_store::log::{self, AreaCounts, Listing, Words};
-use kanz_store::{Act, Area, Entry, How, Outcome, Store, StoreError, open_reader};
+use kanz_store::{Act, Area, Entry, How, Numbers, Outcome, Store, StoreError, open_reader};
 use proptest::prelude::*;
 
 const CASH: Id = 1;
@@ -702,4 +702,122 @@ proptest! {
         words.catch_up(store.connection()).unwrap();
         prop_assert_eq!(words, Words::load(store.connection()).unwrap());
     }
+}
+
+/// R20.
+#[test]
+fn what_is_made_away_has_numbers_of_its_own() {
+    let mut one = Budgeted::new();
+    let first = Numbers::TEMPORARY;
+    let real = one.store.next_numbers().unwrap();
+    assert_eq!((real.record, real.change, real.version), (FIRST_FREE, 2, 2));
+    one.store.number_from(first);
+    // The budget has the first version itself.
+    assert_eq!(one.budget().version, first.version);
+    let next = |one: &Budgeted| one.store.next_numbers().unwrap();
+    let after = |records, changes| Numbers {
+        record: first.record + records,
+        change: first.change + changes,
+        version: first.version + 1 + u64::try_from(changes).unwrap(),
+    };
+    assert_eq!(next(&one), after(0, 0));
+    let made = Change::new(spent(first.record, "2026-12-13", Some(FUN), units(-64)));
+    let spending = one
+        .store
+        .commit(&entry("Spent"), &Act::default(), vec![made], None)
+        .unwrap();
+    assert_eq!(
+        (spending.change, spending.version),
+        (first.change, first.version + 1)
+    );
+    one.assign(FOOD, 300);
+    assert_eq!(next(&one), after(1, 2));
+    // An undo has a version and no number of its own.
+    let undone = one.store.undo(spending.change, How::Alone, &Act::default());
+    assert_eq!(undone.unwrap()[0].version, first.version + 3);
+    assert_eq!(next(&one).change, first.change + 2);
+    assert!(one.store.has_temporary_numbers().unwrap());
+    one.sound();
+
+    // A change that is made again gets the numbers it had, and a version of its own.
+    let again = Numbers {
+        record: first.record + 70,
+        change: first.change + 90,
+        version: first.version,
+    };
+    one.store.number_from(again);
+    assert_eq!(one.budget().version, first.version + 3);
+    one.assign(FUN, 20);
+    assert_eq!(next(&one).change, again.change + 1);
+    assert_eq!(next(&one).record, again.record);
+    one.sound();
+}
+
+#[test]
+fn an_attempt_writes_all_or_nothing() {
+    let mut one = Budgeted::new();
+    let (budget, next) = (one.budget(), one.store.next_numbers().unwrap());
+    let twice = |store: &mut Store, fails: bool| {
+        for amount in [300, 200] {
+            let budget = store.budget();
+            let assigned = budget.assignment(FOOD, month("2026-12"), units(amount));
+            let changes = vec![assigned.unwrap()];
+            store.commit(&entry("Assigned"), &Act::default(), changes, None)?;
+        }
+        let id = store.next_id();
+        let made = Change::new(spent(id, "2026-12-13", Some(FUN), units(-64)));
+        store.commit(&entry("Spent"), &Act::default(), vec![made], None)?;
+        store.undo(3, How::Alone, &Act::default())?;
+        if fails {
+            Err(StoreError::NoBalance)
+        } else {
+            Ok(())
+        }
+    };
+    let same = |one: &Budgeted| {
+        assert_eq!(one.budget().snapshot(), budget.snapshot());
+        assert_eq!(one.budget().version, budget.version);
+        assert_eq!(one.store.next_numbers().unwrap(), next);
+        one.sound();
+    };
+    let refused = one.store.attempt(true, |store| twice(store, true)).unwrap();
+    assert!(matches!(refused, Err(StoreError::NoBalance)));
+    same(&one);
+    one.store
+        .attempt(false, |store| twice(store, false))
+        .unwrap()
+        .unwrap();
+    same(&one);
+    let broken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        one.store.attempt(true, |store| -> Result<(), StoreError> {
+            twice(store, false)?;
+            panic!("in the middle");
+        })
+    }));
+    assert!(broken.is_err());
+    same(&one);
+    one.store
+        .attempt(true, |store| twice(store, false))
+        .unwrap()
+        .unwrap();
+    assert_eq!(one.budget().version, budget.version + 4);
+    one.sound();
+}
+
+#[test]
+fn what_came_after_a_version_is_not_in_the_way() {
+    let mut one = Budgeted::new();
+    let seen = one.budget().version;
+    one.assign(FOOD, 300);
+    let own = one.budget().version;
+    one.assign(FOOD, 200);
+    let next = one.budget().assignment(FOOD, month("2026-12"), units(10));
+    let next = [next.unwrap()];
+    let since = |based_on, until| {
+        let unchanged = one.store.unchanged_since(&next, based_on, until);
+        unchanged.err().map(names).unwrap_or_default()
+    };
+    assert_eq!(since(seen, u64::MAX), ["Assigned 200", "Assigned 300"]);
+    assert_eq!(since(seen, own), ["Assigned 300"]);
+    assert!(since(own, own).is_empty());
 }

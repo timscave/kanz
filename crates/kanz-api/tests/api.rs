@@ -251,6 +251,16 @@ fn a_refusal_has_a_status_and_one_shape() {
             400,
             "invalid_input",
         ),
+        // The page is no device, whatever it sends (R19 in `docs/architecture/sync.md`).
+        (
+            "POST",
+            "/v1/assign",
+            json!({
+                "category": "Groceries", "add": 5, "made_at": 1_797_325_918, "made_on": "2026-12-15"
+            }),
+            400,
+            "invalid_input",
+        ),
     ] {
         let (found, refusal) = server.ask(TOKEN, method, path, &body);
         assert_eq!(found, status, "{method} {path}: {refusal}");

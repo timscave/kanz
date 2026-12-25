@@ -18,6 +18,7 @@ mod connections;
 mod error;
 pub mod log;
 mod machine;
+mod numbers;
 mod records;
 mod schema;
 mod step;
@@ -33,9 +34,10 @@ pub use log::{
     Made, first_stamp,
 };
 pub use machine::{
-    BUDGET_FILE, Here, MACHINE_FILE, Machine, REAL_NUMBERS_END, Replacement, Standing, is_there,
-    new_file, open_here, open_to_replace, remove_whole,
+    BUDGET_FILE, Here, MACHINE_FILE, Machine, Replacement, Standing, is_there, new_file, open_here,
+    open_to_replace, remove_whole,
 };
+pub use numbers::{Numbers, REAL_NUMBERS_END};
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use schema::{FILE_VERSION, WITH_IDENTITY, copy_before_migration, file_version, open_reader};
 pub use step::STEPS;
@@ -48,6 +50,29 @@ pub struct Store {
     replaced: i64,
     budget: Arc<Budget>,
     next_id: Id,
+    /// The number the next change gets. SQLite gives it the one after the highest without it.
+    next_change: Option<Id>,
+}
+
+/// What [`Store::attempt`] goes back to when it is dropped before it is kept, after a panic too.
+struct Attempt<'a> {
+    store: &'a mut Store,
+    before: (Arc<Budget>, Id, Option<Id>),
+    kept: bool,
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        // It fails when SQLite went back by itself, as on a full disk, and nothing is left to do.
+        let _ = (self.store.connection).execute_batch("ROLLBACK TO attempt; RELEASE attempt");
+        let (budget, next_id, next_change) = &self.before;
+        self.store.budget = Arc::clone(budget);
+        self.store.next_id = *next_id;
+        self.store.next_change = *next_change;
+    }
 }
 
 /// A change that was applied, undone or redone.
@@ -120,6 +145,7 @@ impl Store {
             replaced,
             budget,
             next_id,
+            next_change: None,
         })
     }
 
@@ -196,6 +222,38 @@ impl Store {
         Ok(budget)
     }
 
+    /// Writes several changes in one transaction: all of them, or none when `run` fails. Without
+    /// `keep` none is written either, for a dry run. No reader sees one before this returns.
+    pub fn attempt<T, E>(
+        &mut self,
+        keep: bool,
+        run: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<Result<T, E>> {
+        let before = (self.budget(), self.next_id, self.next_change);
+        self.connection.execute_batch("SAVEPOINT attempt")?;
+        let mut attempt = Attempt {
+            store: self,
+            before,
+            kept: false,
+        };
+        let done = run(attempt.store);
+        if keep && done.is_ok() {
+            (attempt.store.connection).execute_batch("RELEASE attempt")?;
+            attempt.kept = true;
+        }
+        Ok(done)
+    }
+
+    /// Refuses changes to a record that was changed after `based_on`, up to the version `until`.
+    pub fn unchanged_since(&self, changes: &[Change], based_on: u64, until: u64) -> Result<()> {
+        let since = log::touched_between(&self.connection, changes, based_on, until)?;
+        if since.is_empty() {
+            Ok(())
+        } else {
+            Err(StoreError::Stale(since))
+        }
+    }
+
     /// Writes one change: every record or none, with the totals and the log.
     ///
     /// `based_on` is the version the caller had seen. The write is refused when a record it touches
@@ -212,10 +270,7 @@ impl Store {
             .filter(|one| !one.changes_nothing())
             .collect();
         if let Some(based_on) = based_on {
-            let since = log::touched_since(&self.connection, &changes, based_on)?;
-            if !since.is_empty() {
-                return Err(StoreError::Stale(since));
-            }
+            self.unchanged_since(&changes, based_on, u64::MAX)?;
         }
         self.expect(&changes, &Pending::new())?;
         let mut budget = Budget::clone(&self.budget);
@@ -223,13 +278,14 @@ impl Store {
         let touched = budget.apply(&changes)?;
         budget.version = version;
 
-        let sql = self.connection.transaction()?;
-        let change = log::write_entry(&sql, entry, act, version)?;
+        let sql = self.connection.savepoint()?;
+        let change = log::write_entry(&sql, entry, act, version, self.next_change)?;
         log::write_application(&sql, version, change, ApplicationKind::Do, act, &changes)?;
         write_all(&sql, &budget, &changes, &touched)?;
         sql.commit()?;
 
         self.take(Arc::new(budget), &changes);
+        self.next_change = self.next_change.map(|_| change + 1);
         let budget = self.budget();
         Ok(Applied {
             change,

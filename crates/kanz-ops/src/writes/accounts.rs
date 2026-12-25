@@ -345,8 +345,9 @@ fn set_loan(input: SetLoanInput, context: &Context<'_>) -> Result<Plan, Problem>
         );
     }
     if after.kind == LoanKind::Interest && before.kind != LoanKind::Interest {
-        // From next month on: the months before had none.
-        after.interest_through = Some(context.this_month());
+        // From next month on: the months before had none. A month that has its interest from another
+        // time gets none again, also when it is later than the day this was made.
+        after.interest_through = before.interest_through.max(Some(context.this_month()));
     }
     if after == *before {
         return Err(nothing_to_do("Nothing changes."));

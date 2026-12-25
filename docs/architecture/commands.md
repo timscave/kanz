@@ -51,7 +51,8 @@ parts of a split have a note of their own, the `memo` of a line.
 ## What a write goes through
 
 1. The fields every write takes (`dry_run`, `idempotency_key`, `reason`, `based_on`, `patch`) are
-   taken out of its input.
+   taken out of its input. Another device of the owner gives `made_at` and `made_on` too, for a change
+   that was made before: they are refused from anyone else, and no schema shows them.
 2. It waits for the budget, and who asks is looked up again in `queue.db`. Whoever was revoked
    meanwhile is refused, and nothing of theirs is written. `Commands::store_for` does it, and
    `Commands::machine_for` for what changes only `queue.db`, which waits for no write. Where both are
@@ -61,7 +62,7 @@ parts of a split have a note of their own, the `memo` of a line.
 4. A write that was made for another history than that of the file is refused with `stale`: its
    numbers may stand for other records here. `Commands::call_for` takes the history. `Commands::call`
    is for a caller that has this file.
-5. The write is planned. For a script the plan is held against its limits: 5 000.00 moved,
+5. The write is planned. Today is the day it was made: `made_on`, or the day here. For a script the plan is held against its limits: 5 000.00 moved,
    50 lines, 120 changes an hour. The owner and a device of the owner's have none, and the assistant
    the ones the owner sets.
 6. The budget with the plan applied is compared with the budget now. That is the `effect`: Ready to
@@ -83,6 +84,22 @@ candidates or changes it is about.
 On the first use of a day the budget adds the interest that is due on its loans, a change for each
 loan and month. These changes cannot be undone, but go with a loan that is. When a payment of an
 earlier month is undone, the interest it saved is added on the next day.
+
+A device can be a day or two ahead. When it made a change in a month that has not begun here, the
+interest up to that month is added first, in one transaction with the change. A change that is refused
+leaves none. After a change that was made in a month that is over, the interest is looked at again.
+
+## Temporary numbers
+
+What is made while the main server is away has numbers from ranges of its own (R20 in
+[`sync.md`](sync.md)): `Commands::number_from` begins there. `renumber` puts the real numbers in an
+input, for every operation and every field, and refuses one that has no real number yet.
+`temporary_numbers` says which ones it needs.
+
+Which fields hold a number is read from the schemas of the registry. A field of the type `Named` is
+the number of a record. For another field that takes a whole number of any size, `Numbered::in_field`
+says what it is about, and `tests/numbers.rs` fails until it does. An amount is no whole number in a
+schema, so it is never changed, however large.
 
 ## The samples
 

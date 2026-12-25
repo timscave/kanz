@@ -119,6 +119,9 @@ pub struct ChangeHead {
     pub applied: bool,
     /// The version of its latest application.
     pub version: u64,
+    /// When it was made, where it was made. Nothing for what the budget did itself, and for what is
+    /// older than this is kept.
+    pub made: Option<Made>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,20 +164,27 @@ pub(crate) fn number(version: u64) -> i64 {
     i64::try_from(version).unwrap_or(i64::MAX)
 }
 
-fn read_version(row: &Row<'_>, index: usize) -> rusqlite::Result<u64> {
+pub(crate) fn read_version(row: &Row<'_>, index: usize) -> rusqlite::Result<u64> {
     row.get::<_, i64>(index)
         .map(|version| u64::try_from(version).unwrap_or(0))
 }
 
-pub fn write_entry(sql: &Connection, entry: &Entry, act: &Act, version: u64) -> Result<Id> {
+/// `id` is the number it gets, the one after the highest when it is left out.
+pub(crate) fn write_entry(
+    sql: &Connection,
+    entry: &Entry,
+    act: &Act,
+    version: u64,
+    id: Option<Id>,
+) -> Result<Id> {
     let search = match &entry.reason {
         Some(reason) => fold(&format!("{} {reason}", entry.did)),
         None => fold(&entry.did),
     };
     sql.prepare_cached(
         "INSERT INTO changes (at, operation, area, did, reason, automatic, door, connection_id,
-             search, applied, version)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10)",
+             search, applied, version, id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10, ?11)",
     )?
     .execute(params![
         act.at,
@@ -187,6 +197,7 @@ pub fn write_entry(sql: &Connection, entry: &Entry, act: &Act, version: u64) -> 
         act.connection,
         search,
         number(version),
+        id,
     ])?;
     Ok(sql.last_insert_rowid())
 }
@@ -283,7 +294,9 @@ pub fn rows(sql: &Connection, version: u64) -> Result<Vec<Change>> {
 
 /// The columns [`read_head`] expects, of the table of changes.
 const HEAD: &str = "c.id, c.at, c.operation, c.area, c.did, c.reason, c.automatic, c.door,
-     c.connection_id, c.applied, c.version";
+     c.connection_id, c.applied, c.version,
+     (SELECT f.made_at FROM applications f WHERE f.change_id = c.id ORDER BY f.version LIMIT 1),
+     (SELECT f.made_on FROM applications f WHERE f.change_id = c.id ORDER BY f.version LIMIT 1)";
 
 fn read_head(row: &Row<'_>) -> Result<ChangeHead> {
     Ok(ChangeHead {
@@ -298,7 +311,17 @@ fn read_head(row: &Row<'_>) -> Result<ChangeHead> {
         connection: row.get(8)?,
         applied: row.get(9)?,
         version: read_version(row, 10)?,
+        made: read_made(row, 11, 12)?,
     })
+}
+
+fn read_made(row: &Row<'_>, at: usize, on: usize) -> Result<Option<Made>> {
+    let day: Option<String> = row.get(on)?;
+    let day = day.map(|day| {
+        let unreadable = |_| StoreError::Unreadable(format!("the day {day}"));
+        day.parse().map_err(unreadable)
+    });
+    Ok(Option::zip(row.get(at)?, day.transpose()?).map(|(at, on)| Made { at, on }))
 }
 
 /// Changes from the rest of a query, after `FROM changes c`.
@@ -337,12 +360,12 @@ fn application_heads(
     while let Some(row) = rows.next()? {
         heads.push(ApplicationHead {
             change: read_head(row)?,
-            version: read_version(row, 11)?,
-            kind: ApplicationKind::read(row.get_ref(12)?.as_str().unwrap_or_default())?,
-            at: row.get(13)?,
-            record: row.get(14)?,
-            effect: row.get(15)?,
-            request: row.get(16)?,
+            version: read_version(row, 13)?,
+            kind: ApplicationKind::read(row.get_ref(14)?.as_str().unwrap_or_default())?,
+            at: row.get(15)?,
+            record: row.get(16)?,
+            effect: row.get(17)?,
+            request: row.get(18)?,
         });
     }
     Ok(heads)
@@ -393,14 +416,9 @@ pub fn origin(sql: &Connection, version: u64) -> Result<Option<Origin>> {
     let Some(row) = rows.next()? else {
         return Ok(None);
     };
-    let on: Option<String> = row.get(2)?;
-    let on = on.map(|on| {
-        let unreadable = |_| StoreError::Unreadable(format!("the day {on}"));
-        on.parse::<Date>().map_err(unreadable)
-    });
     Ok(Some(Origin {
         stamp: row.get(0)?,
-        made: Option::zip(row.get(1)?, on.transpose()?).map(|(at, on)| Made { at, on }),
+        made: read_made(row, 1, 2)?,
         asked: Option::zip(row.get(3)?, row.get(4)?).map(|(input, format)| Asked { input, format }),
     }))
 }
@@ -608,28 +626,41 @@ pub fn stood_at(sql: &Connection, change: Id, version: u64) -> Result<bool> {
     Ok(stood.unwrap_or(false))
 }
 
-/// The changes that touched one of these records after a version, newest first.
-pub fn touched_since(
+/// The changes that touched one of these records after a version and up to another, newest first.
+pub fn touched_between(
     sql: &Connection,
     changes: &[Change],
-    version: u64,
+    after: u64,
+    until: u64,
 ) -> Result<Vec<ChangeHead>> {
     let mut since = Vec::new();
     for change in changes {
-        since.extend(touching(sql, change.entity(), change.id(), version)?);
+        let (entity, id) = (change.entity(), change.id());
+        since.extend(touching_between(sql, entity, id, after, until)?);
     }
     newest_first(sql, since)
 }
 
 /// The changes that touched a record after a version.
 pub fn touching(sql: &Connection, entity: Entity, id: Id, version: u64) -> Result<Vec<Id>> {
+    touching_between(sql, entity, id, version, u64::MAX)
+}
+
+fn touching_between(
+    sql: &Connection,
+    entity: Entity,
+    id: Id,
+    after: u64,
+    until: u64,
+) -> Result<Vec<Id>> {
+    let (after, until) = (number(after), number(until));
     let changes = sql
         .prepare_cached(
             "SELECT a.change_id FROM application_rows r
              JOIN applications a ON a.version = r.version
-             WHERE r.entity = ?1 AND r.record_id = ?2 AND r.version > ?3",
+             WHERE r.entity = ?1 AND r.record_id = ?2 AND r.version > ?3 AND r.version <= ?4",
         )?
-        .query_map(params![entity_word(entity)?, id, number(version)], |row| {
+        .query_map(params![entity_word(entity)?, id, after, until], |row| {
             row.get(0)
         })?
         .collect::<Result<_, _>>()?;

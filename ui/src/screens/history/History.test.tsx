@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import type { ChangeView } from "../../api/generated";
 import { openApp } from "../../test/page";
 
 const MOVED = "Moved 300.00";
@@ -130,4 +131,21 @@ test("a change the app made itself has no Undo", async () => {
 test("an address of a change that is not there says so", async () => {
   await openApp("/history?open=99999");
   expect(await screen.findByText("This change is not in History.")).toBeTruthy();
+});
+
+test("a change that was made on another day says so", async () => {
+  const { server } = await openApp("/budget");
+  const answers = server.call;
+  vi.spyOn(server, "call").mockImplementation(async (name, input) => {
+    const reply = await answers.call(server, name, input);
+    const [first] = (reply.result as { changes?: ChangeView[] } | undefined)?.changes ?? [];
+    const made = { date: "2026-12-13", text: "Made Sun 13 Dec" };
+    if (first) Object.assign(first, { made });
+    return reply;
+  });
+  fireEvent.click(await screen.findByRole("link", { name: "History" }));
+  await waitFor(async () => expect((await rows()).length).toBeGreaterThan(20));
+  const [first] = await rows();
+  expect(first?.getAttribute("aria-label")).toMatch(/, Today at \d\d:\d\d\. Made Sun 13 Dec$/);
+  expect((await lines()).getAllByText(/^Made /)).toHaveLength(1);
 });

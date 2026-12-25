@@ -720,7 +720,7 @@ impl Store {
     fn run(&mut self, steps: Vec<Step>, act: &Act) -> Result<Vec<Applied>> {
         let mut budget = Budget::clone(&self.budget);
         let mut applied = Vec::new();
-        let sql = self.connection.transaction()?;
+        let sql = self.connection.savepoint()?;
         let last = steps.len().saturating_sub(1);
         // What the whole act did is told with its last step, which is the change that was named.
         let part = Act {

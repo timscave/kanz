@@ -216,7 +216,8 @@ CREATE TABLE machine (
     incoming INTEGER NOT NULL,
     -- When this machine last had everything the main server had.
     synced_at INTEGER,
-    -- The next temporary numbers. They only go up.
+    -- The next temporary numbers. They only go up. An `offline.db` begins at the version itself, and
+    -- its first change has the one after it (R20).
     next_record INTEGER NOT NULL,   -- from 4 000 000 000 001
     next_change INTEGER NOT NULL,   -- from 5 000 000 000 001
     next_version INTEGER NOT NULL   -- from 6 000 000 000 001
@@ -449,8 +450,9 @@ POST /v1/assign
  "made_at": 1797325918, "made_on": "2026-12-15"}
 ```
 
-The answer is the usual one, and so are the refusals. `made_at` and `made_on` are refused from
-anyone but a device, and MCP does not show them. With them the key is taken as it is. Without them
+The answer is the usual one, and so are the refusals. `made_at` and `made_on` come together. They
+are refused from anyone but a device, with `invalid_input`, and no schema shows them: not the one of
+the API, of MCP or of the command line. With them the key is taken as it is. Without them
 the main server puts its own name before it.
 
 The main server looks at a write of a device in this order: the headers above, the key (R13),
@@ -684,14 +686,21 @@ finds what only it has.
   it, so a change made on 31 December and sent on 2 January is in December. Only a day that the main
   server would refuse is corrected: when `made_on` is more than two days after `today` in hello, the
   clock of the copy is wrong, and the change is sent with `at` and `today` of hello.
+- History lists a change by the day it was saved, on every machine. When it was made on another day,
+  it has that day too: "Made Thu 31 Dec". One that was saved as it was made has none, also when it
+  is looked at in another time zone.
 - **R20. Temporary numbers.** On `offline.db` records, changes and versions get numbers from three
   ranges, so that no number can be taken for one of another kind or for a real one. Each is given
-  once. When `offline.db` is made again, every change gets the numbers it had.
+  once. When `offline.db` is made again, every change gets the numbers it had. Its budget has a
+  temporary version before its first change. So a page that follows it finds every version one after
+  the other, and one that still has the version of `kanz.db` starts again.
 - **R21.** No temporary number is sent. When a change is saved, the numbers it made there are paired
   with the ones it made here, in order within each kind. The inputs in the queue keep the temporary
   ones, and the real ones take their place each time an input is planned or sent. Which fields hold
   the number of a record or a change is read from the schemas. A change that still has one without a
-  pair is set aside as `unreadable`.
+  pair is set aside as `unreadable`. So is one with a number of the wrong kind, such as that of a
+  change where a record belongs. A test goes through every operation, and fails on a field that takes
+  a whole number of any size when nobody has said what it is.
 - **R22.** Someone may still have a temporary number after the sync. In every input that comes in, a
   read or a write, it is replaced by the real one. A temporary `based_on` is replaced by the version
   its budget was made from (R49): this may refuse a write that was fine, and never lets one through
@@ -761,8 +770,10 @@ finds what only it has.
   is opened, not when the server swaps to it, and not in the work of each day. The main server adds
   the interest of a month when the month begins, whatever still waits on a copy: a payment that
   comes later leaves it as it is, as when it is entered late on one machine. When a change has a
-  `made_on` in a month that has not begun there yet, it adds the interest up to that month first,
-  after it compared `based_on`.
+  `made_on` in a month that has not begun there yet, it adds the interest up to that month first. That
+  interest is no reason for `stale`, it is saved together with the change, and a change that is
+  refused leaves none. When `made_on` is in a month that is over, the interest of the months since is
+  looked at again after it.
 - **R33. Interest that is only on `offline.db` cannot be changed.** It is added there as on a main
   server, also between two queued changes when that file is made again, so that loans look right,
   and it goes with the file. Nothing in the queue can point to it: to edit it, delete it or put it

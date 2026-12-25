@@ -1,0 +1,590 @@
+//! The day a change was made, for one that another machine of the owner's sends later (R19 and R32
+//! in `docs/architecture/sync.md`).
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use jiff::tz::{Offset, TimeZone};
+use kanz_commands::{ALL, Caller, Clock, Commands, Door, Limits, Who};
+use kanz_core::Date;
+use kanz_ops::{Code, Problem};
+use serde_json::{Value, json};
+
+const DEVICE: Caller = Caller {
+    door: Door::App,
+    who: Who::Device(1),
+};
+
+struct Main {
+    commands: Commands,
+    _folder: tempfile::TempDir,
+}
+
+fn date(text: &str) -> Date {
+    text.parse().unwrap()
+}
+
+impl Main {
+    /// 4 000.00 in a current account and 500.00 in cash on a day, three categories, and a friend who
+    /// owes 800.00.
+    fn on(day: &str) -> Self {
+        Self::within(TimeZone::UTC, day)
+    }
+
+    fn within(zone: TimeZone, day: &str) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let clock = Clock::fixed(zone, 0);
+        clock.set(date(day), 9, 0);
+        let path = folder.path().join("kanz.db");
+        let main = Self {
+            commands: Commands::open(&path, clock, Limits::default()).unwrap(),
+            _folder: folder,
+        };
+        let make = |name: &str, input: Value| {
+            let answer = main.commands.call(name, input, Caller::OWNER);
+            answer.unwrap_or_else(|problem| panic!("{name}: {problem}"));
+        };
+        make(
+            "start_budget",
+            json!({"currency": "MAD", "account": {"name": "Current", "balance": 4000}}),
+        );
+        for input in [
+            json!({"what": "account", "name": "Cash", "kind": "cash", "balance": 500}),
+            json!({"what": "group", "name": "Daily"}),
+            json!({"what": "category", "name": "Food", "group": "Daily"}),
+            json!({"what": "category", "name": "Fun", "group": "Daily"}),
+            json!({"what": "category", "name": "Debt", "group": "Daily"}),
+            json!({"what": "account", "name": "Lent", "balance": 800, "loan": {"kind": "lent"}}),
+        ] {
+            let mut input = input;
+            input["action"] = json!("add");
+            make("manage_setup", input);
+        }
+        main
+    }
+
+    /// A car loan of 1 200.00 with 12 % a year, which is 12.00 for the first month.
+    fn with_interest(self) -> Self {
+        self.done(
+            "manage_setup",
+            json!({
+                "action": "add", "what": "account", "name": "Car loan", "balance": 1200,
+                "loan": {"kind": "interest", "rate": 12, "payment": 200, "category": "Debt"}
+            }),
+        );
+        self
+    }
+
+    fn go_to(&self, day: &str) {
+        self.commands.clock().set(date(day), 9, 0);
+    }
+
+    fn call(&self, caller: Caller, name: &str, input: Value) -> Result<Value, Problem> {
+        let before = self.commands.budget().version;
+        let answer = self.commands.call(name, input, caller);
+        let problems = self.commands.check().unwrap();
+        assert!(problems.is_empty(), "after {name}: {problems:?}");
+        if answer.is_err() {
+            assert_eq!(self.commands.budget().version, before, "{name} is refused");
+        }
+        answer
+    }
+
+    fn done(&self, name: &str, input: Value) -> Value {
+        self.call(Caller::OWNER, name, input)
+            .unwrap_or_else(|problem| panic!("{name}: {problem}"))
+    }
+
+    /// From a device that made it at noon on a day, on Greenwich time.
+    fn later(&self, name: &str, mut input: Value, made_on: &str) -> Result<Value, Problem> {
+        let noon = i64::from(date(made_on).days_since_epoch()) * 86_400 + 43_200;
+        input["made_at"] = json!(noon);
+        input["made_on"] = json!(made_on);
+        self.call(DEVICE, name, input)
+    }
+
+    fn sent(&self, name: &str, input: Value, made_on: &str) -> Value {
+        self.later(name, input, made_on)
+            .unwrap_or_else(|problem| panic!("{name}: {problem}"))
+    }
+
+    /// The interest there is, by its day.
+    fn interest(&self) -> Vec<String> {
+        let found = self.done("find_transactions", json!({"account": "Car loan"}));
+        let all = found["transactions"].as_array().unwrap().iter();
+        let interest = all.filter(|one| one["kind"] == "interest");
+        let mut days: Vec<_> = interest
+            .map(|one| one["date"].as_str().unwrap().to_owned())
+            .collect();
+        days.sort();
+        days
+    }
+}
+
+/// The day of the only transaction an answer has made.
+fn day_of(answer: &Value) -> &str {
+    let made: Vec<_> = answer["patch"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|one| one["entity"] == "transaction")
+        .map(|one| one["after"]["date"].as_str().unwrap())
+        .collect();
+    assert_eq!(made.len(), 1, "{answer}");
+    made[0]
+}
+
+type Before = Vec<(&'static str, Value)>;
+
+/// Each write, and what comes before it. `it` is a transaction that was just added.
+fn writes(it: i64) -> Vec<(&'static str, Value, Before)> {
+    let goal = json!({"category": "Food", "kind": "monthly", "amount": 900});
+    let spent = json!({"amount": 30, "account": "Cash", "title": "Bakery", "category": "Fun"});
+    let purse = json!({
+        "action": "add", "what": "account", "name": "Purse", "kind": "cash", "balance": 40
+    });
+    vec![
+        ("add_transaction", spent, vec![]),
+        (
+            "edit_transaction",
+            json!({"transaction": it, "amount": 40}),
+            vec![],
+        ),
+        ("delete_transaction", json!({"transaction": it}), vec![]),
+        (
+            "restore_transaction",
+            json!({"transaction": it}),
+            vec![("delete_transaction", json!({"transaction": it}))],
+        ),
+        (
+            "set_category",
+            json!({"transactions": [it], "category": "Food"}),
+            vec![],
+        ),
+        (
+            "transfer",
+            json!({"from": "Current", "to": "Cash", "amount": 50}),
+            vec![],
+        ),
+        ("assign", json!({"category": "Food", "add": 100}), vec![]),
+        (
+            "move_money",
+            json!({"from": "Food", "to": "Fun", "amount": 20}),
+            vec![],
+        ),
+        ("fund_targets", json!({}), vec![("set_goal", goal)]),
+        ("cover_overspending", json!({}), vec![]),
+        (
+            "set_goal",
+            json!({"category": "Food", "amount": 600, "by": "2029-06"}),
+            vec![],
+        ),
+        ("pin_category", json!({"category": "Food"}), vec![]),
+        ("set_note", json!({"text": "Ask first"}), vec![]),
+        (
+            "reconcile",
+            json!({"account": "Cash", "balance": 480, "adjust": true}),
+            vec![],
+        ),
+        (
+            "record_loan_payment",
+            json!({"loan": "Lent", "amount": 100}),
+            vec![],
+        ),
+        (
+            "set_loan",
+            json!({"loan": "Lent", "who": "Somebody"}),
+            vec![],
+        ),
+        ("manage_setup", purse, vec![]),
+        ("update_settings", json!({"currency": "EUR"}), vec![]),
+        ("undo", json!({}), vec![]),
+        ("redo", json!({}), vec![("undo", json!({}))]),
+    ]
+}
+
+/// What a write does is the same, whether it is sent on the day it was made or on another one: the
+/// last day of a month, of a year and of February in a leap year, before and after it here.
+#[test]
+fn a_change_does_what_it_did_on_its_own_day() {
+    let tried: BTreeSet<_> = writes(0).iter().map(|(name, ..)| *name).collect();
+    let all = ALL.iter().filter(|one| one.writes()).map(|one| one.name());
+    // Without a budget there is nothing to send to: a copy has one from its first day.
+    let all: BTreeSet<_> = all.filter(|name| *name != "start_budget").collect();
+    assert_eq!(tried, all, "every write is tried here");
+    for (made_on, here) in [
+        ("2026-12-31", "2027-01-02"),
+        ("2027-01-01", "2026-12-31"),
+        ("2027-01-31", "2027-02-20"),
+        ("2028-02-29", "2028-03-01"),
+        ("2028-03-01", "2028-02-28"),
+        ("2027-04-30", "2027-04-30"),
+    ] {
+        let (own, other) = (Main::on("2026-12-01"), Main::on("2026-12-01"));
+        for at in 0..tried.len() {
+            let both = |name: &str, input: Value| {
+                let answers = [&own, &other].map(|main| {
+                    main.go_to(made_on);
+                    main.done(name, input.clone())
+                });
+                assert_eq!(answers[0], answers[1], "{name}");
+                answers[0]["record"].as_i64()
+            };
+            let spent = json!({
+                "amount": 30, "account": "Cash", "title": "Bakery", "category": "Fun"
+            });
+            let it = both("add_transaction", spent).unwrap();
+            let (name, mut input, before) = writes(it).swap_remove(at);
+            for (name, input) in before {
+                both(name, input);
+            }
+            input["patch"] = json!(true);
+            let expected = own.done(name, input.clone());
+            other.go_to(here);
+            let answer = other.sent(name, input, made_on);
+            assert_eq!(
+                answer, expected,
+                "{name} made on {made_on} and saved on {here}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_change_made_on_31_december_and_sent_on_2_january_is_in_december() {
+    let main = Main::on("2026-12-31");
+    main.go_to("2027-01-02");
+    let input = json!({
+        "amount": 30, "account": "Cash", "title": "Bakery", "category": "Fun", "patch": true
+    });
+    assert_eq!(
+        day_of(&main.sent("add_transaction", input, "2026-12-31")),
+        "2026-12-31"
+    );
+    main.sent(
+        "assign",
+        json!({"category": "Food", "add": 70}),
+        "2026-12-31",
+    );
+    let assigned = |month: &str| {
+        let month = main.done("get_month", json!({"month": month}));
+        month["assigned"]["milli"].as_i64().unwrap()
+    };
+    assert_eq!((assigned("2026-12"), assigned("2027-01")), (70_000, 0));
+}
+
+/// The year begins 26 hours earlier at one end of the world than at the other.
+#[test]
+fn a_change_from_another_time_zone_keeps_its_day() {
+    let (first, last) = (Offset::constant(14), Offset::constant(-12));
+    let input = json!({"amount": 5, "account": "Cash", "title": "Bakery", "patch": true});
+    let send = |main: &Main, from: &Clock| {
+        let now = from.now();
+        let mut input = input.clone();
+        input["made_at"] = json!(now.at);
+        input["made_on"] = json!(now.today);
+        // It takes a while to get here.
+        let clock = main.commands.clock();
+        let there = clock.date(now.at);
+        let time = clock.time(now.at);
+        let (hour, minute) = time.split_once(':').unwrap();
+        clock.set(
+            there,
+            hour.parse().unwrap(),
+            minute.parse::<u8>().unwrap() + 1,
+        );
+        main.call(DEVICE, "add_transaction", input).unwrap()
+    };
+    let ahead = Clock::fixed(TimeZone::fixed(first), 0);
+    ahead.set(date("2027-01-01"), 1, 0);
+    let main = Main::within(TimeZone::fixed(last), "2026-12-30");
+    assert_eq!(day_of(&send(&main, &ahead)), "2027-01-01");
+    assert_eq!(main.commands.clock().now().today, date("2026-12-30"));
+
+    let behind = Clock::fixed(TimeZone::fixed(last), 0);
+    behind.set(date("2026-12-30"), 23, 0);
+    let main = Main::within(TimeZone::fixed(first), "2026-12-30");
+    assert_eq!(day_of(&send(&main, &behind)), "2026-12-30");
+    assert_eq!(main.commands.clock().now().today, date("2027-01-01"));
+}
+
+#[test]
+fn a_change_of_1_january_is_saved_on_31_december_and_one_of_3_january_is_refused() {
+    let main = Main::on("2026-12-31");
+    let input = json!({"amount": 5, "account": "Cash", "title": "Bakery", "patch": true});
+    for day in ["2027-01-01", "2027-01-02"] {
+        assert_eq!(
+            day_of(&main.sent("add_transaction", input.clone(), day)),
+            day
+        );
+    }
+    for name in ["add_transaction", "undo"] {
+        let input = if name == "undo" {
+            json!({})
+        } else {
+            input.clone()
+        };
+        let refused = main.later(name, input, "2027-01-03").unwrap_err();
+        assert_eq!(refused.code, Code::InvalidInput);
+        assert_eq!(
+            refused.message,
+            "This was made on 2027-01-03, and here it is 2026-12-31. The clock of one of the two is \
+             wrong."
+        );
+    }
+    let list = main.done("list_changes", json!({"month": "2026-12", "limit": 2}));
+    let (later, first) = (&list["changes"][0], &list["changes"][1]);
+    assert_eq!(
+        (&first["date"], &first["day"]),
+        (&json!("2026-12-31"), &json!("Today"))
+    );
+    assert_eq!(
+        first["made"],
+        json!({"date": "2027-01-01", "text": "Made Fri 1 Jan 2027"})
+    );
+    assert_eq!(later["made"]["date"], "2027-01-02");
+}
+
+/// History says when it was saved, and when it was made if that was another day.
+#[test]
+fn history_has_both_days_when_they_differ() {
+    let main = Main::on("2026-12-31");
+    main.go_to("2027-01-02");
+    let input = json!({"amount": 30, "account": "Cash", "title": "Bakery"});
+    let looked = |change: &Value| {
+        let detail = main.done("get_change", json!({"change": change["change"]}));
+        let words = detail["words"].as_str().unwrap().to_owned();
+        (detail["change"].clone(), words)
+    };
+    let (one, words) = looked(&main.sent("add_transaction", input.clone(), "2026-12-31"));
+    assert_eq!(
+        (&one["date"], &one["day"]),
+        (&json!("2027-01-02"), &json!("Today"))
+    );
+    assert_eq!(
+        one["made"],
+        json!({"date": "2026-12-31", "text": "Made Thu 31 Dec 2026"})
+    );
+    assert!(
+        words.ends_with(" Today at 09:00. Made Thu 31 Dec 2026."),
+        "{words}"
+    );
+    let (one, words) = looked(&main.sent("add_transaction", input.clone(), "2027-01-01"));
+    assert_eq!(one["made"]["text"], "Made yesterday");
+    assert!(
+        words.ends_with(" Today at 09:00. Made yesterday."),
+        "{words}"
+    );
+    // On the same day, and for whoever is no device, there is nothing to tell.
+    for answer in [
+        main.sent("add_transaction", input.clone(), "2027-01-02"),
+        main.done("add_transaction", input),
+    ] {
+        let (one, words) = looked(&answer);
+        assert!(!one.as_object().unwrap().contains_key("made"), "{one}");
+        assert!(words.ends_with(" Today at 09:00."), "{words}");
+    }
+    // Undone another day, it was still made on its own.
+    main.go_to("2027-01-04");
+    let first = main.done("list_changes", json!({"limit": 4}))["changes"][3].clone();
+    assert_eq!(first["made"]["text"], "Made Thu 31 Dec 2026");
+    main.done("undo", json!({"change": first["id"], "choice": null}));
+    let (undone, _) = looked(&json!({"change": first["id"]}));
+    assert_eq!(
+        (&undone["undone"], &undone["made"]),
+        (&json!(true), &first["made"])
+    );
+}
+
+#[test]
+fn only_a_device_says_when_a_change_was_made() {
+    let main = Main::on("2026-12-15");
+    let who = |door, who| Caller { door, who };
+    let input = json!({"amount": 5, "account": "Cash", "title": "Bakery"});
+    let with = |fields: Value| {
+        let mut input = input.clone();
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        input
+    };
+    let (at, on) = (
+        json!({"made_at": 1_797_325_918}),
+        json!({"made_on": "2026-12-15"}),
+    );
+    let both = json!({"made_at": 1_797_325_918, "made_on": "2026-12-15"});
+    let neither = json!({"made_at": null, "made_on": null});
+    for caller in [
+        Caller::OWNER,
+        who(Door::Mcp, Who::Assistant(2)),
+        who(Door::Api, Who::Script(3)),
+    ] {
+        for fields in [&at, &on, &both] {
+            for dry_run in [false, true] {
+                let mut input = with(fields.clone());
+                input["dry_run"] = json!(dry_run);
+                let refused = main.call(caller, "add_transaction", input).unwrap_err();
+                assert_eq!(refused.code, Code::InvalidInput);
+                assert!(
+                    refused.message.starts_with("Only another device"),
+                    "{refused}"
+                );
+            }
+            for name in ["undo", "redo"] {
+                let refused = main.call(caller, name, fields.clone()).unwrap_err();
+                assert!(
+                    refused.message.starts_with("Only another device"),
+                    "{refused}"
+                );
+            }
+        }
+        main.call(caller, "add_transaction", with(neither.clone()))
+            .unwrap();
+        main.call(caller, "add_transaction", input.clone()).unwrap();
+    }
+    // A device gives both or neither.
+    for fields in [at, on] {
+        let refused = main
+            .call(DEVICE, "add_transaction", with(fields))
+            .unwrap_err();
+        assert_eq!(refused.message, "made_at and made_on come together.");
+    }
+    main.call(DEVICE, "add_transaction", input.clone()).unwrap();
+    // Nobody is told of the two.
+    for one in ALL.iter() {
+        let fields = one.input_schema()["properties"].to_string();
+        assert!(!fields.contains("made_"), "{}", one.name());
+    }
+}
+
+/// R32: the interest up to the month comes first, once, and only with the change.
+#[test]
+fn the_interest_of_a_month_that_has_not_begun_here_comes_first() {
+    let main = Main::on("2026-12-01").with_interest();
+    main.go_to("2026-12-31");
+    main.done("get_overview", json!({}));
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let tells = Arc::clone(&told);
+    let tell = move |one: Arc<kanz_commands::Published>| {
+        tells.lock().unwrap().push((one.version, one.did.clone()));
+    };
+    main.commands.follow(tell);
+    let version = main.commands.budget().version;
+    let pay = json!({"loan": "Car loan", "amount": 200, "patch": true});
+
+    // Neither a dry run nor a refusal leaves any.
+    let mut dry = pay.clone();
+    dry["dry_run"] = json!(true);
+    let dry = main.sent("record_loan_payment", dry, "2027-01-01");
+    let refused = main.later(
+        "assign",
+        json!({"category": "Nowhere", "add": 5}),
+        "2027-01-01",
+    );
+    assert_eq!(refused.unwrap_err().code, Code::NotFound);
+    assert_eq!(
+        (main.commands.budget().version, &dry["version"]),
+        (version, &json!(version))
+    );
+    assert_eq!(main.interest(), [""; 0]);
+    assert!(told.lock().unwrap().is_empty());
+
+    // It is no change of anybody else, though it touched the same loan.
+    let mut based = pay.clone();
+    based["based_on"] = json!(version);
+    let paid = main.sent("record_loan_payment", based, "2027-01-01");
+    assert_eq!(
+        (&paid["did"], &paid["effect"]),
+        (&dry["did"], &dry["effect"])
+    );
+    assert_eq!(paid["version"], version + 2);
+    assert_eq!(main.interest(), ["2027-01-01"]);
+    let said: Vec<_> = told.lock().unwrap().drain(..).collect();
+    assert_eq!(
+        said.iter().map(|one| one.0).collect::<Vec<_>>(),
+        [version + 1, version + 2]
+    );
+    assert!(said[0].1.starts_with("Interest of 12.00"), "{said:?}");
+
+    // There is none again: not with the next change, not when its terms change on a day before, and
+    // not when the month begins here.
+    main.sent("record_loan_payment", pay, "2027-01-02");
+    main.done("set_loan", json!({"loan": "Car loan", "kind": "flexible"}));
+    main.done(
+        "set_loan",
+        json!({"loan": "Car loan", "kind": "interest", "rate": 12}),
+    );
+    main.go_to("2027-01-01");
+    assert_eq!(main.interest(), ["2027-01-01"]);
+    main.go_to("2027-02-01");
+    assert_eq!(main.interest(), ["2027-01-01", "2027-02-01"]);
+}
+
+/// What somebody else changed since is still in the way.
+#[test]
+fn a_change_of_the_next_month_is_compared_before_its_interest() {
+    let main = Main::on("2026-12-01").with_interest();
+    main.go_to("2026-12-31");
+    let version = main.commands.budget().version;
+    main.done("set_loan", json!({"loan": "Car loan", "payment": 300}));
+    let mine = json!({"loan": "Car loan", "payment": 250, "based_on": version});
+    let refused = main.later("set_loan", mine, "2027-01-01").unwrap_err();
+    assert_eq!(refused.code, Code::Stale);
+    let said: Vec<_> = refused.changes.iter().map(|one| one.did.as_str()).collect();
+    assert_eq!(said, ["Changed the payment of Car loan to 300.00 a month"]);
+    assert_eq!(main.interest(), [""; 0]);
+}
+
+/// A loan that began in December has interest in January, also when it is told of in January.
+#[test]
+fn a_change_of_a_month_that_is_over_brings_the_interest_since() {
+    let main = Main::on("2026-12-31");
+    main.go_to("2027-02-02");
+    main.done("get_overview", json!({}));
+    let loan = json!({
+        "action": "add", "what": "account", "name": "Car loan", "balance": 1200,
+        "loan": {"kind": "interest", "rate": 12, "payment": 200, "category": "Debt"}
+    });
+    main.sent("manage_setup", loan, "2026-12-31");
+    let version = main.commands.budget().version;
+    assert_eq!(main.interest(), ["2027-01-01", "2027-02-01"]);
+    assert_eq!(
+        main.commands.budget().version,
+        version,
+        "it did not wait for the next request"
+    );
+}
+
+#[test]
+fn an_undo_that_is_sent_later_is_of_its_own_day_too() {
+    let main = Main::on("2026-12-30");
+    let spent = main.done(
+        "add_transaction",
+        json!({"amount": 30, "account": "Cash", "title": "Bakery", "category": "Fun"}),
+    );
+    // Reconciled, it can only be taken back with a balancing change.
+    main.done("reconcile", json!({"account": "Cash", "balance": 470}));
+    main.go_to("2027-01-02");
+    let undo = json!({"change": spent["change"], "choice": "balance", "patch": true});
+    let undone = main.sent("undo", undo, "2026-12-31");
+    let days: Vec<_> = undone["patch"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|one| one["entity"] == "transaction" && one["before"].is_null())
+        .map(|one| one["after"]["date"].as_str().unwrap())
+        .collect();
+    assert_eq!(days, ["2026-12-31"], "{undone}");
+}
+
+/// Sent again on a later day, it answers with what it did the first time.
+#[test]
+fn a_change_that_is_sent_twice_is_done_once() {
+    let main = Main::on("2026-12-31");
+    let input =
+        json!({"amount": 5, "account": "Cash", "title": "Bakery", "idempotency_key": "a/1"});
+    let first = main.sent("add_transaction", input.clone(), "2027-01-01");
+    main.go_to("2027-01-05");
+    assert_eq!(main.sent("add_transaction", input, "2027-01-01"), first);
+}

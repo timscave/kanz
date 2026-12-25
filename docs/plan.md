@@ -51,6 +51,7 @@ categories, 15 goals, 3 loans), held by tests in CI.
 | A write, from the key press to the confirmed result on screen | 100 ms; the change itself is drawn in the next frame |
 | Opening the budget and answering the first request | 250 ms |
 | A six-month spending report | 50 ms |
+| Changing to another budget file that is open | 50 ms |
 | Lists of transactions and changes | only the lines in view are drawn |
 
 A timing test passes when one of three tries is within its budget. On a machine that is busy it uses
@@ -119,8 +120,8 @@ requirement or what it waits for. "Web app" in the reference is the desktop app 
 | ID | Requirement | Priority | Where |
 |---|---|---|---|
 | FR-G1 | Every change is a change set with its inverse; any change can be undone and redone | must | #10 |
-| FR-G2 | Some actions are never possible through MCP or an API token: passkeys, recovery code, connections, tokens, full export, deleting the budget. They are not in the command registry; only the signed-in web app and the admin CLI have them | must | #23 |
-| FR-G3 | Limits in kanz.toml: amount per call, rows per bulk change, calls per hour; over a limit the agent is told to use the app | must | #23 |
+| FR-G2 | Whatever a person can do in the app, the assistant on their computer can do over MCP and a script with `kanz`. An operation says at which doors it is, with a reason where one lacks it, and a test compares them with what the page asks. The token of a script never opens connections, tokens, checks, copies or the export. The command line alone has device tokens, promoting a server and restoring a copy. Nothing deletes the budget | must | #23, #109 |
+| FR-G3 | Limits in kanz.toml for the token of a script: amount per call, rows per bulk change, calls per hour; over a limit it is told to use the app. The assistant on the owner's computer has none, because every change can be undone, unless the owner sets some under `[assistant]`; then the refusal says where they are | must | #23, #109 |
 | FR-G4 | Connections can be revoked from Settings → Security or with kanz connections revoke | must | #23, #40 |
 | FR-G5 | Every workflow passes the state machine checks: no dead ends, a way back from every risky change, no state only an agent can leave | must | #16 |
 

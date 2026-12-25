@@ -15,7 +15,7 @@ export interface Follower {
   /** The data of a change, as it came. */
   readonly change: (data: string) => void;
   readonly day: (today: string) => void;
-  /** The version is too old: load the snapshot again. The stream has ended. */
+  /** The version is too old, or of another file: load the snapshot again. The stream has ended. */
   readonly restart: () => void;
 }
 
@@ -59,11 +59,15 @@ const LONGEST_WAIT = 4000;
 export const waitBefore = (tries: number): number =>
   Math.min(FIRST_WAIT * 2 ** Math.max(0, tries - 1), LONGEST_WAIT);
 
+/** Which opening of a budget file the snapshot was of: the server may change to another file. */
+let opened = "";
+
 /** `kanz serve`, at the address the page came from. Whoever hosts the page adds the token (D4). */
 export const httpServer: Server = {
   async snapshot() {
     const response = await fetch("/v1/snapshot");
     if (!response.ok) throw new Error(`The budget cannot be loaded: ${response.status}`);
+    opened = response.headers.get("kanz-opened") ?? "";
     return new Uint8Array(await response.arrayBuffer());
   },
 
@@ -86,12 +90,13 @@ export const httpServer: Server = {
 
   follow(after, follower) {
     let version = after;
+    const file = opened && `&opened=${opened}`;
     let tries = 0;
     let source: EventSource;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const open = () => {
-      source = new EventSource(`/v1/events?after=${version}`);
+      source = new EventSource(`/v1/events?after=${version}${file}`);
       source.onopen = () => {
         tries = 0;
         follower.connected(true);

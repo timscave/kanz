@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::Server;
@@ -15,21 +16,25 @@ const READ: Duration = Duration::from_millis(5);
 const WRITE: Duration = Duration::from_millis(10);
 const REPORT: Duration = Duration::from_millis(50);
 const OPEN: Duration = Duration::from_millis(250);
+const SWAP: Duration = Duration::from_millis(50);
 
 /// The best median of three tries: a busy machine slows one of them, not all.
 fn measured(what: &str, budget: Duration, mut run: impl FnMut()) {
+    measured_by(what, budget, || {
+        let start = Instant::now();
+        run();
+        start.elapsed()
+    });
+}
+
+/// The same, for a run that says itself how long the part took that counts.
+fn measured_by(what: &str, budget: Duration, mut run: impl FnMut() -> Duration) {
     // A busy machine gets the loose bound. CI asks for the strict one.
     let strict = std::env::var_os("KANZ_REQUIRE_TIME_BUDGETS").is_some();
     let bound = if strict { budget } else { budget * 5 };
     let mut best = Duration::MAX;
     for _ in 0..3 {
-        let mut runs: Vec<_> = (0..9)
-            .map(|_| {
-                let start = Instant::now();
-                run();
-                start.elapsed()
-            })
-            .collect();
+        let mut runs: Vec<_> = (0..9).map(|_| run()).collect();
         runs.sort();
         best = best.min(runs[runs.len() / 2]);
         if best <= bound {
@@ -118,4 +123,20 @@ fn the_server_is_fast_on_five_years() {
             server.send(method, path, body);
         });
     }
+
+    // Last, since it leaves another file. Between two copies, each with a write that is still in
+    // SQLite's log, and with a client that follows.
+    let other = path.with_file_name("other.db");
+    kanz_store::copy_file(&path, &other).unwrap();
+    let mut files = [&copy, &other].into_iter().cycle();
+    measured_by("changing to another file", SWAP, || {
+        let next = Commands::open(files.next().unwrap(), clock(), Limits::default()).unwrap();
+        server.send("POST", "/v1/assign", &assign);
+        let events = server.follow(None);
+        let start = Instant::now();
+        server.swap(Arc::new(next)).unwrap();
+        let took = start.elapsed();
+        assert_eq!(events.last().unwrap().name, "restart");
+        took
+    });
 }

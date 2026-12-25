@@ -7,7 +7,7 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 /** A server whose process the test ends. */
 class FakeServer implements Server {
-  readonly info = { pid: 1, url: "http://127.0.0.1:1", token: "t" };
+  readonly info = { pid: 1, url: "http://127.0.0.1:1", token: "t", version: "1.0.0" };
   readonly owned = true;
   stopped = false;
   answers = true;

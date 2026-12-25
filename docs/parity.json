@@ -1,182 +1,462 @@
 [
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "get_overview",
     "route": "GET /v1/overview"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "get_month",
     "route": "GET /v1/months/{month}"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "get_category",
     "route": "GET /v1/categories/{category}"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "list_goals",
     "route": "GET /v1/goals"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "get_loan",
     "route": "GET /v1/loans/{loan}"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "spending_report",
     "route": "GET /v1/reports/spending"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "income_report",
     "route": "GET /v1/reports/income"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "get_settings",
     "route": "GET /v1/settings"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "get_setup",
     "route": "GET /v1/setup"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "search",
     "route": "GET /v1/search"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "list_titles",
     "route": "GET /v1/titles"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "find_transactions",
     "route": "GET /v1/transactions"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "list_changes",
     "route": "GET /v1/changes"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "get_change",
     "route": "GET /v1/changes/{change}"
   },
   {
+    "doors": [
+      "mcp",
+      "cli"
+    ],
     "kind": "read",
     "name": "explain",
+    "not_at": {
+      "app": "A screen has the transactions and the changes beside each figure."
+    },
     "route": "GET /v1/explain"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "add_transaction",
     "route": "POST /v1/transactions"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "edit_transaction",
     "route": "PATCH /v1/transactions/{transaction}"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "destructive",
     "name": "delete_transaction",
     "route": "DELETE /v1/transactions/{transaction}"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "restore_transaction",
     "route": "POST /v1/transactions/{transaction}/restore"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "set_category",
     "route": "POST /v1/transactions/category"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "transfer",
     "route": "POST /v1/transfers"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "assign",
     "route": "POST /v1/assign"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "move_money",
     "route": "POST /v1/move-money"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "fund_targets",
     "route": "POST /v1/months/{month}/fund-targets"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "cover_overspending",
     "route": "POST /v1/months/{month}/cover-overspending"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "set_goal",
     "route": "PUT /v1/categories/{category}/goal"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "pin_category",
     "route": "PUT /v1/categories/{category}/pin"
   },
   {
+    "doors": [
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "set_note",
+    "not_at": {
+      "app": "No screen has notes yet."
+    },
     "route": "PUT /v1/note"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "reconcile",
     "route": "POST /v1/accounts/{account}/reconcile"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "record_loan_payment",
     "route": "POST /v1/loans/{loan}/payments"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "set_loan",
     "route": "PATCH /v1/loans/{loan}"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "manage_setup",
     "route": "POST /v1/setup"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "update_settings",
     "route": "PATCH /v1/settings"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "start_budget",
     "route": "POST /v1/start"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "undo",
     "route": "POST /v1/undo"
   },
   {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "write",
     "name": "redo",
     "route": "POST /v1/redo"
+  },
+  {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
+    "kind": "read",
+    "name": "get_status",
+    "route": "GET /v1/admin/status"
+  },
+  {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
+    "kind": "write",
+    "name": "add_connection",
+    "route": "POST /v1/admin/connections"
+  },
+  {
+    "doors": [
+      "app",
+      "cli"
+    ],
+    "kind": "write",
+    "name": "connect_assistant",
+    "not_at": {
+      "mcp": "An assistant that asks is connected, and one that was cut off must not let itself in again."
+    },
+    "route": "POST /v1/admin/assistant"
+  },
+  {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
+    "kind": "destructive",
+    "name": "revoke_connection",
+    "route": "DELETE /v1/admin/connections/{connection}"
+  },
+  {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
+    "kind": "write",
+    "name": "check_books",
+    "route": "POST /v1/admin/check"
+  },
+  {
+    "doors": [
+      "mcp",
+      "cli"
+    ],
+    "kind": "write",
+    "name": "make_backup",
+    "not_at": {
+      "app": "A copy is made each day by itself."
+    },
+    "route": "POST /v1/admin/backups"
+  },
+  {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
+    "kind": "write",
+    "name": "export_budget",
+    "route": "POST /v1/admin/export"
+  },
+  {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
+    "kind": "write",
+    "name": "open_backups",
+    "route": "POST /v1/admin/backups/open"
+  },
+  {
+    "doors": [
+      "mcp",
+      "cli"
+    ],
+    "kind": "read",
+    "name": "get_admin_log",
+    "not_at": {
+      "app": "Settings has what stands now: the apps, the last check and the copies."
+    },
+    "route": "GET /v1/admin/log"
   }
 ]

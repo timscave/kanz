@@ -1,10 +1,11 @@
 //! The data directory: where it is, what is in it, and who has it.
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use kanz_api::client::{Address, answers};
+use kanz_commands::SETTINGS_FILE;
 use kanz_ops::Problem;
 
 use crate::stop::{Stop, failed};
@@ -18,23 +19,26 @@ pub(crate) struct Lock {
 }
 
 impl Place {
-    /// The folder that was asked for, or the one of the environment, or the usual one.
+    /// The folder that was asked for, or the one of the environment, or the usual one. It is a whole
+    /// path: the server names its files to clients that were started in another folder.
     pub(crate) fn find(asked: Option<&Path>) -> Result<Self, Problem> {
         let from = |name: &str| {
             std::env::var_os(name)
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
         };
-        asked
+        let folder = asked
             .map(Path::to_owned)
             .or_else(|| from("KANZ_DATA_DIR"))
             .or_else(|| from("XDG_DATA_HOME").map(|data| data.join("kanz")))
             .or_else(|| from("HOME").map(|home| home.join(".local/share/kanz")))
-            .map(Self)
             .ok_or_else(|| {
                 Problem::invalid("There is no home folder to keep the budget in.")
                     .next("Say where with --data-dir.")
-            })
+            })?;
+        std::path::absolute(&folder)
+            .map(Self)
+            .map_err(|error| failed(format!("{} cannot be used", folder.display()), error))
     }
 
     pub(crate) fn folder(&self) -> &Path {
@@ -46,7 +50,7 @@ impl Place {
     }
 
     pub(crate) fn settings(&self) -> PathBuf {
-        self.0.join("kanz.toml")
+        self.0.join(SETTINGS_FILE)
     }
 
     pub(crate) fn backups(&self) -> PathBuf {
@@ -74,12 +78,30 @@ impl Place {
 
     /// The server that has this budget.
     pub(crate) fn server(&self) -> Option<Address> {
-        self.address().filter(|address| answers(&address.url))
+        self.address().filter(answers)
+    }
+
+    fn lock_file(&self) -> PathBuf {
+        self.0.join("kanz.lock")
+    }
+
+    /// Whether the process of this number has the lock file open, as every server does. In a
+    /// container a server may have another number than the one it is known by here.
+    pub(crate) fn is_open_in(&self, pid: u32) -> bool {
+        let Ok(lock) = std::fs::metadata(self.lock_file()) else {
+            return false;
+        };
+        let Ok(open) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+            return false;
+        };
+        open.flatten()
+            .filter_map(|file| std::fs::metadata(file.path()).ok())
+            .any(|file| (file.dev(), file.ino()) == (lock.dev(), lock.ino()))
     }
 
     /// Takes the budget. `None` when another process has it.
     pub(crate) fn try_lock(&self) -> Result<Option<Lock>, Problem> {
-        let path = self.0.join("kanz.lock");
+        let path = self.lock_file();
         let fault = |error| failed(format!("{} cannot be locked", path.display()), error);
         let file = OpenOptions::new()
             .create(true)

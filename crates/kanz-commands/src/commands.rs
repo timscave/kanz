@@ -1,7 +1,7 @@
 //! Runs the operations on one budget: reads side by side, writes one at a time.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use kanz_core::{Budget, Change, Date, Id, Snapshot};
 use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
@@ -27,14 +27,46 @@ use crate::{Clock, Door, Envelope, Limits, NextStep, SqlLedger, WriteResult, pro
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Caller {
     pub door: Door,
-    /// The connected app. The limits hold for it. The owner has none.
-    pub connection: Option<Id>,
+    pub who: Who,
+}
+
+/// Whose token it is. This, and not the door a client says it is, decides what it may do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    Owner,
+    /// The assistant on the owner's computer, by the number of its connection.
+    Assistant(Id),
+    /// Any other connected app, by its number.
+    Script(Id),
+}
+
+impl Who {
+    /// A connected app. A kind this version does not know may do the least.
+    pub fn of(one: &Connected) -> Self {
+        match one.kind.as_str() {
+            "mcp" => Self::Assistant(one.id),
+            _ => Self::Script(one.id),
+        }
+    }
+
+    /// Whether it may see and revoke connections of a kind. An assistant has the ones it knows: any
+    /// other, like another machine of the owner's, is for the owner alone.
+    pub(crate) fn reaches(self, kind: &str) -> bool {
+        self == Self::Owner || matches!(kind, "mcp" | "token")
+    }
+
+    pub fn connection(self) -> Option<Id> {
+        match self {
+            Self::Owner => None,
+            Self::Assistant(id) | Self::Script(id) => Some(id),
+        }
+    }
 }
 
 impl Caller {
     pub const OWNER: Self = Self {
         door: Door::App,
-        connection: None,
+        who: Who::Owner,
     };
 }
 
@@ -95,7 +127,7 @@ pub struct Commands {
     store: Mutex<Store>,
     /// The latest version, for reads while a write runs.
     latest: RwLock<Latest>,
-    follower: OnceLock<Follower>,
+    follower: RwLock<Option<Follower>>,
     /// The day interest was last looked at.
     looked: Mutex<Option<Date>>,
     /// One copy of the file is made at a time.
@@ -114,6 +146,8 @@ const READERS_KEPT: usize = 4;
 /// The most changes a client catches up on one by one.
 const MOST_MISSED: u32 = 500;
 const HOUR: i64 = 3600;
+/// Beside the budget. The server reads the limits there.
+pub const SETTINGS_FILE: &str = "kanz.toml";
 
 pub(crate) fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
@@ -141,7 +175,7 @@ impl Commands {
             }),
             store: Mutex::new(store),
             readers: Mutex::new(Vec::new()),
-            follower: OnceLock::new(),
+            follower: RwLock::new(None),
             looked: Mutex::new(None),
             copying: Mutex::new(()),
         })
@@ -159,9 +193,21 @@ impl Commands {
         *self.limits.read().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Tells about every change once, in the order of their versions. Only the first call counts.
+    /// Tells about every change once, in the order of their versions. There is one follower, and
+    /// another takes its place.
     pub fn follow(&self, follower: impl Fn(Arc<Published>) + Send + Sync + 'static) {
-        let _ = self.follower.set(Box::new(follower));
+        let mut following = self
+            .follower
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *following = Some(Box::new(follower));
+    }
+
+    /// Does now what the first request would wait for, and finds out whether the file can be read:
+    /// for a budget that is about to be served.
+    pub fn ready(&self) -> Result<(), Problem> {
+        self.new_day()?;
+        self.reading(|_| Ok(()))
     }
 
     pub fn budget(&self) -> Arc<Budget> {
@@ -349,10 +395,7 @@ impl Commands {
             if plan.changes.is_empty() {
                 return Err(Problem::refused("Nothing changes."));
             }
-            if caller.connection.is_some() {
-                let made = made(&store, caller, now.at)?;
-                self.limits().check(&plan.changes, made, &context)?;
-            }
+            self.within_limits(&store, caller, &plan.changes, now.at, &context)?;
             plan
         };
         let after = store.preview(&plan.changes).map_err(problem)?;
@@ -403,6 +446,42 @@ impl Commands {
         })
     }
 
+    /// Refuses what is over a limit of who asks. The owner has none.
+    fn within_limits(
+        &self,
+        store: &Store,
+        caller: Caller,
+        changes: &[Change],
+        at: i64,
+        context: &Context<'_>,
+    ) -> Result<(), Problem> {
+        let Some(connection) = caller.who.connection() else {
+            return Ok(());
+        };
+        let limits = self.limits();
+        let (limit, name, next) = match caller.who {
+            Who::Assistant(_) => {
+                let settings = self.path.with_file_name(SETTINGS_FILE);
+                let next = format!(
+                    "The person can make the change in the app, or change the limit under \
+                     [assistant] in {}, which Kanz reads when it starts.",
+                    settings.display()
+                );
+                (limits.assistant, "The assistant", next)
+            }
+            _ => {
+                let next = "Make the change in the app.".to_owned();
+                (limits.scripts, "A connected app", next)
+            }
+        };
+        // Counted only where it matters.
+        let made = match limit.changes_an_hour {
+            Some(_) => log::made_since(store.connection(), connection, at - HOUR),
+            None => Ok(0),
+        };
+        limit.check(name, &next, changes, made.map_err(problem)?, context)
+    }
+
     fn undo_or_redo(&self, name: &str, mut input: Value, caller: Caller) -> Result<Value, Problem> {
         let undo = name == "undo";
         let envelope = Envelope::take(&mut input)?;
@@ -447,8 +526,7 @@ impl Commands {
         }
         .map_err(problem)?;
         let before = store.budget();
-        if caller.connection.is_some() {
-            let made = made(&store, caller, now.at)?;
+        {
             let ledger = SqlLedger(store.connection());
             let context = Context {
                 budget: &before,
@@ -456,7 +534,7 @@ impl Commands {
                 today: now.today,
                 next_id: store.next_id(),
             };
-            self.limits().check(&outcome.changes, made, &context)?;
+            self.within_limits(&store, caller, &outcome.changes, now.at, &context)?;
         }
         let mut notes = Vec::new();
         let others = &outcome.heads[..outcome.heads.len().saturating_sub(1)];
@@ -520,7 +598,8 @@ impl Commands {
                 Arc::make_mut(&mut latest.register).apply(&one.changes);
                 latest.budget = one.budget;
             }
-            if let Some(follower) = self.follower.get() {
+            let following = self.follower.read().unwrap_or_else(PoisonError::into_inner);
+            if let Some(follower) = &*following {
                 follower(Arc::new(Published {
                     version: one.version,
                     change: one.change,
@@ -580,7 +659,7 @@ impl Commands {
             };
             let caller = Caller {
                 door: Door::Budget,
-                connection: None,
+                who: Who::Owner,
             };
             let envelope = Envelope::default();
             let act = act(
@@ -662,13 +741,6 @@ impl Commands {
     }
 }
 
-/// How often the connected app wrote in the last hour.
-fn made(store: &Store, caller: Caller, at: i64) -> Result<u32, Problem> {
-    caller.connection.map_or(Ok(0), |connection| {
-        log::made_since(store.connection(), connection, at - HOUR).map_err(problem)
-    })
-}
-
 /// What the log keeps about one time a change is applied.
 fn act(
     at: i64,
@@ -682,7 +754,7 @@ fn act(
         .map_err(|error| Problem::new(Code::Internal, error.to_string()))?;
     Ok(Act {
         at,
-        connection: caller.connection,
+        connection: caller.who.connection(),
         record,
         effect: Some(effect),
         keyed: envelope

@@ -215,7 +215,7 @@ export const useWrite = (): Store["run"] => useStore().run;
 export const useStatus = (): Asked<Status> =>
   useLook("get_status", {}, { keeps: true, fresh: true }) as Asked<Status>;
 
-/** Does what only the owner can. `useStatus` shows what became of it. */
+/** Does what is about the file and the connected apps. `useStatus` shows what became of it. */
 export const useAdmin = (): Store["admin"] => useStore().admin;
 
 /** What had been seen when the form was opened, for the `basedOn` of its write. */

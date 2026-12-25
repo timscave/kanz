@@ -6,7 +6,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{RawQuery, State as Extract};
+use axum::extract::{Extension, RawQuery, State as Extract};
 use axum::http::HeaderMap;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -16,6 +16,7 @@ use kanz_ops::Problem;
 use tokio::sync::{broadcast, watch};
 
 use crate::State;
+use crate::file::Taken;
 use crate::operations::json;
 use crate::refusal::Refusal;
 
@@ -35,9 +36,11 @@ enum Sent {
     Day(Date),
 }
 
+/// The clients that follow one budget file.
 pub(crate) struct Hub {
     sender: broadcast::Sender<Sent>,
-    stopped: watch::Receiver<bool>,
+    /// Turns true when another file takes its place.
+    replaced: watch::Sender<bool>,
 }
 
 fn change(published: &Published) -> Sent {
@@ -48,10 +51,10 @@ fn change(published: &Published) -> Sent {
 }
 
 impl Hub {
-    pub(crate) fn new(stopped: watch::Receiver<bool>) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             sender: broadcast::Sender::new(KEPT),
-            stopped,
+            replaced: watch::Sender::new(false),
         }
     }
 
@@ -67,10 +70,25 @@ impl Hub {
             }
         });
     }
+
+    /// Sends every client back to the snapshot. What it gives ends when nobody has the file any
+    /// more.
+    pub(crate) fn replace(&self) -> impl Future<Output = ()> + use<> {
+        self.replaced.send_replace(true);
+        let mut replaced = self.replaced.subscribe();
+        async move {
+            // It never changes again, so this ends when the hub is gone, and the file with it.
+            while replaced.changed().await.is_ok() {}
+        }
+    }
 }
 
-pub(crate) async fn snapshot(Extract(state): Extract<State>) -> Result<Response, Refusal> {
-    Ok(state.run(|commands| json(&commands.start()?)).await?)
+/// Which opening of a file a snapshot is of. The client gives it back when it follows.
+const OPENED: &str = "kanz-opened";
+
+pub(crate) async fn snapshot(Extension(file): Extension<Taken>) -> Result<Response, Refusal> {
+    let start = file.run(|commands| json(&commands.start()?)).await?;
+    Ok(([(OPENED, file.opened.clone())], start).into_response())
 }
 
 fn event(sent: Sent) -> Event {
@@ -85,8 +103,12 @@ fn event(sent: Sent) -> Event {
     }
 }
 
-fn restart() -> Event {
-    Event::default().event("restart").data("{}")
+fn field<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
+    query
+        .unwrap_or_default()
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find_map(|(one, value)| (one == name).then_some(value))
 }
 
 /// The version a client has: what it got last, or what it says when it comes for the first time.
@@ -95,11 +117,7 @@ fn from(headers: &HeaderMap, query: Option<&str>) -> Result<Option<u64>, Problem
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
         .filter(|value| !value.is_empty());
-    let after = query
-        .unwrap_or_default()
-        .split('&')
-        .find_map(|pair| pair.strip_prefix("after="));
-    last.or(after)
+    last.or(field(query, "after"))
         .map(|version| {
             version
                 .parse()
@@ -111,6 +129,7 @@ fn from(headers: &HeaderMap, query: Option<&str>) -> Result<Option<u64>, Problem
 struct Stream {
     waiting: VecDeque<Event>,
     receiver: broadcast::Receiver<Sent>,
+    replaced: watch::Receiver<bool>,
     stopped: watch::Receiver<bool>,
     /// The last version that was sent, or was there at the start.
     version: u64,
@@ -118,6 +137,13 @@ struct Stream {
 }
 
 impl Stream {
+    /// The last thing it says.
+    fn restart(&mut self) {
+        self.waiting
+            .push_back(Event::default().event("restart").data("{}"));
+        self.over = true;
+    }
+
     async fn next(mut self) -> Option<(Result<Event, Infallible>, Self)> {
         loop {
             if let Some(event) = self.waiting.pop_front() {
@@ -127,8 +153,15 @@ impl Stream {
                 return None;
             }
             let sent = tokio::select! {
-                sent = self.receiver.recv() => sent,
+                // In this order: once the file is closed, the receiver has ended too.
+                biased;
+                Ok(_) = self.replaced.wait_for(|replaced| *replaced) => None,
                 _ = self.stopped.wait_for(|stopped| *stopped) => return None,
+                sent = self.receiver.recv() => Some(sent),
+            };
+            let Some(sent) = sent else {
+                self.restart();
+                continue;
             };
             match sent {
                 // It was among the ones caught up on.
@@ -140,10 +173,7 @@ impl Stream {
                     self.waiting.push_back(event(sent));
                 }
                 // The client loads the snapshot, and comes back with its version.
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    self.waiting.push_back(restart());
-                    self.over = true;
-                }
+                Err(broadcast::error::RecvError::Lagged(_)) => self.restart(),
                 Err(broadcast::error::RecvError::Closed) => return None,
             }
         }
@@ -152,14 +182,18 @@ impl Stream {
 
 pub(crate) async fn stream(
     Extract(state): Extract<State>,
+    Extension(file): Extension<Taken>,
     headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, Refusal> {
     let from = from(&headers, query.as_deref())?;
     // Before the file is read, so that nothing falls between the two.
-    let receiver = state.events.sender.subscribe();
-    let missed = state
+    let receiver = file.events.sender.subscribe();
+    let replaced = file.events.replaced.subscribe();
+    let of_another = field(query.as_deref(), "opened").is_some_and(|opened| opened != file.opened);
+    let missed = file
         .run(move |commands| match from {
+            Some(from) if of_another => Ok((from, None)),
             Some(from) => commands.missed(from).map(|missed| (from, missed)),
             None => Ok((commands.budget().version, Some(Vec::new()))),
         })
@@ -167,7 +201,8 @@ pub(crate) async fn stream(
     let mut stream = Stream {
         waiting: VecDeque::new(),
         receiver,
-        stopped: state.events.stopped.clone(),
+        replaced,
+        stopped: state.stopped.clone(),
         version: missed.0,
         over: false,
     };
@@ -178,10 +213,7 @@ pub(crate) async fn stream(
                 stream.waiting.push_back(event(change(published)));
             }
         }
-        None => {
-            stream.waiting.push_back(restart());
-            stream.over = true;
-        }
+        None => stream.restart(),
     }
     let events = futures_util::stream::unfold(stream, Stream::next);
     Ok(Sse::new(events)
@@ -191,17 +223,23 @@ pub(crate) async fn stream(
 
 /// Does what is due once a day, and tells the clients when it is another one.
 pub(crate) async fn days(state: State) {
-    let mut told = state.commands.clock().now().today;
+    let mut told = state.file.current().commands.clock().now().today;
     let mut done = None;
     loop {
-        let now = state.commands.clock().now().today;
-        // Until it has worked: a disk that is full may be emptied.
-        if done != Some(now) && state.run(Commands::daily).await.is_ok() {
-            done = Some(now);
-        }
+        // The file is let go before the sleep, or a swap would wait for it.
+        let now = {
+            let file = state.file.to_read();
+            let now = file.commands.clock().now().today;
+            // Until it has worked: a disk that is full may be emptied.
+            let due = Some((file.opened.clone(), now));
+            if done != due && file.run(Commands::daily).await.is_ok() {
+                done = due;
+            }
+            now
+        };
         if now != told {
             told = now;
-            let _ = state.events.sender.send(Sent::Day(now));
+            let _ = state.file.current().events.sender.send(Sent::Day(now));
         }
         tokio::time::sleep(LOOK).await;
     }

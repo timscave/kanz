@@ -4,10 +4,13 @@ mod common;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
 use common::{Server, TOKEN};
+use kanz_commands::admin::ADMIN;
 use kanz_commands::{ALL, Caller};
 use kanz_core::{Budget, Change, Snapshot};
 use kanz_ops::Method;
@@ -69,6 +72,99 @@ fn every_type_of_the_document_is_there() {
     }
     let document = kanz_api::document();
     look(&document, &document);
+}
+
+#[test]
+fn every_route_opens_to_the_tokens_it_is_for() {
+    /// What is about the file and the connected apps, and an assistant may do.
+    const FOR_AN_ASSISTANT: [&str; 8] = [
+        "get_status",
+        "add_connection",
+        "revoke_connection",
+        "check_books",
+        "make_backup",
+        "export_budget",
+        "open_backups",
+        "get_admin_log",
+    ];
+    let server = Server::with_the_sample();
+    let connect = |kind| server.commands.connect(kind, kind).unwrap();
+    let (script, assistant) = (connect("token"), connect("mcp"));
+    // A kind that a later version may write in the file.
+    let unknown = connect("device");
+    let revoked = ["token", "mcp"].map(|kind| {
+        let made = connect(kind);
+        let path = format!("/v1/admin/connections/{}", made.id);
+        server.send("DELETE", &path, &Value::Null);
+        made.token
+    });
+
+    // Each route, and whether it opens to an assistant and to a script.
+    let at = |path: &str| format!("/v1{}", path.replace(['{', '}'], ""));
+    let mut routes: Vec<(&str, String, bool, bool)> = Vec::new();
+    for one in ALL.iter() {
+        let definition = one.definition;
+        routes.push((definition.method.word(), at(definition.path), true, true));
+    }
+    for one in ADMIN.iter() {
+        let definition = one.definition;
+        let open = FOR_AN_ASSISTANT.contains(&one.name());
+        routes.push((definition.method.word(), at(definition.path), open, false));
+    }
+    for path in [
+        "/v1/snapshot",
+        "/v1/events?after=x",
+        "/v1/openapi.json",
+        "/v1/x",
+    ] {
+        routes.push(("GET", path.to_owned(), true, true));
+    }
+    // The whole budget in an answer, and addresses that nothing answers at.
+    for (method, path) in [
+        ("GET", "/v1/admin/export"),
+        ("GET", "/v1/admin/export?format=csv"),
+        ("HEAD", "/v1/admin/export"),
+        ("HEAD", "/v1/admin/status"),
+        ("GET", "/v1/admin"),
+        ("GET", "/v1/admin/x"),
+        ("GET", "/v1/admin/status/"),
+        ("GET", "/v1/administration"),
+        ("POST", "/v1/admin/status"),
+        ("DELETE", "/v1/admin/check"),
+    ] {
+        routes.push((method, path.to_owned(), false, false));
+    }
+
+    for (method, path, to_assistant, to_script) in &routes {
+        // What gets in is refused for its body, so that nothing is done.
+        let body = if matches!(*method, "GET" | "HEAD") {
+            Value::Null
+        } else {
+            json!([1])
+        };
+        for door in [None, Some("cli"), Some("mcp"), Some("app")] {
+            let status = |token| server.ask_as(door, token, method, path, &body).0;
+            for token in ["", "another", &revoked[0], &revoked[1]] {
+                assert_eq!(status(token), 401, "{method} {path} {door:?}");
+            }
+            for (who, token, open) in [
+                ("the owner", TOKEN, true),
+                ("an assistant", &assistant.token, *to_assistant),
+                ("a script", &script.token, *to_script),
+                ("an unknown kind", &unknown.token, *to_script),
+            ] {
+                let found = status(token);
+                assert_eq!(
+                    !matches!(found, 401 | 403),
+                    open,
+                    "{who} at {method} {path} {door:?}: {found}"
+                );
+            }
+        }
+    }
+    let standing = server.get("/v1/admin/status")["connections"].clone();
+    let standing = standing.as_array().unwrap().iter();
+    assert_eq!(standing.filter(|one| one["revoked"].is_null()).count(), 3);
 }
 
 #[test]
@@ -164,9 +260,9 @@ fn a_refusal_has_a_status_and_one_shape() {
 }
 
 #[test]
-fn a_connected_app_has_its_own_token_and_the_limits() {
+fn a_script_has_its_own_token_and_the_limits() {
     let server = Server::with_the_sample();
-    let made = server.commands.connect("Assistant", "mcp").unwrap();
+    let made = server.commands.connect("My script", "token").unwrap();
     let assign = |amount: i64| {
         let body = json!({"category": "Groceries", "add": amount});
         server.ask(&made.token, "POST", "/v1/assign", &body)
@@ -174,15 +270,48 @@ fn a_connected_app_has_its_own_token_and_the_limits() {
     assert_eq!(assign(10).0, 200);
     let (status, refusal) = assign(6000);
     assert_eq!((status, &refusal["code"]), (403, &json!("over_limit")));
-    let (status, _) = server.ask(&made.token, "GET", "/v1/admin", &Value::Null);
-    assert_eq!(status, 403);
 
     let path = format!("/v1/admin/connections/{}", made.id);
     let revoked = server.send("DELETE", &path, &Value::Null);
-    assert_eq!(revoked["did"], "Revoked Assistant");
+    assert_eq!(revoked["did"], "Revoked My script");
     assert_eq!(assign(10).0, 401);
     let latest = &server.get("/v1/changes?limit=1")["changes"][0];
     assert_eq!(latest["did"], "Assigned 10.00 to Groceries");
+}
+
+#[test]
+fn an_assistant_does_not_reach_a_kind_of_connection_it_does_not_know() {
+    let server = Server::with_the_sample();
+    let connect = |kind| server.commands.connect(kind, kind).unwrap();
+    let (device, script, assistant) = (connect("device"), connect("token"), connect("mcp"));
+    let kinds = |token| {
+        let (status, answer) = server.ask(token, "GET", "/v1/admin/status", &Value::Null);
+        assert_eq!(status, 200);
+        let all = answer["connections"].as_array().unwrap().clone();
+        let mut kinds: Vec<_> = all.iter().map(|one| one["kind"].to_string()).collect();
+        kinds.sort();
+        kinds.join(" ")
+    };
+    assert_eq!(kinds(&assistant.token), r#""mcp" "token""#);
+    assert_eq!(kinds(TOKEN), r#""device" "mcp" "token""#);
+
+    let revoke = |token, id| {
+        let path = format!("/v1/admin/connections/{id}");
+        server.ask(token, "DELETE", &path, &Value::Null)
+    };
+    let (status, refusal) = revoke(&assistant.token, device.id);
+    let (none, of_none) = revoke(&assistant.token, 999);
+    // It is told the same as of a number that nothing has.
+    assert_eq!((status, none), (404, 404));
+    let said = refusal["message"].as_str().unwrap();
+    assert_eq!(
+        said.replace(&device.id.to_string(), "999"),
+        of_none["message"]
+    );
+    let (status, _) = server.ask(&device.token, "GET", "/v1/settings", &Value::Null);
+    assert_eq!(status, 200, "it still stands");
+    assert_eq!(revoke(&assistant.token, script.id).0, 200);
+    assert_eq!(revoke(TOKEN, device.id).0, 200);
 }
 
 #[test]
@@ -330,6 +459,57 @@ fn everything_can_be_taken_out() {
     assert!(text("accounts.csv").contains("Car loan,loan,no,no,-48500.00,interest,"));
     let (status, _) = server.ask(TOKEN, "GET", "/v1/admin/export?format=csv", &Value::Null);
     assert_eq!(status, 200);
+}
+
+#[test]
+fn an_export_is_written_beside_the_budget_and_never_over_another() {
+    let server = Server::with_the_sample();
+    let write = |format: Value| server.send("POST", "/v1/admin/export", &format);
+    let folder = server.commands.path().with_file_name("exports");
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    for (format, name, start) in [
+        (json!({}), "kanz-2026-12-15.json", "{"),
+        (json!({"format": "json"}), "kanz-2026-12-15-2.json", "{"),
+        (json!({"format": "csv"}), "kanz-2026-12-15.zip", "PK"),
+    ] {
+        let written = write(format);
+        let file = folder.join(name);
+        assert_eq!(written["file"], json!(file));
+        assert_eq!(
+            written["did"],
+            format!("Wrote everything to {}", file.display())
+        );
+        let content = std::fs::read(&file).unwrap();
+        assert_eq!(written["bytes"], content.len());
+        assert!(content.starts_with(start.as_bytes()));
+        assert_eq!((mode(&folder), mode(&file)), (0o700, 0o600));
+    }
+    let whole: Value =
+        serde_json::from_slice(&std::fs::read(folder.join("kanz-2026-12-15.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        whole["transactions"],
+        server.get("/v1/admin/export")["transactions"]
+    );
+    let (status, _) = server.ask(TOKEN, "POST", "/v1/admin/export", &json!({"format": "pdf"}));
+    assert_eq!(status, 400);
+}
+
+#[test]
+fn an_export_that_cannot_be_written_is_not_logged() {
+    let server = Server::with_the_sample();
+    let folder = server.commands.path().with_file_name("exports");
+    std::fs::write(&folder, "A file where the folder goes").unwrap();
+    let (status, refusal) = server.ask(TOKEN, "POST", "/v1/admin/export", &json!({}));
+    assert_eq!(status, 500);
+    let message = refusal["message"].as_str().unwrap();
+    assert!(message.contains(folder.to_str().unwrap()), "{message}");
+    assert!(!message.contains("budget file"), "{message}");
+    let logged = || server.get("/v1/admin/log")["entries"].to_string();
+    assert!(!logged().contains("Exported"), "{}", logged());
+    std::fs::remove_file(&folder).unwrap();
+    server.send("POST", "/v1/admin/export", &json!({}));
+    assert!(logged().contains("Exported everything as JSON"));
 }
 
 #[test]

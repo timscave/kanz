@@ -234,6 +234,42 @@ async function shares() {
   console.log("smoke: a server that was there is used and left running");
 }
 
+/** A server left from another version: an older one gives way, and a newer one is left alone. */
+async function versions() {
+  const own = JSON.parse(
+    readFileSync(join(import.meta.dirname, "../package.json"), "utf8"),
+  ).version;
+  const serve = async (version) => {
+    await until("the last server to go", () => !existsSync(join(data, "kanz.lock")));
+    const other = spawn(process.env.KANZ_BINARY, ["serve", "--data-dir", data], {
+      stdio: "ignore",
+      env: { ...process.env, KANZ_FAKE_VERSION: version },
+    });
+    await until(`a server of ${version}`, () => {
+      return existsSync(join(data, "server.json")) && serverInfo().pid === other.pid;
+    });
+    return other;
+  };
+
+  const old = await serve("0.0.9");
+  const updated = await open();
+  assert.equal(await status(updated.page, "/v1/snapshot"), 200);
+  assert.equal(serverInfo().version, own);
+  assert.equal(alive(old.pid), false, "the older server still runs");
+  await quit(updated.app);
+
+  const newer = await serve("99.10.0");
+  // The page draws nothing without a server: what is laid over it is looked at instead.
+  const { app } = await open(() => true);
+  const said = await until("the page that says so", () => covering(app));
+  assert.match(said, /Kanz 99\.10\.0 has your budget/);
+  assert.match(said, /install the newest Kanz/);
+  await quit(app);
+  assert.equal(alive(newer.pid), true, "the newer server was stopped");
+  newer.kill();
+  console.log("smoke: an older server is replaced, and a newer one is left alone");
+}
+
 try {
   await opens();
   if (fake) {
@@ -241,6 +277,7 @@ try {
     await survives();
     await crashes();
     await shares();
+    await versions();
   }
 } catch (error) {
   console.error(error);

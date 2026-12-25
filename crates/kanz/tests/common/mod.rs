@@ -2,7 +2,7 @@
 #![allow(dead_code, unreachable_pub)]
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -98,7 +98,11 @@ impl Kanz {
     }
 
     pub fn serve(&self) -> Serving {
-        let mut command = self.command(&["serve"]);
+        self.serve_with(&[])
+    }
+
+    pub fn serve_with(&self, args: &[&str]) -> Serving {
+        let mut command = self.command(&[&["serve"], args].concat());
         let child = command.stdout(Stdio::null()).stderr(Stdio::inherit());
         let serving = Serving(child.spawn().unwrap());
         wait(|| is_written(&self.file("server.json"), serving.0.id()));
@@ -115,6 +119,16 @@ fn is_written(path: &Path, pid: u32) -> bool {
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .is_some_and(|address| address["pid"] == pid)
+}
+
+/// How a process ended. It has as long as anything else that is waited for.
+pub fn ended(process: &mut Child) -> ExitStatus {
+    let mut status = None;
+    wait(|| {
+        status = process.try_wait().unwrap();
+        status.is_some()
+    });
+    status.unwrap()
 }
 
 pub fn wait(mut until: impl FnMut() -> bool) {

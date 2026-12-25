@@ -3,13 +3,27 @@
  * A stand-in for `kanz serve`, for the tests and `npm run smoke -- --fake`. It keeps the contract of
  * docs/architecture/server.md for finding, starting and stopping, and has a few routes of its own to
  * look at the shell from the other side. A file named `broken` in the data directory makes it fail to
- * start, and one named `slow` makes it late.
+ * start, and one named `slow` makes it late. It has the app's version, or the one in
+ * `KANZ_FAKE_VERSION`.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+
+const version =
+  process.env.KANZ_FAKE_VERSION ??
+  JSON.parse(readFileSync(join(import.meta.dirname, "../package.json"), "utf8")).version;
 
 const [command, ...rest] = process.argv.slice(2);
 const at = rest.indexOf("--data-dir");
@@ -26,14 +40,30 @@ if (existsSync(join(data, "broken"))) {
 }
 
 const lock = join(data, "kanz.lock");
+const holder = () => {
+  try {
+    const pid = Number(readFileSync(lock, "utf8"));
+    process.kill(pid, 0);
+    return pid;
+  } catch {
+    return null;
+  }
+};
+// Of one that was killed.
+if (existsSync(lock) && holder() === null) rmSync(lock, { force: true });
+// A link is made whole or not at all, so of two that start at once one has it.
+const mine = `${lock}.${process.pid}`;
+writeFileSync(mine, String(process.pid));
 try {
-  const holder = Number(readFileSync(lock, "utf8"));
-  process.kill(holder, 0);
-  console.error(`another server (pid ${holder}) has this data directory`);
-  process.exit(3);
+  linkSync(mine, lock);
 } catch {
-  writeFileSync(lock, String(process.pid));
+  rmSync(mine);
+  console.error(`another server (pid ${holder()}) has this data directory`);
+  process.exit(3);
 }
+// Open as long as it runs, as the lock of the real one.
+openSync(lock, "r");
+rmSync(mine);
 if (existsSync(join(data, "slow"))) await sleep(500);
 
 const token = randomBytes(24).toString("hex");
@@ -61,7 +91,7 @@ const server = createServer(async (request, response) => {
     response.writeHead(status, { "content-type": "application/json", ...headers });
     response.end(JSON.stringify(body));
   };
-  if (pathname === "/health") return json(200, { app: "kanz", version: "0.0.0" });
+  if (pathname === "/health") return json(200, { app: "kanz", version, pid: process.pid });
   if (request.headers.authorization !== `Bearer ${token}`) return json(401, { code: "no_token" });
   if (pathname === "/v1/events") return events(request, response);
   if (pathname === "/v1/snapshot") {
@@ -87,7 +117,7 @@ const server = createServer(async (request, response) => {
 
 server.listen(0, "127.0.0.1", () => {
   const { port } = server.address();
-  const info = { pid: process.pid, port, url: `http://127.0.0.1:${port}`, token, version: "0.0.0" };
+  const info = { pid: process.pid, port, url: `http://127.0.0.1:${port}`, token, version };
   const path = join(data, "server.json");
   writeFileSync(`${path}.new`, JSON.stringify(info), { mode: 0o600 });
   renameSync(`${path}.new`, path);

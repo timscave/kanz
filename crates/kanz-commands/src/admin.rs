@@ -328,7 +328,7 @@ pub static ADMIN: LazyLock<Vec<Admin>> = LazyLock::new(|| {
 });
 
 impl Commands {
-    fn moment(&self, at: i64) -> Moment {
+    pub fn moment(&self, at: i64) -> Moment {
         let clock = self.clock();
         let day = history_day(clock.date(at), clock.now().today);
         // "Sun 13 Dec" in a list, "13 Dec" in a sentence.

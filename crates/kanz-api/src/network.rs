@@ -132,9 +132,10 @@ impl Network {
 /// Writes in the admin log what is due.
 async fn write(state: State, lines: Vec<String>) {
     for line in lines {
-        let file = state.file.to_read();
         // A disk that is full must not end anything here.
-        let _ = file.run(move |commands| commands.log_network(&line)).await;
+        if let Ok(file) = state.file.to_read().await {
+            let _ = file.run(move |commands| commands.log_network(&line)).await;
+        }
     }
 }
 

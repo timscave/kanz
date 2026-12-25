@@ -258,7 +258,10 @@ pub(crate) async fn check(
         _ => Ok(()),
     };
     let (mut caller, asked_of, made_for) = {
-        let file = state.file.to_read();
+        let file = match state.file.to_read().await {
+            Ok(file) => file,
+            Err(problem) => return refuse(request, Refusal(problem), listener).await,
+        };
         match look(&file, request.headers()).await {
             Ok(caller) => {
                 if let Err(problem) = fits(&file, request.headers(), caller.who).await {
@@ -297,9 +300,13 @@ pub(crate) async fn check(
         },
         _ => None,
     };
-    let mut file = match *request.method() {
-        Method::GET | Method::HEAD => state.file.to_read(),
+    let file = match *request.method() {
+        Method::GET | Method::HEAD => state.file.to_read().await,
         _ => state.file.to_write().await,
+    };
+    let mut file = match file {
+        Ok(file) => file,
+        Err(problem) => return Refusal(problem).into_response(),
     };
     if let Some(place) = place {
         file = file.at(place);

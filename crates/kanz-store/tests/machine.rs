@@ -5,9 +5,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use kanz_store::{
-    Connected, FILE_VERSION, Here, MACHINE_FILE, Machine, Numbers, REAL_NUMBERS_END, Replacement,
-    Store, StoreError, admin_log, connections, copy_before_migration, copy_file, device_hashes,
-    find_connection, is_there, new_file, open_here, open_to_replace,
+    Connected, FILE_VERSION, Follows, Here, Last, MACHINE_FILE, Machine, MainServer, Numbers,
+    REAL_NUMBERS_END, Replacement, Store, StoreError, admin_log, connections,
+    copy_before_migration, copy_file, device_hashes, find_connection, is_there, new_file,
+    open_here, open_to_replace,
 };
 use rusqlite::Connection;
 
@@ -43,7 +44,8 @@ impl Folder {
     }
 
     fn open(&self) -> (Machine, Store) {
-        open_here(&self.budget(), WHEN).unwrap()
+        let (machine, store) = open_here(&self.budget(), WHEN).unwrap();
+        (machine, store.expect("only a copy can be without"))
     }
 
     /// Every file but those of `queue.db`, with what is in it.
@@ -473,6 +475,115 @@ fn a_copy_goes_by_the_count_of_its_machine() {
     assert_eq!(standing.replaced, 5);
 }
 
+fn main_server() -> Follows {
+    Follows {
+        main: MainServer {
+            address: "http://127.0.0.1:1".into(),
+            token: "the token of this device".into(),
+        },
+        last: Some(Last {
+            version: 17,
+            stamp: "a stamp".into(),
+        }),
+    }
+}
+
+/// R3, R42.
+#[test]
+fn a_machine_follows_and_stops_to_follow_with_the_budget_it_has() {
+    let folder = Folder::of_0_2_0();
+    let (machine, store) = folder.open();
+    assert_eq!(machine.follows().unwrap(), None);
+    let before = machine.standing().unwrap();
+    let follows = main_server();
+    machine.follow(&follows, 4, 9, "Connected").unwrap();
+    machine.set_synced_at(10).unwrap();
+    drop((machine, store));
+
+    let (machine, store) = folder.open();
+    assert_eq!(machine.follows().unwrap(), Some(follows.clone()));
+    assert_eq!(machine.synced_at().unwrap(), Some(10));
+    let now = machine.standing().unwrap();
+    assert!(now.is_copy);
+    assert_eq!((now.replaced, now.seen), (4, 4));
+    assert_eq!((&now.name, &now.history), (&before.name, &before.history));
+    assert_eq!(store.replaced(), 0, "the log alone writes the budget");
+    machine.takes_the_count(6).unwrap();
+    machine.takes_the_count(5).unwrap();
+    assert_eq!(machine.standing().unwrap().replaced, 6);
+    let next = Last {
+        version: 18,
+        stamp: "the next".into(),
+    };
+    machine.comes_to(&next).unwrap();
+    assert_eq!(machine.follows().unwrap().unwrap().last, Some(next));
+    assert!(!format!("{follows:?}").contains("the token"));
+
+    let mut store = store;
+    machine.leave(&mut store, 11, "Disconnected").unwrap();
+    assert_eq!(store.replaced(), 6, "a main server has it in both");
+    drop((machine, store));
+    let (machine, _) = folder.open();
+    let now = machine.standing().unwrap();
+    assert!(!now.is_copy && !now.was_replaced());
+    assert_eq!(machine.follows().unwrap(), None);
+    assert_eq!(machine.synced_at().unwrap(), None);
+    let log = admin_log(&machine, 10).unwrap();
+    let did: Vec<_> = log.iter().map(|line| &*line.did).collect();
+    assert_eq!(did[..2], ["Disconnected", "Connected"]);
+}
+
+/// R4: an empty budget in the place of a lost one would be followed as if it were the budget.
+#[test]
+fn a_copy_without_its_budget_makes_none() {
+    let lost = |lose: &dyn Fn(&Folder)| {
+        let folder = Folder::of_0_2_0();
+        let (machine, store) = folder.open();
+        machine.follow(&main_server(), 0, 9, "Connected").unwrap();
+        drop((machine, store));
+        lose(&folder);
+        assert!(is_there(&folder.budget()));
+        let before = folder.budget().exists();
+        let (machine, store) = open_here(&folder.budget(), WHEN).unwrap();
+        assert!(store.is_none());
+        assert_eq!(machine.follows().unwrap(), Some(main_server()));
+        assert_eq!(folder.budget().exists(), before, "it is kept as it is");
+    };
+    lost(&|folder| std::fs::remove_file(folder.budget()).unwrap());
+    lost(&|folder| std::fs::write(folder.budget(), "This was a budget once.").unwrap());
+    // Someone put another budget there by hand.
+    lost(&|folder| {
+        let other = Folder::empty();
+        drop(other.open());
+        std::fs::remove_file(folder.budget()).unwrap();
+        copy_file(&other.budget(), &folder.budget()).unwrap();
+    });
+}
+
+/// Before a budget is replaced by another one.
+#[test]
+fn the_queue_is_kept_for_its_owner_and_lets_nobody_in() {
+    let folder = Folder::of_0_2_0();
+    let (machine, _store) = folder.open();
+    machine.follow(&main_server(), 0, 9, "Connected").unwrap();
+    let kept = machine.keep_a_copy(&folder.budget(), WHEN).unwrap();
+    assert_eq!(kept, folder.file("backups/replaced-2026-12-15-1.queue.db"));
+    assert_eq!(mode(&kept), 0o600);
+    assert!(!contains(&std::fs::read(&kept).unwrap(), "the token of"));
+    let copy = Connection::open(&kept).unwrap();
+    let apps = "SELECT count(*) FROM connections";
+    let apps: i64 = copy.query_row(apps, [], |row| row.get(0)).unwrap();
+    assert_eq!(apps, 5);
+    let left = std::fs::read_dir(folder.file("backups")).unwrap();
+    assert_eq!(
+        left.flatten()
+            .filter(|one| one.path().to_string_lossy().contains("making"))
+            .count(),
+        0
+    );
+    assert_eq!(machine.follows().unwrap(), Some(main_server()));
+}
+
 #[test]
 fn the_budget_of_someone_else_is_another_history() {
     let folder = Folder::empty();
@@ -536,6 +647,8 @@ fn replace(folder: &Folder, from: &Folder) -> Option<PathBuf> {
     let by = Replacement {
         identity: &identity,
         replaced: 1,
+        same_history: false,
+        follows: None,
         at: 1,
         did: "Restored",
     };

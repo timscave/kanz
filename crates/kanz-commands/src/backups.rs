@@ -64,6 +64,7 @@ pub(crate) fn list(commands: &Commands) -> Result<Backups, Problem> {
 /// Makes the backup of the day, checks it, and removes the oldest past the ones kept. `again` makes
 /// it also when there is one.
 pub(crate) fn make(commands: &Commands, who: Who, again: bool) -> Result<(), Problem> {
+    commands.needs_a_budget()?;
     let _alone = held(&commands.backing_up);
     let folder = folder(commands);
     let backup = folder.join(format!("kanz-{}.db", commands.clock().now().today));
@@ -230,6 +231,8 @@ pub fn restore(path: &Path, backup: &Path, now: Now) -> Result<Restored, Problem
     let by = Replacement {
         identity: &identity,
         replaced,
+        same_history: false,
+        follows: None,
         at: now.at,
         did: &format!("Restored the backup {name}"),
     };
@@ -239,8 +242,11 @@ pub fn restore(path: &Path, backup: &Path, now: Now) -> Result<Restored, Problem
 
 impl Commands {
     /// What is due once a day: the interest, then the backup. A budget that was not started has
-    /// none.
+    /// none, and neither has a copy: the main server does both, and the log brings the interest (R5).
     pub fn daily(&self) -> Result<(), Problem> {
+        if self.is_copy() {
+            return Ok(());
+        }
         self.new_day()?;
         if self.budget().settings().is_none() {
             return Ok(());

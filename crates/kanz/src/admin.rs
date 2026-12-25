@@ -234,7 +234,10 @@ fn init(place: &Place) -> Result<Value, Stop> {
     let _lock = place.lock()?;
     let there = place.has_a_budget();
     let limits = settings::read(place)?.limits;
-    Commands::open(&place.budget(), server::clock()?, limits)?;
+    let commands = Commands::open(&place.budget(), server::clock()?, limits)?;
+    if !commands.has_a_budget() {
+        return Err(kanz_commands::not_here(None).into());
+    }
     let folder = place.folder().display();
     Ok(if there {
         json!({"did": format!("There is a budget in {folder} already. It was left as it is.")})
@@ -256,7 +259,11 @@ fn migrate(place: &Place) -> Result<Value, Stop> {
     // There is none while a restored backup only has to take its place.
     let before = place.budget().exists().then(version).transpose()?;
     let limits = settings::read(place)?.limits;
-    Commands::open(&place.budget(), server::clock()?, limits)?;
+    let commands = Commands::open(&place.budget(), server::clock()?, limits)?;
+    if !commands.has_a_budget() {
+        return Err(kanz_commands::not_here(None).into());
+    }
+    drop(commands);
     let after = version()?;
     let before = before.unwrap_or(after);
     Ok(if before == after {

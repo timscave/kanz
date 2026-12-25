@@ -16,6 +16,7 @@ mod details;
 mod envelope;
 mod error;
 pub mod export;
+mod follow;
 mod ledger;
 mod limits;
 mod log;
@@ -30,12 +31,16 @@ mod transactions;
 
 pub use backups::{Restored, backups_in, restore};
 pub use clock::{Clock, Now};
-pub use commands::{Answered, Caller, Commands, Next, Published, SETTINGS_FILE, Start, Who};
-pub use copy::{CopySays, DATA_FORMAT, Hello, Last, LogPart};
+pub use commands::{
+    Again, Answered, Caller, Closed, Commands, Next, Published, SETTINGS_FILE, Start, Unopened, Who,
+};
+pub use copy::{CopySays, DATA_FORMAT, Hello, LogPart, ROOM};
 pub use details::Detail;
 pub use envelope::{Envelope, NextStep, WriteResult};
 pub use error::problem;
+pub use follow::{Contents, Holds, not_here};
 pub use kanz_ops::Door;
+pub use kanz_store::Last;
 pub use ledger::SqlLedger;
 pub use limits::{Limit, Limits};
 pub use log::{

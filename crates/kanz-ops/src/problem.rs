@@ -40,6 +40,8 @@ pub enum Code {
     Replaced,
     /// There is no room on the disk. Nothing was saved.
     DiskFull,
+    /// For a copy: its budget is not on this machine yet. It comes from the main server.
+    NoBudget,
     /// A fault in Kanz.
     Internal,
 }

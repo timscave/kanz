@@ -15,6 +15,7 @@ first change.**
 | `crates/kanz-ops` | what each operation asks for, checks, changes, answers and says, from the budget in memory | files, the clock, SQL, HTTP |
 | `crates/kanz-commands` | the registry: every operation once, dry runs, retries, limits, undo | HTTP, MCP |
 | `crates/kanz-wasm` | the rules in the page: the confirmed budget, the writes that wait, the shown budget | files, the clock, HTTP |
+| `crates/kanz-sync` | what has to do with a main server: the states of a copy | HTTP routes, what an operation means |
 | `crates/kanz-api` | routes made from the registry, the event stream, the token, OpenAPI, the embedded page | what an operation means |
 | `crates/kanz-mcp` | MCP tools made from the registry, calling the routes | the store |
 | `crates/kanz` | the binary: `serve`, `mcp`, the admin commands | the rules |
@@ -43,6 +44,7 @@ first change.**
 | `cargo test --workspace` | The Rust tests; the toolchain is pinned in `rust-toolchain.toml` |
 | `KANZ_REAL_SYSTEMD=1 cargo test -p kanz --test service` | The tests of `kanz service` with your own systemd, under names of their own |
 | `scripts/service-smoke.sh [binary]` | The service on a computer that starts again with nobody signed in, in a container (needs docker) |
+| `cargo run -p kanz-relay -- 127.0.0.1:4777 100.64.0.10:4765` | A bad network between a copy and its main server, for trying: it cuts, waits and is silent. `crates/kanz-relay/src/main.rs` has its lines |
 | `KANZ_REQUIRE_TIME_BUDGETS=1 cargo test --workspace --release --test timing` | The strict time budgets |
 | `cd ui && npm run dev` | The page with the budget of the `kanz serve` that runs |
 | `cd ui && npm run dev:mock` | The page with the sample budget, no server; every part is at `#/gallery` |

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use kanz_commands::Commands;
+use kanz_commands::{Commands, Unopened};
 use kanz_core::Id;
 use kanz_ops::Problem;
 use tokio::net::TcpListener;
@@ -42,7 +42,7 @@ pub use routes::routes;
 pub(crate) struct State(Arc<Shared>);
 
 pub(crate) struct Shared {
-    file: file::Served,
+    file: Arc<file::Served>,
     token: String,
     /// Turns true when the server stops.
     stopped: watch::Receiver<bool>,
@@ -52,12 +52,15 @@ pub(crate) struct Shared {
     revoked: watch::Sender<HashSet<Id>>,
 }
 
-impl Shared {
-    /// Ends what somebody has open as soon as they are revoked in this budget: the connections of a
-    /// device, and the event streams of anybody.
-    fn follow(&self, commands: &Commands) {
-        // Not the whole of it, which has the budget.
-        let (network, revoked) = (Arc::clone(&self.network), self.revoked.clone());
+/// Ends what somebody has open as soon as they are revoked in a budget: the connections of a device,
+/// and the event streams of anybody.
+fn ends_the_revoked(
+    network: &Arc<network::Network>,
+    revoked: &watch::Sender<HashSet<Id>>,
+) -> impl Fn(&Commands) + Send + Sync + use<> {
+    let (network, revoked) = (Arc::clone(network), revoked.clone());
+    move |commands| {
+        let (network, revoked) = (Arc::clone(&network), revoked.clone());
         commands.when_revoked(move |one| {
             revoked.send_modify(|all| {
                 all.insert(one);
@@ -87,15 +90,16 @@ impl Api {
     /// `token` is the owner's.
     pub fn new(commands: Arc<Commands>, token: String) -> Self {
         let (stop, stopped) = watch::channel(false);
+        let (network, revoked) = (Arc::default(), watch::Sender::default());
+        let tell = ends_the_revoked(&network, &revoked);
         let state = State(Arc::new(Shared {
-            file: file::Served::new(Arc::clone(&commands)),
+            file: Arc::new(file::Served::new(commands, tell)),
             token,
             stopped,
             idle: idle::Idle::new(),
-            network: Arc::default(),
-            revoked: watch::Sender::default(),
+            network,
+            revoked,
         }));
-        state.follow(&commands);
         Self { state, stop }
     }
 
@@ -125,7 +129,8 @@ impl Api {
             let mut followed = Instant::now();
             while state.idle.since().min(followed.elapsed()) < long {
                 tokio::time::sleep(long / 10).await;
-                if following(&state.file.current().events) > 0 {
+                // Those who followed come back once another file has taken its place.
+                if (state.file.now()).is_none_or(|file| following(&file.events) > 0) {
                     followed = Instant::now();
                 }
             }
@@ -147,8 +152,28 @@ impl Api {
     ///
     /// Never wait for it inside a request: it waits for the requests on the old file to end.
     pub async fn swap(&self, next: Arc<Commands>) -> Result<(), Problem> {
-        self.state.follow(&next);
         self.state.file.swap(next).await
+    }
+
+    /// Has another file take the very place of the budget here, while clients go on asking (R4 in
+    /// `docs/architecture/sync.md`). `work` gets the budget to close it, replaces the file, and gives
+    /// back what is served from then on. What it answers beside that comes back.
+    ///
+    /// - Prepare the new file first. While `work` runs nobody is answered: the requests that have the
+    ///   file have ended by then, and all that come wait, reads too.
+    /// - Compare in `work` what has to be so of the old budget. No write can come after that.
+    /// - `work` gives back an open budget whatever happens, the old one when nothing was changed. When
+    ///   none can be opened every request gets the reason, and `serve` tries again now and then.
+    /// - Every client that follows is told to load the budget again.
+    /// - It goes on to its end when whoever asked for it gives up.
+    /// - It is an error, and `work` never runs, when somebody else has the `Commands` too.
+    ///
+    /// Never wait for it inside a request: it waits for the requests to end.
+    pub async fn replace<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(Commands) -> (T, Result<Commands, Box<Unopened>>) + Send + 'static,
+    ) -> Result<T, Problem> {
+        self.state.file.replace(work).await
     }
 
     pub fn router(&self) -> Router {

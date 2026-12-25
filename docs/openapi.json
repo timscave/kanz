@@ -995,6 +995,11 @@
             "type": "string"
           },
           {
+            "const": "no_budget",
+            "description": "For a copy: its budget is not on this machine yet. It comes from the main server.",
+            "type": "string"
+          },
+          {
             "const": "internal",
             "description": "A fault in Kanz.",
             "type": "string"

@@ -761,6 +761,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "kanz-relay"
+version = "0.2.0"
+
+[[package]]
 name = "kanz-store"
 version = "0.2.0"
 dependencies = [
@@ -773,6 +777,13 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "kanz-sync"
+version = "0.2.0"
+dependencies = [
+ "proptest",
 ]
 
 [[package]]

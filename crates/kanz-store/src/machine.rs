@@ -3,6 +3,7 @@
 //! (R4).
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::ErrorKind;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -49,6 +50,40 @@ pub struct Standing {
     pub is_copy: bool,
 }
 
+/// The main server that a copy follows, and the token that lets it in there.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MainServer {
+    /// `http://100.64.0.10:4765`.
+    pub address: String,
+    pub token: String,
+}
+
+/// The token is in no log and in no message, whoever prints this.
+impl fmt::Debug for MainServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MainServer")
+            .field("address", &self.address)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A version of a budget and its stamp. Two files that have the same stamp at a version have the same
+/// history up to there (R6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Last {
+    pub version: u64,
+    pub stamp: String,
+}
+
+/// What a copy knows of the main server it follows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Follows {
+    pub main: MainServer,
+    /// The last version it had, which it knows also when `kanz.db` is lost. Nothing for a budget that
+    /// was not started.
+    pub last: Option<Last>,
+}
+
 impl Standing {
     /// Whether another machine took the place of this main server (R41).
     pub fn was_replaced(&self) -> bool {
@@ -68,6 +103,12 @@ pub enum Here {
 pub struct Replacement<'a> {
     pub identity: &'a str,
     pub replaced: i64,
+    /// Whether the new file has all of the history that the one here has, so that a number stands for
+    /// the same record in both (R50).
+    pub same_history: bool,
+    /// For a copy: whom it follows from now on, and what the new file is at. Nothing changes about
+    /// that without it.
+    pub follows: Option<&'a Follows>,
     /// For the admin log.
     pub at: i64,
     pub did: &'a str,
@@ -78,19 +119,41 @@ pub struct Replacement<'a> {
 /// it makes `queue.db` before the file is migrated, and finishes a replacement that was cut.
 ///
 /// `when` is for the name of a file that was replaced.
-pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Store)> {
-    // One that was being sent when Kanz was killed.
-    remove_sending(path)?;
+///
+/// There is no store on a copy whose budget is gone or cannot be read. An empty one would not be the
+/// budget of its main server, which has the right one: it is downloaded again (R4).
+pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Option<Store>)> {
+    remove_left(path)?;
     let machine = Machine::open(path, false)?;
     machine.finish(path, when)?;
-    let store = machine.budget(path)?;
+    let standing = machine.standing()?;
+    if !standing.is_copy {
+        let store = machine.budget(path)?;
+        return Ok((machine, Some(store)));
+    }
+    if !path.exists() {
+        return Ok((machine, None));
+    }
+    let store = match twice(|| machine.budget(path)) {
+        Ok(store) => {
+            Some(store).filter(|store| standing.budget.as_deref() == Some(store.identity()))
+        }
+        Err(error) if error.is_damage() => None,
+        Err(error) => return Err(error),
+    };
     Ok((machine, store))
+}
+
+/// Removes what Kanz was sending or getting when it was killed.
+fn remove_left(path: &Path) -> Result<()> {
+    remove_sending(path)?;
+    remove_whole(&coming_file(path))
 }
 
 /// The same for one that puts another file in its place. It makes no budget, and a file that is
 /// damaged is no reason to stop.
 pub fn open_to_replace(path: &Path, when: &str) -> Result<(Machine, Here)> {
-    remove_sending(path)?;
+    remove_left(path)?;
     let machine = Machine::open(path, true)?;
     machine.finish(path, when)?;
     if !path.exists() {
@@ -104,19 +167,29 @@ pub fn open_to_replace(path: &Path, when: &str) -> Result<(Machine, Here)> {
     Ok((machine, here))
 }
 
-/// Whether this machine has a budget file, or one that only has to take its place.
+/// Whether this machine has a budget file, one that only has to take its place, or a main server that
+/// it gets one from.
 pub fn is_there(path: &Path) -> bool {
-    let decided = || {
+    let says = || {
         let machine = open_reader(&path.with_file_name(MACHINE_FILE)).ok()?;
-        let incoming = machine.query_row("SELECT incoming FROM machine", [], |row| row.get(0));
-        incoming.ok().filter(|incoming: &bool| *incoming)
+        let says = "SELECT incoming, main_address IS NOT NULL FROM machine";
+        machine
+            .query_row(says, [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .ok()
     };
-    path.exists() || (new_file(path).exists() && decided().is_some())
+    let is_decided = |(incoming, is_copy)| (incoming && new_file(path).exists()) || is_copy;
+    path.exists() || says().is_some_and(is_decided)
 }
 
 /// Where the file is written that is to take the place of the budget: `kanz.new.db`.
 pub fn new_file(path: &Path) -> PathBuf {
     path.with_extension("new.db")
+}
+
+/// Where a budget is written while it comes from the main server: `kanz.db.coming`. It becomes
+/// `kanz.new.db` once it is whole and checked, while nothing is served.
+pub fn coming_file(path: &Path) -> PathBuf {
+    beside(path, ".coming")
 }
 
 pub(crate) fn beside(path: &Path, ending: &str) -> PathBuf {
@@ -403,12 +476,13 @@ impl Machine {
         private(&path)?;
         let sql = schema::open_machine(&path).map_err(StoreError::of_machine)?;
         let machine = Self { sql };
-        let incoming: Option<bool> = machine.with(|sql| {
+        let says: Option<(bool, bool)> = machine.with(|sql| {
+            let says = "SELECT incoming, main_address IS NOT NULL FROM machine";
             Ok(sql
-                .query_row("SELECT incoming FROM machine", [], |row| row.get(0))
+                .query_row(says, [], |row| Ok((row.get(0)?, row.get(1)?)))
                 .optional()?)
         })?;
-        match incoming {
+        match says {
             None => {
                 step("queue.db is empty");
                 machine.make(budget, damaged)?;
@@ -416,9 +490,10 @@ impl Machine {
                 on_the_disk(&path)?;
                 step("queue.db is made");
             }
-            Some(false) => machine.take_in(budget, damaged)?,
             // What is there now had its turn, and is about to be replaced.
-            Some(true) => {}
+            Some((true, _)) => {}
+            // A budget that a copy cannot read comes from its main server again.
+            Some((false, is_copy)) => machine.take_in(budget, damaged || is_copy)?,
         }
         Ok(machine)
     }
@@ -552,6 +627,114 @@ impl Machine {
         self.set("seen = max(seen, ?1)", &[&count])
     }
 
+    /// What a copy knows of its main server. Nothing on a machine that is no copy.
+    pub fn follows(&self) -> Result<Option<Follows>> {
+        self.with(|sql| {
+            let row = "SELECT main_address, main_token, version, stamp FROM machine";
+            Ok(sql.query_row(row, [], |row| {
+                let (address, token) = (row.get(0)?, row.get(1)?);
+                let version = log::read_version(row, 2)?;
+                let stamp: Option<String> = row.get(3)?;
+                let main = Option::zip(address, token);
+                Ok(main.map(|(address, token)| Follows {
+                    main: MainServer { address, token },
+                    last: stamp.map(|stamp| Last { version, stamp }),
+                }))
+            })?)
+        })
+    }
+
+    /// When a copy last had everything the main server had.
+    pub fn synced_at(&self) -> Result<Option<i64>> {
+        let row = "SELECT synced_at FROM machine";
+        self.with(|sql| Ok(sql.query_row(row, [], |row| row.get(0))?))
+    }
+
+    pub fn set_synced_at(&self, at: i64) -> Result<()> {
+        self.set("synced_at = ?1", &[&at])
+    }
+
+    /// Notes the last version that a copy is about to have, before `kanz.db` gets it. So it is known
+    /// when that file is lost, and what the main server says of it (R10).
+    pub fn comes_to(&self, last: &Last) -> Result<()> {
+        self.set(
+            "version = ?1, stamp = ?2",
+            &[&log::number(last.version), &last.stamp],
+        )?;
+        step("the last version is in queue.db");
+        Ok(())
+    }
+
+    /// Takes over the count of the main server, on a copy (R42).
+    pub fn takes_the_count(&self, count: i64) -> Result<()> {
+        self.set(
+            "replaced = max(replaced, ?1), seen = max(seen, ?1)",
+            &[&count],
+        )
+    }
+
+    /// Makes this machine a copy of a main server that has all of the history here, so the budget stays
+    /// as it is. Nothing may write a change meanwhile. `did` is for the admin log.
+    pub fn follow(&self, follows: &Follows, count: i64, at: i64, did: &str) -> Result<()> {
+        self.with(|sql| {
+            let all = sql.unchecked_transaction()?;
+            all.execute(
+                "UPDATE machine SET replaced = max(replaced, ?1), seen = max(seen, ?1)",
+                [count],
+            )?;
+            write_follows(&all, follows)?;
+            write_line(&all, at, did)?;
+            Ok(all.commit()?)
+        })?;
+        step("the machine is a copy");
+        Ok(())
+    }
+
+    /// Makes a copy a main server of its own, with the budget it has. Nothing may write a change
+    /// meanwhile.
+    pub fn leave(&self, store: &mut Store, at: i64, did: &str) -> Result<()> {
+        self.with(|sql| {
+            let all = sql.unchecked_transaction()?;
+            all.execute(
+                "UPDATE machine SET main_address = NULL, main_token = NULL, version = 0,
+                     stamp = NULL, synced_at = NULL",
+                [],
+            )?;
+            write_line(&all, at, did)?;
+            Ok(all.commit()?)
+        })?;
+        step("the machine is no copy");
+        self.settle(store)
+    }
+
+    /// Copies this file into `backups/` beside a budget that is about to be replaced by another one,
+    /// for its owner alone. The tokens for other main servers are not in it.
+    pub fn keep_a_copy(&self, path: &Path, when: &str) -> Result<PathBuf> {
+        let folder = path.with_file_name("backups");
+        fs::create_dir_all(&folder)?;
+        let place = free(&folder, when)?.with_extension("queue.db");
+        let making = beside(&place, ".making");
+        remove_whole(&making)?;
+        // Twice, since SQLite leaves parts of what it deletes in the pages of a file.
+        let copied = self
+            .with(|sql| schema::copy_whole(sql, &making))
+            .and_then(|()| {
+                let copy = Connection::open(&making)?;
+                copy.pragma_update_and_check(None, "journal_mode", "off", |_| Ok(()))?;
+                copy.execute(
+                    "UPDATE machine SET main_address = NULL, main_token = NULL, old_address = NULL,
+                     old_token = NULL",
+                    [],
+                )?;
+                remove_whole(&place)?;
+                schema::copy_whole(&copy, &place)
+            });
+        let removed = remove_whole(&making);
+        copied.and(removed)?;
+        step("the queue is kept");
+        Ok(place)
+    }
+
     /// The temporary numbers that nothing on this machine ever had.
     pub fn next_numbers(&self) -> Result<Numbers> {
         self.with(|sql| {
@@ -639,13 +822,13 @@ impl Machine {
             let all = sql.unchecked_transaction()?;
             all.execute(
                 "UPDATE machine SET budget = ?1, replaced = ?2, seen = max(seen, ?2),
-                     history = lower(hex(randomblob(16))), incoming = 1",
-                params![by.identity, by.replaced],
+                     history = iif(?3, history, lower(hex(randomblob(16)))), incoming = 1",
+                params![by.identity, by.replaced, by.same_history],
             )?;
-            all.execute(
-                "INSERT INTO admin_log (at, did) VALUES (?1, ?2)",
-                params![by.at, by.did],
-            )?;
+            if let Some(follows) = by.follows {
+                write_follows(&all, follows)?;
+            }
+            write_line(&all, by.at, by.did)?;
             Ok(all.commit()?)
         });
         if decided.is_err() {
@@ -681,6 +864,29 @@ impl Machine {
         };
         put().map_err(|error| StoreError::Decided(Box::new(error)))
     }
+}
+
+fn write_follows(sql: &Connection, follows: &Follows) -> Result<()> {
+    let last = follows.last.as_ref();
+    sql.execute(
+        "UPDATE machine SET main_address = ?1, main_token = ?2, version = ?3, stamp = ?4,
+             synced_at = NULL",
+        params![
+            follows.main.address,
+            follows.main.token,
+            log::number(last.map_or(0, |last| last.version)),
+            last.map(|last| &last.stamp)
+        ],
+    )?;
+    Ok(())
+}
+
+fn write_line(sql: &Connection, at: i64, did: &str) -> Result<()> {
+    sql.execute(
+        "INSERT INTO admin_log (at, did) VALUES (?1, ?2)",
+        params![at, did],
+    )?;
+    Ok(())
 }
 
 /// Makes `queue.db` for its owner alone before SQLite opens it: what SQLite keeps beside it gets the

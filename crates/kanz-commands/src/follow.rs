@@ -1,0 +1,158 @@
+//! What a copy does with its own budget: it writes what the log of the main server brought, and it
+//! begins and stops to follow one (`docs/architecture/sync.md`). `kanz-sync` says when.
+
+use std::sync::PoisonError;
+
+use kanz_ops::{Code, Problem};
+use kanz_store::{Follows, Last, Logged, Standing, StoreError};
+
+use crate::admin::Moment;
+use crate::commands::{Role, held, said};
+use crate::{Commands, problem};
+
+/// What this machine has, for a main server to be compared with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holds {
+    pub standing: Standing,
+    /// Nothing on a machine that is no copy.
+    pub follows: Option<Follows>,
+    /// Whether there is a budget that can be read.
+    pub is_here: bool,
+    /// Whether one was started in it. One that was not counts as none.
+    pub is_started: bool,
+    /// The last version of the budget here, or the one in `queue.db` when that is lost.
+    pub last: Option<Last>,
+    pub synced_at: Option<i64>,
+}
+
+/// How much there is in a budget, for somebody who is asked whether another one may take its place.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Contents {
+    pub accounts: usize,
+    /// How many changes its History has.
+    pub changes: i64,
+    /// When it was last changed.
+    pub changed: Option<Moment>,
+}
+
+/// A copy whose budget still has to come. `next` is what a person has to do for that, if anything.
+pub fn not_here(next: Option<&str>) -> Problem {
+    Problem::new(Code::NoBudget, "The budget is not on this computer yet.")
+        .next(next.unwrap_or("It comes by itself once the main server answers."))
+}
+
+impl Commands {
+    /// Refuses what needs the budget on a copy that waits for it.
+    pub(crate) fn needs_a_budget(&self) -> Result<(), Problem> {
+        match &self.missing {
+            None => Ok(()),
+            Some(why) => Err(why.read().unwrap_or_else(PoisonError::into_inner).clone()),
+        }
+    }
+
+    /// Whether there is a budget that can be read. Only a copy can be without.
+    pub fn has_a_budget(&self) -> bool {
+        self.missing.is_none()
+    }
+
+    /// Says what has to be done before the budget comes. See [`not_here`].
+    pub fn waits_for(&self, next: Option<&str>) {
+        if let Some(why) = &self.missing {
+            *why.write().unwrap_or_else(PoisonError::into_inner) = not_here(next);
+        }
+    }
+
+    pub fn holds(&self) -> Result<Holds, Problem> {
+        // One after the other: another program may hold up the file of the machine, and nobody's write
+        // waits for that.
+        let (last, is_started) = {
+            let store = held(&self.store);
+            let last = match self.has_a_budget() {
+                true => store.last().map_err(problem)?,
+                false => None,
+            };
+            (last, store.budget().settings().is_some())
+        };
+        let machine = held(&self.machine);
+        let follows = machine.follows().map_err(problem)?;
+        Ok(Holds {
+            standing: machine.standing().map_err(problem)?,
+            is_here: self.has_a_budget(),
+            is_started,
+            last: last.or_else(|| follows.as_ref()?.last.clone()),
+            synced_at: machine.synced_at().map_err(problem)?,
+            follows,
+        })
+    }
+
+    pub fn contents(&self) -> Result<Contents, Problem> {
+        self.needs_a_budget()?;
+        let store = held(&self.store);
+        let says = "SELECT (SELECT count(*) FROM changes),
+            (SELECT at FROM applications ORDER BY version DESC LIMIT 1)";
+        let says = (store.connection()).query_row(says, [], |row| Ok((row.get(0)?, row.get(1)?)));
+        let (changes, changed): (_, Option<i64>) = says.map_err(|error| problem(error.into()))?;
+        Ok(Contents {
+            accounts: store.budget().accounts().len(),
+            changes,
+            changed: changed.map(|at| self.moment(at)),
+        })
+    }
+
+    /// Writes what the log of the main server brought, in order, and tells about each. `synced` is the
+    /// moment, when this is all that the main server has.
+    ///
+    /// It stops at the first that does not follow the budget here or does not fit it. Those before it
+    /// stay.
+    pub fn accept(&self, all: &[Logged], synced: Option<i64>) -> Result<(), StoreError> {
+        let (Some(first), Some(last)) = (all.first(), all.last()) else {
+            return Ok(());
+        };
+        let mut store = held(&self.store);
+        let after = store.budget().version;
+        if first.version != after + 1 {
+            return Err(StoreError::NotNext {
+                after,
+                came: first.version,
+            });
+        }
+        // Once for all of them (R10). The versions in between are known by the file.
+        held(&self.machine).comes_to(&Last {
+            version: last.version,
+            stamp: last.stamp.clone(),
+        })?;
+        for logged in all {
+            let applied = store.accept(logged)?;
+            let did = said(logged.kind, &logged.change.did);
+            self.publish(store.connection(), vec![applied], &did);
+        }
+        if let Some(at) = synced {
+            held(&self.machine).set_synced_at(at)?;
+        }
+        Ok(())
+    }
+
+    /// Makes this machine a copy, with the budget as it is: the main server has all of its history.
+    /// `follows` has the version that was compared with it. False, and nothing is done, when something
+    /// was written since.
+    pub fn follow_main(&self, follows: &Follows, count: i64, did: &str) -> Result<bool, Problem> {
+        let no_write = held(&self.store);
+        if no_write.last().map_err(problem)? != follows.last {
+            return Ok(false);
+        }
+        let at = self.clock().now().at;
+        let machine = held(&self.machine);
+        machine.follow(follows, count, at, did).map_err(problem)?;
+        self.set_role(Role::Copy);
+        Ok(true)
+    }
+
+    /// Makes a copy a main server of its own, with the budget as it is.
+    pub fn leave_main(&self, did: &str) -> Result<(), Problem> {
+        let mut store = held(&self.store);
+        let at = self.clock().now().at;
+        let machine = held(&self.machine);
+        machine.leave(&mut store, at, did).map_err(problem)?;
+        self.read_role(&machine)
+    }
+}

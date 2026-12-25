@@ -42,6 +42,12 @@ corrects this file where the code turned out otherwise.
 A machine is a copy when its `queue.db` has the address of a main server. Every other machine is a
 main server, also one that never heard of syncing.
 
+**Until [#117](https://github.com/timscave/kanz/issues/117) a copy is for reading.** It has no queue
+and no `offline.db`, so what this file says of them is not built yet. A change on a copy is refused,
+with a sentence that says where to make it. A dry run is answered (R35). The two files, the pause in
+which one is replaced and the states are there. The connection and the four commands are not yet, so no
+machine becomes a copy.
+
 ## The files
 
 | File | What is in it | Who writes it | When it is lost |
@@ -68,8 +74,10 @@ main server, also one that never heard of syncing.
 - **R4. `kanz.db` is replaced while nothing is served.** One way for a download, a join and a
   restored backup:
   1. The new file is written whole beside the old one as `kanz.new.db`. It passes `check`, and is on
-     the disk before the next step.
+     the disk before the next step. One that comes from the main server is `kanz.db.coming` until it is
+     whole and checked, and gets the other name in step 3. So `kanz.new.db` is never a part of a budget.
   2. The streams end. The requests that have a file finish, and every later one waits, reads too.
+     This is `Api::replace`: see [the server](server.md#replacing-the-file).
   3. The old file is closed, so its `-wal` is in it and gone. A `-wal` that stays would be taken for
      one of the new file.
   4. One transaction in `queue.db` says that `kanz.new.db` is to take the place of `kanz.db`, with
@@ -93,7 +101,8 @@ main server, also one that never heard of syncing.
   150 ms, and `check` would add 360 ms.
 - A `kanz.db` that is missing or cannot be read on a copy is downloaded again. Until then the server
   answers 503 with the code `no_budget`, and takes no change, since nothing could be checked or
-  shown. The queue stays.
+  shown. The queue stays. A file of another budget that somebody put there counts as missing. A read
+  that failed does not, since the file may be whole.
 - **R5. Only a confirmed budget is backed up.** The backup of the day is made by a main server, of
   its `kanz.db`, and by no copy. One that is asked for on a copy is of its `kanz.db`, also while
   `offline.db` is served. `offline.db` and `queue.db` never go to `backups/` under the name of a
@@ -473,7 +482,8 @@ data: {"code": "internal", "message": "…at version 300.", "next": "Run kanz ch
 ```
 
 The copy keeps what it has and takes this as `broken` in [its states](#the-states-of-a-copy): it needs
-attention with `damaged`, and does not try by itself, since the next log would end at the same change.
+attention with `damaged`. The next log would end at the same change, so it only says hello every 30
+seconds, and opens the log again once the main server has another version or another count.
 The main server writes a line in the admin log, once for each version, and `kanz check` there names the
 version. A read that failed and may do the next time ends the log like any other end.
 
@@ -1006,6 +1016,11 @@ the file that is served.
 
 A copy starts in `offline`, with a `try` at once. The state is not kept on the disk.
 
+`crates/kanz-sync/src/states.rs` decides it, and nothing else does. It has no input, no output and no
+clock: a state, an event and the time go in, and the next state and what to do come out. A state is an
+`enum`, and no `match` on one has an arm for "the rest". So whoever adds one is asked by the compiler
+what it means at each place. `tests/states.rs` reads the tables below and holds it against them.
+
 `offline.db` is made at the first change that needs it, or when the connection goes while one waits,
 so someone who only looks pays nothing. It goes when nothing waits any more (R48). An `offline.db`
 that is not served any more is over: it is deleted, and the next one is made new. A swap sends
@@ -1018,7 +1033,7 @@ that is not served any more is over: it is deleted, and the next one is made new
 | `replaced` | Connect to the new main server, or to this one again | every 30 seconds |
 | `disk_full` | Make room on the machine it names | every 30 seconds, once a megabyte can be written here |
 | `revoked` | Make a new file on the main server with `kanz devices add`, and connect with it | no |
-| `damaged` | Run `kanz check` on the main server | no |
+| `damaged` | Run `kanz check` on the main server | every 30 seconds it says hello. It goes on once hello names another version or another count than when it broke, or when somebody asks |
 
 When several are true, the first in this order is named: `revoked`, `other_budget`, `other_format`,
 `replaced`.
@@ -1032,7 +1047,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 | `silent` | For 3 seconds there was no beat, or no answer to hello or to a change, or hello was answered with something else than Kanz answers, or anything was answered with `busy`. A connection that broke is made again within them, with hello first |
 | `record` | The log brought a change, and it is the next one |
 | `gap` | The log brought one that does not fit `kanz.db`, or `kanz.db` cannot be read |
-| `broken` | A file that was just downloaded does not pass `check`, or the log does not fit it, or the log brought `event: damaged` |
+| `broken` | A file that was just downloaded does not pass `check`, or the log does not fit it, or the log brought `event: damaged`. Or it was `damaged` before, nobody asked, and hello names the same version and count as then: `fits` would only lead there again |
 | `write` | A change is made on this machine |
 | `saved` | The change on its way was answered: saved |
 | `refused` | It was answered with a refusal that is no other event here |
@@ -1119,7 +1134,7 @@ happen are in the table with what is done should they come all the same.
 | `needs_attention` | `silent` | `needs_attention` | The reason stays: it is not over because nobody answers |
 | `needs_attention` | `record` | `needs_attention` | Cannot happen: the log is closed. It is left |
 | `needs_attention` | `gap` | `needs_attention` | As from `offline` |
-| `needs_attention` | `broken` | `needs_attention` | Cannot happen: nothing is downloaded. It is left |
+| `needs_attention` | `broken` | `needs_attention` | Nothing has changed on the main server since. The next try is set |
 | `needs_attention` | `write` | `needs_attention` | As from `offline`. When the disk here is full it is refused |
 | `needs_attention` | `saved` | `needs_attention` | Cannot happen: the connection is closed. It is left |
 | `needs_attention` | `refused` | `needs_attention` | Cannot happen. It is left |
@@ -1281,7 +1296,8 @@ machines would have one name.
      last changed, and where it would be kept. What waits is not in the file that is kept (R1), is
      never sent, and leaves the list, and the message says so. To keep it, the person disconnects
      first: the changes are then made in the budget here. With `replace` it goes on: `queue.db` is
-     copied beside the replaced file, with mode 0600, and the queue here starts empty.
+     copied beside the replaced file, with mode 0600 and without the tokens for other machines, and the
+     queue here starts empty.
    - **The same budget:** nothing to ask either, since nothing is lost.
 3. The file is downloaded beside `kanz.db`, and checked. When hello said `known` and
    `kanz.db` can be read, this is not needed: one transaction in `queue.db` writes the address, the
@@ -1346,7 +1362,11 @@ their queues.
 - The states are a machine without input or output: a state, an event and the time give the next
   state and what to do. A test reads the table above, holds the machine against it, and fails for a
   pair that is missing.
-- `kanz-sync` runs a main server and two copies in one process, with random cuts, lost and late
+- `crates/kanz-relay` is a bad network. It stands between two servers and cuts at any byte, waits, is
+  silent or drops an answer. The tests start it in their own process, and it is a program too, for two
+  computers.
+- Still to come, with [#118](https://github.com/timscave/kanz/issues/118): `kanz-sync` runs a main
+  server and two copies in one process, with random cuts, lost and late
   answers, kills, lost files, restored backups, promotions, a budget that was brought as a file and
   retries at any later time. At the end all have the same budget and the same stamps, `check` finds
   nothing, and these hold:

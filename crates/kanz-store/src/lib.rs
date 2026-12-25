@@ -37,15 +37,15 @@ pub use log::{
     Made, first_stamp,
 };
 pub use machine::{
-    BUDGET_FILE, Here, MACHINE_FILE, Machine, Replacement, Standing, is_there, new_file, open_here,
-    open_to_replace, remove_whole,
+    BUDGET_FILE, Follows, Here, Last, MACHINE_FILE, Machine, MainServer, Replacement, Standing,
+    coming_file, is_there, new_file, open_here, open_to_replace, remove_whole,
 };
 pub use numbers::{Numbers, REAL_NUMBERS_END};
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use room::has_room;
 pub use schema::{FILE_VERSION, WITH_IDENTITY, copy_before_migration, file_version, open_reader};
 pub use sending::{ToSend, sending_file, to_send};
-pub use step::STEPS;
+pub use step::{STEPS, STEPS_OF_A_COPY, step};
 pub use undo::{How, Outcome};
 pub use whole::{Logged, LoggedChange, LoggedRow, whole_after};
 
@@ -113,7 +113,7 @@ impl Store {
     /// Opens a file that was just copied from another. It needs no backup beside it when it is of an
     /// earlier version. `identity` is what it gets when it is older than identities.
     pub fn open_copy(path: &Path, identity: Option<&str>) -> Result<Self> {
-        step::step("kanz.new.db is copied");
+        step("kanz.new.db is copied");
         Self::open_with(
             path,
             Opening {
@@ -153,6 +153,35 @@ impl Store {
             next_id,
             next_change: None,
         })
+    }
+
+    /// An empty budget that is in no file, for a machine that waits for its own.
+    pub fn nowhere() -> Result<Self> {
+        Ok(Self {
+            connection: Connection::open_in_memory()?,
+            path: PathBuf::new(),
+            identity: String::new(),
+            replaced: 0,
+            budget: Arc::default(),
+            next_id: 1,
+            next_change: None,
+        })
+    }
+
+    /// The last version and its stamp. Nothing for a budget that was not started.
+    pub fn last(&self) -> Result<Option<Last>> {
+        let version = self.budget.version;
+        let origin = log::origin(&self.connection, version)?;
+        Ok(origin.map(|origin| Last {
+            version,
+            stamp: origin.stamp,
+        }))
+    }
+
+    /// Whether the history here has this version with this stamp, and so all that came before it.
+    pub fn has(&self, last: &Last) -> Result<bool> {
+        let origin = log::origin(&self.connection, last.version)?;
+        Ok(origin.is_some_and(|origin| origin.stamp == last.stamp))
     }
 
     /// Which budget this is. A copy of the file has the same.

@@ -29,12 +29,12 @@ says what one takes.
 | `init` | An empty budget and `kanz.toml` |
 | `serve [--port N] [--quit-when-unused]` | The server |
 | `mcp` | The budget for an assistant |
-| `status`, `limits`, `check`, `migrate` | The file and what holds for it |
+| `status`, `limits`, `check`, `migrate` | The file and what holds for it. `limits` has those of scripts and of the assistant |
 | `tokens create\|list\|revoke` | Tokens for scripts |
 | `connections list\|revoke\|assistant` | All that may connect; `assistant` lets `kanz mcp` in again |
 | `export [--format json\|csv] [--to FILE]` | Everything, never over a file that is there |
 | `log [--limit N] [--admin]` | The changes, or what was done to the file and the connections |
-| `backups list\|make\|restore` | The daily copies |
+| `backups list\|make\|open\|restore` | The daily copies |
 | `seed [--large]` | The sample budget, in an empty data directory |
 
 `--data-dir` says where the budget is and `--json` answers with what the route answered. Without it
@@ -54,16 +54,25 @@ standard error.
 `kanz mcp` speaks MCP over its standard input and output. To connect an assistant, give it that
 command.
 
-- **Tools** are the registry: the same names, inputs and answers as the routes. Only `patch` is left
-  out, which is for a client that holds the budget. Each says whether it reads, writes or takes
-  something away.
+- **Tools** are the operations at the door `mcp`: the same names, inputs and answers as the routes.
+  Only `patch` is left out, which is for a client that holds the budget. Each says whether it reads,
+  writes or takes something away.
+- **What Settings does** is there too: `get_status`, `check_books`, `make_backup`, `open_backups`,
+  `export_budget`, `add_connection`, `revoke_connection` and `get_admin_log`. They are not in History
+  and cannot be undone. `export_budget` writes a file in `exports/` beside the budget and answers with
+  where it is, so the budget does not go through the conversation.
+- **What it does not have**: `connect_assistant`, because one that was cut off must not let itself in
+  again, and what only the command line has, like `backups restore`.
 - **Resources**: `budget://overview`, `budget://setup` and `budget://month/2026-12`.
 - **Prompts**: `monthly-review`, `weekly-check-in`, `clear-to-dos` and `can-i-afford`.
 - **Text from outside.** An answer with titles, notes or sentences that quote them has a field
-  `text_from_outside` that names those fields. The instructions of the server say that they are data.
+  `text_from_outside` that names those fields: titles and notes, the latest change, and the names of
+  the connected apps. The instructions of the server say that they are data.
 - **The token.** The first call makes a connection of its own and keeps its token in
-  `assistant.json`, readable by the owner only. So the assistant has the limits, and Settings can cut
-  it off. After that it does not let itself in again: `kanz connections assistant` or Settings does.
+  `assistant.json`, readable by the owner only. So Settings can cut it off, and `[assistant]` in
+  `kanz.toml` can give it limits. It has none by itself. No answer has a token in it, except the one of
+  `add_connection`, for the script it is made for. Once it was cut off it does not let itself in
+  again: `kanz connections assistant` or Settings does.
 
 Nothing in the app says that an assistant made a change: it is a change in History like any other. The
 change log in the file keeps the door it came by.

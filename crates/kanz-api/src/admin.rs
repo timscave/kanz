@@ -1,70 +1,40 @@
-//! What only the owner's token reaches: the operations of [`ADMIN`], and everything as a file.
-
-use std::io::{Cursor, Write};
+//! Everything as a file, for the owner's own app and command line. An assistant has `export_budget`,
+//! which writes the file and does not send it.
 
 use axum::extract::{RawQuery, State as Extract};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
-use kanz_commands::export;
-use kanz_ops::{Code, Problem};
-use zip::write::SimpleFileOptions;
+use kanz_commands::export::{ExportFormat, everything};
+use kanz_ops::Problem;
 
 use crate::State;
 use crate::refusal::Refusal;
-
-/// The CSV files in one archive.
-fn archive(files: Vec<(&'static str, Vec<u8>)>) -> zip::result::ZipResult<Vec<u8>> {
-    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for (name, content) in files {
-        archive.start_file(name, options)?;
-        archive.write_all(&content)?;
-    }
-    Ok(archive.finish()?.into_inner())
-}
 
 /// `GET /v1/admin/export?format=json` or `csv`.
 pub(crate) async fn export(
     Extract(state): Extract<State>,
     RawQuery(query): RawQuery,
 ) -> Result<Response, Refusal> {
-    let csv = match query.as_deref() {
-        None | Some("" | "format=json") => false,
-        Some("format=csv") => true,
+    let (format, kind) = match query.as_deref() {
+        None | Some("" | "format=json") => (ExportFormat::Json, "application/json"),
+        Some("format=csv") => (ExportFormat::Csv, "application/zip"),
         Some(_) => {
             return Err(Problem::invalid("The format is json or csv.").into());
         }
     };
-    let (content, today) = state
-        .run(move |commands| {
-            let content = if csv {
-                archive(export::csv(commands)?)
-                    .map_err(|error| Problem::new(Code::Internal, error.to_string()))?
-            } else {
-                export::json(commands)?
-            };
-            commands.log_admin(if csv {
-                "Exported everything as CSV"
-            } else {
-                "Exported everything as JSON"
-            })?;
-            Ok((content, commands.clock().now().today))
-        })
+    let export = state
+        .run(move |commands| everything(commands, format))
         .await?;
-    let (kind, ending) = if csv {
-        ("application/zip", "zip")
-    } else {
-        ("application/json", "json")
-    };
+    let name = format!("{}.{}", export.stem, export.ending);
     Ok((
         [
             (CONTENT_TYPE, kind.to_owned()),
             (
                 CONTENT_DISPOSITION,
-                format!("attachment; filename=\"kanz-{today}.{ending}\""),
+                format!("attachment; filename=\"{name}\""),
             ),
         ],
-        content,
+        export.content,
     )
         .into_response())
 }

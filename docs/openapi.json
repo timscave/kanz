@@ -254,6 +254,22 @@
         "title": "AddTransactionInput",
         "type": "object"
       },
+      "AdminLog": {
+        "properties": {
+          "entries": {
+            "description": "The newest first.",
+            "items": {
+              "$ref": "#/components/schemas/LogEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "AdminLog",
+        "type": "object"
+      },
       "Amount": {
         "description": "An amount in a result: exact, and as a person reads it.",
         "properties": {
@@ -294,13 +310,6 @@
           "accounts"
         ],
         "type": "string"
-      },
-      "Array_of_LogEntry": {
-        "items": {
-          "$ref": "#/components/schemas/LogEntry"
-        },
-        "title": "Array_of_LogEntry",
-        "type": "array"
       },
       "AssignInput": {
         "additionalProperties": false,
@@ -1493,6 +1502,49 @@
         "title": "Explained",
         "type": "object"
       },
+      "ExportBudgetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/ExportFormat",
+            "default": "json",
+            "description": "`json` is one file. `csv` is a zip with a table for each kind of record. Without it, `json`."
+          }
+        },
+        "title": "ExportBudgetInput",
+        "type": "object"
+      },
+      "ExportFormat": {
+        "description": "How an export is written.",
+        "enum": [
+          "json",
+          "csv"
+        ],
+        "type": "string"
+      },
+      "Exported": {
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "did": {
+            "type": "string"
+          },
+          "file": {
+            "description": "Where it is, on the computer that has the budget.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "did",
+          "file",
+          "bytes"
+        ],
+        "title": "Exported",
+        "type": "object"
+      },
       "Figures": {
         "properties": {
           "after": {
@@ -2185,28 +2237,37 @@
         ]
       },
       "LimitsView": {
+        "description": "What an app may do in one go. What is null has no limit.",
         "properties": {
           "amount": {
-            "$ref": "#/components/schemas/Amount",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "The most money one change may move."
           },
           "changes_an_hour": {
             "format": "uint32",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "lines": {
             "description": "The most transactions and assignments one change may touch.",
             "format": "uint32",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
-        "required": [
-          "amount",
-          "lines",
-          "changes_an_hour"
-        ],
         "type": "object"
       },
       "LineView": {
@@ -4550,6 +4611,10 @@
       },
       "Status": {
         "properties": {
+          "assistant_limits": {
+            "$ref": "#/components/schemas/LimitsView",
+            "description": "For the assistant on this computer. It has none, unless `kanz.toml` sets some."
+          },
           "backups": {
             "$ref": "#/components/schemas/Backups"
           },
@@ -4599,7 +4664,8 @@
             ]
           },
           "limits": {
-            "$ref": "#/components/schemas/LimitsView"
+            "$ref": "#/components/schemas/LimitsView",
+            "description": "For the connected apps that are scripts."
           },
           "version": {
             "description": "Of Kanz.",
@@ -4614,6 +4680,7 @@
           "changes",
           "connections",
           "limits",
+          "assistant_limits",
           "backups"
         ],
         "title": "Status",
@@ -5456,7 +5523,7 @@
     },
     "/v1/admin/backups": {
       "post": {
-        "description": "Makes today's copy of the budget again.",
+        "description": "Makes today's copy of the budget again, and checks it. Answers with the folder and the copies in it.",
         "operationId": "make_backup",
         "parameters": [],
         "requestBody": {
@@ -5567,7 +5634,7 @@
     },
     "/v1/admin/connections": {
       "post": {
-        "description": "Makes a token for a script or an app. It is shown once.",
+        "description": "Makes a token for a script or an app. It is shown once. A script has the limits, and cannot do what is under /v1/admin.",
         "operationId": "add_connection",
         "parameters": [],
         "requestBody": {
@@ -5604,7 +5671,7 @@
     },
     "/v1/admin/connections/{connection}": {
       "delete": {
-        "description": "Cuts a connected app off at once. What it changed stays and can be undone.",
+        "description": "Cuts a connected app off at once. It cannot be undone: the app has to be connected again. What it changed stays, and that can be undone. get_status has the apps with their numbers.",
         "operationId": "revoke_connection",
         "parameters": [
           {
@@ -5651,9 +5718,46 @@
         "x-owner": true
       }
     },
+    "/v1/admin/export": {
+      "post": {
+        "description": "Writes every record to a new file on the computer that has the budget, and answers with where it is. The budget itself is not in the answer.",
+        "operationId": "export_budget",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportBudgetInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Exported"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Export everything",
+        "x-input": {
+          "$ref": "#/components/schemas/ExportBudgetInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
+      }
+    },
     "/v1/admin/log": {
       "get": {
-        "description": "What was done here, newest first. It is apart from History and cannot be undone.",
+        "description": "What was done to the file and the connected apps, newest first. It is apart from History and cannot be undone.",
         "operationId": "get_admin_log",
         "parameters": [],
         "responses": {
@@ -5661,7 +5765,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Array_of_LogEntry"
+                  "$ref": "#/components/schemas/AdminLog"
                 }
               }
             },

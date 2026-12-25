@@ -1,11 +1,11 @@
-//! Every operation of the registry as a command. Its fields are its options, and the ones of its
+//! Every operation on the budget as a command. Its fields are its options, and the ones of its
 //! route are given in their place: `kanz get-category Groceries --month 2026-12`.
 
 use std::sync::LazyLock;
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use kanz_api::Fields;
-use kanz_commands::{ALL, Operation};
+use kanz_commands::{ALL, Door, Operation};
 use serde_json::{Map, Value};
 
 fn as_words(name: &str) -> String {
@@ -108,6 +108,7 @@ fn command(operation: &'static Operation, schema: &Value) -> Command {
 pub(crate) fn commands() -> impl Iterator<Item = Command> {
     ALL.iter()
         .zip(SCHEMAS.iter())
+        .filter(|(operation, _)| operation.definition.is_at(Door::Cli))
         .map(|(operation, schema)| command(operation, schema))
 }
 

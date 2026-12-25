@@ -3,7 +3,7 @@
 
 use std::sync::LazyLock;
 
-use kanz_ops::{Context, Definition, Kind, Method, Problem};
+use kanz_ops::{Context, Definition, Door, Kind, Method, Problem};
 use rusqlite::Connection;
 use schemars::Schema;
 use serde_json::Value;
@@ -83,7 +83,8 @@ impl Operation {
 /// Defines an operation that needs the file.
 macro_rules! from_the_file {
     ($name:literal, $method:ident $path:literal, $kind:ident, $run:expr,
-     $input:ty $(=> $output:ty)?, $title:literal, $description:literal) => {
+     $input:ty $(=> $output:ty)?, $title:literal, $description:literal
+     $(, not at $door:ident: $why:literal)*) => {
         Operation {
             definition: Definition {
                 name: $name,
@@ -92,6 +93,7 @@ macro_rules! from_the_file {
                 kind: Kind::$kind,
                 title: $title,
                 description: $description,
+                not_at: &[$((Door::$door, $why)),*],
                 input: || schemars::schema_for!($input),
                 output: from_the_file!(@output $($output)?),
             },
@@ -149,7 +151,8 @@ fn from_the_file() -> Vec<Operation> {
             log::ExplainInput => log::Explained,
             "Explain a figure",
             "Breaks a figure into what it is made of: Ready to assign, a category's Available or an \
-             account's balance, with the transactions and the changes behind it."
+             account's balance, with the transactions and the changes behind it.",
+            not at App: "A screen has the transactions and the changes beside each figure."
         ),
         from_the_file!(
             "undo",

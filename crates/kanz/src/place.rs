@@ -5,6 +5,7 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use kanz_api::client::{Address, answers};
+use kanz_commands::SETTINGS_FILE;
 use kanz_ops::Problem;
 
 use crate::stop::{Stop, failed};
@@ -46,7 +47,7 @@ impl Place {
     }
 
     pub(crate) fn settings(&self) -> PathBuf {
-        self.0.join("kanz.toml")
+        self.0.join(SETTINGS_FILE)
     }
 
     pub(crate) fn backups(&self) -> PathBuf {

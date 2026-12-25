@@ -1,7 +1,11 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createMemoryRouter } from "react-router";
 import { expect, test, vi } from "vitest";
-import { openApp } from "../../test/page";
+import { App } from "../../App";
+import type { Status } from "../../api/generated";
+import { routes } from "../../routes";
+import { openApp, openSample } from "../../test/page";
 
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name);
@@ -175,11 +179,32 @@ test("a new app gets a token, shown once", async () => {
 
 test("the limits are shown, and nothing there changes them", async () => {
   await open("apps");
-  await screen.findByText("Limits for connected apps");
+  await screen.findByText("Limits for scripts");
+  await screen.findByText(/The assistant on this computer has no limits/);
+  expect(screen.queryByText("Limits for the assistant")).toBeNull();
   const limits = ["One change", "One bulk change", "One hour"].map(line);
   expect(limits.map((one) => one.lastChild?.textContent)).toEqual(["5\u202f000.00", "50", "120"]);
   for (const limit of limits) {
     expect(within(limit).queryAllByRole("button")).toEqual([]);
     expect(within(limit).queryAllByRole("textbox")).toEqual([]);
   }
+});
+
+test("the limits the owner set for the assistant are shown", async () => {
+  const { server, store } = await openSample();
+  const { result } = await server.call("get_status", {});
+  const set = { amount: null, lines: 7, changes_an_hour: null };
+  vi.spyOn(server, "call").mockResolvedValue({
+    result: { ...(result as Status), assistant_limits: set },
+  });
+  const router = createMemoryRouter(routes, { initialEntries: ["/settings/apps"] });
+  render(<App router={router} store={store} />);
+  await screen.findByText("Limits for the assistant");
+  // The assistant's come first, and then those of scripts.
+  const shown = screen
+    .getAllByRole("listitem")
+    .filter((one) => one.firstChild?.textContent?.startsWith("One "))
+    .map((one) => one.lastChild?.textContent);
+  expect(shown).toEqual(["No limit", "7", "No limit", "5\u202f000.00", "50", "120"]);
+  expect(screen.queryByText(/has no limits/)).toBeNull();
 });

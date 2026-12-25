@@ -1,6 +1,6 @@
-//! `kanz.toml`: the limits of connected apps. An app cannot change them, whatever its token.
+//! `kanz.toml`: the limits of scripts and of the assistant. No operation changes them, whoever asks.
 
-use kanz_commands::Limits;
+use kanz_commands::{Limit, Limits};
 use kanz_core::Format;
 use kanz_ops::{AmountInput, Problem};
 use serde::Deserialize;
@@ -12,7 +12,7 @@ use crate::stop::failed;
 const DEFAULT: &str = "\
 # The settings of the Kanz server. It reads them when it starts.
 
-# What a connected app or an assistant may do in one go. The app on this computer has no limits.
+# What a script with a token of its own may do in one go. The app on this computer has no limits.
 # Over one of these, the change has to be made in the app.
 [limits]
 # The most money one change may move, in units.
@@ -20,12 +20,20 @@ amount = 5000
 # The most transactions and assignments one change may touch.
 lines = 50
 changes_an_hour = 120
+
+# The assistant on this computer, which connects with `kanz mcp`, has no limits: every change it makes
+# can be undone. To set one, take away the # in front of it.
+[assistant]
+# amount = 5000
+# lines = 50
+# changes_an_hour = 120
 ";
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct Settings {
     limits: Written,
+    assistant: Written,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -36,25 +44,28 @@ struct Written {
     changes_an_hour: Option<u32>,
 }
 
+impl Written {
+    /// The limits of a section, with the usual ones for what it leaves out.
+    fn over(self, section: &str, usual: Limit) -> Result<Limit, String> {
+        let amount = self.amount.map(|amount| {
+            amount
+                .above_zero(Format::default())
+                .map_err(|problem| format!("[{section}] amount: {}", problem.message))
+        });
+        Ok(Limit {
+            amount: amount.transpose()?.or(usual.amount),
+            lines: self.lines.or(usual.lines),
+            changes_an_hour: self.changes_an_hour.or(usual.changes_an_hour),
+        })
+    }
+}
+
 fn read(text: &str) -> Result<Limits, String> {
-    let Written {
-        amount,
-        lines,
-        changes_an_hour,
-    } = toml::from_str::<Settings>(text)
-        .map_err(|error| error.to_string())?
-        .limits;
+    let written: Settings = toml::from_str(text).map_err(|error| error.to_string())?;
     let usual = Limits::default();
-    let amount = match amount {
-        Some(amount) => amount
-            .above_zero(Format::default())
-            .map_err(|problem| format!("amount: {}", problem.message))?,
-        None => usual.amount,
-    };
     Ok(Limits {
-        amount,
-        lines: lines.unwrap_or(usual.lines),
-        changes_an_hour: changes_an_hour.unwrap_or(usual.changes_an_hour),
+        scripts: written.limits.over("limits", usual.scripts)?,
+        assistant: written.assistant.over("assistant", usual.assistant)?,
     })
 }
 
@@ -91,9 +102,38 @@ mod tests {
 
     #[test]
     fn each_limit_can_be_set_alone() {
+        let usual = Limits::default();
         let limits = read("[limits]\namount = 99.5").unwrap();
-        assert_eq!(limits.amount, Money::from_milli(99_500));
-        assert_eq!(limits.lines, Limits::default().lines);
+        assert_eq!(limits.scripts.amount, Some(Money::from_milli(99_500)));
+        assert_eq!(limits.scripts.lines, usual.scripts.lines);
+        let limits = read("[assistant]\nlines = 7").unwrap();
+        assert_eq!(limits.scripts, usual.scripts);
+        assert_eq!(limits.assistant.lines, Some(7));
+        assert_eq!(limits.assistant.amount, None);
+    }
+
+    /// The file as 0.1.0 and 0.2.0 made it.
+    #[test]
+    fn a_file_from_before_holds_for_scripts_and_the_assistant_has_none() {
+        let before = "[limits]\namount = 300\nlines = 5\nchanges_an_hour = 10\n";
+        let limits = read(before).unwrap();
+        let held = Limit {
+            amount: Some(Money::units(300)),
+            lines: Some(5),
+            changes_an_hour: Some(10),
+        };
+        assert_eq!(limits.scripts, held);
+        assert_eq!(limits.assistant, Limit::default());
+    }
+
+    #[test]
+    fn the_limits_that_are_written_out_for_the_assistant_can_be_used() {
+        let set = DEFAULT
+            .replace("# amount", "amount")
+            .replace("# lines", "lines")
+            .replace("# changes_an_hour", "changes_an_hour");
+        let limits = read(&set).unwrap();
+        assert_eq!(limits.assistant, Limits::default().scripts);
     }
 
     #[test]

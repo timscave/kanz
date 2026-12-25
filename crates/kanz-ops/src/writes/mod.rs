@@ -47,7 +47,7 @@ pub static ALL: &[Write] = &[
 /// Defines a write from its input type and its function.
 macro_rules! define_write {
     ($name:ident = $function:ident($input:ty), $method:ident $path:literal, $kind:ident,
-     $title:literal, $description:literal) => {
+     $title:literal, $description:literal $(, not at $door:ident: $why:literal)*) => {
         pub const $name: crate::Write = crate::Write {
             definition: crate::Definition {
                 name: stringify!($function),
@@ -56,6 +56,7 @@ macro_rules! define_write {
                 kind: crate::Kind::$kind,
                 title: $title,
                 description: $description,
+                not_at: &[$((crate::Door::$door, $why)),*],
                 #[cfg(feature = "schema")]
                 input: || schemars::schema_for!($input),
                 #[cfg(feature = "schema")]

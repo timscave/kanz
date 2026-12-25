@@ -335,7 +335,8 @@ define_write!(
     Put "/note",
     Write,
     "Write a note",
-    "Writes the note of a category or of a month, in place of the one there is."
+    "Writes the note of a category or of a month, in place of the one there is.",
+    not at App: "No screen has notes yet."
 );
 
 fn set_note(input: SetNoteInput, context: &Context<'_>) -> Result<Plan, Problem> {

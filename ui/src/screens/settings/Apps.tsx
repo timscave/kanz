@@ -3,7 +3,13 @@ import { Actions, Band, BandTitle, Hint, Lead } from "../../parts/Band";
 import { Button, WordButton } from "../../parts/Button";
 import { TextField } from "../../parts/Fields";
 import { GroupHeading } from "../../parts/GroupHeading";
-import { type Connection, type NewConnection, useAdmin, useStatus } from "../../store";
+import {
+  type Connection,
+  type LimitsView,
+  type NewConnection,
+  useAdmin,
+  useStatus,
+} from "../../store";
 import { Section, Setting } from "./Section";
 
 /** As the server names it. */
@@ -13,6 +19,24 @@ const used = ({ last_used, revoked }: Connection): string => {
   if (revoked) return `Revoked ${revoked.text}`;
   return last_used ? `Last used ${last_used.text}` : "Not used yet";
 };
+
+const NONE = "No limit";
+
+function Limits({ limits }: { readonly limits: LimitsView }) {
+  return (
+    <ul>
+      <Setting name="One change" words="The most money a single change can move">
+        {limits.amount?.text ?? NONE}
+      </Setting>
+      <Setting name="One bulk change" words="The most lines it can touch">
+        {limits.lines ?? NONE}
+      </Setting>
+      <Setting name="One hour" words="The most changes">
+        {limits.changes_an_hour ?? NONE}
+      </Setting>
+    </ul>
+  );
+}
 
 export function Apps() {
   const { data: status } = useStatus();
@@ -24,6 +48,9 @@ export function Apps() {
   const own = all.filter(({ name, kind }) => kind === "mcp" && name === ASSISTANT);
   const assistant = own.find((one) => !one.revoked) ?? own[0];
   const others = all.filter((one) => !own.includes(one));
+  const isLimited =
+    status !== undefined &&
+    Object.values(status.assistant_limits).some((limit) => limit !== null && limit !== undefined);
   const revoke = (one: Connection) => (
     <Button
       aria-label={`Revoke ${one.name}`}
@@ -62,23 +89,21 @@ export function Apps() {
           </ul>
           <p className="settings-note">
             A connected app can read the budget and make the same changes you can. Its changes show
-            in History like yours and can be undone.
+            in History like yours and can be undone. The assistant on this computer can also do what
+            Settings does: check the books, copy, export, and connect or revoke an app.
           </p>
-          <GroupHeading name="Limits for connected apps" />
-          <ul>
-            <Setting name="One change" words="The most money a single change can move">
-              {status.limits.amount.text}
-            </Setting>
-            <Setting name="One bulk change" words="The most lines it can touch">
-              {status.limits.lines}
-            </Setting>
-            <Setting name="One hour" words="The most changes">
-              {status.limits.changes_an_hour}
-            </Setting>
-          </ul>
+          {isLimited && (
+            <>
+              <GroupHeading name="Limits for the assistant" />
+              <Limits limits={status.assistant_limits} />
+            </>
+          )}
+          <GroupHeading name="Limits for scripts" />
+          <Limits limits={status.limits} />
           <p className="settings-note">
-            Limits are set in the configuration file on the server. A connected app can never change
-            them, export everything or delete the budget.
+            {!isLimited && "The assistant on this computer has no limits. "}
+            Limits are set in kanz.toml, the configuration file beside the budget. A script can
+            never change them, export everything or connect another app.
           </p>
         </div>
       )}

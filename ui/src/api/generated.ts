@@ -44,6 +44,11 @@ export interface AddTransactionInput {
   readonly title?: string;
 }
 
+export interface AdminLog {
+  /** The newest first. */
+  readonly entries: readonly LogEntry[];
+}
+
 /** An amount in a result: exact, and as a person reads it. */
 export interface Amount {
   /** In thousandths of a unit: 120000 is 120.00. */
@@ -57,8 +62,6 @@ export type AmountInput = number | string;
 
 /** What History can be filtered by. */
 export type Area = "transactions" | "budget" | "accounts";
-
-export type Array_of_LogEntry = readonly LogEntry[];
 
 export interface AssignInput {
   /** An amount to add to what is assigned now. Below zero, it takes away. */
@@ -332,6 +335,21 @@ export interface Explained {
   readonly transactions: readonly TransactionView[];
 }
 
+export interface ExportBudgetInput {
+  /** `json` is one file. `csv` is a zip with a table for each kind of record. Without it, `json`. */
+  readonly format?: ExportFormat;
+}
+
+/** How an export is written. */
+export type ExportFormat = "json" | "csv";
+
+export interface Exported {
+  readonly bytes: number;
+  readonly did: string;
+  /** Where it is, on the computer that has the budget. */
+  readonly file: string;
+}
+
 export interface Figures {
   readonly after: Amount;
   readonly before: Amount;
@@ -514,12 +532,13 @@ export interface LaterChange {
 /** Assigning a month in one go. */
 export type Like = "last_month" | "nothing";
 
+/** What an app may do in one go. What is null has no limit. */
 export interface LimitsView {
   /** The most money one change may move. */
-  readonly amount: Amount;
-  readonly changes_an_hour: number;
+  readonly amount?: Amount | null;
+  readonly changes_an_hour?: number | null;
   /** The most transactions and assignments one change may touch. */
-  readonly lines: number;
+  readonly lines?: number | null;
 }
 
 export interface LineView {
@@ -1044,6 +1063,8 @@ export interface StartBudgetInput {
 }
 
 export interface Status {
+  /** For the assistant on this computer. It has none, unless `kanz.toml` sets some. */
+  readonly assistant_limits: LimitsView;
   readonly backups: Backups;
   readonly bytes: number;
   /** How many times the budget changed. */
@@ -1057,6 +1078,7 @@ export interface Status {
   readonly file_version: number;
   /** The latest change, in a sentence. */
   readonly last_change?: string | null;
+  /** For the connected apps that are scripts. */
   readonly limits: LimitsView;
   /** Of Kanz. */
   readonly version: string;
@@ -1260,12 +1282,13 @@ export interface Writes {
   update_settings: UpdateSettingsInput;
 }
 
-/** What only the owner can do. None of it is in History. */
+/** What is about the file and the connected apps. None of it is in History. */
 export interface Admin {
   add_connection: { input: AddConnectionInput; result: NewConnection };
   check_books: { input: CheckBooksInput; result: Checked };
   connect_assistant: { input: ConnectAssistantInput; result: Done };
-  get_admin_log: { input: GetAdminLogInput; result: Array_of_LogEntry };
+  export_budget: { input: ExportBudgetInput; result: Exported };
+  get_admin_log: { input: GetAdminLogInput; result: AdminLog };
   get_status: { input: GetStatusInput; result: Status };
   make_backup: { input: MakeBackupInput; result: Backups };
   open_backups: { input: OpenBackupsInput; result: Done };
@@ -1288,6 +1311,7 @@ export const ROUTES: Readonly<
   delete_transaction: { method: "DELETE", path: "/v1/transactions/{transaction}" },
   edit_transaction: { method: "PATCH", path: "/v1/transactions/{transaction}" },
   explain: { method: "GET", path: "/v1/explain" },
+  export_budget: { method: "POST", path: "/v1/admin/export" },
   find_transactions: { method: "GET", path: "/v1/transactions" },
   fund_targets: { method: "POST", path: "/v1/months/{month}/fund-targets" },
   get_admin_log: { method: "GET", path: "/v1/admin/log" },

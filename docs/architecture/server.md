@@ -25,7 +25,7 @@ second server on the same directory exits with code 3 and names the first.
 | `GET /v1/snapshot` | Everything the page needs to start: see below. |
 | `GET /v1/events` | The event stream: see below. |
 | `GET /v1/openapi.json` | The document made from the registry. |
-| `/v1/admin/…` | Connections, tokens, export and backups. Only the owner's own token is let in; a connected app gets 403. |
+| `/v1/admin/…` | Connections, tokens, export and backups. For the owner, and for the assistant on the owner's computer. A script gets 403. |
 | anything else | The page, from the files built into the binary. |
 
 Every `/v1` route asks for `Authorization: Bearer <token>` and answers 401 without it. In the desktop
@@ -38,7 +38,15 @@ its result. A write answers with the result all writes share.
 
 The owner's token has no limits. A client that holds it says which door it is with the header
 `Kanz-Door: cli` or `mcp`, for the change log; without it, it is the app. A connected app has a token
-of its own, of which the file keeps the hash. It gets the limits, and 401 once it is revoked.
+of its own, of which the file keeps the hash, and 401 once it is revoked.
+
+What a token may do goes by the kind of its connection in the file, never by the header:
+
+| Whose token | `/v1/…` | `/v1/admin/…` | Limits |
+|---|---|---|---|
+| the owner's, of this launch | all | all | none |
+| `mcp`, the assistant on this computer | all | the operations at the door `mcp`, and not the export as an answer | those of `[assistant]`, none by itself |
+| `token`, a script, and any kind this version does not know | all | nothing | those of `[limits]` |
 
 `docs/openapi.json` is the document of this version, for the page's generated types. After changing an
 operation, write it again with `KANZ_WRITE=1 cargo test -p kanz-api --test api`. Beside what OpenAPI
@@ -111,20 +119,21 @@ interest of that day came before it, as changes.
 
 When the server stops, it ends the streams and finishes the requests it has.
 
-## What only the owner can do
+## The file and who may connect
 
-`ADMIN` in `kanz-commands` lists these. They are not in the registry, so there is no tool for them,
-and the routes under `/v1/admin` refuse a connected app.
+`ADMIN` in `kanz-commands` lists these. They change nothing in the budget, so they are not in History
+and cannot be undone. The routes under `/v1/admin` refuse a script.
 
 | Route | What |
 |---|---|
 | `GET /v1/admin/status` | The file, the connected apps, the limits, the last check, the copies |
 | `POST /v1/admin/connections` | A token for a script. It is shown once |
 | `DELETE /v1/admin/connections/{connection}` | Cuts an app off at once. What it changed stays |
-| `POST /v1/admin/assistant` | A token for `kanz mcp`, in `assistant.json`. The one before it stops working |
+| `POST /v1/admin/assistant` | A token for `kanz mcp`, in `assistant.json`. The one before it stops working. Not for an assistant |
 | `POST /v1/admin/check` | Works every month out again and compares |
 | `POST /v1/admin/backups`, `…/open` | Makes today's copy again; opens the folder |
-| `GET /v1/admin/export?format=json` or `csv` | Every record, as one JSON or as a zip of CSV files |
+| `GET /v1/admin/export?format=json` or `csv` | Every record, as one JSON or as a zip of CSV files. Not for an assistant |
+| `POST /v1/admin/export` | The same in a new file in `exports/`, readable by the owner only. Answers with where it is |
 | `GET /v1/admin/log` | What was done here. It is apart from History and cannot be undone |
 
 Nothing deletes the budget.
@@ -139,10 +148,15 @@ when there is none.
 amount = 5000          # the most money one change may move
 lines = 50             # the most transactions and assignments one change may touch
 changes_an_hour = 120
+
+[assistant]
+# amount = 5000
 ```
 
-They hold for connected apps and the assistant. The owner's own app and command line have none. Over
-one, the answer is `over_limit` and says to make the change in the app.
+`[limits]` holds for scripts, and what it leaves out has the value above. Over one, the answer is
+`over_limit` and says to make the change in the app. `[assistant]` holds for the assistant on the
+owner's computer. What it leaves out has no limit, so a file from before this section gives it none.
+Over one, the answer says which file has it. The owner's own app and command line have none.
 
 ## The copies
 
@@ -153,7 +167,7 @@ to `backups/replaced-…`, and an app that was revoked since the copy was made s
 
 ## Tests
 
-- `crates/kanz-api/tests/api.rs`: every route and its token, the document, two clients that follow
+- `crates/kanz-api/tests/api.rs`: every route against every kind of token, the document, two clients that follow
   each other, a stale write, limits, export, copies.
 - `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample. On the machine
   this was written on, reads take 0.1 to 3.7 ms, writes 1 to 2.3 ms, a six-month report 0.9 ms, the

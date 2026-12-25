@@ -7,7 +7,6 @@ use std::path::Path;
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use jiff::tz::TimeZone;
-use kanz_commands::admin::ADMIN;
 use kanz_commands::{Commands, copies, restore, sample};
 use kanz_core::Date;
 use kanz_ops::{Code, Problem};
@@ -51,7 +50,7 @@ pub(crate) fn commands() -> Vec<Command> {
         Command::new("migrate").about("Bring the budget file to this version of Kanz"),
         Command::new("check")
             .about("Work every month out again, and compare. Exits with 4 if wrong"),
-        Command::new("limits").about("What a connected app may do in one go"),
+        Command::new("limits").about("What a script and the assistant may do in one go"),
         needs_one(Command::new("tokens").about("Tokens for scripts"))
             .subcommand(
                 Command::new("create")
@@ -98,6 +97,7 @@ pub(crate) fn commands() -> Vec<Command> {
         needs_one(Command::new("backups").about("The copies made each day"))
             .subcommand(list("The copies"))
             .subcommand(Command::new("make").about("Make today's copy again"))
+            .subcommand(Command::new("open").about("Open their folder in the file manager"))
             .subcommand(
                 Command::new("restore")
                     .about("Put a copy back. The budget it replaces is kept")
@@ -120,9 +120,8 @@ pub(crate) fn commands() -> Vec<Command> {
 
 /// One of the owner's operations, by its name.
 fn ask(near: &Near, name: &str, input: Value) -> Result<Value, Problem> {
-    let admin = ADMIN.iter().find(|one| one.definition.name == name);
-    let admin =
-        admin.ok_or_else(|| Problem::new(Code::Internal, format!("There is no {name}.")))?;
+    let admin = kanz_commands::admin::admin(name)
+        .ok_or_else(|| Problem::new(Code::Internal, format!("There is no {name}.")))?;
     let input = match input {
         Value::Object(fields) => fields,
         _ => Map::new(),
@@ -280,7 +279,13 @@ pub(crate) fn run(
         ("seed", _) => seed(place, given.get_flag("large"))?,
         ("status", _) => status(&near()?, place)?,
         ("limits", _) => {
-            let mut limits = ask(&near()?, "get_status", Value::Null)?["limits"].take();
+            let mut status = ask(&near()?, "get_status", Value::Null)?;
+            let mut limits = status["limits"].take();
+            let own = status["assistant_limits"].take();
+            let none = own
+                .as_object()
+                .is_none_or(|all| all.values().all(Value::is_null));
+            limits["assistant"] = if none { json!("no limits") } else { own };
             limits["file"] = json!(place.settings());
             limits
         }
@@ -292,7 +297,9 @@ pub(crate) fn run(
             checked
         }
         ("export", _) => return Ok(Some(export(&near()?, given)?)),
-        ("log", _) if given.get_flag("admin") => ask(&near()?, "get_admin_log", Value::Null)?,
+        ("log", _) if given.get_flag("admin") => {
+            ask(&near()?, "get_admin_log", Value::Null)?["entries"].take()
+        }
         ("log", _) => {
             let list = kanz_commands::operation("list_changes")
                 .ok_or_else(|| Problem::new(Code::Internal, "There is no list_changes."))?;
@@ -311,6 +318,7 @@ pub(crate) fn run(
         // The files themselves: a budget that was lost has its copies still.
         ("backups", Some(("list", _))) => json!(copies(&place.backups())),
         ("backups", Some(("make", _))) => ask(&near()?, "make_backup", Value::Null)?,
+        ("backups", Some(("open", _))) => ask(&near()?, "open_backups", Value::Null)?,
         ("backups", Some(("restore", given))) => {
             let which = given.get_one::<String>("copy").map_or("", |one| one);
             put_back(place, which)?

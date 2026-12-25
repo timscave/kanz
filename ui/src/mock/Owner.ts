@@ -37,6 +37,7 @@ export class Owner {
       lines: 50,
       changes_an_hour: 120,
     },
+    assistant_limits: { amount: null, lines: null, changes_an_hour: null },
     checked: {
       when: at("today at 09:00"),
       fine: true,
@@ -57,7 +58,7 @@ export class Owner {
       case "get_status":
         return { result: this.#status };
       case "get_admin_log":
-        return { result: [] };
+        return { result: { entries: [] } };
       case "add_connection": {
         const called = String(input.name).trim();
         add(called, "token");
@@ -84,6 +85,7 @@ export class Owner {
       }
       case "make_backup":
         return { result: this.#status.backups };
+      case "export_budget":
       case "open_backups":
         return {
           problem: { code: "refused", message: "The sample has no folder.", next: null },

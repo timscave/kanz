@@ -112,7 +112,7 @@ const save = async () => {
 | `useMonths(count, from)` | months in a row, for a calendar or a list to choose from |
 | `useToday()`, `useSettings()` | today by the server's clock; the currency and the formats |
 | `useStatus()` | the file, the connected apps, the limits, the last check and the copies. Asked each time it is shown |
-| `useAdmin()` | `run(name, input)` for what only the owner can do, under `/v1/admin`. It is not in History. A refusal is in the notice |
+| `useAdmin()` | `run(name, input)` for what is about the file and the connected apps, under `/v1/admin`. It is not in History. A refusal is in the notice |
 | `useConnection()` | whether the server is there, and how many writes wait for it |
 
 A `result` has two sentences for a person: `did`, for the notice, and `leaves`, for a form: "Leaves

@@ -52,11 +52,26 @@ impl Server {
 
     /// The status and the answer.
     pub fn ask(&self, token: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
-        let request = ureq::http::Request::builder()
+        self.ask_as(None, token, method, path, body)
+    }
+
+    /// The same for a client that says which door it is.
+    pub fn ask_as(
+        &self,
+        door: Option<&str>,
+        token: &str,
+        method: &str,
+        path: &str,
+        body: &Value,
+    ) -> (u16, Value) {
+        let mut request = ureq::http::Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.url))
             .header("authorization", format!("Bearer {token}"))
             .header("content-type", "application/json");
+        if let Some(door) = door {
+            request = request.header("kanz-door", door);
+        }
         let body = if body.is_null() {
             Vec::new()
         } else {

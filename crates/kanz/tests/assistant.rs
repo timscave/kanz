@@ -727,3 +727,68 @@ fn a_file_that_others_can_change_is_not_run() {
     assert!(next.starts_with("Install Kanz where only you or root can write"));
     assert!(!installed.0.with_extension("asked").exists(), "it was run");
 }
+
+/// R52, R53: a number of the budget before may be another record in this one.
+#[test]
+fn an_assistant_reads_again_after_a_backup_was_restored() {
+    let kanz = Kanz::with_the_sample();
+    kanz.ask(&["backups", "make"]);
+    let serving = kanz.serve();
+    let mut session = Session::start(&kanz);
+    let group = json!({"action": "add", "what": "group", "name": "New"});
+    let add = |name| json!({"action": "add", "what": "category", "name": name, "group": "New"});
+    session.call("manage_setup", group.clone()).unwrap();
+    let shoes = session.call("manage_setup", add("Shoes")).unwrap()["record"].clone();
+    drop(serving);
+    kanz.ask(&["backups", "restore", "2026-12-15"]);
+
+    let _serving = kanz.serve();
+    let mut other = Session::start(&kanz);
+    other.call("manage_setup", group).unwrap();
+    let lamps = other.call("manage_setup", add("Lamps")).unwrap()["record"].clone();
+    assert_eq!(shoes, lamps);
+    let assign = json!({"category": shoes, "amount": 20});
+    // Refused each time, until it has read something.
+    for _ in 0..2 {
+        let refused = session.call("assign", assign.clone()).unwrap_err();
+        assert_eq!(refused["code"], "stale", "{refused}");
+        assert!(refused["next"].as_str().unwrap().contains("again"));
+    }
+    let overview = session.call("get_overview", json!({})).unwrap();
+    assert!(overview["budget_replaced"].is_string(), "{overview}");
+    let setup = session.call("get_setup", json!({})).unwrap();
+    assert!(setup["budget_replaced"].is_null());
+    let made = session.call("assign", assign).unwrap();
+    assert_eq!(made["did"], "Assigned 20.00 to Lamps");
+}
+
+/// R49, R50: the same budget, served again, is no reason to refuse or to tell.
+#[test]
+fn an_assistant_goes_on_when_the_server_was_started_again() {
+    let kanz = Kanz::with_the_sample();
+    let serving = kanz.serve();
+    let mut session = Session::start(&kanz);
+    let version = session.call("get_overview", json!({})).unwrap()["version"].clone();
+    drop(serving);
+    let _serving = kanz.serve();
+    let assign = |fields: Value| {
+        let mut input = json!({"category": "Groceries", "add": 20});
+        let Value::Object(fields) = fields else {
+            panic!()
+        };
+        input.as_object_mut().unwrap().extend(fields);
+        input
+    };
+    let made = session.call("assign", assign(json!({}))).unwrap();
+    assert!(made["budget_replaced"].is_null(), "{made}");
+    // The argument is there for an undo as for any other write (R49).
+    let seen = made["version"].clone();
+    assert!(version.is_null() || version != seen);
+    session.call("assign", assign(json!({}))).unwrap();
+    let undo = |based_on: &Value| json!({"change": made["change"], "based_on": based_on});
+    let refused = session.call("undo", undo(&seen)).unwrap_err();
+    assert_eq!(refused["code"], "stale", "{refused}");
+    session
+        .call("undo", json!({"change": made["change"]}))
+        .unwrap();
+}

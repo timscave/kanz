@@ -8,10 +8,12 @@ import type {
   Writes,
 } from "../api/generated";
 import { Answers } from "./Answers";
-import { type Look, Looks } from "./Looks";
+import { type Look, Looks, type Shown } from "./Looks";
 import type { Rules, RulesAnswer, Status } from "./rules";
 import {
+  historyOf,
   type Input,
+  type Loaded,
   type Operation,
   type Reply,
   type Server,
@@ -36,9 +38,11 @@ type OfDevices = `${string}device` | `${string}devices`;
 export type AdminWrite = Exclude<keyof Admin, "get_status" | "get_admin_log" | OfDevices>;
 
 /** What became of a write. */
-export type Outcome =
-  | { readonly result: WriteResult; readonly problem?: undefined }
-  | { readonly problem: Problem; readonly result?: undefined };
+export type Outcome = Pick<Reply, "opened"> &
+  (
+    | { readonly result: WriteResult; readonly problem?: undefined }
+    | { readonly problem: Problem; readonly result?: undefined }
+  );
 
 /** A write on its way: the server's word, and before it what the page expects. */
 export interface Sent extends Promise<Outcome> {
@@ -46,15 +50,14 @@ export interface Sent extends Promise<Outcome> {
   readonly predicted: WriteResult | undefined;
 }
 
-/** What a person had seen when a form was opened. */
-export interface Seen {
-  readonly version: number;
-  /** How many writes of the page were in it. */
-  readonly writes: number;
+/** What a person had seen when a form was opened, or what the list shows that they act on. */
+export interface Seen extends Shown {
+  /** How many writes of the page were in it. Of a list, all of them: a person knows what they did. */
+  readonly writes?: number;
 }
 
 export interface WriteOptions {
-  /** Refuse it when what it touches changed since. From `useOpened`. */
+  /** Refuse it when what it touches changed since. From `useOpened`, or the `seen` of a list. */
   readonly basedOn?: Seen;
   /** The form tells a refusal itself, so the notice does not. Of some alone, as a function. */
   readonly quiet?: boolean | ((problem: Problem) => boolean);
@@ -113,14 +116,31 @@ interface Waiting {
   readonly key: string;
   readonly name: WriteName;
   readonly input: Input;
+  /** The file its numbers are of. */
+  readonly opened: string;
   readonly options: WriteOptions;
   /** Whether the notice told what it would do. */
   readonly told: boolean;
+  /** An Undo or a Redo that names no change: the write that it takes back or does again. */
+  readonly follows: number | undefined;
   readonly done: (outcome: Outcome) => void;
+}
+
+/** A write of the page that the server did. */
+interface Own extends Shown {
+  readonly number: number;
+  readonly name: WriteName;
+  /** The change it made, or the one it undid or did again. */
+  readonly change: number | null | undefined;
 }
 
 /** How many own writes are remembered for forms that were opened before them. */
 const OWN = 200;
+
+/** Told each time another budget takes the place of the one that is shown. */
+const REPLACED = "The budget was replaced by another one.";
+/** The same, when a write was refused for it or something was typed and not saved. */
+const LOST = `${REPLACED} What you were changing is not in it, so make the change again if you still want it.`;
 
 function newKey(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -141,8 +161,10 @@ export class Store {
   readonly #answers: Answers;
   readonly #looks: Looks;
   readonly #queue: Waiting[] = [];
-  /** The versions the page's own writes took. */
-  #own: { readonly number: number; readonly version: number }[] = [];
+  /** The page's own writes that were done, the last one at the end. */
+  #own: Own[] = [];
+  /** What forms had seen when they were refused for it. */
+  readonly #stale = new WeakSet<Seen>();
   #writes = 0;
   #sending = false;
   #status: Status;
@@ -150,19 +172,30 @@ export class Store {
   #notice: StoreNotice | undefined;
   #unfollow: (() => void) | undefined;
   #loading = false;
-  /** How often the budget was loaded again. */
-  #loads = 0;
+  /** The file that was loaded last. While a write has no answer, the one before is still shown. */
+  #loaded = "";
+  /** Every file that was heard of. */
+  readonly #files = new Set<string>();
   #closed = false;
+  /** What was typed and is not saved, in the forms that are open and in the drafts. */
+  readonly #unsaved = new Set<object>();
+  /** A write was refused for a budget that is not loaded yet. */
+  #lost = false;
+  /** How often it was told that the budget is another one. */
+  #replaced = 0;
   /** What waits for its next try. */
   readonly #pauses = new Set<() => void>();
 
-  constructor(rules: Rules, server: Server, snapshot: Uint8Array) {
+  constructor(rules: Rules, server: Server, loaded: Loaded) {
     this.#rules = rules;
     this.#answers = new Answers(rules);
     this.#server = server;
-    this.#looks = new Looks(() => this.#tell());
-    this.#status = rules.load(snapshot);
-    this.#looks.moved(this.#stamp(), this.#loads);
+    this.#looks = new Looks(
+      () => this.#tell(),
+      (opened) => this.#heard(opened),
+    );
+    this.#status = this.#load(loaded);
+    this.#looks.moved(this.#status);
     this.#follow();
   }
 
@@ -188,8 +221,16 @@ export class Store {
     this.#tell();
   };
 
+  /** Something was typed that is not saved, until the function it gives back is called. */
+  unsaved(): () => void {
+    const one = {};
+    this.#unsaved.add(one);
+    return () => void this.#unsaved.delete(one);
+  }
+
   seen(): Seen {
-    return { version: this.#status.version, writes: this.#writes };
+    const { opened, version } = this.#status;
+    return { opened, version, writes: this.#writes };
   }
 
   // ---- Reading ----
@@ -264,14 +305,21 @@ export class Store {
     const number = this.#writes;
     const key = newKey();
     const call = { name, input: withMonth(name, input as Input, this.#status.today) };
+    const { basedOn } = options;
+    // The refusal told it, and what the form is about shows as it is now.
+    if (basedOn && this.#stale.has(basedOn)) options = { ...options, basedOn: this.seen() };
+    const opened = options.basedOn?.opened ?? this.#status.opened;
     const { predicted, status } = this.#rules.must<{
       predicted: WriteResult | null;
       status: Status;
-    }>({ write: { key, call } });
+    }>({ write: { key, opened, call } });
     this.#status = status;
+    const names = (name !== "undo" && name !== "redo") || "change" in input;
+    const last = this.#queue.at(-1) ?? this.#newest();
+    const follows = names ? undefined : last?.number;
     const sent = new Promise<Outcome>((done) => {
       const told = predicted !== null;
-      this.#queue.push({ number, key, ...call, options, told, done });
+      this.#queue.push({ number, key, ...call, opened, options, told, follows, done });
     });
     if (predicted) this.#say(number, name, predicted, sent);
     this.#tell();
@@ -301,28 +349,76 @@ export class Store {
       this.#notice = { id, text: told(reply.problem), refused: true, undo: undefined };
       this.#tell();
     }
+    this.#heard(reply.opened);
     this.#looks.again(lookKey("get_status", {}));
     return reply.result as Admin[Name]["result"] | undefined;
   };
 
-  /** Undoes a change, or the latest one. */
-  readonly undo = (input: UndoInput = this.#next("undo")): Sent => this.run("undo", input);
-  readonly redo = (): Sent => this.run("redo", this.#next("redo"));
+  /** Undoes a change, or the latest one. It is refused when what it touches is not as it was seen. */
+  readonly undo = (input: UndoInput = this.#next("undo"), basedOn: Seen = this.seen()): Sent =>
+    this.run("undo", input, { basedOn });
+  readonly redo = (): Sent => this.run("redo", this.#next("redo"), { basedOn: this.seen() });
 
   /**
-   * The change the button names. While something is on its way the page does not know the latest one,
-   * and the server, which gets the two in their order, does.
+   * The change the button names. After an own write that the stream has not brought yet, that is the
+   * change of this write, which is known once it has its answer: see `#takingBack`.
    */
   #next(which: "undo" | "redo"): { readonly change?: number } {
     const { next_is_known, [which]: next } = this.#status;
-    return next && next_is_known && this.#queue.length === 0 ? { change: next.change } : {};
+    const isKnown = next_is_known && this.#queue.length === 0 && !this.#newest();
+    return next && isKnown ? { change: next.change } : {};
+  }
+
+  /** The last own write, while nothing newer has come from the server. */
+  #newest(): Own | undefined {
+    const { opened, version, next_is_known } = this.#status;
+    const last = this.#own.at(-1);
+    if (last?.opened !== opened || last.version < version) return undefined;
+    return last.version > version || !next_is_known ? last : undefined;
+  }
+
+  /**
+   * What an Undo or a Redo says to the server. One that follows an own write names the change of that
+   * write, as its answer had it. What a change of the page itself passed over was compared then, so
+   * it is based on that one at least: neither the later changes that went with it nor what somebody
+   * else did elsewhere just before are a reason to refuse it.
+   */
+  #takingBack({ name, follows, opened }: Waiting, input: Input): Input {
+    const own = this.#own.filter((one) => historyOf(one.opened) === historyOf(opened));
+    let { change } = input;
+    if (follows !== undefined) {
+      const last = own.at(-1);
+      // An undo is done again, and everything else is undone.
+      const fits = last?.number === follows && (name === "redo") === (last.name === "undo");
+      change = fits ? last.change : undefined;
+    }
+    if (change === undefined) return input;
+    const { based_on } = input as { based_on?: number };
+    const at = own.findLast((one) => one.change === change)?.version ?? 0;
+    return {
+      ...input,
+      change,
+      ...(based_on !== undefined && { based_on: Math.max(based_on, at) }),
+    };
+  }
+
+  /** Says that the budget is another one, after a refusal that may not be read yet. */
+  #sayReplaced(lost: boolean) {
+    const { text = "", refused } = this.#notice ?? {};
+    const before = refused ? text.split(REPLACED)[0] : "";
+    const now = `${before && `${before.trim()} `}${lost ? LOST : REPLACED}`;
+    if (refused && (text === now || text.endsWith(LOST))) return;
+    this.#replaced += 1;
+    // Below zero, where no number of a write is.
+    this.#notice = { id: -this.#replaced, text: now, refused: true, undo: undefined };
   }
 
   /** The notice of a write. It has Undo, unless it is an undo itself: that one has Redo above. */
   #say(id: number, name: WriteName, result: WriteResult, sent: Promise<Outcome>) {
+    const { opened } = this.#status;
     const back = async () => {
-      const change = (await sent).result?.change;
-      if (change) this.undo({ change });
+      const { result: done, opened: of = opened } = await sent;
+      if (done?.change) this.undo({ change: done.change }, { opened: of, version: done.version });
     };
     const undo = name === "undo" || name === "redo" ? undefined : back;
     this.#notice = { id, text: result.did, refused: false, undo };
@@ -347,15 +443,16 @@ export class Store {
     const sent = this.#rules.ask<Input>({ send: { key: one.key } });
     if (sent === "unknown") throw new Error("There is no such write.");
     if (sent.problem) return { problem: sent.problem };
-    const input = {
+    let input: Input = {
       ...sent.ok,
       patch: true,
       idempotency_key: one.key,
       ...(one.options.basedOn && { based_on: this.#basedOn(one.options.basedOn) }),
     };
+    if (one.name === "undo" || one.name === "redo") input = this.#takingBack(one, input);
     for (let tries = 1; !this.#closed; tries += 1) {
       try {
-        return (await this.#server.call(one.name, input)) as Outcome;
+        return (await this.#server.call(one.name, input, one.opened)) as Outcome;
       } catch {
         await this.#pause(tries);
       }
@@ -364,41 +461,63 @@ export class Store {
   }
 
   #settle(one: Waiting, outcome: Outcome) {
-    const { result, problem } = outcome;
+    const { result, problem, opened = "" } = outcome;
+    const madeFor = historyOf(one.opened);
+    /** Another budget is shown by now, and what became of the write says nothing about it. */
+    const isOver = madeFor !== this.#status.history;
     if (problem) {
+      const { basedOn } = one.options;
+      if (problem.code === "stale" && basedOn?.writes !== undefined) this.#stale.add(basedOn);
       this.#status = this.#rules.must({ refused: { key: one.key } });
       if (this.#notice?.id === one.number) this.#notice = undefined;
       const { quiet = false } = one.options;
-      if (!(typeof quiet === "function" ? quiet(problem) : quiet)) {
+      if (isOver || (opened && historyOf(opened) !== madeFor)) {
+        // Also of a form that tells its refusals itself: it closes with its budget.
+        this.#lost = !isOver;
+        this.#sayReplaced(true);
+      } else if (!(typeof quiet === "function" ? quiet(problem) : quiet)) {
         this.#notice = { id: one.number, text: told(problem), refused: true, undo: undefined };
       }
     } else {
-      const { version, patch } = result;
-      this.#own = [...this.#own.slice(-OWN), { number: one.number, version }];
+      const { version, patch, change } = result;
+      const { number, name } = one;
+      this.#own = [...this.#own.slice(-OWN), { number, name, opened, version, change }];
       // Undoing later changes too takes a version for each. The stream has them one by one.
       const several = one.input.choice === "undo_later";
       this.#status = this.#rules.must({
-        answer: { key: one.key, version, patch: several ? undefined : patch },
+        answer: { key: one.key, opened, version, patch: several ? undefined : patch },
       });
       // One that was closed, or followed by another, does not come back.
-      if (this.#notice?.id === one.number || (!one.told && one.number === this.#writes)) {
+      const isLast = !one.told && one.number === this.#writes;
+      if (!isOver && (this.#notice?.id === one.number || isLast)) {
         this.#say(one.number, one.name, result, Promise.resolve(outcome));
       }
     }
+    this.#heard(opened);
     this.#moved();
   }
 
-  /** The version a form was opened on. The page's own writes that it showed are no surprise. */
-  #basedOn({ version, writes }: Seen): number {
-    const shown = this.#own.filter(({ number }) => number <= writes);
-    return Math.max(version, ...shown.map((one) => one.version));
+  /**
+   * The version a form was opened on. The page's own writes that it showed are no surprise, as long as
+   * nobody else's change is before them. A history gives a version once, whichever of its files is
+   * served.
+   */
+  #basedOn({ opened, version, writes = Number.POSITIVE_INFINITY }: Seen): number {
+    const history = historyOf(opened);
+    const own = this.#own.filter(
+      (one) => historyOf(one.opened) === history && one.number <= writes,
+    );
+    const versions = new Set(own.map((one) => one.version));
+    let last = version;
+    while (versions.has(last + 1)) last += 1;
+    return last;
   }
 
   // ---- Following ----
 
   #follow() {
     this.#unfollow?.();
-    this.#unfollow = this.#server.follow(this.#status.follow, {
+    this.#unfollow = this.#server.follow(this.#status.follow, this.#loaded, {
       connected: (is) => {
         if (is === this.#connected) return;
         this.#connected = is;
@@ -420,16 +539,39 @@ export class Store {
     });
   }
 
+  #load(loaded: Loaded): Status {
+    const status = this.#rules.load(loaded);
+    this.#loaded = loaded.opened;
+    this.#files.add(loaded.opened);
+    return status;
+  }
+
+  /**
+   * An answer may be the first that is heard of another file: the budget is loaded again then. The
+   * server says `<history>-before` for an answer of the file before, which is none to load.
+   */
+  #heard(opened: string | undefined) {
+    if (!opened || opened.endsWith("-before") || this.#files.has(opened)) return;
+    this.#files.add(opened);
+    this.#reload();
+  }
+
   async #reload() {
     if (this.#loading) return;
     this.#loading = true;
     this.#unfollow?.();
     for (let tries = 1; !this.#closed; tries += 1) {
       try {
-        const snapshot = await this.#server.snapshot();
+        const loaded = await this.#server.snapshot();
         if (this.#closed) break;
-        this.#status = this.#rules.load(snapshot);
-        this.#loads += 1;
+        const { history } = this.#status;
+        this.#status = this.#load(loaded);
+        if (this.#status.history !== history) {
+          // A write that still waits was made for the budget before, so it is not in this one.
+          this.#sayReplaced(this.#lost || this.#queue.length > 0 || this.#unsaved.size > 0);
+          this.#lost = false;
+          this.#unsaved.clear();
+        }
         this.#follow();
         break;
       } catch {
@@ -457,14 +599,10 @@ export class Store {
     for (const done of [...this.#pauses]) done();
   }
 
-  #stamp(): string {
-    return `${this.#status.version} ${this.#status.today}`;
-  }
-
   #moved() {
     if (this.#status.lost) this.#reload();
     this.#tell();
-    this.#looks.moved(this.#stamp(), this.#loads);
+    this.#looks.moved(this.#status);
   }
 
   #tell() {

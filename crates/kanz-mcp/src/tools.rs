@@ -123,6 +123,17 @@ pub(crate) fn marked(mut answer: Value) -> Value {
     answer
 }
 
+/// Says in an answer that the budget is another one than in the answers before. Without it a number
+/// from one of those would be used on the wrong record: the next write is made for this budget (R52).
+pub(crate) fn of_another_budget(mut answer: Value) -> Value {
+    if let Some(fields) = answer.as_object_mut() {
+        let says = "The budget was replaced since your last answer. Read again what you need: a number \
+                    you had before may stand for something else now.";
+        fields.insert("budget_replaced".to_owned(), json!(says));
+    }
+    answer
+}
+
 #[cfg(test)]
 mod tests {
     use kanz_ops::{Candidate, Code, LaterChange};

@@ -27,25 +27,35 @@ pub use plan::WriteResult;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Ask {
-    /// The budget to hold, as the server gives it.
-    Load(Box<Start>),
+    /// The budget to hold, as the server gives it, and its `Kanz-Opened`.
+    Load {
+        #[serde(default)]
+        opened: String,
+        start: Box<Start>,
+    },
     /// A change from the event stream.
     Event(Published),
     Day {
         today: Date,
     },
-    /// A write a person made. It waits, and shows, until the server has answered.
+    /// A write a person made. It waits, and shows, until the server has answered. `opened` is the
+    /// file its form was opened on, when that is not the one that is shown.
     Write {
         key: String,
+        #[serde(default)]
+        opened: Option<String>,
         call: Call,
     },
     /// The input to send for a write that waits.
     Send {
         key: String,
     },
-    /// The server did it. The patch is left out when it is of more than one version.
+    /// The server did it, on the file that `opened` names. The patch is left out when it is of more
+    /// than one version.
     Answer {
         key: String,
+        #[serde(default)]
+        opened: String,
         version: u64,
         #[serde(default)]
         patch: Option<Vec<kanz_core::Change>>,
@@ -133,13 +143,13 @@ impl State {
             Ask::StandIn(ask) => return stand_in::answer(&mut self.server, ask),
             other => other,
         };
-        if let Ask::Load(start) = ask {
+        if let Ask::Load { opened, start } = ask {
             let page = match &mut self.page {
                 Some(page) => {
-                    page.load(*start);
+                    page.load(*start, opened);
                     page
                 }
-                none => none.insert(Page::new(*start)),
+                none => none.insert(Page::new(*start, opened)),
             };
             return value(&page.status());
         }
@@ -152,16 +162,17 @@ impl State {
         match ask {
             Ask::Event(published) => page.event(published),
             Ask::Day { today } => page.day(today),
-            Ask::Write { key, call } => {
-                let predicted = page.write(key, call);
+            Ask::Write { key, opened, call } => {
+                let predicted = page.write(key, call, opened.as_deref());
                 return value(&json!({"predicted": predicted, "status": page.status()}));
             }
             Ask::Send { key } => return page.send(&key).into(),
             Ask::Answer {
                 key,
+                opened,
                 version,
                 patch,
-            } => page.answered(&key, version, patch),
+            } => page.answered(&key, &opened, version, patch),
             Ask::Refused { key } => page.refused(&key),
             Ask::Real { input } => return page.real(input).into(),
             Ask::Read(call) => return page.read(call),

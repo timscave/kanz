@@ -33,7 +33,24 @@ pub struct Server {
 
 impl Server {
     pub fn on(make: impl FnOnce(&std::path::Path) -> Commands) -> Self {
-        let folder = tempfile::tempdir().unwrap();
+        Self::within(tempfile::tempdir().unwrap(), make)
+    }
+
+    /// Stops it, and starts another one on its folder. `make` opens the budget again.
+    pub fn start_again(mut self, make: impl FnOnce(&std::path::Path) -> Commands) -> Self {
+        self.stop();
+        let Self {
+            commands,
+            api,
+            runtime,
+            folder,
+            ..
+        } = self;
+        drop((runtime, api, commands));
+        Self::within(folder, make)
+    }
+
+    fn within(folder: tempfile::TempDir, make: impl FnOnce(&std::path::Path) -> Commands) -> Self {
         let commands = Arc::new(make(&folder.path().join("kanz.db")));
         let runtime = Runtime::new().unwrap();
         let api = Api::new(Arc::clone(&commands), TOKEN.to_owned());
@@ -103,6 +120,29 @@ impl Server {
             answer.status().as_u16(),
             serde_json::from_str(&text).unwrap_or(Value::String(text)),
         )
+    }
+
+    /// The same with a value of `Kanz-Opened` for each of `opened`. The one of the answer comes with it.
+    pub fn ask_of(&self, opened: &[&[u8]], method: &str, path: &str, body: &Value) -> Heard {
+        let mut request = ureq::http::Request::builder()
+            .method(method)
+            .uri(format!("{}{path}", self.url))
+            .header("authorization", format!("Bearer {TOKEN}"));
+        for one in opened {
+            request = request.header("kanz-opened", *one);
+        }
+        let body = if body.is_null() {
+            Vec::new()
+        } else {
+            body.to_string().into_bytes()
+        };
+        let mut answer = self.agent.run(request.body(body).unwrap()).unwrap();
+        let named = answer.headers().get("kanz-opened");
+        Heard {
+            status: answer.status().as_u16(),
+            opened: named.map(|one| one.to_str().unwrap().to_owned()),
+            body: serde_json::from_str(&answer.body_mut().read_to_string().unwrap()).unwrap(),
+        }
     }
 
     pub fn get(&self, path: &str) -> Value {
@@ -215,6 +255,14 @@ pub fn last_answer(mut stream: TcpStream, request: &str) -> (u16, String) {
         .nth(1)
         .and_then(|status| status.parse().ok());
     (status.unwrap_or(0), said)
+}
+
+/// An answer, and which file it is of.
+#[derive(Debug)]
+pub struct Heard {
+    pub status: u16,
+    pub opened: Option<String>,
+    pub body: Value,
 }
 
 /// An event stream, read as it comes.

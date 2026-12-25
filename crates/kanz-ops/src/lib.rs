@@ -16,6 +16,7 @@ use serde_json::Value;
 mod amount;
 mod effect;
 mod names;
+mod opened;
 mod problem;
 pub mod reads;
 pub mod views;
@@ -24,6 +25,7 @@ pub mod writes;
 pub use amount::{Amount, AmountInput};
 pub use effect::{Effect, Figures, Moved, effect};
 pub use names::{Named, Place, account, category, fit, group, place};
+pub use opened::{OPENED, history, replaced};
 pub use problem::{Candidate, Code, LaterChange, Problem};
 
 /// The transactions an operation needs beside the budget. The server has them all. The page has the

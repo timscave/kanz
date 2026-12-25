@@ -83,12 +83,8 @@ impl Hub {
     }
 }
 
-/// Which opening of a file a snapshot is of. The client gives it back when it follows.
-const OPENED: &str = "kanz-opened";
-
 pub(crate) async fn snapshot(Extension(file): Extension<Taken>) -> Result<Response, Refusal> {
-    let start = file.run(|commands| json(&commands.start()?)).await?;
-    Ok(([(OPENED, file.opened.clone())], start).into_response())
+    Ok(file.run(|commands| json(&commands.start()?)).await?)
 }
 
 fn event(sent: Sent) -> Event {

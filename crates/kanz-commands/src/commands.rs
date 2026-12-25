@@ -8,9 +8,9 @@ use kanz_core::{Budget, Change, Date, Id, Snapshot};
 use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
 use kanz_store::log::{self, ApplicationHead, Words};
 use kanz_store::{
-    Act, ApplicationKind, Applied, Asked, ChangeHead, Connected, Entry, How, Keyed, Machine, Made,
-    Outcome, Store, StoreError, device_hashes, find_connection, is_connected, open_here,
-    open_reader,
+    Act, ApplicationKind, Applied, Asked, BUDGET_FILE, ChangeHead, Connected, Entry, How, Keyed,
+    Machine, Made, Outcome, Store, StoreError, device_hashes, find_connection, is_connected,
+    open_here, open_reader,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -118,6 +118,24 @@ impl Next {
     }
 }
 
+/// The answer of an operation.
+#[derive(Clone, Debug)]
+pub struct Answered {
+    pub value: Value,
+    /// Whether it is of the file that is served. The first answer to a write that is sent again may be
+    /// of `kanz.db` while another file is served, and its version is one of `kanz.db` then.
+    pub of_this_file: bool,
+}
+
+impl Answered {
+    pub fn here(value: Value) -> Self {
+        Self {
+            value,
+            of_this_file: true,
+        }
+    }
+}
+
 /// What a client that holds the budget starts from.
 #[derive(Clone, Debug, Serialize)]
 pub struct Start {
@@ -133,6 +151,8 @@ type WhenRevoked = Box<dyn Fn(Id) + Send + Sync>;
 
 pub struct Commands {
     path: PathBuf,
+    /// The history of the budget, as `queue.db` had it when the file was opened (R50).
+    history: String,
     clock: Clock,
     limits: RwLock<Limits>,
     /// Before the store, so that it is the last to close: SQLite then moves its log into the file.
@@ -190,6 +210,7 @@ impl Commands {
         let (machine, store) = open_here(path, &clock.now().name()).map_err(problem)?;
         let opened = Self {
             path: path.to_owned(),
+            history: machine.standing().map_err(problem)?.history,
             clock,
             limits: RwLock::new(limits),
             latest: RwLock::new(Latest {
@@ -212,6 +233,12 @@ impl Commands {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Another text each time the budget here is replaced by another history. While it is the same, a
+    /// number stands for the same record.
+    pub fn history(&self) -> &str {
+        &self.history
     }
 
     pub fn clock(&self) -> &Clock {
@@ -435,6 +462,19 @@ impl Commands {
 
     /// Runs an operation. The input holds the fields of the envelope too, for a write.
     pub fn call(&self, name: &str, input: Value, caller: Caller) -> Result<Value, Problem> {
+        let answered = self.call_for(&self.history, name, input, caller)?;
+        Ok(answered.value)
+    }
+
+    /// The same for a write that was made for a history, which may be another one than that of this
+    /// file. It is refused then, unless it was done before (R13, R49).
+    pub fn call_for(
+        &self,
+        history: &str,
+        name: &str,
+        input: Value,
+        caller: Caller,
+    ) -> Result<Answered, Problem> {
         let operation = operation(name).ok_or_else(|| {
             Problem::new(Code::NotFound, format!("There is no operation {name}."))
         })?;
@@ -443,14 +483,17 @@ impl Commands {
             Run::Read(answer) => {
                 // Most reads never look at the file, so they do not wait for it.
                 self.reading(|reading| answer(input, &reading.context))
+                    .map(Answered::here)
             }
-            Run::Look(answer) => self.reading(|reading| answer(input, reading)),
+            Run::Look(answer) => self
+                .reading(|reading| answer(input, reading))
+                .map(Answered::here),
             Run::GetChange => {
                 let input: GetChangeInput = kanz_ops::read_input(input)?;
-                to_value(&self.change(input.change)?)
+                to_value(&self.change(input.change)?).map(Answered::here)
             }
-            Run::Write(plan) => self.write(name, input, caller, plan),
-            Run::Undo | Run::Redo => self.undo_or_redo(name, input, caller),
+            Run::Write(plan) => self.write(history, name, input, caller, plan),
+            Run::Undo | Run::Redo => self.undo_or_redo(history, name, input, caller),
         }
     }
 
@@ -509,19 +552,57 @@ impl Commands {
         })
     }
 
+    /// The answer to a write that was sent before with the same key, whichever file it was made on
+    /// (R13). It is looked for before anything is compared, once the write has the file to itself.
+    ///
+    /// The queue of `queue.db` comes first once there is one, with
+    /// [#117](https://github.com/timscave/kanz/issues/117).
+    fn again(
+        &self,
+        store: &Store,
+        envelope: &Envelope,
+        request: &str,
+    ) -> Result<Option<Answered>, Problem> {
+        let main = self.path.with_file_name(BUDGET_FILE);
+        if envelope.key().is_some() && main != self.path && main.exists() {
+            let sql = open_reader(&main).map_err(problem)?;
+            if let Some(answer) = first_answer(&sql, envelope, request)? {
+                return Ok(Some(Answered {
+                    value: to_value(&answer)?,
+                    of_this_file: false,
+                }));
+            }
+        }
+        let answer = first_answer(store.connection(), envelope, request)?;
+        answer
+            .map(|answer| to_value(&answer).map(Answered::here))
+            .transpose()
+    }
+
+    /// Refuses a write for another history than that of this file.
+    fn is_for_this(&self, history: &str) -> Result<(), Problem> {
+        if history == self.history {
+            Ok(())
+        } else {
+            Err(kanz_ops::replaced())
+        }
+    }
+
     fn write(
         &self,
+        history: &str,
         name: &str,
         mut input: Value,
         caller: Caller,
         plan: impl FnOnce(Value, &Context<'_>) -> Result<Plan, Problem>,
-    ) -> Result<Value, Problem> {
+    ) -> Result<Answered, Problem> {
         let envelope = Envelope::take(&mut input)?;
         let asked = input.to_string();
         let mut store = self.store_for(caller.who)?;
-        if let Some(answer) = again(&store, &envelope, &request(name, &asked))? {
-            return to_value(&answer);
+        if let Some(answer) = self.again(&store, &envelope, &request(name, &asked))? {
+            return Ok(answer);
         }
+        self.is_for_this(history)?;
         let now = self.clock.now();
         let before = store.budget();
         let plan = {
@@ -544,7 +625,7 @@ impl Commands {
         kanz_ops::writes::fits(&before, &after, &plan.changes)?;
         let effect = effect(&before, &after, plan.month, plan.notes);
         if envelope.dry_run {
-            return to_value(&WriteResult {
+            let answer = to_value(&WriteResult {
                 did: plan.did,
                 leaves: effect.leaves(),
                 effect,
@@ -555,6 +636,7 @@ impl Commands {
                 record: plan.record,
                 patch: envelope.patch.then_some(plan.changes),
             });
+            return answer.map(Answered::here);
         }
         let entry = Entry {
             operation: name.to_owned(),
@@ -593,6 +675,7 @@ impl Commands {
             record: plan.record,
             patch: changes,
         })
+        .map(Answered::here)
     }
 
     /// Refuses what is over a limit of who asks. The owner has none, and neither has another machine
@@ -630,14 +713,21 @@ impl Commands {
         limit.check(name, &next, changes, made.map_err(problem)?, context)
     }
 
-    fn undo_or_redo(&self, name: &str, mut input: Value, caller: Caller) -> Result<Value, Problem> {
+    fn undo_or_redo(
+        &self,
+        history: &str,
+        name: &str,
+        mut input: Value,
+        caller: Caller,
+    ) -> Result<Answered, Problem> {
         let undo = name == "undo";
         let envelope = Envelope::take(&mut input)?;
         let asked = input.to_string();
         let mut store = self.store_for(caller.who)?;
-        if let Some(answer) = again(&store, &envelope, &request(name, &asked))? {
-            return to_value(&answer);
+        if let Some(answer) = self.again(&store, &envelope, &request(name, &asked))? {
+            return Ok(answer);
         }
+        self.is_for_this(history)?;
         let now = self.clock.now();
         let (named, choice) = if undo {
             let input: UndoInput = kanz_ops::read_input(input)?;
@@ -662,6 +752,22 @@ impl Commands {
                 head.did
             )));
         }
+        // Each record that is touched must be as the caller had seen it, also those of the later changes
+        // that go too. What was done with the named change itself is no surprise. When none was named,
+        // the latest one has to be one that the caller had seen.
+        let as_seen = |touches: &[Change]| {
+            let Some(based_on) = envelope.based_on.filter(|_| !envelope.dry_run) else {
+                return Ok(());
+            };
+            let mut since =
+                log::touched_since(store.connection(), touches, based_on).map_err(problem)?;
+            since.retain(|one| named != Some(one.id));
+            if since.is_empty() {
+                return Ok(());
+            }
+            Err(problem(StoreError::Stale(since)))
+        };
+        as_seen(&store.did(id).map_err(problem)?)?;
         let how = match choice {
             None => How::Alone,
             Some(Choice::UndoLater) => How::WithLater,
@@ -673,6 +779,7 @@ impl Commands {
             store.preview_redo(id)
         }
         .map_err(problem)?;
+        as_seen(&outcome.changes)?;
         let before = store.budget();
         {
             let ledger = SqlLedger(store.connection());
@@ -717,7 +824,7 @@ impl Commands {
         };
         if envelope.dry_run {
             answer.patch = envelope.patch.then_some(outcome.changes);
-            return to_value(&answer);
+            return to_value(&answer).map(Answered::here);
         }
         let act = act(
             now,
@@ -742,7 +849,7 @@ impl Commands {
             .then(|| applied.iter().flat_map(|one| one.changes.clone()).collect());
         self.publish_undo(&store, applied, &answer.did);
         drop(store);
-        to_value(&answer)
+        to_value(&answer).map(Answered::here)
     }
 
     /// Makes what was written the budget everyone reads, and tells the follower.
@@ -962,20 +1069,15 @@ fn first(store: &Store, head: &ChangeHead) -> Result<Option<ApplicationHead>, Pr
     log::first_of(store.connection(), head.id).map_err(problem)
 }
 
-/// The answer to a write that was sent before with the same key.
-fn again(
-    store: &Store,
+/// What a file has as the answer to a write that was sent before with the same key.
+fn first_answer(
+    sql: &Connection,
     envelope: &Envelope,
     request: &str,
 ) -> Result<Option<WriteResult>, Problem> {
-    let Some(key) = envelope
-        .idempotency_key
-        .as_deref()
-        .filter(|_| !envelope.dry_run)
-    else {
+    let Some(key) = envelope.key() else {
         return Ok(None);
     };
-    let sql = store.connection();
     let Some(done) = log::by_key(sql, key).map_err(problem)? else {
         return Ok(None);
     };

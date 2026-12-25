@@ -11,6 +11,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 const STEPS: &str = include_str!("../../kanz-commands/sample/budget.json");
+/// What the server says its file is.
+const OPENED: &str = "a-1";
 
 fn over_the_wire<T: DeserializeOwned>(sent: &impl serde::Serialize) -> T {
     serde_json::from_str(&serde_json::to_string(sent).unwrap()).unwrap()
@@ -65,7 +67,10 @@ fn every_step_of_the_sample_is_predicted_as_the_server_does_it() {
             .set(date, hour, moment[14..].parse().unwrap());
         let page = page.get_or_insert_with(|| {
             published.lock().unwrap().clear();
-            Page::new(over_the_wire::<Start>(&commands.start().unwrap()))
+            Page::new(
+                over_the_wire::<Start>(&commands.start().unwrap()),
+                OPENED.to_owned(),
+            )
         });
         page.day(date);
         for one in published.lock().unwrap().drain(..) {
@@ -80,7 +85,7 @@ fn every_step_of_the_sample_is_predicted_as_the_server_does_it() {
             name: name.to_owned(),
             input,
         };
-        let shown = page.write(key.clone(), call);
+        let shown = page.write(key.clone(), call, None);
         let mut input = page.send(&key).unwrap();
         input["patch"] = json!(true);
         let answer = commands.call(name, input, Caller::OWNER).unwrap();
@@ -97,7 +102,7 @@ fn every_step_of_the_sample_is_predicted_as_the_server_does_it() {
         if at % 2 == 0 {
             events.drain(..).for_each(|one| page.event(one));
         }
-        page.answered(&key, version, over_the_wire(&answer["patch"]));
+        page.answered(&key, OPENED, version, over_the_wire(&answer["patch"]));
         events.into_iter().for_each(|one| page.event(one));
 
         if let Some(called) = step["as"].as_str() {
@@ -130,7 +135,10 @@ fn the_page_refuses_what_does_not_fit_an_account_as_the_server_does() {
         json!({"currency": "MAD", "account": {"name": "Current", "kind": "current", "balance": 500}}),
     );
     published.lock().unwrap().clear();
-    let mut page = Page::new(over_the_wire::<Start>(&commands.start().unwrap()));
+    let mut page = Page::new(
+        over_the_wire::<Start>(&commands.start().unwrap()),
+        OPENED.to_owned(),
+    );
     let add = |name| json!({"action": "add", "what": "account", "name": name, "kind": "savings"});
     done("manage_setup", add("Bike"));
     let input = json!({"amount": 50, "from": "Current", "to": "Bike"});
@@ -169,7 +177,10 @@ fn a_new_transaction_keeps_its_number_when_another_is_written_first() {
     let account = json!({"name": "Current", "kind": "current", "balance": 500});
     let start = json!({"currency": "MAD", "account": account});
     commands.call("start_budget", start, Caller::OWNER).unwrap();
-    let mut page = Page::new(over_the_wire::<Start>(&commands.start().unwrap()));
+    let mut page = Page::new(
+        over_the_wire::<Start>(&commands.start().unwrap()),
+        OPENED.to_owned(),
+    );
     let published = Arc::new(Mutex::new(Vec::<Published>::new()));
     let sent = Arc::clone(&published);
     commands.follow(move |one| sent.lock().unwrap().push(over_the_wire(&*one)));
@@ -178,7 +189,7 @@ fn a_new_transaction_keeps_its_number_when_another_is_written_first() {
         name: "add_transaction".to_owned(),
         input: json!({"amount": 20, "title": title, "category": null}),
     };
-    let shown = page.write("1".to_owned(), spend("Market")).unwrap();
+    let shown = page.write("1".to_owned(), spend("Market"), None).unwrap();
     let other = spend("Market");
     commands
         .call(&other.name, other.input, Caller::OWNER)

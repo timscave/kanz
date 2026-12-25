@@ -83,10 +83,10 @@ test("a change is undone and redone, from its line and from the band", async () 
   await user.click(redo);
   await (await lines()).findByRole("button", { name: new RegExp(`^Undo: ${MOVED}`) });
   expect(writes()).toEqual([
-    ["undo", expect.objectContaining({ change: 667 })],
-    ["redo", expect.objectContaining({ change: 667 })],
-    ["undo", expect.objectContaining({ change: 667 })],
-    ["redo", expect.objectContaining({ change: 667 })],
+    ["undo", expect.objectContaining({ change: 667, based_on: expect.any(Number) }), "sample-1"],
+    ["redo", expect.objectContaining({ change: 667, based_on: expect.any(Number) }), "sample-1"],
+    ["undo", expect.objectContaining({ change: 667, based_on: expect.any(Number) }), "sample-1"],
+    ["redo", expect.objectContaining({ change: 667, based_on: expect.any(Number) }), "sample-1"],
   ]);
 });
 
@@ -113,7 +113,8 @@ test("a transaction that later changes need can be balanced, each choice with wh
   await user.click(open.getByRole("button", { name: "Keep those, take back the money" }));
   expect(written).toHaveBeenCalledWith(
     "undo",
-    expect.objectContaining({ change: 653, choice: "balance" }),
+    expect.objectContaining({ change: 653, choice: "balance", based_on: expect.any(Number) }),
+    "sample-1",
   );
 });
 

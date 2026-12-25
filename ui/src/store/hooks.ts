@@ -9,7 +9,7 @@ import type {
   Writes,
 } from "../api/generated";
 import { useFromStore, useStore } from "./context";
-import type { Look } from "./Looks";
+import type { Look, Shown } from "./Looks";
 import type { RulesAnswer } from "./rules";
 import {
   type CalendarMonth,
@@ -19,6 +19,7 @@ import {
   type LookOptions,
   type MemoryRead,
   type MonthNames,
+  type Outcome,
   type Seen,
   type Store,
   type WriteName,
@@ -35,6 +36,8 @@ export interface Asked<T> {
   readonly data: T | undefined;
   readonly problem: Problem | undefined;
   readonly waiting: boolean;
+  /** What it was asked at, for the `basedOn` of a write on what it shows. */
+  readonly seen?: Shown;
 }
 
 export type Answered<Name extends keyof Reads> = Name extends MemoryRead
@@ -108,7 +111,10 @@ const PAGE = 500;
 const FIRST = 100;
 const TIMES = 5;
 
-/** The first lines of a list, as one answer however many pages it takes. */
+/**
+ * The first lines of a list, as one answer however many pages it takes. Pages of two files are no
+ * answer: it is asked again.
+ */
 const inPages =
   (count: number, call: Server["call"]): Server["call"] =>
   async (name, input) => {
@@ -124,15 +130,17 @@ const inPages =
     for (let at = PAGE; at < Math.min(count, found); at += PAGE) offsets.push(at);
     const rest = await Promise.all(offsets.map(page));
     const lines = new Map<number, unknown>();
-    for (const { result, problem } of [first, ...rest]) {
-      if (problem) return { problem };
+    const { opened } = first;
+    for (const { result, problem, opened: of } of [first, ...rest]) {
+      if (of !== opened) throw new Error("The budget file changed in between.");
+      if (problem) return { problem, opened };
       // A line that moved to the next page meanwhile is there once.
       for (const line of (result as Record<string, { id: number }[]>)[list] ?? []) {
         lines.set(line.id, line);
       }
     }
     const { next } = (rest.at(-1)?.result ?? whole) as { next?: number };
-    return { result: { ...whole, [list]: [...lines.values()], next } };
+    return { result: { ...whole, [list]: [...lines.values()], next }, opened };
   };
 
 /**
@@ -208,8 +216,35 @@ export function usePreview<Name extends WriteName>(
  *     const run = useWrite();
  *     const sent = run("assign", { category: 14, add: "120+35.50" });
  *     if (sent.predicted || (await sent).result) close();
+ *
+ * An answer that comes when another budget is shown is never told: the form that waits for it is
+ * closed, and a number in it may stand for another record (R52).
  */
-export const useWrite = (): Store["run"] => useStore().run;
+export function useWrite(): Store["run"] {
+  const store = useStore();
+  return useCallback(
+    (name, input, options) => {
+      const { history } = store.status();
+      const sent = store.run(name, input, options);
+      const told = new Promise<Outcome>((done) => {
+        sent.then((outcome) => {
+          if (store.status().history === history) done(outcome);
+        });
+      });
+      return Object.assign(told, { predicted: sent.predicted });
+    },
+    [store],
+  );
+}
+
+/**
+ * Says that something is typed in a form and not saved yet. When another budget takes the place of
+ * this one, the form closes and the notice says that it is gone. A `useDraft` says it itself.
+ */
+export function useUnsaved(is: boolean) {
+  const store = useStore();
+  useEffect(() => (is ? store.unsaved() : undefined), [store, is]);
+}
 
 /** The file, the connected apps, the limits and the backups. Asked each time it is shown. */
 export const useStatus = (): Asked<Status> =>

@@ -2,7 +2,14 @@ import { Band, BandTitle, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { classes } from "../../parts/classes";
 import { Icon } from "../../parts/Icon";
-import { type ChangeDetail, type ChangeView, type Choice, useRead, useWrite } from "../../store";
+import {
+  type ChangeDetail,
+  type ChangeView,
+  type Choice,
+  type Seen,
+  useRead,
+  useWrite,
+} from "../../store";
 
 const CHOICES: Readonly<Record<Choice, string>> = {
   undo_later: "Undo those too",
@@ -14,13 +21,13 @@ const NAMED = 20;
 interface ChangeBandProps {
   readonly id: number;
   readonly onOpen: (id: number) => void;
-  readonly onTakeBack: (one: ChangeView) => void;
+  readonly onTakeBack: (one: ChangeView, seen: Seen | undefined) => void;
   readonly onClose: () => void;
 }
 
 /** A change: what it did, what it changed, and what taking it back would do. */
 export function ChangeBand({ id, onOpen, onTakeBack, onClose }: ChangeBandProps) {
-  const { data, problem } = useRead("get_change", { change: id });
+  const { data, problem, seen } = useRead("get_change", { change: id });
   return (
     <Band
       label={data?.change.did ?? "Change"}
@@ -31,7 +38,7 @@ export function ChangeBand({ id, onOpen, onTakeBack, onClose }: ChangeBandProps)
         <>
           <About detail={data} onOpen={onOpen} />
           <Changed detail={data} />
-          <TakeBack detail={data} onTakeBack={onTakeBack} />
+          <TakeBack detail={data} seen={seen} onTakeBack={onTakeBack} />
         </>
       ) : (
         <div className="change-none">
@@ -149,10 +156,12 @@ function Changed({ detail }: { readonly detail: ChangeDetail }) {
 
 function TakeBack({
   detail,
+  seen,
   onTakeBack,
 }: {
   readonly detail: ChangeDetail;
-  readonly onTakeBack: (one: ChangeView) => void;
+  readonly seen: Seen | undefined;
+  readonly onTakeBack: (one: ChangeView, seen: Seen | undefined) => void;
 }) {
   const run = useWrite();
   const { change, taking_back, choices, depends } = detail;
@@ -161,7 +170,7 @@ function TakeBack({
     <div>
       {canDo && (
         <div>
-          <Button onClick={() => onTakeBack(change)}>
+          <Button onClick={() => onTakeBack(change, seen)}>
             {change.undone ? "Redo this change" : "Undo this change"}
           </Button>
         </div>
@@ -169,7 +178,7 @@ function TakeBack({
       {choices.length === 0 && <Hint>{taking_back}</Hint>}
       {choices.map(({ choice, would }) => (
         <div key={choice} className="change-choice">
-          <Button onClick={() => run("undo", { change: change.id, choice })}>
+          <Button onClick={() => run("undo", { change: change.id, choice }, { basedOn: seen })}>
             {CHOICES[choice]}
           </Button>
           <Hint>{would}</Hint>

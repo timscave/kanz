@@ -59,6 +59,10 @@ standard error.
 `kanz mcp` speaks MCP over its standard input and output. To connect an assistant, give it that
 command.
 
+- **It stays with one budget.** It keeps the `Kanz-Opened` of the last answer and sends it with each
+  write. After a backup was restored, a write with an old number is refused with `stale`, until the
+  assistant has read something. The first answer of the other budget says `budget_replaced`. The
+  command line sends no `Kanz-Opened`: each command is for the budget it finds.
 - **Tools** are the operations at the door `mcp`: the same names, inputs and answers as the routes.
   Only `patch` is left out, which is for a client that holds the budget. Each says whether it reads,
   writes or takes something away.

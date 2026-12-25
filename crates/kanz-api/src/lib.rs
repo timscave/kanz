@@ -115,7 +115,8 @@ impl Api {
     ///
     /// - Open `next` first. It must be another file than the one that is served.
     /// - The writes that run end on the old file, and those that come meanwhile wait and go to
-    ///   `next`. None is refused for it. A read goes on with the file it began with.
+    ///   `next`. There a write is refused with `stale` when `next` is of another history than it was
+    ///   made for. A read goes on with the file it began with.
     /// - Every client that follows is told to load the budget again, and gets nothing of the old
     ///   file after that.
     /// - It returns when nobody uses the old file any more and it is closed, unless the caller kept

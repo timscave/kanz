@@ -8,7 +8,7 @@ import {
   type WriteResult,
 } from "../api/generated";
 import type { Rules } from "../store/rules";
-import type { Follower, Input, Operation, Reply, Server } from "../store/server";
+import type { Follower, Input, Loaded, Operation, Reply, Server } from "../store/server";
 import { type OfTheFile, Owner } from "./Owner";
 
 /** A read of the file as `crates/kanz-wasm/tests/recorded.rs` recorded it. */
@@ -25,6 +25,9 @@ export interface Sample {
 }
 
 const isAdmin = (name: Operation): name is OfTheFile => ROUTES[name].path.startsWith("/v1/admin/");
+
+/** It never changes to another file. */
+const OPENED = "sample-1";
 
 const LISTS: Readonly<Record<string, string>> = {
   find_transactions: "transactions",
@@ -61,10 +64,12 @@ export class MockServer implements Server {
     rules.must({ stand_in: { open: sample } });
   }
 
-  readonly snapshot = async (): Promise<Uint8Array> =>
-    new TextEncoder().encode(JSON.stringify(this.#rules.must({ stand_in: "start" })));
+  readonly snapshot = async (): Promise<Loaded> => ({
+    opened: OPENED,
+    start: new TextEncoder().encode(JSON.stringify(this.#rules.must({ stand_in: "start" }))),
+  });
 
-  readonly follow = (after: number, follower: Follower): (() => void) => {
+  readonly follow = (after: number, _: string, follower: Follower): (() => void) => {
     const one = { after, follower };
     this.#followers.add(one);
     queueMicrotask(() => {
@@ -75,7 +80,12 @@ export class MockServer implements Server {
     return () => this.#followers.delete(one);
   };
 
-  readonly call = async (name: Operation, input: Input): Promise<Reply> => {
+  readonly call = async (name: Operation, input: Input): Promise<Reply> => ({
+    ...this.#answer(name, input),
+    opened: OPENED,
+  });
+
+  #answer(name: Operation, input: Input): Reply {
     if (isAdmin(name)) return this.#owner.answer(name, input);
     const key = asked(name, input);
     if (name in LISTS || name === "get_change" || name === "explain") {
@@ -98,13 +108,16 @@ export class MockServer implements Server {
     if (input.choice === "balance") {
       return { problem: { code: "refused", message: "The sample cannot show this." } };
     }
+    const alone = { ...input };
     if (input.choice === "undo_later") {
       for (const { change } of this.#later(Number(input.change))) this.#write("undo", { change });
+      // Those were just undone, so what this one touches is not as it was seen.
+      delete alone.based_on;
     }
-    const answer = this.#write(name, input);
+    const answer = this.#write(name, alone);
     queueMicrotask(() => this.#publish());
     return answer;
-  };
+  }
 
   #write(name: Operation, input: Input): Reply {
     const answer = this.#rules.ask<WriteResult>({ stand_in: { write: { name, input } } });

@@ -12,6 +12,7 @@ import {
   useAmount,
   usePreview,
   useSettings,
+  useUnsaved,
   useWrite,
 } from "../../store";
 import { accountAt } from "../addresses";
@@ -40,6 +41,7 @@ export function AddAccount({ onClose }: OverProps) {
   const [category, setCategory] = useState<number>();
   /** What is missing is told after the first try, and not while the fields are being filled. */
   const [tried, setTried] = useState(false);
+  useUnsaved(name.trim() !== "" || balance.trim() !== "");
   const isLoan = kind === "loan";
   const isLent = isLoan && terms.kind === "lent";
 

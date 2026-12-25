@@ -10,7 +10,7 @@ const SHOWN = 3;
 
 /** The last things that were done, by anyone, each with Undo. */
 export function LatestChanges() {
-  const { lines } = useLines("list_changes", {});
+  const { lines, seen } = useLines("list_changes", {});
   const navigate = useNavigate();
   const onChoice = useCallback((id: number) => navigate(historyAt(id)), [navigate]);
   const takeBack = useTakeBack(onChoice);
@@ -32,7 +32,7 @@ export function LatestChanges() {
                 {day} {time}
               </span>
               {(can_undo || can_redo) && (
-                <WordButton aria-label={`${word}: ${did}`} onClick={() => takeBack(one)}>
+                <WordButton aria-label={`${word}: ${did}`} onClick={() => takeBack(one, seen)}>
                   {word}
                 </WordButton>
               )}

@@ -59,7 +59,7 @@ which is the first with the second on top. Reads and previews are answered from 
 
 | Read | Where it is answered |
 |---|---|
-| `find_transactions`, `list_changes`, `get_change`, `explain` | the server, over HTTP: they need the file. Asked again when the version or the day changes, and when the whole budget was loaded again, which may be of another file with the same version. An answer that was asked for before that is dropped. The last answer stays until the next one is there |
+| `find_transactions`, `list_changes`, `get_change`, `explain` | the server, over HTTP: they need the file. Asked again when the version, the day or the file changes. An answer is only shown when it is of the file that the page shows. The last answer stays until the next one is there, unless the history is another one |
 | every other | the page, at once. The answer is kept until the budget changes, and an answer that is the same draws nothing |
 
 A **write** is planned in the page and shown before anything is sent. Then it goes to the server with
@@ -67,6 +67,22 @@ a key of its own, one at a time, in the order they were made. Its answer has the
 changed, which takes the place of the plan. A refused write is taken away and the notice says why. A
 lost connection sends it again with the same key, so nothing is done twice. A write that needs
 transactions the page does not have is only shown when its answer is there.
+
+A write says with `Kanz-Opened` which file its form was opened on. The server may have changed to
+another one (R49 to R53 in [Syncing](sync.md)):
+
+- **Another file of the same history.** The page loads the budget again and goes on. An answer of the
+  file before, or of one that is not loaded yet, ends its write, and its version and patch are left
+  out: the budget that is loaded has the change.
+- **Another history**, such as a restored backup. A number may stand for another record. So every form
+  closes, an address that names a record is left, and drafts and lists go. A write that was not sent is
+  refused in the page, and one that was sent by the server.
+  - The notice always says that the budget was replaced, and stays like a refusal. When a write was
+    refused for it, or something was typed and not saved, it says that too. The sentences are in
+    [the plan](../plan.md#the-words-of-syncing). A notice about something that was done goes, and one
+    about a refusal stays before it.
+  - A form that waits for its answer is never told one of the budget before. So it goes to no address
+    with a number out of it.
 
 While a write has no answer, what the event stream brings is kept and not yet taken in. It may be that
 very write, and would show twice.
@@ -101,12 +117,14 @@ const save = async () => {
 | Hook | What it gives |
 |---|---|
 | `useRead(name, input)` | `data` or `problem`. Of the file, also `waiting`, and no `data` at first |
+| `seen` of those that need the file | what the answer had seen, for the `basedOn` of an Undo in a list |
 | `useLines(name, input)` | the `lines` of `find_transactions` or `list_changes`, and `more` for the `onEnd` of a `VirtualList` |
 | `useWrite()` | `run(name, input, { basedOn, quiet })`. `quiet` leaves the notice out, or answers for a problem whether to |
 | `usePreview(name, input)` | the `result` of a write that is not done, or its `problem`. Nothing without an input |
-| `useOpened()` | what had been seen when the form opened: with it as `basedOn`, a change of the same thing by another since then refuses the write |
+| `useOpened()` | what had been seen when the form opened: with it as `basedOn`, a change of the same thing by another since then refuses the write. The form can stay open: the next press is on what it shows by then |
 | `useSeen()` | a function that gives the same at a moment of your choice, for a field that is typed in place |
-| `useDraft(name)` | what is `typed` in a form, kept when it closes until `clear`. Only the fields a person touched, so the others follow the budget |
+| `useDraft(name)` | what is `typed` in a form, kept when it closes until `clear`, for as long as the budget is the same one. Only the fields a person touched, so the others follow the budget |
+| `useUnsaved(is)` | nothing. It says that something is typed and not saved, so that the notice tells when it is lost with its budget. A form of the budget that is typed in and has no `useDraft` has it |
 | `useAmount(text)` | the amount in a field, or what is wrong with it |
 | `useDay(date)`, `useMonth(month)` | a date in words, `short` without the weekday; a month in words, with the ones around it |
 | `useMonths(count, from)` | months in a row, for a calendar or a list to choose from |
@@ -289,6 +307,9 @@ letter by letter.
 
 - `get_change` has all the words of the band: `title` and `words` are the sentence in two, `taking_back`
   says what Undo or Redo does, and `choices` what each choice does when later changes need this one.
+- Undo or Redo of the frame, right after a write of the page, waits for the answer to that write and then
+  names its change. It is based on that write, and what somebody else did elsewhere just before does
+  not refuse it. A second Undo in the same moment names no change, and may be refused for that.
 - Undo in a line runs at once. When the answer is `needs_choice` there is no notice: the change opens,
   and the band has the choice.
 - Undo in a line is out of the tab order, which would stop at thousands of them. From the keyboard,

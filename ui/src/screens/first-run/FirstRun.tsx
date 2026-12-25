@@ -12,6 +12,7 @@ import {
   type Problem,
   type StartBudgetInput,
   usePreview,
+  useUnsaved,
   useWrite,
 } from "../../store";
 import "./FirstRun.css";
@@ -30,6 +31,7 @@ export function FirstRun() {
   const [refused, setRefused] = useState<Problem>();
   const run = useWrite();
   const known = useMemo(currencies, []);
+  useUnsaved(balance.trim() !== "");
 
   const unfilled: StartBudgetInput = { currency, numbers, dates, account: { name } };
   const input: StartBudgetInput = balance.trim()

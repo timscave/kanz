@@ -14,6 +14,7 @@ import {
   useOpened,
   usePreview,
   useSettings,
+  useUnsaved,
   useWrite,
 } from "../../store";
 
@@ -89,6 +90,7 @@ export function AssignForm({ category, month, text, onText, onClose }: AssignFor
   const { problem } = useAmount(text);
   const preview = useAssignPreview(category.id, month.month, text);
   const [tried, setTried] = useState<string>();
+  useUnsaved(text.trim() !== "");
   const send = () =>
     run("assign", { category: category.id, add: text, month: month.month }, { basedOn: opened });
   const commit = useCommit(send, onClose);
@@ -138,6 +140,7 @@ export function MoveForm({ category, month, lacks, onClose }: MoveFormProps) {
   const [text, setText] = useState(lacks ?? "");
   const [other, setOther] = useState<number | null>(null);
   const [tried, setTried] = useState(false);
+  useUnsaved(text !== (lacks ?? "") || other !== null);
   const { amount, problem } = useAmount(text);
   const input =
     amount && other !== null

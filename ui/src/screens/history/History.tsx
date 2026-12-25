@@ -72,7 +72,7 @@ export function History() {
   const text = fields.get("text") ?? "";
   const month = fields.get("month") ?? undefined;
   const open = Number(fields.get("open")) || undefined;
-  const { data, problem, lines, more } = useLines("list_changes", {
+  const { data, problem, seen, lines, more } = useLines("list_changes", {
     area: show,
     text: text || undefined,
     month,
@@ -94,10 +94,10 @@ export function History() {
         same={lines[index - 1]?.date === one.date}
         selected={one.id === open}
         onOpen={onOpen}
-        onTakeBack={takeBack}
+        onTakeBack={(one) => takeBack(one, seen)}
       />
     ),
-    [lines, open, onOpen, takeBack],
+    [lines, seen, open, onOpen, takeBack],
   );
   const months = useMemo(() => {
     const found = data?.months.map((one) => ({ id: one.month, name: one.title })) ?? [];

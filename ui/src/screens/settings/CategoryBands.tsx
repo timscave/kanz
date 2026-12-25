@@ -5,7 +5,13 @@ import { classes } from "../../parts/classes";
 import { TextField } from "../../parts/Fields";
 import { Select } from "../../parts/Select";
 import { HUES, hue } from "../../parts/types";
-import { type ManageSetupInput, type SetupGroup, usePreview, useWrite } from "../../store";
+import {
+  type ManageSetupInput,
+  type SetupGroup,
+  usePreview,
+  useUnsaved,
+  useWrite,
+} from "../../store";
 import { Delete, Rename } from "./Edit";
 
 const COLUMNS = "clamp(250px, 23.44vw, 300px) minmax(0, 1fr) clamp(250px, 23.44vw, 300px)";
@@ -177,6 +183,7 @@ export function NewBand({ group, onClose }: NewBandProps) {
     ? { action: "add", what: "category", group: group.id, name }
     : { action: "add", what: "group", name };
   const { problem } = usePreview("manage_setup", name.trim() ? input : undefined);
+  useUnsaved(name.trim() !== "");
 
   const add = (event: FormEvent) => {
     event.preventDefault();

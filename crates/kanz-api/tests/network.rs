@@ -483,7 +483,10 @@ fn a_device_that_is_let_in_while_a_swap_waits_gets_in_after_it() {
 fn every_write_that_waits_for_a_swap_is_made() {
     let server = Server::with_the_sample();
     let (network, _) = server.open_to_devices();
-    let next = Arc::new(sample::seed(&server.place("next.db"), TimeZone::UTC).unwrap());
+    // A copy, since a write that does not name its file is refused on another budget (R49).
+    kanz_store::copy_file(server.commands.path(), &server.place("next.db")).unwrap();
+    let next = again(&server.place("next.db"));
+    assert_eq!(next.history(), server.commands.history());
     let before = next.budget().version;
     let body = json!({"category": "Fuel", "add": 1});
     let tokens = ["Laptop", "Desk"].map(|name| device(&server.commands, name).1);

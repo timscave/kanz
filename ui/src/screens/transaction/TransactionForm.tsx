@@ -13,8 +13,8 @@ import {
   useAmount,
   useDay,
   useDraft,
+  useOpened,
   usePreview,
-  useSeen,
   useSettings,
   useToday,
   useWrite,
@@ -49,12 +49,13 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
   const { typed, type, clear, restore } = useDraft<Fields>(
     one ? `transaction ${one.id}` : "new transaction",
   );
-  const lastUsed = useDraft<{ readonly account: number }>("account used last");
+  const lastUsed = useDraft<{ readonly account: number }>("account used last", {
+    isMemory: true,
+  });
   const accounts = useAccounts();
   const today = useToday();
   const run = useWrite();
-  const see = useSeen();
-  const [seen, setSeen] = useState(see);
+  const opened = useOpened();
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState<Problem>();
 
@@ -128,7 +129,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
     setSending(false);
     if (refused) {
       setProblem(refused);
-      if (refused.code === "stale") setSeen(see());
       return;
     }
     clear();
@@ -145,13 +145,13 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
       return;
     }
     if (!one && now.account !== null) lastUsed.type({ account: now.account });
-    const basedOn = one && seen;
+    const basedOn = one && opened;
     send((quiet) => run(write.name, write.input, { basedOn, quiet }));
   };
   const remove = () => {
     if (!one) return;
     const input = { transaction: one.id };
-    send((quiet) => run("delete_transaction", input, { basedOn: seen, quiet }));
+    send((quiet) => run("delete_transaction", input, { basedOn: opened, quiet }));
   };
   const cancel = () => {
     clear();

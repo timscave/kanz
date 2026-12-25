@@ -33,8 +33,8 @@ pub use log::{
     Made, first_stamp,
 };
 pub use machine::{
-    Here, MACHINE_FILE, Machine, REAL_NUMBERS_END, Replacement, Standing, is_there, new_file,
-    open_here, open_to_replace, remove_whole,
+    BUDGET_FILE, Here, MACHINE_FILE, Machine, REAL_NUMBERS_END, Replacement, Standing, is_there,
+    new_file, open_here, open_to_replace, remove_whole,
 };
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use schema::{FILE_VERSION, WITH_IDENTITY, copy_before_migration, file_version, open_reader};

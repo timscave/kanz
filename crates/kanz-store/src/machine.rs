@@ -22,6 +22,9 @@ use crate::{Result, Store, StoreError};
 /// Its name, beside the budget file.
 pub const MACHINE_FILE: &str = "queue.db";
 
+/// The name of the budget file of a machine. A copy that works by itself serves another one beside it.
+pub const BUDGET_FILE: &str = "kanz.db";
+
 /// No real number is above this one. What a copy makes while its main server is away has temporary
 /// ones: records from here on, changes from 5 000 000 000 001 and versions from 6 000 000 000 001
 /// (R20).

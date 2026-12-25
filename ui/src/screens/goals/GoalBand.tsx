@@ -17,6 +17,7 @@ import {
   useRead,
   useSettings,
   useToday,
+  useUnsaved,
   useWrite,
 } from "../../store";
 
@@ -177,6 +178,7 @@ function ChangeForm({ goal, target, onClose }: ChangeFormProps) {
   const isSame = amount === target.amount.text && by === target.due && yearly === target.yearly;
   const input = { category: goal.id, amount, by, yearly };
   const preview = usePreview("set_goal", isSame ? undefined : input);
+  useUnsaved(!isSame);
 
   const save = async (event: FormEvent) => {
     event.preventDefault();

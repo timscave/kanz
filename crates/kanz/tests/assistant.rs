@@ -632,8 +632,12 @@ fn an_assistant_waits_for_an_update_that_runs() {
         } else {
             std::fs::remove_file(&installed.0).unwrap();
         }
-        // The copy is large and may take longer than an update is waited for.
+        // The copy is large, and may take longer than an update is waited for. It is on the disk
+        // before the wait begins, as with a package: some file systems write a file out when it takes
+        // the place of another.
         installed.copy(Path::new(env!("CARGO_BIN_EXE_kanz")));
+        let copy = std::fs::File::open(installed.new_file()).unwrap();
+        copy.sync_all().unwrap();
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 std::thread::sleep(Duration::from_millis(500));

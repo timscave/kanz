@@ -396,6 +396,106 @@ fn history_has_both_days_when_they_differ() {
     );
 }
 
+/// R19: what decides is who says the day. It is not how long the change took to get here.
+#[test]
+fn history_has_the_day_of_a_device_also_in_the_second_it_was_made() {
+    let main = Main::on("2026-12-15");
+    let clock = main.commands.clock();
+    let input = json!({"amount": 5, "account": "Cash", "title": "Bakery"});
+    // On the copy, an hour ahead, it is 00:30 on 1 January.
+    clock.set(date("2026-12-31"), 23, 30);
+    let mut ahead = input.clone();
+    ahead["made_at"] = json!(clock.now().at);
+    ahead["made_on"] = json!("2027-01-01");
+    let at_once = main.call(DEVICE, "add_transaction", ahead.clone()).unwrap();
+    clock.set(date("2026-12-31"), 23, 31);
+    let later = main.call(DEVICE, "add_transaction", ahead).unwrap();
+    for answer in [at_once, later] {
+        let detail = main.done("get_change", json!({"change": answer["change"]}));
+        assert_eq!(detail["change"]["day"], "Today");
+        assert_eq!(
+            detail["change"]["made"],
+            json!({"date": "2027-01-01", "text": "Made Fri 1 Jan 2027"})
+        );
+    }
+}
+
+/// R19: the same file read where the days are others, as on a copy or after a journey.
+#[test]
+fn a_change_that_was_saved_as_it_was_made_has_no_other_day_in_another_time_zone() {
+    let main = Main::on("2026-12-15");
+    main.commands.clock().set(date("2026-12-31"), 23, 30);
+    let input = json!({"amount": 5, "account": "Cash", "title": "Bakery"});
+    let own = main.done("add_transaction", input.clone())["change"].clone();
+    // A device that says nothing of the time is like anybody else.
+    let plain = main.call(DEVICE, "add_transaction", input.clone()).unwrap();
+    let told = main.sent("add_transaction", input, "2026-12-31")["change"].clone();
+    let Main { commands, _folder } = main;
+    let at = commands.clock().now().at;
+    let path = commands.path().to_owned();
+    drop(commands);
+    let clock = Clock::fixed(TimeZone::fixed(Offset::constant(9)), at);
+    let there = Commands::open(&path, clock, Limits::default()).unwrap();
+    let seen = |change: &Value| {
+        let input = json!({"change": change});
+        there.call("get_change", input, Caller::OWNER).unwrap()["change"].clone()
+    };
+    for change in [&own, &plain["change"]] {
+        let one = seen(change);
+        assert_eq!(one["date"], "2027-01-01");
+        assert!(!one.as_object().unwrap().contains_key("made"), "{one}");
+    }
+    assert_eq!(seen(&told)["made"]["date"], "2026-12-31");
+}
+
+/// R19: the clock of a laptop that starts in 1970 would give a loan 56 years of interest.
+#[test]
+fn a_change_from_before_the_budget_is_refused() {
+    let main = Main::on("2026-12-15");
+    main.go_to("2027-03-10");
+    let loan = json!({
+        "action": "add", "what": "account", "name": "Car loan", "balance": 1200,
+        "loan": {"kind": "interest", "rate": 12, "payment": 200, "category": "Debt"}
+    });
+    let version = main.commands.budget().version;
+    for (day, based_on) in [
+        ("1970-01-01", None),
+        ("2026-12-12", None),
+        ("2026-12-12", Some(version)),
+    ] {
+        let mut input = loan.clone();
+        input["based_on"] = json!(based_on);
+        for (name, input) in [("manage_setup", input), ("undo", json!({}))] {
+            let refused = main.later(name, input, day).unwrap_err();
+            assert_eq!(refused.code, Code::InvalidInput);
+            assert_eq!(
+                refused.message,
+                format!(
+                    "This was made on {day}, and the budget began on 2026-12-15. The clock of one \
+                     of the two is wrong."
+                )
+            );
+        }
+    }
+    // Where the budget began it can have been two days earlier.
+    main.sent("manage_setup", loan, "2026-12-13");
+}
+
+/// R19 and R26: `based_on` is the version it was compared at last. That can be a version of today for
+/// a change that waited on a copy for months, and it keeps its day all the same.
+#[test]
+fn a_change_that_waited_long_keeps_its_day_after_it_was_compared_again() {
+    let main = Main::on("2026-12-15");
+    main.go_to("2027-03-10");
+    main.done("assign", json!({"category": "Fun", "add": 5}));
+    let version = main.commands.budget().version;
+    let input = json!({
+        "amount": 5, "account": "Cash", "title": "Bakery", "patch": true, "based_on": version
+    });
+    let made = main.sent("add_transaction", input, "2026-12-31");
+    assert_eq!(day_of(&made), "2026-12-31");
+}
+
 #[test]
 fn only_a_device_says_when_a_change_was_made() {
     let main = Main::on("2026-12-15");

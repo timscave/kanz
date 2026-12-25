@@ -115,7 +115,8 @@ CREATE TABLE budget (
 
 -- In `applications`:
 --   stamp   TEXT NOT NULL   random, given when the main server saves it
---   made_at INTEGER         when the person made it. `at` stays the moment it was saved
+--   made_at INTEGER         when the person made it, if another device said so. Nothing for what was
+--                           saved as it was made: that is `at`, which stays the moment it was saved
 --   made_on TEXT            the day it was then, where it was made
 --   input   TEXT            what was asked, exact (R18). Nothing for what the budget does itself,
 --                           and for what is older than this migration
@@ -456,8 +457,9 @@ the API, of MCP or of the command line. With them the key is taken as it is. Wit
 the main server puts its own name before it.
 
 The main server looks at a write of a device in this order: the headers above, the key (R13),
-`based_on` (R26), and then the operation. `made_on` may be two days after the day of the main server
-at most, which is as far as two time zones can be apart.
+`based_on` (R26), and then the operation. A `based_on` that is later than its version is refused with
+`invalid_input`, from anyone. `made_on` may be two days after the day of the main server at most, and
+two days before the day the budget began: that is as far as two time zones can be apart (R19).
 
 `nothing_to_do` (R27) and the three codes above are answered with 409, and `disk_full` with 507.
 
@@ -684,11 +686,19 @@ finds what only it has.
   what is overspent. History has what it did in the end.
 - **R19. A change keeps its day.** `made_on` is today for the operation when the main server makes
   it, so a change made on 31 December and sent on 2 January is in December. Only a day that the main
-  server would refuse is corrected: when `made_on` is more than two days after `today` in hello, the
-  clock of the copy is wrong, and the change is sent with `at` and `today` of hello.
-- History lists a change by the day it was saved, on every machine. When it was made on another day,
-  it has that day too: "Made Thu 31 Dec". One that was saved as it was made has none, also when it
-  is looked at in another time zone.
+  server would refuse is corrected. There are two: one that is more than two days after its own day,
+  and one that is more than two days before the day of version 1. The clock of the copy is wrong then,
+  and the change is sent with `at` and `today` of hello. The copy knows both before it sends.
+  - The main server cannot hold it to more. `based_on` is the version the change was compared at
+    last (R26), and that can be one of today for a change that waited for months.
+  - The copy can, when the change is made. It has not made it before the last version it has. So when
+    its clock is before the moment that version was saved, that moment is `made_at`, and the day it
+    was then at the copy is `made_on`. A clock that starts in 1970 gives a new loan no interest of 56 years then,
+    neither here nor on `offline.db`.
+- History lists a change by the day it was saved, on every machine. When a device said the day it was
+  made, and that is another one, it has that day too: "Made Thu 31 Dec". What decides is `made_at` in
+  the file, which only a change of a device has. How long it took to get here does not matter. One
+  that was saved as it was made has none, also when it is looked at in another time zone.
 - **R20. Temporary numbers.** On `offline.db` records, changes and versions get numbers from three
   ranges, so that no number can be taken for one of another kind or for a real one. Each is given
   once. When `offline.db` is made again, every change gets the numbers it had. Its budget has a
@@ -772,8 +782,9 @@ finds what only it has.
   comes later leaves it as it is, as when it is entered late on one machine. When a change has a
   `made_on` in a month that has not begun there yet, it adds the interest up to that month first. That
   interest is no reason for `stale`, it is saved together with the change, and a change that is
-  refused leaves none. When `made_on` is in a month that is over, the interest of the months since is
-  looked at again after it.
+  refused leaves none. When `made_on` is in a month that is over, each month since that has no
+  interest and should have some gets it after the change, as for a loan that is new. Interest that is
+  there stays as it is.
 - **R33. Interest that is only on `offline.db` cannot be changed.** It is added there as on a main
   server, also between two queued changes when that file is made again, so that loans look right,
   and it goes with the file. Nothing in the queue can point to it: to edit it, delete it or put it

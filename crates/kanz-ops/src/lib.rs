@@ -26,7 +26,7 @@ pub use amount::{Amount, AmountInput};
 pub use effect::{Effect, Figures, Moved, effect};
 pub use names::{Named, Place, account, category, fit, group, place};
 pub use opened::{OPENED, history, replaced};
-pub use problem::{Candidate, Code, LaterChange, Problem};
+pub use problem::{Candidate, Code, LaterChange, Problem, is_a_version};
 
 /// The transactions an operation needs beside the budget. The server has them all. The page has the
 /// ones on screen, and leaves the rest to the server.

@@ -20,7 +20,8 @@ INSERT INTO budget VALUES (1, lower(hex(randomblob(16))), 0);
 -- same history up to there. The empty text only lets the column be added: `kanz check` finds one.
 ALTER TABLE applications ADD COLUMN stamp TEXT NOT NULL DEFAULT '';
 -- When the person made it, and the day it was then, where it was made. `at` is the moment it was
--- saved. Nothing for what the budget does itself, and for what is older than this.
+-- saved. `made_at` is only there when another device said it. Nothing in both for what the budget does
+-- itself, and for what is older than this.
 ALTER TABLE applications ADD COLUMN made_at INTEGER;
 ALTER TABLE applications ADD COLUMN made_on TEXT;
 -- What was asked, as JSON, and the data format of it. Nothing for the same two.

@@ -638,7 +638,7 @@ impl Commands {
         }
         self.is_for_this(history)?;
         let now = self.clock.now();
-        let made = made::made(&envelope, now)?;
+        let made = self.made(&store, &envelope, now)?;
         let write = Write {
             name,
             asked,
@@ -650,6 +650,14 @@ impl Commands {
         self.make(store, &write, |store, seen| {
             self.planned(store, seen, &write, input, plan)
         })
+    }
+
+    /// When a write was made. What it says of the budget has to be true of this one: no version is
+    /// later than the one it has, and no change is older than the budget.
+    fn made(&self, store: &Store, envelope: &Envelope, now: Now) -> Result<Made, Problem> {
+        kanz_ops::is_a_version(envelope.based_on, store.budget().version)?;
+        let began = log::began(store.connection()).map_err(problem)?;
+        made::made(envelope, now, began.map(|at| self.clock.date(at)))
     }
 
     /// Plans a write and saves it, unless it is a dry run.
@@ -829,7 +837,7 @@ impl Commands {
         }
         self.is_for_this(history)?;
         let now = self.clock.now();
-        let made = made::made(&envelope, now)?;
+        let made = self.made(&store, &envelope, now)?;
         let (named, choice) = if undo {
             let input: UndoInput = kanz_ops::read_input(input)?;
             (input.change, input.choice)

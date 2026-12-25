@@ -61,10 +61,11 @@ parts of a split have a note of their own, the `memo` of a line.
    refused. When another file than `kanz.db` is served, the key is looked for in `kanz.db` too.
 4. A write that was made for another history than that of the file is refused with `stale`: its
    numbers may stand for other records here. `Commands::call_for` takes the history. `Commands::call`
-   is for a caller that has this file.
-5. The write is planned. Today is the day it was made: `made_on`, or the day here. For a script the plan is held against its limits: 5 000.00 moved,
-   50 lines, 120 changes an hour. The owner and a device of the owner's have none, and the assistant
-   the ones the owner sets.
+   is for a caller that has this file. A `based_on` that is later than the version of the file is
+   refused with `invalid_input`.
+5. The write is planned. Today is the day it was made: `made_on`, or the day here. For a script the
+   plan is held against its limits: 5 000.00 moved, 50 lines, 120 changes an hour. The owner and a
+   device of the owner's have none, and the assistant the ones the owner sets.
 6. The budget with the plan applied is compared with the budget now. That is the `effect`: Ready to
    assign, each category's Available and each account's balance, before and after.
 7. A dry run stops here. Otherwise the store commits it, and its follower gets the patch. There is

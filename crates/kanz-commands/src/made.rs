@@ -7,8 +7,8 @@ use kanz_store::Made;
 
 use crate::{Envelope, Now, Who};
 
-/// Two time zones are never further apart, so a day after that is of a clock that is wrong.
-const DAYS_AHEAD: i32 = 2;
+/// Two time zones are never further apart, so a day further off is of a clock that is wrong.
+const DAYS_APART: i32 = 2;
 
 /// Refuses the time a write was made from anyone who makes it only now.
 pub fn may_tell(envelope: &Envelope, who: Who) -> Result<(), Problem> {
@@ -23,10 +23,19 @@ pub fn may_tell(envelope: &Envelope, who: Who) -> Result<(), Problem> {
     Ok(())
 }
 
-/// When a write was made: what a device says, and now for everyone else.
-pub fn made(envelope: &Envelope, now: Now) -> Result<Made, Problem> {
+/// When a write was made: what a device says, and now for everyone else. `began` is the day of the
+/// first version of the budget.
+///
+/// A device made it on a budget that had begun. The version in `based_on` tells no more: it is the one
+/// the change was compared at last, which can be much later than the change (R26).
+pub fn made(envelope: &Envelope, now: Now, began: Option<Date>) -> Result<Made, Problem> {
     let (at, on) = match (envelope.made_at, envelope.made_on) {
-        (None, None) => (now.at, now.today),
+        (None, None) => {
+            return Ok(Made {
+                at: None,
+                on: now.today,
+            });
+        }
         (Some(at), Some(on)) => (at, on),
         _ => {
             return Err(Problem::new(
@@ -35,16 +44,18 @@ pub fn made(envelope: &Envelope, now: Now) -> Result<Made, Problem> {
             ));
         }
     };
-    if days(on) - days(now.today) > DAYS_AHEAD {
-        return Err(Problem::new(
-            Code::InvalidInput,
-            format!(
-                "This was made on {on}, and here it is {}. The clock of one of the two is wrong.",
-                now.today
-            ),
-        ));
+    let wrong = |but: String| {
+        let said =
+            format!("This was made on {on}, and {but}. The clock of one of the two is wrong.");
+        Err(Problem::new(Code::InvalidInput, said))
+    };
+    if days(on) - days(now.today) > DAYS_APART {
+        return wrong(format!("here it is {}", now.today));
     }
-    Ok(Made { at, on })
+    if let Some(began) = began.filter(|began| days(*began) - days(on) > DAYS_APART) {
+        return wrong(format!("the budget began on {began}"));
+    }
+    Ok(Made { at: Some(at), on })
 }
 
 fn days(date: Date) -> i32 {

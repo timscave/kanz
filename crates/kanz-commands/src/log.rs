@@ -74,9 +74,10 @@ pub fn view(head: ChangeHead, clock: &Clock, today: Date) -> ChangeView {
         reason: head.reason,
         can_undo: head.applied && !head.automatic,
         can_redo: !head.applied,
-        // One that was saved as it was made has nothing to tell, also after the zone here changed.
+        // Only a device says when it was. What was saved as it was made has nothing to tell, also after
+        // the zone here changed.
         made: (head.made)
-            .filter(|made| made.at != head.at && made.on != date)
+            .filter(|made| made.at.is_some() && made.on != date)
             .map(|made| MadeOn::new(made.on, today)),
     }
 }

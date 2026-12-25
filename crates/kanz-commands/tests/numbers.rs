@@ -261,6 +261,10 @@ fn a_number_is_never_guessed() {
     // The number of a change where the one of a record belongs.
     let input = json!({"transaction": change});
     assert_eq!(lost(input, &[(change, 12)]), [change]);
+    // One that is too large to be a number of anything here.
+    let input = json!({"transaction": 12, "based_on": u64::MAX});
+    assert_eq!(temporary_numbers(edit, &input), BTreeSet::from([Id::MAX]));
+    assert_eq!(lost(input, &[]), [Id::MAX]);
     // The last real number stays.
     let input = json!({"transaction": REAL_NUMBERS_END});
     assert_eq!(renumber(edit, &input, &BTreeMap::new()), Ok(input));

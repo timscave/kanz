@@ -68,8 +68,9 @@ pub struct Act {
 /// When a person made a change, and which day it was then where they were.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Made {
-    /// Seconds since 1970.
-    pub at: i64,
+    /// Seconds since 1970, for a change that another device says the time of. Nothing for one that was
+    /// saved as it was made: that is the moment it was saved.
+    pub at: Option<i64>,
     pub on: Date,
 }
 
@@ -226,7 +227,7 @@ pub fn write_application(
         act.effect,
         act.keyed.as_ref().map(|keyed| &keyed.key),
         act.keyed.as_ref().map(|keyed| &keyed.request),
-        act.made.map(|made| made.at),
+        act.made.and_then(|made| made.at),
         act.made.map(|made| made.on.to_string()),
         act.asked.as_ref().map(|asked| &asked.input),
         act.asked.as_ref().map(|asked| asked.format),
@@ -321,7 +322,8 @@ fn read_made(row: &Row<'_>, at: usize, on: usize) -> Result<Option<Made>> {
         let unreadable = |_| StoreError::Unreadable(format!("the day {day}"));
         day.parse().map_err(unreadable)
     });
-    Ok(Option::zip(row.get(at)?, day.transpose()?).map(|(at, on)| Made { at, on }))
+    let at = row.get(at)?;
+    Ok(day.transpose()?.map(|on| Made { at, on }))
 }
 
 /// Changes from the rest of a query, after `FROM changes c`.

@@ -150,7 +150,9 @@ impl Shape {
     fn each(&self, value: &mut Value, found: &mut impl FnMut(Numbered, Id) -> Id) {
         match (self, value) {
             (Self::Number(what), value) => {
-                if let Some(id) = value.as_i64() {
+                // One that is too large for a number of ours is not a real one either.
+                let id = value.as_i64().or(value.as_u64().map(|_| Id::MAX));
+                if let Some(id) = id {
                     let now = found(*what, id);
                     if now != id {
                         *value = now.into();

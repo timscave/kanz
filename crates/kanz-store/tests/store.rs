@@ -783,6 +783,19 @@ fn an_attempt_writes_all_or_nothing() {
     let refused = one.store.attempt(true, |store| twice(store, true)).unwrap();
     assert!(matches!(refused, Err(StoreError::NoBalance)));
     same(&one);
+    // The numbers that come next go back too, when others were given in between.
+    let refused = one.store.attempt(true, |store| -> Result<(), StoreError> {
+        store.number_from(Numbers::TEMPORARY);
+        let assigned = store
+            .budget()
+            .assignment(FOOD, month("2026-12"), units(300));
+        let act = Act::default();
+        let given = store.commit(&entry("Assigned"), &act, vec![assigned.unwrap()], None)?;
+        assert_eq!(given.change, Numbers::TEMPORARY.change);
+        Err(StoreError::NoBalance)
+    });
+    assert!(refused.unwrap().is_err());
+    same(&one);
     one.store
         .attempt(false, |store| twice(store, false))
         .unwrap()

@@ -8,8 +8,8 @@ You need two Linux computers:
 - **The main server**: the one that is always on. It may have no screen.
 - **The first computer**: the one that has your budget now.
 
-Two parts of this are not in Kanz yet. They are marked **Not there yet**. Until they are, the main
-server runs and has your budget, and you use Kanz on that computer only.
+Two parts of this are not in Kanz yet. They are marked **Not there yet**. Until they are, you change
+your budget on the main server, and look at it on both.
 
 Type what is in the grey boxes in a terminal, without the `$`. Under each one is what you should see.
 The dates, numbers and paths are different for you.
@@ -184,31 +184,51 @@ Next          The file opens the whole budget. Bring it to that machine, and del
 $ scp main:laptop.kanz .
 ```
 
-### Not there yet: connecting it
-
-> This part comes with [#116](https://github.com/timscave/kanz/issues/116). Until then the command
-> `kanz connect` does not exist. Leave the first computer as it is, use the main server, and delete
-> `laptop.kanz` on both computers.
+### Connecting it
 
 **On the first computer:**
 
 ```
 $ kanz connect laptop.kanz
-$ kanz sync status
+Connected to the main server at http://100.64.0.10:4765. This computer has a copy of its budget.
+Up to date
+Main server  http://100.64.0.10:4765
+Last synced  today at 09:12
 ```
 
-It says that everything is synced. Open Kanz: it is the same budget as before, and what you change goes
-to the main server. Delete the file on both computers:
+Kanz is now the same budget on both computers. What you change on the main server is on the first
+computer within a second. Delete the file on both computers:
 
 ```
 $ rm laptop.kanz
 ```
 
+`kanz sync status` says how it is at any time. It says `Offline` while the main server is not there. The
+copy comes back by itself, so there is nothing to do.
+
+**The copy follows while Kanz runs on that computer.** That is while its window is open, or all day with
+`kanz service install`.
+
+**It says that the budget here has changes that the main server does not have:** something was changed
+on the first computer after the backup. To follow the main server without those changes, type this. The
+budget that was here is kept in `backups/`, and the answer says where:
+
+```
+$ kanz connect laptop.kanz --replace
+```
+
+**To stop following,** type `kanz disconnect`. That computer then has a budget of its own again.
+
+### Not there yet: changing the budget on the first computer
+
+> This part comes with [#117](https://github.com/timscave/kanz/issues/117). Until then you look at the
+> budget on the first computer, and change it on the main server.
+
 ### Not there yet: changes you made too late
 
 > This part comes with [#126](https://github.com/timscave/kanz/issues/126).
 
-What you changed on the first computer after the backup is not lost. It is in the list of conflicts:
+What you changed on the first computer after the backup comes up in the list of conflicts:
 
 ```
 $ kanz conflicts list

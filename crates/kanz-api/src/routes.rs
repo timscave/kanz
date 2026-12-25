@@ -8,10 +8,11 @@ use axum::routing::{MethodRouter, get};
 use axum::{Json, Router};
 use kanz_commands::ALL;
 use kanz_commands::admin::ADMIN;
+use kanz_commands::sync::SYNC;
 use kanz_ops::{Code, Definition, Method, Problem};
 
 use crate::auth::{self, Listener};
-use crate::{State, admin, copy, events, openapi, operations, page};
+use crate::{State, admin, copy, events, openapi, operations, page, sync};
 
 /// What a device may ask: to read and to change the budget. **A route that is not in this list is
 /// not at the network address at all**, so one that is added later is closed there until somebody
@@ -99,6 +100,7 @@ fn all() -> Vec<Route> {
     let of_the_file = ADMIN
         .iter()
         .map(|one| of(&one.definition, operations::admin_route(one)));
+    let of_the_main_server = SYNC.iter().map(|one| of(&one.definition, sync::route(one)));
     [
         own("/v1/snapshot", get(events::snapshot)),
         own("/v1/events", get(events::stream)),
@@ -107,6 +109,7 @@ fn all() -> Vec<Route> {
     .into_iter()
     .chain(of_the_budget)
     .chain(of_the_file)
+    .chain(of_the_main_server)
     .chain([
         own("/v1/admin/export", get(admin::export)),
         own(copy::HELLO, get(copy::hello)),

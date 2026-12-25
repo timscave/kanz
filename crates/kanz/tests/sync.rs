@@ -1,0 +1,446 @@
+//! A copy of the budget on another computer, as two programs: `kanz connect`, `kanz disconnect` and
+//! `kanz sync`, and a program that ends at any step of joining. The rules are those of
+//! `docs/architecture/sync.md`.
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Stdio};
+use std::sync::Mutex;
+use std::time::Instant;
+
+use common::session::Session;
+use common::{Kanz, Said, Serving, ask_to_stop, ended, wait};
+use kanz_api::client::Client;
+use kanz_commands::sync::{SYNC, syncing};
+use kanz_store::{STEPS, STEPS_OF_A_COPY};
+use serde_json::{Map, Value, json};
+
+/// The main server, for as long as the test.
+struct Main {
+    kanz: Kanz,
+    _serving: Serving,
+    /// What `kanz devices add` made.
+    file: PathBuf,
+}
+
+impl Main {
+    fn new() -> Self {
+        let kanz = Kanz::with_the_sample();
+        let port = common::port().to_string();
+        let on = ["--host", "127.0.0.1", "--allow-remote", "--port", &port];
+        let serving = kanz.serve_with(&on);
+        let added = kanz.ask(&["devices", "add", "Laptop", "--to", "laptop.kanz"]);
+        assert_eq!(added["address_open"], true, "{added}");
+        Self {
+            file: PathBuf::from(added["file"].as_str().unwrap()),
+            kanz,
+            _serving: serving,
+        }
+    }
+
+    fn file(&self) -> &str {
+        self.file.to_str().unwrap()
+    }
+
+    fn assign(&self) {
+        let assign = ["assign", "--category", "Groceries", "--add", "1"];
+        self.kanz.ask(&assign);
+    }
+}
+
+/// A budget of its own.
+fn with_another() -> Kanz {
+    let kanz = Kanz::empty();
+    kanz.ask(&["init"]);
+    kanz.ask(&["start-budget", "--currency", "MAD"]);
+    kanz
+}
+
+/// The history as `kanz log` has it.
+fn history(kanz: &Kanz) -> Value {
+    kanz.ask(&["log", "--limit", "10"])["changes"].take()
+}
+
+fn role(kanz: &Kanz) -> String {
+    let sync = kanz.ask(&["sync", "status"]);
+    sync["role"].as_str().unwrap().to_owned()
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for one in std::fs::read_dir(from).unwrap() {
+        let one = one.unwrap();
+        let to = to.join(one.file_name());
+        if one.file_type().unwrap().is_dir() {
+            copy_folder(&one.path(), &to);
+        } else {
+            std::fs::copy(one.path(), to).unwrap();
+        }
+    }
+}
+
+fn again(from: &Kanz) -> Kanz {
+    let kanz = Kanz::empty();
+    copy_folder(&from.data(), &kanz.data());
+    kanz
+}
+
+/// The app needs no window for it: `kanz serve` is all that runs.
+#[test]
+fn a_copy_follows_with_no_window_and_says_the_same_at_every_door() {
+    let main = Main::new();
+    let copy = Kanz::empty();
+    // Beside the file, as a person would name it.
+    std::fs::create_dir_all(copy.data()).unwrap();
+    std::fs::copy(&main.file, copy.data().with_file_name("laptop.kanz")).unwrap();
+    let said = copy.run(&["connect", "laptop.kanz"]);
+    assert_eq!(said.code, 0, "{said:?}");
+    let mut lines = said.out.lines();
+    let did = lines.next().unwrap();
+    assert!(did.starts_with("Connected to the main server at http://127.0.0.1:"));
+    assert_eq!(lines.next(), Some("Up to date"), "{said:?}");
+
+    let serving = copy.serve();
+    for _ in 0..3 {
+        main.assign();
+        let begun = Instant::now();
+        wait(|| history(&copy) == history(&main.kanz));
+        // Two programs were started to look.
+        assert!(begun.elapsed().as_secs() < 2, "{:?}", begun.elapsed());
+    }
+
+    let at_the_command_line = copy.ask(&["sync", "status"]);
+    assert_eq!(at_the_command_line["state"], "connected");
+    assert_eq!(copy.ask(&["sync", "now"]), at_the_command_line);
+    let address = copy.address();
+    let [url, token] = ["url", "token"].map(|name| address[name].as_str().unwrap());
+    let client = Client::new(url.to_owned(), token.to_owned(), "app");
+    let get_sync = syncing("get_sync").unwrap().definition;
+    let over_http = client.run(&get_sync, Map::new()).unwrap();
+    assert_eq!(over_http, at_the_command_line);
+    let mut session = Session::start(&copy);
+    assert_eq!(session.call("get_sync", json!({})).unwrap(), over_http);
+    assert_eq!(session.call("sync_now", json!({})).unwrap(), over_http);
+    let refused = session.call("assign", json!({"category": "Groceries", "add": 1}));
+    let refused = refused.unwrap_err();
+    assert!(refused.to_string().contains("has a copy of the budget"));
+
+    // And back, over MCP.
+    let input = json!({"file": main.file(), "replace": false});
+    let gone = session.call("disconnect_main", json!({})).unwrap();
+    assert_eq!(gone["sync"]["role"], "main", "{gone}");
+    assert_eq!(role(&copy), "main");
+    let back = session.call("connect_main", input).unwrap();
+    assert_eq!(back["sync"]["role"], "copy", "{back}");
+    drop(session);
+    drop(serving);
+    // Without a server a command asks the main server itself.
+    main.assign();
+    assert_eq!(copy.ask(&["sync", "now"])["state"], "connected");
+    assert_eq!(history(&copy), history(&main.kanz));
+    assert_eq!(copy.ask(&["check"])["fine"], true);
+}
+
+#[test]
+fn every_operation_of_syncing_has_a_command() {
+    let main = Main::new();
+    let copy = Kanz::empty();
+    let commands: [(&str, &[&str]); 4] = [
+        ("connect_main", &["connect", main.file()]),
+        ("get_sync", &["sync", "status"]),
+        ("sync_now", &["sync", "now"]),
+        ("disconnect_main", &["disconnect", "--even-if-queued"]),
+    ];
+    let names: BTreeSet<_> = commands.iter().map(|(name, _)| *name).collect();
+    assert_eq!(names, SYNC.iter().map(|one| one.definition.name).collect());
+    for (name, args) in commands {
+        let said = copy.run(args);
+        assert_eq!(said.code, 0, "{name}: {said:?}");
+    }
+
+    let other = with_another();
+    let before = history(&other);
+    let refused = other.run(&["connect", main.file()]);
+    assert_eq!(refused.code, 1, "{refused:?}");
+    assert!(
+        refused
+            .err
+            .starts_with("This computer has another budget: 0 accounts and 1 change")
+    );
+    assert!(
+        refused.err.contains("connect with `--replace`"),
+        "{refused:?}"
+    );
+    assert_eq!(history(&other), before);
+    let said = other.run(&["connect", main.file(), "--replace"]);
+    assert_eq!(said.code, 0, "{said:?}");
+    assert!(said.out.contains("\nKept  "), "{said:?}");
+    let refused = other.run(&["connect", "nowhere.kanz"]);
+    assert_eq!(
+        refused.err,
+        "This is not a file that `kanz devices add` made.\nChoose the one it made on the main server.\n"
+    );
+}
+
+/// Runs a command that ends at a step. Answers whether it came to it.
+fn cut(kanz: &Kanz, args: &[&str], step: &str) -> bool {
+    let mut command = kanz.command(args);
+    let said: Said = command.env("KANZ_END_AT", step).output().unwrap().into();
+    assert!(said.code == 9 || said.code == 0, "{step}: {said:?}");
+    said.code == 9
+}
+
+/// A server that ends when it comes to a step.
+fn serve_until(kanz: &Kanz, step: &str) -> Child {
+    let mut command = kanz.command(&["serve"]);
+    command.env("KANZ_END_AT", step);
+    let command = command.stdout(Stdio::null()).stderr(Stdio::null());
+    command.spawn().unwrap()
+}
+
+/// Whether a server ended at its step before something else was so.
+fn came_to_it(serving: &mut Child, or: impl Fn() -> bool) -> bool {
+    let mut code = None;
+    wait(|| {
+        code = serving.try_wait().unwrap().map(|status| status.code());
+        code.is_some() || or()
+    });
+    if code.is_none() {
+        ask_to_stop(&serving.id().to_string());
+        // It may come to the step before it hears of that.
+        code = Some(ended(serving).code());
+        assert!(matches!(code, Some(Some(0 | 9))), "{code:?}");
+    }
+    code == Some(Some(9))
+}
+
+fn beside<T: Sync>(all: &[T], run: impl Fn(&T) + Sync) {
+    let next = Mutex::new(all.iter());
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let Some(one) = next.lock().unwrap().next() else {
+                        break;
+                    };
+                    run(one);
+                }
+            });
+        }
+    });
+}
+
+fn steps() -> Vec<&'static str> {
+    STEPS_OF_A_COPY.iter().chain(&STEPS).copied().collect()
+}
+
+/// Nothing is left of what was cut.
+fn is_tidy(kanz: &Kanz, about: &str) {
+    for name in ["kanz.new.db", "kanz.db.coming"] {
+        assert!(!kanz.file(name).exists(), "{about}: {name}");
+    }
+}
+
+/// R4 and R52, for a machine that joins: it is what it was, or the next start finishes. `kanz export`
+/// is a next start like any other.
+#[test]
+fn a_machine_that_is_killed_while_it_joins_is_what_it_was_or_a_copy() {
+    let main = Main::new();
+    let whole = history(&main.kanz);
+    let empty = Kanz::empty();
+    empty.ask(&["init"]);
+    let another = with_another();
+    let the_same = Kanz::empty();
+    the_same.ask(&["connect", main.file()]);
+    the_same.ask(&["disconnect"]);
+    let all = [
+        ("nothing", &empty),
+        ("another", &another),
+        ("the same", &the_same),
+    ];
+    let all: Vec<_> = all
+        .iter()
+        .flat_map(|(name, kanz)| steps().into_iter().map(move |step| (*name, *kanz, step)))
+        .collect();
+    let reached = Mutex::new(BTreeSet::new());
+    beside(&all, |(name, before, step)| {
+        let kanz = again(before);
+        let connect = ["connect", main.file(), "--replace"];
+        if !cut(&kanz, &connect, step) {
+            return;
+        }
+        let about = format!("{name}, cut at \"{step}\"");
+        // What a person would do next.
+        let nexts: [&[&str]; 4] = [
+            &["sync", "status"],
+            &["export", "--to", "all.json"],
+            &["check"],
+            &connect,
+        ];
+        let mut is_copy = BTreeSet::new();
+        for next in nexts {
+            let kanz = again(&kanz);
+            let said = kanz.run(next);
+            assert_eq!(said.code, 0, "{about}, then {next:?}: {said:?}");
+            is_tidy(&kanz, &about);
+            let is_one = role(&kanz) == "copy";
+            if next != connect {
+                is_copy.insert(is_one);
+            }
+            let expected = if is_one { &whole } else { &history(before) };
+            assert_eq!(history(&kanz), *expected, "{about}, then {next:?}");
+            assert_eq!(kanz.ask(&["check"])["fine"], true, "{about}");
+            if next[0] == "export" {
+                let all = std::fs::read(kanz.data().with_file_name("all.json")).unwrap();
+                let all: Value = serde_json::from_slice(&all).unwrap();
+                let changes = all["changes"].as_array().unwrap().len();
+                assert_eq!(
+                    changes,
+                    usize::try_from(count(expected)).unwrap(),
+                    "{about}"
+                );
+            }
+        }
+        assert_eq!(is_copy.len(), 1, "{about}: whatever comes next");
+        let is_copy = is_copy.contains(&true);
+        reached.lock().unwrap().insert((*name, *step, is_copy));
+    });
+    let reached = reached.into_inner().unwrap();
+    let of = |name: &str| -> Vec<_> {
+        let all = steps().into_iter();
+        all.flat_map(|step| [(step, false), (step, true)])
+            .filter(|(step, is_copy)| reached.contains(&(name, *step, *is_copy)))
+            .collect()
+    };
+    let expected = vec![
+        ("the budget came", false),
+        ("the count is in queue.db", false),
+        ("kanz.new.db is copied", false),
+        ("kanz.new.db is ready", false),
+        ("the replacement is decided", true),
+        ("the old log is kept", true),
+        ("the old file is kept", true),
+        ("the new file is in its place", true),
+    ];
+    assert_eq!(of("nothing"), expected);
+    let mut with_the_queue = expected;
+    with_the_queue.insert(1, ("the queue is kept", false));
+    assert_eq!(of("another"), with_the_queue);
+    let the_same = [
+        ("the machine is a copy", true),
+        ("the count is in queue.db", false),
+    ];
+    assert_eq!(of("the same"), the_same);
+}
+
+/// How many changes there were, by the number of the last one.
+fn count(history: &Value) -> i64 {
+    history[0]["id"].as_i64().unwrap_or(0)
+}
+
+#[test]
+fn a_machine_that_is_killed_while_it_disconnects_is_one_or_the_other() {
+    let main = Main::new();
+    let copy = Kanz::empty();
+    copy.ask(&["connect", main.file()]);
+    let whole = history(&copy);
+    let mut reached = Vec::new();
+    for step in steps() {
+        let kanz = again(&copy);
+        if cut(&kanz, &["disconnect"], step) {
+            reached.push(step);
+            assert_eq!(role(&kanz), "main");
+            assert_eq!(history(&kanz), whole);
+        }
+    }
+    let expected = ["the machine is no copy", "the count is in queue.db"];
+    assert_eq!(reached, expected);
+}
+
+/// R10 and R52: `queue.db` knows a version before `kanz.db` has it, and it is asked for again. A copy
+/// that lost its budget gets it again, wherever that was cut.
+#[test]
+fn a_copy_that_is_killed_while_it_follows_goes_on() {
+    let main = Main::new();
+    let copy = Kanz::empty();
+    copy.ask(&["connect", main.file()]);
+    let step = "the last version is in queue.db";
+    for _ in 0..2 {
+        let mut serving = serve_until(&copy, step);
+        wait(|| copy.file("server.json").exists());
+        main.assign();
+        assert!(came_to_it(&mut serving, || false));
+        std::fs::remove_file(copy.file("server.json")).unwrap();
+    }
+    assert_eq!(copy.ask(&["check"])["fine"], true);
+    assert_eq!(copy.ask(&["sync", "now"])["state"], "connected");
+    let whole = history(&main.kanz);
+    assert_eq!(history(&copy), whole);
+
+    for name in ["kanz.db", "kanz.db-wal", "kanz.db-shm"] {
+        let _ = std::fs::remove_file(copy.file(name));
+    }
+    let refused = copy.run(&["migrate"]);
+    assert_eq!(refused.code, 1, "{refused:?}");
+    let reached = Mutex::new(BTreeSet::new());
+    beside(&steps(), |step| {
+        let kanz = again(&copy);
+        let mut serving = serve_until(&kanz, step);
+        let is_there = || kanz.file("server.json").exists() && kanz.file("kanz.db").exists();
+        if !came_to_it(&mut serving, is_there) {
+            return;
+        }
+        reached.lock().unwrap().insert(*step);
+        let _ = std::fs::remove_file(kanz.file("server.json"));
+        assert_eq!(kanz.ask(&["sync", "now"])["state"], "connected", "{step}");
+        assert_eq!(history(&kanz), whole, "{step}");
+        assert_eq!(kanz.ask(&["check"])["fine"], true, "{step}");
+        is_tidy(&kanz, step);
+    });
+    let expected = [
+        "the budget came",
+        "kanz.new.db is copied",
+        "kanz.new.db is ready",
+        "the replacement is decided",
+        "the old file is kept",
+        "the new file is in its place",
+    ];
+    assert_eq!(reached.into_inner().unwrap(), BTreeSet::from(expected));
+}
+
+/// A budget that is not there yet is an answer too, whatever was asked.
+#[test]
+fn a_copy_without_its_budget_says_so_at_the_command_line() {
+    let main = Main::new();
+    let copy = Kanz::empty();
+    copy.ask(&["connect", main.file()]);
+    drop(main);
+    for name in ["kanz.db", "kanz.db-wal", "kanz.db-shm"] {
+        let _ = std::fs::remove_file(copy.file(name));
+    }
+    let sync = copy.ask(&["sync", "status"]);
+    assert_eq!(
+        (&sync["role"], &sync["state"]),
+        (&json!("copy"), &json!("offline"))
+    );
+    let commands: [&[&str]; 9] = [
+        &["init"],
+        &["get-overview"],
+        &["status"],
+        &["check"],
+        &["export"],
+        &["log"],
+        &["backups", "make"],
+        &["disconnect"],
+        &["migrate"],
+    ];
+    for command in commands {
+        let refused = copy.run(command);
+        assert_eq!(refused.code, 1, "{command:?}: {refused:?}");
+        let says = "The budget is not on this computer yet";
+        assert!(refused.err.starts_with(says), "{command:?}: {refused:?}");
+    }
+    assert!(!copy.file("kanz.db").exists(), "nobody made one");
+}

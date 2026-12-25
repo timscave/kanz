@@ -335,7 +335,17 @@ fn the_daily_files_are_called_backups() {
     for args in helps {
         let help = kanz.run(args);
         assert_eq!(help.code, 0, "{help:?}");
-        says_backup(&help.out);
+        // The budget of another computer has a copy here, and that is what it is called.
+        let is_of_syncing = |line: &&str| {
+            let name = line.split_whitespace().next();
+            name.is_some_and(|name| ["connect", "sync"].contains(&name))
+        };
+        let lines: Vec<_> = help
+            .out
+            .lines()
+            .filter(|line| !is_of_syncing(line))
+            .collect();
+        says_backup(&lines.join("\n"));
     }
     for one in ADMIN.iter() {
         let definition = &one.definition;

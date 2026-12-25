@@ -63,6 +63,19 @@ impl Near {
     }
 
     pub(crate) fn reach(place: &Place) -> Result<Self, Stop> {
+        Self::reach_with(place, Place::needs_a_budget)
+    }
+
+    /// Also where Kanz was never opened: for a budget that comes from elsewhere.
+    pub(crate) fn reach_or_make(place: &Place) -> Result<Self, Stop> {
+        Self::reach_with(place, Place::make)
+    }
+
+    /// `is_ready` is asked before this process has the budget itself.
+    fn reach_with(
+        place: &Place,
+        is_ready: impl Fn(&Place) -> Result<(), Problem>,
+    ) -> Result<Self, Stop> {
         let begun = Instant::now();
         let lock = loop {
             if let Some(address) = place.server() {
@@ -78,7 +91,7 @@ impl Near {
                     own: None,
                 });
             }
-            place.needs_a_budget()?;
+            is_ready(place)?;
             if let Some(lock) = place.try_lock()? {
                 break lock;
             }

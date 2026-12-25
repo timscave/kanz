@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::place::Place;
 use crate::reach::Near;
 use crate::stop::{Stop, failed};
-use crate::{devices, server, service, settings};
+use crate::{devices, server, service, settings, sync};
 
 pub(crate) fn commands() -> Vec<Command> {
     let needs_one = |command: Command| {
@@ -372,6 +372,9 @@ pub(crate) fn run(
         ("tokens" | "connections", Some(("revoke", given))) => revoke(&near()?, given)?,
         ("devices", _) => return Ok(devices::run(place, given)?.map(Some)),
         ("service", _) => return Ok(service::run(place, given)?.map(Some)),
+        ("connect" | "disconnect" | "sync", _) => {
+            return Ok(sync::run(place, name, given)?.map(Some));
+        }
         ("connections", Some(("assistant", _))) => ask(&near()?, "connect_assistant", Value::Null)?,
         // The files themselves: a budget that was lost has its backups still.
         ("backups", Some(("list", _))) => json!(backups_in(&place.backups())),

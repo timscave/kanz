@@ -158,7 +158,7 @@ async fn caller(
             None => return Ok(None),
             // After a swap the request has its place already, and is not refused for a second one.
             Some(_) if file.has_a_place() => file.clone(),
-            Some(device) => file.clone().at(state.network.places.take(device)?),
+            Some(device) => file.clone().at(state.host.network.places.take(device)?),
         },
     };
     let expected = move |who| matches!(who, Who::Device(_)) == (listener == Listener::Network);
@@ -247,7 +247,7 @@ pub(crate) async fn check(
         return next.run(request).await;
     }
     // Before anything is waited for (R53).
-    let came_to = state.file.history();
+    let came_to = state.host.file.history();
     // Before anything of the request is read. The headers of a copy count nowhere else.
     let of_a_copy = listener == Listener::Network
         && path != copy::HELLO
@@ -269,7 +269,7 @@ pub(crate) async fn check(
         let (Some(peer), Who::Device(device)) = (peer, caller.who) else {
             return Ok(caller);
         };
-        match state.network.is_of(peer, device) {
+        match state.host.network.is_of(peer, device) {
             Shown::Before => Ok(caller),
             // Its connection is closed when it is revoked, from here on. It may have been revoked a
             // moment before.
@@ -283,12 +283,12 @@ pub(crate) async fn check(
     };
     let fits = async |file: &Taken, headers: &HeaderMap, who| match who {
         Who::Device(device) if of_a_copy => {
-            copy::check(&state.network, file, headers, device).await
+            copy::check(&state.host.network, file, headers, device).await
         }
         _ => Ok(()),
     };
     let (mut caller, asked_of, made_for) = {
-        let file = match state.file.to_read().await {
+        let file = match state.host.file.to_read().await {
             Ok(file) => file,
             Err(problem) => return unopened((&state, listener), request, problem).await,
         };
@@ -324,7 +324,7 @@ pub(crate) async fn check(
     let mut request = Request::from_parts(parts, Body::from(body));
     // Before a turn is waited for: what waits has a place too.
     let place = match caller.who {
-        Who::Device(device) => match state.network.places.take(device) {
+        Who::Device(device) => match state.host.network.places.take(device) {
             Ok(place) => Some(place),
             // Like the look at its token, which finds no place either then.
             Err(problem) => return refuse(request, Refusal(problem), listener).await,
@@ -332,8 +332,8 @@ pub(crate) async fn check(
         _ => None,
     };
     let file = match *request.method() {
-        Method::GET | Method::HEAD => state.file.to_read().await,
-        _ => state.file.to_write().await,
+        Method::GET | Method::HEAD => state.host.file.to_read().await,
+        _ => state.host.file.to_write().await,
     };
     let mut file = match file {
         Ok(file) => file,
@@ -381,9 +381,9 @@ mod tests {
         let api = Api::new(commands, "the owner's".to_owned());
         let router = TowerToHyperService::new(routes::on_the_network(&api.state));
         let from = [127, 0, 0, 1].into();
-        let (there, _open) = api.state.network.enter(from);
-        let (gone, _) = api.state.network.enter(from);
-        api.state.network.leave(gone);
+        let (there, _open) = api.state.host.network.enter(from);
+        let (gone, _) = api.state.host.network.enter(from);
+        api.state.host.network.leave(gone);
         for (peer, expected) in [
             (there, StatusCode::OK),
             (gone, StatusCode::SERVICE_UNAVAILABLE),

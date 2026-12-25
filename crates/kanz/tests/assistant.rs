@@ -3,99 +3,20 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Write};
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
+use common::session::Session;
 use common::{Kanz, ask_to_stop, ended, wait};
 use kanz_api::client::Client;
 use kanz_commands::admin::{ADMIN, admin};
+use kanz_commands::sync::SYNC;
 use kanz_commands::{ALL, operation};
 use kanz_ops::{Code, Kind, Problem};
 use serde_json::{Value, json};
-
-struct Session {
-    child: Child,
-    to: Option<ChildStdin>,
-    from: BufReader<ChildStdout>,
-    asked: u64,
-    /// Every line it sent.
-    heard: String,
-}
-
-impl Session {
-    fn start(kanz: &Kanz) -> Self {
-        Self::start_as(kanz.command(&["mcp"]))
-    }
-
-    fn start_as(mut command: Command) -> Self {
-        command.stdin(Stdio::piped()).stdout(Stdio::piped());
-        let mut child = command.spawn().unwrap();
-        let mut session = Self {
-            to: child.stdin.take(),
-            from: BufReader::new(child.stdout.take().unwrap()),
-            child,
-            asked: 0,
-            heard: String::new(),
-        };
-        let hello = session.ask(
-            "initialize",
-            json!({
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": {"name": "test", "version": "1"},
-            }),
-        );
-        assert_eq!(hello["serverInfo"]["name"], "kanz");
-        assert!(hello["instructions"].as_str().unwrap().contains("undo"));
-        session.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
-        session
-    }
-
-    fn send(&mut self, message: &Value) {
-        writeln!(self.to.as_ref().unwrap(), "{message}").unwrap();
-    }
-
-    fn answer(&mut self, method: &str, params: Value) -> Value {
-        self.asked += 1;
-        let id = self.asked;
-        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
-        loop {
-            let mut line = String::new();
-            assert_ne!(self.from.read_line(&mut line).unwrap(), 0, "it left");
-            self.heard.push_str(&line);
-            let message: Value = serde_json::from_str(&line).unwrap();
-            if message["id"] == id {
-                return message;
-            }
-        }
-    }
-
-    fn ask(&mut self, method: &str, params: Value) -> Value {
-        let mut answer = self.answer(method, params);
-        assert!(answer["error"].is_null(), "{answer}");
-        answer["result"].take()
-    }
-
-    /// The answer of a tool, or the refusal it gave.
-    fn call(&mut self, tool: &str, input: Value) -> Result<Value, Value> {
-        let mut result = self.ask("tools/call", json!({"name": tool, "arguments": input}));
-        if result["isError"] == true {
-            let text = result["content"][0]["text"].as_str().unwrap();
-            return Err(serde_json::from_str(text).unwrap());
-        }
-        Ok(result["structuredContent"].take())
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        drop(self.to.take());
-        let _ = self.child.wait();
-    }
-}
 
 #[test]
 fn the_tools_are_the_registry() {
@@ -116,7 +37,13 @@ fn the_tools_are_the_registry() {
         // Neither the one that lets an assistant in nor the owner's other machines.
         .filter(|one| one.name() != "connect_assistant" && !one.name().contains("device"))
         .map(|one| (one.definition, one.input_schema(), one.output_schema()));
-    let operations: Vec<_> = of_the_budget.chain(of_the_file).collect();
+    let of_the_main_server = SYNC
+        .iter()
+        .map(|one| (one.definition, one.input_schema(), one.output_schema()));
+    let operations: Vec<_> = of_the_budget
+        .chain(of_the_main_server)
+        .chain(of_the_file)
+        .collect();
     assert_eq!(tools.len(), operations.len());
     for (definition, mut input, output) in operations {
         let name = definition.name;

@@ -3,17 +3,17 @@
 
 use std::collections::HashSet;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use axum::Router;
 use kanz_commands::{Commands, Unopened};
 use kanz_core::Id;
 use kanz_ops::Problem;
+use kanz_sync::Following;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-mod address;
 mod admin;
 mod auth;
 pub mod client;
@@ -30,10 +30,11 @@ mod page;
 mod places;
 mod refusal;
 mod routes;
+mod sync;
 mod tries;
 
-pub use address::is_private;
 pub use input::Fields;
+pub use kanz_sync::is_private;
 pub use openapi::document;
 pub use routes::routes;
 
@@ -42,14 +43,23 @@ pub use routes::routes;
 pub(crate) struct State(Arc<Shared>);
 
 pub(crate) struct Shared {
-    file: Arc<file::Served>,
+    host: sync::Host,
+    /// Whom this machine follows. It is started when `serve` begins, or when somebody asks about it: a
+    /// server that lives as long as one command has nothing to do with the main server.
+    following: OnceLock<Following<sync::Host>>,
     token: String,
     /// Turns true when the server stops.
     stopped: watch::Receiver<bool>,
     idle: idle::Idle,
-    network: Arc<network::Network>,
     /// Who was revoked since the server started. A number is never given to another one.
     revoked: watch::Sender<HashSet<Id>>,
+}
+
+impl Shared {
+    fn following(&self) -> &Following<sync::Host> {
+        self.following
+            .get_or_init(|| Following::start(self.host.clone(), self.stopped.clone()))
+    }
 }
 
 /// Ends what somebody has open as soon as they are revoked in a budget: the connections of a device,
@@ -93,11 +103,15 @@ impl Api {
         let (network, revoked) = (Arc::default(), watch::Sender::default());
         let tell = ends_the_revoked(&network, &revoked);
         let state = State(Arc::new(Shared {
-            file: Arc::new(file::Served::new(commands, tell)),
+            host: sync::Host {
+                file: Arc::new(file::Served::new(commands, tell)),
+                network,
+                told: watch::Sender::default(),
+            },
+            following: OnceLock::new(),
             token,
             stopped,
             idle: idle::Idle::new(),
-            network,
             revoked,
         }));
         Self { state, stop }
@@ -130,7 +144,7 @@ impl Api {
             while state.idle.since().min(followed.elapsed()) < long {
                 tokio::time::sleep(long / 10).await;
                 // Those who followed come back once another file has taken its place.
-                if (state.file.now()).is_none_or(|file| following(&file.events) > 0) {
+                if (state.host.file.now()).is_none_or(|file| following(&file.events) > 0) {
                     followed = Instant::now();
                 }
             }
@@ -152,7 +166,7 @@ impl Api {
     ///
     /// Never wait for it inside a request: it waits for the requests on the old file to end.
     pub async fn swap(&self, next: Arc<Commands>) -> Result<(), Problem> {
-        self.state.file.swap(next).await
+        self.state.host.file.swap(next).await
     }
 
     /// Has another file take the very place of the budget here, while clients go on asking (R4 in
@@ -173,7 +187,7 @@ impl Api {
         &self,
         work: impl FnOnce(Commands) -> (T, Result<Commands, Box<Unopened>>) + Send + 'static,
     ) -> Result<T, Problem> {
-        self.state.file.replace(work).await
+        self.state.host.file.replace(work).await
     }
 
     pub fn router(&self) -> Router {
@@ -181,15 +195,18 @@ impl Api {
     }
 
     /// Answers until `until` is over, then ends the event streams and finishes what was asked. Does
-    /// what is due once a day too.
+    /// what is due once a day too, and follows the main server when this machine has a copy.
     pub async fn serve(
         self,
         listener: TcpListener,
         until: impl Future<Output = ()> + Send + 'static,
     ) -> std::io::Result<()> {
+        self.state.following();
         let days = tokio::spawn(events::days(self.state.clone()));
+        let heard = tokio::spawn(sync::hears_of_another(self.state.clone()));
         let served = self.answer(listener, until).await;
         days.abort();
+        heard.abort();
         served
     }
 
@@ -199,13 +216,17 @@ impl Api {
         listener: TcpListener,
         until: impl Future<Output = ()> + Send + 'static,
     ) -> std::io::Result<()> {
-        let router = self.router();
-        axum::serve(listener, router)
+        let (router, state) = (self.router(), self.state.clone());
+        let served = axum::serve(listener, router)
             .with_graceful_shutdown(async move {
                 until.await;
                 let _ = self.stop.send(true);
             })
-            .await
+            .await;
+        if let Some(following) = state.following.get() {
+            following.ended().await;
+        }
+        served
     }
 
     /// Answers the owner's devices at an address of a private network, beside `serve`. It ends when

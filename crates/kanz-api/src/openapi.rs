@@ -3,8 +3,9 @@
 use std::sync::LazyLock;
 
 use axum::response::Response;
-use kanz_commands::ALL;
 use kanz_commands::admin::ADMIN;
+use kanz_commands::sync::SYNC;
+use kanz_commands::{ALL, Who};
 use kanz_ops::{Definition, Method, Problem};
 use serde_json::{Map, Value, json};
 
@@ -148,6 +149,14 @@ pub fn document() -> Value {
         // The token of a script is not let in.
         described["x-owner"] = json!(true);
         add(definition, described);
+    }
+    for one in SYNC.iter() {
+        let (input, output) = (one.input_schema(), one.output_schema());
+        let mut described = describe(one.definition, input, output, &mut types);
+        if !one.is_for(Who::Script(0)) {
+            described["x-owner"] = json!(true);
+        }
+        add(one.definition, described);
     }
     let problem = named(
         schemars::schema_for!(Problem).to_value(),

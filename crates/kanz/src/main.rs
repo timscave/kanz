@@ -22,6 +22,7 @@ mod server;
 mod service;
 mod settings;
 mod stop;
+mod sync;
 
 use place::Place;
 use reach::Near;
@@ -57,6 +58,7 @@ fn command_line() -> Command {
                 .help("Answer in JSON"),
         )
         .subcommands(admin::commands())
+        .subcommands(sync::commands())
         .subcommands(operations::commands())
 }
 

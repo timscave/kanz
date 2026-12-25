@@ -487,8 +487,8 @@ a download, there is one pause in which nothing is (`Api::replace`, R4 in [Synci
 It goes on when the one who asked for it is gone. When no file can be opened after it, the server tries
 again every 20 seconds. Until then nobody can be looked up, so **only the token of the owner is told
 why**. Everybody else gets the same 503, `busy`, and on the network an address waits for it as for the
-refusal of a wrong token, with no line in the admin log. Nothing uses a replacement yet: it is for a
-download and for joining, and for whatever replaces a file later.
+refusal of a wrong token, with no line in the admin log. `kanz-sync` uses a replacement for a download
+and for joining, and whatever replaces a file later uses it too.
 
 **Never wait for a replacement while you have the file:** it waits for you.
 
@@ -500,8 +500,9 @@ main server it does both itself, from that day on. What the log brings is writte
 `Commands::accept`, and goes to the page as a patch like every change.
 
 A copy whose `kanz.db` is lost or damaged has nothing to serve until it comes again. What asks for the
-budget gets a 503 with the code `no_budget` and what to do. What belongs to the machine is answered,
-such as letting an app in, cutting one off, `get_status` with the apps, and the admin log.
+budget gets a 503 with the code `no_budget` and what to do. What belongs to the machine is answered:
+`get_sync`, `connect_main`, letting an app in, cutting one off, `get_status` with the apps, and the
+admin log.
 
 ## The file and who may connect
 

@@ -44,9 +44,7 @@ main server, also one that never heard of syncing.
 
 **Until [#117](https://github.com/timscave/kanz/issues/117) a copy is for reading.** It has no queue
 and no `offline.db`, so what this file says of them is not built yet. A change on a copy is refused,
-with a sentence that says where to make it. A dry run is answered (R35). The two files, the pause in
-which one is replaced and the states are there. The connection and the four commands are not yet, so no
-machine becomes a copy.
+with a sentence that says where to make it. A dry run is answered (R35).
 
 ## The files
 
@@ -558,12 +556,20 @@ them either.
 `event: sync` on `/v1/events` has the same body, each time something in it changes. It has no `id`.
 `sync_now` answers with it too, once the try it started is over or after 10 seconds.
 
+Right after the start of a server nobody knows how it is. `get_sync` waits for the end of the first try
+then, up to 4 seconds. After that it never waits: while a copy tries again it says `offline`.
+
+`get_sync` is for everyone who may read here, a script too. The other operations of this table are for
+the owner and the assistant. A device on the network has none of them.
+
 - `role` is `main` or `copy`. On a main server `state` is null, and `reason` is `replaced` once it
   was told that it was replaced.
 - `reason` is there with `needs_attention`, and `next` then says what to do. Otherwise there is
   nothing to do and `next` is null, except on a main server that was replaced. On a copy without a
   budget (R4) `next` does not say that changes are kept here, since none can be made. The sentences
   of each state and reason are in [`../plan.md`](../plan.md#the-words-of-syncing).
+- `main` has the version of Kanz there once it was heard. `synced.when` is the last moment at which
+  this copy had all that the main server has.
 - `queued` counts the rows that are `queued` or `sent`. `conflicts` counts the choices there are to
   make: what waits for another conflict is part of it.
 
@@ -692,6 +698,10 @@ other way, so the token does not pass through a conversation, and no other file 
 be sent anywhere. A file that is not there, cannot be read or is anything else gets one and the same
 refusal: "This is not a file that `kanz devices add` made." It never says what is in it. Joining is
 described [below](#joining-a-main-server).
+
+Both answer with what was done, where the budget that was here is kept, and the same as `get_sync`.
+`connect_main` waits up to 10 seconds for the first changes before it answers. When they take longer the
+machine is a copy all the same, and `state` says how far it is.
 
 `disconnect_main` takes `even_if_queued`. Without it, it is refused with `needs_choice` while
 changes wait. After it the machine is a main server on its own, with the same identity: the changes
@@ -1048,7 +1058,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 | `fits` | hello was answered: this budget, this format, `current` and `known` |
 | `unfit` | hello was answered, and one of these is not so. When the log or a write is refused for one of them, the connection counts as broken, and hello says what it is |
 | `unauthorized` | Anything was answered with 401, in the words of Kanz |
-| `silent` | For 3 seconds there was no beat, or no answer to hello or to a change, or hello was answered with something else than Kanz answers, or anything was answered with `busy`. A connection that broke is made again within them, with hello first |
+| `silent` | For 3 seconds nothing came: no beat, or no answer to hello or to a change, or hello was answered with something else than Kanz answers, or anything was answered with `busy`. A connection that broke is made again within them, with hello first, and nobody is told of it. The fourth log in a row that ends before it said anything counts as `silent` too |
 | `record` | The log brought a change, and it is the next one |
 | `gap` | The log brought one that does not fit `kanz.db`, or `kanz.db` cannot be read |
 | `broken` | A file that was just downloaded does not pass `check`, or the log does not fit it, or the log brought `event: damaged`. Or it was `damaged` before, nobody asked, and hello names the same version and count as then: `fits` would only lead there again |
@@ -1302,12 +1312,16 @@ machines would have one name.
      first: the changes are then made in the budget here. With `replace` it goes on: `queue.db` is
      copied beside the replaced file, with mode 0600 and without the tokens for other machines, and the
      queue here starts empty.
-   - **The same budget:** nothing to ask either, since nothing is lost.
+   - **The same budget:** nothing to ask either, since nothing is lost. The list of conflicts comes with
+     [#126](https://github.com/timscave/kanz/issues/126). Until then a budget with changes that the main
+     server does not have is refused with `needs_choice` too, and is kept in `backups/` with `replace`.
 3. The file is downloaded beside `kanz.db`, and checked. When hello said `known` and
    `kanz.db` can be read, this is not needed: one transaction in `queue.db` writes the address, the
    token, the count, and the last version of `kanz.db` with its stamp, and the machine is a copy.
 4. From here on it is the replacement of R4. Nothing is served, so no write can come between the
-   comparison and the new file. Its one transaction in `queue.db` does all of this:
+   comparison and the new file. When a change was made since hello was said, 1 to 3 are done again: three
+   times, and then the answer is `stale`. With `replace` that is not looked at, since every change is in
+   the file that is kept. Its one transaction in `queue.db` does all of this:
    - The last version with the same stamp in both files is found. The numbers given after it become
      temporary (R44).
    - Each application after it that has a key, and whose key the downloaded history does not have,
@@ -1369,6 +1383,10 @@ their queues.
 - `crates/kanz-relay` is a bad network. It stands between two servers and cuts at any byte, waits, is
   silent or drops an answer. The tests start it in their own process, and it is a program too, for two
   computers.
+- `crates/kanz-api/tests/follow` has a copy and its main server in one process, with the relay between
+  them: the log within a second, a cut at any byte of the download, of hello and of the log, writes while
+  a machine joins, and each reason of `needs_attention`. `crates/kanz/tests/sync.rs` kills the program at
+  every step of joining and of leaving.
 - Still to come, with [#118](https://github.com/timscave/kanz/issues/118): `kanz-sync` runs a main
   server and two copies in one process, with random cuts, lost and late
   answers, kills, lost files, restored backups, promotions, a budget that was brought as a file and

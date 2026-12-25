@@ -96,7 +96,8 @@ leaves none. After a change that was made in a month that is over, the interest 
 
 `src/follow.rs` has what a copy does with its own budget: `accept` writes what the log brought and tells
 the follower, `follow_main` and `leave_main` begin and end it, and `holds` says what there is to compare
-with a main server. [`kanz-sync`](sync.md) says when.
+with a main server. [`kanz-sync`](sync.md) says when. `src/sync.rs` defines the operations for a person:
+they are not in History, so they have a list of their own, `SYNC`.
 
 A copy can be without its budget, or have one that is damaged. `Commands::open` gives it all the same, and
 what needs the budget is refused with `no_budget`.

@@ -2,8 +2,9 @@
 //!
 //! [`ALL`] has every operation once: the ones [`kanz_ops`] works out from the budget in memory, and
 //! the few that read the file or the change log. [`admin::ADMIN`] has what is about the file and who
-//! may connect. The routes, the MCP tools and the commands are made from the two. [`Commands`] runs
-//! them.
+//! may connect, and [`sync::SYNC`] what is about the main server of a copy. The routes, the MCP tools
+//! and the commands are made from the three. [`Commands`] runs the first two, and `kanz-sync` the
+//! last.
 
 use kanz_core::Id;
 
@@ -26,6 +27,7 @@ mod opener;
 mod register;
 mod registry;
 pub mod sample;
+pub mod sync;
 mod token;
 mod transactions;
 

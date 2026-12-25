@@ -120,6 +120,9 @@ the state. Settings shows both.
 - "Sync now" is the button, `sync_now` and `kanz sync now`. After `damaged` Kanz goes on by itself only
   once the main server has something else, such as a restored backup. A repair that changes nothing else
   is not seen from here, so the sentence asks for it.
+- **Until [#117](https://github.com/timscave/kanz/issues/117)** a copy keeps no change, so its sentences
+  have "You can look at the budget here meanwhile, and change nothing." in the place of "What you change
+  meanwhile is kept here.".
 - Words of Settings alone: while `offline`, under `text`, "The main server does not answer. Go on as
   usual: what you change is kept here until it is back." and "Last synced today at 09:12." With a
   queue and "Needs attention", "3 changes queued." comes before `next`.
@@ -189,6 +192,13 @@ The refusals of `connect_main`. Nothing has changed on this computer after any o
 | The download fails `check` | What came from the main server does not add up. | Run `kanz check` on the main server, then connect again. |
 | `needs_choice`: another budget is here | This computer has another budget: 6 accounts and 668 changes, last changed today at 09:12. | To put the one of the main server in its place, connect with `replace`. The one that is here is kept in `backups/replaced-2026-12-15.db`. |
 | The same, and changes or conflicts wait | The same, and: 3 changes are queued and 2 conflicts are not settled. If you replace the budget, they are never sent and leave the list. | To have the 3 changes in this budget first, keep it and disconnect. To replace it, connect with `replace`. The one that is here is kept in `backups/replaced-2026-12-15.db`, without them. |
+
+The name of the kept file is not known before it is made, so `needs_choice` says "is kept in
+`backups/`", and the answer of a `connect_main` that did it has the whole path in `kept`.
+
+**Until [#126](https://github.com/timscave/kanz/issues/126)** one more is refused with `needs_choice`: the
+same budget with changes that the main server does not have. "The budget here has changes that the main
+server does not have." `next` is that of another budget.
 
 The refusals of `disconnect_main`:
 

@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use kanz_commands::admin::ADMIN;
+use kanz_commands::sync::SYNC;
 use kanz_commands::{ALL, Door};
 use kanz_ops::{Definition, Method};
 use serde_json::{Map, Value, json};
@@ -22,6 +23,7 @@ const HOW_THE_PAGE_FOLLOWS: [&str; 2] = ["/snapshot", "/events"];
 fn definitions() -> Vec<Definition> {
     let of_the_budget = ALL.iter().map(|one| one.definition);
     of_the_budget
+        .chain(SYNC.iter().map(|one| one.definition))
         .chain(ADMIN.iter().map(|one| one.definition))
         .collect()
 }

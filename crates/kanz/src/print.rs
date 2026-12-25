@@ -245,9 +245,46 @@ fn written(result: &Value) -> String {
     out
 }
 
+/// How far a copy is: the sentence first, what to do about it, and then the rest that says something.
+fn synced(sync: &Value) -> String {
+    let mut out = String::new();
+    for line in ["text", "next"] {
+        if let Some(line) = sync[line].as_str() {
+            let _ = writeln!(out, "{line}");
+        }
+    }
+    let many = |name: &str| sync[name].as_i64().filter(|many| *many > 0);
+    let rows = [
+        ("Main server", cell(&sync["main"]["address"])),
+        ("Last synced", cell(&sync["synced"]["when"]["text"])),
+        (
+            "Changes that wait",
+            many("queued").map(|many| many.to_string()),
+        ),
+        ("Conflicts", many("conflicts").map(|many| many.to_string())),
+    ];
+    let rows: Vec<_> = rows
+        .iter()
+        .filter_map(|(name, cell)| Some((name, cell.as_ref()?)))
+        .collect();
+    let wide = rows.iter().map(|(name, _)| width(name)).max().unwrap_or(0);
+    for (name, cell) in rows {
+        let _ = writeln!(out, "{}  {cell}", padded(name, wide, false));
+    }
+    out
+}
+
 pub(crate) fn answer(value: &Value) -> String {
     if value["did"].is_string() && value["effect"].is_object() {
         return written(value);
+    }
+    if value["role"].is_string() {
+        return synced(value);
+    }
+    if value["sync"]["role"].is_string() {
+        let mut done = value.clone();
+        let sync = done["sync"].take();
+        return answer(&done) + &synced(&sync);
     }
     let mut out = String::new();
     match value.as_object().zip(value["did"].as_str()) {
@@ -302,6 +339,32 @@ mod tests {
             shown,
             "Ready to assign  0.00\n\nRows\n  Id  Name       Available\n   3  Rent            1.00\n  \
              14  Groceries     -20.00\n"
+        );
+    }
+
+    #[test]
+    fn a_copy_says_how_far_it_is() {
+        let mut sync = json!({
+            "role": "copy", "state": "connected", "reason": null, "text": "Up to date", "next": null,
+            "main": {"address": "http://100.64.0.10:4765", "kanz": "0.3.0"},
+            "synced": {"version": 849, "when": {"at": 1, "text": "today at 09:12"}},
+            "queued": 0, "sending": null, "conflicts": 0,
+        });
+        let rest = "Main server  http://100.64.0.10:4765\nLast synced  today at 09:12\n";
+        assert_eq!(answer(&sync), format!("Up to date\n{rest}"));
+        let connected = json!({"did": "Connected", "kept": "/backups/old.db", "sync": sync});
+        assert_eq!(
+            answer(&connected),
+            format!("Connected\nKept  /backups/old.db\nUp to date\n{rest}")
+        );
+        sync["text"] = json!("The disk of this computer is full");
+        sync["next"] = json!("Make room on it.");
+        sync["queued"] = json!(2);
+        assert_eq!(
+            answer(&sync),
+            "The disk of this computer is full\nMake room on it.\n\
+             Main server        http://100.64.0.10:4765\nLast synced        today at 09:12\n\
+             Changes that wait  2\n"
         );
     }
 

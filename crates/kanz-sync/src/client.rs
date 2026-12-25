@@ -1,0 +1,422 @@
+//! The three routes of a main server, asked by a copy. Each request has a connection of its own, to the
+//! very address that was checked. Nothing here follows a redirect or knows a proxy, and there is a limit
+//! on all that is read and on how long it is waited for.
+
+use std::fmt;
+use std::future::Future;
+use std::time::Duration;
+
+use http_body_util::{BodyExt, Empty};
+use hyper::body::{Bytes, Incoming};
+use hyper::client::conn::http1;
+use hyper::header::{ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, HOST};
+use hyper::{HeaderMap, Request, StatusCode};
+use hyper_util::rt::TokioIo;
+use kanz_commands::{DATA_FORMAT, Hello};
+use kanz_ops::{Code, Problem};
+use kanz_store::Last;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout, timeout_at};
+
+use crate::address::Address;
+use crate::events::{Events, Said};
+
+/// A main server that says nothing for this long is silent. It sends a beat every second.
+pub(crate) const SILENCE: Duration = Duration::from_secs(3);
+/// It makes the file before its first byte.
+const MAKING: Duration = Duration::from_secs(30);
+/// How long the next part of the file may take.
+const NEXT_PART: Duration = Duration::from_secs(10);
+/// The most that is read of an answer that is neither the file nor the log.
+const SMALL: usize = 64 * 1024;
+/// The most that is kept of the head of an answer.
+const HEAD: usize = 32 * 1024;
+/// The largest file that is taken, as it is sent.
+const LARGEST: u64 = 1 << 30;
+
+/// Why there is no answer to use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Trouble {
+    /// It does not take the token.
+    Unauthorized,
+    /// Its disk is full.
+    Full,
+    /// Nothing that Kanz would say, or nothing at all. What the log and the file are refused for is
+    /// this too: hello says what is wrong.
+    Silent,
+}
+
+/// What a copy says of itself with each request.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Says {
+    /// The identity of its budget and the replacement count it knows. Nothing where there is none.
+    pub(crate) budget: Option<(String, i64)>,
+}
+
+/// A main server, and the token for it.
+#[derive(Clone)]
+pub(crate) struct Client {
+    address: Address,
+    token: String,
+}
+
+/// The token is in no message.
+impl fmt::Debug for Client {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Client({})", self.address)
+    }
+}
+
+/// Ends the connection with the answer that came by it.
+struct Connection(JoinHandle<()>);
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+struct Answer {
+    head: HeaderMap,
+    body: Incoming,
+    connection: Connection,
+}
+
+/// Waits for something of the network that long.
+async fn within<T, E>(
+    long: Duration,
+    what: impl Future<Output = Result<T, E>>,
+) -> Result<T, Trouble> {
+    match timeout(long, what).await {
+        Ok(Ok(done)) => Ok(done),
+        _ => Err(Trouble::Silent),
+    }
+}
+
+/// The version and the stamp for a query. A stamp is made of digits and letters, and one that is not is
+/// left out: it could be no part of an address.
+fn query(version: &str, last: Option<&Last>) -> String {
+    let Some(last) = last else {
+        return String::new();
+    };
+    let fine = |one: u8| one.is_ascii_alphanumeric() || one == b'-';
+    let stamp = Some(&last.stamp).filter(|stamp| stamp.bytes().all(fine));
+    let stamp = stamp.map_or("", |stamp| stamp);
+    format!("?{version}={}&stamp={stamp}", last.version)
+}
+
+/// What a refusal is. It counts only in the words of Kanz: anything else on the way could say 401.
+fn trouble(status: StatusCode, body: &[u8]) -> Trouble {
+    let code = serde_json::from_slice(body).map(|problem: Problem| problem.code);
+    match (status, code) {
+        (StatusCode::UNAUTHORIZED, Ok(Code::Unauthorized)) => Trouble::Unauthorized,
+        (StatusCode::INSUFFICIENT_STORAGE, Ok(Code::DiskFull)) => Trouble::Full,
+        _ => Trouble::Silent,
+    }
+}
+
+/// The rest of a body that has to be small.
+async fn small(mut body: Incoming) -> Result<Vec<u8>, Trouble> {
+    let mut whole = Vec::new();
+    while let Some(frame) = body.frame().await {
+        if let Ok(part) = frame.map_err(|_| Trouble::Silent)?.into_data() {
+            if whole.len() + part.len() > SMALL {
+                return Err(Trouble::Silent);
+            }
+            whole.extend_from_slice(&part);
+        }
+    }
+    Ok(whole)
+}
+
+impl Client {
+    pub(crate) fn new(address: Address, token: String) -> Self {
+        Self { address, token }
+    }
+
+    /// Sends a request and gives the answer once its head is there. A refusal is read and told.
+    async fn ask(&self, path: &str, says: &Says, patience: Duration) -> Result<Answer, Trouble> {
+        let request = Request::get(path)
+            .header(HOST, self.address.host())
+            .header(AUTHORIZATION, format!("Bearer {}", self.token))
+            .header(ACCEPT_ENCODING, "gzip")
+            .header("kanz-format", DATA_FORMAT);
+        let request = match &says.budget {
+            Some((budget, replaced)) => request
+                .header("kanz-budget", budget)
+                .header("kanz-replaced", *replaced),
+            None => request,
+        };
+        let request = request
+            .body(Empty::<Bytes>::new())
+            .map_err(|_| Trouble::Silent)?;
+        let stream = within(SILENCE, self.address.connect()).await?;
+        let made = http1::Builder::new()
+            .max_buf_size(HEAD)
+            .handshake(TokioIo::new(stream));
+        let (mut sender, connection) = within(SILENCE, made).await?;
+        let connection = Connection(tokio::spawn(async {
+            let _ = connection.await;
+        }));
+        let (head, body) = within(patience, sender.send_request(request))
+            .await?
+            .into_parts();
+        if head.status == StatusCode::OK {
+            return Ok(Answer {
+                head: head.headers,
+                body,
+                connection,
+            });
+        }
+        let body = timeout(SILENCE, small(body)).await;
+        Err(trouble(head.status, &body.map_err(|_| Trouble::Silent)??))
+    }
+
+    /// Who the main server is, and whether its history begins with this version.
+    pub(crate) async fn hello(&self, says: &Says, last: Option<&Last>) -> Result<Hello, Trouble> {
+        let path = format!("/v1/copy/hello{}", query("version", last));
+        let whole = async {
+            let answer = self.ask(&path, says, SILENCE).await?;
+            let body = small(answer.body).await?;
+            serde_json::from_slice(&body).map_err(|_| Trouble::Silent)
+        };
+        // All of it has to be there by then, however slowly it comes.
+        timeout(SILENCE, whole).await.map_err(|_| Trouble::Silent)?
+    }
+
+    /// Opens the log after a version.
+    pub(crate) async fn log(&self, says: &Says, last: Option<&Last>) -> Result<Log, Trouble> {
+        let after = last.map_or_else(|| "?after=0".to_owned(), |last| query("after", Some(last)));
+        let path = format!("/v1/copy/log{after}");
+        let answer = self.ask(&path, says, SILENCE).await?;
+        Ok(Log {
+            body: answer.body,
+            events: Events::default(),
+            heard: Instant::now(),
+            _connection: answer.connection,
+        })
+    }
+
+    /// Asks for the whole budget.
+    pub(crate) async fn file(&self, says: &Says) -> Result<Parts, Trouble> {
+        let answer = self.ask("/v1/copy/file", says, MAKING).await?;
+        let is_packed = answer
+            .head
+            .get(CONTENT_ENCODING)
+            .is_some_and(|one| one == "gzip");
+        if !is_packed {
+            return Err(Trouble::Silent);
+        }
+        Ok(Parts {
+            body: answer.body,
+            left: LARGEST,
+            _connection: answer.connection,
+        })
+    }
+}
+
+/// The log of a main server, open.
+pub(crate) struct Log {
+    body: Incoming,
+    events: Events,
+    /// When anything came last.
+    heard: Instant,
+    _connection: Connection,
+}
+
+impl Log {
+    /// What it said next. Nothing in it for a beat. Waiting for it can be given up at any time, and
+    /// nothing is lost: the silence is counted from what was heard last.
+    pub(crate) async fn next(&mut self) -> Result<Vec<Said>, Trouble> {
+        let frame = timeout_at(self.heard + SILENCE, self.body.frame()).await;
+        self.heard = Instant::now();
+        // It ended, as it does when the main server stops.
+        let part = match frame {
+            Ok(Some(Ok(frame))) => frame.into_data(),
+            Ok(Some(Err(_)) | None) | Err(_) => return Err(Trouble::Silent),
+        };
+        let part = part.unwrap_or_default();
+        self.events.read(&part).map_err(|_| Trouble::Silent)
+    }
+}
+
+/// The file of a main server as it comes in, packed.
+pub(crate) struct Parts {
+    body: Incoming,
+    /// How much more is read of it.
+    left: u64,
+    _connection: Connection,
+}
+
+impl Parts {
+    /// Nothing after the last one. A file that was cut is an error.
+    pub(crate) async fn next(&mut self) -> Result<Option<Bytes>, Trouble> {
+        loop {
+            let frame = within(NEXT_PART, async { self.body.frame().await.transpose() }).await?;
+            let Some(frame) = frame else { return Ok(None) };
+            let Ok(part) = frame.into_data() else {
+                continue;
+            };
+            self.left = (self.left)
+                .checked_sub(part.len() as u64)
+                .ok_or(Trouble::Silent)?;
+            return Ok(Some(part));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    const TOKEN: &str = "kanz_device_of_a_test";
+
+    /// Something that gives one answer to whoever comes, and says what it was asked.
+    async fn answers(answer: String) -> (Client, JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let asked = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut asked = vec![0; 4096];
+            let bytes = stream.read(&mut asked).await.unwrap();
+            let _ = stream.write_all(answer.as_bytes()).await;
+            asked.truncate(bytes);
+            // It stays open until the copy has had enough.
+            let mut rest = Vec::new();
+            let _ = stream.read_to_end(&mut rest).await;
+            String::from_utf8(asked).unwrap()
+        });
+        let client = Client::new(Address::read(&address).unwrap(), TOKEN.to_owned());
+        (client, asked)
+    }
+
+    fn answer(status: &str, more: &str, body: &str) -> String {
+        let length = body.len();
+        format!("HTTP/1.1 {status}\r\ncontent-length: {length}\r\n{more}\r\n{body}")
+    }
+
+    fn problem(code: Code) -> String {
+        serde_json::to_string(&Problem::new(code, "No.")).unwrap()
+    }
+
+    /// A status counts only with a body as Kanz writes it.
+    #[tokio::test]
+    async fn only_the_words_of_kanz_are_a_refusal() {
+        let html = "<html>Sign in to this network</html>".to_owned();
+        let long = format!(
+            "{{\"code\": \"unauthorized\", \"message\": \"{}\"}}",
+            "a".repeat(SMALL)
+        );
+        for (status, body, expected) in [
+            ("401 No", problem(Code::Unauthorized), Trouble::Unauthorized),
+            ("507 Full", problem(Code::DiskFull), Trouble::Full),
+            ("401 No", html.clone(), Trouble::Silent),
+            ("401 No", String::new(), Trouble::Silent),
+            ("401 No", problem(Code::DiskFull), Trouble::Silent),
+            ("401 No", long, Trouble::Silent),
+            ("507 Full", html.clone(), Trouble::Silent),
+            ("409 No", problem(Code::Replaced), Trouble::Silent),
+            ("503 No", problem(Code::Busy), Trouble::Silent),
+            ("500 No", problem(Code::Internal), Trouble::Silent),
+            ("200 OK", html, Trouble::Silent),
+        ] {
+            let (client, asked) = answers(answer(status, "", &body)).await;
+            let said = client.hello(&Says::default(), None).await;
+            assert_eq!(said, Err(expected), "{status} {body:.60}");
+            drop(asked);
+        }
+    }
+
+    /// The token goes to the address that was checked and to no other.
+    #[tokio::test]
+    async fn a_redirect_is_not_followed() {
+        let elsewhere = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let to = format!(
+            "location: http://{}/v1/copy/hello\r\n",
+            elsewhere.local_addr().unwrap()
+        );
+        for status in ["301 There", "302 There", "307 There", "308 There"] {
+            let (client, _asked) = answers(answer(status, &to, "")).await;
+            let said = client.hello(&Says::default(), None).await;
+            assert_eq!(said, Err(Trouble::Silent), "{status}");
+        }
+        let came = timeout(Duration::from_millis(200), elsewhere.accept()).await;
+        assert!(came.is_err(), "it went there");
+    }
+
+    #[tokio::test]
+    async fn a_request_says_who_asks() {
+        let last = Last {
+            version: 849,
+            stamp: "9d41".into(),
+        };
+        let says = Says {
+            budget: Some(("b7f0c3".into(), 2)),
+        };
+        let (client, asked) = answers(answer("200 OK", "", "")).await;
+        assert!(!format!("{client:?}").contains(TOKEN));
+        let _ = client.hello(&says, Some(&last)).await;
+        let asked = asked.await.unwrap();
+        assert!(asked.starts_with("GET /v1/copy/hello?version=849&stamp=9d41 HTTP/1.1\r\n"));
+        let authorization = format!("authorization: Bearer {TOKEN}");
+        for line in [
+            "kanz-budget: b7f0c3",
+            "kanz-replaced: 2",
+            "kanz-format: 1",
+            &authorization,
+        ] {
+            assert!(
+                asked.lines().any(|one| one == line),
+                "{line} is not in {asked}"
+            );
+        }
+
+        // A machine without a budget says the format alone.
+        let (client, asked) = answers(answer("200 OK", "", "")).await;
+        let _ = client.hello(&Says::default(), None).await;
+        let asked = asked.await.unwrap();
+        assert!(asked.starts_with("GET /v1/copy/hello HTTP/1.1\r\n"));
+        assert!(!asked.contains("kanz-budget") && !asked.contains("kanz-replaced"));
+    }
+
+    /// The stamp is one that came from another machine.
+    #[test]
+    fn no_stamp_gets_out_of_its_place() {
+        let last = Last {
+            version: 1,
+            stamp: "a&after=9 HTTP/1.1\r\nx: y".into(),
+        };
+        assert_eq!(query("version", Some(&last)), "?version=1&stamp=");
+    }
+
+    #[tokio::test]
+    async fn one_that_answers_slowly_is_silent() {
+        let begun = std::time::Instant::now();
+        let (client, _asked) =
+            answers("HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n{".into()).await;
+        let said = client.hello(&Says::default(), None).await;
+        assert_eq!(said, Err(Trouble::Silent));
+        let took = begun.elapsed();
+        assert!(took >= SILENCE && took < SILENCE * 2, "{took:?}");
+    }
+
+    /// Whoever waits for the log does other things meanwhile, and begins to wait again.
+    #[tokio::test]
+    async fn a_log_is_silent_after_three_seconds_however_it_is_waited_for() {
+        let head = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
+        let (client, _asked) = answers(format!("{head}7\r\n: beat\n\r\n")).await;
+        let mut log = client.log(&Says::default(), None).await.unwrap();
+        assert!(log.next().await.unwrap().is_empty());
+        let begun = std::time::Instant::now();
+        let mut said = None;
+        while said.is_none() {
+            said = timeout(Duration::from_millis(700), log.next()).await.ok();
+        }
+        assert_eq!(said.unwrap().err(), Some(Trouble::Silent));
+        let took = begun.elapsed();
+        assert!(took < SILENCE + Duration::from_secs(1), "{took:?}");
+    }
+}

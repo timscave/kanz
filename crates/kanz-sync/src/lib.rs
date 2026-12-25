@@ -1,6 +1,172 @@
-//! A copy of the budget that follows the main server. The design is in `docs/architecture/sync.md`.
+//! A copy of the budget that follows the main server: the connection, the first download, the log, and
+//! coming back after a cut. The design is in `docs/architecture/sync.md`.
 //!
-//! [`states`] decides, with no input and no output. The connection, the download and the log come with
-//! the rest of [#116](https://github.com/timscave/kanz/issues/116).
+//! [`states`] decides, with no input and no output. One task does what it says, and [`Following`] is
+//! how everyone else asks for something.
 
+use std::future::Future;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use kanz_commands::sync::{Ask, ConnectMainInput, Connected, DisconnectMainInput, SyncView};
+use kanz_commands::{Commands, Unopened};
+use kanz_ops::{Code, Problem, read_input};
+use serde_json::Value;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+use tokio::time::timeout;
+
+mod address;
+mod client;
+mod device;
+mod download;
+mod events;
+mod follower;
+mod join;
 pub mod states;
+mod view;
+
+pub use address::{Address, is_private};
+
+use follower::{Did, Follower, Order, Seen};
+
+/// The server whose budget follows another one. A clone is of the same.
+pub trait Server: Clone + Send + Sync + 'static {
+    /// Runs something on the budget that is served. The budget is let go of when that is over, whether
+    /// or not anybody waits for this: [`Self::replace`] waits until nobody has it.
+    fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
+    ) -> impl Future<Output = Result<T, Problem>> + Send;
+
+    /// Has another file take the place of the budget while nothing is served (R4). `work` gives back
+    /// what is served from then on.
+    fn replace<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(Commands) -> (T, Result<Commands, Box<Unopened>>) + Send + 'static,
+    ) -> impl Future<Output = Result<T, Problem>> + Send;
+
+    /// Tells those who follow this server that the state is another one.
+    fn tell(&self, view: &SyncView);
+
+    /// This machine is a copy from now on, or none any more.
+    fn changed_its_role(&self);
+}
+
+/// How long `sync_now` waits for the try that it starts, and `connect_main` for the first changes.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// How long `get_sync` waits for the first try after the start. Nobody knows how it is before.
+const FIRST: Duration = Duration::from_secs(4);
+/// How long the end of the task is waited for.
+const ENDS: Duration = Duration::from_secs(3);
+
+/// The task that has to do with the main server, for those who ask something of it.
+pub struct Following<S> {
+    server: S,
+    orders: mpsc::Sender<Order>,
+    seen: watch::Receiver<Seen>,
+    task: Mutex<Option<JoinHandle<()>>>,
+}
+
+fn stopped() -> Problem {
+    Problem::new(Code::Internal, "Kanz stopped in the middle of it.")
+        .next("kanz sync status says how it is.")
+}
+
+fn to_value(answer: &impl serde::Serialize) -> Result<Value, Problem> {
+    serde_json::to_value(answer).map_err(|error| Problem::new(Code::Internal, error.to_string()))
+}
+
+impl<S: Server> Following<S> {
+    /// Starts it. It ends once `stopped` is true.
+    pub fn start(server: S, stopped: watch::Receiver<bool>) -> Self {
+        let (orders, received) = mpsc::channel(8);
+        let first = Seen {
+            is_trying: true,
+            is_first: true,
+            ..Seen::default()
+        };
+        let (see, seen) = watch::channel(first);
+        let follower = Follower::new(server.clone(), see, stopped);
+        Self {
+            server,
+            orders,
+            seen,
+            task: Mutex::new(Some(tokio::spawn(follower.run(received)))),
+        }
+    }
+
+    /// Returns once it has ended, after it was told to.
+    pub async fn ended(&self) {
+        let task = (self.task.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(task) = task {
+            let _ = timeout(ENDS, task).await;
+        }
+    }
+
+    /// Something about this machine has changed that the task did not do.
+    pub fn look(&self) {
+        // One that is not taken now has as many before it that say the same.
+        let _ = self.orders.try_send(Order::Look);
+    }
+
+    /// Runs one of [`kanz_commands::sync::SYNC`]. Never have the budget while you wait for it: it may be
+    /// replaced.
+    pub async fn call(&self, ask: Ask, input: Value) -> Result<Value, Problem> {
+        match ask {
+            Ask::GetSync => {
+                let mut seen = self.seen.clone();
+                let _ = timeout(FIRST, seen.wait_for(|seen| !seen.is_first)).await;
+                to_value(&self.view().await?)
+            }
+            Ask::SyncNow => {
+                let (answer, answered) = oneshot::channel();
+                self.order(Order::Now(answer)).await?;
+                let _ = timeout(PATIENCE, answered).await;
+                to_value(&self.view().await?)
+            }
+            Ask::ConnectMain => {
+                let input: ConnectMainInput = read_input(input)?;
+                let (answer, answered) = oneshot::channel();
+                self.order(Order::Connect(input, answer)).await?;
+                let did = answered.await.map_err(|_| stopped())??;
+                self.is_over(PATIENCE).await;
+                self.done(did).await
+            }
+            Ask::DisconnectMain => {
+                // What waits comes with https://github.com/timscave/kanz/issues/117.
+                let DisconnectMainInput { even_if_queued: _ } = read_input(input)?;
+                let (answer, answered) = oneshot::channel();
+                self.order(Order::Disconnect(answer)).await?;
+                self.done(answered.await.map_err(|_| stopped())??).await
+            }
+        }
+    }
+
+    async fn done(&self, did: Did) -> Result<Value, Problem> {
+        to_value(&Connected {
+            did: did.did,
+            kept: did.kept.map(|kept| kept.display().to_string()),
+            sync: self.view().await?,
+        })
+    }
+
+    async fn order(&self, order: Order) -> Result<(), Problem> {
+        self.orders.send(order).await.map_err(|_| stopped())
+    }
+
+    /// Waits until the try that is under way is over.
+    async fn is_over(&self, patience: Duration) {
+        let mut seen = self.seen.clone();
+        let _ = timeout(patience, seen.wait_for(|seen| !seen.is_trying)).await;
+    }
+
+    async fn view(&self) -> Result<SyncView, Problem> {
+        let shown = self.seen.borrow().shown.clone();
+        self.server
+            .run(move |commands| view::view(commands, &shown))
+            .await
+    }
+}

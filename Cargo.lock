@@ -525,6 +525,7 @@ dependencies = [
  "pin-project-lite",
  "smallvec",
  "tokio",
+ "want",
 ]
 
 [[package]]
@@ -693,7 +694,9 @@ dependencies = [
  "kanz-commands",
  "kanz-core",
  "kanz-ops",
+ "kanz-relay",
  "kanz-store",
+ "kanz-sync",
  "proptest",
  "rusqlite",
  "rust-embed",
@@ -783,7 +786,19 @@ dependencies = [
 name = "kanz-sync"
 version = "0.2.0"
 dependencies = [
+ "flate2",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "kanz-commands",
+ "kanz-ops",
+ "kanz-store",
  "proptest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -1577,6 +1592,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
+name = "try-lock"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
 name = "typed-path"
 version = "0.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1686,6 +1707,15 @@ checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "want"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
+dependencies = [
+ "try-lock",
 ]
 
 [[package]]

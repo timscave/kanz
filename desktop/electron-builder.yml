@@ -1,7 +1,7 @@
 # The AppImage and the .deb. `npm run package` (scripts/package.mjs) builds what goes in them.
 appId: dev.timscave.kanz
 productName: Kanz
-copyright: Kanz contributors, MIT licence
+copyright: Kanz contributors, AGPL-3.0-only licence
 directories:
   output: out
 npmRebuild: false

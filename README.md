@@ -60,4 +60,4 @@ its changes are in History, where they can be undone. Settings also cuts it off.
 [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) say how, and
 [`docs/architecture`](docs/architecture/README.md) how it is made.
 
-[MIT](LICENSE)
+[AGPL-3.0-only](LICENSE). Copyright (c) 2026 Mouhcine Toumi.

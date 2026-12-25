@@ -62,12 +62,12 @@ pub(crate) fn route(operation: &'static Operation) -> MethodRouter<State> {
     )
 }
 
-/// `auth::check` has made sure that the owner asks.
+/// `auth::check` has made sure that who asks may do it.
 pub(crate) fn admin_route(operation: &'static Admin) -> MethodRouter<State> {
     let definition = operation.definition;
     made(
         definition,
-        &(definition.input)().to_value(),
-        move |input, commands, _| (operation.run)(input, commands),
+        &operation.input_schema(),
+        move |input, commands, caller| (operation.run)(input, commands, caller.who),
     )
 }

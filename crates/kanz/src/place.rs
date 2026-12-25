@@ -5,6 +5,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use kanz_api::client::{Address, answers};
+use kanz_commands::SETTINGS_FILE;
 use kanz_ops::Problem;
 
 use crate::stop::{Stop, failed};
@@ -18,23 +19,26 @@ pub(crate) struct Lock {
 }
 
 impl Place {
-    /// The folder that was asked for, or the one of the environment, or the usual one.
+    /// The folder that was asked for, or the one of the environment, or the usual one. It is a whole
+    /// path: the server names its files to clients that were started in another folder.
     pub(crate) fn find(asked: Option<&Path>) -> Result<Self, Problem> {
         let from = |name: &str| {
             std::env::var_os(name)
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
         };
-        asked
+        let folder = asked
             .map(Path::to_owned)
             .or_else(|| from("KANZ_DATA_DIR"))
             .or_else(|| from("XDG_DATA_HOME").map(|data| data.join("kanz")))
             .or_else(|| from("HOME").map(|home| home.join(".local/share/kanz")))
-            .map(Self)
             .ok_or_else(|| {
                 Problem::invalid("There is no home folder to keep the budget in.")
                     .next("Say where with --data-dir.")
-            })
+            })?;
+        std::path::absolute(&folder)
+            .map(Self)
+            .map_err(|error| failed(format!("{} cannot be used", folder.display()), error))
     }
 
     pub(crate) fn folder(&self) -> &Path {
@@ -46,7 +50,7 @@ impl Place {
     }
 
     pub(crate) fn settings(&self) -> PathBuf {
-        self.0.join("kanz.toml")
+        self.0.join(SETTINGS_FILE)
     }
 
     pub(crate) fn backups(&self) -> PathBuf {

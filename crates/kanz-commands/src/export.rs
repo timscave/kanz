@@ -1,15 +1,74 @@
 //! Everything in the budget, to take away: one JSON file, or CSV files in one archive.
 
 use std::collections::BTreeMap;
-use std::fmt::Write;
+use std::fmt::Write as _;
+use std::io::{Cursor, Write as _};
 
 use kanz_core::{Budget, Counts, Id, Loan, Money, Transaction};
-use kanz_ops::Problem;
 use kanz_ops::reads::Setup;
+use kanz_ops::{Code, Problem};
 use kanz_store::{TRANSACTION, log, read_transactions};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
+use zip::write::SimpleFileOptions;
 
 use crate::{Caller, Commands, problem};
+
+/// How an export is written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportFormat {
+    #[default]
+    Json,
+    Csv,
+}
+
+/// The whole budget as one file.
+pub struct Export {
+    pub content: Vec<u8>,
+    /// What to call it: `kanz-2026-12-15`.
+    pub stem: String,
+    pub ending: &'static str,
+    /// Its format, in a sentence.
+    word: &'static str,
+}
+
+/// The CSV files in one archive.
+fn archive(files: Vec<(&'static str, Vec<u8>)>) -> zip::result::ZipResult<Vec<u8>> {
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, content) in files {
+        archive.start_file(name, options)?;
+        archive.write_all(&content)?;
+    }
+    Ok(archive.finish()?.into_inner())
+}
+
+impl Export {
+    /// Notes in the admin log that it was taken out. Call it once it was.
+    pub fn log(&self, commands: &Commands) -> Result<(), Problem> {
+        commands.log_admin(&format!("Exported everything as {}", self.word))
+    }
+}
+
+/// Takes everything out.
+pub fn everything(commands: &Commands, format: ExportFormat) -> Result<Export, Problem> {
+    let (content, ending, word) = match format {
+        ExportFormat::Json => (json(commands)?, "json", "JSON"),
+        ExportFormat::Csv => {
+            let content = archive(csv(commands)?)
+                .map_err(|error| Problem::new(Code::Internal, error.to_string()))?;
+            (content, "zip", "CSV")
+        }
+    };
+    Ok(Export {
+        content,
+        stem: format!("kanz-{}", commands.clock().now().today),
+        ending,
+        word,
+    })
+}
 
 struct Everything {
     transactions: Vec<Transaction>,
@@ -64,7 +123,7 @@ pub fn json(commands: &Commands) -> Result<Vec<u8>, Problem> {
         })).collect::<Vec<_>>(),
     });
     serde_json::to_vec_pretty(&whole)
-        .map_err(|error| Problem::new(kanz_ops::Code::Internal, error.to_string()))
+        .map_err(|error| Problem::new(Code::Internal, error.to_string()))
 }
 
 /// A decimal number any spreadsheet reads.

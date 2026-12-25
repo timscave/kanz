@@ -1,8 +1,8 @@
 //! The MCP server. It calls the HTTP API and never opens the budget itself.
 //!
-//! The tools are made from the registry, so an assistant has every operation the app has, under the
-//! same name and with the same answer. What only the owner may do is not in the registry, so there
-//! is no tool for it.
+//! The tools are made from the registry and from what can be done to the file and the connected apps,
+//! so an assistant has every operation the app has, under the same name and with the same answer. An
+//! operation without a tool says why in its definition.
 
 use std::sync::Arc;
 

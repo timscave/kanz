@@ -98,7 +98,11 @@ impl Kanz {
     }
 
     pub fn serve(&self) -> Serving {
-        let mut command = self.command(&["serve"]);
+        self.serve_with(&[])
+    }
+
+    pub fn serve_with(&self, args: &[&str]) -> Serving {
+        let mut command = self.command(&[&["serve"], args].concat());
         let child = command.stdout(Stdio::null()).stderr(Stdio::inherit());
         let serving = Serving(child.spawn().unwrap());
         wait(|| is_written(&self.file("server.json"), serving.0.id()));

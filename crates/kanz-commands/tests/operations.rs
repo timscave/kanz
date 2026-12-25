@@ -2,8 +2,8 @@
 //! they do is a dead end.
 
 use jiff::tz::TimeZone;
-use kanz_commands::{Caller, Clock, Commands, Door, Limits, sample};
-use kanz_core::Date;
+use kanz_commands::{Caller, Clock, Commands, Door, Limit, Limits, Who, sample};
+use kanz_core::{Date, Money};
 use kanz_ops::{Code, Problem};
 use serde_json::{Value, json};
 
@@ -12,9 +12,13 @@ struct Budget {
     _folder: tempfile::TempDir,
 }
 
-const AGENT: Caller = Caller {
+const SCRIPT: Caller = Caller {
+    door: Door::Api,
+    who: Who::Script(1),
+};
+const ASSISTANT: Caller = Caller {
     door: Door::Mcp,
-    connection: Some(1),
+    who: Who::Assistant(2),
 };
 
 impl Budget {
@@ -932,25 +936,25 @@ fn a_figure_is_explained_by_parts_that_add_up() {
 }
 
 #[test]
-fn a_connected_app_has_limits_and_the_owner_none() {
+fn a_script_has_limits_and_the_owner_none() {
     let budget = Budget::sample();
     let big = json!({"amount": 6000, "account": "Current account", "category": "Vacation"});
     let over = budget
         .commands
-        .call("add_transaction", big.clone(), AGENT)
+        .call("add_transaction", big.clone(), SCRIPT)
         .unwrap_err();
     assert_eq!(over.code, Code::OverLimit);
     assert_eq!(over.next.as_deref(), Some("Make the change in the app."));
     for _ in 0..120 {
         budget
             .commands
-            .call("assign", json!({"category": "Fuel", "add": 1}), AGENT)
+            .call("assign", json!({"category": "Fuel", "add": 1}), SCRIPT)
             .unwrap();
     }
     let one = json!({"category": "Fuel", "add": 1});
     let often = budget
         .commands
-        .call("assign", one.clone(), AGENT)
+        .call("assign", one.clone(), SCRIPT)
         .unwrap_err();
     assert_eq!(often.code, Code::OverLimit);
     budget.done("assign", one);
@@ -959,8 +963,65 @@ fn a_connected_app_has_limits_and_the_owner_none() {
     clock.set("2026-12-15".parse().unwrap(), 11, 0);
     budget
         .commands
-        .call("assign", json!({"category": "Fuel", "add": 1}), AGENT)
+        .call("assign", json!({"category": "Fuel", "add": 1}), SCRIPT)
         .unwrap();
+}
+
+#[test]
+fn an_assistant_has_the_limits_the_owner_sets_and_no_others() {
+    let budget = Budget::sample();
+    let assign = |commands: &Commands, amount: i64| {
+        let input = json!({"category": "Fuel", "add": amount});
+        commands.call("assign", input, ASSISTANT)
+    };
+    assign(&budget.commands, 20_000).unwrap();
+    for _ in 0..200 {
+        assign(&budget.commands, 1).unwrap();
+    }
+
+    let path = budget.commands.path().to_owned();
+    let open = |assistant| {
+        let clock = Clock::fixed(TimeZone::UTC, 0);
+        clock.set("2026-12-15".parse().unwrap(), 20, 0);
+        let limits = Limits {
+            assistant,
+            ..Limits::default()
+        };
+        Commands::open(&path, clock, limits).unwrap()
+    };
+    let where_to = format!(
+        "[assistant] in {}",
+        path.with_file_name("kanz.toml").display()
+    );
+    let refused = |commands: &Commands, amount| {
+        let refused = assign(commands, amount).unwrap_err();
+        assert_eq!(refused.code, Code::OverLimit);
+        let next = refused.next.unwrap();
+        assert!(next.contains(&where_to), "{next}");
+        refused.message
+    };
+    let set = open(Limit {
+        amount: Some(Money::units(100)),
+        ..Limit::default()
+    });
+    assign(&set, 100).unwrap();
+    let said = "The assistant may change 100.00 at once, and this is 101.00.";
+    assert_eq!(refused(&set, 101), said);
+    let set = open(Limit {
+        changes_an_hour: Some(3),
+        ..Limit::default()
+    });
+    // One was made just now, above.
+    assign(&set, 20_000).unwrap();
+    assign(&set, 1).unwrap();
+    assert_eq!(
+        refused(&set, 1),
+        "The assistant may make 3 changes an hour."
+    );
+    // To take one back counts too.
+    let undo = set.call("undo", json!({}), ASSISTANT).unwrap_err();
+    assert_eq!(undo.code, Code::OverLimit);
+    set.call("undo", json!({}), Caller::OWNER).unwrap();
 }
 
 #[test]

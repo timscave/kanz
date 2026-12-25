@@ -150,6 +150,34 @@ impl Method {
     }
 }
 
+/// The ways to the budget. The change log keeps which one a change came by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Door {
+    App,
+    /// A script with a token of its own.
+    Api,
+    Mcp,
+    Cli,
+    /// The budget itself.
+    Budget,
+}
+
+impl Door {
+    /// Where a person, or an assistant for them, asks for something. An operation is at each of
+    /// them, unless its definition says why not.
+    pub const ASKED_AT: [Self; 3] = [Self::App, Self::Mcp, Self::Cli];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Api => "api",
+            Self::Mcp => "mcp",
+            Self::Cli => "cli",
+            Self::Budget => "budget",
+        }
+    }
+}
+
 /// An operation as every door presents it.
 #[derive(Clone, Copy, Debug)]
 pub struct Definition {
@@ -163,11 +191,19 @@ pub struct Definition {
     pub title: &'static str,
     /// What it does and what to give it, for an agent and for the documentation.
     pub description: &'static str,
+    /// The doors of [`Door::ASKED_AT`] that do not have it, each with the reason.
+    pub not_at: &'static [(Door, &'static str)],
     #[cfg(feature = "schema")]
     pub input: fn() -> Schema,
     /// The result of a read. A write answers with the result all writes share.
     #[cfg(feature = "schema")]
     pub output: Option<fn() -> Schema>,
+}
+
+impl Definition {
+    pub fn is_at(&self, door: Door) -> bool {
+        self.not_at.iter().all(|(other, _)| *other != door)
+    }
 }
 
 pub struct Read {

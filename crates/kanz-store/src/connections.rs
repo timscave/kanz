@@ -1,5 +1,6 @@
 //! The apps that may reach the budget, and what was done to them and to the file by hand. They are
-//! outside the change log: they cannot be undone, and no operation reaches them.
+//! outside the change log and cannot be undone. The operations of `ADMIN` in `kanz-commands` reach
+//! them.
 
 use kanz_core::Id;
 use rusqlite::{Connection, Row, params};

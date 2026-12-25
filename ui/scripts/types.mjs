@@ -64,7 +64,7 @@ const operations = Object.entries(paths)
         name: one.operationId,
         method: method.toUpperCase(),
         path,
-        // `/v1/admin` is the owner's: who may connect, the export, the checks and the copies.
+        // `/v1/admin` is about the file and who may connect: the export, the checks, the copies.
         owner: path.startsWith("/v1/admin/"),
         reads: one["x-kind"] === "read",
         input: typeOf(one["x-input"]),
@@ -113,7 +113,7 @@ ${ofBudget
   .join("\n")}
 }
 
-/** What only the owner can do. None of it is in History. */
+/** What is about the file and the connected apps. None of it is in History. */
 export interface Admin {
 ${operations
   .filter((one) => one.owner)

@@ -6,12 +6,13 @@ are made from the list, so they have the same names, inputs, results and refusal
 | Crate | Holds |
 |---|---|
 | `kanz-ops` | the operations the budget in memory can answer, as pure functions |
-| `kanz-commands` | the registry with all of them, and the ones that read the file or the change log |
+| `kanz-commands` | the registry with all of them, and the ones that read the file or the change log. `ADMIN`, with what is about the file and who may connect |
 
 ## One operation
 
-A definition has a name, a route, a kind (`read`, `write` or `destructive`), a title, a description
-and the types of its input and result, whose schemas come from `schemars`.
+A definition has a name, a route, a kind (`read`, `write` or `destructive`), a title, a description,
+the doors that do not have it and the types of its input and result, whose schemas come from
+`schemars`.
 
 - A **read** is a function from the input and the budget to an answer.
 - A **write** is a function from the input and the budget to a `Plan`: the records it changes, and
@@ -49,8 +50,8 @@ parts of a split have a note of their own, the `memo` of a line.
    taken out of its input.
 2. A key that was used for the same request answers with the first result. For another request it is
    refused.
-3. The write is planned. For a connected app the plan is held against the limits: 5 000.00 moved,
-   50 lines, 120 changes an hour. The owner has none.
+3. The write is planned. For a script the plan is held against its limits: 5 000.00 moved,
+   50 lines, 120 changes an hour. The owner has none, and the assistant the ones the owner sets.
 4. The budget with the plan applied is compared with the budget now. That is the `effect`: Ready to
    assign, each category's Available and each account's balance, before and after.
 5. A dry run stops here. Otherwise the store commits it, and its follower gets the patch. There is
@@ -99,6 +100,15 @@ not, and undo and redo.
 
 ## Parity
 
-`docs/parity.json` lists every operation with its route and its kind. A test compares it with the
-registry, and each door has a test that compares its own list with it. After adding an operation,
-write it again with `KANZ_WRITE=1 cargo test -p kanz-commands --test parity`.
+Whatever a person can do in the app, an assistant can do over MCP and a script with `kanz`. So an
+operation is at the three doors, `app`, `mcp` and `cli`, unless its definition says `not at`, with the
+reason.
+
+`docs/parity.json` lists every operation with its route, its kind and its doors. A test compares it
+with the definitions, and each door has a test that compares its own list with them. After adding an
+operation, write it again with `KANZ_WRITE=1 cargo test -p kanz-commands --test parity`.
+
+The same test reads `ui/src`: the names of operations in it, every address under `/v1`, and whatever
+asks a server outside `ui/src/store`. It fails when the page asks for something that has no tool or no
+command, even with a reason. What may be in the app alone is a list in the test, and has one entry:
+letting the assistant in.

@@ -163,13 +163,16 @@ fn without_a_budget_nothing_is_made() {
 
     let made = kanz.run(&["init"]);
     assert!(made.out.starts_with("Made an empty budget"), "{made:?}");
+    let named = made.out.trim_end().split_once("start it with kanz ");
+    let named: Vec<_> = named.unwrap().1.split(' ').collect();
     let mode = std::fs::metadata(kanz.data()).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
     let again = kanz.run(&["init"]);
     assert!(again.out.contains("left as it is"), "{again:?}");
     let refused = kanz.run(&["get-overview", "--json"]);
     assert!(refused.err.contains("not_set_up"), "{refused:?}");
-    kanz.ask(&["start-budget", "--currency", "MAD"]);
+    // As it is written there.
+    kanz.ask(&named);
     assert_eq!(kanz.ask(&["get-settings"])["currency"], "MAD");
     assert_eq!(kanz.run(&["seed"]).code, 1, "there is a budget already");
 }

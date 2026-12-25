@@ -241,7 +241,7 @@ fn init(place: &Place) -> Result<Value, Stop> {
     } else {
         json!({
             "did": format!("Made an empty budget in {folder}"),
-            "next": "Open the app, or start it with kanz start-budget MAD",
+            "next": "Open the app, or start it with kanz start-budget --currency MAD",
         })
     })
 }

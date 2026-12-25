@@ -6,7 +6,7 @@ import { Network } from "../test/Network";
 import { mockModule } from "../test/page";
 import { Rules } from "./rules";
 import { Store } from "./Store";
-import { httpServer, route, withMonth } from "./server";
+import { type Follower, httpServer, type Reply, route, type Server, withMonth } from "./server";
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => {
@@ -124,4 +124,79 @@ test("what a write did not change stays the same object", async () => {
   store.run("assign", { category: "Groceries", add: 10, month: "2026-12" });
   expect(category("Groceries")).not.toEqual(groceries);
   expect(category("Rent")).toBe(rent);
+});
+
+/** A page on a server that changes to a second file. What is asked of a file waits for the test. */
+async function onTwoFiles(ahead: number) {
+  const module = await mockModule();
+  const file = async (amount: number) => {
+    const network = new Network(await Rules.start(module), budget.start);
+    network.write("assign", { category: "Groceries", amount, month: "2026-12" });
+    return network;
+  };
+  const [one, two] = [await file(100), await file(200)];
+  for (let at = 0; at < ahead; at += 1) two.write("assign", { category: "Rent", add: 1 });
+  expect(two.now().version).toBe(one.now().version + ahead);
+
+  let served = one;
+  let follower: Follower | undefined;
+  const asked: { readonly of: string; readonly answer: () => Promise<unknown> }[] = [];
+  const server: Server = {
+    snapshot: async () => served.bytes(),
+    follow: (_, one) => {
+      follower = one;
+      return () => {};
+    },
+    call: () =>
+      new Promise<Reply>((done) => {
+        const of = served === one ? "one" : "two";
+        const answer = () => {
+          done({ result: { of } });
+          return settled();
+        };
+        asked.push({ of, answer });
+      }),
+  };
+  const store = new Store(await Rules.start(module), server, one.bytes());
+  const swap = () => {
+    served = two;
+    follower?.restart();
+    return settled();
+  };
+  const assigned = () => {
+    const answer = store.read("get_category", { category: "Groceries", month: "2026-12" });
+    return answer !== "unknown" && answer.ok?.category.assigned.text;
+  };
+  return { store, asked, swap, assigned };
+}
+
+test.each([0, 1])("a list is asked again of another file that is %i ahead", async (ahead) => {
+  const { store, asked, swap, assigned } = await onTwoFiles(ahead);
+  store.openLook("find_transactions", {});
+  await settled();
+  await asked[0]?.answer();
+  const look = () => store.look("find_transactions", {});
+  expect(look()).toMatchObject({ data: { of: "one" }, waiting: false });
+  expect(assigned()).toBe("100.00");
+
+  await swap();
+  expect(assigned()).toBe("200.00");
+  expect(asked.map((one) => one.of)).toEqual(["one", "two"]);
+  expect(look().waiting).toBe(true);
+  await asked[1]?.answer();
+  expect(look()).toMatchObject({ data: { of: "two" }, waiting: false });
+  expect(asked).toHaveLength(2);
+});
+
+test.each([0, 1])("a late answer of the file before is not shown, %i ahead", async (ahead) => {
+  const { store, asked, swap } = await onTwoFiles(ahead);
+  store.openLook("find_transactions", {});
+  await settled();
+  await swap();
+  await asked[0]?.answer();
+  const look = () => store.look("find_transactions", {});
+  expect(look()).toMatchObject({ data: undefined, waiting: true });
+  expect(asked.map((one) => one.of)).toEqual(["one", "two"]);
+  await asked[1]?.answer();
+  expect(look()).toMatchObject({ data: { of: "two" }, waiting: false });
 });

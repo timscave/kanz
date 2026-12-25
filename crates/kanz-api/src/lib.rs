@@ -16,6 +16,7 @@ mod admin;
 mod auth;
 pub mod client;
 mod events;
+mod file;
 mod idle;
 mod input;
 mod openapi;
@@ -31,9 +32,10 @@ pub use openapi::document;
 pub(crate) struct State(Arc<Shared>);
 
 pub(crate) struct Shared {
-    commands: Arc<Commands>,
+    file: file::Served,
     token: String,
-    events: events::Hub,
+    /// Turns true when the server stops.
+    stopped: watch::Receiver<bool>,
     idle: idle::Idle,
 }
 
@@ -45,25 +47,9 @@ impl std::ops::Deref for State {
     }
 }
 
-impl State {
-    /// Runs what may touch the file away from the threads that answer.
-    async fn run<T: Send + 'static>(
-        &self,
-        work: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
-    ) -> Result<T, Problem> {
-        let commands = Arc::clone(&self.commands);
-        tokio::task::spawn_blocking(move || work(&commands))
-            .await
-            .unwrap_or_else(|_| {
-                Err(Problem::new(
-                    kanz_ops::Code::Internal,
-                    "Kanz stopped in the middle of it.",
-                ))
-            })
-    }
-}
-
-/// The API on a budget, and the end of its event streams.
+/// The API on a budget, and the end of its event streams. A clone is of the same server: keep one to
+/// change the file while the other serves.
+#[derive(Clone)]
 pub struct Api {
     state: State,
     stop: watch::Sender<bool>,
@@ -73,13 +59,11 @@ impl Api {
     /// `token` is the owner's.
     pub fn new(commands: Arc<Commands>, token: String) -> Self {
         let (stop, stopped) = watch::channel(false);
-        let events = events::Hub::new(stopped);
-        events.follow(&commands);
         Self {
             state: State(Arc::new(Shared {
-                commands,
+                file: file::Served::new(commands),
                 token,
-                events,
+                stopped,
                 idle: idle::Idle::new(),
             })),
             stop,
@@ -92,11 +76,28 @@ impl Api {
         async move {
             while state.idle.since() < long {
                 tokio::time::sleep(long / 10).await;
-                if state.events.followers() > 0 {
+                if state.file.current().events.followers() > 0 {
                     state.idle.asked();
                 }
             }
         }
+    }
+
+    /// Serves another budget file from now on, while clients go on asking.
+    ///
+    /// - Open `next` first. It must be another file than the one that is served.
+    /// - The writes that run end on the old file, and those that come meanwhile wait and go to
+    ///   `next`. None is refused for it. A read goes on with the file it began with.
+    /// - Every client that follows is told to load the budget again, and gets nothing of the old
+    ///   file after that.
+    /// - It returns when nobody uses the old file any more and it is closed, unless the caller kept
+    ///   its `Commands`. The same file can then be opened again and be the next.
+    /// - When it fails, the old file is served as before and nobody was told anything. The same is
+    ///   true when it is given up before the change. Given up after, the change stays.
+    ///
+    /// Never wait for it inside a request: it waits for the requests on the old file to end.
+    pub async fn swap(&self, next: Arc<Commands>) -> Result<(), Problem> {
+        self.state.file.swap(next).await
     }
 
     pub fn router(&self) -> Router {

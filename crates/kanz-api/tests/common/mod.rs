@@ -2,11 +2,13 @@
 #![allow(dead_code, unreachable_pub)]
 
 use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use jiff::tz::TimeZone;
 use kanz_api::Api;
 use kanz_commands::{Commands, sample};
+use kanz_ops::Problem;
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
@@ -15,12 +17,14 @@ use tokio::sync::oneshot;
 pub const TOKEN: &str = "the-token-of-this-launch";
 
 pub struct Server {
+    /// The budget it started with.
     pub commands: Arc<Commands>,
+    pub api: Api,
     pub url: String,
     agent: ureq::Agent,
     stop: Option<oneshot::Sender<()>>,
-    runtime: Runtime,
-    _folder: tempfile::TempDir,
+    pub runtime: Runtime,
+    folder: tempfile::TempDir,
 }
 
 impl Server {
@@ -32,22 +36,32 @@ impl Server {
         let listener = runtime.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let (stop, stopped) = oneshot::channel();
-        runtime.spawn(api.serve(listener, async {
+        runtime.spawn(api.clone().serve(listener, async {
             let _ = stopped.await;
         }));
         let config = ureq::Agent::config_builder().http_status_as_error(false);
         Self {
             commands,
+            api,
             url,
             agent: config.build().into(),
             stop: Some(stop),
             runtime,
-            _folder: folder,
+            folder,
         }
     }
 
     pub fn with_the_sample() -> Self {
         Self::on(|path| sample::seed(path, TimeZone::UTC).unwrap())
+    }
+
+    /// Where another file of this test goes.
+    pub fn place(&self, name: &str) -> PathBuf {
+        self.folder.path().join(name)
+    }
+
+    pub fn swap(&self, next: Arc<Commands>) -> Result<(), Problem> {
+        self.runtime.block_on(self.api.swap(next))
     }
 
     /// The status and the answer.
@@ -84,8 +98,30 @@ impl Server {
         answer
     }
 
+    /// The snapshot, and which opening of a file it is of.
+    pub fn snapshot(&self) -> (Value, String) {
+        let mut answer = self
+            .agent
+            .get(format!("{}/v1/snapshot", self.url))
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .call()
+            .unwrap();
+        assert_eq!(answer.status(), 200);
+        let opened = answer.headers()["kanz-opened"].to_str().unwrap().to_owned();
+        let start = answer.body_mut().read_to_string().unwrap();
+        (serde_json::from_str(&start).unwrap(), opened)
+    }
+
     pub fn follow(&self, after: Option<u64>) -> Events {
-        let after = after.map_or(String::new(), |version| format!("?after={version}"));
+        self.follow_with(after.map_or(String::new(), |version| format!("?after={version}")))
+    }
+
+    /// Follows as the page does: from a snapshot, and of its file.
+    pub fn follow_from(&self, version: u64, opened: &str) -> Events {
+        self.follow_with(format!("?after={version}&opened={opened}"))
+    }
+
+    fn follow_with(&self, after: String) -> Events {
         let answer = self
             .agent
             .get(format!("{}/v1/events{after}", self.url))

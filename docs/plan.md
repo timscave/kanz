@@ -43,6 +43,7 @@ categories, 15 goals, 3 loans), held by tests in CI.
 | A write, from the key press to the confirmed result on screen | 100 ms; the change itself is drawn in the next frame |
 | Opening the budget and answering the first request | 250 ms |
 | A six-month spending report | 50 ms |
+| Changing to another budget file that is open | 50 ms |
 | Lists of transactions and changes | only the lines in view are drawn |
 
 A timing test passes when one of three tries is within its budget. On a machine that is busy it uses

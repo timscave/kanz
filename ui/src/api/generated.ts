@@ -766,7 +766,7 @@ export type Named = number | string;
 export interface NewConnection {
   readonly id: number;
   readonly name: string;
-  /** Shown this once: the budget keeps only its hash. */
+  /** Shown this once: Kanz keeps only its hash. */
   readonly token: string;
 }
 

@@ -167,7 +167,7 @@ struct AddConnectionInput {
 pub struct NewConnection {
     pub id: Id,
     pub name: String,
-    /// Shown this once: the budget keeps only its hash.
+    /// Shown this once: Kanz keeps only its hash.
     pub token: String,
 }
 
@@ -293,11 +293,11 @@ impl Commands {
     /// Writes a line of the admin log.
     pub fn log_admin(&self, did: &str) -> Result<(), Problem> {
         let at = self.clock().now().at;
-        self.store().log_admin(at, did).map_err(problem)
+        self.machine().log_admin(at, did).map_err(problem)
     }
 
     fn logged(&self, limit: u32) -> Result<Vec<LogEntry>, Problem> {
-        let entries = admin_log(self.store().connection(), limit).map_err(problem)?;
+        let entries = admin_log(&self.machine(), limit).map_err(problem)?;
         Ok(entries
             .into_iter()
             .map(|entry| LogEntry {
@@ -316,7 +316,7 @@ impl Commands {
         let token = new_token();
         let at = self.clock().now().at;
         let id = self
-            .store()
+            .machine()
             .add_connection(name, kind, &token_hash(&token), at)
             .map_err(problem)?;
         self.log_admin(&format!("Connected {name}"))?;
@@ -350,9 +350,9 @@ fn outcome(problems: usize) -> String {
 }
 
 fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Problem> {
-    let (connections, file_version, last_change) = commands.reading(|reading| {
+    let connections = connections(&commands.machine()).map_err(problem)?;
+    let (file_version, last_change) = commands.reading(|reading| {
         Ok((
-            connections(reading.sql).map_err(problem)?,
             file_version(reading.sql).map_err(problem)?,
             kanz_store::log::latest(reading.sql, true).map_err(problem)?,
         ))
@@ -405,14 +405,14 @@ const ASSISTANT: &str = "Assistant on this computer";
 pub const ASSISTANT_FILE: &str = "assistant.json";
 
 fn connect_assistant(_: Nothing, commands: &Commands, _: Who) -> Result<Done, Problem> {
-    let all = connections(commands.store().connection()).map_err(problem)?;
+    let all = connections(&commands.machine()).map_err(problem)?;
     let earlier = all
         .into_iter()
         .filter(|one| one.kind == "mcp" && one.revoked.is_none());
     for one in earlier {
         let at = commands.clock().now().at;
         commands
-            .store()
+            .machine()
             .revoke_connection(one.id, at)
             .map_err(problem)?;
     }
@@ -444,7 +444,7 @@ fn revoke_connection(
     who: Who,
 ) -> Result<Done, Problem> {
     let id = input.connection;
-    let all = connections(commands.store().connection()).map_err(problem)?;
+    let all = connections(&commands.machine()).map_err(problem)?;
     let mut reached = all.into_iter().filter(|one| who.reaches(&one.kind));
     let named = reached.find(|one| one.id == id).ok_or_else(|| {
         Problem::new(Code::NotFound, format!("There is no connection {id}."))
@@ -452,7 +452,7 @@ fn revoke_connection(
     })?;
     let at = commands.clock().now().at;
     let cut = commands
-        .store()
+        .machine()
         .revoke_connection(id, at)
         .map_err(problem)?;
     if !cut {

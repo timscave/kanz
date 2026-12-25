@@ -144,10 +144,8 @@ const SWAPS: usize = 1000;
 fn a_thousand_swaps_lose_no_write_and_give_no_error() {
     let server = Server::on(|path| small(&path.with_file_name("one.db")));
     let paths = [server.place("one.db"), server.place("two.db")];
-    let two = small(&paths[1]);
-    // An app that only one of the files knows.
-    let app = two.connect("Script", "token").unwrap().token;
-    drop(two);
+    drop(small(&paths[1]));
+    let app = server.commands.connect("Script", "token").unwrap().token;
 
     let over = AtomicBool::new(false);
     let heard = AtomicBool::new(false);
@@ -176,26 +174,17 @@ fn a_thousand_swaps_lose_no_write_and_give_no_error() {
                 }
             });
         }
-        // It is let in by the file that knows it, and then answered from that file.
+        // The machine knows it, whichever file is served (R3).
         let app = scope.spawn(|| {
-            let (mut written, mut refused) = (Vec::new(), 0);
+            let mut written = Vec::new();
             while going() {
                 let (status, setup) = server.ask(&app, "GET", "/v1/setup", &Value::Null);
-                match status {
-                    200 => assert_eq!(setup["accounts"][0]["name"], "two"),
-                    _ => assert_eq!(status, 401, "{setup}"),
-                }
+                assert_eq!(status, 200, "{setup}");
                 let title = format!("App {}", written.len());
                 let (status, answer) = server.ask(&app, "POST", "/v1/assign", &assign(&title));
-                match status {
-                    200 => written.push(title),
-                    _ => {
-                        assert_eq!(status, 401, "{answer}");
-                        refused += 1;
-                    }
-                }
+                assert_eq!(status, 200, "{answer}");
+                written.push(title);
             }
-            assert!(refused > 0, "it never met the other file");
             written
         });
 
@@ -240,12 +229,8 @@ fn a_thousand_swaps_lose_no_write_and_give_no_error() {
         one.get(title).copied().unwrap_or(0) + two.get(title).copied().unwrap_or(0)
     };
     println!("{} writes, {} of the app", written.len(), by_app.len());
-    for title in &written {
+    for title in written.iter().chain(&by_app) {
         assert_eq!(in_both(title), 1, "{title}");
-    }
-    for title in &by_app {
-        assert_eq!(two.get(title), Some(&1), "{title}");
-        assert_eq!(one.get(title), None, "{title}");
     }
     let shops: BTreeSet<_> = one.keys().chain(two.keys()).collect();
     let shops = shops
@@ -494,8 +479,16 @@ async fn the_daily_work_is_done_for_the_new_file_too() {
     serving.abort();
 }
 
-/// Sends the head of a request, swaps, and sends its body. The answer is the whole of it.
-fn slow(server: &Server, next: &Arc<Commands>, token: &str, path: &str, body: &Value) -> String {
+/// Sends the head of a request, swaps, does `then`, and sends the body. The answer is the whole of
+/// it.
+fn slow(
+    server: &Server,
+    next: &Arc<Commands>,
+    then: impl FnOnce(),
+    token: &str,
+    path: &str,
+    body: &Value,
+) -> String {
     let body = body.to_string();
     let mut connection = TcpStream::connect(server.url.strip_prefix("http://").unwrap()).unwrap();
     let head = format!(
@@ -514,6 +507,7 @@ fn slow(server: &Server, next: &Arc<Commands>, token: &str, path: &str, body: &V
             .expect("the swap waits for a body")
             .unwrap();
     });
+    then();
     connection.write_all(body.as_bytes()).unwrap();
     let mut answer = String::new();
     connection.read_to_string(&mut answer).unwrap();
@@ -524,7 +518,14 @@ fn slow(server: &Server, next: &Arc<Commands>, token: &str, path: &str, body: &V
 fn a_request_that_is_slow_to_come_holds_up_nothing() {
     let server = Server::on(|path| small(&path.with_file_name("one.db")));
     let two = Arc::new(small(&server.place("two.db")));
-    let answer = slow(&server, &two, TOKEN, "/v1/transactions", &spend("Slow"));
+    let answer = slow(
+        &server,
+        &two,
+        || (),
+        TOKEN,
+        "/v1/transactions",
+        &spend("Slow"),
+    );
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
     assert_eq!(titles(&two).get("Slow"), Some(&1));
     assert_eq!(titles(&server.commands).get("Slow"), None);
@@ -566,8 +567,9 @@ fn a_swap_that_fails_leaves_the_file_that_was_served() {
     assert_eq!(titles(&server.commands).get("Still here"), Some(&1));
 }
 
+/// The apps are those of the machine, whichever file is served (R3).
 #[test]
-fn a_connected_app_is_known_by_the_file_that_is_served() {
+fn a_connected_app_gets_in_whichever_file_is_served() {
     let server = Server::on(|path| small(&path.with_file_name("one.db")));
     let first = server.commands.connect("First", "token").unwrap();
     let copy = server.place("copy.db");
@@ -576,48 +578,51 @@ fn a_connected_app_is_known_by_the_file_that_is_served() {
     let later = server.commands.connect("Later", "token").unwrap();
     assert_eq!((asks(&first.token), asks(&later.token)), (200, 200));
     server.swap(Arc::new(open(&copy))).unwrap();
-    assert_eq!((asks(&first.token), asks(&later.token)), (200, 401));
+    assert_eq!((asks(&first.token), asks(&later.token)), (200, 200));
     assert_eq!(asks(TOKEN), 200);
+
+    // One that is let out while the copy is served does not come back with the first file.
+    let path = format!("/v1/admin/connections/{}", first.id);
+    server.send("DELETE", &path, &json!({}));
+    assert_eq!((asks(&first.token), asks(&later.token)), (401, 200));
+    server.swap(Arc::new(open(server.commands.path()))).unwrap();
+    assert_eq!((asks(&first.token), asks(&later.token)), (401, 200));
 }
 
-/// What a token opens is asked of the file that does the work, as the token is.
+/// Whether an app is let in is asked again when the work starts, of the machine.
 #[test]
-fn what_a_token_opens_is_known_by_the_file_that_is_served() {
+fn an_app_that_is_let_out_while_its_request_comes_in_does_nothing() {
     let server = Server::on(|path| small(&path.with_file_name("one.db")));
     let assistant = server.commands.connect("Assistant", "mcp").unwrap();
-    let copy = |name: &str, kind: &str| {
+    let copy = |name: &str| {
         let path = server.place(name);
         kanz_store::copy_file(server.commands.path(), &path).unwrap();
-        let copy = open(&path);
-        let sql = "UPDATE connections SET kind = ?1";
-        copy.store().connection().execute(sql, [kind]).unwrap();
         Arc::new(open(&path))
     };
-    let (still, script) = (copy("still.db", "mcp"), copy("script.db", "token"));
-    let asks = |next| {
+    let asks = |next: &Arc<Commands>, then: &dyn Fn()| {
         let path = "/v1/admin/connections";
-        slow(
-            &server,
-            next,
-            &assistant.token,
-            path,
-            &json!({"name": "New"}),
-        )
+        let body = json!({"name": "New"});
+        slow(&server, next, then, &assistant.token, path, &body)
     };
-    let connected = |commands: &Commands| {
-        kanz_store::connections(commands.store().connection())
+    let connected = || {
+        kanz_store::connections(&server.commands.machine())
             .unwrap()
             .len()
     };
-    let answer = asks(&still);
+    let answer = asks(&copy("still.db"), &|| ());
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
-    let answer = asks(&script);
-    assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
-    assert_eq!((connected(&still), connected(&script)), (2, 1));
+    assert_eq!(connected(), 2);
+    let next = copy("next.db");
+    let answer = asks(&next, &|| {
+        next.machine().revoke_connection(assistant.id, 1).unwrap();
+    });
+    assert!(answer.starts_with("HTTP/1.1 401 "), "{answer}");
+    assert_eq!(connected(), 2);
 }
 
+/// Each export is of the file that is served, and the log of the machine has all of them (R3).
 #[test]
-fn an_export_is_logged_in_the_file_it_is_of() {
+fn an_export_is_of_the_file_that_is_served() {
     let server = Server::on(|path| small(&path.with_file_name("one.db")));
     let two = Arc::new(small(&server.place("two.db")));
     let exports = || {
@@ -635,16 +640,11 @@ fn an_export_is_logged_in_the_file_it_is_of() {
             .filter(|entry| entry["did"].as_str().unwrap().starts_with("Exported"))
             .count()
     };
-    let before = logged();
     assert_eq!(exports(), ["one", "one"]);
-    assert_eq!(logged(), before + 2);
-    let one = logged();
+    assert_eq!(logged(), 2);
     server.swap(Arc::clone(&two)).unwrap();
-    let before = logged();
     assert_eq!(exports(), ["two", "two"]);
-    assert_eq!(logged(), before + 2);
-    server.swap(Arc::new(open(server.commands.path()))).unwrap();
-    assert_eq!(logged(), one);
+    assert_eq!(logged(), 4);
 }
 
 /// A swap holds back what is no `GET`, so a `GET` must be a read.

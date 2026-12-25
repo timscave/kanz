@@ -14,6 +14,13 @@ pub struct Now {
     pub today: Date,
 }
 
+impl Now {
+    /// For the name of a file: `2026-12-15-1797325920`.
+    pub fn name(&self) -> String {
+        format!("{}-{}", self.today, self.at)
+    }
+}
+
 /// The clock of the budget: the computer's, or one that is set, for the sample and for tests.
 #[derive(Debug)]
 pub struct Clock {

@@ -1,6 +1,6 @@
 //! The change log: what was done, when, by which door, and what it did to each record.
 
-use kanz_core::{Change, Entity, Id, fold};
+use kanz_core::{Change, Date, Entity, Id, fold};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -59,6 +59,27 @@ pub struct Act {
     /// What it did to the balances, as JSON.
     pub effect: Option<String>,
     pub keyed: Option<Keyed>,
+    /// Nothing for what the budget does itself.
+    pub made: Option<Made>,
+    pub asked: Option<Asked>,
+}
+
+/// When a person made a change, and which day it was then where they were.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Made {
+    /// Seconds since 1970.
+    pub at: i64,
+    pub on: Date,
+}
+
+/// What a write was asked to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asked {
+    /// As JSON.
+    pub input: String,
+    /// The data format of the input. 0 while it is as the caller wrote it, with names and amounts
+    /// as texts, and not exact (R18).
+    pub format: i64,
 }
 
 /// The key of a write that may be sent again, and what the write asked, to know a retry from
@@ -179,8 +200,9 @@ pub fn write_application(
 ) -> Result<()> {
     sql.prepare_cached(
         "INSERT INTO applications (version, change_id, kind, at, connection_id, record_id, effect,
-             idempotency_key, request)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             idempotency_key, request, stamp, made_at, made_on, input, format)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, lower(hex(randomblob(16))), ?10, ?11, ?12,
+             ?13)",
     )?
     .execute(params![
         number(version),
@@ -192,6 +214,10 @@ pub fn write_application(
         act.effect,
         act.keyed.as_ref().map(|keyed| &keyed.key),
         act.keyed.as_ref().map(|keyed| &keyed.request),
+        act.made.map(|made| made.at),
+        act.made.map(|made| made.on.to_string()),
+        act.asked.as_ref().map(|asked| &asked.input),
+        act.asked.as_ref().map(|asked| asked.format),
     ])?;
     let mut insert = sql.prepare_cached(
         "INSERT INTO application_rows (version, position, entity, record_id, before, after)
@@ -346,6 +372,36 @@ pub fn after(sql: &Connection, version: u64, limit: u32) -> Result<Option<Vec<Ap
     )?;
     let fits = u32::try_from(heads.len()).is_ok_and(|count| count <= limit);
     Ok(fits.then_some(heads))
+}
+
+/// What is kept of an application for another machine that has the same budget.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    /// Two files that have the same one at a version have the same history up to it (R6).
+    pub stamp: String,
+    pub made: Option<Made>,
+    pub asked: Option<Asked>,
+}
+
+/// Nothing when there is no such version.
+pub fn origin(sql: &Connection, version: u64) -> Result<Option<Origin>> {
+    let mut statement = sql.prepare_cached(
+        "SELECT stamp, made_at, made_on, input, format FROM applications WHERE version = ?1",
+    )?;
+    let mut rows = statement.query([number(version)])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    let on: Option<String> = row.get(2)?;
+    let on = on.map(|on| {
+        let unreadable = |_| StoreError::Unreadable(format!("the day {on}"));
+        on.parse::<Date>().map_err(unreadable)
+    });
+    Ok(Some(Origin {
+        stamp: row.get(0)?,
+        made: Option::zip(row.get(1)?, on.transpose()?).map(|(at, on)| Made { at, on }),
+        asked: Option::zip(row.get(3)?, row.get(4)?).map(|(input, format)| Asked { input, format }),
+    }))
 }
 
 /// How many changes a connected app made since a moment.

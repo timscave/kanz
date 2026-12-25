@@ -1,7 +1,8 @@
 # The store
 
-`crates/kanz-store`: one SQLite file with the records, the kept totals and the change log. It knows
-nothing of HTTP or of the words shown to a person: a change arrives with its sentence.
+`crates/kanz-store`: the budget in one SQLite file, `kanz.db`, with the records, the kept totals and
+the change log, and what belongs to the machine in another, `queue.db`. It knows nothing of HTTP or
+of the words shown to a person: a change arrives with its sentence.
 
 ## One write
 
@@ -23,12 +24,16 @@ A dry run stops after step 3.
 
 ## The file
 
-- WAL and `synchronous = NORMAL`: a commit survives a crash of the program at once, and a power cut
-  once SQLite has moved the log into the file.
+- WAL and `synchronous = FULL`, in both files: a commit is on the disk before it is answered.
+- The table `budget` has the identity, which every copy of the file keeps, and how often the main
+  server was replaced. `kanz init` twice makes two budgets.
 - Migrations are numbered SQL files, applied in one transaction. Before one runs, the file is backed
   up beside itself as `kanz.db.version-N`. A file of a later version is refused. One that was in a
   release is never edited. `tests/upgrade.rs` opens a budget made with each release, whose dump is in
   `tests/files/`.
+- A backup from before a migration has nothing of the machine in it either. Whoever goes back to
+  0.2.0 with `kanz.db.version-3` connects the apps again. What an older version of Kanz left in the
+  data directory, such as its daily backups, is not touched and still has the hashes of the tokens.
 - A migration that takes a field away takes it out of the log too, since the log is read into the
   records of today. What a change did to that field alone is then gone: the change stays in History,
   and undoing it changes nothing.
@@ -36,12 +41,29 @@ A dry run stops after step 3.
   from one index. The lines of a deleted transaction have none.
 - `category_id` in a line is a category, 0 for Ready to assign, or nothing when it needs one.
 
+## `queue.db`
+
+`src/machine.rs`. It lies beside the budget with mode 0600, and has migrations of its own. The table
+`machine` has one row: the name of the machine, whose budget is here, the count, and a `history` that
+is another text each time the budget here is replaced by another history. `connections` and
+`admin_log` were in the budget file up to 0.2.0. The functions of `src/connections.rs` are the only
+way to them. Why it is so is in [syncing](sync.md#the-files).
+
+`open_here` is the way to the budget of this machine, and `open_to_replace` the one of a restored
+backup. Both make `queue.db` first, with what a file of 0.2.0 has of the machine, and only then
+migrate the budget. `Store::open` is for a file by itself, such as a backup.
+
+**A budget is replaced** by writing the new one whole as `kanz.new.db`. One transaction in `queue.db`
+then decides it, the old file gets a second name in `backups/`, and the new one is renamed over it.
+Whoever opens the budget next finishes one that was cut after the decision, and removes the new file
+of one that was cut before. A damaged file is kept as it is, with its `-wal`.
+
 ## The change log
 
 | Table | Holds |
 |---|---|
 | `changes` | one line of History: when, which operation, what it did in words, whether it is applied |
-| `applications` | each time a change was done, undone or redone. Its number is the budget's version |
+| `applications` | each time a change was done, undone or redone. Its number is the budget's version. It has a random stamp, when and on which day it was made, and what was asked |
 | `application_rows` | each record it touched, before and after |
 
 Nothing is ever removed from the log. Replaying it from the start gives the budget: `kanz check` does
@@ -77,4 +99,8 @@ alone, and checks the two sides of each transfer.
 
 `tests/store.rs`: any sequence of changes undone in reverse gives the first state and redone gives
 the last, any single one can be undone with those that lean on it, and `check` agrees after each.
+`tests/machine.rs`: what moves to `queue.db`, what no budget file has, and a file that takes the place
+of another. `crates/kanz/tests/update.rs` ends the program at every step of the first command after
+an update and of a restored backup (`src/step.rs`, in debug builds only), kills it at other moments,
+and looks for every app and every line after whatever comes next.
 `tests/timing.rs`: five years and 30 000 transactions within the time budgets of the plan.

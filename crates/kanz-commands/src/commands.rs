@@ -7,8 +7,8 @@ use kanz_core::{Budget, Change, Date, Id, Snapshot};
 use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
 use kanz_store::log::{self, ApplicationHead};
 use kanz_store::{
-    Act, ApplicationKind, Applied, ChangeHead, Connected, Entry, How, Keyed, Outcome, Store,
-    StoreError, find_connection, open_reader,
+    Act, ApplicationKind, Applied, Asked, ChangeHead, Connected, Entry, How, Keyed, Machine, Made,
+    Outcome, Store, StoreError, find_connection, open_here, open_reader,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -21,7 +21,7 @@ use crate::log::{
 };
 use crate::register::Register;
 use crate::registry::{Reading, Run, operation};
-use crate::{Clock, Door, Envelope, Limits, NextStep, SqlLedger, WriteResult, problem};
+use crate::{Clock, Door, Envelope, Limits, NextStep, Now, SqlLedger, WriteResult, problem};
 
 /// Who asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,6 +125,9 @@ pub struct Commands {
     /// Before the store, so that it is the last to close: SQLite then moves its log into the file.
     readers: Mutex<Vec<Connection>>,
     store: Mutex<Store>,
+    /// What belongs to this machine: the connected apps and the admin log. Whichever budget is
+    /// open, it is the one beside it (R3).
+    machine: Mutex<Machine>,
     /// The latest version, for reads while a write runs.
     latest: RwLock<Latest>,
     follower: RwLock<Option<Follower>>,
@@ -162,9 +165,9 @@ fn to_value(answer: &impl Serialize) -> Result<Value, Problem> {
 }
 
 impl Commands {
-    /// Opens the budget file, and makes it when there is none.
+    /// Opens the budget file of this machine and its `queue.db`, and makes them when there are none.
     pub fn open(path: &Path, clock: Clock, limits: Limits) -> Result<Self, Problem> {
-        let store = Store::open(path).map_err(problem)?;
+        let (machine, store) = open_here(path, &clock.now().name()).map_err(problem)?;
         Ok(Self {
             path: path.to_owned(),
             clock,
@@ -174,6 +177,7 @@ impl Commands {
                 register: Arc::new(Register::load(store.connection()).map_err(problem)?),
             }),
             store: Mutex::new(store),
+            machine: Mutex::new(machine),
             readers: Mutex::new(Vec::new()),
             follower: RwLock::new(None),
             looked: Mutex::new(None),
@@ -221,10 +225,14 @@ impl Commands {
             .clone()
     }
 
-    /// The store, for what is no operation: connections, backups and checks. No write runs while it
-    /// is held.
+    /// The store, for what is no operation: backups and checks. No write runs while it is held.
     pub fn store(&self) -> impl std::ops::DerefMut<Target = Store> + '_ {
         held(&self.store)
+    }
+
+    /// What belongs to this machine: who may connect, and the admin log. It holds up no write.
+    pub fn machine(&self) -> impl std::ops::Deref<Target = Machine> + '_ {
+        held(&self.machine)
     }
 
     /// Everything wrong with the books: the file against its log, and the memory against the file.
@@ -240,12 +248,12 @@ impl Commands {
     /// The app that a token belongs to, by the token's hash. None for one that was revoked. Notes
     /// that it was used, at most once a minute.
     pub fn connected(&self, token_hash: &str) -> Result<Option<Connected>, Problem> {
-        let found =
-            self.reading(|reading| find_connection(reading.sql, token_hash).map_err(problem))?;
+        let machine = self.machine();
+        let found = find_connection(&machine, token_hash).map_err(problem)?;
         if let Some(one) = &found {
             let now = self.clock.now().at;
             if one.last_used.is_none_or(|at| now - at >= 60) {
-                self.store().use_connection(one.id, now).map_err(problem)?;
+                machine.use_connection(one.id, now).map_err(problem)?;
             }
         }
         Ok(found)
@@ -375,9 +383,9 @@ impl Commands {
         plan: impl FnOnce(Value, &Context<'_>) -> Result<Plan, Problem>,
     ) -> Result<Value, Problem> {
         let envelope = Envelope::take(&mut input)?;
-        let request = format!("{name} {input}");
+        let asked = input.to_string();
         let mut store = held(&self.store);
-        if let Some(answer) = again(&store, &envelope, &request)? {
+        if let Some(answer) = again(&store, &envelope, &request(name, &asked))? {
             return to_value(&answer);
         }
         let now = self.clock.now();
@@ -422,7 +430,14 @@ impl Commands {
             automatic: false,
             door: caller.door.word().to_owned(),
         };
-        let act = act(now.at, caller, &envelope, request, plan.record, &effect)?;
+        let act = act(
+            now,
+            caller,
+            &envelope,
+            Some((name, asked)),
+            plan.record,
+            &effect,
+        )?;
         let applied = store
             .commit(&entry, &act, plan.changes, envelope.based_on)
             .map_err(problem)?;
@@ -485,9 +500,9 @@ impl Commands {
     fn undo_or_redo(&self, name: &str, mut input: Value, caller: Caller) -> Result<Value, Problem> {
         let undo = name == "undo";
         let envelope = Envelope::take(&mut input)?;
-        let request = format!("{name} {input}");
+        let asked = input.to_string();
         let mut store = held(&self.store);
-        if let Some(answer) = again(&store, &envelope, &request)? {
+        if let Some(answer) = again(&store, &envelope, &request(name, &asked))? {
             return to_value(&answer);
         }
         let now = self.clock.now();
@@ -571,7 +586,14 @@ impl Commands {
             answer.patch = envelope.patch.then_some(outcome.changes);
             return to_value(&answer);
         }
-        let act = act(now.at, caller, &envelope, request, record, &answer.effect)?;
+        let act = act(
+            now,
+            caller,
+            &envelope,
+            Some((name, asked)),
+            record,
+            &answer.effect,
+        )?;
         let applied = if undo {
             store.undo(id, how, &act)
         } else {
@@ -662,14 +684,7 @@ impl Commands {
                 who: Who::Owner,
             };
             let envelope = Envelope::default();
-            let act = act(
-                now.at,
-                caller,
-                &envelope,
-                String::new(),
-                plan.record,
-                &effect,
-            )?;
+            let act = act(now, caller, &envelope, None, plan.record, &effect)?;
             let applied = store
                 .commit(&entry, &act, plan.changes, None)
                 .map_err(problem)?;
@@ -741,26 +756,45 @@ impl Commands {
     }
 }
 
-/// What the log keeps about one time a change is applied.
+/// The data format of an input that is kept as the caller wrote it. An exact one (R18) has a number
+/// from 1 on.
+const AS_WRITTEN: i64 = 0;
+
+/// What a write asked, to know a retry from another write with the same key.
+fn request(name: &str, input: &str) -> String {
+    format!("{name} {input}")
+}
+
+/// What the log keeps about one time a change is applied. `asked` is the operation and its input, or
+/// nothing for what the budget does itself.
 fn act(
-    at: i64,
+    now: Now,
     caller: Caller,
     envelope: &Envelope,
-    request: String,
+    asked: Option<(&str, String)>,
     record: Option<Id>,
     effect: &Effect,
 ) -> Result<Act, Problem> {
     let effect = serde_json::to_string(effect)
         .map_err(|error| Problem::new(Code::Internal, error.to_string()))?;
+    let key = envelope.idempotency_key.clone();
     Ok(Act {
-        at,
+        at: now.at,
         connection: caller.who.connection(),
         record,
         effect: Some(effect),
-        keyed: envelope
-            .idempotency_key
-            .clone()
-            .map(|key| Keyed { key, request }),
+        keyed: Option::zip(key, asked.as_ref()).map(|(key, (name, input))| Keyed {
+            key,
+            request: request(name, input),
+        }),
+        made: asked.as_ref().map(|_| Made {
+            at: now.at,
+            on: now.today,
+        }),
+        asked: asked.map(|(_, input)| Asked {
+            input,
+            format: AS_WRITTEN,
+        }),
     })
 }
 

@@ -128,9 +128,14 @@ impl Place {
         })
     }
 
+    /// Whether there is a budget, also one that was restored and only has to take its place.
+    pub(crate) fn has_a_budget(&self) -> bool {
+        kanz_store::is_there(&self.budget())
+    }
+
     /// Refuses to go on where there is no budget file, rather than make an empty one.
     pub(crate) fn needs_a_budget(&self) -> Result<(), Problem> {
-        if self.budget().exists() {
+        if self.has_a_budget() {
             return Ok(());
         }
         Err(Problem::new(

@@ -189,7 +189,9 @@ fn one_server_has_a_data_directory() {
     ask_to_stop(&pid);
     assert!(serving.0.wait().unwrap().success());
     assert!(!kanz.file("server.json").exists());
-    assert!(!kanz.file("kanz.db-wal").exists(), "the file is whole");
+    for log in ["kanz.db-wal", "queue.db-wal"] {
+        assert!(!kanz.file(log).exists(), "the file is whole");
+    }
 }
 
 #[test]
@@ -241,12 +243,13 @@ fn a_backup_is_restored() {
     assert_ne!(kanz.ask(&["get-month"]), before);
 
     let restored = kanz.ask(&["backups", "restore", "2026-12-15"]);
-    assert_eq!(restored["connect_again"], json!(["Cut"]));
     let replaced = restored["replaced"].as_str().unwrap();
     assert!(std::path::Path::new(replaced).exists());
     assert_eq!(kanz.ask(&["get-month"]), before);
     assert_eq!(kanz.ask(&["check"])["fine"], true);
     let tokens = kanz.ask(&["tokens", "list"]);
+    // The apps are those of the machine, so they are as they were (R3).
+    assert_eq!(tokens.as_array().unwrap().len(), 2);
     for one in tokens.as_array().unwrap() {
         let stands = one["revoked"].is_null();
         assert_eq!(stands, one["id"] == kept["id"], "{one}");

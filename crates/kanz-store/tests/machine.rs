@@ -1,0 +1,502 @@
+//! `queue.db`, with what belongs to the machine, and how a budget file takes the place of another.
+//! The rules are those of `docs/architecture/sync.md`.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use kanz_store::{
+    Connected, FILE_VERSION, Here, MACHINE_FILE, Machine, REAL_NUMBERS_END, Replacement, Store,
+    StoreError, admin_log, connections, copy_before_migration, copy_file, find_connection,
+    is_there, new_file, open_here, open_to_replace,
+};
+use rusqlite::Connection;
+
+const OF_0_2_0: &str = include_str!("files/budget-0.2.0.sql");
+const WHEN: &str = "2026-12-15-1";
+
+struct Folder(tempfile::TempDir);
+
+impl Folder {
+    fn empty() -> Self {
+        Self(tempfile::tempdir().unwrap())
+    }
+
+    /// With a budget of 0.2.0, which has two more connections: of kinds that nobody knows here.
+    fn of_0_2_0() -> Self {
+        let folder = Self::empty();
+        let old = Connection::open(folder.budget()).unwrap();
+        old.execute_batch(OF_0_2_0).unwrap();
+        old.execute_batch(
+            "INSERT INTO connections VALUES (7, 'Laptop', 'device', 'hash of a device', 5, 6, NULL);
+             INSERT INTO connections VALUES (9, 'Odd', 'of tomorrow', 'hash of an odd one', 7, NULL, NULL);",
+        )
+        .unwrap();
+        folder
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+
+    fn budget(&self) -> PathBuf {
+        self.file("kanz.db")
+    }
+
+    fn open(&self) -> (Machine, Store) {
+        open_here(&self.budget(), WHEN).unwrap()
+    }
+
+    /// Every file but those of `queue.db`, with what is in it.
+    fn files(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut found = Vec::new();
+        let mut folders = vec![self.0.path().to_owned()];
+        while let Some(folder) = folders.pop() {
+            for one in std::fs::read_dir(folder).unwrap() {
+                let path = one.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if !path.display().to_string().contains(MACHINE_FILE) {
+                    let content = std::fs::read(&path).unwrap();
+                    found.push((path, content));
+                }
+            }
+        }
+        found
+    }
+}
+
+fn mode(path: &Path) -> u32 {
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// The apps in a file of 0.2.0, with the hashes of their tokens.
+fn apps_of_0_2_0(path: &Path) -> Vec<(Connected, Option<String>)> {
+    let old = Connection::open(path).unwrap();
+    let mut all = old
+        .prepare("SELECT id, name, kind, created, last_used, revoked, token_hash FROM connections ORDER BY id DESC")
+        .unwrap();
+    all.query_map([], |row| {
+        let one = Connected {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            kind: row.get(2)?,
+            created: row.get(3)?,
+            last_used: row.get(4)?,
+            revoked: row.get(5)?,
+        };
+        Ok((one, row.get(6)?))
+    })
+    .unwrap()
+    .map(Result::unwrap)
+    .collect()
+}
+
+fn contains(content: &[u8], text: &str) -> bool {
+    content
+        .windows(text.len())
+        .any(|part| part == text.as_bytes())
+}
+
+/// R3.
+#[test]
+fn every_app_and_every_line_of_the_log_moves_out_of_the_budget() {
+    let folder = Folder::of_0_2_0();
+    let before = apps_of_0_2_0(&folder.budget());
+    assert_eq!(before.len(), 5);
+    let (machine, store) = folder.open();
+    let apps: Vec<_> = before.iter().map(|(app, _)| app.clone()).collect();
+    assert_eq!(connections(&machine).unwrap(), apps);
+    for (app, hash) in &before {
+        let Some(hash) = hash else {
+            assert!(app.revoked.is_some());
+            continue;
+        };
+        let found = find_connection(&machine, hash).unwrap();
+        assert_eq!(found.as_ref(), Some(app));
+    }
+    let log = admin_log(&machine, 100).unwrap();
+    assert_eq!(log.len(), 7);
+    assert_eq!(log[1].did, "Revoked Old script");
+    assert_eq!(log[6].did, "Connected Assistant on this computer");
+    // The changes still know which app made them, for its limits.
+    let since = |app| kanz_store::log::made_since(store.connection(), app, 0).unwrap();
+    assert_eq!([since(1), since(2), since(3)], [1, 1, 1]);
+    let standing = machine.standing().unwrap();
+    assert_eq!(standing.budget.as_deref(), Some(store.identity()));
+    assert_eq!((standing.replaced, standing.seen), (0, 0));
+    assert_eq!(standing.name.len(), 16);
+}
+
+/// R3: neither the file, nor the backup from before the update, nor a copy has any of it.
+#[test]
+fn no_budget_file_has_anything_of_the_machine() {
+    let folder = Folder::of_0_2_0();
+    let apps = apps_of_0_2_0(&folder.budget());
+    let (machine, store) = folder.open();
+    copy_file(&folder.budget(), &folder.file("copy.db")).unwrap();
+    drop(store);
+    let standing = machine.standing().unwrap();
+    let mut secrets = vec![
+        standing.name,
+        standing.history,
+        "Revoked Old script".to_owned(),
+    ];
+    for (app, hash) in apps {
+        secrets.push(app.name);
+        secrets.extend(hash);
+    }
+    let backup = copy_before_migration(&folder.budget(), 3);
+    let files = folder.files();
+    for expected in [folder.budget(), folder.file("copy.db"), backup.clone()] {
+        assert!(files.iter().any(|(path, _)| *path == expected));
+    }
+    for (path, content) in &files {
+        for secret in &secrets {
+            // The bytes themselves: what was deleted may still be in a page.
+            let found = contains(content, secret);
+            assert!(!found, "{secret} is in {}", path.display());
+        }
+    }
+    // The backup is still one of 0.2.0.
+    let backup = Connection::open(backup).unwrap();
+    let left: i64 = backup
+        .query_row(
+            "SELECT (SELECT count(*) FROM connections) + (SELECT count(*) FROM admin_log)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
+fn only_the_owner_reads_the_file_of_the_machine() {
+    let folder = Folder::of_0_2_0();
+    let queue = folder.file(MACHINE_FILE);
+    let (machine, store) = folder.open();
+    machine.log_admin(1, "Something").unwrap();
+    for ending in ["", "-wal", "-shm"] {
+        let path = folder.file(&format!("{MACHINE_FILE}{ending}"));
+        assert_eq!(mode(&path), 0o600, "{}", path.display());
+    }
+    assert_eq!(mode(&copy_before_migration(&folder.budget(), 3)), 0o600);
+    drop((machine, store));
+    // One that came back from somewhere else with another mode.
+    std::fs::set_permissions(&queue, std::fs::Permissions::from_mode(0o644)).unwrap();
+    drop(folder.open());
+    assert_eq!(mode(&queue), 0o600);
+}
+
+#[test]
+fn a_file_without_its_row_counts_as_not_made() {
+    let folder = Folder::of_0_2_0();
+    // As after a crash between the tables and what goes in them.
+    let other = Folder::empty();
+    drop(other.open());
+    std::fs::copy(other.file(MACHINE_FILE), folder.file(MACHINE_FILE)).unwrap();
+    let cut = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+    cut.execute("DELETE FROM machine", []).unwrap();
+    drop(cut);
+    assert_eq!(connections(&folder.open().0).unwrap().len(), 5);
+
+    // And as after one before the tables.
+    let folder = Folder::of_0_2_0();
+    std::fs::write(folder.file(MACHINE_FILE), "").unwrap();
+    assert_eq!(connections(&folder.open().0).unwrap().len(), 5);
+}
+
+#[test]
+fn an_old_file_beside_a_machine_that_is_known_brings_no_app() {
+    let folder = Folder::empty();
+    let (machine, store) = folder.open();
+    machine
+        .add_connection("Mine", "token", "my hash", 1)
+        .unwrap();
+    let identity = store.identity().to_owned();
+    drop((machine, store));
+    std::fs::remove_file(folder.budget()).unwrap();
+    let old = Folder::of_0_2_0();
+    std::fs::copy(old.budget(), folder.budget()).unwrap();
+    let (machine, store) = folder.open();
+    let all = connections(&machine).unwrap();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].name, "Mine");
+    // It is older than identities, so it is taken for the budget that was here.
+    assert_eq!(store.identity(), identity);
+}
+
+#[test]
+fn a_machine_that_starts_again_is_the_same_one() {
+    let folder = Folder::empty();
+    let (first, store) = folder.open();
+    let standing = first.standing().unwrap();
+    assert_eq!(standing.budget.as_deref(), Some(store.identity()));
+    drop((first, store));
+    let (again, store) = folder.open();
+    assert_eq!(again.standing().unwrap(), standing);
+    let other = Folder::empty();
+    let (elsewhere, of_another) = other.open();
+    let elsewhere = elsewhere.standing().unwrap();
+    assert_ne!(elsewhere.name, standing.name);
+    assert_ne!(elsewhere.history, standing.history);
+    assert_ne!(of_another.identity(), store.identity());
+}
+
+/// R40.
+#[test]
+fn both_files_get_the_higher_count() {
+    let folder = Folder::empty();
+    let (machine, mut store) = folder.open();
+    let history = machine.standing().unwrap().history;
+    store.set_replaced(3).unwrap();
+    drop((machine, store));
+    let (machine, store) = folder.open();
+    let standing = machine.standing().unwrap();
+    assert_eq!(
+        (standing.replaced, standing.seen, store.replaced()),
+        (3, 3, 3)
+    );
+    drop((machine, store));
+
+    let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+    queue
+        .execute("UPDATE machine SET replaced = 5, seen = 8", [])
+        .unwrap();
+    let (machine, store) = folder.open();
+    let standing = machine.standing().unwrap();
+    assert_eq!(
+        (standing.replaced, standing.seen, store.replaced()),
+        (5, 8, 5)
+    );
+    assert!(standing.was_replaced(), "it was told of a higher one");
+    assert_eq!(standing.history, history, "the history is the same");
+}
+
+/// R1: the budget of a copy is written by the log alone.
+#[test]
+fn a_copy_goes_by_the_count_of_its_machine() {
+    let folder = Folder::empty();
+    drop(folder.open());
+    let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+    let follow = "UPDATE machine SET main_address = 'http://127.0.0.1:1', main_token = 'x',
+        replaced = 5, seen = 5";
+    queue.execute(follow, []).unwrap();
+    let (machine, store) = folder.open();
+    assert_eq!(store.replaced(), 0);
+    let standing = machine.standing().unwrap();
+    assert!(standing.is_copy);
+    assert_eq!(standing.replaced, 5);
+}
+
+#[test]
+fn the_budget_of_someone_else_is_another_history() {
+    let folder = Folder::empty();
+    let (machine, store) = folder.open();
+    let before = machine.standing().unwrap();
+    drop((machine, store));
+    let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+    queue
+        .execute("UPDATE machine SET replaced = 5, seen = 8", [])
+        .unwrap();
+    // It is put there by hand, and its changes were made by apps of the other machine.
+    let other = Folder::of_0_2_0();
+    let (_, theirs) = other.open();
+    std::fs::remove_file(folder.budget()).unwrap();
+    copy_file(&other.budget(), &folder.budget()).unwrap();
+    let (machine, store) = folder.open();
+    let after = machine.standing().unwrap();
+    assert_eq!(after.budget.as_deref(), Some(theirs.identity()));
+    assert_ne!(after.history, before.history);
+    assert_eq!(
+        (after.replaced, after.seen),
+        (0, 0),
+        "the counts were of another budget"
+    );
+    assert_eq!(
+        kanz_store::log::made_since(store.connection(), 1, 0).unwrap(),
+        0
+    );
+}
+
+#[test]
+fn a_machine_that_lost_its_file_gives_no_number_a_second_meaning() {
+    let folder = Folder::of_0_2_0();
+    let (machine, store) = folder.open();
+    let (before, identity) = (machine.standing().unwrap(), store.identity().to_owned());
+    drop((machine, store));
+    std::fs::remove_file(folder.file(MACHINE_FILE)).unwrap();
+    let (machine, store) = folder.open();
+    let after = machine.standing().unwrap();
+    assert_ne!(after.name, before.name);
+    assert_eq!(after.budget, Some(identity));
+    assert_eq!(connections(&machine).unwrap(), Vec::new());
+    // The next app gets the number 1, and has made nothing yet.
+    let next = machine.add_connection("New", "token", "new", 1).unwrap();
+    assert_eq!(next, 1);
+    assert_eq!(
+        kanz_store::log::made_since(store.connection(), 1, 0).unwrap(),
+        0
+    );
+}
+
+/// Makes a file with the budget of `from` and has it take the place of the one in `folder`.
+fn replace(folder: &Folder, from: &Folder) -> Option<PathBuf> {
+    let (machine, here) = open_to_replace(&folder.budget(), WHEN).unwrap();
+    drop(here);
+    let new = new_file(&folder.budget());
+    copy_file(&from.budget(), &new).unwrap();
+    let store = Store::open_copy(&new, None).unwrap();
+    let identity = store.identity().to_owned();
+    store.close().unwrap();
+    let by = Replacement {
+        identity: &identity,
+        replaced: 1,
+        at: 1,
+        did: "Restored",
+    };
+    machine.replace(&folder.budget(), &by, WHEN).unwrap()
+}
+
+/// R4.
+#[test]
+fn a_file_that_is_damaged_is_kept_with_its_log() {
+    let whole = Folder::of_0_2_0();
+    let folder = Folder::empty();
+    std::fs::write(folder.budget(), "This was a budget once.").unwrap();
+    std::fs::write(folder.file("kanz.db-wal"), "And this its log.").unwrap();
+    std::fs::write(folder.file("kanz.db-shm"), "").unwrap();
+    let refused = open_here(&folder.budget(), WHEN).err().unwrap();
+    assert!(refused.is_damage(), "{refused}");
+    assert_eq!(
+        std::fs::read(folder.budget()).unwrap(),
+        b"This was a budget once."
+    );
+
+    let kept = replace(&folder, &whole).unwrap();
+    assert_eq!(kept, folder.file("backups/replaced-2026-12-15-1.db"));
+    assert_eq!(std::fs::read(&kept).unwrap(), b"This was a budget once.");
+    let log = kept.with_file_name("replaced-2026-12-15-1.db-wal");
+    assert_eq!(std::fs::read(log).unwrap(), b"And this its log.");
+    let (_, store) = folder.open();
+    assert_eq!(store.check().unwrap().problems, Vec::<String>::new());
+    assert_eq!(store.budget().version, 17);
+}
+
+#[test]
+fn nothing_of_a_lost_budget_gets_into_the_next_one() {
+    let (whole, folder) = (Folder::of_0_2_0(), Folder::empty());
+    // The log of a file that someone removed.
+    let (_machine, store) = folder.open();
+    let sql = "INSERT INTO notes VALUES ('2026-12', 'Of the lost one')";
+    store.connection().execute(sql, []).unwrap();
+    let log = std::fs::read(folder.file("kanz.db-wal")).unwrap();
+    drop(store);
+    std::fs::remove_file(folder.budget()).unwrap();
+    std::fs::write(folder.file("kanz.db-wal"), log).unwrap();
+    assert_eq!(replace(&folder, &whole), None);
+    assert!(folder.file("backups/replaced-2026-12-15-1.db-wal").exists());
+    let (_, store) = folder.open();
+    assert_eq!(store.check().unwrap().problems, Vec::<String>::new());
+    assert_eq!(store.budget().version, 17);
+}
+
+#[test]
+fn two_that_are_replaced_in_one_second_are_both_kept() {
+    let (whole, folder) = (Folder::of_0_2_0(), Folder::empty());
+    drop(folder.open());
+    let first = replace(&folder, &whole).unwrap();
+    let second = replace(&folder, &whole).unwrap();
+    assert_ne!(first, second);
+    for (kept, version) in [(first, 0), (second, 17)] {
+        assert_eq!(Store::open(&kept).unwrap().budget().version, version);
+    }
+}
+
+#[test]
+fn a_new_file_that_was_never_decided_is_removed() {
+    let folder = Folder::of_0_2_0();
+    let new = new_file(&folder.budget());
+    assert_eq!(new, folder.file("kanz.new.db"));
+    std::fs::write(&new, "Half of a file").unwrap();
+    std::fs::write(folder.file("kanz.new.db-wal"), "And more").unwrap();
+    let (_, store) = folder.open();
+    assert_eq!(store.budget().version, 17);
+    assert!(!new.exists() && !folder.file("kanz.new.db-wal").exists());
+    // Alone it is no budget either.
+    let empty = Folder::empty();
+    std::fs::write(new_file(&empty.budget()), "Half of a file").unwrap();
+    assert!(!is_there(&empty.budget()));
+}
+
+#[test]
+fn what_can_be_read_of_a_damaged_file_is_not_lost() {
+    let folder = Folder::of_0_2_0();
+    let old = Connection::open(folder.budget()).unwrap();
+    old.execute_batch("DROP TABLE settings; DROP TABLE admin_log;")
+        .unwrap();
+    drop(old);
+    // One that wants the budget itself is refused, and makes nothing of it.
+    assert!(open_here(&folder.budget(), WHEN).is_err());
+    let (machine, here) = open_to_replace(&folder.budget(), WHEN).unwrap();
+    assert!(matches!(here, Here::Damaged));
+    assert_eq!(connections(&machine).unwrap().len(), 5);
+}
+
+#[test]
+fn a_file_that_is_not_allowed_is_not_taken_for_a_damaged_one() {
+    let folder = Folder::of_0_2_0();
+    std::fs::rename(folder.budget(), folder.file("away.db")).unwrap();
+    // A folder cannot be opened as a file, whoever asks.
+    std::fs::create_dir(folder.budget()).unwrap();
+    assert!(open_to_replace(&folder.budget(), WHEN).is_err());
+    std::fs::remove_dir(folder.budget()).unwrap();
+    std::fs::rename(folder.file("away.db"), folder.budget()).unwrap();
+    assert_eq!(connections(&folder.open().0).unwrap().len(), 5);
+}
+
+#[test]
+fn an_error_says_which_file_it_is_about() {
+    let folder = Folder::empty();
+    drop(folder.open());
+    let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+    queue.pragma_update(None, "user_version", 99).unwrap();
+    let newer = open_here(&folder.budget(), WHEN).err().unwrap();
+    assert!(matches!(newer, StoreError::OfMachine(_)));
+    assert!(
+        newer.to_string().starts_with("queue.db has version 99"),
+        "{newer}"
+    );
+    drop(queue);
+    std::fs::write(folder.file(MACHINE_FILE), "Something else").unwrap();
+    let damaged = open_here(&folder.budget(), WHEN).err().unwrap();
+    assert!(damaged.to_string().starts_with("queue.db: "), "{damaged}");
+}
+
+/// R1, R5.
+#[test]
+fn a_temporary_number_is_found_wherever_it_is() {
+    let row = |entity: &str| {
+        format!(
+            "INSERT INTO application_rows VALUES (1, 99, '{entity}', {}, NULL, NULL)",
+            REAL_NUMBERS_END + 1
+        )
+    };
+    let changes = [
+        row("transaction"),
+        row("category"),
+        row("group"),
+        row("account"),
+        "UPDATE changes SET id = 5000000000001 WHERE id = 16".to_owned(),
+        "UPDATE applications SET version = 6000000000001 WHERE version = 17".to_owned(),
+    ];
+    for change in changes {
+        let folder = Folder::of_0_2_0();
+        let (_, store) = folder.open();
+        assert!(!store.has_temporary_numbers().unwrap());
+        let sql = store.connection();
+        sql.execute_batch(&format!("PRAGMA foreign_keys = OFF; {change}"))
+            .unwrap();
+        assert!(store.has_temporary_numbers().unwrap(), "{change}");
+    }
+    assert_eq!(FILE_VERSION, 4);
+}

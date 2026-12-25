@@ -70,7 +70,8 @@ main server, also one that never heard of syncing.
      one of the new file.
   4. One transaction in `queue.db` says that `kanz.new.db` is to take the place of `kanz.db`, with
      all that this changes in the queue. **From here on it is done.**
-  5. The old file gets a second name in `backups/replaced-…`, and `kanz.new.db` is renamed over it.
+  5. The old file gets a second name in `backups/replaced-<day>-<seconds>.db`, with a `-wal` that is
+     left of a damaged one, and `kanz.new.db` is renamed over it.
      There is a `kanz.db` at every moment. Then `queue.db` says that it is finished. When
      `kanz.new.db` is gone already, this is all that is left to do.
   6. The new file is opened and served, or an `offline.db` that is made from it when changes wait.
@@ -117,6 +118,9 @@ CREATE TABLE budget (
 --   format  INTEGER         the data format of `input` (R36)
 ```
 
+An exact input comes with [#117](https://github.com/timscave/kanz/issues/117). Until then `input` is
+what the caller wrote, names and all, and its `format` is 0. The formats of R36 begin at 1.
+
 What is in the file already gets `version || '-' || at` as its stamp, so that two files of one
 budget that are migrated apart still agree.
 
@@ -125,7 +129,12 @@ Whoever opens the `kanz.db` of this machine first makes `queue.db` before `0004`
 connected apps and the admin log of `kanz.db` go into it, in one transaction with the row in
 `machine`. A `queue.db` without its row in `machine` counts as not made. A crash between the two
 loses nothing: whoever comes next finds `queue.db` and goes on with `0004`. A file that is migrated
-beside a `queue.db` that is there already, such as an old backup, brings no apps along.
+beside a `queue.db` that is there already, such as an old backup, brings no apps along. The backup
+`kanz.db.version-3` that is made before `0004` has no apps and no admin log either (R3).
+
+A `kanz.db` of another identity that somebody puts beside `queue.db` by hand is taken as the budget
+of this machine. It gets another `history`, its own count, and loses every `connection_id`. So does
+one whose `queue.db` is lost.
 
 `connection_id` in `applications` stays, for the limits of this machine. It is a number in the list
 of `queue.db`. It is null in every file that is sent, and `restore` empties it in a machine that had
@@ -138,14 +147,17 @@ no budget.
   input and with the key `<name>/<key of the caller>`. The name is that of the machine where the
   change was made, a main server or a copy. When the caller sent no key, a random text takes its
   place. No machine ever gives a change another key. Only what the budget does by itself, such as
-  interest, has none.
+  interest, has none. This is not built yet: it comes with
+  [#117](https://github.com/timscave/kanz/issues/117), and
+  [#145](https://github.com/timscave/kanz/issues/145) asks how it goes with R3.
 - **R8.** `synchronous = FULL`, in both files. A change is on the disk before it is answered and
   before the log sends it.
 
 ### `queue.db`
 
 It has migrations of its own, WAL and `synchronous = FULL`. Beside these tables it has `connections`
-and `admin_log`, as they were in `kanz.db`.
+and `admin_log`, as they were in `kanz.db`. `queue` and `numbers` come with
+[#117](https://github.com/timscave/kanz/issues/117).
 
 ```sql
 -- One row.

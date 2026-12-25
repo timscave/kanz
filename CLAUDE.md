@@ -11,7 +11,7 @@ first change.**
 | Layer | Owns | Must not know |
 |---|---|---|
 | `crates/kanz-core` | the rules: money, dates, months, targets, loans, report maths, the formatter | files, the clock, SQL, HTTP |
-| `crates/kanz-store` | the SQLite file, migrations, the change log, undo and redo | HTTP, the words shown to a person |
+| `crates/kanz-store` | the two SQLite files (the budget, and what belongs to the machine), migrations, the change log, undo and redo | HTTP, the words shown to a person |
 | `crates/kanz-ops` | what each operation asks for, checks, changes, answers and says, from the budget in memory | files, the clock, SQL, HTTP |
 | `crates/kanz-commands` | the registry: every operation once, dry runs, retries, limits, undo | HTTP, MCP |
 | `crates/kanz-wasm` | the rules in the page: the confirmed budget, the writes that wait, the shown budget | files, the clock, HTTP |

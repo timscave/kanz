@@ -433,7 +433,6 @@ pub struct Listing {
     pub text: String,
     /// From this moment on and before that one, in seconds since 1970.
     pub between: Option<(i64, i64)>,
-    pub connection: Option<Id>,
     pub limit: u32,
     pub offset: u32,
 }
@@ -456,13 +455,67 @@ impl AreaCounts {
     }
 }
 
+/// What a change is found by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Word {
+    id: Id,
+    at: i64,
+    area: Area,
+    /// What it did and why, folded.
+    search: Box<str>,
+}
+
+/// The words of every change, in memory, in the order of their numbers. A change keeps its words for
+/// good, undone or not, so there are only new ones to read from the file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Words(Vec<Word>);
+
+impl Words {
+    pub fn load(sql: &Connection) -> Result<Self> {
+        let mut words = Self::default();
+        words.catch_up(sql)?;
+        Ok(words)
+    }
+
+    /// Reads the changes made since the last time.
+    pub fn catch_up(&mut self, sql: &Connection) -> Result<()> {
+        let last = self.0.last().map_or(0, |word| word.id);
+        let mut statement = sql
+            .prepare_cached("SELECT id, at, area, search FROM changes WHERE id > ?1 ORDER BY id")?;
+        let mut rows = statement.query([last])?;
+        while let Some(row) = rows.next()? {
+            self.0.push(Word {
+                id: row.get(0)?,
+                at: row.get(1)?,
+                area: Area::read(row.get_ref(2)?.as_str().unwrap_or_default())?,
+                search: row.get(3)?,
+            });
+        }
+        Ok(())
+    }
+
+    /// Those the file has at the version this connection reads. Another one may have read later
+    /// ones.
+    fn of(&mut self, sql: &Connection) -> Result<&[Word]> {
+        self.catch_up(sql)?;
+        let newest: Option<Id> = sql
+            .prepare_cached("SELECT max(id) FROM changes")?
+            .query_row([], |row| row.get(0))?;
+        let end = self.0.partition_point(|word| Some(word.id) <= newest);
+        Ok(&self.0[..end])
+    }
+}
+
 /// Changes, newest first, with how many of each area the rest of the listing leaves.
-pub fn list(sql: &Connection, listing: &Listing) -> Result<(Vec<ChangeHead>, AreaCounts)> {
-    let read = |row: &Row<'_>, index| Area::read(row.get_ref(index)?.as_str().unwrap_or_default());
+pub fn list(
+    sql: &Connection,
+    words: &mut Words,
+    listing: &Listing,
+) -> Result<(Vec<ChangeHead>, AreaCounts)> {
     let mut counts = AreaCounts::default();
     let text = fold(&listing.text);
     let (from, to) = listing.between.unwrap_or((i64::MIN, i64::MAX));
-    if text.is_empty() && listing.connection.is_none() {
+    if text.is_empty() {
         // The index alone answers this, when there is no time in it.
         let within = match listing.between {
             Some(_) => "WHERE at >= ?1 AND at < ?2",
@@ -473,7 +526,8 @@ pub fn list(sql: &Connection, listing: &Listing) -> Result<(Vec<ChangeHead>, Are
         ))?;
         let mut rows = statement.query([from, to])?;
         while let Some(row) = rows.next()? {
-            counts.add(read(row, 0)?, row.get(1)?);
+            let area = Area::read(row.get_ref(0)?.as_str().unwrap_or_default())?;
+            counts.add(area, row.get(1)?);
         }
         let found = heads(
             sql,
@@ -489,27 +543,19 @@ pub fn list(sql: &Connection, listing: &Listing) -> Result<(Vec<ChangeHead>, Are
         )?;
         return Ok((found, counts));
     }
-    // Once over the log, for the counts and the page together.
-    let mut statement = sql.prepare_cached(
-        "SELECT id, area, search FROM changes
-         WHERE (?1 IS NULL OR connection_id = ?1) AND at >= ?2 AND at < ?3 ORDER BY id DESC",
-    )?;
-    let words = memchr::memmem::Finder::new(&text);
-    let mut rows = statement.query(params![listing.connection, from, to])?;
+    // Once over the words, for the counts and the page together.
+    let looked_for = memchr::memmem::Finder::new(&text);
+    let shown = listing.offset..listing.offset.saturating_add(listing.limit);
     let (mut seen, mut page) = (0, Vec::<Id>::new());
-    while let Some(row) = rows.next()? {
-        // SQLite's own search takes three times as long.
-        if words
-            .find(row.get_ref(2)?.as_bytes().unwrap_or_default())
-            .is_none()
-        {
+    for word in words.of(sql)?.iter().rev() {
+        let within = word.at >= from && word.at < to;
+        if !within || looked_for.find(word.search.as_bytes()).is_none() {
             continue;
         }
-        let area = read(row, 1)?;
-        counts.add(area, 1);
-        if listing.area.is_none_or(|wanted| wanted == area) {
-            if (listing.offset..listing.offset.saturating_add(listing.limit)).contains(&seen) {
-                page.push(row.get(0)?);
+        counts.add(word.area, 1);
+        if listing.area.is_none_or(|wanted| wanted == word.area) {
+            if shown.contains(&seen) {
+                page.push(word.id);
             }
             seen += 1;
         }

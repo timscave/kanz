@@ -30,6 +30,10 @@ live in `kanz-commands`.
 the version of the budget. Only the ones to show are read from the file. That is what keeps a search
 of 30 000 at about a millisecond.
 
+`list_changes` with a text looks through the **words** of every change, in memory too
+(`kanz_store::log::Words`), for the page and for the count of each area. A change keeps its words for
+good, so they are read when the budget opens, and a search reads only the ones made since.
+
 `get_change` tells what taking the change back would do by planning it. A change that hundreds of
 later ones lean on is not planned past the first 25: the choices are there, without their figures.
 

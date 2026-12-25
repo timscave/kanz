@@ -6,9 +6,10 @@ use std::sync::Arc;
 use kanz_core::{
     Account, AccountKind, Broken, Budget, Category, CategoryTarget, Change, Counts, Date,
     DateFormat, Group, Id, Line, Money, Month, Note, NumberFormat, READY_TO_ASSIGN, Settings,
-    Snapshot, TargetKind, Transaction, TransactionKind, Transfer, Weekday, from_number,
+    Snapshot, TargetKind, Transaction, TransactionKind, Transfer, Weekday, fold, from_number,
 };
-use kanz_store::{Act, Area, Entry, How, Outcome, Store, StoreError};
+use kanz_store::log::{self, AreaCounts, Listing, Words};
+use kanz_store::{Act, Area, Entry, How, Outcome, Store, StoreError, open_reader};
 use proptest::prelude::*;
 
 const CASH: Id = 1;
@@ -616,5 +617,89 @@ proptest! {
         let kept = facts(&one.budget());
         drop(one.store);
         prop_assert_eq!(facts(&Store::open(&path).unwrap().budget()), kept);
+    }
+}
+
+fn any_words() -> impl Strategy<Value = String> {
+    "[aeéÉEbB’' ]{0,8}"
+}
+
+fn any_listing() -> impl Strategy<Value = Listing> {
+    let between = proptest::option::of((0..12_i64, 0..12_i64));
+    (any_words(), any_area(), between, 0..5_u32, 0..5_u32).prop_map(
+        |(text, area, between, limit, offset)| Listing {
+            area,
+            text,
+            between,
+            limit,
+            offset,
+        },
+    )
+}
+
+fn any_area() -> impl Strategy<Value = Option<Area>> {
+    let areas = [Area::Transactions, Area::Budget, Area::Accounts];
+    proptest::option::of(proptest::sample::select(areas.to_vec()))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// The words are kept from one search to the next, and shared with a reader that is still at an
+    /// earlier version. Each search finds what looking at every change of the file finds.
+    #[test]
+    fn a_search_of_the_log_finds_what_the_file_has(
+        steps in prop::collection::vec(
+            (any_words(), proptest::option::of(any_words()), any_area(), any_listing()),
+            1..12,
+        ),
+        stays in 0..12_usize,
+    ) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("budget.db");
+        let mut store = Store::open(&path).unwrap();
+        let earlier = open_reader(&path).unwrap();
+        let mut words = Words::load(store.connection()).unwrap();
+        for (at, (did, reason, area, listing)) in steps.into_iter().enumerate() {
+            let entry = Entry {
+                area: area.unwrap_or(Area::Budget),
+                reason,
+                ..entry(&did)
+            };
+            let act = Act { at: i64::try_from(at).unwrap(), ..Act::default() };
+            store.commit(&entry, &act, Vec::new(), None).unwrap();
+            if at == stays {
+                earlier.execute_batch("BEGIN; SELECT max(id) FROM changes").unwrap();
+            }
+            for sql in [store.connection(), &earlier] {
+                let text = fold(&listing.text);
+                let (from, to) = listing.between.unwrap_or((i64::MIN, i64::MAX));
+                let mut found = log::heads(sql, "ORDER BY c.id DESC", []).unwrap();
+                found.retain(|one| {
+                    let said = match &one.reason {
+                        Some(reason) => fold(&format!("{} {reason}", one.did)),
+                        None => fold(&one.did),
+                    };
+                    said.contains(&text) && one.at >= from && one.at < to
+                });
+                let of = |area| {
+                    u32::try_from(found.iter().filter(|one| one.area == area).count()).unwrap()
+                };
+                let counts = AreaCounts {
+                    transactions: of(Area::Transactions),
+                    budget: of(Area::Budget),
+                    accounts: of(Area::Accounts),
+                };
+                found.retain(|one| listing.area.is_none_or(|area| area == one.area));
+                let page: Vec<_> = found
+                    .into_iter()
+                    .skip(listing.offset as usize)
+                    .take(listing.limit as usize)
+                    .collect();
+                prop_assert_eq!(log::list(sql, &mut words, &listing).unwrap(), (page, counts));
+            }
+        }
+        words.catch_up(store.connection()).unwrap();
+        prop_assert_eq!(words, Words::load(store.connection()).unwrap());
     }
 }

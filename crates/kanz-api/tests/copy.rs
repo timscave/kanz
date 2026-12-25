@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -113,6 +113,12 @@ fn unpacked(answer: Answer) -> Vec<u8> {
     let mut unpacked = GzDecoder::new(answer.into_body().into_reader());
     unpacked.read_to_end(&mut content).unwrap();
     content
+}
+
+/// The file it says it is of.
+fn opened(answer: &Answer) -> Option<String> {
+    let named = answer.headers().get("kanz-opened")?;
+    Some(named.to_str().unwrap().to_owned())
 }
 
 fn told(answer: Answer) -> (u16, String) {
@@ -506,6 +512,7 @@ fn a_copy_that_does_not_fit_is_refused_before_anything_is_read() {
         (&[(b, budget), (r, "0"), (r, "1")], 400, "invalid_input"),
     ];
     let version = server.commands.budget().version;
+    let named = Some(server.snapshot().1);
     for (headers, status, code) in cases {
         let expected = (*status, (*code).to_owned());
         assert_eq!(copy.told("/v1/overview", headers), expected, "{headers:?}");
@@ -521,6 +528,10 @@ fn a_copy_that_does_not_fit_is_refused_before_anything_is_read() {
             assert_eq!(told(write), expected, "{headers:?}");
             let write = copy.send("POST", "/v1/assign", headers, &assign("No"));
             assert_eq!(told(write), expected, "{headers:?}");
+        }
+        // Every one of them says which file it is of (R49).
+        for path in ["/v1/overview", "/v1/copy/file", "/v1/copy/hello"] {
+            assert_eq!(opened(&copy.get(path, headers)), named, "{headers:?}");
         }
         // A copy finds out here what is wrong.
         let hello = copy.hello_with("", headers);
@@ -569,8 +580,11 @@ fn only_a_device_of_this_budget_says_that_the_main_server_was_replaced() {
             ..copy
         };
         let headers = [("kanz-budget", &*budget), ("kanz-replaced", "1")];
-        assert_eq!(stranger.told("/v1/overview", &headers).0, 401);
-        assert_eq!(stranger.told("/v1/copy/hello", &headers).0, 401);
+        for path in ["/v1/overview", "/v1/copy/hello"] {
+            let answer = stranger.get(path, &headers);
+            // R49: it would say that a budget is there.
+            assert_eq!((answer.status().as_u16(), opened(&answer)), (401, None));
+        }
     }
     // Of another budget, of none, and one that cannot be.
     for headers in [
@@ -904,6 +918,7 @@ fn a_slow_download_holds_up_no_write_and_no_swap() {
     let server = Server::on(large);
     let (network, _) = server.open_to_devices();
     let copy = Copy::of(&server, network);
+    let another = Copy::of(&server, network);
     let slow = asked(&server, &copy, "/v1/copy/file");
     // It has no name any more, so a crash leaves nothing.
     assert!(!sending_file(server.commands.path()).exists());
@@ -920,11 +935,13 @@ fn a_slow_download_holds_up_no_write_and_no_swap() {
     server.swap(open(&other)).unwrap();
     assert!(start.elapsed() < SECOND * 2, "{:?}", start.elapsed());
 
-    // It keeps one of the 16 places for work, and each of the next ones too.
-    let many: Vec<_> = (0..15)
+    // It keeps one of the 8 places that a device has for work, and each of the next ones too.
+    let many: Vec<_> = (0..7)
         .map(|_| asked(&server, &copy, "/v1/copy/file"))
         .collect();
     assert_eq!(copy.told("/v1/overview", &[]), (503, "busy".to_owned()));
+    // Another machine has places of its own.
+    assert_eq!(another.told("/v1/overview", &[]).0, 200);
     // The owner is not asked to wait for a place.
     server.get("/v1/overview");
     drop(many);
@@ -1012,6 +1029,47 @@ fn many_logs_leave_every_place_free() {
     for log in &mut logs {
         assert_eq!(log.next().unwrap().version, end);
     }
+}
+
+/// A log has a place to read in only while a part is read, and whoever waits for one gets the next. So
+/// a device that asks for the whole log on every connection it may have keeps none from another.
+#[test]
+fn one_device_cannot_keep_the_places_of_the_logs() {
+    let (server, copy) = with_the_network();
+    let greedy = Copy::of(&server, copy.network);
+    let (version, stamp) = last(&server.commands);
+    let mut log = copy.follow(version, &stamp);
+    log.beats(1);
+    let _unread: Vec<_> = (0..40)
+        .map(|_| asked(&server, &greedy, "/v1/copy/log?after=0"))
+        .collect();
+    let over = AtomicBool::new(false);
+    let read = AtomicU32::new(0);
+    let slowest = thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                while !over.load(Ordering::Relaxed) {
+                    let answer = greedy.get("/v1/copy/log?after=0", &[]);
+                    // It has 8 places for work, and one that gets none comes again at once.
+                    if answer.status() == 200 {
+                        Follows::from(answer).until(version);
+                        read.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+        let mut slowest = Duration::ZERO;
+        for turn in 0..20 {
+            let start = Instant::now();
+            let saved = write(&server, &format!("For the other one, {turn}"));
+            assert_eq!(log.next().unwrap().version, saved);
+            slowest = slowest.max(start.elapsed());
+        }
+        over.store(true, Ordering::Relaxed);
+        slowest
+    });
+    assert!(slowest < SECOND, "{slowest:?}");
+    assert!(read.into_inner() > 0, "nobody was in its way");
 }
 
 #[test]

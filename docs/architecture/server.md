@@ -247,16 +247,19 @@ registry, so no assistant has them. What is in them, and the headers a copy send
 is in [syncing](sync.md#between-the-two-servers).
 
 - The headers are looked at in `auth::check`, after the token and before the body, and only for a
-  device on the network. They are looked at again when a write waited for a swap.
+  device on the network. They are looked at again when a write waited for a swap. The
+  refusal says with `Kanz-Opened` which file they were compared with.
 - The log wakes up for each version that is saved and reads what is new in the file. So nothing is kept
   for a copy that is slow, and nothing is missed. While it waits it does not have the file. All logs
   together have 4 places to read in, apart from the 16 for requests: each change wakes all of them, and
-  no request may be refused for that.
+  no request may be refused for that. A place is had only while a part is read, and the next one goes to
+  whoever has waited longest. So no device can keep all 4, however many logs it follows.
 - A copy that follows the log, or gets the file, keeps a server up that stops when nobody needs it
   (`Api::unused_by_anyone_for`). It does not hold up one that wants to start again, such as after an
   update (`Api::unused_except_by_copies_for`).
 - A change that cannot be read ends the log with `event: damaged` and has a line in the admin log.
 - A download lets go of the budget before its first byte, and keeps its place for work until its last.
+  It is one of the 8 of its device.
 - The system closes a connection of the network when nothing that was sent is taken for 30 seconds.
 
 ### Letting one in

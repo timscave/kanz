@@ -377,6 +377,9 @@ hello is never refused for its headers, since it is how a copy finds out. It kee
 `seen` too, when the identity is its own. It reads each header by itself, and leaves out one that it
 cannot read and a count that is too high.
 
+A refusal for one of these headers has `Kanz-Opened` with the file that they were compared with (R49).
+A 401 has none, whatever was sent with it.
+
 On the listener of this computer these routes answer 403 to everyone who has a token there.
 
 An answer counts as one of Kanz only when its body is a refusal as Kanz writes it, with one of the
@@ -453,8 +456,9 @@ data: {"version": 850, "stamp": "e07a…", "kind": "do", "at": 1797325920,
 `data` is one line. A beat comes when nothing else was sent for a second. An undo that takes later
 changes too is several applications, and the last one has the key.
 
-`effect`, `input`, `before` and `after` are the bytes that the file has. `format` is null for what has
-no input, and 0 for an input that is not exact.
+`made_at` is null for what was saved as it was made, and `made_on` too for what the budget does by
+itself. `effect`, `input`, `before` and `after` are the bytes that the file has. `format` is null for
+what has no input, and 0 for an input that is not exact.
 
 The log ends when another file is served, when the machine hears that it was replaced, when the device
 is revoked and when the server stops. The copy then says hello again, and goes on after the last
@@ -474,7 +478,9 @@ The main server writes a line in the admin log, once for each version, and `kanz
 version. A read that failed and may do the next time ends the log like any other end.
 
 The log is read in parts, up to 256 applications or about 512 KB at a time. The logs have 4 places of
-their own to read in, so they take none of the 16 for requests.
+their own to read in, so they take none of the 16 for requests. A log has one only while a part is
+read from the disk, and none while it is sent or waits. Whoever has waited longest gets the next. So a
+device with many logs can make the others wait for a moment, and keeps no place from them.
 
 - **R10.** A copy writes the log to `kanz.db` in order, each application in one transaction, with
   every number as the main server gave it, after proving the balance identity. A version that is not

@@ -4,7 +4,15 @@
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { get } from "node:http";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -115,10 +123,28 @@ function read(path: string): string {
   }
 }
 
+/**
+ * Whether the process has the lock file of the data directory open, as every server does. In a
+ * container a server may have another pid than the one it is known by here.
+ */
+function hasOpen(data: string, pid: number): boolean {
+  try {
+    const lock = statSync(join(data, "kanz.lock"), { bigint: true });
+    const files = `/proc/${pid}/fd`;
+    return readdirSync(files).some((name) => {
+      // One that was closed in the meantime is not there.
+      const file = statSync(join(files, name), { bigint: true, throwIfNoEntry: false });
+      return file?.dev === lock.dev && file.ino === lock.ino;
+    });
+  } catch {
+    return false;
+  }
+}
+
 /** Asks a server to stop, and ends it by force when it takes too long. */
-async function end(info: ServerInfo, stopMs: number): Promise<void> {
+async function end(info: ServerInfo, data: string, stopMs: number): Promise<void> {
   // Asked first: once the server is gone its pid may belong to another program.
-  if (!(await healthy(info))) return;
+  if (!(await healthy(info)) || !hasOpen(data, info.pid)) return;
   try {
     process.kill(info.pid, "SIGTERM");
     const deadline = Date.now() + stopMs;
@@ -134,11 +160,11 @@ async function end(info: ServerInfo, stopMs: number): Promise<void> {
  * stopped. `ensureServer` then starts the new one, or finds the one that another program started in
  * the meantime.
  */
-async function replace(old: ServerInfo, stopMs: number): Promise<void> {
-  await end(old, stopMs);
+async function replace(old: ServerInfo, data: string, stopMs: number): Promise<void> {
+  await end(old, data, stopMs);
   if (await healthy(old)) {
     throw new Error(
-      `Kanz ${old.version} has your budget and does not stop. Restart the computer, then open Kanz again.`,
+      `The older Kanz ${old.version} has your budget, and it cannot be stopped from here. Stop it where it runs, such as in its container. Then try again.`,
     );
   }
 }
@@ -148,14 +174,14 @@ const newer = (server: string, app: string) =>
 
 const lastWords = (log: string) => read(log).slice(-2000);
 
-function found(info: ServerInfo, owned: boolean, stopMs: number): Server {
+function found(info: ServerInfo, owned: boolean, data: string, stopMs: number): Server {
   return {
     info,
     owned,
     onExit: () => {},
     gone: () => !alive(info.pid),
     async stop() {
-      if (owned) await end(info, stopMs);
+      if (owned) await end(info, data, stopMs);
     },
   };
 }
@@ -223,19 +249,24 @@ export async function ensureServer(options: Options): Promise<Server> {
       const age = compareVersions(running.version, options.version);
       if (age > 0) throw new Error(newer(running.version, options.version));
       if (age === 0) {
-        return found(running, read(options.record) === hash(running.token), stopMs);
+        return found(running, read(options.record) === hash(running.token), options.data, stopMs);
       }
       if (Date.now() > deadline) {
         throw new Error(
           `Kanz ${running.version} has your budget and comes back when it is stopped.`,
         );
       }
-      await replace(running, stopMs);
+      await replace(running, options.data, stopMs);
     }
     const child = launch(options);
     while (!child.over) {
       const info = readServerInfo(options.data);
       if (info && info.pid === child.process.pid && (await healthy(info))) {
+        // An update puts another binary under an app that is open.
+        if (compareVersions(info.version, options.version) > 0) {
+          await terminate(child, stopMs);
+          throw new Error(newer(info.version, options.version));
+        }
         writeFileSync(options.record, `${hash(info.token)}\n`, { mode: 0o600 });
         return {
           info,

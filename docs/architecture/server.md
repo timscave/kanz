@@ -29,7 +29,14 @@ in `server.json` with their own, as numbers: 0.10.0 is newer than 0.9.0.
 | the same version | It is used. |
 | older | It is asked to stop with SIGTERM, whoever started it. It finishes the requests it has. After 5 seconds it is ended with SIGKILL. Then a server of this version is started. |
 | newer | It is left alone, and the caller says to update. |
+| older, and its process is not found here | It is left alone, and the caller says to stop it where it runs. |
 | of a version that cannot be read | It is used: nothing says that it is older. |
+
+Before the signal, the process must have `kanz.lock` of the data directory open. In a container that
+shares the folder and the network, a server can have a number that is another program here.
+
+An update can replace the binary under an app that is open. The server which that app then starts is
+newer than the app, so the app ends it and says to open Kanz again.
 
 A write is one transaction, so one that SIGKILL cuts off is not made at all. When several programs
 notice the old server at once, each asks it to stop and each starts a new one. The lock lets one of

@@ -4,11 +4,11 @@
 mod common;
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use common::{Kanz, Serving, ask_to_stop, wait};
+use common::{Kanz, Serving, ask_to_stop, ended, wait};
 use serde_json::{Value, json};
 
 const OWN: &str = env!("CARGO_PKG_VERSION");
@@ -64,7 +64,10 @@ fn write_in_two(address: &Value, title: &str) -> (String, String) {
 
 fn connect(address: &Value) -> TcpStream {
     let port = u16::try_from(address["port"].as_u64().unwrap()).unwrap();
-    TcpStream::connect(("127.0.0.1", port)).unwrap()
+    let to = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    to.set_read_timeout(Some(std::time::Duration::from_secs(20)))
+        .unwrap();
+    to
 }
 
 fn overview(kanz: &Kanz) -> Child {
@@ -79,7 +82,7 @@ fn an_older_server_gives_way_to_one_of_this_version() {
     pretend(&kanz, OLDER);
     let _background = Background(&kanz);
     kanz.ask(&["get-overview"]);
-    assert!(old.0.wait().unwrap().success(), "it was asked, not forced");
+    assert!(ended(&mut old.0).success(), "it was asked, not forced");
     let new = kanz.address();
     assert_eq!(new["version"], OWN);
     assert_ne!(new["pid"], old.0.id());
@@ -127,6 +130,53 @@ fn a_process_that_only_has_the_number_of_an_old_server_is_left_alone() {
     std::fs::remove_file(kanz.file("server.json")).unwrap();
 }
 
+/// As from a container with process numbers of its own: what answers and the file agree on a number,
+/// and here it is another program.
+#[test]
+fn a_server_whose_number_is_another_program_here_is_not_stopped() {
+    let kanz = Kanz::with_the_sample();
+    let mut other = Serving(
+        std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap(),
+    );
+    let pid = other.0.id();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let health = json!({"app": "kanz", "version": OLDER, "pid": pid}).to_string();
+        for mut asked in listener.incoming().flatten() {
+            let _ = asked.read(&mut [0; 2048]);
+            let _ = write!(
+                asked,
+                "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{health}",
+                health.len()
+            );
+        }
+    });
+    let address = json!({
+        "pid": pid, "port": port, "url": format!("http://127.0.0.1:{port}"), "token": "t",
+        "version": OLDER,
+    });
+    std::fs::write(kanz.file("server.json"), address.to_string()).unwrap();
+    let refused = kanz.run(&["get-overview"]);
+    assert_eq!(refused.code, 1, "{refused:?}");
+    assert!(
+        refused.err.contains("cannot be stopped from here"),
+        "{refused:?}"
+    );
+    assert!(runs(&mut other));
+    // The same when there is no process of that number.
+    other.0.kill().unwrap();
+    ended(&mut other.0);
+    let refused = kanz.run(&["get-overview"]);
+    assert!(
+        refused.err.contains("cannot be stopped from here"),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn many_that_notice_at_once_end_with_one_server() {
     let kanz = Kanz::with_the_sample();
@@ -135,9 +185,9 @@ fn many_that_notice_at_once_end_with_one_server() {
     let _background = Background(&kanz);
     let all: Vec<_> = (0..6).map(|_| overview(&kanz)).collect();
     for mut one in all {
-        assert!(one.wait().unwrap().success());
+        assert!(ended(&mut one).success());
     }
-    assert!(old.0.wait().unwrap().success());
+    assert!(ended(&mut old.0).success());
     let new = kanz.address();
     assert_eq!(new["version"], OWN);
     let second = kanz.run(&["serve"]);
@@ -163,7 +213,7 @@ fn a_write_that_was_running_is_finished() {
     let mut answer = String::new();
     writer.read_to_string(&mut answer).unwrap();
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
-    assert!(replacing.wait().unwrap().success());
+    assert!(ended(&mut replacing).success());
     assert_eq!(made(&kanz), ["made slowly"]);
     assert_eq!(kanz.ask(&["check"])["fine"], true);
 }
@@ -179,7 +229,7 @@ fn a_write_that_never_ends_is_not_made_and_holds_nobody_up() {
     let (first, _) = write_in_two(&address, "made never");
     writer.write_all(first.as_bytes()).unwrap();
     kanz.ask(&["get-overview"]);
-    assert!(!old.0.wait().unwrap().success(), "it was ended by force");
+    assert!(!ended(&mut old.0).success(), "it was ended by force");
     assert_eq!(kanz.address()["version"], OWN);
     assert!(made(&kanz).is_empty());
     assert_eq!(kanz.ask(&["check"])["fine"], true);

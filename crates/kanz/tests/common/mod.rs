@@ -2,7 +2,7 @@
 #![allow(dead_code, unreachable_pub)]
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -115,6 +115,16 @@ fn is_written(path: &Path, pid: u32) -> bool {
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .is_some_and(|address| address["pid"] == pid)
+}
+
+/// How a process ended. It has as long as anything else that is waited for.
+pub fn ended(process: &mut Child) -> ExitStatus {
+    let mut status = None;
+    wait(|| {
+        status = process.try_wait().unwrap();
+        status.is_some()
+    });
+    status.unwrap()
 }
 
 pub fn wait(mut until: impl FnMut() -> bool) {

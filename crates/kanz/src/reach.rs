@@ -28,6 +28,8 @@ const STARTING: Duration = Duration::from_secs(10);
 const STOPPING: Duration = Duration::from_secs(5);
 /// How long the system may take to end it by force.
 const KILLED: Duration = Duration::from_secs(1);
+/// How many older servers are replaced before giving up.
+const REPLACED: u32 = 3;
 /// How often it is looked for.
 const LOOK: Duration = Duration::from_millis(20);
 
@@ -141,6 +143,17 @@ fn newer(address: &Address) -> Problem {
     .next("Update this one. If you did already, start again what was open during the update.")
 }
 
+fn out_of_reach(old: &Address) -> Problem {
+    Problem::new(
+        Code::Refused,
+        format!(
+            "The older Kanz {} has the budget, and it cannot be stopped from here.",
+            old.version
+        ),
+    )
+    .next("Stop it where it runs, such as in its container. Then try again.")
+}
+
 /// Makes way for a server of this version: the only place where a server that something else started
 /// is stopped. Whoever calls it starts the new one, or finds the one that another process started
 /// in the meantime.
@@ -154,13 +167,18 @@ fn replace(place: &Place, old: &Address) -> Result<(), Problem> {
     };
     let pid = i32::try_from(old.pid).ok().and_then(Pid::from_raw);
     let process = match pid.map(|pid| pidfd_open(pid, PidfdFlags::empty())) {
-        None | Some(Err(Errno::SRCH)) => return Ok(()),
-        Some(opened) => opened.map_err(stays)?,
+        None | Some(Err(Errno::SRCH)) => None,
+        Some(opened) => Some(opened.map_err(stays)?),
     };
-    // Asked once more now that the process is held: from here on its number cannot become another's.
-    if place.server().as_ref() != Some(old) {
-        return Ok(());
-    }
+    // Looked at once the process is held, so a number that became another's gets no signal.
+    let Some(process) = process.filter(|_| place.is_open_in(old.pid)) else {
+        // It ended in the meantime, or its number means something else here.
+        // No test holds the first of these: it would have to end between two lines.
+        return match place.server() {
+            Some(now) if now == *old => Err(out_of_reach(old)),
+            _ => Ok(()),
+        };
+    };
     for (signal, patience) in [(Signal::TERM, STOPPING), (Signal::KILL, KILLED)] {
         match pidfd_send_signal(&process, signal) {
             Err(Errno::SRCH) => return Ok(()),
@@ -189,14 +207,22 @@ fn ended(process: &OwnedFd, patience: Duration) -> Result<bool, Errno> {
 /// The server that has the budget, started in the background when there is none, and in the place of
 /// one of an older version. It stops by itself once nobody has asked it anything for a while.
 pub(crate) fn server_or_start(place: &Place) -> Result<Address, Problem> {
-    let begun = Instant::now();
+    let mut begun = Instant::now();
+    let mut replaced = 0;
     let mut started: Option<Child> = None;
     let found = loop {
         if let Some(address) = place.server() {
             match age(&address.version) {
                 Ordering::Equal => break Ok(Some(address)),
                 Ordering::Greater => break Err(newer(&address)),
-                Ordering::Less => replace(place, &address)?,
+                // Something starts it again each time.
+                Ordering::Less if replaced == REPLACED => break Ok(None),
+                Ordering::Less => {
+                    replace(place, &address)?;
+                    replaced += 1;
+                    // The old one took its own time to stop.
+                    begun = Instant::now();
+                }
             }
         }
         if begun.elapsed() > STARTING {

@@ -1,6 +1,7 @@
 /** Against the stand-in for `kanz serve`, as real processes. */
 import { type ChildProcess, spawn } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -9,9 +10,11 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   alive,
   ensureServer,
@@ -83,6 +86,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const server of servers.splice(0)) await server.stop();
   for (const other of others.splice(0)) other.kill("SIGKILL");
   rmSync(root, { recursive: true, force: true });
@@ -209,6 +213,39 @@ describe("a server of another version", () => {
     await expect(ensure()).rejects.toThrow(/Kanz 99\.10\.0 has your budget.*open Kanz again/);
     expect(await healthy(readServerInfo(options.data) as ServerInfo)).toBe(true);
     expect(other.exitCode).toBeNull();
+  });
+
+  it("is stopped again when the app started it and it is newer", async () => {
+    // An update replaced the binary under an app that is open.
+    vi.stubEnv("KANZ_FAKE_VERSION", "99.10.0");
+    await expect(ensure()).rejects.toThrow(/Kanz 99\.10\.0 has your budget.*open Kanz again/);
+    expect(readServerInfo(options.data)).toBeNull();
+    expect(existsSync(join(options.data, "kanz.lock"))).toBe(false);
+    expect(existsSync(options.record)).toBe(false);
+  });
+
+  it("is not stopped when its pid is another program here", async () => {
+    // As from a container with pids of its own: what answers and the file agree on the number.
+    const other = spawn("sleep", ["60"]);
+    others.push(other);
+    const answering = createServer((_request, response) => {
+      response.end(JSON.stringify({ app: "kanz", version: "0.0.9", pid: other.pid }));
+    });
+    await new Promise<void>((ready) => answering.listen(0, "127.0.0.1", ready));
+    try {
+      const { port } = answering.address() as AddressInfo;
+      const info = { pid: other.pid, url: `http://127.0.0.1:${port}`, token: "t" };
+      writeFileSync(
+        join(options.data, "server.json"),
+        JSON.stringify({ ...info, version: "0.0.9" }),
+      );
+      writeFileSync(join(options.data, "kanz.lock"), "");
+      await expect(ensure()).rejects.toThrow("cannot be stopped from here");
+      expect(other.signalCode).toBeNull();
+      expect(alive(other.pid as number)).toBe(true);
+    } finally {
+      answering.close();
+    }
   });
 
   it("ends as one new server when several notice it at once", async () => {

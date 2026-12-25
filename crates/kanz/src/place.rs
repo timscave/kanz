@@ -1,7 +1,7 @@
 //! The data directory: where it is, what is in it, and who has it.
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use kanz_api::client::{Address, answers};
@@ -77,9 +77,27 @@ impl Place {
         self.address().filter(answers)
     }
 
+    fn lock_file(&self) -> PathBuf {
+        self.0.join("kanz.lock")
+    }
+
+    /// Whether the process of this number has the lock file open, as every server does. In a
+    /// container a server may have another number than the one it is known by here.
+    pub(crate) fn is_open_in(&self, pid: u32) -> bool {
+        let Ok(lock) = std::fs::metadata(self.lock_file()) else {
+            return false;
+        };
+        let Ok(open) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+            return false;
+        };
+        open.flatten()
+            .filter_map(|file| std::fs::metadata(file.path()).ok())
+            .any(|file| (file.dev(), file.ino()) == (lock.dev(), lock.ino()))
+    }
+
     /// Takes the budget. `None` when another process has it.
     pub(crate) fn try_lock(&self) -> Result<Option<Lock>, Problem> {
-        let path = self.0.join("kanz.lock");
+        let path = self.lock_file();
         let fault = |error| failed(format!("{} cannot be locked", path.display()), error);
         let file = OpenOptions::new()
             .create(true)

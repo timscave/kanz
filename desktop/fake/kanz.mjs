@@ -11,6 +11,7 @@ import {
   existsSync,
   linkSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -60,6 +61,8 @@ try {
   console.error(`another server (pid ${holder()}) has this data directory`);
   process.exit(3);
 }
+// Open as long as it runs, as the lock of the real one.
+openSync(lock, "r");
 rmSync(mine);
 if (existsSync(join(data, "slow"))) await sleep(500);
 

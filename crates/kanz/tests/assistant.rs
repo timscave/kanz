@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 
-use common::{Kanz, ask_to_stop, wait};
+use common::{Kanz, ask_to_stop, ended, wait};
 use kanz_commands::ALL;
 use serde_json::{Value, json};
 
@@ -262,7 +262,7 @@ fn an_older_server_is_replaced_under_the_assistant_and_a_newer_one_is_not() {
     };
     pretend("0.0.9");
     session.call("get_overview", json!({})).unwrap();
-    assert!(old.0.wait().unwrap().success());
+    assert!(ended(&mut old.0).success());
     let new = kanz.address();
     assert_eq!(new["version"], env!("CARGO_PKG_VERSION"));
 

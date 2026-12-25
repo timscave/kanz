@@ -36,16 +36,22 @@ define_write!(
 fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let account = account(context.budget, &input.account)?;
     let real = input.balance.read(context.format())?;
-    let has = context.budget.balance(account.id);
+    let since = interest_since(account, context)?;
+    let has = context.budget.balance(account.id) - since;
     let difference = real - has;
     if !difference.is_zero() && !input.adjust {
         return Err(Problem::new(
             Code::Differs,
             format!(
-                "It differs by {}. You have {}, and the budget has {}.",
+                "It differs by {}. You have {}, and the budget has {}{}.",
                 context.text(difference.abs()),
                 context.text(real),
-                context.text(has)
+                context.text(has),
+                if since.is_zero() {
+                    ""
+                } else {
+                    " without the interest added since"
+                }
             ),
         )
         .next("Find the missing or wrong transaction and check again, or add an adjustment."));
@@ -99,6 +105,16 @@ fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Probl
         record: Some(account.id),
         notes,
     })
+}
+
+/// The interest that the budget added for the months after the one a change was made in. Whoever
+/// looked at the balance that day did not see it (R32 in `docs/architecture/sync.md`).
+fn interest_since(account: &Account, context: &Context<'_>) -> Result<Money, Problem> {
+    if !context.made_before {
+        return Ok(Money::ZERO);
+    }
+    let added = context.select(Which::AddedInterest(account.id, context.this_month()))?;
+    Ok(added.iter().map(|one| one.amount).sum())
 }
 
 /// A loan and its account.

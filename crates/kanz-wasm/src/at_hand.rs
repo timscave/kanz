@@ -127,6 +127,8 @@ fn select(known: &Known, which: Which) -> Vec<Transaction> {
             counts_in(one, id) && one.date.month() == month && one.deleted.is_none()
         }
         Which::InAccount(account) => one.account == account && one.deleted.is_none(),
+        // Only a change that was made before asks for it, and none of the page is.
+        Which::AddedInterest(..) => false,
     };
     let mut found: Vec<_> = known.0.values().flatten().filter(fits).cloned().collect();
     found.sort_by_key(|one| std::cmp::Reverse((one.date, one.id)));

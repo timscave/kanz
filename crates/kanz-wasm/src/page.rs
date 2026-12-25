@@ -386,6 +386,7 @@ impl Page {
             budget: self.budget(),
             ledger: &ledger,
             today: self.today,
+            made_before: false,
             next_id: 0,
         };
         (read.answer)(call.input, &context).into()

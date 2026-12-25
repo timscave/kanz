@@ -44,6 +44,8 @@ struct Waiting {
     made_on: Date,
     made_at: i64,
     answer: Value,
+    /// The interest there was on the copy, up to that month.
+    interest: Vec<(String, i64)>,
 }
 
 /// The records a change made, in order.
@@ -136,6 +138,7 @@ fn make(copy: &World, steps: &[Step], done: &RefCell<BTreeSet<&'static str>>) ->
             made_on: copy.today(),
             made_at: copy.commands.clock().now().at,
             answer,
+            interest: interest_up_to(copy, copy.today()),
         });
         if interest_is_due(copy) {
             // A loan that is back, for example. The budget adds it on the next day.
@@ -153,6 +156,7 @@ fn interest_is_due(world: &World) -> bool {
         budget: &budget,
         ledger: &ledger,
         today: world.today(),
+        made_before: false,
         next_id: store.next_id(),
     };
     let mut loans = budget.loans();
@@ -169,6 +173,19 @@ fn interest(world: &World) -> BTreeSet<Id> {
         .query_map([], |row| Ok([row.get(0)?, row.get(1)?]))
         .unwrap();
     rows.flat_map(Result::unwrap).collect()
+}
+
+/// The day and the amount of the interest up to the month of a day.
+fn interest_up_to(world: &World, day: Date) -> Vec<(String, i64)> {
+    let store = world.commands.store();
+    let sql = "SELECT date, amount FROM transactions
+               WHERE kind = 'interest' AND deleted IS NULL AND date <= ?1 ORDER BY 1, 2";
+    let mut found = store.connection().prepare(sql).unwrap();
+    let last = day.month().last_day().to_string();
+    let rows = found
+        .query_map([last], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap();
+    rows.map(Result::unwrap).collect()
 }
 
 /// What each says it did, one change after the other, with the real numbers in the place of the
@@ -214,19 +231,24 @@ fn send(main: &World, waiting: &[Waiting], ahead: i32) {
         input["made_on"] = json!(one.made_on);
         input["patch"] = json!(true);
         main.go_to(one.made_on.plus_days(ahead).unwrap());
+        // A payment that comes later leaves the interest of the months since as it is (R32), so the
+        // balance of those months can be another one here.
+        let other_interest = || interest_up_to(main, one.made_on) != one.interest;
         let answer = match main.call_as(DEVICE, name, input) {
             Ok(answer) => answer,
             Err(problem) if ahead > 0 => {
                 // The interest came before it here, so it may not fit any more.
                 assert_ne!(problem.code, Code::Internal, "{name}: {problem}");
+                if problem.code == Code::Differs {
+                    assert!(other_interest(), "{problem}");
+                }
                 return;
             }
             Err(problem) => panic!("{name}: {problem}"),
         };
         let (here, there) = (made(&one.answer), made(&answer));
-        // #153.
-        if ahead > 0 && name == "reconcile" && here.len() != there.len() {
-            // The interest since is in the balance here, so it differs by that.
+        if ahead > 0 && here.len() != there.len() {
+            assert!(other_interest(), "{name}: {here:?} and {there:?}");
             return;
         }
         assert_eq!(here.len(), there.len(), "{name}");

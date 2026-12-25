@@ -46,6 +46,9 @@ pub enum Which {
     InCategory(Id, Month),
     /// The latest of an account.
     InAccount(Id),
+    /// The interest of an account for the months after one, as the budget added it by itself. Without
+    /// what a person changed since.
+    AddedInterest(Id, Month),
 }
 
 /// What an operation works from.
@@ -54,6 +57,9 @@ pub struct Context<'a> {
     pub budget: &'a Budget,
     pub ledger: &'a dyn Ledger,
     pub today: Date,
+    /// Another machine of the owner's says when it was made, and `today` is that day. The budget can
+    /// be further by now.
+    pub made_before: bool,
     /// The number the next record gets. The page takes numbers below zero.
     pub next_id: Id,
 }

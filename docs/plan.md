@@ -13,11 +13,11 @@ interface: a change is a change, whoever made it, and it can be undone.
 
 | ID | Decision |
 |---|---|
-| D1 | **One server, many clients.** `kanz serve` owns the budget. The desktop app, `kanz mcp` and the command line are clients of the same versioned HTTP API (`/v1`). The page never touches the disk or Electron for data, so it can run against a server on another machine later, and a phone app can use the same contract. |
+| D1 | **One server on each machine, many clients.** `kanz serve` owns the budget of its machine. The desktop app, `kanz mcp` and the command line are clients of the same versioned HTTP API (`/v1`), always of the server on their own machine. The page never touches the disk or Electron for data. On a second machine the server keeps a copy of the budget and talks to the main server (D16). A phone app can use the same contract. |
 | D2 | **Rust for the server, React and TypeScript for the page, Electron for the window.** Packages: AppImage and .deb. |
 | D3 | **One registry of operations.** Each operation is declared once, with its name, route, input, result and description: in `kanz-ops` when the budget in memory is enough, which is most, and in `kanz-commands` when it reads the file or the change log. The routes, the OpenAPI document, the MCP tools and the commands are made from it. Schemas come from the Rust types through `schemars`, for every door. |
 | D4 | **No login on the machine that holds the budget.** The server makes a token at each launch and writes it to `server.json`, readable by the owner only. Electron adds it to each request, so the page's code never sees it. |
-| D5 | **SQLite, one file, one writer.** WAL, `synchronous = NORMAL`. A lock file keeps one server per data directory. |
+| D5 | **SQLite, one file, one writer.** WAL, and `synchronous = FULL` from #110 on: a change is on the disk before it is answered, because another machine may have it a moment later (D18). A lock file keeps one server per data directory. |
 | D6 | **Money is an `i64` of milliunits** (a thousandth of a unit). Dates are plain calendar dates. An amount on the wire is `{"milli": 120000, "text": "120.00"}` in results and may be typed as a number or a text in inputs. |
 | D7 | **Ready to assign** in a month is what the months before left, plus the income of the month, less what is assigned in it, less what the month before overspent, less what is **held for later**: the amounts assigned in later months that their own income does not pay for. A category that ends a month below zero starts the next at zero. Ready to assign may go below zero, and says so: assigning is not refused. |
 | D8 | **The balance identity**, checked before every commit: at the end of a month, the balances of the budget accounts = Ready to assign + held for later + everything available + the transactions that still need a category. |
@@ -28,6 +28,14 @@ interface: a change is a change, whoever made it, and it can be undone.
 | D13 | **The rules run in the page too.** `kanz-core` and `kanz-ops` are compiled to WebAssembly. The page holds a `Budget`, runs the same operations on it as the server, shows a change before it is confirmed, formats amounts and reads a typed sum with the same code as the server, so no rule is written twice. The server's answer replaces the prediction. |
 | D14 | **A target's monthly amount** is what is left divided by the months left, this one included, rounded up to a whole unit. A category that is overspent is listed as overspent and not as underfunded: covering it comes first. |
 | D15 | **Today** comes from the server's clock. `KANZ_TODAY` fixes it, for tests, demos and pictures. |
+| D16 | **One main server, and copies.** The main server decides. Every other machine has a copy: the whole budget with its History, and a queue of the changes that the main server has not saved yet. The copy syncs in the background, also with the window closed. [`architecture/sync.md`](architecture/sync.md) has the files, the routes, the states and the rules of D16 to D23. |
+| D17 | **A private network, and a token for each machine.** Machines reach each other over a private network such as Tailscale, which encrypts what passes, so the server speaks plain HTTP, on a private address only. A device token is made and revoked on the main server. The network address never serves the page. |
+| D18 | **A change is queued first, and saved once.** A copy writes a change to its queue before it sends it. The change has one key, everywhere and for good, so sending it again changes nothing. A copy takes what happened from the log of the main server and never from an answer. |
+| D19 | **Offline is a second budget that is thrown away.** The queued changes are made on `offline.db`, with temporary numbers, by the same code as always. After syncing the copy goes back to the confirmed budget. The confirmed file never holds a guess. |
+| D20 | **A person settles a conflict.** What adds never conflicts. A change that replaces something which another machine changed in the meantime is set aside with what depends on it, and the person keeps one of the two. A change keeps the day it was made. |
+| D21 | **Two versions of Kanz can pause syncing, and lose nothing.** The changes that are sent have a data format with a number. While two machines have different numbers each goes on alone, and an update brings the queue to the new format. |
+| D22 | **One main server at a time.** A person promotes a copy, and nothing does it alone. A count of the replacements stops the old main server when it comes back, and a random stamp on every change shows how far two histories are the same. What only one of them has goes to the list of conflicts. |
+| D23 | **Every door.** A person in the app, an assistant over MCP and a script on the command line can each see how syncing goes, and settle conflicts, connect and disconnect as far as their token allows. Device tokens, promoting and restoring a backup are for the command line only. The assistant on the owner's own machine has no limits, unless the owner sets them. |
 
 ## Time budgets
 
@@ -68,6 +76,12 @@ One word per thing, in the interface, the API, MCP and the command line.
 | One thing that changed | Change, in History | `change`, `list_changes` | event, activity, entry |
 | Taking a change back | Undo, Redo | `undo`, `redo` | revert, rollback |
 | An app allowed to reach the budget | Connected app | `connection` | integration, client, agent |
+| The machine whose budget decides | Main server | `main` | host, master, primary |
+| The budget on another machine, with its History | Copy | `copy` | replica, clone, backup |
+| The changes a copy has not sent yet | Queue; Queued for one of them | `queued` | outbox, pending |
+| Two changes of which one can stay | Conflict | `conflict`, `list_conflicts` | merge, collision |
+| Bringing a copy and the main server together | Sync | `sync`, `get_sync` | refresh, update, replicate |
+| The budget as it was on a day, in a file | Backup | `backup` | copy, snapshot |
 
 ## Waves
 
@@ -80,7 +94,7 @@ One word per thing, in the interface, the API, MCP and the command line.
 | 4 · The app's frame | The page's skeleton and store, the shared parts, the desktop shell |
 | 5 · Screens | Every screen, compared with its mocks |
 | 6 · Finish | End to end, timing, accessibility, release 0.1.0 |
-| After 0.1.0 | Another machine as a client |
+| After 0.1.0 | Two machines: a main server and copies ([`architecture/sync.md`](architecture/sync.md)) |
 
 ## Requirements
 
@@ -117,7 +131,7 @@ requirement or what it waits for. "Web app" in the reference is the desktop app 
 | FR-W1 | One responsive web app: sidebar from 900px wide, with Ctrl K to jump to an account or a category; below it five tabs (Home, Budget, Spending, Accounts, Reports), an Add transaction button within thumb reach and 44px controls; installable; French and English; screen reader and large text | must | #26, #41, #44; the phone layout, installing and French wait |
 | FR-W2 | Home: Ready to assign and a to-do list (needs a category, overspent, targets to fund, accounts to reconcile) that opens in place, then one goal, pinned categories and the latest changes. Nothing else | must | #32 |
 | FR-W3 | History: every change, newest first, with Undo and Redo | must | #39 |
-| FR-W4 | Quick add with a keypad that adds up sums, spending or income, suggested category from the title; works offline and sends later | must | #33; adding offline waits for a phone client |
+| FR-W4 | Quick add with a keypad that adds up sums, spending or income, suggested category from the title; works offline and sends later | must | #33; offline on a second computer with #103; a phone client later |
 | FR-W5 | Settings: currency and formats, passkeys, recovery code, connected apps, export | must | #40; passkeys and the recovery code wait for a browser client |
 | FR-W6 | Reminders for overspending and accounts to reconcile | later | later |
 | FR-W7 | Spending: every transaction by day with title and category; search; recategorise and delete, each undoable | must | #13, #34 |
@@ -153,7 +167,7 @@ requirement or what it waits for. "Web app" in the reference is the desktop app 
 | FR-H2 | TypeScript web app with React and Vite; its API types are generated from the server's OpenAPI document | must | #25 |
 | FR-H3 | One binary serves the web app, the API and /mcp on one port, in one container | must | #19; MCP is over stdio and there is no container yet |
 | FR-H4 | One user: passkey sign-in and a recovery code; no members or roles | must | one user stands; sign-in waits for a browser client |
-| FR-H5 | Web app private over Tailscale; only /mcp public, behind OAuth, when cloud agents are used | must | #47, with tokens on a private network |
+| FR-H5 | Web app private over Tailscale; only /mcp public, behind OAuth, when cloud agents are used | must | #47, #102 to #105: tokens on a private network |
 | FR-H6 | Install with one container and a first-run page: passkey, recovery code, currency, date format | should | #28, #29: a package instead of a container |
 
 ### Budgeting core

@@ -493,14 +493,26 @@ impl Installed {
         installed
     }
 
-    /// Puts a file in its place, as a package does. Another process writes it: one that this process
-    /// had open for writing could not be run while a test beside this one starts a program.
+    /// Puts a file in its place, as a package does.
     fn update(&self, from: &Path) {
-        let new = self.0.with_extension("new");
+        self.copy(from);
+        self.put_in_place();
+    }
+
+    /// Copies a file beside the one that is there. Another process writes it: one that this process
+    /// had open for writing could not be run while a test beside this one starts a program.
+    fn copy(&self, from: &Path) {
         let mut install = Command::new("install");
-        let done = install.args(["-m", "755"]).arg(from).arg(&new).status();
-        assert!(done.unwrap().success());
-        std::fs::rename(new, &self.0).unwrap();
+        let done = install.args(["-m", "755"]).arg(from).arg(self.new_file());
+        assert!(done.status().unwrap().success());
+    }
+
+    fn put_in_place(&self) {
+        std::fs::rename(self.new_file(), &self.0).unwrap();
+    }
+
+    fn new_file(&self) -> PathBuf {
+        self.0.with_extension("new")
     }
 
     /// Puts a stand-in there that answers `--version` with this, and notes all it is asked.
@@ -620,10 +632,16 @@ fn an_assistant_waits_for_an_update_that_runs() {
         } else {
             std::fs::remove_file(&installed.0).unwrap();
         }
+        // The copy is large, and may take longer than an update is waited for. It is on the disk
+        // before the wait begins, as with a package: some file systems write a file out when it takes
+        // the place of another.
+        installed.copy(Path::new(env!("CARGO_BIN_EXE_kanz")));
+        let copy = std::fs::File::open(installed.new_file()).unwrap();
+        copy.sync_all().unwrap();
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 std::thread::sleep(Duration::from_millis(500));
-                installed.update(Path::new(env!("CARGO_BIN_EXE_kanz")));
+                installed.put_in_place();
             });
             overview(&mut session).unwrap();
         });

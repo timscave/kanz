@@ -4,6 +4,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use kanz_api::Api;
@@ -18,11 +19,15 @@ use tokio::signal::unix::{SignalKind, signal};
 
 use crate::network;
 use crate::place::{Lock, Place};
+use crate::program;
 use crate::settings;
 use crate::stop::{Stop, failed};
 
 /// How long a server that was started for an assistant stays without anyone asking.
 const UNUSED: Duration = Duration::from_secs(600);
+
+/// How often the service looks whether the budget is free.
+const AGAIN: Duration = Duration::from_millis(200);
 
 /// The computer's clock, on the day of `KANZ_TODAY` when that is set.
 pub(crate) fn clock() -> Result<Clock, Problem> {
@@ -109,11 +114,56 @@ pub(crate) struct Asked {
     /// Where devices reach it. Without one, `kanz.toml` may have it.
     pub(crate) network: Option<SocketAddr>,
     pub(crate) quit_when_unused: bool,
+    /// Whether systemd runs it, and how often it then looks for an update of its program.
+    pub(crate) as_service: Option<Duration>,
+}
+
+/// Takes the budget once nobody has it. The service comes back by itself, so it does not give up.
+fn wait_for(place: &Place) -> Result<Lock, Stop> {
+    let mut said = false;
+    loop {
+        if let Some(lock) = place.try_lock()? {
+            return Ok(lock);
+        }
+        if !said {
+            println!("Another Kanz has the budget. This one waits for it.");
+            said = true;
+        }
+        std::thread::sleep(AGAIN);
+    }
+}
+
+/// Ends when an update put a newer Kanz in the place of this program and nobody uses this one. Nobody
+/// may be at this computer to start it again.
+async fn updated(api: Api, every: Duration) {
+    let is_there = || async {
+        let looked = tokio::task::spawn_blocking(program::is_updated).await;
+        matches!(looked, Ok(true))
+    };
+    loop {
+        tokio::time::sleep(every).await;
+        if is_there().await {
+            // This may take days, and the file may be gone or an older one again by then.
+            api.unused_for(every).await;
+            if is_there().await {
+                return;
+            }
+        }
+    }
 }
 
 pub(crate) fn serve(place: &Place, asked_for: &Asked) -> Result<(), Stop> {
-    place.make()?;
-    let lock = place.lock()?;
+    if asked_for.as_service.is_some() {
+        // It was installed for a budget. Without one the disk may not be there yet, and an empty budget
+        // would take its place.
+        place.needs_a_budget()?;
+    } else {
+        place.make()?;
+    }
+    let lock = match asked_for.as_service {
+        Some(_) => wait_for(place)?,
+        None => place.lock()?,
+    };
     let runtime = runtime()?;
     // Before the file is there: whoever reads it may ask to stop at once.
     let asked = runtime
@@ -121,17 +171,26 @@ pub(crate) fn serve(place: &Place, asked_for: &Asked) -> Result<(), Stop> {
         .map_err(|error| failed("The signals cannot be followed", error))?;
     let settings = settings::read(place)?;
     let network = asked_for.network.or(settings.network);
-    let mut opened = open(place, lock, settings.limits, asked_for.port, &runtime)?;
+    // The address that was named comes first. The port on this computer is any that is free, and could
+    // be that very one when both are at 127.0.0.1.
     let network = network.map(|at| (at, runtime.block_on(TcpListener::bind(at))));
+    let mut opened = open(place, lock, settings.limits, asked_for.port, &runtime)?;
     opened.address.network = network
         .as_ref()
         .map(|(at, tried)| network::state(*at, tried));
     let unused = opened.api.unused_for(UNUSED);
     let quit_when_unused = asked_for.quit_when_unused;
-    let until = async move {
-        tokio::select! {
-            () = asked => {}
-            () = unused, if quit_when_unused => {}
+    let every = asked_for.as_service;
+    let update = updated(opened.api.clone(), every.unwrap_or_default());
+    let is_updated = Arc::new(AtomicBool::new(false));
+    let until = {
+        let is_updated = is_updated.clone();
+        async move {
+            tokio::select! {
+                () = asked => {}
+                () = unused, if quit_when_unused => {}
+                () = update, if every.is_some() => is_updated.store(true, Ordering::Relaxed),
+            }
         }
     };
     let file = place.address_file();
@@ -168,5 +227,12 @@ pub(crate) fn serve(place: &Place, asked_for: &Asked) -> Result<(), Stop> {
     // What was being written ends before another server may have the file.
     drop(runtime);
     drop(opened.lock);
-    served.map_err(|error| failed("The server stopped", error).into())
+    served.map_err(|error| failed("The server stopped", error))?;
+    if is_updated.load(Ordering::Relaxed) {
+        // As a failure, since systemd starts it again only then.
+        return Err(
+            Problem::refused("Kanz was updated. systemd starts the new version now.").into(),
+        );
+    }
+    Ok(())
 }

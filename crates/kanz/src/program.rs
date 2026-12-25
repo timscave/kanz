@@ -1,6 +1,7 @@
 //! The binary that a server is started from. An update may have put another file in the place of this
 //! program since it started, as under an assistant that stays open for days.
 
+use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant};
 use kanz_ops::{Code, Problem};
 use rustix::process::{Pid, PidfdFlags, Signal, getegid, geteuid, kill_process_group, pidfd_open};
 
-use crate::reach::ended;
+use crate::reach::{age, ended};
 use crate::stop::failed;
 
 /// How long an update may take to put the new file in place.
@@ -62,25 +63,61 @@ fn installed(said: &Path, own: Option<(u64, u64)>) -> Result<PathBuf, Not> {
     if own.is_some() && file_at(said) == own {
         return Ok(said.to_owned());
     }
-    // Linux adds this to the path of a file that was removed. A mount that went away it leaves out
-    // of the path instead.
-    let removed = said.as_os_str().as_bytes().strip_suffix(b" (deleted)");
-    let path = removed.map_or(said, |path| Path::new(OsStr::from_bytes(path)));
-    // Without links, so that what is looked at is what is run.
-    let Ok(path) = path.canonicalize() else {
-        return Err(Not::Yet(match removed {
-            Some(_) => gone(path),
-            None => taken_away(),
-        }));
-    };
-    if let Some(part) = open_to_others(&path, geteuid().as_raw()) {
-        return Err(Not::Usable(unsafe_at(&path, part)));
-    }
+    let path = in_its_place(said)?;
     let Some(version) = version_of(&path) else {
         return Err(Not::Yet(says_nothing(&path)));
     };
     if version != env!("CARGO_PKG_VERSION") {
         return Err(Not::Usable(updated(&version)));
+    }
+    Ok(path)
+}
+
+/// Whether an update put a newer Kanz in the place of this program since it started.
+pub(crate) fn is_updated() -> bool {
+    let Ok(said) = std::env::current_exe() else {
+        return false;
+    };
+    let own = file_at(Path::new(OWN));
+    if own.is_none() || file_at(&said) == own {
+        return false;
+    }
+    let version = in_its_place(&said).ok().and_then(|path| version_of(&path));
+    version.is_some_and(|version| age(&version) == Ordering::Greater)
+}
+
+/// The part of the path of a program that others can change. No server takes an update from there.
+pub(crate) fn who_else(program: &Path) -> Option<PathBuf> {
+    let path = program.canonicalize().ok()?;
+    open_to_others(&path, geteuid().as_raw()).map(Path::to_owned)
+}
+
+/// Whether a process was started from that path, whatever is there now.
+pub(crate) fn is_at(process: u32, path: &Path) -> bool {
+    std::fs::read_link(format!("/proc/{process}/exe"))
+        .is_ok_and(|said| before_it_went(&said) == path)
+}
+
+/// Linux adds a word to the path of a file that was removed.
+fn before_it_went(said: &Path) -> &Path {
+    let removed = said.as_os_str().as_bytes().strip_suffix(b" (deleted)");
+    removed.map_or(said, |path| Path::new(OsStr::from_bytes(path)))
+}
+
+/// The file that is now where the program `said` was, when nobody else can change it.
+fn in_its_place(said: &Path) -> Result<PathBuf, Not> {
+    // A mount that went away is left out of the path instead.
+    let path = before_it_went(said);
+    // Without links, so that what is looked at is what is run.
+    let Ok(path) = path.canonicalize() else {
+        return Err(Not::Yet(if path == said {
+            taken_away()
+        } else {
+            gone(path)
+        }));
+    };
+    if let Some(part) = open_to_others(&path, geteuid().as_raw()) {
+        return Err(Not::Usable(unsafe_at(&path, part)));
     }
     Ok(path)
 }
@@ -104,7 +141,7 @@ fn open_to_others(path: &Path, me: u32) -> Option<&Path> {
 }
 
 /// What the binary at `path` says of its version. It opens no budget for that.
-fn version_of(path: &Path) -> Option<String> {
+pub(crate) fn version_of(path: &Path) -> Option<String> {
     let mut asked = Command::new(path)
         .arg("--version")
         .stdin(Stdio::null())

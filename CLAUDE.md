@@ -41,6 +41,8 @@ first change.**
 | `scripts/secrets.sh` | gitleaks over the history (needs `gitleaks`) |
 | `scripts/release.sh X.Y.Z prepare`, `branch`, `tag` | The steps of a release: see `docs/RELEASING.md` |
 | `cargo test --workspace` | The Rust tests; the toolchain is pinned in `rust-toolchain.toml` |
+| `KANZ_REAL_SYSTEMD=1 cargo test -p kanz --test service` | The tests of `kanz service` with your own systemd, under names of their own |
+| `scripts/service-smoke.sh [binary]` | The service on a computer that starts again with nobody signed in, in a container (needs docker) |
 | `KANZ_REQUIRE_TIME_BUDGETS=1 cargo test --workspace --release --test timing` | The strict time budgets |
 | `cd ui && npm run dev` | The page with the budget of the `kanz serve` that runs |
 | `cd ui && npm run dev:mock` | The page with the sample budget, no server; every part is at `#/gallery` |

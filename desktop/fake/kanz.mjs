@@ -5,7 +5,11 @@
  * look at the shell from the other side. A file named `broken` in the data directory makes it fail to
  * start, and one named `slow` makes it late. It has the app's version, or the one in
  * `KANZ_FAKE_VERSION`.
+ *
+ * `service bring` is what the app asks of the service. The file `service.json` in the data directory
+ * says what becomes of it: `starts`, `silent` when it never answers, or `refuses`.
  */
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
@@ -28,6 +32,22 @@ const version =
 const [command, ...rest] = process.argv.slice(2);
 const at = rest.indexOf("--data-dir");
 const data = at >= 0 ? rest[at + 1] : process.env.KANZ_DATA_DIR;
+if (command === "service" && rest[0] === "bring") {
+  const read = (name) => JSON.parse(readFileSync(join(data, name), "utf8"));
+  const { does } = read("service.json");
+  if (does === "refuses") {
+    console.error(JSON.stringify({ message: "It was refused.", next: "Do this." }));
+    process.exit(1);
+  }
+  if (does === "starts") {
+    if (existsSync(join(data, "server.json"))) process.kill(read("server.json").pid, "SIGTERM");
+    while (existsSync(join(data, "kanz.lock"))) await sleep(10);
+    const args = ["serve", "--data-dir", data];
+    spawn(process.argv[1], args, { stdio: "ignore", detached: true }).unref();
+  }
+  console.log(JSON.stringify({ service: true }));
+  process.exit(0);
+}
 if (command !== "serve" || !data) {
   console.error("usage: kanz serve --data-dir <directory>");
   process.exit(2);

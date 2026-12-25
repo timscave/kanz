@@ -20,6 +20,7 @@ use tokio::task::JoinHandle;
 use crate::place::{Lock, Place};
 use crate::program;
 use crate::server;
+use crate::service;
 use crate::settings;
 use crate::stop::{Stop, exit, failed};
 
@@ -135,15 +136,18 @@ fn start(place: &Place) -> Result<Child, Problem> {
 
 /// What a server of that version is to this one. Versions are compared as numbers: 0.10.0 is newer
 /// than 0.9.0. One that cannot be read is not known to be older, so its server is left alone.
-fn age(version: &str) -> Ordering {
-    let own = Version::parse(env!("CARGO_PKG_VERSION"));
-    match (Version::parse(version), own) {
-        (Ok(version), Ok(own)) => version.cmp_precedence(&own),
+pub(crate) fn age(version: &str) -> Ordering {
+    compare(version, env!("CARGO_PKG_VERSION"))
+}
+
+pub(crate) fn compare(one: &str, other: &str) -> Ordering {
+    match (Version::parse(one), Version::parse(other)) {
+        (Ok(one), Ok(other)) => one.cmp_precedence(&other),
         _ => Ordering::Equal,
     }
 }
 
-fn newer(address: &Address) -> Problem {
+pub(crate) fn newer(address: &Address) -> Problem {
     let own = env!("CARGO_PKG_VERSION");
     Problem::new(
         Code::Refused,
@@ -168,8 +172,18 @@ fn out_of_reach(old: &Address) -> Problem {
 
 /// Makes way for a server of this version: the only place where a server that something else started
 /// is stopped. Whoever calls it starts the new one, or finds the one that another process started
-/// in the meantime.
-fn replace(place: &Place, old: &Address) -> Result<(), Problem> {
+/// in the meantime. The service is started again by systemd, and is the new one itself: `true` then.
+fn replace(place: &Place, old: &Address) -> Result<bool, Problem> {
+    if service::bring(place)? {
+        return Ok(true);
+    }
+    // Looked for first: one that nothing can take the place of goes on.
+    program::find()?;
+    end(place, old).map(|()| false)
+}
+
+/// Asks a server to stop, and ends it by force when it takes too long.
+pub(crate) fn end(place: &Place, old: &Address) -> Result<(), Problem> {
     let stays = |error: Errno| {
         let (version, pid) = (&old.version, old.pid);
         failed(
@@ -222,6 +236,8 @@ pub(crate) fn server_or_start(place: &Place) -> Result<Address, Problem> {
     let mut begun = Instant::now();
     let mut replaced = 0;
     let mut started: Option<Child> = None;
+    // Whether the service was asked for, and is waited for before anything else is started.
+    let (mut asked, mut waits) = (false, false);
     let found = loop {
         if let Some(address) = place.server() {
             match age(&address.version) {
@@ -230,9 +246,8 @@ pub(crate) fn server_or_start(place: &Place) -> Result<Address, Problem> {
                 // Something starts it again each time.
                 Ordering::Less if replaced == REPLACED => break Ok(None),
                 Ordering::Less => {
-                    // Looked for first: one that nothing can take the place of goes on.
-                    program::find()?;
-                    replace(place, &address)?;
+                    waits = replace(place, &address)?;
+                    asked |= waits;
                     replaced += 1;
                     // The old one took its own time to stop.
                     begun = Instant::now();
@@ -240,11 +255,21 @@ pub(crate) fn server_or_start(place: &Place) -> Result<Address, Problem> {
             }
         }
         if begun.elapsed() > STARTING {
-            break Ok(None);
+            if !waits {
+                break Ok(None);
+            }
+            // The service does not come. The budget can be used all the same.
+            waits = false;
+            begun = Instant::now();
         }
         match started.as_mut().map(Child::try_wait) {
-            None => {
+            None if waits => {}
+            None if !asked => {
                 place.needs_a_budget()?;
+                asked = true;
+                waits = service::bring(place)?;
+            }
+            None => {
                 started = Some(start(place)?);
             }
             // Another one has the budget: it will answer, or it is on its way out.

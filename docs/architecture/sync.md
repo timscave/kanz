@@ -15,6 +15,7 @@ corrects this file where the code turned out otherwise.
 |---|---|
 | Identity, stamps, `queue.db`, writes that are on the disk | [#110](https://github.com/timscave/kanz/issues/110) |
 | The network address, devices | [#111](https://github.com/timscave/kanz/issues/111) |
+| The service | [#113](https://github.com/timscave/kanz/issues/113) |
 | hello, the file, the log, the data format | [#114](https://github.com/timscave/kanz/issues/114) |
 | Temporary numbers, the day of a change | [#115](https://github.com/timscave/kanz/issues/115) |
 | The copy and its states | [#116](https://github.com/timscave/kanz/issues/116) |
@@ -1176,13 +1177,15 @@ Each was walked through the table above.
 ## The first time
 
 One computer has the budget, and another one is going to be the main server. Both have this version
-of Kanz or a later one, so that the file has its identity.
+of Kanz or a later one, so that the file has its identity. The guide for a person is
+[`guides/main-server.md`](../guides/main-server.md).
 
 1. On the computer with the budget: stop Kanz, make a backup with `kanz backups make`, and bring the
    file to the other machine.
 2. On the other machine, where no budget was started: `kanz backups restore <file>`. It keeps the
    identity and the count goes up. It is the main server. No connected app came along, and nothing
-   that belongs to the first computer.
+   that belongs to the first computer. Then `kanz service install`, so that it runs with nobody signed
+   in. It is refused where there is no budget: a new one would be in the way of the backup.
 3. There, turn on the network address, and run `kanz devices add laptop --to laptop.kanz`.
 4. Bring that file to the first computer, and run `kanz connect laptop.kanz`. It joins as below. Its
    connected apps stay, because they are in its own `queue.db`.

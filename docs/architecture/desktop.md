@@ -11,9 +11,12 @@ from the shell, so the page draws before the server is ready, and its first requ
 1. `server.json` in the data directory names a server. If its process is there and `GET /health`
    answers `app: kanz` with the same `pid`, that server is used. An older one is stopped first, and at
    a newer one the app says to update: see [the server](server.md#a-server-of-another-version).
-2. Otherwise the shell runs `kanz serve --data-dir <directory>` and looks for its `server.json` every
+2. Otherwise, with `service.json` in the data directory, the shell runs `kanz service bring` and waits up
+   to 10 seconds for [the service](server.md#the-service). It is never the app's own. An older one is
+   started again in the same way.
+3. Otherwise the shell runs `kanz serve --data-dir <directory>` and looks for its `server.json` every
    15 ms.
-3. Exit code 3 means that another server holds the directory: back to 1.
+4. Exit code 3 means that another server holds the directory: back to 1.
 
 After 30 seconds it gives up and says so.
 
@@ -63,7 +66,8 @@ drawn and has no Edit menu, so Ctrl Z and Ctrl Shift Z reach the page.
 ## The packages
 
 `npm run package` makes an AppImage and a .deb for x64. Both hold the binary in `resources/bin/kanz`
-and the page in `resources/ui`. The .deb also puts `kanz` on the PATH. The AppImage does not.
+and the page in `resources/ui`. The .deb also puts `kanz` on the PATH. The AppImage does not:
+[the guide](../guides/main-server.md#before-you-begin) says how to take it out.
 
 The binary needs the glibc of the machine that built it, so `package.yml` builds on the oldest
 Ubuntu that GitHub has.

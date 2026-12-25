@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# A stand-in for systemctl --user, for one unit. It keeps what systemd would in $KANZ_FAKE_SYSTEMD:
+# the unit as it was loaded, whether it is enabled, and the process. `calls` has what it was asked.
+# Without the folder it is a computer where systemd does not run.
+set -u
+at="$KANZ_FAKE_SYSTEMD"
+[ -d "$at" ] || { echo "Failed to connect to user scope bus via local transport: No medium found" >&2; exit 1; }
+if [ "$1" = supervise ]; then
+  # As Restart=on-failure does, only sooner.
+  while :; do
+    line=$(sed -n 's/^ExecStart=//p' "$at/loaded")
+    line=${line//%%/%}
+    line=${line//\$/\\\$}
+    line=${line//\`/\\\`}
+    # What was escaped with a backslash in the unit stays one word in the quotes of the shell.
+    line=${line//\\\\\$/\\\$}
+    eval "set -- $line"
+    program=${1#:}
+    shift
+    # With `slow` it is the same process that takes its time.
+    [ -e "$at/slow" ] && set -- -c 'sleep 1; exec "$@"' slow "$program" "$@" && program=bash
+    "$program" "$@" >>"$at/said" 2>&1 &
+    echo $! >"$at/pid"
+    wait $!
+    code=$?
+    rm -f "$at/pid"
+    [ -e "$at/stopping" ] || [ $code = 0 ] || [ $code = 143 ] && break
+    sleep 0.3
+  done
+  rm -f "$at/supervisor"
+  exit
+fi
+shift
+echo "$*" >>"$at/calls"
+pid() { cat "$at/pid" 2>/dev/null; }
+runs() { [ -e "$at/supervisor" ]; }
+file() { cat "$at/file" 2>/dev/null; }
+stop() {
+  touch "$at/stopping"
+  while runs; do kill "$(pid)" 2>/dev/null; sleep 0.05; done
+  rm -f "$at/stopping"
+}
+start() {
+  [ -e "$at/loaded" ] || { echo "Unit not found." >&2; exit 5; }
+  [ -e "$at/refuses" ] && { echo "Job failed." >&2; exit 1; }
+  runs && return
+  touch "$at/supervisor"
+  setsid "$0" supervise </dev/null >/dev/null 2>&1 &
+  while ! [ -s "$at/pid" ] && runs; do sleep 0.02; done
+}
+case "$1" in
+  show)
+    [ "$2" = -p ] && { echo "Version=255"; exit; }
+    [ -e "$at/loaded" ] && echo LoadState=loaded || echo LoadState=not-found
+    if [ -s "$at/pid" ]; then echo ActiveState=active; elif runs; then echo ActiveState=activating; else echo ActiveState=inactive; fi
+    echo "MainPID=$(pid || true)"
+    if ! [ -e "$at/loaded" ]; then echo UnitFileState=; elif [ -e "$at/enabled" ]; then echo UnitFileState=enabled; else echo UnitFileState=disabled; fi
+    [ -e "$at/loaded" ] && ! cmp -s "$(file)" "$at/loaded" && echo NeedDaemonReload=yes || echo NeedDaemonReload=no
+    ;;
+  daemon-reload)
+    if [ -e "$(file)" ]; then cp "$(file)" "$at/loaded"; else rm -f "$at/loaded" "$at/file"; fi
+    ;;
+  enable)
+    echo "$2" >"$at/file"
+    cp "$2" "$at/loaded"
+    touch "$at/enabled"
+    ;;
+  disable)
+    rm -f "$at/enabled"
+    [ "$2" != --now ] || stop
+    ;;
+  start) start ;;
+  stop) stop ;;
+  restart) stop; start ;;
+  reset-failed) ;;
+  *) echo "Unknown command verb $1." >&2; exit 1 ;;
+esac

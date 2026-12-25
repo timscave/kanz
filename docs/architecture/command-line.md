@@ -18,6 +18,10 @@ asks many times. That server stops after ten minutes without a request or a wind
 What happens when Kanz was updated or removed since the assistant started is in
 [the server](server.md#an-update-under-an-assistant).
 
+Both ask for [the service](server.md#the-service) where it is installed: `kanz mcp` starts it in the
+place of a server of its own, and an older one is started again by systemd. A single command that finds
+no server still does 2.
+
 `init`, `migrate`, `seed` and `backups restore` work on the file itself, under the lock.
 
 ## Commands
@@ -37,6 +41,7 @@ says what one takes.
 | `tokens create\|list\|revoke` | Tokens for scripts |
 | `connections list\|revoke\|assistant` | The apps that may connect; `assistant` lets `kanz mcp` in again |
 | `devices add NAME --to FILE`, `list`, `revoke` | Your other machines. `add` writes the file that lets one in, and prints nothing secret |
+| `service install\|status\|remove` | [The service](server.md#the-service): the server with no window and nobody signed in |
 | `export [--format json\|csv] [--to FILE]` | Everything, never over a file that is there |
 | `log [--limit N] [--admin]` | The changes, or what was done to the file and the connections |
 | `backups list\|make\|open\|restore` | The daily backups |
@@ -71,7 +76,7 @@ command.
   and cannot be undone. `export_budget` writes a file in `exports/` beside the budget and answers with
   where it is, so the budget does not go through the conversation.
 - **What it does not have**: `connect_assistant`, because one that was cut off must not let itself in
-  again, what only the command line has, like `backups restore`, and the devices: an assistant is not
+  again, what only the command line has, like `backups restore` and `service`, and the devices: an assistant is not
   told that there are any.
 - **Resources**: `budget://overview`, `budget://setup` and `budget://month/2026-12`.
 - **Prompts**: `monthly-review`, `weekly-check-in`, `clear-to-dos` and `can-i-afford`.
@@ -92,3 +97,10 @@ change log in the file keeps the door it came by.
 
 `crates/kanz/tests` runs the binary. With `crates/kanz-api/tests/api.rs` it holds the routes, the
 tools and the commands against the registry, so an operation that lacks one of them fails the build.
+`docs/parity.json` has the operations. `service`, `init`, `serve` and the like are no operations but
+tasks of the command line, so they are not in it.
+
+`tests/service.rs` has a stand-in for systemd, `tests/files/systemctl`. `KANZ_REAL_SYSTEMD=1` runs the
+same tests with the systemd of the user: each has a unit with a name of its own, a temporary data
+directory, and takes its unit away at the end. `scripts/service-smoke.sh` starts a whole computer
+again, in a container.

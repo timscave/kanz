@@ -2,10 +2,11 @@
  * Finding the `kanz serve` of a data directory, or starting one. The contract is in
  * docs/architecture/server.md.
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
+  existsSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -51,10 +52,15 @@ export interface Options {
   readonly record: string;
   readonly startMs?: number;
   readonly stopMs?: number;
+  /** How long the service may take to answer before the app starts a server of its own. */
+  readonly serviceMs?: number;
 }
 
 const START_MS = 30_000;
 const STOP_MS = 5_000;
+const SERVICE_MS = 10_000;
+/** With the restart of an old one, which may take its time to stop. */
+const BRING_MS = 60_000;
 const POLL_MS = 15;
 /** `kanz serve` found another server on the data directory. */
 const ALREADY_SERVED = 3;
@@ -155,18 +161,63 @@ async function end(info: ServerInfo, data: string, stopMs: number): Promise<void
   }
 }
 
+/** What the binary refused with `--json`, as a person reads it. */
+function inWords(said: string): string {
+  try {
+    const { message, next } = JSON.parse(said);
+    return [message, next].filter(Boolean).join(" ");
+  } catch {
+    return said.trim();
+  }
+}
+
+/**
+ * Has the service of `kanz service install` serve this data directory, in the version of the binary or
+ * a newer one. False when there is none, when it cannot start, or when another server has the
+ * directory. Only the binary knows systemd.
+ */
+async function bringService({ binary, data }: Options): Promise<boolean> {
+  if (!existsSync(join(data, "service.json"))) return false;
+  return new Promise((resolve, reject) => {
+    const args = ["service", "bring", "--json", "--data-dir", data];
+    execFile(binary, args, { timeout: BRING_MS }, (error, said, why) => {
+      if (error) {
+        const reason = inWords(why) || error.message;
+        return reject(new Error(`The service of Kanz cannot be used.\n${reason}`));
+      }
+      try {
+        resolve(JSON.parse(said).service === true);
+      } catch {
+        resolve(false);
+      }
+    });
+  });
+}
+
+/** Waits for the service to answer, and gives up after a while. */
+async function serviceAnswers({ data, serviceMs = SERVICE_MS }: Options): Promise<void> {
+  const deadline = Date.now() + serviceMs;
+  while (Date.now() < deadline) {
+    const info = readServerInfo(data);
+    if (info && (await healthy(info))) return;
+    await sleep(POLL_MS);
+  }
+}
+
 /**
  * Makes way for a server of this version: the only place where a server that something else started is
  * stopped. `ensureServer` then starts the new one, or finds the one that another program started in
- * the meantime.
+ * the meantime. The service is started again by systemd, and is the new one itself: true then.
  */
-async function replace(old: ServerInfo, data: string, stopMs: number): Promise<void> {
-  await end(old, data, stopMs);
+async function replace(old: ServerInfo, options: Options, stopMs: number): Promise<boolean> {
+  if (await bringService(options)) return true;
+  await end(old, options.data, stopMs);
   if (await healthy(old)) {
     throw new Error(
       `The older Kanz ${old.version} has your budget, and it cannot be stopped from here. Stop it where it runs, such as in its container. Then try again.`,
     );
   }
+  return false;
 }
 
 const newer = (server: string, app: string) =>
@@ -241,6 +292,7 @@ export async function ensureServer(options: Options): Promise<Server> {
   const startMs = options.startMs ?? START_MS;
   const stopMs = options.stopMs ?? STOP_MS;
   const deadline = Date.now() + startMs;
+  let askedService = false;
   /** What an attempt said when another server had the data directory. */
   let held = "";
   for (;;) {
@@ -256,7 +308,18 @@ export async function ensureServer(options: Options): Promise<Server> {
           `Kanz ${running.version} has your budget and comes back when it is stopped.`,
         );
       }
-      await replace(running, options.data, stopMs);
+      if (await replace(running, options, stopMs)) {
+        askedService = true;
+        await serviceAnswers(options);
+        continue;
+      }
+    } else if (!askedService) {
+      askedService = true;
+      if (await bringService(options)) {
+        await serviceAnswers(options);
+        // When it did not come, the app starts a server of its own: the budget can be used.
+        continue;
+      }
     }
     const child = launch(options);
     while (!child.over) {

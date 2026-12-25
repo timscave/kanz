@@ -263,6 +263,61 @@ describe("a server of another version", () => {
   });
 });
 
+describe("the service", () => {
+  const service = (does: string) =>
+    writeFileSync(join(options.data, "service.json"), JSON.stringify({ does }));
+  /** It is no child of the test, so it is stopped by its number. */
+  const stopService = async () => {
+    const info = readServerInfo(options.data);
+    if (!info) return;
+    process.kill(info.pid);
+    await expect.poll(() => alive(info.pid)).toBe(false);
+  };
+
+  it("is started when nothing runs, and closing the app leaves it running", async () => {
+    service("starts");
+    try {
+      const server = await ensure();
+      expect(server.owned).toBe(false);
+      await server.stop();
+      expect(await healthy(server.info)).toBe(true);
+      // Nor is it the app's own at the next launch.
+      const next = await ensure();
+      expect(next.info).toEqual(server.info);
+      expect(next.owned).toBe(false);
+    } finally {
+      await stopService();
+    }
+  });
+
+  it("is started again when it is older, and is not the app's own then", async () => {
+    const old = serveApart("0.0.9");
+    await expect.poll(() => readServerInfo(options.data)?.pid, { timeout: 5000 }).toBe(old.pid);
+    service("starts");
+    try {
+      const server = await ensure();
+      expect(old.exitCode).toBe(0);
+      expect(server.info.version).toBe(version);
+      expect(server.owned).toBe(false);
+      await server.stop();
+      expect(await healthy(server.info)).toBe(true);
+    } finally {
+      await stopService();
+    }
+  });
+
+  it("does not keep the budget closed when it never answers", async () => {
+    service("silent");
+    const server = await ensure({ serviceMs: 100 });
+    expect(server.owned).toBe(true);
+  });
+
+  it("says why when it is refused", async () => {
+    service("refuses");
+    await expect(ensure()).rejects.toThrow("It was refused. Do this.");
+  });
+});
+
 describe("server.json", () => {
   const write = (info: unknown) =>
     writeFileSync(

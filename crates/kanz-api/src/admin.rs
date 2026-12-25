@@ -2,14 +2,14 @@
 
 use std::io::{Cursor, Write};
 
-use axum::extract::{RawQuery, State as Extract};
+use axum::extract::{Extension, RawQuery};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::response::{IntoResponse, Response};
 use kanz_commands::export;
 use kanz_ops::{Code, Problem};
 use zip::write::SimpleFileOptions;
 
-use crate::State;
+use crate::file::Taken;
 use crate::refusal::Refusal;
 
 /// The CSV files in one archive.
@@ -25,7 +25,7 @@ fn archive(files: Vec<(&'static str, Vec<u8>)>) -> zip::result::ZipResult<Vec<u8
 
 /// `GET /v1/admin/export?format=json` or `csv`.
 pub(crate) async fn export(
-    Extract(state): Extract<State>,
+    Extension(file): Extension<Taken>,
     RawQuery(query): RawQuery,
 ) -> Result<Response, Refusal> {
     let csv = match query.as_deref() {
@@ -35,7 +35,7 @@ pub(crate) async fn export(
             return Err(Problem::invalid("The format is json or csv.").into());
         }
     };
-    let (content, today) = state
+    let (content, today) = file
         .run(move |commands| {
             let content = if csv {
                 archive(export::csv(commands)?)

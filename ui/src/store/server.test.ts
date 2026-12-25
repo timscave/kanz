@@ -75,3 +75,18 @@ test("a new day is told, and a restart ends the stream", () => {
   expect(heard.restart).toHaveBeenCalledOnce();
   expect(latest().readyState).toBe(Stream.CLOSED);
 });
+
+test("a stream says which file its snapshot was of, also when it is opened again", async () => {
+  const answer = () => new Response("{}", { headers: { "kanz-opened": "a1" } });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => answer()),
+  );
+  await httpServer.snapshot();
+  httpServer.follow(7, follower());
+  expect(latest().address).toBe("/v1/events?after=7&opened=a1");
+  latest().send("change", '{"version":8}', "8");
+  latest().fail();
+  vi.advanceTimersByTime(250);
+  expect(latest().address).toBe("/v1/events?after=8&opened=a1");
+});

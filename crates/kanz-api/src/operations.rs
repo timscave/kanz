@@ -1,7 +1,7 @@
 //! One route for each operation of the registry, and for each of the owner's own.
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Extension, RawPathParams, RawQuery, State as Extract};
+use axum::extract::{Extension, RawPathParams, RawQuery};
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
@@ -11,6 +11,7 @@ use kanz_ops::{Definition, Method, Problem};
 use serde_json::Value;
 
 use crate::State;
+use crate::file::Taken;
 use crate::input::Fields;
 use crate::refusal::Refusal;
 
@@ -27,7 +28,7 @@ fn made(
     run: impl Fn(Value, &Commands, Caller) -> Result<Value, Problem> + Copy + Send + Sync + 'static,
 ) -> MethodRouter<State> {
     let fields = Fields::of(schema);
-    let answer = async move |Extract(state): Extract<State>,
+    let answer = async move |Extension(file): Extension<Taken>,
                              Extension(caller): Extension<Caller>,
                              path: RawPathParams,
                              RawQuery(query): RawQuery,
@@ -40,7 +41,7 @@ fn made(
             .iter()
             .map(|(name, value)| (name.to_owned(), value.to_owned()));
         let input = fields.read(&body, query.into_iter().chain(path))?;
-        Ok(state
+        Ok(file
             .run(move |commands| json(&run(input, commands, caller)?))
             .await?)
     };

@@ -121,7 +121,7 @@ systemd.
   program could not open a budget that a newer one brought to its version.
 - **An update that nobody notices.** The service looks every minute whether a newer binary is at its
   path. Once nobody asked it anything on this computer or the network for a minute, and no window
-  follows it, it looks again, since that can take days. When the newer one is still there, it ends with
+  follows it, it looks again, since that can take days. A copy that only follows the log does not count. When the newer one is still there, it ends with
   code 1 and systemd starts it. A binary that others can change is not taken.
 - **Never two.** Every server takes `kanz.lock`. The service waits for it where another `kanz serve`
   ends with code 3, so it comes when an app or a command lets go. `kanz service install` asks a server

@@ -5,6 +5,8 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -854,6 +856,51 @@ fn the_service_ends_for_an_update_once_nobody_uses_it() {
         "systemd starts it again"
     );
     assert!(computer.address().is_none());
+}
+
+/// Another machine that keeps a copy follows the log all day. It connects again by itself, so the main
+/// server does not wait for it with an update. The computer has no app and no command open.
+#[test]
+fn the_service_ends_for_an_update_while_a_copy_follows_the_log() {
+    let computer = Computer::new();
+    let port = port();
+    let network = format!("[network]\nhost = \"127.0.0.1\"\nport = {port}\nallow_remote = true\n");
+    std::fs::write(computer.data.join("kanz.toml"), network).unwrap();
+    let old = binary_of(&older());
+    put(&computer.program, &old);
+    let args = ["serve", "--as-service", "--look-every", "1"];
+    let mut command = computer.command_of(&computer.program, &args);
+    let mut serving = Serving(command.stdout(Stdio::null()).spawn().unwrap());
+    wait(|| computer.address().is_some());
+    let file = computer.top().join("laptop.kanz");
+    let add = ["devices", "add", "Laptop", "--to", file.to_str().unwrap()];
+    assert_eq!(computer.run_of(&old, &add).code, 0);
+    let laptop: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+
+    let mut log = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let token = laptop["token"].as_str().unwrap();
+    let asks = format!(
+        "GET /v1/copy/log?after=0 HTTP/1.1\r\nhost: kanz\r\nauthorization: Bearer {token}\r\n\r\n"
+    );
+    log.write_all(asks.as_bytes()).unwrap();
+    let mut lines = BufReader::new(log).lines();
+    assert!(lines.next().unwrap().unwrap().contains(" 200 "));
+    let mut beats = |many: usize| {
+        let said = lines.by_ref().map_while(Result::ok);
+        said.filter(|line| line == ": beat").take(many).count()
+    };
+    // Without an update it goes on, though nobody else asks for anything.
+    assert_eq!(beats(3), 3);
+    assert!(serving.0.try_wait().unwrap().is_none());
+    put(&computer.program, &binary_of(OWN));
+    // The copy is there until the end, and is told by the end of its log.
+    let more = beats(20);
+    assert!((1..20).contains(&more), "{more} beats after the update");
+    assert_eq!(
+        ended(&mut serving.0).code(),
+        Some(1),
+        "systemd starts it again"
+    );
 }
 
 /// A program that ends between writing the unit and having systemd read it, or that systemd refuses:

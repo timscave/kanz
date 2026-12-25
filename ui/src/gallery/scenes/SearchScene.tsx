@@ -38,12 +38,6 @@ export function SearchScene() {
           figure: balance,
         })),
     },
-    {
-      title: "Payees",
-      hits: starts("Café du coin", text)
-        ? [{ id: "payee", name: "Café du coin", words: "2 transactions this month" }]
-        : [],
-    },
   ];
   return (
     <SearchDialog

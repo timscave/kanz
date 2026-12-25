@@ -11,32 +11,30 @@ pub struct Row {
     pub date: Date,
     pub id: Id,
     pub account: Id,
-    pub payee: Option<Id>,
     /// The account on the other side of a transfer.
     pub transfer: Option<Id>,
     pub amount: Money,
     pub deleted: bool,
     pub categories: Box<[Id]>,
-    /// The memos, folded.
-    pub memo: Box<str>,
+    /// The title and the notes of the parts, folded.
+    pub words: Box<str>,
 }
 
 impl Row {
     fn of(transaction: &Transaction) -> Self {
-        let mut memo = fold(&transaction.memo);
+        let mut words = fold(&transaction.title);
         for line in transaction
             .lines
             .iter()
             .filter(|line| !line.memo.is_empty())
         {
-            memo.push('\n');
-            memo.push_str(&fold(&line.memo));
+            words.push('\n');
+            words.push_str(&fold(&line.memo));
         }
         Self {
             date: transaction.date,
             id: transaction.id,
             account: transaction.account,
-            payee: transaction.payee,
             transfer: transaction.transfer.map(|other| other.account),
             amount: transaction.amount,
             deleted: transaction.deleted.is_some(),
@@ -49,7 +47,7 @@ impl Row {
                     Counts::Uncategorised => None,
                 })
                 .collect(),
-            memo: memo.into(),
+            words: words.into(),
         }
     }
 }

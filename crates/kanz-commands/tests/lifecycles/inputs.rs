@@ -87,12 +87,6 @@ impl<'a> Inputs<'a> {
         }
     }
 
-    fn payee(&self) -> Value {
-        let budget = self.world.commands.budget();
-        let ids: Vec<_> = budget.payees().map(|one| one.id).collect();
-        self.existing(&ids, "Shop")
-    }
-
     fn transaction(&self) -> Value {
         let store = self.world.commands.store();
         let mut ids = store
@@ -191,10 +185,7 @@ impl<'a> Inputs<'a> {
             "add_transaction" => {
                 input = json!({"amount": self.amount(), "account": self.account()});
                 self.some(&mut input, 4, "direction", |_| json!("received"));
-                self.some(&mut input, 2, "payee", |s| match s.roll(3) {
-                    0 => s.payee(),
-                    _ => s.name(),
-                });
+                self.some(&mut input, 2, "title", Self::name);
                 self.some(&mut input, 2, "category", |s| match s.roll(4) {
                     0 => Value::Null,
                     _ => s.place(),
@@ -212,14 +203,11 @@ impl<'a> Inputs<'a> {
                     json!(s.one(&["spent", "received"]))
                 });
                 self.some(&mut input, 5, "account", Self::account);
-                self.some(&mut input, 5, "payee", |s| {
-                    s.one(&[Value::Null, s.name(), s.payee()])
-                });
                 self.some(&mut input, 4, "category", |s| {
                     s.one(&[Value::Null, s.place(), s.place()])
                 });
                 self.some(&mut input, 4, "date", |s| json!(s.date()));
-                self.some(&mut input, 4, "memo", Self::name);
+                self.some(&mut input, 4, "title", |s| s.one(&[json!(""), s.name()]));
                 if self.rarely(8) {
                     input["amount"] = json!(10);
                     input["splits"] = self.splits();
@@ -358,10 +346,9 @@ impl<'a> Inputs<'a> {
     }
 
     fn setup(&self) -> Value {
-        let what = self.one(&["category", "payee", "account", "group"]);
+        let what = self.one(&["category", "account", "group"]);
         let target = match what {
             "category" => self.category(),
-            "payee" => self.payee(),
             "account" => self.account(),
             _ => self.group(),
         };
@@ -369,7 +356,6 @@ impl<'a> Inputs<'a> {
             "category" => self.one(&[
                 "add", "delete", "merge", "hide", "show", "move", "rename", "recolour",
             ]),
-            "payee" => self.one(&["add", "merge", "delete", "rename", "hide", "show", "move"]),
             "account" => self.one(&[
                 "add", "close", "reopen", "delete", "rename", "move", "close", "hide",
             ]),
@@ -401,7 +387,6 @@ impl<'a> Inputs<'a> {
             }
             ("recolour", _) => input["colour"] = json!(self.one(&["#0C787C", "blue"])),
             ("delete" | "merge", "category") => self.some(&mut input, 2, "into", Self::category),
-            ("delete" | "merge", "payee") => self.some(&mut input, 2, "into", Self::payee),
             ("delete", "group") => self.some(&mut input, 2, "into", Self::group),
             _ => {}
         }

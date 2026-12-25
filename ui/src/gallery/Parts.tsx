@@ -26,6 +26,7 @@ import { Says } from "../parts/Says";
 import { Select } from "../parts/Select";
 import { Square } from "../parts/Square";
 import { Strip } from "../parts/Strip";
+import { SuggestField } from "../parts/SuggestField";
 import { GoalTrack, Track, TrackWords } from "../parts/Track";
 import { HUES } from "../parts/types";
 import { amount, categories, stripParts, totals, transactions } from "./sample";
@@ -62,7 +63,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
   const [on, setOn] = useState(true);
   const [folded, setFolded] = useState(false);
   const [category, setCategory] = useState<string | number>("Groceries");
-  const [payee, setPayee] = useState<string>();
+  const [title, setTitle] = useState("");
   const [month, setMonth] = useState<string>();
   const [terms, setTerms] = useState(NO_TERMS);
   const [selected, setSelected] = useState("Eating out");
@@ -112,7 +113,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
               words="3 transactions"
               lines={transactions.slice(0, 3).map((one) => ({
                 id: one.id,
-                name: one.payee,
+                name: one.title,
                 words: one.account,
                 figure: one.amount.text,
               }))}
@@ -135,7 +136,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
       <Bar
         actions={
           <>
-            <SearchField label="Search payee, memo or category" value={text} onChange={setText} />
+            <SearchField label="Search title, note or category" value={text} onChange={setText} />
             <Select
               look="bar"
               label="Category"
@@ -202,21 +203,19 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
       </Section>
       <Section name="Fields">
         <div className="gallery-fields">
-          <TextField label="Memo" value={text} placeholder="Optional" onChange={setText} />
+          <TextField label="Note" value={text} placeholder="Optional" onChange={setText} />
           <TextField label="Name" value="" error="Give it a name." onChange={() => {}} />
           <TextField label="Not now" value="Cash" disabled onChange={() => {}} />
           <AmountField label="Amount" value={sum} unit="MAD" onChange={setSum} />
           <DateField label="Date" value={date} text={date} onChange={setDate} />
           <Select label="Category" options={OPTIONS} value={category} onChange={setCategory} />
           <Select label="Nothing yet" options={OPTIONS} value={null} onChange={setCategory} />
-          <Select
-            label="Payee"
-            options={[{ id: "Taxi", name: "Taxi" }]}
-            value={payee ?? null}
-            newName={payee}
-            onChange={(id) => setPayee(String(id))}
-            onNew={setPayee}
-            newWords={(typed) => `Add “${typed}” as a new payee`}
+          <SuggestField
+            label="Title"
+            options={[{ id: "Taxi", name: "Taxi", words: "usually Taxi and bus" }]}
+            value={title}
+            placeholder="Optional"
+            onChange={setTitle}
           />
         </div>
         <AmountField look="big" label="Amount" value={sum} unit="MAD" onChange={setSum} />

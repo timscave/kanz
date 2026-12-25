@@ -86,13 +86,6 @@ pub struct Category {
     pub note: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Payee {
-    pub id: Id,
-    pub name: String,
-    pub hidden: bool,
-}
-
 texts! {
     TargetKind {
         Monthly,
@@ -227,8 +220,8 @@ pub struct Transaction {
     pub id: Id,
     pub date: Date,
     pub account: Id,
-    pub payee: Option<Id>,
-    pub memo: String,
+    /// What it is called, in the words of the person. Empty when nothing was typed.
+    pub title: String,
     /// Below zero when money leaves the account.
     pub amount: Money,
     pub kind: TransactionKind,
@@ -361,7 +354,6 @@ records! {
     Account Account, |account| account.id;
     Group Group, |group| group.id;
     Category Category, |category| category.id;
-    Payee Payee, |payee| payee.id;
     Loan Loan, |loan| loan.account;
     Target CategoryTarget, |target| target.category;
     Assignment Assignment, |assignment| Assignment::id(assignment.category, assignment.month);

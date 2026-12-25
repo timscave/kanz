@@ -92,10 +92,10 @@ requirement or what it waits for. "Web app" in the reference is the desktop app 
 | ID | Requirement | Priority | Where |
 |---|---|---|---|
 | FR-M1 | MCP server with rmcp: Streamable HTTP with OAuth 2.1 for cloud agents, stdio for agents on the same machine | must | #21; over HTTP with OAuth waits for a phone or cloud client |
-| FR-M2 | Twenty-two intent-level operations; payee, category and account names are fuzzy-matched; ambiguity returns the candidates | must | #11, #12 |
+| FR-M2 | Twenty-two intent-level operations; category and account names are fuzzy-matched; ambiguity returns the candidates | must | #11, #12 |
 | FR-M3 | Every write returns what it did, its effect on balances, Available and Ready to Assign, and how to undo it | must | #11 |
 | FR-M4 | Every write accepts dry_run and an idempotency key | must | #11 |
-| FR-M5 | Text from outside (memos, payees, imported descriptions) is returned in marked data fields | must | #21 |
+| FR-M5 | Text from outside (titles, notes, imported descriptions) is returned in marked data fields | must | #21 |
 | FR-M6 | Agents are invisible in the app: no agent screens, labels or approvals; their changes are ordinary changes in History | must | #21, #39 |
 | FR-M7 | Resources for the overview, a month and the setup; prompts for monthly review, weekly check-in, clearing to-dos, can I afford | should | #21 |
 | FR-M8 | explain: break any computed number into the transactions and assignments behind it | should | #12 |
@@ -117,10 +117,10 @@ requirement or what it waits for. "Web app" in the reference is the desktop app 
 | FR-W1 | One responsive web app: sidebar from 900px wide, with Ctrl K to jump to an account or a category; below it five tabs (Home, Budget, Spending, Accounts, Reports), an Add transaction button within thumb reach and 44px controls; installable; French and English; screen reader and large text | must | #26, #41, #44; the phone layout, installing and French wait |
 | FR-W2 | Home: Ready to assign and a to-do list (needs a category, overspent, targets to fund, accounts to reconcile) that opens in place, then one goal, pinned categories and the latest changes. Nothing else | must | #32 |
 | FR-W3 | History: every change, newest first, with Undo and Redo | must | #39 |
-| FR-W4 | Quick add with a keypad that adds up sums, spending or income, suggested category from the payee; works offline and sends later | must | #33; adding offline waits for a phone client |
+| FR-W4 | Quick add with a keypad that adds up sums, spending or income, suggested category from the title; works offline and sends later | must | #33; adding offline waits for a phone client |
 | FR-W5 | Settings: currency and formats, passkeys, recovery code, connected apps, export | must | #40; passkeys and the recovery code wait for a browser client |
 | FR-W6 | Reminders for overspending and accounts to reconcile | later | later |
-| FR-W7 | Spending: every transaction by day with category and memo; search; recategorise and delete, each undoable | must | #13, #34 |
+| FR-W7 | Spending: every transaction by day with title and category; search; recategorise and delete, each undoable | must | #13, #34 |
 | FR-W8 | Reports: one spending explorer that drills from all spending to a group, a category and its transactions, with a monthly trend and average at each level; income against spending | should | #8, #17, #38 |
 | FR-W9 | Budget: tabs for overspent, underfunded and money available; a category opens in place under its row, with a status line; Undo and Redo beside the title | must | #30, #31 |
 
@@ -189,9 +189,9 @@ requirement or what it waits for. "Web app" in the reference is the desktop app 
 | FR-T1 | Monthly, yearly and by-date spending targets, set aside or refill, with needed, underfunded and on-track status | must | #6, #14 |
 | FR-T2 | Savings-balance and monthly-savings targets | later | later |
 | FR-X1 | Transactions with splits and transfers; search and filter; bulk edit | must | #9, #13, #34 |
-| FR-X2 | Payees: rename, merge, suggested category from history | must | #13, #15, #40 |
+| FR-X2 | One title for each transaction, in the person's words, with a suggested category from history | must | #13, #40, #95 |
 | FR-X3 | Recurring transactions created when due | later | later |
-| FR-R1 | Spending by category, group or payee over a date range | must | #8, #17, #38 |
+| FR-R1 | Spending by category or group over a date range | must | #8, #17, #38 |
 | FR-R2 | Income vs expense, net worth, age of money | later | income against spending in #17 and #38; net worth and age of money later |
 | FR-E1 | Export everything as JSON and CSV | should | #22 |
 | FR-N1 | Money as integer milliunits; dates as plain calendar dates; budget rules in one pure, fully tested crate | must | #4 |

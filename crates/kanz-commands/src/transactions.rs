@@ -4,7 +4,7 @@ use kanz_core::{
     Date, Id, Money, Month, NumberFormat, fold, month_and_year, month_in_year, read_amount,
 };
 use kanz_ops::views::TransactionView;
-use kanz_ops::{Amount, Code, Named, Problem, account, category, group, payee};
+use kanz_ops::{Amount, Code, Named, Problem, account, category, group};
 use kanz_store::{TRANSACTION, read_transactions};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,7 @@ pub struct FindTransactionsInput {
     /// One transaction by its number, deleted or not and in any account. Nothing else is looked at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transaction: Option<Id>,
-    /// A part of a payee, a category, an account or a memo, or an amount.
+    /// A part of a title, a note, a category or an account, or an amount.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
     /// Every account of the budget when left out. A loan has to be named.
@@ -41,8 +41,6 @@ pub struct FindTransactionsInput {
     /// Any category of this group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<Named>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub payee: Option<Named>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub month: Option<Month>,
     /// From this day on.
@@ -93,7 +91,6 @@ pub struct Found {
 /// A text looked for: the records whose names have it, and what it is itself.
 struct Text {
     folded: String,
-    payees: Vec<Id>,
     accounts: Vec<Id>,
     categories: Vec<Id>,
     amount: Option<Money>,
@@ -107,12 +104,6 @@ impl Text {
         }
         let budget = reading.context.budget;
         let has = |name: &str| fold(name).contains(&folded);
-        let mut payees: Vec<_> = budget
-            .payees()
-            .filter(|one| has(&one.name))
-            .map(|one| one.id)
-            .collect();
-        payees.sort_unstable();
         let named = budget.accounts().into_iter().filter(|one| has(&one.name));
         let accounts = named.map(|one| one.id).collect();
         let named = budget.categories().into_iter();
@@ -126,7 +117,6 @@ impl Text {
             .map(Money::abs);
         Some(Self {
             folded,
-            payees,
             accounts,
             categories,
             amount,
@@ -134,17 +124,14 @@ impl Text {
     }
 
     fn is_in(&self, row: &Row) -> bool {
-        row.payee
-            .is_some_and(|payee| self.payees.binary_search(&payee).is_ok())
-            || row
-                .transfer
-                .is_some_and(|account| self.accounts.contains(&account))
+        row.transfer
+            .is_some_and(|account| self.accounts.contains(&account))
             || row
                 .categories
                 .iter()
                 .any(|one| self.categories.contains(one))
             || self.amount == Some(row.amount.abs())
-            || row.memo.contains(&self.folded)
+            || row.words.contains(&self.folded)
     }
 }
 
@@ -186,10 +173,6 @@ pub fn find_transactions(
         }
         None => None,
     };
-    let of_payee = match &input.payee {
-        Some(named) => Some(payee(budget, named)?.id),
-        None => None,
-    };
     let from = input.from.max(input.month.map(Month::first_day));
     let to = match (input.to, input.month.map(Month::last_day)) {
         (Some(a), Some(b)) => Some(a.min(b)),
@@ -203,7 +186,6 @@ pub fn find_transactions(
         from.is_none_or(|from| row.date >= from)
             && to.is_none_or(|to| row.date <= to)
             && accounts.contains(&row.account)
-            && of_payee.is_none_or(|payee| row.payee == Some(payee))
             && of_category.is_none_or(|category| row.categories.contains(&category))
             && of_group
                 .as_ref()

@@ -58,17 +58,17 @@ test("while typing in a field only Esc, Enter and Ctrl answer", () => {
   render(
     <>
       <Answers to={to} />
-      <input aria-label="Memo" />
+      <input aria-label="Title" />
     </>,
   );
-  const memo = screen.getByLabelText("Memo");
-  expect(press("n", {}, memo)).toBe(true);
-  press("ArrowUp", {}, memo);
+  const title = screen.getByLabelText("Title");
+  expect(press("n", {}, title)).toBe(true);
+  press("ArrowUp", {}, title);
   expect(to.addTransaction).not.toHaveBeenCalled();
   expect(to.up).not.toHaveBeenCalled();
-  press("Escape", {}, memo);
-  press("Enter", {}, memo);
-  press("k", { ctrlKey: true }, memo);
+  press("Escape", {}, title);
+  press("Enter", {}, title);
+  press("k", { ctrlKey: true }, title);
   expect(to.close).toHaveBeenCalledOnce();
   expect(to.open).toHaveBeenCalledOnce();
   expect(to.search).toHaveBeenCalledOnce();

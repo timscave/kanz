@@ -67,13 +67,15 @@ fn every_operation_is_fast_on_five_years() {
         ("get_settings", json!({})),
         ("get_setup", json!({})),
         ("search", json!({"text": "market"})),
+        ("list_titles", json!({})),
+        ("list_titles", json!({"text": "market"})),
         ("find_transactions", json!({})),
         (
             "find_transactions",
             json!({"account": "Current account", "offset": 9000}),
         ),
         ("find_transactions", json!({"text": "market"})),
-        ("find_transactions", json!({"text": "receipt 99"})),
+        ("find_transactions", json!({"text": "north: 99"})),
         ("find_transactions", json!({"text": "nothing has this"})),
         ("find_transactions", json!({"category": food})),
         ("list_changes", json!({})),
@@ -96,7 +98,7 @@ fn every_operation_is_fast_on_five_years() {
             call(name, input);
         });
     }
-    let add = |date: &str| json!({"amount": 12, "payee": "Market North", "account": "Cash", "category": food, "date": date});
+    let add = |date: &str| json!({"amount": 12, "title": "Market North", "account": "Cash", "category": food, "date": date});
     for (name, input) in [
         ("add_transaction", add("2026-12-15")),
         ("add_transaction", add("2022-01-09")),

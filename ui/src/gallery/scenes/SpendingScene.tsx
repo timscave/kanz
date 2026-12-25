@@ -4,19 +4,20 @@ import { Actions, Band, BandTitle, Hint } from "../../parts/Band";
 import { Bar, Filters } from "../../parts/Bar";
 import { Button } from "../../parts/Button";
 import { classes } from "../../parts/classes";
-import { AmountField, DateField, SearchField, Segmented, TextField } from "../../parts/Fields";
+import { AmountField, DateField, SearchField, Segmented } from "../../parts/Fields";
 import { ColumnHeading } from "../../parts/GroupHeading";
 import { Icon } from "../../parts/Icon";
 import { Notice } from "../../parts/Notice";
-import { Row, RowFigure, RowName, RowWords } from "../../parts/Row";
+import { Row, RowFigure, RowName } from "../../parts/Row";
 import { Select } from "../../parts/Select";
 import { Square } from "../../parts/Square";
+import { SuggestField } from "../../parts/SuggestField";
 import { VirtualList } from "../../parts/VirtualList";
 import { accounts, categories, dayText, type MockTransaction, transactions } from "../sample";
 import "../../screens/transaction/transaction.css";
 import "./scenes.css";
 
-const COLUMNS = "64px 186px 210px minmax(0, 1fr) 124px 92px";
+const COLUMNS = "64px minmax(0, 1fr) 236px 136px 92px";
 const ALL = "All accounts";
 const MONTHS = ["December", "November"].map((name) => ({ id: name, name }));
 
@@ -38,7 +39,7 @@ export function TransactionRow({
       <span className={classes("transaction-day", one.day === 15 && "today")}>
         {!same && dayText(one.day)}
       </span>
-      <RowName>{one.payee}</RowName>
+      <RowName>{one.title}</RowName>
       {one.category ? (
         <span className="transaction-category">
           <Square colour={one.category.colour} />
@@ -54,7 +55,6 @@ export function TransactionRow({
           {income ? "Ready to assign" : "Needs a category"}
         </span>
       )}
-      <RowWords>{one.memo}</RowWords>
       <span className="transaction-account">{one.account}</span>
       <RowFigure>{one.amount.text}</RowFigure>
     </Row>
@@ -91,7 +91,7 @@ export function SpendingScene({ notice, band, items = transactions }: SpendingSc
       <Bar
         actions={
           <>
-            <SearchField label="Search payee, memo or category" value={text} onChange={setText} />
+            <SearchField label="Search title, note or category" value={text} onChange={setText} />
             <Select
               look="bar"
               label="Account"
@@ -133,7 +133,7 @@ export function SpendingScene({ notice, band, items = transactions }: SpendingSc
             name="December"
             words="23 transactions"
             columns={COLUMNS}
-            span={4}
+            span={3}
             heads={[{ name: "Account" }, { name: "Amount", end: true }]}
           />
         )}
@@ -148,7 +148,7 @@ export function SpendingScene({ notice, band, items = transactions }: SpendingSc
       />
       {told && (
         <Notice
-          did={"Added \u2212120.00 at Marché central in Groceries"}
+          did={"Added \u2212120.00 for Marché central in Groceries"}
           stays={600_000}
           onUndo={() => setTold(false)}
           onDismiss={() => setTold(false)}
@@ -160,7 +160,7 @@ export function SpendingScene({ notice, band, items = transactions }: SpendingSc
 
 const startsMonth = (_: MockTransaction, before: MockTransaction | undefined) => !before;
 
-const PAYEES = ["Café du coin", "Café de la gare", "Cafétéria", "Marché central", "Taxi"].map(
+const TITLES = ["Café du coin", "Café de la gare", "Cafétéria", "Marché central", "Taxi"].map(
   (name) => ({
     id: name,
     name,
@@ -171,11 +171,10 @@ const PAYEES = ["Café du coin", "Café de la gare", "Cafétéria", "Marché cen
 export function TransactionForm({ onClose }: { readonly onClose: () => void }) {
   const [kind, setKind] = useState<"spending" | "income" | "transfer">("spending");
   const [sum, setSum] = useState("45.00");
-  const [payee, setPayee] = useState<string>();
+  const [title, setTitle] = useState("");
   const [category, setCategory] = useState<string>();
   const [date, setDate] = useState("2026-12-15");
   const [account, setAccount] = useState("Cash");
-  const [memo, setMemo] = useState("");
   return (
     <Band
       label="New transaction"
@@ -198,15 +197,12 @@ export function TransactionForm({ onClose }: { readonly onClose: () => void }) {
       </div>
       <div>
         <div className="transaction-form">
-          <Select
-            label="Payee"
-            placeholder=""
-            options={PAYEES}
-            value={payee ?? null}
-            newName={payee}
-            onChange={(id) => setPayee(String(id))}
-            onNew={setPayee}
-            newWords={(typed) => `Add “${typed}” as a new payee`}
+          <SuggestField
+            label="Title"
+            placeholder="Optional"
+            options={TITLES}
+            value={title}
+            onChange={setTitle}
           />
           <Select
             label="Category"
@@ -231,10 +227,9 @@ export function TransactionForm({ onClose }: { readonly onClose: () => void }) {
             value={account}
             onChange={(id) => setAccount(String(id))}
           />
-          <TextField label="Memo" placeholder="Optional" value={memo} onChange={setMemo} />
         </div>
         <Hint>
-          The amount takes a sum too, like 120+35.50. A known payee brings its usual category.
+          The amount takes a sum too, like 120+35.50. A title used before brings its category.
         </Hint>
       </div>
       <div>

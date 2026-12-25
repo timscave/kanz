@@ -7,7 +7,7 @@ use kanz_core::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::transactions::Pair;
+use super::transactions::{Pair, one_line};
 use super::{Ids, define_write, nothing_to_do};
 use crate::reads::{ending, schedule};
 use crate::{AmountInput, Area, Code, Context, Named, Plan, Problem, Which, account, category};
@@ -57,8 +57,7 @@ fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Probl
             id: context.next_id,
             date: context.today,
             account: account.id,
-            payee: None,
-            memo: String::new(),
+            title: String::new(),
             amount: difference,
             kind: TransactionKind::Adjustment,
             transfer: None,
@@ -128,7 +127,7 @@ pub struct RecordLoanPaymentInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<Date>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub memo: String,
+    pub title: String,
 }
 
 define_write!(
@@ -179,7 +178,7 @@ fn record_loan_payment(
         to,
         amount,
         date,
-        memo: input.memo.trim(),
+        title: &one_line(&input.title),
         category: None,
     }
     .changes(context)?;
@@ -436,8 +435,7 @@ fn added_interest(id: Id, account: Id, month: Month, amount: Money) -> Transacti
         id,
         date: month.first_day(),
         account,
-        payee: None,
-        memo: String::new(),
+        title: String::new(),
         amount: -amount,
         kind: TransactionKind::Interest,
         transfer: None,

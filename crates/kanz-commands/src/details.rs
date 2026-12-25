@@ -2,7 +2,7 @@
 
 use kanz_core::{
     Account, AccountKind, Assignment, Category, CategoryTarget, Change, Counts, Delta, Group, Id,
-    Loan, Money, Note, Payee, READY_TO_ASSIGN, Settings, TargetKind, Transaction, day_and_month,
+    Loan, Money, Note, READY_TO_ASSIGN, Settings, TargetKind, Transaction, day_and_month,
     month_and_year, percent, short_month_and_year,
 };
 use kanz_ops::Context;
@@ -50,7 +50,6 @@ pub fn details(changes: &[Change], context: &Context<'_>) -> Vec<Detail> {
                     |one| category(one, context),
                 );
             }
-            Change::Payee(delta) => add(&mut details, delta, |one| one.name.clone(), payee),
             Change::Loan(delta) => {
                 add(
                     &mut details,
@@ -205,10 +204,6 @@ fn category(one: &Category, context: &Context<'_>) -> Fields {
     ]
 }
 
-fn payee(one: &Payee) -> Fields {
-    vec![("Name", one.name.clone()), ("Hidden", yes(one.hidden))]
-}
-
 fn loan(one: &Loan, context: &Context<'_>) -> Fields {
     let some = |amount: Money| {
         if amount.is_zero() {
@@ -278,17 +273,12 @@ fn transaction(one: &Transaction, context: &Context<'_>) -> Fields {
             Counts::Uncategorised => "Needs a category".to_owned(),
         })
         .collect();
-    let payee = one
-        .payee
-        .and_then(|id| context.budget.payee(id))
-        .map(|payee| payee.name.clone());
     vec![
         ("Amount", context.text(one.amount)),
         ("Date", context.format().date(one.date)),
         ("Account", name(one.account, context)),
-        ("Payee", payee.unwrap_or_default()),
         ("Category", categories.join(", ")),
-        ("Memo", one.memo.clone()),
+        ("Title", one.title.clone()),
         (
             "Deleted",
             one.deleted.map(day_and_month).unwrap_or_default(),

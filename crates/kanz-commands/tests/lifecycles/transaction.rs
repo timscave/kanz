@@ -25,7 +25,7 @@ enum Step {
     Restore,
     Wait(u8),
     Amount,
-    Memo,
+    Title,
     /// Any change made on it, not only the last.
     Undo(Index),
     Redo(Index),
@@ -38,7 +38,7 @@ fn step() -> impl Strategy<Value = Step> {
         2 => Just(Step::Restore),
         1 => (1..40_u8).prop_map(Step::Wait),
         2 => Just(Step::Amount),
-        1 => Just(Step::Memo),
+        1 => Just(Step::Title),
         3 => any::<Index>().prop_map(Step::Undo),
         2 => any::<Index>().prop_map(Step::Redo),
     ]
@@ -58,7 +58,7 @@ fn expected(step: &Step, state: &str, can_restore: bool) -> Expected {
     match (step, state) {
         (Step::Delete, "Entered") => Goes("Deleted", "delete"),
         (Step::Restore, "Deleted") if can_restore => Goes("Entered", "restore"),
-        (Step::Amount | Step::Memo, "Entered") => Stays,
+        (Step::Amount | Step::Title, "Entered") => Stays,
         _ => Refused(Code::Refused),
     }
 }
@@ -73,7 +73,12 @@ fn state(view: &Value) -> &'static str {
 
 /// What an undo can change of it. The rest of a view follows the day.
 fn facts(view: &Value) -> Value {
-    json!([view["deleted"], view["amount"], view["memo"], view["lines"]])
+    json!([
+        view["deleted"],
+        view["amount"],
+        view["title"],
+        view["lines"]
+    ])
 }
 
 /// A change made on it, with the transaction before and after it was last applied or taken back.
@@ -88,10 +93,10 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
     let world = World::started();
     let add = match kind {
         Kind::Plain => json!({
-            "amount": 100, "account": "Current", "payee": "Corner shop", "category": "Food"
+            "amount": 100, "account": "Current", "title": "Corner shop", "category": "Food"
         }),
         Kind::Split => json!({
-            "amount": 100, "account": "Current", "payee": "Corner shop",
+            "amount": 100, "account": "Current", "title": "Corner shop",
             "splits": [{"category": "Food", "amount": 60}, {"category": null, "amount": 40}]
         }),
         Kind::Transfer => json!({"amount": 100, "from": "Current", "to": "Cash"}),
@@ -140,9 +145,9 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
                 }
                 world.change("edit_transaction", input)
             }
-            Step::Memo => world.change(
+            Step::Title => world.change(
                 "edit_transaction",
-                json!({"transaction": id, "memo": format!("Memo {turn}")}),
+                json!({"transaction": id, "title": format!("Title {turn}")}),
             ),
             Step::Undo(at) | Step::Redo(at) => {
                 let undo = matches!(step, Step::Undo(_));

@@ -3,7 +3,7 @@
 //! A name is compared without case and accents. One that matches a single record is taken; one that
 //! matches several, or nearly matches, comes back with the candidates. A guess is never made.
 
-use kanz_core::{Account, Budget, Category, Group, Id, Payee, READY_TO_ASSIGN, fold};
+use kanz_core::{Account, Budget, Category, Group, Id, READY_TO_ASSIGN, fold};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -245,21 +245,6 @@ pub fn account<'a>(budget: &'a Budget, given: &Named) -> Result<&'a Account, Pro
         })
         .collect();
     find("account", given, entries)
-}
-
-/// A payee that is there already.
-pub fn payee<'a>(budget: &'a Budget, given: &Named) -> Result<&'a Payee, Problem> {
-    let entries = budget
-        .payees()
-        .map(|payee| Entry {
-            record: payee,
-            id: payee.id,
-            name: &payee.name,
-            within: None,
-            away: payee.hidden,
-        })
-        .collect();
-    find("payee", given, entries)
 }
 
 #[cfg(test)]

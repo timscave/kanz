@@ -187,7 +187,6 @@ fn compare(problems: &mut Vec<String>, kept: &Snapshot, worked: &Snapshot) {
         accounts "accounts",
         groups "groups",
         categories "categories",
-        payees "payees",
         loans "loans",
         targets "targets",
         notes "notes",

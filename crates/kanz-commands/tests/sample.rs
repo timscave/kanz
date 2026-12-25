@@ -350,18 +350,18 @@ fn history_begins_as_in_its_mock() {
     assert_eq!(
         said,
         [
-            "Today 09:12 Added −120.00 at Marché central in Groceries",
+            "Today 09:12 Added −120.00 for Marché central in Groceries",
             "Today 08:40 Moved 300.00 from Eating out to Groceries",
             "Yesterday 21:04 Reconciled Current account at 14 320.00",
-            "Yesterday 19:30 Added −85.00 at Pharmacie Atlas, with no category yet",
+            "Yesterday 19:30 Added −85.00 for Pharmacie Atlas, with no category yet",
             "Yesterday 08:15 Assigned 150.00 to Clothing",
-            "Sun 13 Dec 18:42 Added −64.00 at Café du coin in Eating out",
+            "Sun 13 Dec 18:42 Added −64.00 for Café du coin in Eating out",
             "Sun 13 Dec 11:05 Changed the Vacation goal to 12 000.00 by Aug 2027",
-            "Sat 12 Dec 17:20 Added −642.50 at Supermarché, split over Groceries and Household",
-            "Sat 12 Dec 17:02 Added −300.00 at Station service in Fuel",
-            "Sat 12 Dec 09:48 Added −14.00 at Parking in Parking and tolls",
-            "Fri 11 Dec 20:11 Added −312.00 at Eau et électricité in Electricity and water",
-            "Fri 11 Dec 08:03 Added −38.00 at Boulangerie in Groceries",
+            "Sat 12 Dec 17:20 Added −642.50 for Supermarché, split over Groceries and Household",
+            "Sat 12 Dec 17:02 Added −300.00 for Station service in Fuel",
+            "Sat 12 Dec 09:48 Added −14.00 for Parking in Parking and tolls",
+            "Fri 11 Dec 20:11 Added −312.00 for Eau et électricité in Electricity and water",
+            "Fri 11 Dec 08:03 Added −38.00 for Boulangerie in Groceries",
             "Thu 10 Dec 12:30 Transferred 2 000.00 from Current account to Savings",
         ]
     );

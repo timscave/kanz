@@ -185,7 +185,7 @@ function Search({ text, onSearch }: SearchProps) {
     const timer = setTimeout(() => search.current(typed.trim()), PAUSE);
     return () => clearTimeout(timer);
   }, [typed]);
-  return <SearchField label="Search payee, memo or category" value={typed} onChange={setTyped} />;
+  return <SearchField label="Search title, note or category" value={typed} onChange={setTyped} />;
 }
 
 interface ShowChoiceProps {
@@ -276,13 +276,12 @@ function Narrowed({ narrowed, onRemove }: NarrowedProps) {
   const lists = {
     category: groups.flatMap((group) => group.categories),
     group: groups,
-    payee: setup?.payees ?? [],
   };
   return (Object.entries(narrowed) as [Narrow, number][]).map(([name, id]) => {
     const what = lists[name].find((one) => one.id === id)?.name ?? `${name} ${id}`;
     return (
       <span key={name} className="narrowed">
-        {name === "payee" ? "At" : "In"} {what}
+        In {what}
         <IconButton
           icon="plus"
           turned

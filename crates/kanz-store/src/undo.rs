@@ -181,9 +181,6 @@ impl Working<'_> {
             Change::Account(delta) => back(delta, budget.account(id).cloned(), blocks),
             Change::Group(delta) => back(delta, budget.group(id).cloned(), blocks),
             Change::Category(delta) => back(delta, budget.category(id).cloned(), blocks),
-            // A payee that others were entered with since stays.
-            Change::Payee(delta) if delta.before.is_none() && budget.is_used(id) => Ok(None),
-            Change::Payee(delta) => back(delta, budget.payee(id).cloned(), blocks),
             Change::Loan(delta) => back(delta, budget.loan(id).cloned(), blocks),
             Change::Target(delta) => back(delta, budget.target(id).cloned(), blocks),
             Change::Note(delta) => {
@@ -227,15 +224,7 @@ impl Working<'_> {
         let before = (self.budget.clone(), self.transactions.clone());
         let mut changes = Vec::new();
         let mut blocked = Vec::new();
-        let mut rows: Vec<_> = rows.into_iter().rev().collect();
-        // A payee that comes back goes first: transactions that come back name it. One that goes
-        // is last: whether it stays depends on the transactions that go.
-        rows.sort_by_key(|row| match row {
-            Change::Payee(delta) if delta.after.is_none() => 0,
-            Change::Payee(delta) if delta.before.is_none() => 2,
-            _ => 1,
-        });
-        for row in rows {
+        for row in rows.into_iter().rev() {
             let key = (row.entity(), row.id());
             match self.back_one(row.clone()) {
                 Ok(None) => {}
@@ -327,7 +316,6 @@ impl Working<'_> {
             Entity::Account => budget.account(id).is_none(),
             Entity::Group => budget.group(id).is_none(),
             Entity::Category => budget.category(id).is_none(),
-            Entity::Payee => budget.payee(id).is_none(),
             Entity::Loan => budget.loan(id).is_none(),
             _ => false,
         });
@@ -670,8 +658,7 @@ impl Store {
                         id: next,
                         date,
                         amount,
-                        payee: model.payee.filter(|&id| working.budget.payee(id).is_some()),
-                        memo: "Balancing change".to_owned(),
+                        title: "Balancing change".to_owned(),
                         kind: TransactionKind::Adjustment,
                         deleted: None,
                         lines,
@@ -689,7 +676,6 @@ impl Store {
                         changes.push(change);
                     }
                 }
-                Change::Payee(_) => {}
                 _ => return Err(StoreError::NoBalance),
             }
         }
@@ -768,7 +754,6 @@ fn sides<T>(delta: &Delta<T>) -> impl Iterator<Item = &T> {
 fn names(transaction: &Transaction) -> Blocked {
     let transfer = transaction.transfer.map(|other| other.account);
     let accounts = [Some(transaction.account), transfer].into_iter().flatten();
-    let payee = transaction.payee.map(|payee| (Entity::Payee, payee));
     let categories = transaction
         .lines
         .iter()
@@ -778,7 +763,6 @@ fn names(transaction: &Transaction) -> Blocked {
         });
     accounts
         .map(|account| (Entity::Account, account))
-        .chain(payee)
         .chain(categories)
         .collect()
 }

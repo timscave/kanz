@@ -10,6 +10,7 @@ use crate::{Result, StoreError};
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_budget.sql"),
     include_str!("../migrations/0002_no_cleared.sql"),
+    include_str!("../migrations/0003_one_title.sql"),
 ];
 
 /// The version of the file this program writes.

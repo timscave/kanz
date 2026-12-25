@@ -1,16 +1,16 @@
-//! The accounts, groups, categories and payees of a budget, its settings and its start.
+//! The accounts, groups and categories of a budget, its settings and its start.
 
 use kanz_core::{
     Account, AccountKind, Category, CategoryTarget, Change, Counts, DateFormat, Group, Id, Line,
-    Loan, LoanKind, Money, Month, NumberFormat, Payee, Settings, TargetKind, Transaction,
-    TransactionKind, Weekday, fold,
+    Loan, LoanKind, Money, Month, NumberFormat, Settings, TargetKind, Transaction, TransactionKind,
+    Weekday, fold,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{Ids, LoanTerms, count, define_write, nothing_to_do};
 use crate::{
-    AmountInput, Area, Code, Context, Named, Plan, Problem, Which, account, category, group, payee,
+    AmountInput, Area, Code, Context, Named, Plan, Problem, Which, account, category, group,
 };
 
 /// The colours of groups, in the order new ones take them.
@@ -28,7 +28,7 @@ pub enum Action {
     Rename,
     /// Puts an account, a group or a category at a `position` or in another `group`.
     Move,
-    /// Hides a group, a category or a payee from lists and suggestions.
+    /// Hides a group or a category from lists and suggestions.
     Hide,
     /// Shows it again.
     Show,
@@ -40,7 +40,7 @@ pub enum Action {
     Reopen,
     /// Removes it. What it holds goes `into` another.
     Delete,
-    /// Makes one of two payees or two categories: `target` goes `into` the other.
+    /// Makes one of two categories: `target` goes `into` the other.
     Merge,
 }
 
@@ -51,7 +51,6 @@ pub enum What {
     Account,
     Group,
     Category,
-    Payee,
 }
 
 /// A place in a list, counted from 0.
@@ -99,8 +98,8 @@ define_write!(
     Post "/setup",
     Write,
     "Change the setup",
-    "Adds, renames, moves, hides, closes, deletes or merges accounts, groups, categories and \
-     payees, one at a time. Deleting a category moves its transactions and its money to another."
+    "Adds, renames, moves, hides, closes, deletes or merges accounts, groups and categories, \
+     one at a time. Deleting a category moves its transactions and its money to another."
 );
 
 fn manage_setup(input: ManageSetupInput, context: &Context<'_>) -> Result<Plan, Problem> {
@@ -124,17 +123,6 @@ fn manage_setup(input: ManageSetupInput, context: &Context<'_>) -> Result<Plan, 
             let id = new.id;
             (vec![Change::new(new)], did, id)
         }
-        (Action::Add, What::Payee) => {
-            let name = free_name(context, What::Payee, name(&input)?, None, None)?;
-            let new = Payee {
-                id: ids.next(),
-                name,
-                hidden: false,
-            };
-            let did = format!("Added the payee {}", new.name);
-            let id = new.id;
-            (vec![Change::new(new)], did, id)
-        }
         (action, what) => {
             let named = input
                 .target
@@ -147,7 +135,6 @@ fn manage_setup(input: ManageSetupInput, context: &Context<'_>) -> Result<Plan, 
                 What::Category => {
                     change_category(action, &input, category(budget, named)?, context)?
                 }
-                What::Payee => change_payee(action, &input, payee(budget, named)?, context)?,
             }
         }
     };
@@ -192,7 +179,6 @@ fn free_name(
             What::Account => "Give the account a name.",
             What::Group => "Give the group a name.",
             What::Category => "Give the category a name.",
-            What::Payee => "Give the payee a name.",
         }));
     }
     let typed = fold(&name);
@@ -210,14 +196,12 @@ fn free_name(
             .categories()
             .iter()
             .any(|one| Some(one.group) == within && taken(one.id, &one.name)),
-        What::Payee => budget.payees().any(|one| taken(one.id, &one.name)),
     };
     if found {
-        let next = match what {
-            What::Payee => "Merge the two, or choose another name.",
-            _ => "Choose another name.",
-        };
-        return Err(Problem::refused(format!("There is one called {name} already.")).next(next));
+        return Err(
+            Problem::refused(format!("There is one called {name} already."))
+                .next("Choose another name."),
+        );
     }
     Ok(name)
 }
@@ -382,8 +366,7 @@ fn open_with(
             id: ids.next(),
             date: context.today,
             account: account.id,
-            payee: None,
-            memo: String::new(),
+            title: String::new(),
             amount,
             kind: TransactionKind::Opening,
             transfer: None,
@@ -779,79 +762,6 @@ fn delete_category(
     }
     changes.push(Change::remove(before.clone()));
     Ok((changes, did, id))
-}
-
-fn change_payee(
-    action: Action,
-    input: &ManageSetupInput,
-    before: &Payee,
-    context: &Context<'_>,
-) -> Result<Done, Problem> {
-    let (budget, id) = (context.budget, before.id);
-    let old = &before.name;
-    let replace =
-        |after: Payee, did: String| Ok((vec![Change::replace(before.clone(), after)], did, id));
-    match action {
-        Action::Rename => {
-            let name = free_name(context, What::Payee, name(input)?, None, Some(id))?;
-            let did = format!("Renamed {old} to {name}");
-            replace(
-                Payee {
-                    name,
-                    ..before.clone()
-                },
-                did,
-            )
-        }
-        Action::Hide => replace(
-            Payee {
-                hidden: true,
-                ..before.clone()
-            },
-            format!("Hid {old}"),
-        ),
-        Action::Show => replace(
-            Payee {
-                hidden: false,
-                ..before.clone()
-            },
-            format!("Showed {old} again"),
-        ),
-        Action::Merge | Action::Delete => {
-            let into = input
-                .into
-                .as_ref()
-                .map(|named| payee(budget, named))
-                .transpose()?;
-            let mut changes = Vec::new();
-            let did = match into {
-                Some(into) if into.id == id => {
-                    return Err(Problem::invalid("Choose another payee."));
-                }
-                Some(into) => {
-                    for one in context.select(Which::Naming(id))? {
-                        let after = Transaction {
-                            payee: Some(into.id),
-                            ..one.clone()
-                        };
-                        changes.push(Change::replace(one, after));
-                    }
-                    format!("Merged {old} into {}", into.name)
-                }
-                None if action == Action::Merge => {
-                    return Err(Problem::invalid("Say which payee it goes into."));
-                }
-                None if budget.is_used(id) => {
-                    return Err(Problem::refused(format!("{old} has transactions."))
-                        .next("Say which payee they go to, or hide it."));
-                }
-                None => format!("Deleted the payee {old}"),
-            };
-            changes.push(Change::remove(before.clone()));
-            Ok((changes, did, id))
-        }
-        _ => Err(not_for(action, "a payee")),
-    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, JsonSchema)]

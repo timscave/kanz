@@ -118,8 +118,8 @@ fn from_the_file() -> Vec<Operation> {
             }),
             FindTransactionsInput => Found,
             "Find transactions",
-            "Transactions, newest first, by text, account, category, payee, dates or state, a page \
-             at a time. With how many there are and what they add up to."
+            "Transactions, newest first, by text, account, category, dates or state, a page at a \
+             time. With how many there are and what they add up to."
         ),
         from_the_file!(
             "list_changes",

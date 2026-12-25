@@ -1,15 +1,15 @@
 //! What was spent, what came in, and what moved between accounts.
 
 use kanz_core::{
-    Account, Change, Counts, Date, Id, Line, LoanKind, Money, Payee, READY_TO_ASSIGN, Transaction,
-    TransactionKind, Transfer, fold, from_number,
+    Account, Change, Counts, Date, Id, Line, LoanKind, Money, READY_TO_ASSIGN, Transaction,
+    TransactionKind, Transfer, from_number,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use super::{Ids, count, define_write, list, nothing_to_do};
 use crate::views::RESTORE_DAYS;
-use crate::{AmountInput, Area, Code, Context, Named, Place, Plan, Problem, account, payee, place};
+use crate::{AmountInput, Area, Code, Context, Named, Place, Plan, Problem, account, place};
 
 /// Which way the money went.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -69,10 +69,10 @@ pub struct AddTransactionInput {
     /// The account it went through. It can be left out when there is only one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<Named>,
-    /// Who was paid, or who paid. A name that is not known yet makes a new payee.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub payee: Option<Named>,
-    /// Left out: the payee's usual category, or Ready to assign for money that came in. Null: none
+    /// What it was, in a few words: the shop, what was bought, anything.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// Left out: the category this title had last, or Ready to assign for money that came in. Null: none
     /// yet, and it waits on Home.
     #[serde(
         default,
@@ -87,8 +87,6 @@ pub struct AddTransactionInput {
     /// Today when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<Date>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub memo: String,
 }
 
 define_write!(
@@ -96,8 +94,8 @@ define_write!(
     Post "/transactions",
     Write,
     "Add a transaction",
-    "Enters money spent or received. Names are matched to what exists; a payee that is not known \
-     is added. For money moved between two accounts use `transfer`, for a loan `record_loan_payment`."
+    "Enters money spent or received. Names of accounts and categories are matched to what \
+     exists. For money moved between two accounts use `transfer`, for a loan `record_loan_payment`."
 );
 
 fn add_transaction(input: AddTransactionInput, context: &Context<'_>) -> Result<Plan, Problem> {
@@ -108,16 +106,8 @@ fn add_transaction(input: AddTransactionInput, context: &Context<'_>) -> Result<
         .signed(input.amount.above_zero(context.format())?);
     let date = input.date.unwrap_or(context.today);
     let mut ids = Ids::new(context);
-    let mut changes = Vec::new();
     let mut notes = Vec::new();
-    let (payee, payee_name) = match &input.payee {
-        Some(named) => {
-            let (payee, new) = the_payee(named, context, &mut ids)?;
-            changes.extend(new.then(|| Change::new(payee.clone())));
-            (Some(payee.id), Some(payee.name))
-        }
-        None => (None, None),
-    };
+    let title = one_line(&input.title);
 
     let lines = if !account.on_budget {
         if matches!(input.category, Some(Some(_))) || !input.splits.is_empty() {
@@ -132,9 +122,9 @@ fn add_transaction(input: AddTransactionInput, context: &Context<'_>) -> Result<
         }
         split_lines(&input.splits, amount, context)?
     } else {
-        let usual = payee
-            .and_then(|payee| budget.last_use(payee))
-            .map(|last| last.category)
+        let usual = budget
+            .last_use(&title)
+            .and_then(|last| last.category)
             .filter(|&id| id == READY_TO_ASSIGN || budget.category(id).is_some_and(|c| !c.hidden));
         let counts = match (&input.category, usual) {
             (Some(Some(named)), _) => counts(place(budget, named)?),
@@ -142,7 +132,7 @@ fn add_transaction(input: AddTransactionInput, context: &Context<'_>) -> Result<
             (None, Some(usual)) => {
                 let counts = from_number(Some(usual));
                 let name = place_name(counts, context);
-                notes.push(format!("{name} is where this payee usually goes."));
+                notes.push(format!("{name} is where the last one went."));
                 counts
             }
             (None, None) if input.direction == Direction::Received => Counts::ReadyToAssign,
@@ -159,22 +149,17 @@ fn add_transaction(input: AddTransactionInput, context: &Context<'_>) -> Result<
         id: ids.next(),
         date,
         account: account.id,
-        payee,
-        memo: input.memo.trim().to_owned(),
+        title,
         amount,
         kind: TransactionKind::Normal,
         transfer: None,
         deleted: None,
         lines,
     };
-    let did = format!(
-        "Added {}",
-        describe(&transaction, payee_name.as_deref(), context)
-    );
+    let did = format!("Added {}", describe(&transaction, context));
     let record = Some(transaction.id);
-    changes.push(Change::new(transaction));
     Ok(Plan {
-        changes,
+        changes: vec![Change::new(transaction)],
         did,
         area: Area::Transactions,
         month: date.month(),
@@ -222,35 +207,9 @@ fn the_account<'a>(named: Option<&Named>, context: &Context<'a>) -> Result<&'a A
     Ok(found)
 }
 
-/// The payee of that name, or a new one. The flag says that it is new.
-fn the_payee(
-    named: &Named,
-    context: &Context<'_>,
-    ids: &mut Ids,
-) -> Result<(Payee, bool), Problem> {
-    let name = match named {
-        Named::Id(_) => return Ok((payee(context.budget, named)?.clone(), false)),
-        Named::Name(name) => name.split_whitespace().collect::<Vec<_>>().join(" "),
-    };
-    if name.is_empty() {
-        return Err(Problem::invalid("Name the payee."));
-    }
-    let typed = fold(&name);
-    let known = context
-        .budget
-        .payees()
-        .find(|payee| fold(&payee.name) == typed);
-    Ok(match known {
-        Some(known) => (known.clone(), false),
-        None => (
-            Payee {
-                id: ids.next(),
-                name,
-                hidden: false,
-            },
-            true,
-        ),
-    })
+/// A text as one line, with one space between its words.
+pub(super) fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn counts(place: Place<'_>) -> Counts<Id> {
@@ -316,8 +275,8 @@ impl std::ops::Mul<Direction> for Money {
     }
 }
 
-/// "−120.00 at Marché central in Groceries", for every sentence about a transaction.
-fn describe(transaction: &Transaction, payee: Option<&str>, context: &Context<'_>) -> String {
+/// "−120.00 for Marché central in Groceries", for every sentence about a transaction.
+fn describe(transaction: &Transaction, context: &Context<'_>) -> String {
     let amount = context.text(transaction.amount);
     let account = |id: Id| {
         context
@@ -338,14 +297,9 @@ fn describe(transaction: &Transaction, payee: Option<&str>, context: &Context<'_
             context.text(transaction.amount.abs())
         );
     }
-    let payee = payee.map(str::to_owned).or_else(|| {
-        let payee = transaction.payee.and_then(|id| context.budget.payee(id))?;
-        Some(payee.name.clone())
-    });
-    let whom = match payee {
-        Some(payee) if transaction.amount.is_positive() => format!(" from {payee}"),
-        Some(payee) => format!(" at {payee}"),
-        None => String::new(),
+    let what = match transaction.title.as_str() {
+        "" => String::new(),
+        title => format!(" for {title}"),
     };
     let place = match transaction.lines.as_slice() {
         [] => format!(" in {}", account(transaction.account)),
@@ -374,7 +328,7 @@ fn describe(transaction: &Transaction, payee: Option<&str>, context: &Context<'_
             format!(", split over {}", list(&names))
         }
     };
-    format!("{amount}{whom}{place}")
+    format!("{amount}{what}{place}")
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -389,14 +343,9 @@ pub struct EditTransactionInput {
     pub direction: Option<Direction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<Named>,
-    /// Null takes the payee away.
-    #[serde(
-        default,
-        deserialize_with = "given",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[schemars(with = "Option<Named>")]
-    pub payee: Option<Option<Named>>,
+    /// An empty one takes the title away.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// One category in place of what there is, a split included. Null leaves it without one.
     #[serde(
         default,
@@ -410,8 +359,6 @@ pub struct EditTransactionInput {
     pub splits: Vec<SplitInput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<Date>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memo: Option<String>,
 }
 
 define_write!(
@@ -445,9 +392,7 @@ fn edit_transaction(input: EditTransactionInput, context: &Context<'_>) -> Resul
     let (before, other) = sides(input.transaction, context)?;
     not_deleted(&before)?;
     let mut after = before.clone();
-    let mut ids = Ids::new(context);
     let mut changes = Vec::new();
-    let mut payee_name = None;
 
     if let Some(named) = &input.account {
         let account = the_account(Some(named), context)?;
@@ -457,24 +402,11 @@ fn edit_transaction(input: EditTransactionInput, context: &Context<'_>) -> Resul
         }
         after.account = account.id;
     }
-    match &input.payee {
-        Some(_) if other.is_some() => {
-            return Err(Problem::invalid("A transfer has no payee."));
-        }
-        Some(Some(named)) => {
-            let (payee, new) = the_payee(named, context, &mut ids)?;
-            changes.extend(new.then(|| Change::new(payee.clone())));
-            after.payee = Some(payee.id);
-            payee_name = Some(payee.name);
-        }
-        Some(None) => after.payee = None,
-        None => {}
+    if let Some(title) = &input.title {
+        after.title = one_line(title);
     }
     if let Some(date) = input.date {
         after.date = date;
-    }
-    if let Some(memo) = &input.memo {
-        memo.trim().clone_into(&mut after.memo);
     }
     if input.amount.is_some() || input.direction.is_some() {
         let amount = match &input.amount {
@@ -494,12 +426,12 @@ fn edit_transaction(input: EditTransactionInput, context: &Context<'_>) -> Resul
     let figures = |one: &Transaction| (one.amount, one.date, one.account);
     let moved = figures(&before) != figures(&after);
     if let Some(other) = other
-        && (moved || after.memo != before.memo)
+        && (moved || after.title != before.title)
     {
         let mut mirrored = Transaction {
             date: after.date,
             amount: -after.amount,
-            memo: after.memo.clone(),
+            title: after.title.clone(),
             ..other.clone()
         };
         if let [line] = mirrored.lines.as_mut_slice() {
@@ -512,7 +444,7 @@ fn edit_transaction(input: EditTransactionInput, context: &Context<'_>) -> Resul
     if before == after {
         return Err(nothing_to_do("Nothing changes."));
     }
-    let did = edited(&before, &after, payee_name.as_deref(), context);
+    let did = edited(&before, &after, context);
     let (record, month) = (Some(after.id), after.date.month());
     changes.push(Change::replace(before, after));
     Ok(Plan {
@@ -590,12 +522,7 @@ fn edit_lines(
 }
 
 /// What an edit did: the one thing that changed, or that it changed.
-fn edited(
-    before: &Transaction,
-    after: &Transaction,
-    payee: Option<&str>,
-    context: &Context<'_>,
-) -> String {
+fn edited(before: &Transaction, after: &Transaction, context: &Context<'_>) -> String {
     let same_but = |changed: Transaction| changed == *after;
     if same_but(Transaction {
         lines: after.lines.clone(),
@@ -607,7 +534,7 @@ fn edited(
             lines: vec![],
             ..before.clone()
         };
-        let what = describe(&bare, None, context);
+        let what = describe(&bare, context);
         let account = context
             .budget
             .account(before.account)
@@ -618,7 +545,7 @@ fn edited(
             .to_owned();
         return format!("Put {what} in {}", place_name(*category, context));
     }
-    let what = describe(after, payee, context);
+    let what = describe(after, context);
     if before.amount == after.amount {
         format!("Changed {what}")
     } else {
@@ -683,7 +610,7 @@ fn delete_transaction(
     if one.deleted.is_some() {
         return Err(nothing_to_do("It is deleted already."));
     }
-    let did = format!("Deleted {}", describe(&one, None, context));
+    let did = format!("Deleted {}", describe(&one, context));
     let deleted = Some(context.today);
     Ok(both(one, other, did, |side| Transaction {
         deleted,
@@ -743,7 +670,7 @@ fn restore_transaction(
                 .next("Undo the change that deleted it, in History, or add it again."),
         );
     }
-    let did = format!("Restored {}", describe(&one, None, context));
+    let did = format!("Restored {}", describe(&one, context));
     Ok(both(one, other, did, |side| Transaction {
         deleted: None,
         ..side
@@ -794,7 +721,7 @@ fn set_category(input: SetCategoryInput, context: &Context<'_>) -> Result<Plan, 
                     ..one.clone()
                 };
                 month = one.date.month();
-                only = Some(edited(&one, &after, None, context));
+                only = Some(edited(&one, &after, context));
                 changes.push(Change::replace(one, after));
             }
             _ => split += 1,
@@ -843,8 +770,9 @@ pub struct TransferInput {
     /// Today when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub date: Option<Date>,
+    /// What it was for, in a few words.
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub memo: String,
+    pub title: String,
     /// The category the money comes out of, when it goes to an account beside the budget. A loan
     /// has its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -872,7 +800,7 @@ fn transfer(input: TransferInput, context: &Context<'_>) -> Result<Plan, Problem
         to,
         amount,
         date: input.date.unwrap_or(context.today),
-        memo: input.memo.trim(),
+        title: &one_line(&input.title),
         category: input.category.as_ref(),
     }
     .changes(context)?;
@@ -895,7 +823,7 @@ pub(super) struct Pair<'a> {
     pub to: &'a Account,
     pub amount: Money,
     pub date: Date,
-    pub memo: &'a str,
+    pub title: &'a str,
     pub category: Option<&'a Named>,
 }
 
@@ -934,8 +862,7 @@ impl Pair<'_> {
             id,
             date,
             account: account.id,
-            payee: None,
-            memo: self.memo.to_owned(),
+            title: self.title.to_owned(),
             amount,
             kind: TransactionKind::Normal,
             transfer: Some(Transfer {

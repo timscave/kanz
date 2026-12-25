@@ -15,7 +15,7 @@ pub(crate) fn all() -> Vec<Resource> {
             .with_mime_type(JSON),
         Resource::new("budget://setup", "setup")
             .with_title("Setup")
-            .with_description("The accounts, the categories with their groups, and the payees.")
+            .with_description("The accounts, and the categories with their groups.")
             .with_mime_type(JSON),
     ]
 }

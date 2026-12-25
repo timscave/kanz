@@ -2,8 +2,10 @@ import { type ReactNode, useState } from "react";
 import { useKeys } from "../../frame/keys";
 import { Actions, Band, BandTitle, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
-import { AmountField, DateField, Segmented, TextField } from "../../parts/Fields";
+import { classes } from "../../parts/classes";
+import { AmountField, DateField, Segmented } from "../../parts/Fields";
 import { Select } from "../../parts/Select";
+import { SuggestField } from "../../parts/SuggestField";
 import {
   type Problem,
   type Sent,
@@ -19,7 +21,7 @@ import {
 } from "../../store";
 import { addOf, editOf, type Fields, fieldsOf, type Kind, leavesBudget } from "./fields";
 import { SplitLines, splitFrom } from "./SplitLines";
-import { accountOptions, READY, useAccounts, useCategoryOptions, usePayees } from "./useOptions";
+import { accountOptions, READY, useAccounts, useCategoryOptions, useTitles } from "./useOptions";
 import "./transaction.css";
 
 const KINDS = [
@@ -49,7 +51,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
   );
   const lastUsed = useDraft<{ readonly account: number }>("account used last");
   const accounts = useAccounts();
-  const payees = usePayees(one);
   const today = useToday();
   const run = useWrite();
   const see = useSeen();
@@ -66,20 +67,20 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
     : {
         kind: "spending",
         amount: "",
-        payee: null,
+        title: "",
         category: null,
         parts: null,
         date: today,
         account: usual ?? null,
         to: null,
-        memo: "",
       };
 
   const kind = typed.kind ?? before.kind;
-  /** A payee brings its usual category, until another is chosen. */
+  const titles = useTitles(typed.title ?? before.title);
+  /** A title brings its usual category, until another is chosen. */
   const brought = () => {
     if (kind === "transfer") return null;
-    const of = typed.payee === undefined ? undefined : payees.usualOf(typed.payee);
+    const of = typed.title ? titles.usual : undefined;
     return of?.id ?? (!one && kind === "income" ? READY : null);
   };
   const now: Fields = { ...before, category: before.category ?? brought(), ...typed };
@@ -172,7 +173,7 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
     }
     if (!one) {
       const sum = "The amount takes a sum too, like 120+35.50.";
-      return isTransfer ? sum : `${sum} A known payee brings its usual category.`;
+      return isTransfer ? sum : `${sum} A title used before brings its category.`;
     }
     if (!category?.words || category.id === READY) return null;
     return (
@@ -203,8 +204,15 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
         />
       </div>
       <div>
-        <div className="transaction-form">
-          {isTransfer ? (
+        <div className={classes("transaction-form", isTransfer && "of-transfer")}>
+          <SuggestField
+            label="Title"
+            placeholder="Optional"
+            options={titles.options}
+            value={now.title}
+            onChange={(title) => change({ title })}
+          />
+          {isTransfer && (
             <>
               <Select
                 label="From"
@@ -221,18 +229,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
                 onChange={(id) => change({ to: Number(id) })}
               />
             </>
-          ) : (
-            <Select
-              label="Payee"
-              placeholder="Type a name"
-              options={payees.options}
-              value={typeof now.payee === "number" ? now.payee : null}
-              newName={typeof now.payee === "string" ? now.payee : undefined}
-              onChange={(id) => change({ payee: Number(id) })}
-              onNew={(name) => change({ payee: name })}
-              onClear={() => change({ payee: null })}
-              newWords={(name) => `Add “${name}” as a new payee`}
-            />
           )}
           {takesCategory && !isSplit && (
             <Select
@@ -258,12 +254,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
               onChange={(id) => change({ account: Number(id) })}
             />
           )}
-          <TextField
-            label="Memo"
-            placeholder="Optional"
-            value={now.memo}
-            onChange={(memo) => change({ memo })}
-          />
         </div>
         {isSplit && (
           <SplitLines

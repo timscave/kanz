@@ -201,7 +201,7 @@ function CategoryBand({
         words={`${lines.length} transactions`}
         lines={lines.map((one) => ({
           id: one.id,
-          name: one.payee,
+          name: one.title,
           words: `${one.day} Dec · ${one.account}`,
           figure: one.amount.text,
         }))}

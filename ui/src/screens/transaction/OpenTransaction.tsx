@@ -72,7 +72,6 @@ function DeletedTransaction({ one, deleted, onClose }: DeletedTransactionProps) 
             ["Date", day],
             ["Account", one.account.name],
             ...(category ? [["Category", category] as const] : []),
-            ...(one.memo ? [["Memo", one.memo] as const] : []),
           ]}
         />
         {problem ? (

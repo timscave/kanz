@@ -90,7 +90,6 @@ fn highest(budget: &Budget, transactions: &[Transaction]) -> Id {
         .map(|one| one.id())
         .chain(budget.groups().iter().map(|one| one.id()))
         .chain(budget.categories().iter().map(|one| one.id()))
-        .chain(budget.payees().map(Record::id))
         .chain(transactions.iter().map(|one| one.id))
         .max();
     ids.unwrap_or(0)

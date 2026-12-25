@@ -126,11 +126,11 @@ pub fn seed_large(path: &Path, zone: TimeZone) -> Result<Commands, Problem> {
             let mut with = json!({
                 "amount": 5 + dice.below(90),
                 "account": if dice.below(3) == 0 { "Cash" } else { "Current account" },
-                "payee": format!("{shop} {place}"),
+                "title": format!("{shop} {place}"),
                 "category": category(number),
             });
             if dice.below(4) == 0 {
-                with["memo"] = json!(format!("Receipt {}", dice.below(10_000)));
+                with["title"] = json!(format!("{shop} {place}: {}", dice.below(10_000)));
             }
             maker.does("add_transaction", with)?;
             made += 1;
@@ -190,7 +190,7 @@ fn new_month(maker: &mut Maker) -> Result<(), Problem> {
     maker.does(
         "add_transaction",
         json!({"amount": 38_000, "direction": "received", "account": "Current account",
-            "payee": "Employer", "category": "Ready to assign"}),
+            "title": "Employer", "category": "Ready to assign"}),
     )?;
     maker.does("fund_targets", json!({}))?;
     for number in

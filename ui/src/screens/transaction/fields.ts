@@ -21,8 +21,8 @@ export interface Part {
 export interface Fields {
   readonly kind: Kind;
   readonly amount: string;
-  /** The number of a payee, or the name of a new one. */
-  readonly payee: number | string | null;
+  /** What it is called. Empty when nothing was typed. */
+  readonly title: string;
   /** 0 is Ready to assign. */
   readonly category: number | null;
   /** The lines of a split, or nothing for one category. */
@@ -32,7 +32,6 @@ export interface Fields {
   readonly account: number | null;
   /** The account a transfer goes to. */
   readonly to: number | null;
-  readonly memo: string;
 }
 
 /** An amount without its sign, which the kind already tells. */
@@ -49,7 +48,7 @@ export function fieldsOf(one: TransactionView): Fields {
   return {
     kind: one.transfer ? "transfer" : out ? "spending" : "income",
     amount: unsigned(one.amount.text),
-    payee: one.payee?.id ?? null,
+    title: one.untitled ? "" : one.title,
     category: one.lines[0]?.category?.id ?? null,
     parts:
       one.lines.length > 1
@@ -63,7 +62,6 @@ export function fieldsOf(one: TransactionView): Fields {
     date: one.date,
     account: one.transfer && !out ? other : one.account.id,
     to: one.transfer ? (out ? other : one.account.id) : null,
-    memo: one.memo,
   };
 }
 
@@ -89,11 +87,11 @@ export const leavesBudget = (from?: AccountView, to?: AccountView): boolean =>
 
 /** The write that adds what was typed. */
 export function addOf(now: Fields, from?: AccountView, to?: AccountView): Write {
-  const { amount, date, memo, category } = now;
+  const { amount, title, date, category } = now;
   if (now.kind === "transfer") {
     const named = leavesBudget(from, to) && category !== null && { category };
     const accounts = { from: now.account ?? "", to: now.to ?? "" };
-    return { name: "transfer", input: { amount, ...accounts, date, memo, ...named } };
+    return { name: "transfer", input: { amount, title, ...accounts, date, ...named } };
   }
   const place = !from?.on_budget ? {} : now.parts ? { splits: splitsOf(now.parts) } : { category };
   return {
@@ -102,9 +100,8 @@ export function addOf(now: Fields, from?: AccountView, to?: AccountView): Write 
       amount,
       direction: direction(now.kind),
       account: now.account,
-      ...(now.payee !== null && { payee: now.payee }),
+      title,
       date,
-      memo,
       ...place,
     },
   };
@@ -124,9 +121,8 @@ export function editOf(
     ...(now.amount !== before.amount && { amount: now.amount }),
     ...(now.kind !== before.kind && { direction: direction(now.kind) }),
     ...(now.account !== before.account && { account: now.account }),
-    ...(now.payee !== before.payee && { payee: now.payee }),
+    ...(now.title !== before.title && { title: now.title }),
     ...(now.date !== before.date && { date: now.date }),
-    ...(now.memo !== before.memo && { memo: now.memo }),
     ...(onBudget && splitAgain && now.parts && { splits: splitsOf(now.parts) }),
     ...(onBudget && onePlace && { category: now.category }),
   };

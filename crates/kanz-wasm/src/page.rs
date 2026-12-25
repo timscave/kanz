@@ -293,7 +293,7 @@ impl Page {
                     some.map(|&(_, id)| id).collect()
                 };
                 let (predicted, real) = (of(&one.made), of(&real));
-                // A payee may have been there by then. Which is which is then not told.
+                // The server may have made fewer. Which is which is then not told.
                 if predicted.len() == real.len() {
                     let real = real.into_iter().map(|id| (id, version));
                     self.real.0.extend(predicted.into_iter().zip(real));

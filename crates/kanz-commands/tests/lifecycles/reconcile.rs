@@ -41,9 +41,9 @@ fn held(world: &World) -> i64 {
     milli(&world.account("Current")["balance"]) / 1000
 }
 
-fn spend(world: &World, amount: i64, payee: &str) {
+fn spend(world: &World, amount: i64, title: &str) {
     let input = json!({
-        "amount": amount, "account": "Current", "payee": payee, "category": "Food"
+        "amount": amount, "account": "Current", "title": title, "category": "Food"
     });
     world.done("add_transaction", input);
 }
@@ -99,7 +99,7 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
                     spend(&world, has - real, "Forgotten");
                 } else {
                     let input = json!({
-                        "amount": real - has, "account": "Current", "payee": "Refund",
+                        "amount": real - has, "account": "Current", "title": "Refund",
                         "direction": "received"
                     });
                     world.done("add_transaction", input);

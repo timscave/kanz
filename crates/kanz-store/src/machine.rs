@@ -17,6 +17,7 @@ use crate::log;
 use crate::schema::{
     self, FILE_VERSION, Opening, WITH_IDENTITY, file_version, on_the_disk, open_reader,
 };
+use crate::sending::sending_file;
 use crate::step::step;
 use crate::{Numbers, Result, Store, StoreError};
 
@@ -78,6 +79,8 @@ pub struct Replacement<'a> {
 ///
 /// `when` is for the name of a file that was replaced.
 pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Store)> {
+    // One that was being sent when Kanz was killed.
+    remove_whole(&sending_file(path))?;
     let machine = Machine::open(path, false)?;
     machine.finish(path, when)?;
     let store = machine.budget(path)?;
@@ -87,6 +90,7 @@ pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Store)> {
 /// The same for one that puts another file in its place. It makes no budget, and a file that is
 /// damaged is no reason to stop.
 pub fn open_to_replace(path: &Path, when: &str) -> Result<(Machine, Here)> {
+    remove_whole(&sending_file(path))?;
     let machine = Machine::open(path, true)?;
     machine.finish(path, when)?;
     if !path.exists() {
@@ -115,7 +119,7 @@ pub fn new_file(path: &Path) -> PathBuf {
     path.with_extension("new.db")
 }
 
-fn beside(path: &Path, ending: &str) -> PathBuf {
+pub(crate) fn beside(path: &Path, ending: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(ending);
     name.into()
@@ -540,6 +544,12 @@ impl Machine {
                 },
             )?)
         })
+    }
+
+    /// Notes that another machine has this replacement count for the budget here. The highest one is
+    /// kept: once it is above the count of a main server, that one was replaced (R41).
+    pub fn heard_of(&self, count: i64) -> Result<()> {
+        self.set("seen = max(seen, ?1)", &[&count])
     }
 
     /// The temporary numbers that nothing on this machine ever had.

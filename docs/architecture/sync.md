@@ -369,8 +369,15 @@ body, and refuses with 409:
 A count that is more than 1 000 above the one the main server knows is refused with 400 and kept
 nowhere. No budget is replaced that often, and a wrong number would stop the main server.
 
+Each header may be left out, and may be there once. `Kanz-Replaced` needs `Kanz-Budget` beside it,
+since it is the count of a budget. A header that is there twice or cannot be read is refused with 400.
+A machine that has no budget yet sends `Kanz-Format` alone.
+
 hello is never refused for its headers, since it is how a copy finds out. It keeps a higher count in
-`seen` too, when the identity is its own.
+`seen` too, when the identity is its own. What it cannot read, and a count that is too high, it leaves
+out.
+
+On the listener of this computer these routes answer 403 to everyone who has a token there.
 
 An answer counts as one of Kanz only when its body is a refusal as Kanz writes it, with one of the
 codes here. A 401, 409, 503 or 507 of anything else on the way counts as no answer.
@@ -399,7 +406,9 @@ is closed. It is sent again like one that was not answered, and never counts as 
   true.
 - `file` is the version of the file, the number of its last migration. A copy that has to download
   counts a higher one than its own as another format, because it could not open the file.
-- A full disk is answered with 507 and the code `disk_full`.
+- `version` is 0 for a budget that was not started. A copy that sends version 0 needs no stamp, and
+  is `known`. Any other version without its stamp is refused with 400.
+- A full disk is answered with 507 and the code `disk_full`. Full is a disk without room for 1 MB.
 
 ### `GET /v1/copy/file`
 
@@ -407,6 +416,15 @@ The whole `kanz.db`, as `application/vnd.sqlite3` with `Content-Encoding: gzip`.
 the version it is at. It is made with `VACUUM INTO`, so nothing that was deleted is left in its
 bytes, and every `connection_id` is null in it. A download that was cut starts again from its
 beginning.
+
+It is made beside the budget as `kanz.db.sending`, one at a time, and no write waits for it. It loses
+its name before the first byte is sent, so the disk has its room again when the download ends, however
+it ends. What a crash leaves while it is made is removed by the next download and by the next start.
+There has to be room for it and 16 MB more, or the answer is 507. A swap does not wait for a download.
+One whose other end takes nothing for 30 seconds is closed.
+
+A machine that is no main server, or was told that it was replaced, answers 409 with `replaced`, here
+and for the log, whatever the headers say.
 
 ### `GET /v1/copy/log?after=849&stamp=9d41…`
 
@@ -433,12 +451,21 @@ data: {"version": 850, "stamp": "e07a…", "kind": "do", "at": 1797325920,
 `data` is one line. A beat comes when nothing else was sent for a second. An undo that takes later
 changes too is several applications, and the last one has the key.
 
+`effect`, `input`, `before` and `after` are the bytes that the file has. `format` is null for what has
+no input, and 0 for an input that is not exact.
+
+The log ends when another file is served, when the machine hears that it was replaced, when the device
+is revoked and when the server stops. The copy then says hello again. It is read in parts, up to 256
+applications or about 512 KB at a time. The logs have 4 places of their own to read in, so they take
+none of the 16 for requests.
+
 - **R10.** A copy writes the log to `kanz.db` in order, each application in one transaction, with
   every number as the main server gave it, after proving the balance identity. A version that is not
   the next one is refused. The version and the stamp go to `queue.db` first, once for all that came
   together.
-- **R11.** A budget made from the log alone is the one the file has. The connected app that asked is
-  in neither.
+- **R11.** A budget made from the log alone is the one the file has, and so is every other table. The
+  connected app that asked is in neither. This goes for a budget that began with 0.1.0 or 0.2.0 too.
+  `Store::accept` writes an application as R10 says.
 
 ### A write
 
@@ -798,6 +825,12 @@ finds what only it has.
 
 - **R36.** `DATA_FORMAT` is one number, for the inputs of the writes and the record of the log. It
   starts at 1 and goes up when either changes. A new version of Kanz alone does not pause syncing.
+  `docs/data-format.json` has a hash of what the number stands for: the route and the fields of each
+  write, the fields every write takes, and the record of the log with its effect and its rows. The
+  test `data_format` in `kanz-commands` fails when one of them is another one and the number is not
+  higher. A comment, the order of fields and the name of a type change none. A write that refuses
+  something else than before with the same fields is not seen there: whoever changes that has to think
+  of it.
 - **R37.** With two formats nothing is sent in either direction. Both machines go on, and the copy
   queues.
 - **R38.** When `queue.db` is opened by a newer version, every row that still has its input is

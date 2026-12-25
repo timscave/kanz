@@ -11,6 +11,8 @@ use kanz_ops::{Code, Problem};
 use kanz_store::Numbers;
 use serde_json::{Value, json};
 
+use crate::rebuilt::is_built_again_from_its_log;
+
 thread_local! {
     static TELLS: Cell<bool> = const { Cell::new(false) };
 }
@@ -42,7 +44,21 @@ pub struct World {
 impl World {
     /// Nothing yet, on 5 January 2027.
     pub fn empty() -> Self {
+        Self::in_folder(tempfile::tempdir().unwrap())
+    }
+
+    /// A budget that an earlier version of Kanz left, as SQL.
+    pub fn of_before(dump: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
+        let file = rusqlite::Connection::open(folder.path().join("kanz.db")).unwrap();
+        file.execute_batch(dump).unwrap();
+        drop(file);
+        let world = Self::in_folder(folder);
+        world.sound();
+        world
+    }
+
+    fn in_folder(folder: tempfile::TempDir) -> Self {
         let clock = Clock::fixed(TimeZone::UTC, 0);
         clock.set("2027-01-05".parse().unwrap(), 9, 0);
         let path = folder.path().join("kanz.db");
@@ -284,7 +300,8 @@ impl World {
         self.told.take()
     }
 
-    /// Opened again, the file holds the budget that was in memory.
+    /// Opened again, the file holds the budget that was in memory. And another machine that has only
+    /// its log builds the same file.
     pub fn opens_the_same(self) {
         // What a title was last used with is worked out again from the transactions there are.
         let facts = |snapshot: Snapshot| Snapshot {
@@ -297,6 +314,8 @@ impl World {
         let path = self.folder.path().join("kanz.db");
         let again = Commands::open(&path, clock, Limits::default()).unwrap();
         assert_eq!(facts(again.budget().snapshot()), kept);
+        drop(again);
+        is_built_again_from_its_log(&path);
     }
 
     /// An account of the setup, by its name.

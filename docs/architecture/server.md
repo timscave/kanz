@@ -157,6 +157,7 @@ nothing else.
 | `GET /v1/events` | The event stream: see below. |
 | `GET /v1/openapi.json` | The document made from the registry. |
 | `/v1/admin/…` | Connections, tokens, devices, export and backups. For the owner, and for the assistant on the owner's computer. A script gets 403. |
+| `/v1/copy/…` | For another machine that keeps a copy, and 403 for everyone on this computer: see [below](#what-a-copy-asks). |
 | anything else | The page, from the files built into the binary. |
 
 Every `/v1` route asks for `Authorization: Bearer <token>` and answers 401 without it. In the desktop
@@ -237,6 +238,22 @@ whom it is for. A device has the whole budget without limits, and gets 403 for t
 Two routes that a script has are not for a device: `POST /v1/start`, because a budget is started by
 somebody who is at the main server, and `GET /v1/openapi.json`, which describes the listener on this
 computer.
+
+### What a copy asks
+
+`src/copy.rs`. `GET /v1/copy/hello` says who this main server is, `GET /v1/copy/file` sends the whole
+budget, and `GET /v1/copy/log` the change log and then each change when it is saved. They are in no
+registry, so no assistant has them. What is in them, and the headers a copy sends with every request,
+is in [syncing](sync.md#between-the-two-servers).
+
+- The headers are looked at in `auth::check`, after the token and before the body, and only for a
+  device on the network. They are looked at again when a write waited for a swap.
+- The log wakes up for each version that is saved and reads what is new in the file. So nothing is kept
+  for a copy that is slow, and nothing is missed. While it waits it does not have the file. All logs
+  together have 4 places to read in, apart from the 16 for requests: each change wakes all of them, and
+  no request may be refused for that.
+- A download lets go of the budget before its first byte, and keeps its place for work until its last.
+- The system closes a connection of the network when nothing that was sent is taken for 30 seconds.
 
 ### Letting one in
 
@@ -341,7 +358,7 @@ It answers:
 }
 ```
 
-A refusal has a status of 4xx, or 503 for `busy`, and one shape:
+A refusal has a status of 4xx, 503 for `busy` or 507 for `disk_full`, and one shape:
 `{"code", "message", "next", "candidates", "changes"}`.
 `message` says what is wrong in a sentence for a person and `next` what to do about it. The last three
 are left out when there is nothing in them.
@@ -498,6 +515,10 @@ the file is replaced.
   also while its writes wait, one that is let in or revoked around a swap, 600 writes at once
   beside a read on this computer, a flood of wrong tokens beside a device, those who say nothing or
   come from outside, a server that stops. All of it at `127.0.0.1`.
+- `crates/kanz-api/tests/copy.rs`: the file and the log while others write, the budget that is built from
+  the log alone, every header that is wrong and what is kept of it, a swap, a restored backup and a stop
+  in the middle, a device that is revoked in the middle, a download that nobody reads, what a crash
+  leaves, and the bytes of both searched for everything that belongs to the machine.
 - `crates/kanz-commands/tests/revoked.rs`: 60 writes that wait while the one who sent them is revoked,
   for each kind of token, and a budget that was opened before that.
 - `crates/kanz-api/tests/swap.rs`: 1 000 swaps under reads and writes, who waits for a swap, what
@@ -514,7 +535,7 @@ the file is replaced.
 - `crates/kanz-commands/tests/restore.rs`: what a restored backup changes, who is let in after it, and
   which are refused.
 - `crates/kanz/tests/devices.rs`: the addresses that are refused, the file of a device, where its token
-  is not, an address that something else has first, and an answer that is lost.
+  is not, an address that something else has first, an answer that is lost, and a disk without room.
 - `crates/kanz/tests/versions.rs`: a server of another version, and the writes it had when it was asked
   to stop.
 - `crates/kanz/tests/assistant.rs`: a file that is replaced or removed under `kanz mcp`.

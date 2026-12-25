@@ -18,6 +18,7 @@ mod admin;
 mod auth;
 pub mod client;
 mod connections;
+mod copy;
 mod events;
 mod file;
 mod idle;

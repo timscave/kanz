@@ -67,8 +67,7 @@ pub fn busy() -> World {
     world
 }
 
-fn walk(done: &RefCell<BTreeSet<&'static str>>, fresh: bool, steps: &[Step]) {
-    let world = if fresh { World::empty() } else { busy() };
+fn walk(done: &RefCell<BTreeSet<&'static str>>, world: World, steps: &[Step]) {
     let writes: Vec<_> = ALL
         .iter()
         .filter(|one| one.writes())
@@ -193,7 +192,26 @@ fn any_operations_in_any_order_leave_a_sound_budget() {
     walk_until(
         200,
         steps,
-        |(fresh, steps)| walk(&done, *fresh, steps),
+        |(fresh, steps)| {
+            let world = if *fresh { World::empty() } else { busy() };
+            walk(&done, world, steps);
+        },
         missing,
     );
+}
+
+/// The log of an old budget says all of it too, whatever was done since.
+#[test]
+fn a_budget_of_an_earlier_version_goes_on() {
+    const BEFORE: [&str; 2] = [
+        include_str!("../../../kanz-store/tests/files/budget-0.1.0.sql"),
+        include_str!("../../../kanz-store/tests/files/budget-0.2.0.sql"),
+    ];
+    let done = RefCell::default();
+    let steps = (
+        prop::sample::select(&BEFORE[..]),
+        prop::collection::vec(step(), 1..24),
+    );
+    let walk = |(before, steps): &(&str, Vec<Step>)| walk(&done, World::of_before(before), steps);
+    walk_until(40, steps, walk, Vec::new);
 }

@@ -1,6 +1,8 @@
 //! The store as a whole: what is written is what is read, every change can be taken back, and what
 //! does not add up is refused.
 
+mod common;
+
 use std::sync::Arc;
 
 use kanz_core::{
@@ -617,6 +619,7 @@ proptest! {
         let kept = facts(&one.budget());
         drop(one.store);
         prop_assert_eq!(facts(&Store::open(&path).unwrap().budget()), kept);
+        common::is_built_again_from_its_log(&path);
     }
 }
 

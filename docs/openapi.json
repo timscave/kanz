@@ -975,6 +975,26 @@
             "type": "string"
           },
           {
+            "const": "other_budget",
+            "description": "For a copy of a budget: the main server it asked has another one.",
+            "type": "string"
+          },
+          {
+            "const": "other_format",
+            "description": "For a copy: the two versions of Kanz do not have the same data format.",
+            "type": "string"
+          },
+          {
+            "const": "replaced",
+            "description": "For a copy: the main server was replaced by another machine, or has another history.",
+            "type": "string"
+          },
+          {
+            "const": "disk_full",
+            "description": "There is no room on the disk. Nothing was saved.",
+            "type": "string"
+          },
+          {
             "const": "internal",
             "description": "A fault in Kanz.",
             "type": "string"

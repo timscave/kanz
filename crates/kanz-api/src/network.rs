@@ -18,8 +18,9 @@ use hyper::service::{Service, service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use kanz_core::Id;
+use rustix::net::sockopt::set_tcp_user_timeout;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use tokio::task::JoinSet;
 
 use crate::State;
@@ -34,21 +35,42 @@ const STRANGER: Duration = Duration::from_secs(5);
 const UNUSED: Duration = Duration::from_secs(120);
 /// How long what was asked may take once the server stops. One that is updated has 5 seconds.
 const STOPPING: Duration = Duration::from_secs(3);
+/// How long an answer may lie here that the other machine does not take: it is gone, or it stopped
+/// reading. A download would keep its place for work and its room on the disk until then.
+const NOT_TAKEN: Duration = Duration::from_secs(30);
 /// The most that is kept of a request before its body.
 const HEAD: usize = 32 * 1024;
 /// How often it is looked whether the admin log is due a line.
 const LOOK: Duration = Duration::from_secs(60);
+
+/// How many logs may be read at once. They all wake up for each change that is saved, so they have
+/// places of their own: neither they nor the requests can take those of the other.
+const LOGS: usize = 4;
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Who is at the network address.
-#[derive(Default)]
 pub(crate) struct Network {
     connections: Mutex<Connections>,
     tries: Mutex<Tries>,
     pub(crate) places: Arc<Places>,
+    logs: Arc<Semaphore>,
+    /// Turns true when this machine hears that another one took its place.
+    replaced: watch::Sender<bool>,
+}
+
+impl Default for Network {
+    fn default() -> Self {
+        Self {
+            connections: Mutex::default(),
+            tries: Mutex::default(),
+            places: Arc::default(),
+            logs: Arc::new(Semaphore::new(LOGS)),
+            replaced: watch::Sender::new(false),
+        }
+    }
 }
 
 /// The connection a request came by. The loop below puts it in each request.
@@ -67,6 +89,20 @@ impl Network {
 
     pub(crate) fn leave(&self, peer: Peer) {
         held(&self.connections).leave(peer.number);
+    }
+
+    /// A place to read the next part of a log. It goes on by itself, so it can wait for its turn.
+    pub(crate) async fn place_for_a_log(&self) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.logs).acquire_owned().await.ok()
+    }
+
+    /// Ends every log that is sent. The copies then ask what is so.
+    pub(crate) fn is_replaced(&self) {
+        self.replaced.send_replace(true);
+    }
+
+    pub(crate) fn replaced(&self) -> watch::Receiver<bool> {
+        self.replaced.subscribe()
     }
 
     /// Closes what a device has open. An app has nothing here.
@@ -113,6 +149,12 @@ impl Drop for Leaves {
     fn drop(&mut self) {
         self.0.leave(self.1);
     }
+}
+
+/// Has the system close a connection once nothing that was sent on it was taken for this long.
+fn ends_unread(stream: &TcpStream, after: Duration) {
+    let after = u32::try_from(after.as_millis()).unwrap_or(u32::MAX);
+    let _ = set_tcp_user_timeout(stream, after);
 }
 
 /// Answers one connection. Whatever ends this closes it, and what it was being answered.
@@ -185,6 +227,7 @@ pub(crate) async fn serve(state: State, router: Router, listener: TcpListener) {
         match accepted {
             Ok((stream, from)) if is_private(from.ip()) => {
                 let _ = stream.set_nodelay(true);
+                ends_unread(&stream, NOT_TAKEN);
                 let (peer, closed) = state.network.enter(from.ip());
                 let (state, router) = (state.clone(), router.clone());
                 answered.spawn(answer(state, router, stream, peer, closed));
@@ -214,4 +257,27 @@ pub(crate) async fn serve(state: State, router: Router, listener: TcpListener) {
 /// The connection of a request at the network address.
 pub(crate) fn peer(request: &Request) -> Option<Peer> {
     request.extensions().get().copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncWriteExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_connection_whose_other_end_stopped_reading_is_closed() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        // It stays open and takes nothing.
+        let _reader = TcpStream::connect(at).await.unwrap();
+        let (mut writer, _) = listener.accept().await.unwrap();
+        ends_unread(&writer, Duration::from_millis(700));
+        let writes = async {
+            let part = vec![0; 1 << 20];
+            while writer.write_all(&part).await.is_ok() {}
+        };
+        let ended = tokio::time::timeout(Duration::from_secs(20), writes).await;
+        ended.expect("it waits for ever");
+    }
 }

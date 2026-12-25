@@ -158,6 +158,8 @@ pub struct Commands {
     path: PathBuf,
     /// The history of the budget, as `queue.db` had it when the file was opened (R50).
     history: String,
+    /// Which budget it is. A copy of the file has the same.
+    identity: String,
     clock: Clock,
     limits: RwLock<Limits>,
     /// Before the store, so that it is the last to close: SQLite then moves its log into the file.
@@ -180,6 +182,8 @@ pub struct Commands {
     looked: Mutex<Option<Date>>,
     /// One backup is made at a time.
     pub(crate) backing_up: Mutex<()>,
+    /// And one copy to send.
+    pub(crate) sending: Mutex<()>,
 }
 
 /// A write that somebody asked for.
@@ -230,6 +234,7 @@ impl Commands {
         let opened = Self {
             path: path.to_owned(),
             history: machine.standing().map_err(problem)?.history,
+            identity: store.identity().to_owned(),
             clock,
             limits: RwLock::new(limits),
             latest: RwLock::new(Latest {
@@ -246,6 +251,7 @@ impl Commands {
             devices: RwLock::default(),
             looked: Mutex::new(None),
             backing_up: Mutex::new(()),
+            sending: Mutex::new(()),
         };
         opened.read_devices()?;
         Ok(opened)
@@ -259,6 +265,10 @@ impl Commands {
     /// number stands for the same record.
     pub fn history(&self) -> &str {
         &self.history
+    }
+
+    pub fn identity(&self) -> &str {
+        &self.identity
     }
 
     pub fn clock(&self) -> &Clock {

@@ -76,6 +76,20 @@ impl Taken {
         away(move || work(&taken.commands)).await
     }
 
+    /// For what let go of the file and comes back to it.
+    pub(crate) fn of(file: Arc<File>) -> Self {
+        Self {
+            file,
+            _turn: None,
+            place: None,
+        }
+    }
+
+    /// Its place for work, for what goes on without the file.
+    pub(crate) fn place(&self) -> Option<Arc<Place>> {
+        self.place.clone()
+    }
+
     /// The same, with a place for work until the last of it ends.
     pub(crate) fn at(self, place: Place) -> Self {
         Self {
@@ -139,11 +153,7 @@ impl Served {
 
     /// The file, for what does not hold up a swap.
     pub(crate) fn to_read(&self) -> Taken {
-        Taken {
-            file: self.current(),
-            _turn: None,
-            place: None,
-        }
+        Taken::of(self.current())
     }
 
     /// The file, for a write. Waits for a swap that has begun.

@@ -2,6 +2,7 @@
 
 use kanz_core::{Change, Date, Entity, Id, fold};
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -9,7 +10,7 @@ use crate::schema::{WITH_IDENTITY, file_version};
 use crate::{Result, StoreError};
 
 /// What History can be filtered by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Area {
     Transactions,
@@ -26,7 +27,7 @@ impl Area {
         }
     }
 
-    fn read(word: &str) -> Result<Self> {
+    pub(crate) fn read(word: &str) -> Result<Self> {
         match word {
             "transactions" => Ok(Self::Transactions),
             "budget" => Ok(Self::Budget),
@@ -125,7 +126,7 @@ pub struct ChangeHead {
     pub made: Option<Made>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ApplicationKind {
     Do,
@@ -142,7 +143,7 @@ impl ApplicationKind {
         }
     }
 
-    fn read(word: &str) -> Result<Self> {
+    pub(crate) fn read(word: &str) -> Result<Self> {
         match word {
             "do" => Ok(Self::Do),
             "undo" => Ok(Self::Undo),
@@ -203,6 +204,7 @@ pub(crate) fn write_entry(
     Ok(sql.last_insert_rowid())
 }
 
+/// What was done, as a new application: it gets a stamp of its own.
 pub fn write_application(
     sql: &Connection,
     version: u64,
@@ -211,11 +213,33 @@ pub fn write_application(
     act: &Act,
     changes: &[Change],
 ) -> Result<()> {
+    write_act(sql, version, change, kind, act, None)?;
+    for (position, one) in changes.iter().enumerate() {
+        let mut fields = serde_json::to_value(one)?;
+        let mut side = |name: &str| match fields.get_mut(name).map(Value::take) {
+            None | Some(Value::Null) => None,
+            Some(record) => Some(record.to_string()),
+        };
+        write_row(sql, version, position, one, (side("before"), side("after")))?;
+    }
+    Ok(())
+}
+
+/// An application without its rows. `stamp` is the one another machine gave it, and a random one
+/// without it.
+pub(crate) fn write_act(
+    sql: &Connection,
+    version: u64,
+    change: Id,
+    kind: ApplicationKind,
+    act: &Act,
+    stamp: Option<&str>,
+) -> Result<()> {
     sql.prepare_cached(
         "INSERT INTO applications (version, change_id, kind, at, connection_id, record_id, effect,
-             idempotency_key, request, stamp, made_at, made_on, input, format)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, lower(hex(randomblob(16))), ?10, ?11, ?12,
-             ?13)",
+             idempotency_key, request, made_at, made_on, input, format, stamp)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+             coalesce(?14, lower(hex(randomblob(16)))))",
     )?
     .execute(params![
         number(version),
@@ -231,27 +255,31 @@ pub fn write_application(
         act.made.map(|made| made.on.to_string()),
         act.asked.as_ref().map(|asked| &asked.input),
         act.asked.as_ref().map(|asked| asked.format),
+        stamp,
     ])?;
-    let mut insert = sql.prepare_cached(
+    Ok(())
+}
+
+/// What an application did to one record: the record before and after it, as JSON.
+pub(crate) fn write_row(
+    sql: &Connection,
+    version: u64,
+    position: usize,
+    change: &Change,
+    (before, after): (Option<String>, Option<String>),
+) -> Result<()> {
+    sql.prepare_cached(
         "INSERT INTO application_rows (version, position, entity, record_id, before, after)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-    )?;
-    for (position, one) in changes.iter().enumerate() {
-        let mut fields = serde_json::to_value(one)?;
-        let mut side = |name: &str| match fields.get_mut(name).map(Value::take) {
-            None | Some(Value::Null) => None,
-            Some(record) => Some(record.to_string()),
-        };
-        let (before, after) = (side("before"), side("after"));
-        insert.execute(params![
-            number(version),
-            i64::try_from(position).unwrap_or(i64::MAX),
-            entity_word(one.entity())?,
-            one.id(),
-            before,
-            after,
-        ])?;
-    }
+    )?
+    .execute(params![
+        number(version),
+        i64::try_from(position).unwrap_or(i64::MAX),
+        entity_word(change.entity())?,
+        change.id(),
+        before,
+        after,
+    ])?;
     Ok(())
 }
 
@@ -269,7 +297,11 @@ pub(crate) fn entity_word(entity: Entity) -> Result<String> {
     }
 }
 
-fn read_change(entity: &str, before: Option<&str>, after: Option<&str>) -> Result<Change> {
+pub(crate) fn read_change(
+    entity: &str,
+    before: Option<&str>,
+    after: Option<&str>,
+) -> Result<Change> {
     let side = |text: Option<&str>| text.map_or(Ok(Value::Null), serde_json::from_str);
     Ok(serde_json::from_value(
         json!({ "entity": entity, "before": side(before)?, "after": side(after)? }),
@@ -316,7 +348,7 @@ fn read_head(row: &Row<'_>) -> Result<ChangeHead> {
     })
 }
 
-fn read_made(row: &Row<'_>, at: usize, on: usize) -> Result<Option<Made>> {
+pub(crate) fn read_made(row: &Row<'_>, at: usize, on: usize) -> Result<Option<Made>> {
     let day: Option<String> = row.get(on)?;
     let day = day.map(|day| {
         let unreadable = |_| StoreError::Unreadable(format!("the day {day}"));

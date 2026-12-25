@@ -1,0 +1,233 @@
+//! What a main server answers another machine that has a copy of its budget: who it is, the whole
+//! file, and the log (`docs/architecture/sync.md`). These are for a server, so they are no operations
+//! and no assistant has them.
+
+use kanz_core::Date;
+use kanz_ops::{Code, Problem};
+use kanz_store::{FILE_VERSION, Logged, Standing, ToSend, has_room, log, to_send, whole_after};
+use serde::{Deserialize, Serialize};
+
+use crate::commands::held;
+use crate::{Commands, problem};
+
+/// The number of the data format: of the inputs of the writes, and of the record of the log (R36).
+/// It goes up when either changes, and then the queue gets a step that brings an input from the
+/// number before to this one (R38). It has nothing to do with the version of Kanz or of the file.
+///
+/// `docs/data-format.json` has what each number stands for, and the test `data_format` holds the two
+/// together.
+pub const DATA_FORMAT: i64 = 1;
+
+/// No budget is replaced this often. A count that is further above is wrong, and would stop the main
+/// server for good.
+const MOST_ABOVE: i64 = 1000;
+
+/// What has to be free for a main server to say that it can take changes.
+const ROOM: u64 = 1 << 20;
+
+/// What a copy says of itself with each request. Nothing where it said nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CopySays {
+    /// `Kanz-Budget`: the identity of its budget.
+    pub budget: Option<String>,
+    /// `Kanz-Format`: its data format.
+    pub format: Option<i64>,
+    /// `Kanz-Replaced`: the replacement count it knows.
+    pub replaced: Option<i64>,
+}
+
+/// What a main server says of itself. It only ever gets more fields, so that two versions of Kanz
+/// understand each other here before they know that they do not elsewhere (R9).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hello {
+    /// The identity of the budget.
+    pub budget: String,
+    /// The name of this machine.
+    pub name: String,
+    pub replaced: i64,
+    /// Whether it is the main server, as far as it knows.
+    pub current: bool,
+    /// Whether the history here begins with the one of the copy (R6).
+    pub known: bool,
+    /// 0 for a budget that was not started.
+    pub version: u64,
+    pub format: i64,
+    /// The version of the budget file.
+    pub file: usize,
+    /// The version of Kanz.
+    pub kanz: String,
+    /// The clock here.
+    pub at: i64,
+    pub today: Date,
+}
+
+/// The last version a copy has, and its stamp.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Last {
+    pub version: u64,
+    pub stamp: String,
+}
+
+fn is_main(standing: &Standing) -> bool {
+    !standing.is_copy && !standing.was_replaced()
+}
+
+fn replaced() -> Problem {
+    Problem::new(
+        Code::Replaced,
+        "The main server has changed: another computer took its place, or its budget was put back to \
+         an earlier day.",
+    )
+    .next("Connect to the computer that is the main server now.")
+}
+
+impl Commands {
+    fn standing(&self) -> Result<Standing, Problem> {
+        self.machine().standing().map_err(problem)
+    }
+
+    /// Keeps a higher replacement count for the budget here. Anything else about it is left. `told`
+    /// is called when this machine is no main server from now on.
+    fn hear(&self, says: &CopySays, told: impl FnOnce()) -> Result<(), Problem> {
+        let (Some(budget), Some(count)) = (&says.budget, says.replaced) else {
+            return Ok(());
+        };
+        if budget != self.identity() {
+            return Ok(());
+        }
+        let machine = self.machine();
+        let before = machine.standing().map_err(problem)?;
+        if count <= before.seen.max(before.replaced) || count > before.replaced + MOST_ABOVE {
+            return Ok(());
+        }
+        machine.heard_of(count).map_err(problem)?;
+        if is_main(&before) {
+            told();
+        }
+        Ok(())
+    }
+
+    /// Refuses a request of a copy that this machine is not the main server for. The first of these
+    /// that is so is the answer, and what comes after it is not looked at. A request that says
+    /// nothing is of no copy.
+    pub fn fits(&self, says: &CopySays, told: impl FnOnce()) -> Result<(), Problem> {
+        if *says == CopySays::default() {
+            return Ok(());
+        }
+        if says
+            .budget
+            .as_deref()
+            .is_some_and(|one| one != self.identity())
+        {
+            return Err(
+                Problem::new(Code::OtherBudget, "The main server has another budget.")
+                    .next("Correct the address, or connect again and choose which budget to keep."),
+            );
+        }
+        if says.format.is_some_and(|format| format != DATA_FORMAT) {
+            return Err(Problem::new(
+                Code::OtherFormat,
+                "The two machines have versions of Kanz that do not understand each other.",
+            )
+            .next("Update Kanz on the machine that is behind."));
+        }
+        let standing = self.standing()?;
+        if let Some(count) = says.replaced {
+            if says.budget.is_none() {
+                return Err(Problem::invalid(
+                    "Kanz-Replaced is the count of a budget, and Kanz-Budget does not say of which.",
+                ));
+            }
+            if count > standing.replaced + MOST_ABOVE {
+                return Err(Problem::invalid(format!(
+                    "The budget was replaced {} times, and never {count} times.",
+                    standing.replaced
+                )));
+            }
+            self.hear(says, told)?;
+            if count != standing.replaced {
+                return Err(replaced());
+            }
+        }
+        if is_main(&standing) {
+            Ok(())
+        } else {
+            Err(replaced())
+        }
+    }
+
+    /// Refuses what only a main server gives.
+    pub fn is_main_server(&self) -> Result<(), Problem> {
+        if is_main(&self.standing()?) {
+            Ok(())
+        } else {
+            Err(replaced())
+        }
+    }
+
+    /// Who this is. `last` is what the copy has, and nothing when it never had a budget. No header is
+    /// a reason to refuse it: this is how a copy finds out what is wrong.
+    pub fn hello(
+        &self,
+        says: &CopySays,
+        last: Option<&Last>,
+        told: impl FnOnce(),
+    ) -> Result<Hello, Problem> {
+        self.hear(says, told)?;
+        let folder = self.path().parent().unwrap_or(std::path::Path::new("."));
+        if !has_room(folder, ROOM).map_err(problem)? {
+            return Err(crate::error::full());
+        }
+        let standing = self.standing()?;
+        let (version, known) = self.reading(|reading| {
+            let known = match last {
+                Some(last) => begins_with(reading.sql, last)?,
+                None => true,
+            };
+            Ok((reading.context.budget.version, known))
+        })?;
+        let now = self.clock().now();
+        Ok(Hello {
+            budget: self.identity().to_owned(),
+            current: is_main(&standing),
+            name: standing.name,
+            replaced: standing.replaced,
+            known,
+            version,
+            format: DATA_FORMAT,
+            file: FILE_VERSION,
+            kanz: env!("CARGO_PKG_VERSION").to_owned(),
+            at: now.at,
+            today: now.today,
+        })
+    }
+
+    /// Refuses to send the log to a copy whose history is not the beginning of this one.
+    pub fn may_follow(&self, last: Option<&Last>) -> Result<(), Problem> {
+        self.is_main_server()?;
+        let Some(last) = last else { return Ok(()) };
+        if self.reading(|reading| begins_with(reading.sql, last))? {
+            Ok(())
+        } else {
+            Err(replaced())
+        }
+    }
+
+    /// The log after a version, the oldest first: as much as goes into one page, and nothing when
+    /// there is no more yet. What it has is on the disk (R8).
+    pub fn log_after(&self, version: u64) -> Result<Vec<Logged>, Problem> {
+        self.reading(|reading| whole_after(reading.sql, version).map_err(problem))
+    }
+
+    /// The whole budget, for a machine that has none or another history. One is made at a time.
+    pub fn file_to_send(&self) -> Result<ToSend, Problem> {
+        self.is_main_server()?;
+        let _alone = held(&self.sending);
+        to_send(self.path()).map_err(problem)
+    }
+}
+
+fn begins_with(sql: &rusqlite::Connection, last: &Last) -> Result<bool, Problem> {
+    let here = log::origin(sql, last.version).map_err(problem)?;
+    Ok(here.is_some_and(|here| here.stamp == last.stamp))
+}

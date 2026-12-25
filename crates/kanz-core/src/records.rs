@@ -21,6 +21,7 @@ macro_rules! texts {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Settings {
     /// The three letters of the currency, such as MAD.
     pub currency: String,
@@ -48,6 +49,7 @@ texts! {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Account {
     pub id: Id,
     pub name: String,
@@ -65,6 +67,7 @@ pub struct Account {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Group {
     pub id: Id,
     pub name: String,
@@ -75,6 +78,7 @@ pub struct Group {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Category {
     pub id: Id,
     pub group: Id,
@@ -100,6 +104,7 @@ texts! {
 
 /// The target of a category. Its number is the category's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CategoryTarget {
     pub category: Id,
     pub kind: TargetKind,
@@ -149,6 +154,7 @@ texts! {
 
 /// The terms of a loan. Its number is its account's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Loan {
     pub account: Id,
     pub kind: LoanKind,
@@ -169,6 +175,7 @@ pub struct Loan {
 
 /// What was assigned to a category in a month. No record means nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Assignment {
     pub month: Month,
     pub category: Id,
@@ -184,6 +191,7 @@ impl Assignment {
 
 /// What a person wrote about a month.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Note {
     pub month: Month,
     pub text: String,
@@ -203,9 +211,11 @@ texts! {
 
 /// One part of a transaction, and where it counts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Line {
     /// A category, [`READY_TO_ASSIGN`] for income, or nothing yet.
     #[serde(with = "category_number")]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Id>"))]
     pub category: Counts<Id>,
     pub amount: Money,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -216,6 +226,7 @@ pub struct Line {
 pub const READY_TO_ASSIGN: Id = 0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Transaction {
     pub id: Id,
     pub date: Date,
@@ -235,6 +246,7 @@ pub struct Transaction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Transfer {
     /// The transaction on the other side.
     pub transaction: Id,
@@ -283,6 +295,7 @@ mod category_number {
 
 /// A record before and after it changed. Without a before it is new, without an after it is gone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Delta<T> {
     pub before: Option<T>,
     pub after: Option<T>,
@@ -299,6 +312,7 @@ macro_rules! records {
         /// The kinds of record.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum Entity { $($name),* }
 
         impl Entity {
@@ -307,6 +321,7 @@ macro_rules! records {
 
         /// One record that changed.
         #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(tag = "entity", rename_all = "snake_case")]
         pub enum Change { $($name(Delta<$kind>)),* }
 

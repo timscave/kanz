@@ -19,8 +19,12 @@ pub(crate) fn status(code: Code) -> StatusCode {
         | Code::Stale
         | Code::NeedsChoice
         | Code::NotSetUp
-        | Code::KeyReused => StatusCode::CONFLICT,
+        | Code::KeyReused
+        | Code::OtherBudget
+        | Code::OtherFormat
+        | Code::Replaced => StatusCode::CONFLICT,
         Code::Busy => StatusCode::SERVICE_UNAVAILABLE,
+        Code::DiskFull => StatusCode::INSUFFICIENT_STORAGE,
         Code::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

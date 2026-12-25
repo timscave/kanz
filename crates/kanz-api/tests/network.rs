@@ -24,6 +24,8 @@ const HERE: &str = "owner assistant script";
 /// The file and the connected apps.
 const TWO: &str = "owner assistant";
 const OWNER: &str = "owner";
+/// What another machine needs for a copy of the budget.
+const DEVICE: &str = "device";
 
 /// **Every route, and who it opens to.** The owner, an assistant and a script come by the listener for
 /// this computer, and a device by the one on the network. A route that is not here fails the test: say
@@ -36,6 +38,9 @@ const TABLE: &[(&str, &str)] = &[
     ("PUT /v1/categories/{category}/pin", ALL),
     ("GET /v1/changes", ALL),
     ("GET /v1/changes/{change}", ALL),
+    ("GET /v1/copy/file", DEVICE),
+    ("GET /v1/copy/hello", DEVICE),
+    ("GET /v1/copy/log", DEVICE),
     ("GET /v1/events", ALL),
     ("GET /v1/explain", ALL),
     ("GET /v1/goals", ALL),

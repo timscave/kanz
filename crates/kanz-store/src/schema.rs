@@ -165,19 +165,28 @@ pub fn copy_before_migration(path: &Path, version: usize) -> PathBuf {
 /// Writes a file whole and consistent to another one, for its owner alone: SQLite gives it the mode
 /// of any new file. It is on the disk when this returns.
 pub(crate) fn copy_whole(connection: &Connection, to: &Path) -> Result<()> {
+    let copied = vacuum_into(connection, to).and_then(|()| on_the_disk(to));
+    if copied.is_err() {
+        let _ = std::fs::remove_file(to);
+    }
+    copied
+}
+
+/// The same for a copy that nobody needs after a crash. It does not wait for the disk, which has the
+/// writes of the budget to do. The connection is for this alone.
+pub(crate) fn copy_unsaved(connection: &Connection, to: &Path) -> Result<()> {
+    connection.pragma_update(None, "synchronous", "off")?;
+    vacuum_into(connection, to)
+}
+
+fn vacuum_into(connection: &Connection, to: &Path) -> Result<()> {
     OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(to)?;
-    let copied = connection
-        .execute("VACUUM INTO ?1", [to.to_string_lossy()])
-        .map_err(StoreError::from)
-        .and_then(|_| on_the_disk(to));
-    if copied.is_err() {
-        let _ = std::fs::remove_file(to);
-    }
-    copied
+    connection.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
+    Ok(())
 }
 
 /// Waits until a file is on the disk, and its name in its folder.

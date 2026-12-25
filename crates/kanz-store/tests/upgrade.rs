@@ -1,6 +1,8 @@
 //! A budget file of a release that is out is brought up to this one, with the same figures and
 //! every change that can be taken back.
 
+mod common;
+
 use kanz_core::{Date, Id, Money, Month};
 use kanz_store::{Act, How, Store, StoreError, copy_file, log};
 
@@ -226,5 +228,18 @@ fn a_file_of_before_gets_one_identity_and_the_stamps_every_other_one_gets() {
             assert_eq!(again.identity(), identity);
             assert_eq!(again.check().unwrap().problems, Vec::<String>::new());
         }
+    }
+}
+
+/// R10 and R11, for a budget that began with an earlier version.
+#[test]
+fn a_budget_of_before_is_built_again_from_its_log() {
+    for mut one in [Upgraded::from_0_1_0(), Upgraded::from_0_2_0()] {
+        common::is_built_again_from_its_log(one.store.path());
+        let last = one.store.budget().version;
+        let head = log::latest(one.store.connection(), true).unwrap().unwrap();
+        one.undo(head.id, How::WithLater).unwrap();
+        assert!(one.store.budget().version > last);
+        common::is_built_again_from_its_log(one.store.path());
     }
 }

@@ -13,8 +13,18 @@ fn later(changes: Vec<ChangeHead>) -> Vec<LaterChange> {
         .collect()
 }
 
+/// There is no room on the disk of this machine.
+pub(crate) fn full() -> Problem {
+    Problem::new(
+        Code::DiskFull,
+        "The disk of the computer that has the budget is full.",
+    )
+    .next("Nothing was saved. Make room there, then try again.")
+}
+
 pub fn problem(error: StoreError) -> Problem {
     match error {
+        full_disk if full_disk.is_full() => full(),
         StoreError::Stale(since) => Problem {
             changes: later(since),
             ..Problem::new(Code::Stale, "It changed in the meantime.")

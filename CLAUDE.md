@@ -57,6 +57,7 @@ first change.**
 | `desktop/scripts/icon.sh` | Draws the icon's PNGs from `docs/design/logo.svg` (needs `rsvg-convert`) |
 | `cargo run -p kanz -- --data-dir /tmp/kanz seed` | The sample budget; then `KANZ_TODAY=2026-12-15 cargo run -p kanz -- --data-dir /tmp/kanz serve`, or any command |
 | `KANZ_WRITE=1 cargo test -p kanz-commands --test parity` and `-p kanz-api --test api` | Write `docs/parity.json` and `docs/openapi.json` again after changing an operation |
+| `KANZ_WRITE=1 cargo test -p kanz-commands --test data_format` | Writes `docs/data-format.json` again after raising `DATA_FORMAT` |
 
 A new crate under `crates/` is picked up with no change to the scripts. New commands are listed here
 by the issues that create them.

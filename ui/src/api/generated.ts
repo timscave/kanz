@@ -228,7 +228,7 @@ export interface ChoiceView {
 }
 
 /** What kind of refusal it is. A program reads this; a person reads the message. */
-export type Code = "invalid_input" | "not_found" | "ambiguous" | "refused" | "differs" | "stale" | "needs_choice" | "over_limit" | "not_set_up" | "key_reused" | "unauthorized" | "busy" | "internal";
+export type Code = "invalid_input" | "not_found" | "ambiguous" | "refused" | "differs" | "stale" | "needs_choice" | "over_limit" | "not_set_up" | "key_reused" | "unauthorized" | "busy" | "other_budget" | "other_format" | "replaced" | "disk_full" | "internal";
 
 /** A part of a month's column. */
 export interface ColumnPart {

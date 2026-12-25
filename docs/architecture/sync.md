@@ -72,8 +72,11 @@ also one that never heard of syncing.
   `backups/replaced-…` with its `-wal` and `-shm`. Then it is copied to `kanz.db`, and the server
   swaps once more. Only a file that passed `check` is swapped to. A `kanz.db` that is missing at a
   start is downloaded again.
-- **R5.** A backup made on a copy is a backup of `kanz.db`. A copy makes none by itself, and `kanz
-  backups restore` is refused there: it is done on the main server.
+- **R5. Only a confirmed budget is backed up.** The backup of the day is made by a main server, of
+  its `kanz.db`, and by no copy. One that is asked for on a copy is of its `kanz.db`, also while
+  `offline.db` is served. `offline.db`, `offline.new.db` and `queue.db` never go to `backups/` under
+  the name of a budget. `kanz backups restore` refuses a file that has a temporary number in it, and
+  it is refused on a copy: a backup is restored on the main server.
 
 ### What `kanz.db` has for syncing
 
@@ -149,8 +152,8 @@ CREATE TABLE queue (
     -- The data format of `operation` and `input`.
     format INTEGER NOT NULL,
     operation TEXT NOT NULL,
-    -- The input, exact (R18).
-    input TEXT NOT NULL,
+    -- The input, exact (R18). Nothing once the row is over and nobody can bring it back.
+    input TEXT,
     -- What the caller sent, to know a retry from another write with the same key.
     request TEXT NOT NULL,
     reason TEXT,
@@ -204,8 +207,9 @@ CREATE TABLE numbers (
 | `conflict` | Set aside. A person has to choose |
 | `dropped` | A person chose the other side. It can be brought back for a day |
 
-Rows that are `saved` or `dropped` go a day after they ended, once nothing waits any more. `numbers`
-stays.
+A `saved` row with a version goes a day after it ended, once nothing waits any more: `kanz.db` has
+its key. The other rows that are over stay without their input, and so does `numbers`, so that their
+keys are known (R13). A `dropped` row keeps its input for the day in which it can be brought back.
 
 ## Who may ask what
 
@@ -429,10 +433,24 @@ that waited are made there, and joining again later finds what only it has.
 
 - **R12. Queue first.** A change is in `queue.db`, on the disk, before its first byte is sent and
   before its caller is told `queued`. A row is `sent` on the disk before the bytes go.
-- **R13.** The key never changes, however often and in whatever form the change is sent (R7). A
-  caller that asks again with its key is answered from the queue, and else from `kanz.db`, also
-  after the machine became the main server. A key from before `0004` has no name and is looked for
-  as it was given.
+- **R13. A retry gets the first answer, across every swap.** The key never changes, however often
+  and in whatever form the change is sent (R7). A copy looks for the key of a caller in `queue.db`
+  first and then in `kanz.db`, whichever file is served, and never only in the served one. It looks
+  once the retry has its file, so a first try that still runs is found, and before it compares
+  `based_on` or `Kanz-Opened`:
+
+  | Found | The answer to a retry |
+  |---|---|
+  | `queued` or `sent`, and its first caller waits | The same as the first caller gets, at the same time |
+  | `queued` or `sent` | The first answer, with `queued` |
+  | `saved` with a version, or in `kanz.db` alone | The first answer, with the numbers of the main server |
+  | `saved` without a version | `nothing_to_do` |
+  | `conflict` or `dropped` | The refusal in `problem`. `next` names the conflict |
+  | Nowhere | It is a new change |
+
+  A main server does the same: its `queue.db` if it has one, then `kanz.db`. A key from before
+  `0004` has no name and is looked for as it was given. A change that a restored backup took away is
+  a new one when it is sent again.
 - **R14. The log wins.** When `kanz.db` has the key of a row, the row is over, whatever its state.
   One that is `sent` becomes `saved`. Any other one goes, since another machine sent that change.
   What waited for it is queued again. This is looked at when a change comes with the log, when a
@@ -576,10 +594,10 @@ the file that is served.
 - **R48. The queue is looked at again after a swap.** A write that had its file before the swap can
   still add to the queue. So the copy looks once more when the swap to `kanz.db` has returned, and
   only an empty queue makes the state `connected` and deletes `offline.db`.
-- **R49. `based_on` is a version of one file.** The snapshot and every answer to a write say with
-  `Kanz-Opened` which file their version is of. A client sends it with each write, with the value it
-  had when the form was opened. Another file is no reason to refuse. The records are compared, from
-  this version on:
+- **R49. `based_on` is a version of one file.** The snapshot and every other answer say with
+  `Kanz-Opened` which file they are of. A client sends it with each write, with the value it had
+  when the form was opened. Another file is no reason to refuse. The records are compared, from this
+  version on:
 
   | The form was opened on | The file now | Compared from |
   |---|---|---|
@@ -589,15 +607,36 @@ the file that is served.
   | a file whose history was replaced (R44), or of another budget | any | not at all: refused with `stale` |
 
   The number alone decides the first three, since the versions of `offline.db` have a range of their
-  own (R20). So they hold for a caller without `Kanz-Opened` too. The last one goes for every write,
-  also one that only adds: its numbers may stand for other records by now. A caller without
-  `Kanz-Opened`, such as an assistant, has to read again after that.
+  own (R20). The last one goes for every write, also one that only adds or has no `based_on`: its
+  numbers may stand for other records by now (R52). The page then loads again and closes the form,
+  since its record may be another one.
 - **R50.** `Kanz-Opened` is `<replacement count>-<random>`, with another random part each time a
   file is served. A server knows the ones it gave since it started. It takes an older one for the
   same history when the count is its own, unless it finished a join at this start.
 - **R51.** An answer to a write is for the budget it was made on. When a client has loaded another
   one by then, the write is over for it, and it leaves the patch and the version of the answer out.
   The snapshot has the change, or the stream brings it.
+- **R52. Where a number can stand for another record.** Only between two histories, and never
+  between the files of one:
+
+  | The file before | The file after | Can a number clash |
+  |---|---|---|
+  | `kanz.db` | `offline.db` | No. What is made offline has temporary numbers (R20) |
+  | `offline.db` | `kanz.db` | No. A temporary number becomes its real one (R22) |
+  | `offline.db` | the next `offline.db` | No. Each change keeps its numbers (R20) |
+  | `kanz.db` | a download that has its last stamp | No. One history gives a number once |
+  | `kanz.db` of a copy | the same file after `kanz promote` | No. It is the same history |
+  | `kanz.db` | a download without its last stamp | Yes, those given after the last common version |
+  | `kanz.db` | a restored backup | Yes, those given after the backup |
+  | `kanz.db` | another budget | Yes, all of them |
+
+  A server accepts a write for another file in the rows that say no, since the record is the same
+  one, and refuses it in the rows that say yes (R49).
+- **R53. A write without `Kanz-Opened` is for the file that was served when it came.** So one that
+  waits behind a swap is never made on another record. `kanz mcp` keeps the name in the last answer
+  it got, sends it with each write, and tells the assistant to read again when it is refused for it.
+  A script that keeps numbers has to read them again after a backup was restored or the machine
+  joined another main server. Nothing tells the server how old they are.
 
 ## The states of a copy
 
@@ -781,6 +820,12 @@ Each was walked through the table above.
 - **A form that was open during a swap.** It is compared from the last version that both files have
   (R49). When this machine changed the same record in between, it can be refused although the person
   had seen that. It is never let through over something they had not seen.
+- **A write that waits behind a swap.** It names category 5. When both files have the same history,
+  5 is the same category and it is made. When the history was replaced, it is refused, because 5 may
+  be another one (R49, R52, R53).
+- **A retry on the other side of a swap.** The first try was made on `offline.db` and the retry
+  comes to `kanz.db`. Its key is in `queue.db`, or in `kanz.db` once it was sent, so it gets the
+  first answer and nothing is made twice (R13).
 - **An app that is revoked while offline.** It is revoked in `queue.db`, the only place where the
   copy looks. The swap back to `kanz.db` changes nothing about it (R3).
 - **The connection goes while the queue is sent.** `silent`. The rest is queued, in its order. What

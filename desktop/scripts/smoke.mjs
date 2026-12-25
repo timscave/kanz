@@ -259,7 +259,8 @@ async function versions() {
   await quit(updated.app);
 
   const newer = await serve("99.10.0");
-  const { app } = await open();
+  // The page draws nothing without a server: what is laid over it is looked at instead.
+  const { app } = await open(() => true);
   const said = await until("the page that says so", () => covering(app));
   assert.match(said, /Kanz 99\.10\.0 has your budget/);
   assert.match(said, /install the newest Kanz/);

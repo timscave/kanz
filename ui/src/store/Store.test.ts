@@ -548,3 +548,90 @@ test.each(["before it has its answer", "after it"])(
     expect((await late).problem).toMatchObject({ code: "stale" });
   },
 );
+
+/** What gets to the server, in order. A lost answer is sent for again, so that one is there twice. */
+async function openWithSent() {
+  const opened = await openBeforeReplaced();
+  const sent = vi.spyOn(opened.network, "write");
+  return { ...opened, sent: () => sent.mock.calls.map(([name]) => name) };
+}
+
+test("what is done after an Undo in the notice is sent after it", async () => {
+  const { network, store, step, sent } = await openWithSent();
+  const before = assignedTo(store, "Groceries");
+  const first = store.run("assign", { category: "Groceries", amount: 77 });
+  // The answer is still on its way.
+  store.notice()?.undo?.();
+  store.run("assign", { category: "Rent", amount: 12 });
+  // An Undo of the frame in the same moment is about what was done last.
+  const undone = store.undo();
+
+  // The answer to the first is lost, so it is sent again with the same key.
+  network.arrive(0);
+  network.lose(0);
+  await vi.advanceTimersByTimeAsync(250);
+  await step("arrive", "answer", "arrive", "answer", "arrive", "answer", "arrive", "answer");
+  expect(sent()).toEqual(["assign", "assign", "undo", "assign", "undo"]);
+  expect((await first).problem).toBeUndefined();
+  expect(assignedTo(store, "Groceries")).toBe(before);
+  expect((await undone).result?.did).toMatch(/^Undone: .* Rent to 12\.00$/);
+});
+
+test("a Redo at once after an Undo in the notice does that change again", async () => {
+  const { store, step, sent } = await openWithSent();
+  store.run("assign", { category: "Groceries", amount: 77 });
+  store.notice()?.undo?.();
+  const redone = store.redo();
+  await step("arrive", "answer", "arrive", "answer", "arrive", "answer");
+  expect(sent()).toEqual(["assign", "undo", "redo"]);
+  expect((await redone).result?.did).toMatch(/^Redone: .* Groceries to 77\.00$/);
+});
+
+test.each(["the notice", "the frame"])(
+  "nothing is undone by %s when the write before it is refused",
+  async (by) => {
+    const { network, store, step, sent } = await openWithSent();
+    // This one is there to be undone by mistake.
+    store.run("assign", { category: "Rent", amount: 11 });
+    await step("arrive", "answer", "event", "event");
+    const basedOn = store.seen();
+    network.write("assign", { category: "Groceries", amount: 90 });
+    const refused = store.run("assign", { category: "Groceries", amount: 77 }, { basedOn });
+    if (by === "the notice") store.notice()?.undo?.();
+    else store.undo();
+    store.redo();
+    await step("arrive", "answer");
+    expect((await refused).problem).toMatchObject({ code: "stale" });
+    expect(store.waiting()).toBe(0);
+    expect(sent()).toEqual(["assign", "assign", "assign"]);
+    // The notice still says why.
+    expect(store.notice()).toMatchObject({ refused: true, text: /changed since/ });
+    await step("event");
+    expect(assignedTo(store, "Rent")).toBe("11.00");
+    expect(assignedTo(store, "Groceries")).toBe("90.00");
+  },
+);
+
+test.each(["done", "not done"])(
+  "an Undo in the notice that waits is not made on another budget, its write %s (R49)",
+  async (was) => {
+    const { network, store, step, replace } = await openWithSent();
+    store.run("assign", { category: "Groceries", amount: 77 });
+    store.notice()?.undo?.();
+    if (was === "done") await step("arrive", "answer");
+    replace();
+    const { version } = network.now();
+    // The stream tells it, and the budget is loaded beside what waits.
+    await step("event", "event", "arrive", "answer", "arrive", "answer");
+    expect(store.waiting()).toBe(0);
+    expect(network.now().version).toBe(version);
+    expect(store.status().history).toBe("2");
+    expect(store.notice()).toMatchObject({ text: LOST, refused: true, undo: undefined });
+
+    // The write of the budget before is no reason to leave out an Undo on this one.
+    store.run("assign", { category: "Rent", amount: 12 });
+    store.notice()?.undo?.();
+    await step("arrive", "answer", "arrive", "answer");
+    expect(store.notice()?.text).toMatch(/^Undone: .* Rent to 12\.00$/);
+  },
+);

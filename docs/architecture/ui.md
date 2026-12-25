@@ -68,6 +68,11 @@ changed, which takes the place of the plan. A refused write is taken away and th
 lost connection sends it again with the same key, so nothing is done twice. A write that needs
 transactions the page does not have is only shown when its answer is there.
 
+Undo in a notice takes its place in that order when it is pressed, also when the write it takes back
+has no answer yet. The number of the change is filled in when its turn comes. When that write was
+refused, the undo is dropped and only the refusal is told. The same goes for an Undo or a Redo of the
+frame that names no change because the write before it had no answer.
+
 A write says with `Kanz-Opened` which file its form was opened on. The server may have changed to
 another one (R49 to R53 in [Syncing](sync.md)):
 

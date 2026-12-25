@@ -128,6 +128,7 @@ const step = fc.oneof(
     weight: 5,
     arbitrary: fc.record({ who: fc.constant("page" as const), doing, seen: fc.boolean() }),
   },
+  { weight: 1, arbitrary: fc.record({ who: fc.constant("notice" as const) }) },
   { weight: 2, arbitrary: fc.record({ who: fc.constant("other" as const), doing }) },
   { weight: 5, arbitrary: fc.record({ net: fc.constant("arrive" as const), at }) },
   { weight: 5, arbitrary: fc.record({ net: fc.constant("answer" as const), at }) },
@@ -188,6 +189,7 @@ test("after any writes and any network, the page shows what the server holds", a
     refused: 0,
     done: 0,
     others: 0,
+    taken_back: 0,
     checks: 0,
   };
   await fc.assert(
@@ -242,6 +244,10 @@ test("after any writes and any network, the page shows what the server holds", a
                 answered.set(opened, Math.max(answered.get(opened) ?? 0, result.version));
               }),
             );
+          } else if (one.who === "notice") {
+            const undo = store.notice()?.undo;
+            if (undo) tally.taken_back += 1;
+            undo?.();
           } else {
             const { snapshot } = network.now();
             const records = recordsOf(snapshot as Snapshot, made);
@@ -288,4 +294,5 @@ test("after any writes and any network, the page shows what the server holds", a
   expect(tally.predicted).toBeGreaterThan(tally.unknown);
   expect(tally.refused).toBeGreaterThan(tally.runs / 10);
   expect(tally.replaced).toBeGreaterThan(tally.runs / 100);
+  expect(tally.taken_back).toBeGreaterThan(tally.runs / 10);
 });

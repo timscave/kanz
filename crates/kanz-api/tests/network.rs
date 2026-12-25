@@ -478,6 +478,68 @@ fn a_device_that_is_let_in_while_a_swap_waits_gets_in_after_it() {
     assert_eq!(asks(&server, network, &token), 200);
 }
 
+/// A write that waits for a swap has one place, and needs no other for the look at its token after it.
+#[test]
+fn every_write_that_waits_for_a_swap_is_made() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let next = Arc::new(sample::seed(&server.place("next.db"), TimeZone::UTC).unwrap());
+    let before = next.budget().version;
+    let body = json!({"category": "Fuel", "add": 1});
+    let tokens = ["Laptop", "Desk"].map(|name| device(&server.commands, name).1);
+    thread::scope(|scope| {
+        // The owner's write has its turn and the swap waits for it.
+        let busy = server.commands.store();
+        let owners = scope.spawn(|| server.send("POST", "/v1/assign", &body));
+        thread::sleep(SECOND / 5);
+        let swap = scope.spawn(|| server.swap(Arc::clone(&next)));
+        thread::sleep(SECOND / 2);
+        // As many as all devices may have at once, and as one of them may.
+        let writes: Vec<_> = (0..16)
+            .map(|number| {
+                let token = bearer(&tokens[number % 2]);
+                let write = request("POST", "/v1/assign", Some(&token), &body.to_string());
+                let server = &server;
+                scope.spawn(move || last_answer(server.connect(another(), network), &write))
+            })
+            .collect();
+        thread::sleep(SECOND / 2);
+        assert!(!swap.is_finished() && writes.iter().all(|one| !one.is_finished()));
+        drop(busy);
+        owners.join().unwrap();
+        swap.join().unwrap().unwrap();
+        for one in writes {
+            let (status, said) = one.join().unwrap();
+            assert_eq!(status, 200, "{said}");
+        }
+    });
+    assert_eq!(next.budget().version, before + 16);
+}
+
+/// A read whose body comes after a swap. Nothing else would refuse it: what is asked again once a write
+/// has the budget is only for writes.
+#[test]
+fn a_read_that_a_swap_overtakes_is_not_for_a_revoked_app() {
+    let server = Server::with_the_sample();
+    let next = Arc::new(sample::seed(&server.place("next.db"), TimeZone::UTC).unwrap());
+    let script = server.commands.connect("Script", "token").unwrap();
+    let get = request("GET", "/v1/overview", Some(&bearer(&script.token)), "{}");
+    let (head, body) = get.split_at(get.len() - 2);
+    let (mut stays, mut goes) = (
+        Open(server.connect(another(), server.here())),
+        Open(server.connect(another(), server.here())),
+    );
+    for one in [&mut stays, &mut goes] {
+        one.0.write_all(head.as_bytes()).unwrap();
+    }
+    thread::sleep(SECOND / 5);
+    server.swap(next).unwrap();
+    assert_eq!(stays.ask(body), Some(200));
+    let path = format!("/v1/admin/connections/{}", script.id);
+    server.send("DELETE", &path, &Value::Null);
+    assert_eq!(goes.ask(body), Some(401));
+}
+
 /// A device that is in `queue.db` from before, also one that this version did not make. Here it is
 /// nobody: no script, and not even somebody who was seen.
 #[test]
@@ -560,6 +622,70 @@ fn a_stream_that_starts_as_its_device_is_revoked_ends_too() {
     }
 }
 
+/// The first time a device shows its token on a connection, it may have been revoked just before the
+/// connection became its own, and then nothing would close it. So it is asked twice.
+#[test]
+fn a_device_that_is_revoked_as_it_is_let_in_gets_nothing() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let (_, token) = device(&server.commands, "Laptop");
+    // The first look notes that the device was used. Here that is the moment in which it is revoked.
+    let queue = server.place("queue.db");
+    let store = server.commands.store();
+    let sql = store.connection();
+    sql.execute("ATTACH ?1 AS machine", [queue.to_str().unwrap()])
+        .unwrap();
+    sql.execute_batch(
+        "CREATE TRIGGER machine.now AFTER UPDATE OF last_used ON connections BEGIN
+             UPDATE connections SET revoked = 1, token_hash = NULL WHERE id = new.id;
+         END;
+         DETACH machine;",
+    )
+    .unwrap();
+    drop(store);
+    assert!(server.commands.device(&token_hash(&token)).is_some());
+    let follow = request("GET", "/v1/events", Some(&bearer(&token)), "");
+    let mut stream = Open(server.connect(another(), network));
+    assert_eq!(stream.ask(&follow), Some(401));
+    assert!(stream.closes_in() < SECOND);
+}
+
+/// The look at a token takes a thread too, and one of the places. Without it as many as came would
+/// wait for `queue.db`.
+#[test]
+fn the_look_at_a_token_has_a_place_too() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let tokens = ["Laptop", "Desk"].map(|name| device(&server.commands, name).1);
+    let gets = tokens.map(|token| request("GET", "/v1/overview", Some(&bearer(&token)), ""));
+    thread::scope(|scope| {
+        let busy = server.commands.machine();
+        let (tell, told) = std::sync::mpsc::channel();
+        for _ in 0..20 {
+            let (server, get, tell) = (&server, &gets[0], tell.clone());
+            scope.spawn(move || {
+                let mut open = Open(server.connect(another(), network));
+                let status = open.ask(get);
+                let ended = status == Some(503) && open.closes_in() < SECOND;
+                tell.send((status, ended)).unwrap();
+            });
+        }
+        let next = || told.recv_timeout(SECOND * 15).unwrap();
+        for _ in 0..12 {
+            assert_eq!(next(), (Some(503), true), "it waits, or stays open");
+        }
+        // The other one waits like the 8 that have a place, and is not refused.
+        let desk = scope.spawn(|| last_answer(server.connect(another(), network), &gets[1]).0);
+        thread::sleep(SECOND / 5);
+        assert!(!desk.is_finished());
+        drop(busy);
+        for _ in 0..8 {
+            assert_eq!(next(), (Some(200), false));
+        }
+        assert_eq!(desk.join().unwrap(), 200);
+    });
+}
+
 #[test]
 fn a_write_that_waits_is_not_made_once_its_sender_is_revoked() {
     let server = Server::with_the_sample();
@@ -582,7 +708,8 @@ fn a_write_that_waits_is_not_made_once_its_sender_is_revoked() {
         thread::scope(|scope| {
             // A long write has the budget.
             let busy = server.commands.store();
-            let writes: Vec<_> = (0..10)
+            // As many as one device may have at once.
+            let writes: Vec<_> = (0..8)
                 .map(|_| {
                     let mut stream = server.connect(from, at);
                     stream.write_all(write.as_bytes()).unwrap();
@@ -631,7 +758,15 @@ fn work_from_the_network_leaves_room_for_this_computer() {
     let body = json!({"category": "Fuel", "add": 1}).to_string();
     let write = request("POST", "/v1/assign", Some(&bearer(&token)), &body);
     let ask = |what: &str| last_answer(server.connect(from, network), what);
+    let asks_as = |token: &str| ask(&request("GET", "/v1/overview", Some(&bearer(token)), "")).0;
+    let [desk, third] = ["Desk", "Third"].map(|name| device(&server.commands, name).1);
     assert_eq!(ask(&get).0, 200);
+    // It was let in, and what it sends comes when there is no place left.
+    let mut late = Open(server.connect(from, network));
+    assert_eq!(late.ask(&get), Some(200));
+    let (head, rest) = write.split_at(write.len() - body.len());
+    late.0.write_all(head.as_bytes()).unwrap();
+    thread::sleep(SECOND / 5);
     let before = server.commands.budget().version;
 
     let busy = server.commands.store();
@@ -660,6 +795,24 @@ fn work_from_the_network_leaves_room_for_this_computer() {
     assert_eq!(status, 503, "{said}");
     assert!(said.contains(r#""code":"busy""#), "{said}");
     assert!(said.contains("Try again"), "{said}");
+    assert_eq!(late.ask(rest), Some(503));
+    // Its connection ends, as when there is no place for the look at its token.
+    assert!(late.closes_in() < SECOND);
+    // Another device is answered all the same.
+    for _ in 0..50 {
+        assert_eq!(asks_as(&desk), 200);
+    }
+    // Two of them can have all there is.
+    let writes_too = request("POST", "/v1/assign", Some(&bearer(&desk)), &body);
+    for _ in 0..20 {
+        let mut stream = server.connect(from, network);
+        stream.write_all(writes_too.as_bytes()).unwrap();
+        open.push_back(stream);
+    }
+    let start = Instant::now();
+    while asks_as(&third) != 503 {
+        assert!(start.elapsed() < SECOND * 10, "there is no end to it");
+    }
     // Somebody without a token is refused before any of it, and takes no place.
     let wrong = request(
         "GET",
@@ -673,7 +826,7 @@ fn work_from_the_network_leaves_room_for_this_computer() {
     drop(open);
     // Only the few that had a place are made, and each gives it back.
     let start = Instant::now();
-    while ask(&write).0 != 200 {
+    while asks_as(&third) != 200 || ask(&write).0 != 200 {
         assert!(start.elapsed() < SECOND * 10, "no place was given back");
         thread::sleep(SECOND / 20);
     }

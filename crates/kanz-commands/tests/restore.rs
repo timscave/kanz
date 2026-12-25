@@ -166,7 +166,8 @@ fn a_restored_backup_changes_nothing_of_who_is_let_in() {
         let lets_in = |name| {
             let hash = token_hash(name);
             let who = commands.connected(&hash, |_| true).unwrap();
-            assert_eq!(commands.knows_device(&hash), who.is_some(), "{name}");
+            let known = commands.device(&hash).map(Who::Device);
+            assert_eq!(known, who, "{name}");
             who
         };
         let who = ["Laptop", "Later", "Lost"].map(lets_in);
@@ -184,7 +185,7 @@ fn a_restored_backup_changes_nothing_of_who_is_let_in() {
     other.restore(&backup).unwrap();
     let there = other.open();
     for name in ["Laptop", "Later", "Lost"] {
-        assert!(!there.knows_device(&token_hash(name)), "{name}");
+        assert!(there.device(&token_hash(name)).is_none(), "{name}");
         assert_eq!(there.connected(&token_hash(name), |_| true).unwrap(), None);
     }
 }

@@ -609,6 +609,9 @@ fn export_budget(
     who: Who,
 ) -> Result<Exported, Problem> {
     let export = export::everything(commands, input.format)?;
+    // The log refuses one who was revoked too. But by then the file is there, and it would stay if Kanz
+    // ended at that moment.
+    drop(commands.machine_for(who)?);
     let folder = commands.path().with_file_name(EXPORTS);
     let fault = |error: std::io::Error| {
         let place = folder.display();

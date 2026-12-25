@@ -49,11 +49,6 @@ pub(crate) fn command() -> Command {
         )
 }
 
-/// Whether nobody but the owner of a file can read it. A disk may not keep what was asked of it.
-fn is_for_its_owner(file: &File) -> std::io::Result<bool> {
-    Ok(file.metadata()?.permissions().mode() & 0o077 == 0)
-}
-
 /// The file for a device, which goes again when it was of no use.
 struct Made {
     path: PathBuf,
@@ -71,16 +66,23 @@ impl Made {
             .mode(0o600)
             .open(&whole)
             .map_err(fault)?;
+        Self::of(whole, file)
+    }
+
+    /// A file that has nothing secret in it yet. It is taken only when nobody but its owner can read
+    /// it: a disk may not keep what was asked of it.
+    fn of(path: PathBuf, file: File) -> Result<Self, Problem> {
         let made = Self {
-            path: whole,
+            path,
             file,
             keep: false,
         };
-        // Looked at before anything secret is in it.
-        if !is_for_its_owner(&made.file).map_err(fault)? {
+        let path = made.path.display();
+        let metadata = (made.file.metadata())
+            .map_err(|error| failed(format!("{path} cannot be written"), error))?;
+        if metadata.permissions().mode() & 0o077 != 0 {
             return Err(Problem::refused(format!(
-                "Others could read {}: its disk does not keep who may read a file.",
-                path.display()
+                "Others could read {path}: its disk does not keep who may read a file."
             ))
             .next("Write it in your home folder, and move it from there."));
         }
@@ -208,11 +210,15 @@ mod tests {
             (0o604, false),
             (0o620, false),
         ] {
-            let file = File::create(folder.path().join(format!("{mode:o}"))).unwrap();
+            let path = folder.path().join(format!("{mode:o}"));
+            let file = File::create(&path).unwrap();
             // As on a disk that gives every file the same mode, whatever was asked.
             file.set_permissions(std::fs::Permissions::from_mode(mode))
                 .unwrap();
-            assert_eq!(is_for_its_owner(&file).unwrap(), taken, "{mode:o}");
+            let made = Made::of(path.clone(), file);
+            assert_eq!(made.is_ok(), taken, "{mode:o}");
+            drop(made);
+            assert!(!path.exists(), "it was not kept");
         }
         let made = folder.path().join("laptop.kanz");
         assert!(Made::new(&made).is_ok());

@@ -372,9 +372,9 @@ hello is never refused for its headers, since it is how a copy finds out. It kee
 An answer counts as one of Kanz only when its body is a refusal as Kanz writes it, with one of the
 codes here. A 401, 409, 503 or 507 of anything else on the way counts as no answer.
 
-The devices of a main server have 16 places for work together. A request that gets none is answered
-with 503 and the code `busy`, and nothing was done. It is sent again like one that was not answered,
-and never counts as refused.
+The devices of a main server have 16 places for work together, and one device has 8 of them at most. A
+request that gets none is answered with 503 and the code `busy`, and nothing was done. Its connection
+is closed. It is sent again like one that was not answered, and never counts as refused.
 
 - **R9.** hello and these headers only ever get more fields. Two versions of Kanz have to understand
   each other here before they know that they do not elsewhere.

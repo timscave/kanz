@@ -247,7 +247,10 @@ impl Commands {
     /// has this write done before that is answered: see [`Self::cutting`].
     pub(crate) fn store_for(&self, who: Who) -> Result<MutexGuard<'_, Store>, Problem> {
         let store = held(&self.store);
-        drop(self.machine_for(who)?);
+        // The owner has nothing to ask there, and another program may hold up `queue.db`.
+        if who.connection().is_some() {
+            drop(self.machine_for(who)?);
+        }
         Ok(store)
     }
 
@@ -317,12 +320,13 @@ impl Commands {
             .insert(token_hash.to_owned(), id);
     }
 
-    /// Whether a token may be one of a device, by its hash and without a look into the file.
-    pub fn knows_device(&self, token_hash: &str) -> bool {
+    /// Which device a token may be of, by its hash and without a look into the file.
+    pub fn device(&self, token_hash: &str) -> Option<Id> {
         self.devices
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .contains_key(token_hash)
+            .get(token_hash)
+            .copied()
     }
 
     /// Does now what the first request would wait for, and finds out whether the file can be read:

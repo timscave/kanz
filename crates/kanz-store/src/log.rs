@@ -1,6 +1,6 @@
 //! The change log: what was done, when, by which door, and what it did to each record.
 
-use kanz_core::{Change, Date, Entity, Id, fold};
+use kanz_core::{Change, Date, Entity, Id, Transaction, fold};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -291,6 +291,22 @@ pub fn rows(sql: &Connection, version: u64) -> Result<Vec<Change>> {
         )?);
     }
     Ok(changes)
+}
+
+/// A transaction as the budget added it by itself, whatever was done to it since. Nothing when a
+/// person entered it.
+pub fn added_by_itself(sql: &Connection, transaction: Id) -> Result<Option<Transaction>> {
+    let after: Option<String> = sql
+        .prepare_cached(
+            "SELECT r.after FROM application_rows r
+             JOIN applications a ON a.version = r.version
+             JOIN changes c ON c.id = a.change_id
+             WHERE r.entity = 'transaction' AND r.record_id = ?1 AND r.before IS NULL
+                 AND c.automatic AND a.kind = 'do'",
+        )?
+        .query_row([transaction], |row| row.get(0))
+        .optional()?;
+    Ok(after.as_deref().map(serde_json::from_str).transpose()?)
 }
 
 /// The columns [`read_head`] expects, of the table of changes.

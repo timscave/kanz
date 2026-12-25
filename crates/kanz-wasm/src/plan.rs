@@ -64,6 +64,8 @@ pub fn plan(
         budget,
         ledger,
         today,
+        // The page says no day: this one is the server's too.
+        made_before: false,
         next_id,
     };
     let planned = (write.plan)(call.input, &context);

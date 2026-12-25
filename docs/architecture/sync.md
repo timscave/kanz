@@ -729,7 +729,7 @@ finds what only it has.
   replace now. Both, because they can differ. Three transactions were put in one category here and
   someone split one of them there: the change would now leave that one out, and nobody would know.
   For `reconcile` with `adjust` it is also every transaction of the account, because the adjustment
-  is worked out from them.
+  is worked out from them. Interest that the budget added later is not in it (R32).
 - **R25. The comparison.** Before a queued change is sent it is planned on `kanz.db` as it is now.
   It is in conflict when a change after its `based_on` touched something it rests on. Two kinds are
   left out: what the budget does by itself, and what this machine sent. It sent a change when the
@@ -786,6 +786,16 @@ finds what only it has.
   refused leaves none. When `made_on` is in a month that is over, each month since that has no
   interest and should have some gets it after the change, as for a loan that is new. Interest that is
   there stays as it is.
+  - **A `reconcile` with a `made_on` leaves out the interest of the months after it.** Whoever looked
+    at a loan on 31 January did not see the interest of February, so it is no difference: the
+    `reconcile` ends as it would have on that day, with `adjust` and without. Only interest that is
+    still as the budget added it is left out. What a person entered or changed counts, and so does
+    the interest of the month of `made_on`, whenever it was added. When it still differs without
+    `adjust`, it is refused with `differs`, and the sentence says that this interest is not in the
+    figure.
+  - A `reconcile` marks no transaction. The account keeps the day, which is `made_on`, and the
+    balance of that day, so the later interest is not in what was matched.
+  - Without a `made_on` all there is counts, as on one machine.
 - **R33. Interest that is only on `offline.db` cannot be changed.** It is added there as on a main
   server, also between two queued changes when that file is made again, so that loans look right,
   and it goes with the file. Nothing in the queue can point to it: to edit it, delete it or put it

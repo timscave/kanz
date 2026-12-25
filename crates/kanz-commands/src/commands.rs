@@ -575,6 +575,7 @@ impl Commands {
                 budget: &budget,
                 ledger: &ledger,
                 today: self.clock.now().today,
+                made_before: false,
                 // Reads make nothing.
                 next_id: 0,
             },
@@ -684,6 +685,7 @@ impl Commands {
                 budget: &before,
                 ledger: &ledger,
                 today: made.on,
+                made_before: made.at.is_some(),
                 next_id: store.next_id(),
             };
             let mut plan = plan(input, &context)?;
@@ -929,6 +931,7 @@ impl Commands {
                 budget: &before,
                 ledger: &ledger,
                 today: made.on,
+                made_before: made.at.is_some(),
                 next_id: store.next_id(),
             };
             self.within_limits(store, caller, &outcome.changes, now.at, &context)?;
@@ -1046,6 +1049,7 @@ impl Commands {
             budget: &budget,
             ledger: &ledger,
             today: now.today,
+            made_before: false,
             next_id: 0,
         };
         let rows = match &first {
@@ -1112,6 +1116,7 @@ fn add_interest(
             budget: &budget,
             ledger: &ledger,
             today,
+            made_before: false,
             next_id: store.next_id(),
         };
         budget

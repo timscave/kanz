@@ -110,6 +110,13 @@ impl Main {
             .unwrap_or_else(|problem| panic!("{name}: {problem}"))
     }
 
+    /// What is still owed on the car loan, in units.
+    fn owed(&self) -> i64 {
+        let budget = self.commands.budget();
+        let loan = budget.loans().find(|loan| loan.rate > 0).unwrap();
+        -budget.balance(loan.account).milli() / 1000
+    }
+
     /// The interest there is, by its day.
     fn interest(&self) -> Vec<String> {
         let found = self.done("find_transactions", json!({"account": "Car loan"}));
@@ -682,6 +689,124 @@ fn a_change_of_a_month_that_is_over_brings_the_interest_since() {
         version,
         "it did not wait for the next request"
     );
+}
+
+/// R32: whoever looked at a loan on 31 January did not see the interest of February.
+#[test]
+fn a_loan_reconciled_on_31_january_keeps_its_interest_of_february() {
+    // The balance on the day, whether it is adjusted, and what is owed in the end.
+    for (balance, adjust, owed) in [
+        (-1200, true, 1212),
+        (-1200, false, 1212),
+        (-1190, true, 1202),
+        (-1190, false, 1212),
+    ] {
+        let input = json!({
+            "account": "Car loan", "balance": balance, "adjust": adjust, "patch": true
+        });
+        let [own, main] = [(); 2].map(|()| Main::on("2027-01-05").with_interest());
+        own.go_to("2027-01-31");
+        main.go_to("2027-02-02");
+        assert_eq!(main.interest(), ["2027-02-01"]);
+        let on_the_day = own.call(Caller::OWNER, "reconcile", input.clone());
+        match (on_the_day, main.later("reconcile", input, "2027-01-31")) {
+            (Ok(mut on_the_day), Ok(later)) => {
+                assert_eq!(later["did"], on_the_day["did"]);
+                if balance == -1190 {
+                    // The interest took a number before it.
+                    on_the_day["patch"][0]["after"]["id"] =
+                        later["patch"][0]["after"]["id"].clone();
+                }
+                assert_eq!(later["patch"], on_the_day["patch"]);
+            }
+            (Err(on_the_day), Err(later)) => {
+                assert_eq!((balance, adjust), (-1190, false));
+                assert_eq!(
+                    (on_the_day.code, later.code),
+                    (Code::Differs, Code::Differs)
+                );
+                let said = on_the_day.message.trim_end_matches('.');
+                let since = format!("{said} without the interest added since.");
+                assert_eq!(later.message, since);
+            }
+            (on_the_day, later) => panic!("{on_the_day:?} and {later:?}"),
+        }
+        assert_eq!(main.interest(), ["2027-02-01"]);
+        assert_eq!(main.owed(), owed);
+    }
+}
+
+/// The interest of the month itself counts, also when a payment that came late left it as it was.
+#[test]
+fn a_loan_reconciled_after_a_late_payment_ends_at_its_real_balance() {
+    let main = Main::on("2027-01-05").with_interest();
+    main.go_to("2027-02-02");
+    let pay = json!({"loan": "Car loan", "amount": 200});
+    main.sent("record_loan_payment", pay, "2027-01-31");
+    assert_eq!(main.owed(), 1012);
+    // On the copy the interest came after the payment, so it was 10.00.
+    let input = json!({"account": "Car loan", "balance": -1010, "adjust": true});
+    main.sent("reconcile", input, "2027-02-01");
+    assert_eq!((main.owed(), main.interest().len()), (1010, 1));
+}
+
+/// Only what the budget added by itself is left out, and only for the months after.
+#[test]
+fn what_a_person_did_counts_when_a_loan_is_reconciled_later() {
+    let differs = |main: &Main, balance: i64, made_on: Option<&str>| {
+        let input = json!({"account": "Car loan", "balance": balance, "dry_run": true});
+        let answer = match made_on {
+            Some(day) => main.later("reconcile", input, day),
+            None => main.call(DEVICE, "reconcile", input),
+        };
+        answer.is_err_and(|problem| {
+            assert_eq!(problem.code, Code::Differs);
+            true
+        })
+    };
+    let main = Main::on("2027-01-05").with_interest();
+    main.go_to("2027-02-02");
+    // On the day of the interest itself, and for whoever says no day.
+    assert!(!differs(&main, -1200, Some("2027-01-31")));
+    assert!(!differs(&main, -1212, Some("2027-02-01")));
+    assert!(!differs(&main, -1212, None));
+    assert!(differs(&main, -1200, None));
+
+    let found = main.done("find_transactions", json!({"account": "Car loan"}));
+    let all = found["transactions"].as_array().unwrap();
+    let added = all.iter().find(|one| one["kind"] == "interest").unwrap();
+    let change = json!({"transaction": added["id"], "amount": 15});
+    let changed = main.done("edit_transaction", change);
+    assert_eq!(main.owed(), 1215);
+    assert!(!differs(&main, -1215, Some("2027-01-31")));
+    main.done("undo", json!({"change": changed["change"]}));
+    assert!(!differs(&main, -1200, Some("2027-01-31")));
+
+    main.done(
+        "record_loan_payment",
+        json!({"loan": "Car loan", "amount": 200}),
+    );
+    assert!(!differs(&main, -1000, Some("2027-01-31")));
+}
+
+/// The interest of a month can be there before the month is. Without a day it counts, as ever.
+#[test]
+fn a_reconcile_without_a_day_counts_all_there_is() {
+    let main = Main::on("2027-01-05").with_interest();
+    main.go_to("2027-01-31");
+    main.sent(
+        "assign",
+        json!({"category": "Food", "add": 5}),
+        "2027-02-01",
+    );
+    assert_eq!(main.interest(), ["2027-02-01"]);
+    let input = json!({"account": "Car loan", "balance": -1200});
+    let refused = main
+        .call(Caller::OWNER, "reconcile", input.clone())
+        .unwrap_err();
+    assert_eq!(refused.code, Code::Differs);
+    assert!(!refused.message.contains("interest"), "{refused}");
+    main.sent("reconcile", input, "2027-01-31");
 }
 
 #[test]

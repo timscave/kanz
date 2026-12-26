@@ -803,6 +803,7 @@ pub fn done_at(sql: &Connection, version: u64) -> Result<Option<Later>> {
     Ok(later(sql, which, [number(version) - 1])?.pop())
 }
 
+/// These changes as they are now, each of them once.
 pub fn newest_first(sql: &Connection, mut changes: Vec<Id>) -> Result<Vec<ChangeHead>> {
     changes.sort_unstable();
     changes.dedup();

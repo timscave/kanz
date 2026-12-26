@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kanz_core::{Id, made};
+use kanz_core::{Id, Month, made};
 use kanz_ops::{Code, Problem, effect};
 use kanz_store::log::{self, Later};
 use kanz_store::{Made, Numbered, QueueRow, Real, RowState, Store, StoreError, Why};
@@ -173,6 +173,16 @@ struct Found {
     why: Reason,
     can: Can,
     theirs: Vec<Later>,
+}
+
+/// All that was set aside, in the order of the queue.
+struct Aside<'a> {
+    /// Those that a person can choose about now.
+    found: &'a [Found],
+    /// Those that wait for one of them.
+    waiting: &'a [QueueRow],
+    /// Why some of those would not be made when all the others are kept.
+    in_the_end: BTreeMap<Id, (Reason, String)>,
 }
 
 /// What is said of a conflict.
@@ -398,7 +408,7 @@ impl Commands {
         &self,
         store: &mut Store,
         tried: &mut Tried,
-        row: QueueRow,
+        mut row: QueueRow,
         write: &Write<'_>,
         compared: Compared,
     ) -> Result<(), Problem> {
@@ -436,8 +446,9 @@ impl Commands {
                 };
                 let own = had(Numbered::Record(entity), 0);
                 tried.numbers.extend(own.map(|own| (own, real)));
+                row.state = RowState::Saved;
             }
-            Compared::NothingToDo => {}
+            Compared::NothingToDo => row.state = RowState::Saved,
             Compared::Refused(_) | Compared::Changed(_) => return Ok(()),
         }
         tried.rows.insert(row.key.clone(), row);
@@ -539,15 +550,78 @@ impl Commands {
         let found: Vec<_> = first
             .map(|row| self.look_at(store, tried, row))
             .collect::<Result<_, _>>()?;
+        let in_the_end = match found.len() > 1 && !waiting.is_empty() {
+            true => {
+                let end = store.attempt(false, |store| {
+                    self.try_all(store, tried.clone(), &found, &waiting)
+                });
+                end.map_err(problem)??
+            }
+            false => BTreeMap::new(),
+        };
+        let aside = Aside {
+            found: &found,
+            waiting: &waiting,
+            in_the_end,
+        };
         let mut conflicts = Vec::new();
         for one in &found {
             let view = store.attempt(false, |store| {
-                self.try_one(store, tried.clone(), one, &found, &waiting)
+                self.try_one(store, tried.clone(), one, &aside)
             });
             conflicts.push(view.map_err(problem)??);
         }
         conflicts.sort_by_key(|one| std::cmp::Reverse((one.mine.when.at, one.conflict)));
         Ok(conflicts)
+    }
+
+    /// Keeps a conflict there, and answers with the month that it is about.
+    fn keep_there(
+        &self,
+        store: &mut Store,
+        tried: &mut Tried,
+        one: &Found,
+    ) -> Result<Option<Month>, Problem> {
+        let kept = one.row.clone();
+        let kept = kept.if_kept(tried.place(), store.budget().version);
+        let Some((write, compared)) = self.plan_there(store, tried, &kept)? else {
+            return Ok(None);
+        };
+        let month = match &compared {
+            Compared::Fits(worked) => Some(worked.effect.month),
+            _ => None,
+        };
+        self.make_there(store, tried, kept, &write, compared)?;
+        Ok(month)
+    }
+
+    /// Keeps all that can be kept, and answers with the reasons why some of those that waited are not made
+    /// all the same.
+    fn try_all(
+        &self,
+        store: &mut Store,
+        mut tried: Tried,
+        found: &[Found],
+        waiting: &[QueueRow],
+    ) -> Result<BTreeMap<Id, (Reason, String)>, Problem> {
+        let mut made = BTreeSet::new();
+        for one in found.iter().filter(|one| matches!(one.can, Can::Be)) {
+            self.keep_there(store, &mut tried, one)?;
+            made.insert(one.row.id);
+        }
+        let mut in_the_end = BTreeMap::new();
+        for row in waiting.iter().filter(|row| row.only_waits()) {
+            if !row.waits_for.iter().all(|id| made.contains(id)) {
+                continue;
+            }
+            let row = row.clone().if_let_go(tried.place());
+            let id = row.id;
+            match self.try_out(store, &mut tried, row)? {
+                None => _ = made.insert(id),
+                Some(reason) => _ = in_the_end.insert(id, reason),
+            }
+        }
+        Ok(in_the_end)
     }
 
     /// Keeps one, with what waits for it, and says what comes of that.
@@ -556,24 +630,17 @@ impl Commands {
         store: &mut Store,
         mut tried: Tried,
         one: &Found,
-        all: &[Found],
-        waiting: &[QueueRow],
+        aside: &Aside<'_>,
     ) -> Result<Conflict, Problem> {
         let before = store.budget();
         let theirs = self.theirs(store, &tried, &one.theirs)?;
         let can_be = matches!(one.can, Can::Be);
-        let mut month = self.clock().now().today.month();
-        if can_be {
-            let kept = one.row.clone().if_kept(tried.place(), before.version);
-            if let Some((write, compared)) = self.plan_there(store, &tried, &kept)? {
-                month = match &compared {
-                    Compared::Fits(worked) => worked.effect.month,
-                    _ => month,
-                };
-                self.make_there(store, &mut tried, kept, &write, compared)?;
-            }
-        }
-        let with = self.those_with_it(store, &mut tried, one, all, waiting)?;
+        let month = match can_be {
+            true => self.keep_there(store, &mut tried, one)?,
+            false => None,
+        };
+        let month = month.unwrap_or_else(|| self.clock().now().today.month());
+        let with = self.those_with_it(store, &mut tried, one, aside)?;
         let [leaves, theirs_leaves] = match can_be {
             true => effect(&before, &store.budget(), month, Vec::new()).sides(),
             false => [None, None],
@@ -612,18 +679,17 @@ impl Commands {
         store: &mut Store,
         tried: &mut Tried,
         one: &Found,
-        all: &[Found],
-        waiting: &[QueueRow],
+        aside: &Aside<'_>,
     ) -> Result<Vec<With>, Problem> {
         let can_be = matches!(one.can, Can::Be);
         // What each of the others needs to be made at all, itself included when it has a reason of its own.
-        let mut elsewhere: BTreeMap<Id, BTreeSet<Id>> = (all.iter())
+        let mut elsewhere: BTreeMap<Id, BTreeSet<Id>> = (aside.found.iter())
             .map(|other| (other.row.id, BTreeSet::from([other.row.id])))
             .collect();
         elsewhere.insert(one.row.id, BTreeSet::new());
         let mut with = Vec::new();
         let mut under = BTreeSet::from([one.row.id]);
-        for row in waiting {
+        for row in aside.waiting {
             let needs = (row.waits_for.iter()).filter_map(|id| elsewhere.get(id));
             let needs: BTreeSet<Id> = needs.flatten().copied().collect();
             let mut own = match row.only_waits() {
@@ -631,8 +697,11 @@ impl Commands {
                 false => Some(self.own_reason(row)),
             };
             let is_with_it = row.waits_for.iter().any(|id| under.contains(id));
-            if is_with_it && can_be && needs.is_empty() && own.is_none() {
-                own = self.try_out(store, tried, row.clone().if_let_go(tried.place()))?;
+            if is_with_it && can_be && own.is_none() {
+                own = match needs.is_empty() {
+                    true => self.try_out(store, tried, row.clone().if_let_go(tried.place()))?,
+                    false => aside.in_the_end.get(&row.id).cloned(),
+                };
             }
             let mut then_needs = needs.clone();
             if own.is_some() {
@@ -643,16 +712,15 @@ impl Commands {
                 continue;
             }
             under.insert(row.id);
-            let in_the_list = needs
-                .iter()
-                .filter(|id| all.iter().any(|one| one.row.id == **id));
+            let is_in_the_list = |id: &&Id| aside.found.iter().any(|one| one.row.id == **id);
+            let in_the_list = needs.iter().filter(is_in_the_list);
             with.push(With {
                 conflict: row.id,
                 did: row.did.did.clone(),
                 when: self.moment(row.made_at),
                 why: own.as_ref().map(|(why, _)| *why),
                 also_needs: in_the_list.copied().collect(),
-                then: then(&Waits { needs, own }, can_be, all, waiting),
+                then: then(&Waits { needs, own }, can_be, aside),
             });
         }
         Ok(with)
@@ -717,7 +785,7 @@ impl Commands {
 }
 
 /// What becomes of a change after each choice about the one that it waits for.
-fn then(row: &Waits, can_be: bool, all: &[Found], waiting: &[QueueRow]) -> String {
+fn then(row: &Waits, can_be: bool, aside: &Aside<'_>) -> String {
     if !can_be {
         return "It is dropped with theirs.".to_owned();
     }
@@ -726,8 +794,8 @@ fn then(row: &Waits, can_be: bool, all: &[Found], waiting: &[QueueRow]) -> Strin
         Some((_, reason)) => format!("It has a reason of its own to wait: {reason} "),
     };
     // In the order of the queue.
-    let others = (all.iter().map(|one| (&one.row, Some(&one.can))))
-        .chain(waiting.iter().map(|row| (row, None)))
+    let others = (aside.found.iter().map(|one| (&one.row, Some(&one.can))))
+        .chain(aside.waiting.iter().map(|row| (row, None)))
         .filter(|(other, _)| row.needs.contains(&other.id));
     let others: Vec<(&QueueRow, Option<&Can>)> = others.collect();
     let one_that = |is: fn(&Can) -> bool| {
@@ -956,13 +1024,13 @@ impl Commands {
             let store = held(&self.store);
             for row in &rows {
                 let by_key = |sql: &Connection| log::by_key(sql, &row.key).map_err(problem);
-                // The numbers of the main server, once it has them.
-                let there = self.in_kanz_db(&store, by_key)?;
-                let here = match there {
-                    Some(there) => Some(there),
-                    None => by_key(store.connection())?,
-                };
-                done.push(here);
+                // The numbers of the main server, once it has them. The file here may still show one that is
+                // a conflict again.
+                done.push(match (row.version, row.state.waits()) {
+                    (Some(_), _) => self.in_kanz_db(&store, by_key)?,
+                    (None, true) => by_key(store.connection())?,
+                    (None, false) => None,
+                });
             }
         }
         let changes: Vec<Id> = done.iter().flatten().map(|done| done.change.id).collect();

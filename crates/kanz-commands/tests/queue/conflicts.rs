@@ -11,17 +11,17 @@ use serde_json::{Value, json};
 
 use crate::{LAPTOP, Two, log};
 
-type Is = (RowState, Option<Why>);
+pub(crate) type Is = (RowState, Option<Why>);
 
-const QUEUED: Is = (RowState::Queued, None);
-const SAVED: Is = (RowState::Saved, None);
-const CHANGED: Is = (RowState::Conflict, Some(Why::Changed));
-const REFUSED: Is = (RowState::Conflict, Some(Why::Refused));
-const WAITS: Is = (RowState::Conflict, Some(Why::Waits));
+pub(crate) const QUEUED: Is = (RowState::Queued, None);
+pub(crate) const SAVED: Is = (RowState::Saved, None);
+pub(crate) const CHANGED: Is = (RowState::Conflict, Some(Why::Changed));
+pub(crate) const REFUSED: Is = (RowState::Conflict, Some(Why::Refused));
+pub(crate) const WAITS: Is = (RowState::Conflict, Some(Why::Waits));
 
 impl Two {
     /// Makes a change on the budget that is shown here, and answers with its number in the queue.
-    fn adds(&self, name: &str, mut input: Value) -> Id {
+    pub(crate) fn adds(&self, name: &str, mut input: Value) -> Id {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let machine = || self.here().machine();
         let key = format!("{name} {}", COUNT.fetch_add(1, Ordering::Relaxed));
@@ -32,13 +32,13 @@ impl Two {
         row.unwrap().expect("it is in the queue").id
     }
 
-    fn is(&self, id: Id) -> Is {
+    pub(crate) fn is(&self, id: Id) -> Is {
         let row = self.row(id);
         (row.state, row.why)
     }
 
     /// The main server answered and is away again. A person sees what became of their changes.
-    fn away_again(&mut self) {
+    pub(crate) fn away_again(&mut self) {
         self.bring();
         self.back();
         self.away();
@@ -60,7 +60,7 @@ impl Two {
 
     /// Another machine of the person has a change of this one and sends it, as one does that was the main
     /// server before.
-    fn another_sends(&self, to: &Commands, id: Id) {
+    pub(crate) fn another_sends(&self, to: &Commands, id: Id) {
         let row = self.row(id);
         let mut input: Value = serde_json::from_str(row.input.as_deref().unwrap()).unwrap();
         input["idempotency_key"] = json!(row.key);
@@ -81,19 +81,19 @@ impl Two {
         says.map(Result::unwrap).collect()
     }
 
-    fn title_of(&self, transaction: Id) -> String {
+    pub(crate) fn title_of(&self, transaction: Id) -> String {
         self.says("SELECT title FROM transactions WHERE id = ?1", transaction)
             .remove(0)
     }
 
-    fn categories_of(&self, transaction: Id) -> Vec<String> {
+    pub(crate) fn categories_of(&self, transaction: Id) -> Vec<String> {
         let sql = "SELECT c.name FROM transaction_lines l JOIN categories c ON c.id = l.category_id
                    WHERE l.transaction_id = ?1 ORDER BY l.position";
         self.says(sql, transaction)
     }
 
     /// Sets a change aside that a later version of Kanz could not read, with what depends on it.
-    fn sets_aside(&self, id: Id) {
+    pub(crate) fn sets_aside(&self, id: Id) {
         let uses = |row: &QueueRow| {
             let input = serde_json::from_str(row.input.as_deref().unwrap()).unwrap();
             temporary_numbers(operation(&row.operation).unwrap(), &input)
@@ -108,7 +108,7 @@ impl Two {
     }
 }
 
-fn category(name: &str, group: &str) -> Value {
+pub(crate) fn category(name: &str, group: &str) -> Value {
     json!({"action": "add", "what": "category", "name": name, "group": group})
 }
 
@@ -116,11 +116,11 @@ fn group(name: &str) -> Value {
     json!({"action": "add", "what": "group", "name": name})
 }
 
-fn title(transaction: Id, title: &str) -> Value {
+pub(crate) fn title(transaction: Id, title: &str) -> Value {
     json!({"transaction": transaction, "title": title})
 }
 
-fn put(transactions: &[Id], category: &str) -> Value {
+pub(crate) fn put(transactions: &[Id], category: &str) -> Value {
     json!({"transactions": transactions, "category": category})
 }
 
@@ -373,7 +373,7 @@ fn a_change_that_comes_back_never_replaces_a_later_one() {
     two.away();
     assert_eq!((two.is(later), two.is(puts)), (QUEUED, CHANGED));
     let did = two.row(later).did.did;
-    assert_eq!(two.others(puts), [did.clone()]);
+    assert_eq!(two.others(puts), std::slice::from_ref(&did));
     two.sends_all();
     assert_eq!(two.categories_of(parking), ["Fuel"]);
     assert_eq!(two.others(puts), [did]);

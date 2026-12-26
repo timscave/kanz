@@ -485,6 +485,12 @@ impl Machine {
         )
     }
 
+    /// Those of which nothing was left to do, though somebody kept them after a version of `kanz.db`.
+    pub fn kept_for_nothing(&self, after: u64) -> Result<Vec<QueueRow>> {
+        let which = "WHERE state = 'saved' AND version IS NULL AND based_on > ?1";
+        self.with(|sql| read_rows(sql, which, &[&number(after)]))
+    }
+
     /// Removes a new change that was refused while its caller waits: the only row that ever goes (R31).
     pub fn was_refused(&self, id: Id) -> Result<()> {
         self.with(|sql| {

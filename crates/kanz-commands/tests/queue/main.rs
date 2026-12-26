@@ -4,6 +4,7 @@
 
 mod conflicts;
 mod offline;
+mod settle;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};

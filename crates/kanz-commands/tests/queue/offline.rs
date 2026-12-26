@@ -354,10 +354,11 @@ fn what_others_changed_meanwhile_sets_a_change_aside() {
     // Whoever asks again hears of it, and where it is.
     let again = two.refuses("assign", keyed("Groceries", "amount", 5, "set"));
     let kept = format!(
-        "It is kept under Conflicts, with the number {set}. {}",
-        why.next.as_deref().unwrap()
+        "It is kept under Conflicts, with the number {set}. Keep mine to make your change on top of the \
+         budget as it is, or keep theirs to go on without it."
     );
     let told = Problem {
+        message: "The same thing was changed twice.".to_owned(),
         next: Some(kept),
         ..why
     };

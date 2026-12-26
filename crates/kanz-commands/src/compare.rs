@@ -320,6 +320,7 @@ impl Commands {
         later: Vec<Later>,
         tried: &Tried,
     ) -> Result<Vec<Later>, Problem> {
+        let is_asked_about = !(row.state.waits() || row.only_waits());
         let mut until = 0;
         let mut others = Vec::new();
         for one in later {
@@ -335,14 +336,33 @@ impl Commands {
                 others.push(one);
                 continue;
             }
-            let is_chosen = (row.state.waits() || row.only_waits())
-                && !matches!(own.state, RowState::Conflict | RowState::Dropped);
-            if is_chosen && same == Some(Does::Replaces) {
+            let is_out = matches!(own.state, RowState::Conflict | RowState::Dropped);
+            if !is_asked_about && !is_out && same == Some(Does::Replaces) {
                 until = until.max(one.version);
+            }
+        }
+        if !is_asked_about && knew == Knew::It && !others.is_empty() {
+            // The log has nothing of one that was kept when the budget had it already.
+            for own in self.kept_for_nothing(row.did.based_on, tried)? {
+                if row.was_made_with(&own)
+                    && self.does_to(&own, on, knew, tried)? == Some(Does::Replaces)
+                {
+                    until = until.max(own.did.based_on);
+                }
             }
         }
         others.retain(|one| one.version > until);
         Ok(others)
+    }
+
+    fn kept_for_nothing(&self, after: u64, tried: &Tried) -> Result<Vec<QueueRow>, Problem> {
+        let mut kept = held(&self.machine)
+            .kept_for_nothing(after)
+            .map_err(problem)?;
+        let of_the_try = tried.rows.values();
+        let of_the_try = of_the_try.filter(|row| row.state == RowState::Saved);
+        kept.extend(of_the_try.filter(|row| row.did.based_on > after).cloned());
+        Ok(kept)
     }
 
     /// What a change of this machine does to something, by the number that `knew` says.

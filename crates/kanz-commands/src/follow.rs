@@ -56,6 +56,21 @@ pub fn not_here(next: Option<&str>) -> Problem {
         .next(next.unwrap_or("It comes by itself once the main server answers."))
 }
 
+impl Holds {
+    /// The last version of this budget that the machine had. `queue.db` knows of it before `kanz.db` has it, and
+    /// still does when that one is an older file (R10). What waits here may have been made on it.
+    pub fn last_known(&self) -> Option<Last> {
+        let of_the_queue = self.follows.as_ref().and_then(|one| one.last.clone());
+        later(of_the_queue, self.last.clone())
+    }
+}
+
+/// What `queue.db` has when it is later, and otherwise what is in the budget.
+fn later(of_the_queue: Option<Last>, here: Option<Last>) -> Option<Last> {
+    let version = here.as_ref().map_or(0, |here| here.version);
+    of_the_queue.filter(|one| one.version > version).or(here)
+}
+
 impl Commands {
     /// Why nothing of the budget can be asked, if so.
     pub(crate) fn missing(&self) -> Option<Problem> {
@@ -245,7 +260,7 @@ impl Commands {
 
     /// Makes this machine a copy, with the budget as it is: the main server has all of its history.
     /// `follows` has the version that was compared with it. False, and nothing is done, when something
-    /// was written since.
+    /// was written since. A later one that this machine had stays known: see [`Holds::last_known`].
     pub fn follow_main(&self, follows: &Follows, count: i64, did: &str) -> Result<bool, Problem> {
         let no_write = self.opened()?;
         let is_as_it_was = no_write.last().map_err(problem)? == follows.last;
@@ -256,7 +271,12 @@ impl Commands {
         }
         let at = self.clock().now().at;
         let machine = held(&self.machine);
-        if let Err(error) = machine.follow(follows, count, at, did) {
+        let had = machine.follows().map_err(problem)?;
+        let follows = Follows {
+            last: later(had.and_then(|had| had.last), follows.last.clone()),
+            main: follows.main.clone(),
+        };
+        if let Err(error) = machine.follow(&follows, count, at, did) {
             // A commit that failed may be found after all.
             let _ = self.read_role(&machine);
             return Err(problem(error));

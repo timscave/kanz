@@ -228,15 +228,16 @@ impl Commands {
         })
     }
 
-    /// Refuses to send the log to a copy whose history is not the beginning of this one.
-    pub fn may_follow(&self, last: Option<&Last>) -> Result<(), Problem> {
+    /// Refuses to send the log to a copy whose history is not the beginning of this one. `known` is a later
+    /// version that it once had, where its budget file is older than that.
+    pub fn may_follow(&self, last: Option<&Last>, known: Option<&Last>) -> Result<(), Problem> {
         self.is_main_server()?;
-        let Some(last) = last else { return Ok(()) };
-        if self.reading(|reading| begins_with(reading.sql, last))? {
-            Ok(())
-        } else {
-            Err(replaced())
+        for one in last.into_iter().chain(known) {
+            if !self.reading(|reading| begins_with(reading.sql, one))? {
+                return Err(replaced());
+            }
         }
+        Ok(())
     }
 
     /// The log after a version. What it has is on the disk (R8).

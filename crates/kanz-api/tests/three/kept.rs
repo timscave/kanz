@@ -375,3 +375,31 @@ fn a_list_is_named_that_began_while_its_machine_joined() {
     let joined = trace.rfind("one joins main: Some((200, Null))").unwrap();
     assert!(queued < joined, "{trace}");
 }
+
+/// The copy has an older file, and what waits was made on a version that the main server took back since.
+#[test]
+fn what_was_made_on_a_replaced_history_is_not_sent_on_an_older_file() {
+    let puts = |on, rolls: &[u8]| write(on, "set_category", rolls, Some(0));
+    let way = |way| Step::Way { on: 2, way };
+    holds(vec![
+        Step::BackUp { who: MAIN },
+        write(MAIN, "assign", &[], None),
+        Step::Wait(700),
+        way(Way::Down),
+        puts(
+            2,
+            &[
+                67, 186, 67, 208, 197, 197, 14, 56, 213, 78, 6, 245, 13, 46, 46, 49,
+            ],
+        ),
+        restore(MAIN),
+        loses(2, Loss::Older),
+        puts(
+            MAIN,
+            &[
+                30, 8, 136, 143, 210, 26, 118, 252, 2, 159, 9, 80, 194, 250, 57, 17,
+            ],
+        ),
+        way(Way::Open),
+    ]);
+}

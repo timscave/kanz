@@ -82,9 +82,16 @@ format of this version, in one transaction and after a copy of the file:
 [R38](sync.md#two-versions-of-kanz). What a step does is in
 [`kanz-commands`](commands.md#the-data-format).
 
-**The queue** is in `src/queue.rs`: the rows of `queue`, the states they go through, and what of the log
-each one rests on. A row stays for good, so its key does. It has no words for a person. `Debug` of a
-row leaves the input out, since it is private.
+**The queue** is in `src/queue.rs`: the rows of `queue` and the states they go through. A row stays for good,
+so its key does. It has no words for a person. `Debug` of a row leaves the input out, since it is private.
+
+**What depends on what** is in `src/touches.rs` and `src/conflicts.rs`. A `Touch` says what a change does to a
+record, to an assigned amount, or to the transactions of an account. `set_aside` takes a change out of the
+budget with all that depends on it, `keep` puts it at the end of the queue again, `leave_out` drops it, and
+`counts_as` ends the one that made a category which somebody else made too
+([R28 to R31](sync.md#conflicts)). Each is one transaction. The store does not know what an input means, so
+whoever calls says which temporary numbers it has. `src/log.rs` finds what was done to something since a
+version.
 
 **`offline.db`** is in `src/offline.rs`. `Store::go_offline` copies the budget with what is in its log, and gives a
 `Store` for the copy that nobody waits for: it is not brought to the disk, since nothing is only in it. It asks

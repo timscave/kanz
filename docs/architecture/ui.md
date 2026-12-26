@@ -101,8 +101,8 @@ the number in what is sent later and in what is asked, so a screen can use it at
 on the screen, and the page adds only those of Settings, which are in
 [the plan](../plan.md#the-words-of-syncing).
 
-- The stream brings it as `event: sync`. A main server says nothing there, so `get_sync` is asked once
-  when Settings shows it. It is asked again when the page has its server back, when the budget was loaded again, and on a new
+- The stream brings it as `event: sync`. A main server says nothing there, unless another one took its place
+  or it has conflicts, so `get_sync` is asked once when Settings shows it. It is asked again when the page has its server back, when the budget was loaded again, and on a new
   day.
 - Another state is shown once it has lasted a second. The words of the same state, another role and
   the answer to Sync now are shown at once.
@@ -112,7 +112,8 @@ on the screen, and the page adds only those of Settings, which are in
 - What is asked before a budget is replaced comes from the server, so its counts are right also when the
   page has not heard of them. The page shows `message`, and of `next` only how to keep what is here: the
   rest is for a terminal. When the file of the budget is missing or damaged the form has other words,
-  since only the list of what waits can be kept.
+  since only the list of what waits can be kept. When it is the same budget with another history, what waits
+  stays in the list of conflicts, and the form does not say that it is kept beside the budget.
 - An answer to one of these is left out when the stream said something newer meanwhile.
 - A connect that ends with `internal`, or without an answer, may be done all the same. The server
   answers nothing while a budget that is decided is not in its place. So `get_sync` is asked until it

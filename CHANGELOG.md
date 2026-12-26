@@ -25,6 +25,11 @@ Every release, newest first. The notes are for the person who uses the app.
   and Undo works. It is sent by itself, in your order, once the main server is back, also when you closed
   Kanz or turned the computer off meanwhile. Interest that a loan gets in that time is final once the main
   server has added it.
+- **When both computers changed the same thing, you choose.** New transactions and money for a category never
+  get in each other's way. When the main server has another change to the same thing by the time yours is sent,
+  yours is set aside with what needs it, and nothing is overwritten. `kanz conflicts list` shows what you did,
+  what was done there and what each choice leaves, and `kanz conflicts settle` keeps one of the two. An
+  assistant can do it too. What you left out can still be kept later.
 - **The same in the app.** On a copy, a line above Settings says whether it is up to date, and what to do
   when something is asked. Settings has "Where the budget lives": there you connect with the file, sync
   now and disconnect. In History, "Queued" is beside each change that the main server does not have yet.

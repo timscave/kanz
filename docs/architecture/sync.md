@@ -1150,13 +1150,14 @@ finds what only it has.
   - **Until [#126](https://github.com/timscave/kanz/issues/126)** nobody looks for that version. Every row
     that still has its input becomes a conflict with `unreadable`, whatever it names, and one that was
     dropped stays dropped. `connect_main` says how many changes that are before the budget is replaced.
-- **R45.** A restored backup takes the later changes away on that machine. A row that was `saved`
-  and whose key the backup does not have becomes `dropped` in the same transaction, without a
-  version and with that as its `problem`, so nothing undoes a backup by itself. It is taken out of the
-  budget here, so its `until` is set (R25). What waits there stays. The copies that are further offer the rest when they connect again. A backup without an
-  identity, from before `0004`, takes the one in `queue.db` when its first version has the same
-  stamp as that of the budget here. When the budget here is lost or cannot be read, there is nothing
-  to compare, and it takes it too. One of another budget is refused on a machine that has a budget. A budget that was not started counts as none, as in joining.
+- **R45.** A restored backup takes the later changes away on that machine. A row that was `saved` and whose
+  key the backup does not have becomes `dropped` in the same transaction, without a version and with that as
+  its `problem`, so nothing undoes a backup by itself. It is taken out of the budget here, so its `until` is
+  set (R25). What waits there stays. The copies that are further offer the rest when they connect again. A
+  backup without an identity, from before `0004`, takes the one in `queue.db` when its first version has the
+  same stamp as that of the budget here. When the budget here is lost or cannot be read, there is nothing to
+  compare, and it takes it too. One of another budget is refused on a machine that has a budget. A budget
+  that was not started counts as none, as in joining.
 
 ### Two files, one server
 

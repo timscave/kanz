@@ -89,7 +89,9 @@ same version.
 
 A refusal is a `Problem`: a code for programs, a message for people, what to do next, and the
 candidates or changes it is about. `nothing_to_do` says that the budget is as the change would leave it
-already. A change that cannot do what it was made for is `refused`.
+already. A change that cannot do what it was made for is `refused`. A refusal can carry a `clue`, which no
+door sends: what has to be done first, and what has the name that is taken. The list of conflicts makes its
+sentence from it.
 
 ## The queue of a copy
 
@@ -101,7 +103,7 @@ write at a time, and has the network.
 | `find` | Looks for the key, in every state of the copy |
 | `queue` | Steps 1 to 7 on the budget of the copy, while it still follows the main server of that join (R54). The exact input goes into `queue.db` in the place of the commit. The limits of an assistant and of a script are looked at here, with what waits in the queue |
 | `next` | Looks whether the budget has the change by now, compares it, and marks it as sent. It gives what is sent |
-| `was_refused` | The row goes when somebody waits, and is set aside when nobody does |
+| `was_refused` | The row goes when somebody waits. When nobody does it is set aside, with what depends on it |
 | `answer`, `is_queued` | What the caller gets, from the log, from `offline.db` or from the row. A budget that cannot be read counts as one that does not have it (R12) |
 | `make_what_waits` | On a main server: makes what is left from when it was a copy |
 
@@ -126,6 +128,26 @@ others do, and differ in this:
 - A backup, `check_books` and the size of the file are of `kanz.db`. An export has what is shown.
 
 `leave_offline` closes the file, removes it, and gives back the others.
+
+## Conflicts
+
+**`src/compare.rs` says whether a change that waited still means what its maker meant** (R23 to R28 in
+[`sync.md`](sync.md#conflicts)). `touches` says for each thing whether a change makes it, adds to it or
+replaces it, from what was planned and never from the name of the operation alone. `compare` plans it on a
+budget, and looks in the log for what was done to those things since, by somebody whose changes its maker had
+not in front of them. It is asked before a change is sent, when `offline.db` is made again, on a main server
+that was a copy, and for the list. The main server itself compares one number (R26).
+
+**`src/conflicts.rs` has the list and the choices.** `list_conflicts` and `settle` are for the budget that is
+shown. What would come of a choice is never worked out in another way than by doing it: the change is planned
+and made in `Store::attempt`, with what waits for it, and all of that is thrown away. So the figures are those
+of the budget after the choice. `settle` puts a change into the queue again or drops it, and a main server
+makes it at once. `settled` says what came of it, once the queue was sent.
+
+- Nothing of a trial is published. `save` writes, and `make_in` writes and tells: only the first is for a
+  trial.
+- What temporary numbers stand for in a trial is in `Tried`, and never in `queue.db`.
+- The sentences are in that file, but for those of a refusal, which are the operation's own.
 
 ## By itself
 

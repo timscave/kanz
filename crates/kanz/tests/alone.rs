@@ -50,9 +50,19 @@ fn queue(kanz: &Kanz) -> Vec<[String; 3]> {
 }
 
 /// The queue, and the budget as the commands show it.
-fn all_of(kanz: &Kanz) -> (Vec<[String; 3]>, Value, Value) {
+type All = (Vec<[String; 3]>, Value, Value);
+
+fn all_of(kanz: &Kanz) -> All {
     let month = kanz.ask(&["get-month"]);
     (queue(kanz), history(kanz), month)
+}
+
+/// The same for two computers that did it one after the other: the minute on the clock may be another one.
+fn but_the_minute((queue, mut history, month): All) -> All {
+    for change in history.as_array_mut().unwrap() {
+        change.as_object_mut().unwrap().remove("time").unwrap();
+    }
+    (queue, history, month)
 }
 
 /// R2, R12, R14, R20: whichever step the program ends at, the next start has the same budget and the same queue.
@@ -87,7 +97,7 @@ fn a_copy_that_is_killed_while_it_is_alone_is_as_it_was() {
         let all = all_of(&copy);
         assert_eq!(all.0.len(), 2, "{step}: {:?}", all.0);
         assert_eq!(history(&copy)[1]["id"], first["change"], "{step}");
-        seen.lock().unwrap().push(all);
+        seen.lock().unwrap().push(but_the_minute(all));
 
         relay.open();
         let mut serving = serve_until(&copy, step);

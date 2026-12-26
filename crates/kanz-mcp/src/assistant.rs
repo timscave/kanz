@@ -53,7 +53,15 @@ adds has long numbers, which go on meaning the same after it is sent. When `chan
 with `queued`, the change is kept and is not in the figures yet. `queued` in `get_sync` counts what waits. \
 One that turns out to have nothing left to do is counted until it is sent, and is not in History. One \
 that does not fit what others changed meanwhile is set aside: it is in no figure any more, and \
-`conflicts` counts it. \
+`conflicts` counts it.
+
+`list_conflicts` has what was set aside: what was done here, what was done there, and what each choice \
+leaves. `settle_conflict` keeps `mine`, which makes the change on top of the budget as it is, or `theirs`, \
+which goes on without it. The choice is the person's: tell them both sides and ask. Send the `version` of the \
+list as `based_on`, so that nothing is kept over something they did not see. When `choices` has no \
+`mine`, `next` says what to do first. A change that was left out can still be kept later, by its number. A \
+change that is kept is in History like any other, and `undo` takes it back.
+
 `connect_main` makes this computer a copy, with a file that `kanz devices add` wrote on the main \
 server, and `disconnect_main` ends that. Do either only when the person asks for it. When it says that \
 another budget is here, tell them what it says before you go on with `replace`. None of these are in \

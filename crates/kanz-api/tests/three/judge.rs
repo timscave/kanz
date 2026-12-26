@@ -15,9 +15,10 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::already::instead;
-use crate::ledger::{Asked, Made, Maker, record};
+use crate::ledger::{Asked, Made, Maker, record, replaced};
 use crate::machine::{Knows, has, log_of};
 use crate::net::folder;
+use crate::settles::Front;
 
 /// Why a change was not made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,8 +28,10 @@ pub enum Why {
     /// Somebody else changed what it replaces (R24).
     Changed,
     Refused,
+    /// It needs another one that is not made (R29).
+    Waits,
     /// The history that it was made for was replaced, so its numbers mean nothing any more (R44). Or what it is
-    /// about was made by a change that is not going to be made, until #122.
+    /// about was made by a change that a person dropped.
     Unreadable,
 }
 
@@ -39,6 +42,7 @@ impl Why {
             None => Self::NothingToDo,
             Some("changed") => Self::Changed,
             Some("refused") => Self::Refused,
+            Some("waits") => Self::Waits,
             Some(_) => Self::Unreadable,
         }
     }
@@ -158,8 +162,13 @@ pub struct Ended {
     input: Value,
     /// The records it replaced when it was made, and none that it only added to (R23).
     replaces: BTreeSet<String>,
+    /// What was in front of whoever made it, or kept it last (R25).
+    front: Front,
     /// The changes that the same machine sent itself.
     own: BTreeSet<String>,
+    /// The groups and categories of somebody else that count as one that this machine made (R28), and that
+    /// nobody here had seen when this change was made.
+    others: BTreeSet<Id>,
     made_at: i64,
     /// The day it was at the main server that said so.
     there: Option<Date>,
@@ -170,6 +179,10 @@ pub struct Ended {
     numbers: BTreeMap<Id, Id>,
     /// Whether it is about something that is in no budget and that nothing in the queue is going to make.
     is_about_nothing: bool,
+    /// Those that it waits for and does not need, as far as somebody else can see.
+    waits_for_nothing: Vec<i64>,
+    /// Whether it waits for the one that made what it is about.
+    pub is_about_what_waits: bool,
     budget: tempfile::TempDir,
 }
 
@@ -190,6 +203,11 @@ fn numbers(budget: &Path, queue: &Connection) -> BTreeMap<Id, Id> {
     let (Some((_, here)), Some(log)) = (has(budget), log_of(budget)) else {
         return BTreeMap::new();
     };
+    // These are in no log: nobody made what they were given for. The ledger looks at what they stand for.
+    let counted = "SELECT temporary, real FROM numbers WHERE since IS NOT NULL";
+    let mut counted = queue.prepare(counted).unwrap();
+    let counted = counted.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+    let counted: BTreeMap<Id, Id> = counted.unwrap().map(Result::unwrap).collect();
     let made = Made::of(&log);
     let says = "SELECT temporary, key, kind, place FROM numbers WHERE kind <> 'version'";
     let mut given = queue.prepare(says).unwrap();
@@ -207,7 +225,30 @@ fn numbers(budget: &Path, queue: &Connection) -> BTreeMap<Id, Id> {
     given
         .filter(|(temporary, _)| !here.made.contains_key(temporary))
         .filter_map(|(temporary, maker)| Some((temporary, made.number_of(&maker)?)))
+        .chain(counted)
         .collect()
+}
+
+/// The records that an application replaced, by their names.
+fn replaced_by(one: &Logged) -> BTreeSet<String> {
+    let all = replaced(one, false).into_iter();
+    all.map(|(entity, id, which)| match entity {
+        Entity::Assignment => format!("{} {which}", json!(entity)),
+        _ => format!("{} {id}", json!(entity)),
+    })
+    .collect()
+}
+
+/// Whether something is about a group or a category: it is that one, or it is in it.
+fn is_about(value: &Value, id: Id) -> bool {
+    match value {
+        Value::Array(all) => all.iter().any(|one| is_about(one, id)),
+        Value::Object(fields) => fields.iter().any(|(name, value)| {
+            let is_one = ["category", "group"].contains(&&**name) && value.as_i64() == Some(id);
+            is_one || is_about(value, id)
+        }),
+        _ => false,
+    }
 }
 
 /// Gives every temporary number in a value the one that a budget has for it.
@@ -229,6 +270,60 @@ fn with_the_numbers(value: &mut Value, numbers: &BTreeMap<Id, Id>) {
     }
 }
 
+/// Those of the changes that one waits for which are to be made themselves, or which it has nothing to do with:
+/// it uses no number that they made, and neither of the two replaces what the other one touches (R29).
+///
+/// And whether it uses a number that one of them made.
+fn waits_for_nothing(queue: &Connection, id: i64) -> (Vec<i64>, bool) {
+    let row = |id: i64| -> (String, String, Value, Vec<Vec<Value>>, String) {
+        let says = "SELECT key, state, coalesce(input, 'null'), touches, waits_for FROM queue WHERE id = ?1";
+        queue
+            .query_row(says, [id], |row| {
+                let (input, touches): (String, String) = (row.get(2)?, row.get(3)?);
+                let read = (serde_json::from_str(&input), serde_json::from_str(&touches));
+                let (input, touches) = (read.0.unwrap(), read.1.unwrap());
+                Ok((row.get(0)?, row.get(1)?, input, touches, row.get(4)?))
+            })
+            .unwrap()
+    };
+    let made_by = |number: &Id, key: &String| {
+        let says = "SELECT 1 FROM numbers WHERE temporary = ?1 AND key = ?2";
+        let mut made = queue.prepare(says).unwrap();
+        made.exists(rusqlite::params![number, key]).unwrap()
+    };
+    // A record is known by its real number to one change and by its temporary one to another.
+    let real = |touch: &Vec<Value>| {
+        let mut touch = Value::Array(touch.clone());
+        let mut numbers = BTreeMap::new();
+        for number in temporary(&touch) {
+            let says = "SELECT real FROM numbers WHERE temporary = ?1";
+            let real: Option<Id> = queue.query_row(says, [number], |row| row.get(0)).unwrap();
+            numbers.extend(real.map(|real| (number, real)));
+        }
+        with_the_numbers(&mut touch, &numbers);
+        let touch = touch.as_array().unwrap().clone();
+        (named(&touch), touch.last() == Some(&json!("replaces")))
+    };
+    let (_, _, input, touches, waits_for) = row(id);
+    let (uses, touches): (_, Vec<_>) = (temporary(&input), touches.iter().map(real).collect());
+    let waits_for: Vec<i64> = serde_json::from_str(&waits_for).unwrap();
+    let made_it = |other: &i64| uses.iter().any(|number| made_by(number, &row(*other).0));
+    let is_about_it = waits_for.iter().any(made_it);
+    let needs = |other: &i64| {
+        let (key, state, _, others, _) = row(*other);
+        let others: Vec<_> = others.iter().map(real).collect();
+        let is_one = |one: &(String, bool)| {
+            let mut same = others.iter().filter(|other| other.0 == one.0);
+            same.any(|other| other.1 || one.1)
+        };
+        let is_needed = uses.iter().any(|number| made_by(number, &key));
+        ["conflict", "dropped"].contains(&&*state) && (is_needed || touches.iter().any(is_one))
+    };
+    let mut nothing = waits_for;
+    nothing.retain(|other| !needs(other));
+    (nothing, is_about_it)
+}
+
 /// The temporary numbers in a value.
 fn temporary(value: &Value) -> Vec<Id> {
     match value {
@@ -245,7 +340,13 @@ fn temporary(value: &Value) -> Vec<Id> {
 impl Ended {
     /// The rows of a machine that ended since somebody looked, without their change being made. `file` is the
     /// budget that they were compared with.
-    pub fn new_ones(from: &Path, file: &str, who: usize, known: &mut BTreeSet<End>) -> Vec<Self> {
+    pub fn new_ones(
+        from: &Path,
+        file: &str,
+        who: usize,
+        known: &mut BTreeSet<End>,
+        fronts: &BTreeMap<String, Front>,
+    ) -> Vec<Self> {
         let sql = open_reader(&from.join("queue.db")).unwrap();
         let own = "SELECT key FROM queue WHERE state IN ('sent', 'saved')";
         let mut own = sql.prepare(own).unwrap();
@@ -258,26 +359,35 @@ impl Ended {
             let (why, input): (Option<String>, Option<String>) = (row.get(2)?, row.get(5)?);
             let (based_on, touches): (i64, String) = (row.get(3)?, row.get(6)?);
             let why = Why::of(why.as_deref());
-            let input = input.map_or(Value::Null, |text| serde_json::from_str(&text).unwrap());
+            let (waits_for_nothing, is_about_what_waits) = match why {
+                Why::Waits => waits_for_nothing(&sql, row.get(0)?),
+                _ => (Vec::new(), false),
+            };
+            let input = input.map(|text| serde_json::from_str(&text).unwrap());
             let mut touches: Vec<Vec<Value>> = serde_json::from_str(&touches).unwrap();
             touches.retain(|one| one.last() == Some(&json!("replaces")));
-            let id: i64 = row.get(0)?;
+            let (id, key): (i64, String) = (row.get(0)?, row.get(1)?);
+            let front = fronts.get(&key).cloned().unwrap_or_default();
             Ok((
                 id,
                 Self {
-                    key: row.get(1)?,
+                    input: input.unwrap_or_else(|| front.exact.clone()),
+                    front,
+                    key,
                     who,
                     why,
                     based_on: u64::try_from(based_on).unwrap(),
                     made_on: row.get(4)?,
-                    input,
                     replaces: BTreeSet::new(),
                     own: own.clone(),
+                    others: BTreeSet::new(),
                     made_at: row.get(7)?,
                     there: None,
                     is_at_another_version: false,
                     numbers: BTreeMap::new(),
                     is_about_nothing: false,
+                    waits_for_nothing,
+                    is_about_what_waits,
                     budget: folder(),
                 },
                 touches,
@@ -297,6 +407,15 @@ impl Ended {
     fn in_its_numbers(mut self, touches: Vec<Vec<Value>>, queue: &Connection) -> Self {
         let budget = self.budget.path().join("kanz.db");
         self.numbers = numbers(&budget, queue);
+        let mut uses = temporary(&self.input);
+        uses.extend(touches.iter().flatten().flat_map(temporary));
+        let new = "SELECT real FROM numbers WHERE temporary = ?1 AND since > ?2";
+        let mut new = queue.prepare(new).unwrap();
+        let based_on = i64::try_from(self.based_on).unwrap();
+        self.others = uses
+            .iter()
+            .filter_map(|number| new.query_row([*number, based_on], |row| row.get(0)).ok())
+            .collect();
         with_the_numbers(&mut self.input, &self.numbers);
         for touch in touches {
             let mut touch = Value::Array(touch);
@@ -341,12 +460,16 @@ impl Ended {
             made_on: body["made_on"].as_str().unwrap_or_default().to_owned(),
             input: body.clone(),
             replaces: BTreeSet::new(),
+            front: Front::default(),
             own: BTreeSet::new(),
+            others: BTreeSet::new(),
             made_at,
             there: Some(today),
             is_at_another_version: before != based_on,
             numbers: BTreeMap::new(),
             is_about_nothing: false,
+            waits_for_nothing: Vec::new(),
+            is_about_what_waits: false,
             budget: copied(&from.join("kanz.db")),
         })
     }
@@ -366,12 +489,16 @@ impl Ended {
             made_on: now.today.to_string(),
             input: Value::Null,
             replaces: BTreeSet::new(),
+            front: Front::default(),
             own: BTreeSet::new(),
+            others: BTreeSet::new(),
             made_at: now.at,
             there: None,
             is_at_another_version: false,
             numbers: numbers(&to, &queue),
             is_about_nothing: false,
+            waits_for_nothing: Vec::new(),
+            is_about_what_waits: false,
             budget,
         })
     }
@@ -471,14 +598,35 @@ impl Ended {
             }
             Why::Changed => {
                 let log = log_of(&path).unwrap();
-                // What the budget does by itself is in nobody's way, and neither is what this machine sent.
-                // Nobody else made what only an `offline.db` has.
-                let is_later = |one: &&Logged| {
-                    let is_own = one.key.as_ref().is_some_and(|key| self.own.contains(key));
+                // What the budget does by itself is in nobody's way, and neither is what was in front of whoever
+                // made it, or kept it last (R25). Those who made what only an `offline.db` has had that too.
+                let is_new_to_them = |one: &&Logged| {
                     let is_there = one.version < Numbers::TEMPORARY.version;
-                    is_there && one.version > self.based_on && !one.change.automatic && !is_own
+                    is_there && !one.change.automatic && !self.front.has(one.key.as_deref())
                 };
-                let mut rows = log.iter().filter(is_later).flat_map(|one| &one.rows);
+                // What was done to something before an earlier change of this machine replaced it, that change
+                // was put over. They had it in front of them, so they knew.
+                let is_covered = |one: &Logged, name: &String| {
+                    log.iter().any(|own| {
+                        let is_own = own.key.as_ref().is_some_and(|key| self.own.contains(key));
+                        let is_known = is_own && self.front.has(own.key.as_deref());
+                        own.version > one.version && is_known && replaced_by(own).contains(name)
+                    })
+                };
+                // R28: they had seen nothing of what is about a category that only counts as theirs.
+                let is_later = |one: &Logged, row: &LoggedRow| {
+                    let about = |id: &Id| {
+                        let sides = row.before.iter().chain(&row.after);
+                        let mut sides = sides.map(|side| serde_json::from_str(side.get()).unwrap());
+                        let is_one = matches!(row.entity, Entity::Group | Entity::Category);
+                        let is_it = is_one && record(row).1 == *id;
+                        is_it || sides.any(|side: Value| is_about(&side, *id))
+                    };
+                    one.version > self.based_on || self.others.iter().any(about)
+                };
+                let mut rows = (log.iter().filter(is_new_to_them))
+                    .flat_map(|one| one.rows.iter().map(move |row| (one, row)))
+                    .filter(|(one, row)| is_later(one, row));
                 // What it replaced when it was made, and what it would replace now (R24).
                 let now = self.would_replace(asked);
                 let account = self.worked_out_from(asked);
@@ -489,14 +637,16 @@ impl Ended {
                     }
                     _ => false,
                 };
-                let is_it = |row: &LoggedRow| {
+                let is_it = |(one, row): (&Logged, &LoggedRow)| {
                     let name = name_of(row);
-                    self.replaces.contains(&name) || now.contains(&name) || is_in_it(row)
+                    let is_its = self.replaces.contains(&name) || now.contains(&name);
+                    (is_its && !is_covered(one, &name)) || is_in_it(row)
                 };
                 let is_true = rows.any(is_it);
                 (!is_true).then(|| {
                     format!(
-                        "was set aside as changed, and since version {} nobody else did anything to {:?} or {now:?}",
+                        "was set aside as changed, and since version {} nobody did anything to {:?} or {now:?} \
+                         that was not in front of whoever made it",
                         self.based_on, self.replaces
                     )
                 })
@@ -506,6 +656,11 @@ impl Ended {
                 let done = self.would(asked).ok()?;
                 Some(format!("was refused, and could be done: {}", done["did"]))
             }
+            Why::Waits if self.waits_for_nothing.is_empty() => None,
+            Why::Waits => Some(format!(
+                "waits for {:?}, and does not need them",
+                self.waits_for_nothing
+            )),
             Why::Unreadable if self.is_about_nothing => None,
             Why::Unreadable => Some("cannot be read".to_owned()),
         }

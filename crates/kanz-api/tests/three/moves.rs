@@ -13,21 +13,12 @@ const DESIGN: &str = include_str!("../../../../docs/architecture/sync.md");
 /// disk here.
 const IN_WORDS: Move = ("needs_attention", "able", "needs_attention");
 
-/// What nothing brings about yet, and the issue that it comes with.
-fn later(kind: Kind) -> Option<&'static str> {
-    match kind {
-        Kind::Mine | Kind::Theirs => Some("#122, with the conflicts"),
-        _ => None,
-    }
-}
-
 /// What the table says of a state and an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Says {
     Happens,
     /// "Cannot happen".
     Never,
-    Later(&'static str),
 }
 
 /// The rows of the table, in their order.
@@ -46,10 +37,9 @@ pub fn table() -> Vec<(Move, Says)> {
             let mut word = || cells.next().unwrap().trim_matches('`');
             let (from, by, to) = (word(), word(), word());
             let kind = Kind::ALL.iter().find(|kind| kind.word() == by).unwrap();
-            let says = match later(*kind) {
-                Some(issue) => Says::Later(issue),
-                None if word().contains("Cannot happen") => Says::Never,
-                None => Says::Happens,
+            let says = match word().contains("Cannot happen") {
+                true => Says::Never,
+                false => Says::Happens,
             };
             let one = (place(from).unwrap(), kind.word(), place(to).unwrap());
             (one, says)
@@ -57,7 +47,7 @@ pub fn table() -> Vec<(Move, Says)> {
         .collect()
 }
 
-/// How often each row was reached, those that have to wait, and those that the table does not have.
+/// How often each row was reached, and those that the table does not have.
 pub struct Count {
     pub text: String,
     /// The rows that can happen and did not.
@@ -80,11 +70,10 @@ pub fn count(reached: &BTreeMap<Move, u32>) -> Count {
                 "  not reached"
             }
             (Says::Never, 0) => "  cannot happen",
-            (Says::Later(issue), 0) => issue,
             (Says::Happens, _) => "",
-            (Says::Never | Says::Later(_), _) => {
+            (Says::Never, _) => {
                 count.wrong.push(one);
-                "  the table says that this cannot happen yet"
+                "  the table says that this cannot happen"
             }
         };
         let (from, by, to) = one;

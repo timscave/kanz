@@ -37,7 +37,7 @@ fn of_another_file(mut answer: Response, history: &str) -> Response {
 }
 
 /// What a request asks, by the schema of its operation.
-fn read(
+pub(crate) fn read(
     fields: &Fields,
     path: &RawPathParams,
     query: Option<&str>,
@@ -178,7 +178,12 @@ async fn make(state: &State, mut file: Taken, asked: Asked) -> Result<Response, 
             state.following().failed(problem, &file.opened);
         }
         let found = match here? {
-            Here::Done(answer) => return Ok(of(&file.opened, answer)),
+            Here::Done(answer) => {
+                if file.commands.may_have_ended_a_row(asked.caller.who) {
+                    state.following().look();
+                }
+                return Ok(of(&file.opened, answer));
+            }
             Here::Kept(answer) => {
                 match file.commands.is_behind() {
                     true => state.following().lacks(),

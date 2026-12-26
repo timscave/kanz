@@ -13,16 +13,17 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use kanz_core::{Change, Entity, Id, made};
 use kanz_ops::{Code, Plan, Problem, is_a_version, number_by_kind};
 use kanz_store::{
-    Given, Kept, Made, Numbered, Numbers, QueueRow, REAL_NUMBERS_END, Store, StoreError, Why, log,
-    step,
+    Given, Kept, Made, MadeOn, Numbered, Numbers, QueueRow, REAL_NUMBERS_END, Real, Store,
+    StoreError, log, step,
 };
 use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::commands::{Caller, Way, Worked, Write, held, to_value};
+use crate::compare::{Compared, Tried, newest_first, uses};
 use crate::error::{not_changed, not_queued};
 use crate::numbers::{renumber, temporary_numbers};
-use crate::queue::{Asked, as_json, is_of_the_machine, no_main_server, unreadable};
+use crate::queue::{Asked, no_main_server};
 use crate::{Answered, Commands, Envelope, Now, Operation, WriteResult, problem};
 
 /// What there is more of an `offline.db` than of the budget of this machine.
@@ -38,14 +39,28 @@ pub(crate) struct Offline {
     began: u64,
     /// Something in the queue could not be made here, as on a full disk.
     is_behind: AtomicBool,
+    /// How often something was queued again before this file was made. What came after is not in it.
+    let_go: u64,
     /// The numbers that are given while the file is made. `queue.db` gets them before anybody sees one.
     new: Mutex<Option<BTreeMap<String, Given>>>,
+    /// The temporary numbers of what was made here, each with the one that it has in this file. That is the
+    /// same one, or the one of another change that made a group or a category of the same name (R28).
+    numbers: Mutex<BTreeMap<Id, Id>>,
 }
 
 impl Offline {
+    /// What has these numbers is in the file.
+    fn has(&self, numbers: impl IntoIterator<Item = Id>) {
+        held(&self.numbers).extend(numbers.into_iter().map(|id| (id, id)));
+    }
+
     /// Something waits that is not here, or cannot be read here. So the file has to be made again.
     pub(crate) fn lacks_something(&self) {
         self.is_behind.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn made_from(&self) -> u64 {
+        self.made_from
     }
 }
 
@@ -139,6 +154,16 @@ fn take_numbers(
     Ok((new, next))
 }
 
+/// An input with these numbers in the place of temporary ones, and those that it still has.
+fn with_these(
+    operation: &Operation,
+    input: Value,
+    known: &BTreeMap<Id, Real>,
+) -> (Value, BTreeSet<Id>) {
+    let known = known.iter().map(|(id, real)| (*id, real.number)).collect();
+    renumber(operation, input, &known)
+}
+
 impl Commands {
     /// Whether it is an `offline.db`.
     pub fn is_offline(&self) -> bool {
@@ -159,13 +184,55 @@ impl Commands {
     /// known to be damaged.
     pub fn is_behind(&self) -> bool {
         (self.offline.as_ref()).is_some_and(|offline| {
-            offline.is_behind.load(Ordering::Acquire) || self.is_known_to_be_damaged()
+            offline.is_behind.load(Ordering::Acquire)
+                || offline.let_go != self.let_go.load(Ordering::Acquire)
+                || self.is_known_to_be_damaged()
         })
     }
 
-    /// The same, with a look at the file when something of it could not be read since the last one.
-    pub fn has_to_be_made_again(&self) -> bool {
-        self.is_offline() && (self.is_behind() || self.is_damaged())
+    /// The same, with a look at the file when something of it could not be read since the last one. While
+    /// there is something to choose about, it is asked too whether the file is the budget to do that on.
+    pub fn has_to_be_made_again(&self) -> Result<bool, Problem> {
+        let Some(offline) = &self.offline else {
+            return Ok(false);
+        };
+        if self.is_behind() || self.is_damaged() {
+            return Ok(true);
+        }
+        let aside = held(&self.machine).aside().map_err(problem)?;
+        if aside.is_empty() || self.is_as_it_would_be_now(offline, &held(&self.store), &aside)? {
+            return Ok(false);
+        }
+        offline.lacks_something();
+        Ok(true)
+    }
+
+    /// Whether this file is what it would be if it was made now: the log brought nothing since, all that
+    /// waits is in it, and nothing of what was set aside.
+    pub(crate) fn is_as_it_would_be_now(
+        &self,
+        offline: &Offline,
+        store: &Store,
+        aside: &[QueueRow],
+    ) -> Result<bool, Problem> {
+        if self.is_behind() || offline.made_from != offline.confirmed.budget().version {
+            return Ok(false);
+        }
+        for row in aside {
+            let shown = log::by_key(store.connection(), &row.key).map_err(problem)?;
+            if shown.is_some() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Notes that changes which were set aside are queued again, and answers whether there are any.
+    pub(crate) fn let_go(&self, released: &[Id]) -> bool {
+        if !released.is_empty() {
+            self.let_go.fetch_add(1, Ordering::AcqRel);
+        }
+        !released.is_empty()
     }
 
     /// How many times the budget here changed, whoever made it.
@@ -229,10 +296,12 @@ impl Commands {
             made_from: store.budget().version,
             began: copy.budget().version,
             is_behind: AtomicBool::new(false),
+            let_go: self.let_go.load(Ordering::Acquire),
             new: Mutex::new(Some(BTreeMap::new())),
+            numbers: Mutex::default(),
         };
         let made = self.with_offline(copy, offline);
-        match made.make_what_was_queued(&store) {
+        match made.make_what_was_queued() {
             Ok(()) => Ok(made),
             Err(problem) => {
                 made.leave_offline();
@@ -241,15 +310,18 @@ impl Commands {
         }
     }
 
-    fn make_what_was_queued(&self, confirmed: &Store) -> Result<(), Problem> {
+    fn make_what_was_queued(&self) -> Result<(), Problem> {
         let Some(offline) = &self.offline else {
             return Ok(());
         };
         let mut store = held(&self.store);
         let waiting = held(&self.machine).waiting().map_err(problem)?;
-        let mut here = BTreeSet::new();
-        for row in &waiting {
-            self.make_once_more(offline, &mut store, confirmed, row, &mut here)?;
+        for row in waiting {
+            // One before it may have taken it out of the queue (R29).
+            let row = held(&self.machine).queued(row.id).map_err(problem)?;
+            if let Some(row) = row.filter(|row| row.state.waits()) {
+                self.make_once_more(offline, &mut store, &row)?;
+            }
         }
         let now = self.clock().now();
         self.add_all_interest(&mut store, now, now.today)?;
@@ -264,23 +336,15 @@ impl Commands {
     }
 
     /// Makes a change that waits on a new `offline.db`, with the numbers it had. It is compared and planned
-    /// again first, and one that does not fit any more is set aside, as before it is sent (R25). `here`
-    /// has the temporary numbers that are in the file.
+    /// again first, and one that does not fit any more is set aside, as before it is sent (R25).
     fn make_once_more(
         &self,
         offline: &Offline,
         store: &mut Store,
-        confirmed: &Store,
         row: &QueueRow,
-        here: &mut BTreeSet<Id>,
     ) -> Result<(), Problem> {
-        let set_aside = |why, refused: &Problem| {
-            let why_not = as_json(refused)?;
-            let machine = held(&self.machine);
-            machine.set_aside(row.id, why, &why_not).map_err(problem)
-        };
-        let Some((operation, input)) = self.asks(row, here)? else {
-            return set_aside(Why::Unreadable, &unreadable());
+        let Some((operation, input)) = self.asks(row)? else {
+            return self.cannot_be_read(store, row);
         };
         let now = Now {
             at: row.made_at,
@@ -299,29 +363,42 @@ impl Commands {
             had: self.given(offline, &row.key)?,
             ..self.write_of(row, operation, made_then)
         };
-        let mut why = Why::Refused;
+        let mut others = Vec::new();
         let mut records = Vec::new();
-        let done = self.make_in(store, &write, input, |store, worked| {
-            let others = self.done_by_others(confirmed.connection(), row, operation, worked)?;
+        let nothing = Tried::default();
+        let done = self.make_in(store, &write, input.clone(), |store, worked| {
+            let later = self.done_by_others(store, row, operation, Some(worked), &nothing)?;
+            others = newest_first(store, &later)?;
             if !others.is_empty() {
-                why = Why::Changed;
-                return Err(problem(StoreError::Stale(others)));
+                // Nothing of it is written. What is said of it is below.
+                return Err(problem(StoreError::Stale(Vec::new())));
             }
             records = made(&worked.changes);
             let (new, next) = take_numbers(store, &write.had, worked)?;
             self.give(offline, row.key.clone(), new, next)
         });
-        match done {
+        let compared = match done {
             Ok(answer) => {
-                here.extend(records.into_iter().map(|(_, _, id)| id));
-                here.extend(answer.change);
-                self.add_all_interest(store, now, day)
+                offline.has(records.into_iter().map(|(_, _, id)| id));
+                offline.has(answer.change);
+                return self.add_all_interest(store, now, day);
             }
+            Err(_) if !others.is_empty() => Compared::Changed(others),
+            Err(refused) => self.refused(store, row, operation, &input, refused, &nothing)?,
+        };
+        match compared {
             // Perhaps one before it did the same, and that one can still be refused. So it goes on
             // waiting, and is looked at again before it is sent.
-            Err(refused) if refused.code == Code::NothingToDo => Ok(()),
-            Err(refused) if is_of_the_machine(&refused) => Err(refused),
-            Err(refused) => set_aside(why, &refused),
+            Compared::NothingToDo => Ok(()),
+            // The same. Until then what uses its number is about the one that is here.
+            Compared::CountsAs((entity, id)) if id > REAL_NUMBERS_END => {
+                let own = write.had.get(Numbered::Record(entity), 0);
+                held(&offline.numbers).extend(own.map(|own| (own, id)));
+                Ok(())
+            }
+            compared => self
+                .decide(row.id, compared, offline.made_from)
+                .map(|_fits| ()),
         }
     }
 
@@ -349,7 +426,7 @@ impl Commands {
         operation: &Operation,
         request: String,
         envelope: Envelope,
-        input: Value,
+        (input, of_others): (Value, BTreeSet<Id>),
         caller: Caller,
     ) -> Result<Option<Answered>, Problem> {
         // Another machine sends its own to the main server.
@@ -377,6 +454,7 @@ impl Commands {
             is_counted: false,
             names_it: true,
             had: Given::default(),
+            of_others,
         };
         let mut queued = None;
         let done = self.make_in(&mut store, &write, input, |store, worked| {
@@ -385,11 +463,16 @@ impl Commands {
             let row = self.row_of(&write, worked, offline.made_from)?;
             // What is said when the change cannot be made here after all. Nothing that can fail comes after
             // it is queued.
-            let only_queued = to_value(&self.only_queued(&row.operation, &row.did)?)?;
+            let only_queued = to_value(&self.only_queued(&row.did)?)?;
+            let made_on = MadeOn {
+                shows: &|key| Ok(log::by_key(store.connection(), key)?.is_some()),
+                uses: &uses,
+            };
             held(&self.machine)
-                .queue_with(&row, &new, next)
+                .queue_with(&row, &new, next, &made_on)
                 .map_err(not_queued)?;
             queued = Some(only_queued);
+            offline.has(new.numbers());
             self.has_a_queue.store(true, Ordering::Release);
             Ok(())
         });
@@ -498,21 +581,44 @@ impl Commands {
         machine.give(&[(key, new)], next).map_err(problem)
     }
 
-    /// The numbers that `kanz.db` has for temporary ones, as far as the file here has them.
-    fn real_numbers(&self, temporary: BTreeSet<Id>) -> Result<BTreeMap<Id, Id>, Problem> {
+    /// What the budget here has for temporary numbers, as far as it has them. What was saved since an
+    /// `offline.db` was made still has its temporary number there.
+    pub(crate) fn numbers_here(
+        &self,
+        temporary: BTreeSet<Id>,
+    ) -> Result<BTreeMap<Id, Real>, Problem> {
         let mut found = BTreeMap::new();
-        if temporary.is_empty() {
+        let mut others = Vec::new();
+        let mut until = u64::MAX;
+        let temporary = temporary.into_iter().filter(|id| *id > REAL_NUMBERS_END);
+        if let Some(offline) = &self.offline {
+            until = offline.made_from;
+            let here = held(&offline.numbers);
+            for id in temporary {
+                let Some(number) = here.get(&id).copied() else {
+                    others.push(id);
+                    continue;
+                };
+                let real = Real {
+                    number,
+                    since: 0,
+                    is_of_another: false,
+                };
+                found.insert(id, real);
+            }
+        } else {
+            others.extend(temporary);
+        }
+        if others.is_empty() {
             // Another program may hold up `queue.db`, and most inputs have none.
             return Ok(found);
         }
-        // What was saved since still has its temporary number here.
-        let until = (self.offline.as_ref()).map_or(u64::MAX, |offline| offline.made_from);
         let machine = held(&self.machine);
-        for id in temporary {
+        for id in others {
             let real = machine.real(id).map_err(problem)?;
             found.extend(
                 real.filter(|real| real.since <= until)
-                    .map(|real| (id, real.number)),
+                    .map(|real| (id, real)),
             );
         }
         Ok(found)
@@ -525,30 +631,49 @@ impl Commands {
         operation: &Operation,
         input: Value,
     ) -> Result<Value, Problem> {
-        let known = self.real_numbers(temporary_numbers(operation, &input))?;
-        if known.is_empty() {
-            return Ok(input);
-        }
-        Ok(renumber(operation, input, &known).0)
+        let known = self.numbers_here(temporary_numbers(operation, &input))?;
+        Ok(with_these(operation, input, &known).0)
     }
 
-    /// What a row asks, with the numbers that the file here has (R21). `here` has the temporary ones that
-    /// it has. Nothing when this version of Kanz cannot read it, or when it is about something that has
-    /// no number here.
+    /// The same for a write, with the version that it is compared from. It answers also with the groups and
+    /// categories of somebody else among them that its caller has not seen: they made one of the same name,
+    /// and it counts as that one since (R28).
+    pub(crate) fn as_it_is_here(
+        &self,
+        operation: &Operation,
+        input: Value,
+        envelope: &mut Envelope,
+    ) -> Result<(Value, BTreeSet<Id>), Problem> {
+        let known = self.numbers_here(temporary_numbers(operation, &input))?;
+        envelope.based_on = self.version_here(envelope.based_on)?;
+        let based_on = envelope.based_on;
+        let of_others = known.values().filter(|real| {
+            real.is_of_another && based_on.is_some_and(|based_on| real.since > based_on)
+        });
+        let of_others = of_others.map(|real| real.number).collect();
+        Ok((with_these(operation, input, &known).0, of_others))
+    }
+
+    /// What a row asks, with the numbers that the file here has (R21). Nothing when this version of Kanz
+    /// cannot read it, or when it is about something that has no number here.
     pub(crate) fn asks(
         &self,
         row: &QueueRow,
-        here: &BTreeSet<Id>,
+    ) -> Result<Option<(&'static Operation, Value)>, Problem> {
+        self.asks_there(row, &Tried::default())
+    }
+
+    /// The same where others were only tried.
+    pub(crate) fn asks_there(
+        &self,
+        row: &QueueRow,
+        tried: &Tried,
     ) -> Result<Option<(&'static Operation, Value)>, Problem> {
         let Some((operation, input)) = crate::queue::asks(row) else {
             return Ok(None);
         };
-        let temporary = temporary_numbers(operation, &input);
-        let (here, others): (BTreeSet<_>, _) =
-            temporary.into_iter().partition(|id| here.contains(id));
-        let mut known = self.real_numbers(others)?;
-        known.extend(here.into_iter().map(|id| (id, id)));
-        let (input, left) = renumber(operation, input, &known);
+        let known = self.numbers_there(temporary_numbers(operation, &input), tried)?;
+        let (input, left) = with_these(operation, input, &known);
         Ok(left.is_empty().then_some((operation, input)))
     }
 

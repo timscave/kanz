@@ -1,12 +1,13 @@
 //! The queue in `queue.db`. The rules are those of `docs/architecture/sync.md`.
 
+use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use kanz_core::{Assignment, Category, Change, Entity, Money, Transaction};
 use kanz_store::{
-    Did, MACHINE_FILE, Machine, Queued, Replacement, RowState, Store, Touch, Waiting, Why,
-    copy_file, new_file, open_here, open_to_replace,
+    Did, Does, MACHINE_FILE, Machine, Queued, Replacement, RowState, Store, Subject, Touch,
+    Waiting, Why, copy_file, new_file, open_here, open_to_replace,
 };
 use rusqlite::Connection;
 
@@ -59,7 +60,7 @@ fn change(key: &str) -> Queued {
             based_on: 849,
             did: "Assigned 300.00 to Groceries".into(),
             effect: "{}".into(),
-            touches: vec![Touch::of(&assigned(300), false)],
+            touches: vec![Touch::of(&assigned(300), Does::Adds)],
         },
     }
 }
@@ -116,13 +117,14 @@ fn a_row_is_over_when_the_budget_has_its_change() {
     let (machine, store) = folder.open();
     let is_over = |key, version, at| {
         let over = machine.is_over(store.connection(), key, version, at);
-        over.unwrap()
+        over.unwrap().is_some()
     };
     let add = |key| machine.queue(&change(key)).unwrap();
     machine.mark_sent(add("m/sent")).unwrap();
     add("m/queued");
+    let why = r#"{"code":"stale"}"#;
     machine
-        .set_aside(add("m/aside"), Why::Changed, r#"{"code":"stale"}"#)
+        .set_aside(add("m/aside"), Why::Changed, why, &|_| BTreeSet::new())
         .unwrap();
     machine.had_nothing_to_do(add("m/nothing"), 5).unwrap();
     assert_eq!(state(&machine, "m/nothing"), (RowState::Saved, None, false));
@@ -143,13 +145,10 @@ fn a_row_is_over_when_the_budget_has_its_change() {
         assert!(is_over(key, 850, 9));
         assert_eq!(state(&machine, key), (becomes, Some(850), false), "{key}");
         assert!(!is_over(key, 850, 10), "once is enough");
-        assert_eq!(machine.queued_as(key).unwrap().unwrap().problem, None);
-        // R25: another machine sent the ones that this one never did.
-        let own = machine.sent_itself(key).unwrap();
-        assert_eq!(own, becomes == RowState::Saved, "{key}");
+        let row = machine.queued_as(key).unwrap().unwrap();
+        assert_eq!((row.why, row.problem), (None, None), "{key}");
     }
     assert!(!is_over("m/of somebody else", 851, 9));
-    assert!(!machine.sent_itself("m/of somebody else").unwrap());
     assert_eq!(
         machine.keys_without_a_version().unwrap(),
         Vec::<String>::new()
@@ -165,8 +164,13 @@ fn a_row_knows_what_it_touches() {
     let category: Category = categories.categories()[0].clone();
     let mut row = change("m/one");
     row.did.touches = vec![
-        Touch::of(&assigned(300), false),
-        Touch::of(&Change::remove(category.clone()), true),
+        Touch::of(&assigned(300), Does::Adds),
+        Touch::of(&Change::remove(category.clone()), Does::Replaces),
+        Touch::of(&Change::new(category.clone()), Does::Makes),
+        Touch {
+            on: Subject::TransactionsOf(3),
+            does: Does::Replaces,
+        },
     ];
     let id = machine.queue(&row).unwrap();
     assert_eq!(machine.queued(id).unwrap().unwrap().did, row.did);
@@ -177,7 +181,7 @@ fn a_row_knows_what_it_touches() {
     assert_eq!(
         text,
         format!(
-            r#"[["assignment",14,"2026-12","adds"],["category",{},"replaces"]]"#,
+            r#"[["assignment",14,"2026-12","adds"],["category",{0},"replaces"],["category",{0},"makes"],["transactions",3,"replaces"]]"#,
             category.id
         )
     );
@@ -186,7 +190,7 @@ fn a_row_knows_what_it_touches() {
         based_on: 850,
         did: "Assigned 200.00 to Groceries".into(),
         effect: r#"{"month":"2026-12"}"#.into(),
-        touches: vec![Touch::of(&assigned(200), true)],
+        touches: vec![Touch::of(&assigned(200), Does::Replaces)],
     };
     machine.compared(id, &later).unwrap();
     assert_eq!(machine.queued(id).unwrap().unwrap().did, later);
@@ -340,11 +344,12 @@ fn the_log_says_what_others_did_to_a_record() {
         })
         .unwrap()
     };
-    let done =
-        |after| kanz_store::log::done_to(sql, Entity::Transaction, transaction.id, after).unwrap();
+    let done_to = |on, after| kanz_store::log::done_to(sql, on, after).unwrap();
+    let done = |after| done_to(Subject::Record(Entity::Transaction, transaction.id), after);
     assert_eq!(done(version - 1).len(), 1);
+    assert_eq!(done(version - 1)[0].version, version);
     assert_eq!(done(version).len(), 0);
-    let within = |account, after| kanz_store::log::done_in(sql, account, after).unwrap().len();
+    let within = |account, after| done_to(Subject::TransactionsOf(account), after).len();
     assert_eq!(within(transaction.account, version - 1), 1);
     assert_eq!(within(transaction.account, version), 0);
     assert_eq!(within(999, 0), 0);

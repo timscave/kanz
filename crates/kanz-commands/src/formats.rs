@@ -9,6 +9,8 @@ use kanz_store::{Asks, Machine, Told};
 use serde_json::Value;
 
 use crate::commands::to_value;
+use crate::compare::uses;
+use crate::conflicts::{CANNOT_READ, NOT_BEFORE, TRY_AGAIN};
 use crate::{DATA_FORMAT, problem};
 
 /// What was asked for: an operation by its name, and its exact input. It is private, so nothing prints
@@ -63,13 +65,10 @@ pub(crate) fn bring_the_queue(machine: &Machine) -> Result<(), Problem> {
 #[doc(hidden)]
 pub fn bring_the_queue_by(machine: &Machine, steps: &[Step]) -> Result<(), Problem> {
     let again = "If you still want it, make it again on the budget as it is now.";
-    let told = |message: &str| -> Result<String, Problem> {
-        Ok(to_value(&Problem::refused(message).next(again))?.to_string())
+    let told = |message: &str, next: &str| -> Result<String, Problem> {
+        Ok(to_value(&Problem::refused(message).next(next))?.to_string())
     };
-    let told = [
-        told("This version of Kanz cannot read this change.")?,
-        told("This change could not be made before.")?,
-    ];
+    let told = [told(CANNOT_READ, again)?, told(NOT_BEFORE, TRY_AGAIN)?];
     let [unreadable, readable_again] = &told;
     let told = Told {
         unreadable,
@@ -87,5 +86,5 @@ pub fn bring_the_queue_by(machine: &Machine, steps: &[Step]) -> Result<(), Probl
             input: now.input.to_string(),
         })
     };
-    machine.bring_to(DATA_FORMAT, told, bring).map_err(problem)
+    (machine.bring_to(DATA_FORMAT, told, bring, &uses)).map_err(problem)
 }

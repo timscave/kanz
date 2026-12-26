@@ -24,10 +24,10 @@ no server still does 2.
 
 `init`, `migrate`, `seed` and `backups restore` work on the file itself, under the lock.
 
-`connect`, `disconnect` and `sync` are clients like the others. `connect` may be the first thing Kanz does
-on a computer, so it makes the data directory. A server that is only there for one command (2) looks at
-the main server when it is asked about it or for a change, and not for any other command. A copy follows
-while a server stays: a window, `kanz serve` or the service.
+`connect`, `disconnect`, `sync` and `conflicts` are clients like the others. `connect` may be the first
+thing Kanz does on a computer, so it makes the data directory. A server that is only there for one command
+(2) looks at the main server when it is asked about it or for a change, and not for any other command. A
+copy follows while a server stays: a window, `kanz serve` or the service.
 
 A change that is queued on a copy says so in its first line, and the command ends with 0: it is kept, and
 the next server that runs there sends it. It is in what every other command shows from then on.
@@ -55,6 +55,7 @@ says what one takes.
 | `devices add NAME --to FILE`, `list`, `revoke` | Your other machines. `add` writes the file that lets one in, and prints nothing secret |
 | `connect FILE [--replace]`, `disconnect` | Makes this computer [a copy](sync.md) of the main server that wrote the file, and ends that |
 | `sync status\|now` | How the copy is, and a try at once |
+| `conflicts list`, `conflicts settle NUMBER --keep mine\|theirs [--based-on VERSION]` | [What was set aside](sync.md#conflicts) since both computers changed the same thing, and the choice about each |
 | `service install\|status\|remove` | [The service](server.md#the-service): the server with no window and nobody signed in |
 | `export [--format json\|csv] [--to FILE]` | Everything, never over a file that is there |
 | `log [--limit N] [--admin]` | The changes, or what was done to the file and the connections |
@@ -92,13 +93,15 @@ command.
 - **What it does not have**: `connect_assistant`, because one that was cut off must not let itself in
   again, what only the command line has, like `backups restore` and `service`, and the devices: an assistant is not
   told that there are any.
-- **Syncing** is there too: `get_sync`, `sync_now`, `connect_main` and `disconnect_main`. `connect_main`
-  takes the path of the file and never a token.
+- **Syncing** is there too: `get_sync`, `sync_now`, `connect_main`, `disconnect_main`, `list_conflicts` and
+  `settle_conflict`. `connect_main` takes the path of the file and never a token. Which side of a conflict is
+  kept is the person's choice, and the instructions of the server say so.
 - **Resources**: `budget://overview`, `budget://setup` and `budget://month/2026-12`.
 - **Prompts**: `monthly-review`, `weekly-check-in`, `clear-to-dos` and `can-i-afford`.
 - **Text from outside.** An answer with titles, notes or sentences that quote them has a field
-  `text_from_outside` that names those fields: titles and notes, the latest change, and the names of
-  the connected apps. A refusal has it too, because its message may quote a name.
+  `text_from_outside` that names those fields: titles and notes, the latest change, what was done on both
+  sides of a conflict, and the names of the connected apps. A refusal has it too, because its message may
+  quote a name.
   The instructions of the server say that they are data.
 - **The token.** The first call makes a connection of its own and keeps its token in
   `assistant.json`, readable by the owner only. So Settings can cut it off, and `[assistant]` in
@@ -120,6 +123,9 @@ tasks of the command line, so they are not in it.
 same answer of `get_sync` over HTTP, MCP and the command line, a copy that is killed at every step of
 joining, of leaving and of a change, a main server that is killed when it has saved one, and a copy that
 lost its budget.
+
+`tests/alone.rs` has a copy whose main server is away: killed at every step, a disk that is full, `kanz mcp`
+and the command line side by side, and conflicts that an assistant and a command settle.
 
 `tests/journal.rs` leaves the budget as a power cut does in the middle of a write to the file, and goes
 through every command with it.

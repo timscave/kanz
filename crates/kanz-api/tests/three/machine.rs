@@ -197,6 +197,8 @@ pub struct Row {
 pub enum Says {
     /// It was not made, and why.
     NotMade(Why),
+    /// A person left it out.
+    LeftOut,
     /// It was in the budget once.
     WasThere,
     /// It is not over.
@@ -207,9 +209,14 @@ impl Row {
     pub fn says(&self) -> Says {
         match (&*self.state, self.version) {
             ("saved", None) | ("conflict", _) => Says::NotMade(Why::of(self.why.as_deref())),
+            ("dropped", None) => Says::LeftOut,
             ("saved", Some(_)) | ("dropped", _) => Says::WasThere,
             _ => Says::Waits,
         }
+    }
+
+    pub fn is_left_out(&self) -> bool {
+        self.says() == Says::LeftOut
     }
 
     /// Whether it is still going to be made.
@@ -424,7 +431,13 @@ impl Machine {
             return;
         }
         let around = Computer::new(&self.net, &life);
-        let api = Api::within(Arc::new(commands), TOKEN.to_owned(), Arc::new(around));
+        // It makes an `offline.db` of what waits, and can set some of that aside.
+        let api = as_one(&life, || {
+            Api::within(Arc::new(commands), TOKEN.to_owned(), Arc::new(around))
+        });
+        if life.is_over() {
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (stop, stopped) = oneshot::channel();
         let serve = api.clone().serve(listener, async {

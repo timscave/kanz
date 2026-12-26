@@ -6,8 +6,9 @@ use std::path::Path;
 
 use rusqlite::params;
 
+use crate::machine::{beside, is_free};
 use crate::queue::Why;
-use crate::schema::copy_before_format;
+use crate::schema::{copy_before_format, open_reader};
 use crate::{Machine, Result};
 
 /// What a change asks, as one data format has it. It is private, so nothing prints it.
@@ -28,17 +29,21 @@ pub struct Told<'a> {
     pub readable_again: &'a str,
 }
 
-/// What becomes of one row.
-enum Becomes {
-    Asks(Asks, Readable),
-    Unreadable,
+/// A row that is written again.
+struct Row {
+    id: i64,
+    key: String,
+    /// What is there now.
+    asks: Asks,
+    becomes: Becomes,
 }
 
-/// Whether a row was set aside because an earlier version could not read it.
-#[derive(PartialEq, Eq)]
-enum Readable {
-    Always,
-    Again,
+/// What becomes of a row.
+enum Becomes {
+    Asks(Asks),
+    /// An earlier version could not read it, and this one can.
+    ReadableAgain(Asks),
+    Unreadable,
 }
 
 impl Machine {
@@ -46,90 +51,116 @@ impl Machine {
     /// one transaction. Its key stays, so one that the main server has already is not made twice.
     ///
     /// `bring` answers with nothing for an input that cannot be brought there. That change is set aside
-    /// for a person and keeps its input as it is, for a version that can read it.
+    /// for a person and keeps its input as it is, for a version that can read it. That one looks at it
+    /// again also when it is in its own format: a version in between could not read it.
     ///
-    /// The file is copied first when there is something to do: see [`Self::copy_the_queue`].
+    /// The file is copied first when there is something to do: see [`Self::keep_what_was_asked`].
     pub fn bring_to(
         &self,
         to: i64,
         told: Told<'_>,
         bring: impl Fn(&Asks) -> Option<Asks>,
     ) -> Result<()> {
-        let mut oldest = to;
         let mut all = Vec::new();
         self.with(|sql| {
-            let says = "SELECT id, format, operation, input, why, problem FROM queue
-                 WHERE input IS NOT NULL AND format <> ?1 ORDER BY position";
+            let says = "SELECT id, key, format, operation, input, why, problem FROM queue
+                 WHERE input IS NOT NULL AND (format <> ?1 OR (why = ?2 AND problem = ?3))
+                 ORDER BY position";
             let mut rows = sql.prepare(says)?;
-            let mut rows = rows.query([to])?;
+            let mut rows = rows.query(params![to, Why::Unreadable.word(), told.unreadable])?;
             while let Some(row) = rows.next()? {
                 let asks = Asks {
-                    format: row.get(1)?,
-                    operation: row.get(2)?,
-                    input: row.get(3)?,
+                    format: row.get(2)?,
+                    operation: row.get(3)?,
+                    input: row.get(4)?,
                 };
-                let format = asks.format;
-                let (why, problem): (Option<String>, Option<String>) = (row.get(4)?, row.get(5)?);
+                let (why, problem): (Option<String>, Option<String>) = (row.get(5)?, row.get(6)?);
                 let is_aside = why.as_deref() == Some(Why::Unreadable.word());
                 let becomes = match bring(&asks) {
                     // One whose numbers mean nothing any more is unreadable in every format.
                     Some(now) if is_aside && problem.as_deref() == Some(told.unreadable) => {
-                        Becomes::Asks(now, Readable::Again)
+                        Becomes::ReadableAgain(now)
                     }
-                    Some(now) => Becomes::Asks(now, Readable::Always),
+                    Some(now) => Becomes::Asks(now),
                     // It is known already, so there is nothing to write at each start.
                     None if is_aside => continue,
                     None => Becomes::Unreadable,
                 };
-                oldest = oldest.min(format);
-                all.push((row.get::<_, i64>(0)?, becomes));
+                all.push(Row {
+                    id: row.get(0)?,
+                    key: row.get(1)?,
+                    asks,
+                    becomes,
+                });
             }
             Ok(())
         })?;
         if all.is_empty() {
             return Ok(());
         }
-        self.copy_the_queue(oldest)?;
+        self.keep_what_was_asked(&all)?;
         self.with(|sql| {
             let whole = sql.unchecked_transaction()?;
-            for (id, becomes) in &all {
-                match becomes {
-                    Becomes::Asks(now, readable) => {
-                        whole
-                            .prepare_cached(
-                                "UPDATE queue SET format = ?2, operation = ?3, input = ?4
-                                 WHERE id = ?1",
-                            )?
-                            .execute(params![id, to, now.operation, now.input])?;
-                        if *readable == Readable::Again {
-                            whole
-                                .prepare_cached(
-                                    "UPDATE queue SET why = ?2, problem = ?3 WHERE id = ?1",
-                                )?
-                                .execute(params![id, Why::Refused.word(), told.readable_again])?;
-                        }
-                    }
-                    Becomes::Unreadable => {
-                        whole
-                            .prepare_cached(
-                                "UPDATE queue SET state = iif(state = 'dropped', state, 'conflict'),
-                                     why = ?2, problem = ?3 WHERE id = ?1",
-                            )?
-                            .execute(params![id, Why::Unreadable.word(), told.unreadable])?;
-                    }
+            for Row { id, becomes, .. } in &all {
+                if let Becomes::Asks(now) | Becomes::ReadableAgain(now) = becomes {
+                    whole
+                        .prepare_cached(
+                            "UPDATE queue SET format = ?2, operation = ?3, input = ?4 WHERE id = ?1",
+                        )?
+                        .execute(params![id, to, now.operation, now.input])?;
                 }
+                let (why, problem) = match becomes {
+                    Becomes::Asks(_) => continue,
+                    Becomes::ReadableAgain(_) => (Why::Refused, told.readable_again),
+                    Becomes::Unreadable => (Why::Unreadable, told.unreadable),
+                };
+                whole
+                    .prepare_cached(
+                        "UPDATE queue SET state = iif(state = 'dropped', state, 'conflict'),
+                             why = ?2, problem = ?3 WHERE id = ?1",
+                    )?
+                    .execute(params![id, why.word(), problem])?;
             }
             Ok(whole.commit()?)
         })
     }
 
-    /// Copies this file beside itself as `queue.db.format-1`, by the oldest format in it, for its owner
-    /// alone. No token is in the copy: whoever is revoked later could get in again with it (R3).
-    fn copy_the_queue(&self, format: i64) -> Result<()> {
+    /// Copies this file beside itself as `queue.db.format-1`, by the lowest format in the rows that are
+    /// written again, for its owner alone. No token is in the copy: whoever is revoked later could get in
+    /// again with it (R3).
+    ///
+    /// A copy is never written over: it may be the only place that has what was asked. The next one is
+    /// `queue.db.format-1-2`. One that has all these rows as they are is enough, so that a start which
+    /// fails after it, again and again, makes no other.
+    fn keep_what_was_asked(&self, all: &[Row]) -> Result<()> {
         let path = self.with(|sql| Ok(sql.path().unwrap_or_default().to_owned()))?;
-        self.copy_without(
-            &copy_before_format(Path::new(&path), format),
-            "UPDATE connections SET token_hash = NULL",
-        )
+        let lowest = all.iter().map(|row| row.asks.format).min();
+        let first = copy_before_format(Path::new(&path), lowest.unwrap_or_default());
+        let mut place = first.clone();
+        for number in 2.. {
+            if is_free(&place) {
+                break;
+            }
+            // One that cannot be read has nothing of it.
+            if place.exists() && has_all(&place, all).unwrap_or(false) {
+                return Ok(());
+            }
+            place = beside(&first, &format!("-{number}"));
+        }
+        self.copy_without(&place, "UPDATE connections SET token_hash = NULL")
     }
+}
+
+/// Whether a copy has each of these rows with what it asks now.
+fn has_all(copy: &Path, all: &[Row]) -> Result<bool> {
+    let copy = open_reader(copy)?;
+    let mut same = copy.prepare(
+        "SELECT 1 FROM queue WHERE key = ?1 AND format = ?2 AND operation = ?3 AND input = ?4",
+    )?;
+    for Row { key, asks, .. } in all {
+        if !same.exists(params![key, asks.format, asks.operation, asks.input])? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

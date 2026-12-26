@@ -160,15 +160,19 @@ pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Option<Store>)> {
 fn remove_left(path: &Path) -> Result<()> {
     remove_sending(path)?;
     remove_whole(&coming_file(path))?;
-    // What was to be kept of `queue.db` has the token of the main server until it is done (R3).
-    let Ok(all) = fs::read_dir(path.with_file_name("backups")) else {
-        return Ok(());
-    };
-    for one in all.flatten() {
-        let name = one.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with(REPLACED) && name.contains(MAKING) {
-            remove(&one.path())?;
+    // What was to be kept of `queue.db` has the token of the main server until it is done (R3). It may be
+    // of another version of Kanz, so it goes whether this one has something to copy or not.
+    let of_a_format = format!("{MACHINE_FILE}{}", schema::OF_A_FORMAT);
+    for (folder, begins) in [
+        (path.with_file_name("backups"), REPLACED),
+        (path.with_file_name("."), &*of_a_format),
+    ] {
+        for one in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let name = one.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with(begins) && name.contains(MAKING) {
+                remove(&one.path())?;
+            }
         }
     }
     Ok(())
@@ -783,11 +787,15 @@ impl Machine {
         Ok(place)
     }
 
-    /// Copies this file to `place` whole, for its owner alone, without the tokens for other main servers.
-    /// `more` is SQL that takes out something else. One that is there is written over.
+    /// Copies this file to `place`, which nothing has, for its owner alone and without the tokens for
+    /// other main servers. `more` is SQL that takes out something else. The copy has its name only when
+    /// it is whole and on the disk, and the next start removes what is left of one that was cut.
     pub(crate) fn copy_without(&self, place: &Path, more: &str) -> Result<()> {
         let making = beside(place, MAKING);
-        remove_whole(&making)?;
+        let clean = beside(&making, "-clean");
+        for left in [&making, &clean] {
+            remove_whole(left)?;
+        }
         // Twice, since SQLite leaves parts of what it deletes in the pages of a file.
         let copied = self
             .with(|sql| schema::copy_whole(sql, &making))
@@ -801,11 +809,17 @@ impl Machine {
                     [],
                 )?;
                 copy.execute_batch(more)?;
-                remove_whole(place)?;
-                schema::copy_whole(&copy, place)
+                schema::copy_whole(&copy, &clean)?;
+                step("the copy of the queue has no token");
+                Ok(())
             });
         let removed = remove_whole(&making);
-        copied.and(removed)?;
+        if let Err(error) = copied.and(removed) {
+            let _ = remove_whole(&clean);
+            return Err(error);
+        }
+        fs::rename(&clean, place)?;
+        on_the_disk(place)?;
         step("the queue is kept");
         Ok(())
     }
@@ -1047,6 +1061,12 @@ fn already_kept(path: &Path, folder: &Path) -> Option<PathBuf> {
         .find(|one| file(one) == Some(own))
 }
 
+/// Whether nothing has a name, and nothing is left of a file that had it.
+pub(crate) fn is_free(place: &Path) -> bool {
+    let mut all = ["", "-wal", "-journal"].into_iter();
+    all.all(|ending| !beside(place, ending).exists())
+}
+
 /// A name that nothing has: `replaced-2026-12-15-1797325920.db`. No queue has it either, since one that is
 /// kept beside a budget has the name of that one, and may be there without it.
 fn free(folder: &Path, when: &str) -> Result<PathBuf> {
@@ -1055,12 +1075,6 @@ fn free(folder: &Path, when: &str) -> Result<PathBuf> {
             1 => folder.join(format!("{REPLACED}{when}.db")),
             _ => folder.join(format!("{REPLACED}{when}-{number}.db")),
         })
-        .find(|place| {
-            let is_free = |place: &Path| {
-                let mut all = ["", "-wal", "-journal"].into_iter();
-                all.all(|ending| !beside(place, ending).exists())
-            };
-            is_free(place) && is_free(&place.with_extension(QUEUE))
-        })
+        .find(|place| is_free(place) && is_free(&place.with_extension(QUEUE)))
         .ok_or_else(|| std::io::Error::other("there is no name left").into())
 }

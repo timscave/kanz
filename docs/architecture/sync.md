@@ -982,16 +982,23 @@ finds what only it has.
 - **R37.** With two formats nothing is sent in either direction. Both machines go on, and the copy
   queues.
 - **R38.** When `queue.db` is opened by a newer version, every row that still has its input is
-  brought from format to format, one step for each, whatever its state. It is done in one transaction,
-  before anything of the queue is looked at, and after a copy of the file: `queue.db.format-1`, by the
-  oldest format in it, with mode 0600 and without a token (R3). The key stays. So one that the main
-  server had saved already is not made again: it is refused there with `key_reused`, since it is asked
-  in other words now, and the log ends the row (R17).
+  brought from format to format, one step for each, whatever its state. It is done in one
+  transaction, before anything of the queue is looked at, and after a copy of the file. The key
+  stays. So one that the main server had saved already is not made again: it is refused there with
+  `key_reused`, since it is asked in other words now, and the log ends the row (R17).
+
+  The copy is `queue.db.format-1`, by the lowest format in the rows that are written again, with
+  mode 0600 and without a token (R3). It may be the only place that has what was asked first, so no
+  copy is ever written over: the next one is `queue.db.format-1-2`. When there is one that has all
+  of these rows as they are, no other is made, and a start that fails again and again makes one. It
+  is written as `.making` and gets its name when it is whole and on the disk. Every start removes
+  what is left of a `.making`, also when it has nothing to convert.
 
   One that cannot be brought along becomes a conflict with `unreadable`, and keeps its input and its
-  format. A row that was dropped stays dropped. When a later version can read it, it becomes a conflict
-  with `refused`: the budget went on without it, so a person says whether it is still wanted. A row that
-  is `unreadable` because its numbers mean nothing any more (R44) stays that.
+  format. A row that was dropped stays dropped. When a later version can read it, or the same one
+  after somebody went back to an older one, it becomes a conflict with `refused`: the budget went on
+  without it, so a person says whether it is still wanted. A row that is `unreadable` because its
+  numbers mean nothing any more (R44) stays that.
 
   The steps are in `crates/kanz-commands/src/formats.rs`, one for each format after the first, and Kanz
   does not build when one is missing. An input that comes back from `applications` (R44) goes through the

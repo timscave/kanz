@@ -7,12 +7,13 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{Kanz, Said, Serving, again, port, wait};
+use kanz_commands::DATA_FORMAT;
 use kanz_relay::{Does, Relay, Rule};
 use kanz_store::open_reader;
 use serde_json::{Value, json};
@@ -228,39 +229,87 @@ fn a_change_whose_answer_was_lost_is_not_made_again_after_an_update() {
     });
 }
 
+const STEPS: [&str; 3] = [
+    "the queue is copied",
+    "the copy of the queue has no token",
+    "the queue is kept",
+];
+
+/// The files in a folder and the ones below that have a text, but for `queue.db`.
+fn with_the_text(folder: &Path, text: &str) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for one in std::fs::read_dir(folder).unwrap() {
+        let path = one.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if path.is_dir() {
+            found.extend(with_the_text(&path, text));
+        } else if !["queue.db", "queue.db-wal"].contains(&name) {
+            let bytes = std::fs::read(&path).unwrap();
+            let mut parts = bytes.windows(text.len());
+            if parts.any(|part| part == text.as_bytes()) {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
 /// R3 and R38: an update that ends while the queue is copied or before it is converted. The next start
-/// does it, and leaves nothing of what was cut but the copy.
+/// does it, and leaves nothing of what was cut but the copy. When it has nothing to convert, as an older
+/// version has not, no token is left either.
 #[test]
 fn an_update_that_is_cut_is_done_again() {
     let (main, mut copy, relay) = two();
     waits(&main, &copy, &relay, false);
     copy.serving = None;
+    let format = |kanz: &Kanz, format: i64| {
+        let sql = rusqlite::Connection::open(kanz.file("queue.db")).unwrap();
+        sql.execute("UPDATE queue SET format = ?1", [format])
+            .unwrap();
+    };
     // No step leads from there to here.
-    let sql = rusqlite::Connection::open(copy.kanz.file("queue.db")).unwrap();
-    sql.execute("UPDATE queue SET format = 0", []).unwrap();
-    drop(sql);
-    for step in ["the queue is copied", "the queue is kept"] {
+    format(&copy.kanz, 0);
+    for step in STEPS {
         let kanz = again(&copy.kanz);
-        let mut command = kanz.command(&["sync", "status"]);
-        let cut: Said = command.env("KANZ_END_AT", step).output().unwrap().into();
-        assert_eq!(cut.code, 9, "{step}: {cut:?}");
-        let state = || {
+        let one = |says: &str| {
             let sql = open_reader(&kanz.file("queue.db")).unwrap();
-            let says = "SELECT state || ' ' || coalesce(why, '') FROM queue";
             sql.query_row(says, [], |row| row.get::<_, String>(0))
                 .unwrap()
         };
+        let state = || one("SELECT state || ' ' || coalesce(why, '') FROM queue");
+        let token = one("SELECT main_token FROM machine");
+        let mut command = kanz.command(&["sync", "status"]);
+        let cut: Said = command.env("KANZ_END_AT", step).output().unwrap().into();
+        assert_eq!(cut.code, 9, "{step}: {cut:?}");
         assert_eq!(state(), "sent ", "{step}");
+        let copies = || {
+            let names = std::fs::read_dir(kanz.data()).unwrap();
+            let names = names.map(|one| one.unwrap().file_name().into_string().unwrap());
+            names
+                .filter(|name| name.contains("queue.db."))
+                .collect::<Vec<_>>()
+        };
+        // The token is in what is left of the first step for certain. SQLite may leave it in the second.
+        if step == STEPS[0] {
+            assert!(!with_the_text(&kanz.data(), &token).is_empty());
+        }
+        let is_left = copies().iter().any(|name| name.contains(".making"));
+        assert_eq!(is_left, step != "the queue is kept", "{step}");
+
+        let older = again(&kanz);
+        format(&older, DATA_FORMAT);
+        assert_eq!(older.ask(&["sync", "status"])["queued"], 1, "{step}");
+        let left = with_the_text(&older.data(), &token);
+        assert_eq!(left, Vec::<PathBuf>::new(), "{step}");
+
         let sync = kanz.ask(&["sync", "status"]);
         assert_eq!(
             (&sync["queued"], &sync["conflicts"]),
             (&json!(0), &json!(1))
         );
         assert_eq!(state(), "conflict unreadable", "{step}");
-        let names = std::fs::read_dir(kanz.data()).unwrap();
-        let names = names.map(|one| one.unwrap().file_name().into_string().unwrap());
-        let mut names: Vec<_> = names.filter(|name| name.contains("queue.db.")).collect();
-        names.sort();
-        assert_eq!(names, ["queue.db.format-0"], "{step}");
+        assert_eq!(copies(), ["queue.db.format-0"], "{step}");
+        let left = with_the_text(&kanz.data(), &token);
+        assert_eq!(left, Vec::<PathBuf>::new(), "{step}");
     }
 }

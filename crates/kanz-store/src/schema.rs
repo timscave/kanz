@@ -203,9 +203,13 @@ pub fn copy_before_migration(path: &Path, version: usize) -> PathBuf {
     path.with_file_name(name)
 }
 
-/// Where the copy is kept that is made before what waits is brought to another data format.
+/// How the name goes on of a copy that is made before what waits is brought to another data format.
+pub(crate) const OF_A_FORMAT: &str = ".format-";
+
+/// Where the first copy with this format is kept: `queue.db.format-1`. The next one is
+/// `queue.db.format-1-2`.
 pub fn copy_before_format(path: &Path, format: i64) -> PathBuf {
-    beside(path, &format!(".format-{format}"))
+    beside(path, &format!("{OF_A_FORMAT}{format}"))
 }
 
 /// Writes a file whole and consistent to another one, for its owner alone: SQLite gives it the mode

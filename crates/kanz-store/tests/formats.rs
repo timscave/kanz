@@ -44,6 +44,25 @@ impl Folder {
         copy_before_format(&self.file(MACHINE_FILE), format)
     }
 
+    /// The names of the copies that were made, and of anything that is left of making them.
+    fn copies(&self) -> Vec<String> {
+        let all = std::fs::read_dir(self.0.path()).unwrap();
+        let all = all.map(|one| one.unwrap().file_name().into_string().unwrap());
+        let mut all: Vec<_> = all.filter(|name| name.contains("format")).collect();
+        all.sort();
+        all
+    }
+
+    /// The key and the input of each row of a copy.
+    fn asked(&self, copy: &str) -> Vec<(String, String)> {
+        let sql = Connection::open(self.file(copy)).unwrap();
+        let mut read = sql
+            .prepare("SELECT key, input FROM queue ORDER BY position")
+            .unwrap();
+        let all = read.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+        all.unwrap().map(Result::unwrap).collect()
+    }
+
     /// The state, the format, the operation, the input, the reason and the refusal of each row.
     fn rows(&self) -> Vec<[String; 6]> {
         rows(&self.sql())
@@ -291,6 +310,75 @@ fn a_change_that_can_be_read_again_can_be_kept_again() {
     assert_eq!(rows[1][4..], ["unreadable", r#"{"message":"the numbers"}"#]);
 }
 
+/// What a version with the format 1 does: no step leads back to it.
+fn bring_back(asks: &Asks) -> Option<Asks> {
+    (asks.format == 1).then(|| asks.clone())
+}
+
+fn bring_on(asks: &Asks) -> Option<Asks> {
+    match asks.format {
+        2 => Some(asks.clone()),
+        _ => bring(asks),
+    }
+}
+
+/// Somebody goes back to the version before and updates again, more than once. What was asked first is
+/// in a copy that nothing writes over, and each change can be kept in the end.
+#[test]
+fn going_back_and_forth_loses_nothing_that_was_asked() {
+    let folder = Folder::new();
+    let machine = folder.open();
+    let (first, second) = (r#"{"payee":"Marjane"}"#, r#"{"payee":"Atlas"}"#);
+    let asked = |key: &str, input: &str| (key.to_owned(), input.to_owned());
+    queue(&machine, "m/first", 1, first);
+    machine.bring_to(2, TOLD, bring_on).unwrap();
+    assert_eq!(folder.copies(), ["queue.db.format-1"]);
+
+    machine.bring_to(1, TOLD, bring_back).unwrap();
+    assert_eq!(folder.rows()[0][..2], ["conflict", "2"]);
+    // It is named by what is in it.
+    assert_eq!(folder.copies(), ["queue.db.format-1", "queue.db.format-2"]);
+    queue(&machine, "m/second", 1, second);
+
+    machine.bring_to(2, TOLD, bring_on).unwrap();
+    let rows = folder.rows();
+    assert_eq!(rows[0][..4], ["conflict", "2", "add_one", NEW]);
+    assert_eq!(rows[0][4..], ["refused", TOLD.readable_again]);
+    assert_eq!(rows[1][..2], ["queued", "2"]);
+    let key = machine.queued_as("m/first").unwrap().unwrap().key;
+    assert_eq!(key, "m/first");
+    assert_eq!(folder.asked("queue.db.format-1"), [asked("m/first", first)]);
+    assert_eq!(
+        folder.asked("queue.db.format-1-2"),
+        [asked("m/first", NEW), asked("m/second", second)]
+    );
+
+    // From here on every copy that is needed is there.
+    let once_more = || {
+        machine.bring_to(1, TOLD, bring_back).unwrap();
+        machine.bring_to(2, TOLD, bring_on).unwrap();
+        folder.copies()
+    };
+    let copies = once_more();
+    assert_eq!(
+        copies,
+        [
+            "queue.db.format-1",
+            "queue.db.format-1-2",
+            "queue.db.format-2",
+            "queue.db.format-2-2",
+        ]
+    );
+    assert_eq!(once_more(), copies);
+    let rows = folder.rows();
+    let second = r#"{"title":"Atlas"}"#;
+    for (row, input) in rows.iter().zip([NEW, second]) {
+        assert_eq!(row[..4], ["conflict", "2", "add_one", input]);
+        assert_eq!(row[4], "refused");
+    }
+    assert_eq!(folder.asked("queue.db.format-1"), [asked("m/first", first)]);
+}
+
 /// All of them or none: a start that fails in the middle leaves the queue as it was, and the next one
 /// does all of it.
 #[test]
@@ -308,8 +396,18 @@ fn a_queue_is_never_in_two_formats_after_a_failure() {
              BEGIN SELECT raise(ABORT, 'no'); END",
         )
         .unwrap();
-    assert!(machine.bring_to(2, TOLD, bring).is_err());
-    assert_eq!(folder.rows(), before);
+    // One that cannot be read is no copy, and is left alone.
+    std::fs::write(folder.copy(1), "damaged").unwrap();
+    for _ in 0..3 {
+        assert!(machine.bring_to(2, TOLD, bring).is_err());
+        assert_eq!(folder.rows(), before);
+        // Each start uses the copy of the first one.
+        assert_eq!(
+            folder.copies(),
+            ["queue.db.format-1", "queue.db.format-1-2"]
+        );
+    }
+    assert_eq!(std::fs::read(folder.copy(1)).unwrap(), b"damaged");
     folder.sql().execute_batch("DROP TRIGGER fails").unwrap();
     machine.bring_to(2, TOLD, bring).unwrap();
     assert!(folder.rows().iter().all(|row| row[1] == "2"));

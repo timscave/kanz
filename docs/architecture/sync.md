@@ -1766,6 +1766,8 @@ refused, as `kanz promote` is.
    here** with the code `needs_choice` and nothing changed. When the main server answers, `--yes` is not
    enough: it needs `--even-if-it-answers` beside it. With `--json` the refusal has all of this in `about`, so
    that an assistant can show it to the person. An answer is anything but silence, also a refused token.
+   After a power cut `queue.db` can know of versions that `kanz.db` does not have (R10). It says how many
+   are missing for that, since the copy was synced and does not have them.
 3. `kanz.db` is copied to `backups/`.
 4. One transaction in `queue.db`: the count goes up (R40), the count of a main server that answers
    included, and the address, the token and the name of the main server become `old_address`, `old_token`

@@ -415,7 +415,8 @@ This copy was last synced today at 09:12. The main server at http://100.64.0.10:
 To make this computer the main server, run `kanz promote --yes`. The old one stops once this one reaches it.
 ```
 
-If you have more than one copy, look at each, and take the one that was synced last. When you agree:
+If you have more than one copy, look at each, and take the one that was synced last. When it says that changes
+are not in the budget here `as after a power cut`, another copy may have them. When you agree:
 
 ```
 $ kanz promote --yes

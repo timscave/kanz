@@ -152,6 +152,36 @@ fn it_says_what_is_lost_and_waits_for_a_yes() {
     assert_eq!(before, (1, 1, true));
 }
 
+/// R10: `queue.db` knows of what came before `kanz.db` has it on the disk. After a power cut in between this
+/// computer was synced, and does not have it all.
+#[test]
+fn it_says_what_a_power_cut_took() {
+    let (main, copy, relay) = with_a_copy();
+    let before = std::fs::read(copy.file("kanz.db")).unwrap();
+    main.assign();
+    main.assign();
+    assert_eq!(copy.ask(&["sync", "now"])["state"], "connected");
+    let asked = refusal(&copy, &["promote"]);
+    assert_eq!(asked["about"]["missing"], 0, "{asked}");
+
+    relay.close();
+    assert!(!copy.file("kanz.db-wal").exists());
+    std::fs::write(copy.file("kanz.db"), &before).unwrap();
+    let took = " What was changed there since is not here. 2 changes that came from it before are not in the \
+                budget here, as after a power cut.";
+    let asked = refusal(&copy, &["promote"]);
+    assert_eq!(asked["about"]["missing"], 2, "{asked}");
+    let message = asked["message"].as_str().unwrap();
+    assert!(message.ends_with(took), "{message}");
+
+    // The main server still has them.
+    relay.open();
+    let asked = refusal(&copy, &["promote"]);
+    assert_eq!(asked["about"]["main"]["not_here"], 2, "{asked}");
+    let message = asked["message"].as_str().unwrap();
+    assert!(!message.contains("power cut"), "{message}");
+}
+
 /// What was queued and what was on its way when the main server was lost is in History once, wherever the
 /// program is killed. The last two change the same thing: the one that is saved right before the kill is no
 /// change of somebody else (R14, R43).

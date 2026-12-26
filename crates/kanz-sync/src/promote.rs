@@ -7,7 +7,7 @@ use std::sync::Arc;
 use kanz_commands::sync::Synced;
 use kanz_commands::{Commands, DATA_FORMAT, Heard, Hello, Holds, is_possible, problem};
 use kanz_ops::{Code, Problem};
-use kanz_store::Waiting;
+use kanz_store::{Last, Waiting};
 use serde::Serialize;
 
 use crate::around::Around;
@@ -31,6 +31,9 @@ pub struct About {
     pub main: Option<Main>,
     /// When this copy last had everything the main server had.
     pub synced: Option<Synced>,
+    /// How many changes came from the main server and are not in the budget here, as after a power cut (R10).
+    /// It may have more.
+    pub missing: u64,
     /// How many changes wait here. They are made in the budget here.
     pub queued: u32,
     pub conflicts: u32,
@@ -128,6 +131,7 @@ pub async fn promote(
             version: last.version,
             when: commands.moment(at),
         }),
+        missing: missing(&holds),
         queued: before.queued,
         conflicts: before.conflicts,
     };
@@ -156,6 +160,13 @@ pub async fn promote(
         conflicts: after.conflicts,
         steps: steps(address, old, after),
     }))
+}
+
+/// `queue.db` has the last version that came before `kanz.db` gets it, and a power cut can come in between.
+fn missing(holds: &Holds) -> u64 {
+    let version = |last: Option<&Last>| last.map_or(0, |last| last.version);
+    let came = version(holds.follows.as_ref().and_then(|one| one.last.as_ref()));
+    came.saturating_sub(version(holds.last.as_ref()))
 }
 
 /// The count that the main server named, when it is one of the budget here.
@@ -301,6 +312,17 @@ fn asks(asked: &About, there: &There) -> Problem {
         }
         There::Other(how) => format!("The computer at {address} {how}."),
     };
+    let missing = match (there, asked.missing) {
+        // They are among those that it has.
+        (There::Has(_), _) | (_, 0) => String::new(),
+        (_, 1) => {
+            " 1 change that came from it before is not in the budget here, as after a power cut."
+                .to_owned()
+        }
+        (_, missing) => format!(
+            " {missing} changes that came from it before are not in the budget here, as after a power cut."
+        ),
+    };
     let next = match there {
         There::Silent => {
             "To make this computer the main server, run `kanz promote --yes`. The old one stops once this one \
@@ -315,7 +337,11 @@ fn asks(asked: &About, there: &There) -> Problem {
              --even-if-it-answers`. What only the other one has stays there."
         }
     };
-    Problem::new(Code::NeedsChoice, format!("{synced} {there_is}{waits}")).next(next)
+    Problem::new(
+        Code::NeedsChoice,
+        format!("{synced} {there_is}{missing}{waits}"),
+    )
+    .next(next)
 }
 
 /// What became of the changes that waited.

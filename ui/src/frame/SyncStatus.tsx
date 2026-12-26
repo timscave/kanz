@@ -1,24 +1,31 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Icon } from "../parts/Icon";
-import { mainServerAt } from "./addresses";
+import { conflictsAt, isAt, mainServerAt } from "./addresses";
 import type { FrameData, FrameSync } from "./FrameData";
 import "./SyncStatus.css";
 
-type SyncStatusProps = Pick<FrameData, "sync" | "conflicts">;
+type Following = Pick<FrameData, "sync" | "conflicts">;
+interface SyncStatusProps extends Following {
+  /** The address of what the page shows. */
+  readonly path?: string;
+}
 
 const conflictsIn = (count: number) => `${count} ${count === 1 ? "conflict" : "conflicts"}`;
 
 /** The lines above Settings: the conflicts, and how the budget here follows its main server. */
-export function SyncStatus({ sync, conflicts }: SyncStatusProps) {
+export function SyncStatus({ sync, conflicts, path = "" }: SyncStatusProps) {
   return (
     <>
       {conflicts > 0 && (
-        // It opens the list of them with https://github.com/timscave/kanz/issues/124.
-        <p className="place">
+        <Link
+          to={conflictsAt()}
+          className="place"
+          aria-current={isAt(path, conflictsAt()) ? "page" : undefined}
+        >
           <Icon name="split" />
           {conflictsIn(conflicts)}
-        </p>
+        </Link>
       )}
       {sync && (
         <Link to={mainServerAt()} className={`sync-status ${sync.state}`}>
@@ -42,7 +49,7 @@ const wordsOf = ({ state, text }: FrameSync) =>
  * What a screen reader is told: offline, needs attention, a conflict, and up to date after one of
  * these. It is not told of syncing, nor of each change that is queued.
  */
-function useTold({ sync, conflicts }: SyncStatusProps): string {
+function useTold({ sync, conflicts }: Following): string {
   const [told, setTold] = useState("");
   const before = useRef<{ was?: string; conflicts: number }>({ conflicts: 0 });
   useEffect(() => {

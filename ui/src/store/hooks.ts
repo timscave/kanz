@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   Amount,
+  Conflict,
+  ConflictList,
+  Keep,
   Problem,
   Reads,
   SettingsView,
@@ -22,6 +25,7 @@ import {
   type MonthNames,
   type Outcome,
   type Seen,
+  type Settling,
   type Store,
   type WriteName,
 } from "./Store";
@@ -270,6 +274,40 @@ export function useMainServer() {
   const { syncNow, connectMain, disconnectMain, forgetJoining, watchJoining, chooseFile } = store;
   const joining = useFromStore((from) => from.joining());
   return { joining, syncNow, connectMain, disconnectMain, forgetJoining, watchJoining, chooseFile };
+}
+
+export interface Conflicts {
+  /** The newest change first. Nothing until the server has answered. */
+  readonly list: readonly Conflict[] | undefined;
+  readonly problem: Problem | undefined;
+  /** The choice that is on its way. No other one is taken meanwhile. */
+  readonly settling: Settling | undefined;
+  /** Keeps one of the two sides, as the list shows them. */
+  readonly settle: (conflict: Conflict, keep: Keep) => void;
+  /** Whether it is gone because of a choice in this page. */
+  readonly wasSettledHere: (conflict: number) => boolean;
+}
+
+/** What was set aside, for a person to choose about. */
+export function useConflicts(): Conflicts {
+  const store = useStore();
+  const { data, problem, seen } = useLook("list_conflicts", {}, { keeps: false });
+  const settling = useFromStore((from) => from.settling());
+  const all = data as ConflictList | undefined;
+  const version = all?.version;
+  const opened = seen?.opened;
+  const settle = useCallback(
+    (conflict: Conflict, keep: Keep) => {
+      // Once it is settled its buttons are there until the next one has taken its place.
+      if (version === undefined || opened === undefined) return;
+      if (!store.wasSettledHere(conflict.conflict)) {
+        void store.settle(conflict, keep, { version, opened });
+      }
+    },
+    [store, version, opened],
+  );
+  const { wasSettledHere } = store;
+  return { list: all?.conflicts, problem, settling, settle, wasSettledHere };
 }
 
 /** What had been seen when the form was opened, for the `basedOn` of its write. */

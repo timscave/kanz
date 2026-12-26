@@ -54,7 +54,7 @@ export function Sidebar({ path }: { readonly path: string }) {
         </button>
       </nav>
       <nav aria-label="Settings" className="settings-place">
-        <SyncStatus sync={sync} conflicts={conflicts} />
+        <SyncStatus sync={sync} conflicts={conflicts} path={path} />
         <Place at={settingsAt()} icon="settings" path={path}>
           Settings
         </Place>

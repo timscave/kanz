@@ -70,7 +70,7 @@ fn a_machine_forgets_the_count_of_the_budget_that_it_leaves() {
 }
 
 /// Nobody waits for the answer.
-fn beside(mut step: Step) -> Step {
+pub fn beside(mut step: Step) -> Step {
     if let Step::Write { waits, .. } = &mut step {
         *waits = Beside;
     }
@@ -374,6 +374,31 @@ fn a_list_is_named_that_began_while_its_machine_joined() {
     let queued = trace.find("w1: Queued").expect(&trace);
     let joined = trace.rfind("one joins main: Some((200, Null))").unwrap();
     assert!(queued < joined, "{trace}");
+}
+
+/// The budget is damaged while a change is on its way, and nobody noticed that the main server is away. A new
+/// file comes, and what waited is saved. From then on everybody is shown what the main server has (R48).
+#[test]
+fn nobody_is_left_with_an_offline_file_when_nothing_waits() {
+    let way = |way| Step::Way { on: 1, way };
+    let mut steps = vec![
+        way(Way::Down),
+        beside(write(1, "pin_category", &[], None)),
+        loses(1, Loss::Spoilt { live: true }),
+        way(Way::Open),
+    ];
+    holds(steps.clone());
+    // Also what is made there later.
+    let later = write(MAIN, "assign", &[], None);
+    let looks = Step::Look { on: 1 };
+    steps.extend([
+        Step::Wait(6000),
+        later,
+        Step::Wait(6000),
+        looks,
+        Step::Wait(1000),
+    ]);
+    holds(steps);
 }
 
 /// The copy has an older file, and what waits was made on a version that the main server took back since.

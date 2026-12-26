@@ -8,7 +8,7 @@ use kanz_ops::Code;
 use kanz_store::{ApplicationKind, Logged, LoggedRow, REAL_NUMBERS_END};
 use serde_json::Value;
 
-use crate::judge::Why;
+use crate::judge::{Why, name_of_record};
 use crate::machine::{Answer, Knows, Row, Says};
 use crate::net::NAMES;
 use crate::settles::{self, Front};
@@ -162,6 +162,8 @@ pub struct Sent {
     /// Which budget the machine had then, and which history.
     pub budget: Option<String>,
     pub history: String,
+    /// The history that it came to, whatever the answer is of.
+    pub came_to: String,
     /// How often the machine knew that budget to be replaced.
     pub replaced: i64,
     /// Whether the budget on that machine had the change by then.
@@ -330,6 +332,10 @@ pub struct Ledger {
 /// A record, as it is told apart from every other one.
 type Record = (Entity, Id, String);
 
+/// The changes of a machine that had nothing to do when they were sent, or kept: their keys, the version that was
+/// so at, and what they would have replaced.
+type KeptForNothing = [(String, u64, BTreeSet<String>)];
+
 pub fn record(row: &LoggedRow) -> Record {
     let change = row.change().unwrap();
     // The category and the month of an assigned amount are not said by themselves.
@@ -436,6 +442,10 @@ impl Ledger {
             let machine = machines[asked.who].as_ref();
             let machine = machine.filter(|machine| machine.name == asked.machine);
             let row = machine.and_then(|machine| machine.queue.get(&asked.full));
+            let queue = machine.iter().flat_map(|machine| &machine.queue);
+            let kept = queue.filter(|(_, row)| row.had_nothing_to_do());
+            let kept = kept.map(|(key, row)| (key.clone(), row.based_on, row.replaces.clone()));
+            let kept_for_nothing: Vec<_> = kept.collect();
             let one = made.by_key.get(&*asked.full).copied();
             self.is_as_told(asked, one, row, end)?;
             self.is_told_the_same(asked, end)?;
@@ -457,7 +467,8 @@ impl Ledger {
                 asked.is_noted(made_on, front)?;
                 let is_gone = |one: &Gone| one.key == asked.full && one.who == asked.who;
                 let went = machine.is_none() || self.gone.iter().any(is_gone);
-                asked.replaced_nothing_unseen(one, (row, went), front, &is_own, end)?;
+                let kept = &kept_for_nothing;
+                asked.replaced_nothing_unseen(one, (row, went), front, (&is_own, kept), end)?;
                 asked.took_nothing_unseen_back(one, front, end)?;
                 asked.left_nothing_out(one, made_on, &made, front, end)?;
             }
@@ -549,7 +560,14 @@ impl Ledger {
                 if !came_back(*at, *replaced));
             // Nobody ever said more than that it cannot be done now.
             let is_never = |(_, told, _): &(u32, Told, i64)| *told != Told::Aside;
-            if was_refused || (last.is_none() && told.iter().any(is_never)) {
+            // #250: the budget cannot be opened, and that is all that is said of a change that left with the budget
+            // before, or that is asked for again. Whoever asks first is told that it is queued.
+            let is_of_the_file = |(_, told, _): &(u32, Told, i64)| matches!(told, Told::Refused(Code::Internal, why) if why.contains("the budget file: "));
+            let has_left = gone.iter().any(|one| !one.is_restored);
+            let is_known = has_left || told.len() < sent.len();
+            if last.is_none() && is_known && !told.is_empty() && told.iter().all(is_of_the_file) {
+                holds_nothing("#250: a change that is made, while its budget cannot be opened");
+            } else if was_refused || (last.is_none() && told.iter().any(is_never)) {
                 let what = format!("{asked} was made");
                 return Err(Failure::of("refused is not made", what));
             }
@@ -689,20 +707,26 @@ impl Asked {
             return Ok(());
         };
         // What the copy knew of the day there from when it was asked until it was sent.
+        let last = log
+            .iter()
+            .take_while(|one| one.version < made.version)
+            .last();
+        let last = last.map_or(0, |last| last.at);
+        let of_the_last = Date::from_days_since_epoch(i32::try_from(last / 86_400).unwrap());
+        let of_the_last = of_the_last.unwrap();
+        // The clock of the copy may have gone on while the change waited for its turn, and it has not made it before
+        // the last version (R19).
         let is_far = |one: &Sent| {
             let heard = heard.iter().filter(|(who, ..)| *who == self.who);
             let first = heard.clone().rfind(|(_, at, _)| *at < one.at);
             let more = heard.filter(|(_, at, _)| *at > one.at);
             let mut all = first.into_iter().chain(more);
-            all.any(|(.., there)| days(one.day, *there) > 2)
+            let after_the_last = (last > one.now).then_some(of_the_last);
+            let made_on = [Some(one.day), one.until, after_the_last];
+            all.any(|(.., there)| made_on.iter().flatten().any(|day| days(*day, *there) > 2))
         };
         // A clock that is behind the last version is wrong, and the change is of the day of that one.
-        let before = log.iter().take_while(|one| one.version < made.version);
-        let last = before.last().map_or(0, |last| last.at);
-        let is_behind = |one: &Sent| {
-            let of_the_last = Date::from_days_since_epoch(i32::try_from(last / 86_400).unwrap());
-            last > one.now && days(made_on, of_the_last.unwrap()) <= 1
-        };
+        let is_behind = |one: &Sent| last > one.now && days(made_on, of_the_last) <= 1;
         // The day may have changed while it was on its way, and a retry may be the one that was made.
         let may_be = |one: &Sent| {
             let until = one.until.unwrap_or(one.day).max(one.day);
@@ -753,6 +777,9 @@ impl Asked {
         // Who asks again without a word about what they saw takes the budget as it is (R53). When the first one
         // was taken, that is the one that was made.
         let is_first = self.sent[0].is_said(&Told::Saved) || self.sent[0].is_said(&Told::Queued);
+        // It gets the answer of a retry that came to the budget its machine has now (R13).
+        let has_moved = |one: &Sent| one.came_to != self.sent[0].came_to;
+        let is_first = is_first && !self.sent.iter().any(has_moved);
         if !self.says_it && self.sent.len() > 1 && (!is_first || was_gone) {
             if !self.means.is_empty() {
                 holds_nothing(
@@ -834,7 +861,7 @@ impl Asked {
         made: &Logged,
         (row, went): (Option<&Row>, bool),
         front: Option<&Front>,
-        is_own: &dyn Fn(&str) -> bool,
+        (is_own, kept_for_nothing): (&dyn Fn(&str) -> bool, &KeptForNothing),
         end: &Final<'_>,
     ) -> Result<(), Failure> {
         let log = end.log;
@@ -875,7 +902,9 @@ impl Asked {
         let replaces: BTreeSet<_> = (whole.iter())
             .flat_map(|one| replaced(one, is_strict))
             .collect();
-        let own: Option<Id> = self.body["change"].as_i64();
+        // The change that it is about, also when that one had a temporary number.
+        let own = self.body["change"].as_i64();
+        let own = own.and_then(|own| self.real(own, &Made::of(log)));
         for between in log {
             let is_between = between.version > seen && between.version < first;
             let was_seen = between.key.as_deref().is_some_and(was_seen);
@@ -885,7 +914,16 @@ impl Asked {
             }
             let touched: BTreeSet<_> = between.rows.iter().map(record).collect();
             // R25: an earlier change of this machine was put over it, and this one was made on top of that.
+            // Also when the budget had that one already by the time that a person kept it.
             let is_covered = |which: &Record| {
+                let kept = kept_for_nothing.iter().any(|(key, at, replaces)| {
+                    *at >= between.version
+                        && was_in_front(key)
+                        && replaces.contains(&name_of_record(which))
+                });
+                if kept {
+                    return true;
+                }
                 let later = |one: &&Logged| one.version > between.version && one.version < first;
                 let mut later = log.iter().filter(later);
                 later.any(|one| {
@@ -921,6 +959,10 @@ impl Asked {
         else {
             return Ok(());
         };
+        if front.has_seen(log) != front.stamps.len() as u64 {
+            holds_nothing("what an undo took back, since its maker saw another history");
+            return Ok(());
+        }
         let whole = whole(log, made);
         let first = whole.first().map_or(made.version, |first| first.version);
         let before = || log.iter().take_while(|one| one.version < first);

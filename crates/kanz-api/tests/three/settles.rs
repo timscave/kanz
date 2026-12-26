@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use axum::http::Method;
-use kanz_store::{Logged, Numbers, open_reader};
+use kanz_store::{Logged, open_reader};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 
@@ -41,7 +41,7 @@ pub enum Looked {
 #[derive(Clone, Debug, Default)]
 pub struct Front {
     /// The stamps of what it had from its main server.
-    stamps: Vec<String>,
+    pub stamps: Vec<String>,
     /// The keys of all changes in it, whoever made them, and of those that waited and had nothing left to do.
     keys: BTreeSet<String>,
     /// Whether a person chose about the change with this in front of them.
@@ -58,18 +58,19 @@ fn texts(file: &Path, says: &str) -> Option<Vec<String>> {
     all.collect::<Result<_, _>>().ok()
 }
 
+/// Of the versions that a main server has too.
+const STAMPS: &str =
+    "SELECT stamp FROM applications WHERE version < 6000000000001 ORDER BY version";
+
 impl Front {
     /// What the budget has that is shown on a machine just now, and what waits there.
     fn now(folder: &Path) -> Self {
         let shown = folder.join(shown_by(folder).0);
-        let real = Numbers::TEMPORARY.version;
-        let stamps =
-            format!("SELECT stamp FROM applications WHERE version < {real} ORDER BY version");
         let made = "SELECT idempotency_key FROM applications WHERE idempotency_key IS NOT NULL";
         let waits = "SELECT key FROM queue WHERE state IN ('queued', 'sent')";
         let keys = [texts(&shown, made), texts(&folder.join("queue.db"), waits)];
         Self {
-            stamps: texts(&shown, &stamps).unwrap_or_default(),
+            stamps: texts(&shown, STAMPS).unwrap_or_default(),
             keys: keys.into_iter().flatten().flatten().collect(),
             is_kept: false,
             exact: Value::Null,
@@ -165,6 +166,11 @@ impl Record {
         };
         let mut front = Front::now(folder);
         front.is_kept = true;
+        // The list is about `kanz.db`, and that may have more by then than the `offline.db` that is shown.
+        let there = texts(&folder.join("kanz.db"), STAMPS).unwrap_or_default();
+        if there.starts_with(&front.stamps) {
+            front.stamps = there;
+        }
         let before = self.fronts.get(key);
         front.exact = before.map_or(Value::Null, |before| before.exact.clone());
         // What comes back with it was in no budget, and in front of nobody.

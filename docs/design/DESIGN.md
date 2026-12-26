@@ -169,6 +169,11 @@ of the parts above and add none.
 - **While that notice is there, Ctrl Z and Undo at the top do "Keep mine after all".** They do
   nothing while a notice of settling has no button. So Ctrl Z never undoes an older change by
   surprise, and never takes the notice away.
+- A double click settles one conflict. A button takes no click in the first half second after it came,
+  and does not look different meanwhile: the second click was meant for the conflict before.
+- When the answer is lost and the conflict has left the list, the notice says "Kanz did not answer.
+  Theirs may have been kept." or "Your change may have been kept, and History has it then." It does
+  not say that somebody else settled it.
 - Keep mine can be refused after all. The conflict then stays, with the refusal as its title, and
   the notice says the same.
 - **A conflict can leave by itself:** an assistant, the command line or the log settled it. The band

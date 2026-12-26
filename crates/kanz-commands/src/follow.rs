@@ -4,7 +4,7 @@
 use std::sync::PoisonError;
 
 use kanz_ops::{Code, Problem};
-use kanz_store::{Follows, Last, Logged, Standing, StoreError, step};
+use kanz_store::{Follows, Last, Logged, Standing, StoreError, Waiting, step};
 
 use crate::admin::Moment;
 use crate::commands::{Role, held, said};
@@ -36,6 +36,8 @@ pub struct Contents {
     pub changes: i64,
     /// When it was last changed.
     pub changed: Option<Moment>,
+    /// What this machine has that is in no budget file: the changes that wait, and the conflicts.
+    pub waiting: Waiting,
 }
 
 /// A copy whose budget still has to come. `next` is what a person has to do for that, if anything.
@@ -102,6 +104,7 @@ impl Commands {
             accounts: store.budget().accounts().len(),
             changes,
             changed: changed.map(|at| self.moment(at)),
+            waiting: held(&self.machine).how_many_wait().map_err(problem)?,
         })
     }
 

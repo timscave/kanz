@@ -16,7 +16,7 @@ const ANOTHER: &str = "The budget was replaced by another one in the meantime.";
 const A_COPY: &str = "This computer has a copy of the budget, so nothing was changed.";
 
 /// The code, the message and what to do next.
-fn refusal(answer: &(u16, Value)) -> (&str, &str, &str) {
+pub fn refusal(answer: &(u16, Value)) -> (&str, &str, &str) {
     let (status, problem) = answer;
     assert!(*status >= 400, "{problem}");
     let text = |name: &str| problem[name].as_str().unwrap_or_default();

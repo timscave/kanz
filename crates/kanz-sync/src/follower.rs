@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::time::Duration;
 
-use kanz_commands::sync::{ConnectMainInput, SyncView};
+use kanz_commands::sync::{ConnectMainInput, DisconnectMainInput, SyncView};
 use kanz_commands::{Commands, Contents, DATA_FORMAT, Hello, Holds, ROOM, is_possible};
 use kanz_ops::{Code, Problem};
 use kanz_store::{FILE_VERSION, Follows, Last, Logged, MainServer, StoreError, has_room};
@@ -20,12 +20,13 @@ use crate::client::{Client, Log, SILENCE, Trouble};
 use crate::download::{Alone, Coming, Expected, Failed, Put, changed, download, put};
 use crate::events::{Heard, Said};
 use crate::join::{self, Way, compare, count, says};
+use crate::sending::{self, Writer, Writes};
 use crate::states::{Do, Event, Machine, Reason, Side, State, Unfit};
 use crate::view::{Shown, view};
 use crate::{Server, device};
 
 /// How long after a short cut it says hello, and says it again when nobody answered.
-const SOON: Duration = Duration::from_millis(250);
+pub(crate) const SOON: Duration = Duration::from_millis(250);
 /// How often it looks whether the computer slept.
 const LOOK: Duration = Duration::from_secs(2);
 /// A budget that is changed all the time while it joins.
@@ -49,7 +50,9 @@ pub(crate) enum Order {
     /// Something changed about this machine that the task did not do.
     Look,
     Connect(ConnectMainInput, oneshot::Sender<Result<Did, Problem>>),
-    Disconnect(oneshot::Sender<Result<Did, Problem>>),
+    Disconnect(DisconnectMainInput, oneshot::Sender<Result<Did, Problem>>),
+    /// A change of a copy.
+    Write(Box<Writer>),
 }
 
 /// What everyone else may see of it.
@@ -71,7 +74,7 @@ struct Greeted {
     hello: Result<Hello, Trouble>,
 }
 
-type Later<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+pub(crate) type Later<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
 /// What it is waiting for.
 enum Doing {
@@ -93,12 +96,14 @@ enum Came {
 }
 
 /// The main server that hello fits.
-struct There {
-    client: Client,
+pub(crate) struct There {
+    pub(crate) client: Client,
     main: MainServer,
     /// The join it was asked for. Nothing it says is written for another one.
-    joined: String,
-    hello: Hello,
+    pub(crate) joined: String,
+    pub(crate) hello: Hello,
+    /// When it said so.
+    pub(crate) said: Moment,
     /// The budget file of this machine.
     path: PathBuf,
     /// The last version here.
@@ -106,11 +111,11 @@ struct There {
 }
 
 impl There {
-    fn version_here(&self) -> u64 {
+    pub(crate) fn version_here(&self) -> u64 {
         self.last.as_ref().map_or(0, |last| last.version)
     }
 
-    fn says(&self) -> crate::client::Says {
+    pub(crate) fn says(&self) -> crate::client::Says {
         crate::client::Says {
             budget: Some((self.hello.budget.clone(), self.hello.replaced)),
         }
@@ -119,7 +124,7 @@ impl There {
 
 /// A moment that is also told how long ago it was when the computer slept since.
 #[derive(Clone, Copy, Debug)]
-struct Moment {
+pub(crate) struct Moment {
     at: Instant,
     /// How long the computer had slept by then.
     slept: Duration,
@@ -127,7 +132,7 @@ struct Moment {
 
 impl Moment {
     /// The clock that measures stands still while the computer sleeps.
-    fn ago(self, slept: Duration) -> Duration {
+    pub(crate) fn ago(self, slept: Duration) -> Duration {
         self.at.elapsed() + slept.saturating_sub(self.slept)
     }
 }
@@ -140,16 +145,16 @@ enum Stop {
 }
 
 pub(crate) struct Follower<S> {
-    server: S,
+    pub(crate) server: S,
     /// The join by which this machine follows, as `queue.db` had it when that was looked at last.
     joined: Option<String>,
     /// Whether nobody could look there since somebody connected or disconnected, or since the start.
-    is_unknown: bool,
-    machine: Machine,
+    pub(crate) is_unknown: bool,
+    pub(crate) machine: Machine,
     /// The moment that the times of the machine are counted from.
     began: Instant,
     doing: Doing,
-    there: Option<There>,
+    pub(crate) there: Option<There>,
     /// The version of Kanz on the main server.
     kanz: Option<String>,
     /// When the main server was last heard.
@@ -157,6 +162,8 @@ pub(crate) struct Follower<S> {
     /// Hello is said after a short cut: the state is what it was, for as long as nobody is silent for too
     /// long. This is what the silence is counted from.
     cut: Option<Instant>,
+    /// The changes of this machine that go to the main server.
+    pub(crate) writes: Writes,
     /// How many logs were opened since one of them said anything whole.
     empty: usize,
     /// Whether somebody asked for the try that is under way.
@@ -176,7 +183,7 @@ pub(crate) struct Follower<S> {
     seen: watch::Sender<Seen>,
     waiting: Vec<oneshot::Sender<()>>,
     /// What was told last.
-    told: Option<SyncView>,
+    pub(crate) told: Option<SyncView>,
     /// How long the computer has slept since it was started.
     slept: Duration,
     stopped: watch::Receiver<bool>,
@@ -220,7 +227,7 @@ fn judge(hello: &Hello, holds: &Holds, broken: Option<(u64, i64)>) -> Event {
     }
 }
 
-const fn event_of(trouble: Trouble) -> Event {
+pub(crate) const fn event_of(trouble: Trouble) -> Event {
     match trouble {
         Trouble::Unauthorized => Event::Unauthorized,
         Trouble::Full => Event::Full(Side::There),
@@ -229,7 +236,7 @@ const fn event_of(trouble: Trouble) -> Event {
 }
 
 /// What keeps this machine from doing its part.
-fn of_here(problem: &Problem) -> Event {
+pub(crate) fn of_here(problem: &Problem) -> Event {
     match problem.code {
         Code::DiskFull => Event::Full(Side::Here),
         _ => Event::Unable,
@@ -294,6 +301,7 @@ impl<S: Server> Follower<S> {
             kanz: None,
             heard: Moment { at: now, slept },
             cut: None,
+            writes: Writes::default(),
             empty: 0,
             was_asked: false,
             was_tried: false,
@@ -321,6 +329,7 @@ impl<S: Server> Follower<S> {
         let mut look = interval(LOOK);
         look.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
+            self.send_next().await;
             self.show().await;
             let looks = self.is_unknown || self.machine.state().is_some();
             debug_assert!(
@@ -336,14 +345,23 @@ impl<S: Server> Follower<S> {
                     None => break,
                 },
                 _ = look.tick(), if looks => self.look().await,
+                heard = sending::heard(&mut self.writes) => self.heard_of(heard).await,
                 came = came(&mut self.doing, self.machine.next_try().map(|at| self.began + at)) => {
                     self.on(came).await;
                 }
             }
         }
+        self.stops();
         if self.machine.state() == Some(State::Connected) {
             self.was_synced().await;
         }
+    }
+
+    /// Whether a try is under way, or the first one was not made yet.
+    pub(crate) fn is_trying(&self) -> bool {
+        let is_copy = self.machine.state().is_some();
+        let tries = self.machine.is_trying() || self.cut.is_some() || !self.was_tried;
+        self.is_unknown || (is_copy && tries)
     }
 
     /// Whether something is waited for, on a copy that nobody has to give a new token.
@@ -414,6 +432,7 @@ impl<S: Server> Follower<S> {
     /// Ends what is open to a main server, and forgets what that one said.
     fn let_go(&mut self) {
         (self.doing, self.there, self.cut) = (Doing::Nothing, None, None);
+        self.writes.give_up();
     }
 
     /// Notes the join. Whether it is another one than before.
@@ -436,10 +455,9 @@ impl<S: Server> Follower<S> {
             state: self.machine.state(),
             downloads: matches!(self.doing, Doing::Download(_)),
             kanz: self.kanz.clone(),
+            sending: self.writes.sending(),
         };
-        let is_copy = self.machine.state().is_some();
-        let tries = self.machine.is_trying() || self.cut.is_some() || !self.was_tried;
-        let is_trying = self.is_unknown || (is_copy && tries);
+        let is_trying = self.is_trying();
         self.is_known |= !is_trying;
         let seen = Seen {
             shown: shown.clone(),
@@ -516,8 +534,9 @@ impl<S: Server> Follower<S> {
                 self.show().await;
                 let _ = answer.send(answered);
             }
-            Order::Disconnect(answer) => {
-                let answered = self.disconnect().await;
+            Order::Write(writer) => self.asked(*writer).await,
+            Order::Disconnect(input, answer) => {
+                let answered = self.disconnect(input).await;
                 self.begin_anew().await;
                 self.show().await;
                 let _ = answer.send(answered);
@@ -556,7 +575,7 @@ impl<S: Server> Follower<S> {
     }
 
     /// Has the machine decide, and does what comes of it.
-    async fn raise(&mut self, event: Event) {
+    pub(crate) async fn raise(&mut self, event: Event) {
         let mut events = VecDeque::from([event]);
         while let Some(event) = events.pop_front() {
             if let Event::Try { asked } = event {
@@ -574,6 +593,7 @@ impl<S: Server> Follower<S> {
                     Do::Close => {
                         self.doing = Doing::Nothing;
                         self.cut = None;
+                        self.writes.give_up();
                     }
                     Do::Hello => self.greet_now(),
                     Do::Follow => self.open_the_log(),
@@ -663,6 +683,7 @@ impl<S: Server> Follower<S> {
             main,
             joined,
             hello,
+            said: self.heard,
             path: greeted.path,
             last: holds.last,
         });
@@ -814,6 +835,7 @@ impl<S: Server> Follower<S> {
             version: last.version,
             stamp: last.stamp.clone(),
         });
+        let keys: Vec<_> = changes.iter().filter_map(|one| one.key.clone()).collect();
         let written = self.server.run(move |commands| {
             let at = commands.clock().now().at;
             Ok(commands.accept(&joined, &changes, is_synced.then_some(at)))
@@ -838,6 +860,7 @@ impl<S: Server> Follower<S> {
         if let Some(there) = &mut self.there {
             there.last = last;
         }
+        self.brought(&keys);
         self.raise(Event::Record).await;
         if is_synced {
             // The version in it is another one.
@@ -854,13 +877,34 @@ impl<S: Server> Follower<S> {
         there.is_some_and(|there| there.version_here() >= there.hello.version)
     }
 
+    /// Whether the log is open, and the budget here has what hello named. A change can go then.
+    pub(crate) fn is_open(&self) -> bool {
+        matches!(self.doing, Doing::Log(_)) && self.cut.is_none() && self.has_all()
+    }
+
+    /// Says hello again when the log is open, as after a cut.
+    pub(crate) fn greet_again(&mut self, wait: Duration) {
+        if matches!(self.doing, Doing::Log(_) | Doing::Opening(_)) {
+            self.greet_after_a_cut(wait);
+        }
+    }
+
+    /// A copy that was not connected is so once nothing of its queue waits. [`Self::send_next`] sees to
+    /// that.
     async fn look_whether_done(&mut self) {
         if self.has_all() {
             self.broken = None;
-            self.raise(Event::Done).await;
-            self.was_synced().await;
-            self.told = None;
+            if self.machine.state() == Some(State::Connected) {
+                self.is_done().await;
+            }
         }
+    }
+
+    /// It has everything, and so has the main server.
+    pub(crate) async fn is_done(&mut self) {
+        self.raise(Event::Done).await;
+        self.was_synced().await;
+        self.told = None;
     }
 
     /// Notes that this machine had everything when the main server was last heard.
@@ -878,9 +922,9 @@ impl<S: Server> Follower<S> {
         let _ = noted.await;
     }
 
-    async fn disconnect(&mut self) -> Result<Did, Problem> {
+    async fn disconnect(&mut self, input: DisconnectMainInput) -> Result<Did, Problem> {
         self.server
-            .run(|commands| {
+            .run(move |commands| {
                 let holds = commands.holds()?;
                 if holds.follows.is_none() {
                     return Err(Problem::refused(
@@ -893,6 +937,10 @@ impl<S: Server> Follower<S> {
                         "The budget is not on this computer yet, so it cannot go on by itself.",
                     )
                     .next("Disconnect once the budget is here."));
+                }
+                let waiting = commands.waiting()?.len();
+                if waiting > 0 && !input.even_if_queued {
+                    return Err(join::still_queued(waiting));
                 }
                 let did = "Disconnected from the main server";
                 commands.leave_main(did)?;
@@ -1147,6 +1195,7 @@ mod tests {
             main,
             joined: "this join".into(),
             hello: hello(),
+            said: follower.heard,
             path: "kanz.db".into(),
             last: None,
         });

@@ -4,7 +4,7 @@
 
 use kanz_commands::{Contents, DATA_FORMAT, Hello, Holds, is_possible};
 use kanz_ops::{Code, Problem};
-use kanz_store::FILE_VERSION;
+use kanz_store::{FILE_VERSION, Waiting};
 
 use crate::client::{Says, Trouble};
 use crate::download::Failed;
@@ -49,6 +49,27 @@ fn older_here() -> Problem {
 pub(crate) fn full_here() -> Problem {
     Problem::new(Code::DiskFull, "The disk of this computer is full.")
         .next("Make room on it, then connect again.")
+}
+
+/// How many there are of something, in words.
+pub(crate) fn many(count: usize, one: &str) -> String {
+    match count {
+        1 => format!("1 {one}"),
+        count => format!("{count} {one}s"),
+    }
+}
+
+/// A copy that is about to leave its main server while changes wait.
+pub(crate) fn still_queued(waiting: usize) -> Problem {
+    let (are, them, one) = match waiting {
+        1 => ("is", "it", "If it does not fit, it is set aside."),
+        _ => ("are", "them", "One that does not fit is set aside."),
+    };
+    let message = format!("{} {are} still queued.", many(waiting, "change"));
+    Problem::new(Code::NeedsChoice, message).next(format!(
+        "To make {them} in the budget here and send {them} no more, disconnect with \
+         `even_if_queued`. {one}"
+    ))
 }
 
 /// A main server that did not say hello.
@@ -141,32 +162,67 @@ pub(crate) fn compare(
     if is_the_same && hello.known && holds.is_here {
         return Ok(Way::Stays);
     }
-    let is_kept = "The one that is here is kept in `backups/`.";
     // What is lost cannot be kept, and it is no reason to ask.
     if has_one && holds.is_here && !replace {
-        let next = format!(
-            "To put the one of the main server in its place, connect with `replace`. {is_kept}"
-        );
         // Its changes come up as conflicts with https://github.com/timscave/kanz/issues/126, and
         // nothing is asked then.
-        let message = if is_the_same {
+        let mut message = if is_the_same {
             "The budget here has changes that the main server does not have.".to_owned()
         } else {
-            let many = |count: i64, one: &str| match count {
-                1 => format!("1 {one}"),
-                count => format!("{count} {one}s"),
-            };
-            let accounts = many(
-                i64::try_from(contents.accounts).unwrap_or(i64::MAX),
-                "account",
-            );
-            let changes = many(contents.changes, "change");
+            let accounts = many(contents.accounts, "account");
+            let changes = many(usize::try_from(contents.changes).unwrap_or(0), "change");
             let changed = contents.changed.as_ref();
             let when = changed.map_or(String::new(), |when| {
                 format!(", last changed {}", when.text)
             });
             format!("This computer has another budget: {accounts} and {changes}{when}.")
         };
+        let is_kept = "The one that is here is kept in `backups/`";
+        let mut next = format!(
+            "To put the one of the main server in its place, connect with `replace`. {is_kept}."
+        );
+        let Waiting { queued, conflicts } = contents.waiting;
+        // Those of the same budget stay in the queue.
+        if !is_the_same && queued + conflicts > 0 {
+            let are = |count| if count == 1 { "is" } else { "are" };
+            let changes = many(queued as usize, "change");
+            let waits = [
+                format!("{changes} {} queued", are(queued)),
+                format!(
+                    "{} {} not settled",
+                    many(conflicts as usize, "conflict"),
+                    are(conflicts)
+                ),
+            ];
+            let which = match (queued, conflicts) {
+                (_, 0) => &waits[..1],
+                (0, _) => &waits[1..],
+                _ => &waits[..],
+            };
+            let (they, leave) = match queued + conflicts {
+                1 => ("it", "is never sent and leaves"),
+                _ => ("they", "are never sent and leave"),
+            };
+            message = format!(
+                "{message} {}. If you replace the budget, {they} {leave} the list.",
+                which.join(" and ")
+            );
+            let first = match queued {
+                0 => String::new(),
+                _ => format!(
+                    "To have the {} in this budget first, keep it and disconnect. ",
+                    many(queued as usize, "change").trim_start_matches("1 ")
+                ),
+            };
+            let without = if queued + conflicts == 1 {
+                "it"
+            } else {
+                "them"
+            };
+            next = format!(
+                "{first}To replace it, connect with `replace`. {is_kept}, without {without}."
+            );
+        }
         return Err(Problem::new(Code::NeedsChoice, message).next(next));
     }
     // Only now: a machine that stays with its own file never opens the other one.
@@ -220,6 +276,10 @@ mod tests {
             accounts: 1,
             changes: 668,
             changed: None,
+            waiting: Waiting {
+                queued: 0,
+                conflicts: 0,
+            },
         }
     }
 
@@ -322,5 +382,47 @@ mod tests {
         // Nor how high that one can be: 1002 would do for the budget that is here.
         there.replaced = 1001;
         assert!(said(&there, &here).starts_with("What the main server says of its budget"));
+    }
+
+    /// What waits is in no file that is kept, so whoever replaces the budget hears of it first.
+    #[test]
+    fn what_waits_is_counted_before_it_is_lost() {
+        let there = Hello {
+            budget: "two".into(),
+            known: false,
+            ..hello()
+        };
+        let refused = |queued, conflicts| {
+            let contents = Contents {
+                waiting: Waiting { queued, conflicts },
+                ..contents()
+            };
+            let refused = compare(&there, &holds(), &contents, false).unwrap_err();
+            let message = refused.message.split_once("668 changes. ").unwrap().1;
+            (message.to_owned(), refused.next.unwrap())
+        };
+        let (message, next) = refused(3, 2);
+        assert_eq!(
+            message,
+            "3 changes are queued and 2 conflicts are not settled. If you replace the budget, they \
+             are never sent and leave the list."
+        );
+        assert_eq!(
+            next,
+            "To have the 3 changes in this budget first, keep it and disconnect. To replace it, \
+             connect with `replace`. The one that is here is kept in `backups/`, without them."
+        );
+        let (message, next) = refused(1, 0);
+        assert_eq!(
+            message,
+            "1 change is queued. If you replace the budget, it is never sent and leaves the list."
+        );
+        assert!(next.starts_with("To have the change in this budget first,"));
+        assert!(next.ends_with("without it."));
+        let (message, next) = refused(0, 1);
+        assert!(message.starts_with("1 conflict is not settled. "));
+        assert!(next.starts_with("To replace it, "));
+        assert!(still_queued(1).message == "1 change is still queued.");
+        assert!(still_queued(3).message == "3 changes are still queued.");
     }
 }

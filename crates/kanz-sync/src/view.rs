@@ -7,10 +7,12 @@
 
 use std::path::Path;
 
-use kanz_commands::sync::{MainView, Role, SyncReason, SyncState, SyncView, Synced};
-use kanz_commands::{Commands, Holds};
+use kanz_commands::sync::{MainView, Role, Sending, SyncReason, SyncState, SyncView, Synced};
+use kanz_commands::{Commands, Holds, problem};
 use kanz_ops::Problem;
+use kanz_store::Waiting;
 
+use crate::join::many;
 use crate::states::{Reason, Side, State};
 
 /// What only the one who follows knows.
@@ -22,13 +24,15 @@ pub(crate) struct Shown {
     pub(crate) downloads: bool,
     /// The version of Kanz on the main server.
     pub(crate) kanz: Option<String>,
+    /// Which of the changes that waited is on its way.
+    pub(crate) sending: Option<Sending>,
 }
 
 const NEW_FILE: &str = "Make a new file on the main server with `kanz devices add`, and connect again \
                         with it.";
 
-/// What a person can do meanwhile. What they change is kept here once a copy has its queue:
-/// <https://github.com/timscave/kanz/issues/117>.
+/// What a person can do meanwhile. What they change is kept here once a copy can work alone:
+/// <https://github.com/timscave/kanz/issues/119>.
 const fn meanwhile(is_here: bool) -> &'static str {
     if is_here {
         "You can look at the budget here meanwhile, and change nothing."
@@ -97,41 +101,87 @@ fn attention(reason: Reason, is_here: bool, folder: &Path) -> (SyncReason, &'sta
     (reason, text, format!("{next} {meanwhile}"))
 }
 
+/// With the changes that wait, when there are some.
+fn with_the_queue(text: &str, queued: u32) -> String {
+    match queued {
+        0 => text.to_owned(),
+        queued => format!("{text}, {} queued", many(queued as usize, "change")),
+    }
+}
+
 /// The state, the reason, the sentence and what to do, on a copy.
 fn of_a_copy(
     shown: &Shown,
     is_here: bool,
+    queued: u32,
     folder: &Path,
-) -> (SyncState, Option<SyncReason>, &'static str, Option<String>) {
+) -> (SyncState, Option<SyncReason>, String, Option<String>) {
     match shown.state {
-        Some(State::Connected) => (SyncState::Connected, None, "Up to date", None),
-        Some(State::Syncing) if shown.downloads => {
-            (SyncState::Syncing, None, "Getting the whole budget", None)
+        Some(State::Connected) => (SyncState::Connected, None, "Up to date".to_owned(), None),
+        Some(State::Syncing) => {
+            let text = match &shown.sending {
+                _ if shown.downloads => "Getting the whole budget".to_owned(),
+                Some(Sending { of: 1, .. }) => "Sending 1 change".to_owned(),
+                Some(Sending { number, of }) => format!("Sending {number} of {of} changes"),
+                None if queued > 0 => with_the_queue("Syncing", queued),
+                None => "Getting the latest changes".to_owned(),
+            };
+            (SyncState::Syncing, None, text, None)
         }
-        Some(State::Syncing) => (SyncState::Syncing, None, "Getting the latest changes", None),
         // It has not looked yet.
-        Some(State::Offline) | None => (SyncState::Offline, None, "Offline", None),
+        Some(State::Offline) | None => {
+            let text = with_the_queue("Offline", queued);
+            (SyncState::Offline, None, text, None)
+        }
         Some(State::NeedsAttention(reason)) => {
             let (reason, text, next) = attention(reason, is_here, folder);
-            (SyncState::NeedsAttention, Some(reason), text, Some(next))
+            let state = SyncState::NeedsAttention;
+            (state, Some(reason), text.to_owned(), Some(next))
         }
     }
+}
+
+/// Why nothing can be changed on a copy just now. Until it can work alone, that is as long as it has no
+/// connection: <https://github.com/timscave/kanz/issues/119>.
+pub(crate) fn not_now(state: Option<State>, folder: &Path) -> Problem {
+    let (why, next) = match state {
+        Some(State::NeedsAttention(reason)) => {
+            let (_, text, next) = attention(reason, true, folder);
+            (text, next)
+        }
+        Some(State::Connected | State::Syncing | State::Offline) | None => (
+            "The main server does not answer",
+            "Try again once it does. `kanz sync status` says how it is.".to_owned(),
+        ),
+    };
+    Problem::refused(format!("{why}, so nothing was changed.")).next(next)
+}
+
+/// The data folder.
+pub(crate) fn folder_of(commands: &Commands) -> &Path {
+    commands.path().parent().unwrap_or(Path::new("."))
 }
 
 /// The answer of `get_sync`. The token is not in it.
 pub(crate) fn view(commands: &Commands, shown: &Shown) -> Result<SyncView, Problem> {
     let holds = commands.holds()?;
+    let waiting = commands.machine().how_many_wait();
+    let Waiting { queued, conflicts } = waiting.map_err(problem)?;
     Ok(match &holds.follows {
-        None => of_a_main_server(&holds),
+        None => SyncView {
+            queued,
+            conflicts,
+            ..of_a_main_server(&holds)
+        },
         Some(follows) => {
-            let folder = commands.path().parent().unwrap_or(Path::new("."));
-            let (state, reason, text, next) = of_a_copy(shown, holds.is_here, folder);
+            let (state, reason, text, next) =
+                of_a_copy(shown, holds.is_here, queued, folder_of(commands));
             let version = holds.last.as_ref().map(|last| last.version);
             SyncView {
                 role: Role::Copy,
                 state: Some(state),
                 reason,
-                text: text.to_owned(),
+                text,
                 next,
                 main: Some(MainView {
                     address: follows.main.address.clone(),
@@ -141,9 +191,9 @@ pub(crate) fn view(commands: &Commands, shown: &Shown) -> Result<SyncView, Probl
                     version,
                     when: commands.moment(at),
                 }),
-                queued: 0,
-                sending: None,
-                conflicts: 0,
+                queued,
+                sending: shown.sending.clone(),
+                conflicts,
             }
         }
     })

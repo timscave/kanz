@@ -4,7 +4,10 @@ use kanz_core::{Id, Money, Month, fund};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{Moves, count, define_write, in_month, nothing_to_do};
+use super::{
+    Exact, Moves, count, define_write, exact_amount, exact_category, exact_place, in_month,
+    when_given,
+};
 use crate::{AmountInput, Context, Named, Place, Plan, Problem, category, place};
 
 /// Assigning a month in one go.
@@ -47,6 +50,17 @@ define_write!(
      one category or for the whole month."
 );
 
+impl Exact for AssignInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            category: when_given(self.category.as_ref(), exact_category, context)?,
+            amount: when_given(self.amount.as_ref(), exact_amount, context)?,
+            add: when_given(self.add.as_ref(), exact_amount, context)?,
+            ..self
+        })
+    }
+}
+
 fn assign(input: AssignInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let budget = context.budget;
     let month = input.month.unwrap_or_else(|| context.this_month());
@@ -80,7 +94,7 @@ fn assign(input: AssignInput, context: &Context<'_>) -> Result<Plan, Problem> {
             })
             .collect();
         if changes.is_empty() {
-            return Err(nothing_to_do(match like {
+            return Err(Problem::nothing_to_do(match like {
                 Like::LastMonth => "It has last month's amounts already.",
                 Like::Nothing => "Nothing is assigned.",
             }));
@@ -109,7 +123,7 @@ fn assign(input: AssignInput, context: &Context<'_>) -> Result<Plan, Problem> {
         _ => (Money::ZERO, None),
     };
     let Some(change) = budget.assignment(category.id, month, goal) else {
-        return Err(nothing_to_do(format!(
+        return Err(Problem::nothing_to_do(format!(
             "{} is assigned to {} already.",
             context.text(goal),
             category.name
@@ -152,6 +166,17 @@ define_write!(
     "Moves available money between two categories, or between a category and Ready to assign. One \
      that gives more than it has is overspent until it is covered, and the notes say so."
 );
+
+impl Exact for MoveMoneyInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            from: exact_place(&self.from, context)?,
+            to: exact_place(&self.to, context)?,
+            amount: exact_amount(&self.amount, context)?,
+            ..self
+        })
+    }
+}
 
 fn move_money(input: MoveMoneyInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let budget = context.budget;
@@ -235,6 +260,17 @@ define_write!(
      budget, until Ready to assign runs out. Overspent categories are left out: cover them first."
 );
 
+impl Exact for FundTargetsInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        let categories = self.categories.iter();
+        let categories = categories.map(|named| exact_category(named, context));
+        Ok(Self {
+            categories: categories.collect::<Result<_, _>>()?,
+            ..self
+        })
+    }
+}
+
 fn fund_targets(input: FundTargetsInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let budget = context.budget;
     let month = input.month.unwrap_or_else(|| context.this_month());
@@ -259,7 +295,7 @@ fn fund_targets(input: FundTargetsInput, context: &Context<'_>) -> Result<Plan, 
         })
         .collect();
     if needs.is_empty() {
-        return Err(nothing_to_do("No target needs more this month."));
+        return Err(Problem::nothing_to_do("No target needs more this month."));
     }
     let ready = budget.ready_to_assign(month).amount;
     if !ready.is_positive() {
@@ -312,6 +348,16 @@ define_write!(
      assign. What is left overspent comes out of next month's Ready to assign."
 );
 
+impl Exact for CoverOverspendingInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            category: when_given(self.category.as_ref(), exact_category, context)?,
+            from: when_given(self.from.as_ref(), exact_place, context)?,
+            ..self
+        })
+    }
+}
+
 fn cover_overspending(
     input: CoverOverspendingInput,
     context: &Context<'_>,
@@ -327,7 +373,10 @@ fn cover_overspending(
         Some(name) => {
             let one = category(budget, name)?;
             if overspent(one.id).is_zero() {
-                return Err(nothing_to_do(format!("{} is not overspent.", one.name)));
+                return Err(Problem::nothing_to_do(format!(
+                    "{} is not overspent.",
+                    one.name
+                )));
             }
             vec![one]
         }
@@ -338,7 +387,7 @@ fn cover_overspending(
             .collect(),
     };
     if named.is_empty() {
-        return Err(nothing_to_do("No category is overspent."));
+        return Err(Problem::nothing_to_do("No category is overspent."));
     }
     let total: Money = named.iter().map(|category| overspent(category.id)).sum();
     let mut moves = Moves::new(context, month);

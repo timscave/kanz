@@ -221,7 +221,19 @@ pub struct Read {
 
 pub struct Write {
     pub definition: Definition,
-    pub plan: fn(Value, &Context<'_>) -> Result<Plan, Problem>,
+    pub plan: fn(Value, &Context<'_>) -> Result<Planned, Problem>,
+}
+
+/// A plan, and the input it was made from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Planned {
+    pub plan: Plan,
+    /// The input with nothing left to look up. It means the same on a budget where the names and the
+    /// formats are others by now.
+    pub exact: Value,
+    /// The one of the notes that tells what was looked up. Whoever plans the exact input again does
+    /// not have it.
+    pub note: Option<String>,
 }
 
 /// Reads the input of an operation, and says what is wrong with it in words.

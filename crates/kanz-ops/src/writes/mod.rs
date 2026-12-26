@@ -2,7 +2,11 @@
 
 use kanz_core::{Budget, Change, Id, LoanKind, Money, Month, Unfit};
 
-use crate::{Context, Plan, Problem, Write};
+use serde::Serialize;
+
+use crate::{
+    AmountInput, Context, Named, Plan, Planned, Problem, Write, account, category, group, place,
+};
 
 mod accounts;
 mod goals;
@@ -62,11 +66,72 @@ macro_rules! define_write {
                 #[cfg(feature = "schema")]
                 output: None,
             },
-            plan: |input, context| $function(crate::read_input::<$input>(input)?, context),
+            plan: |input, context| {
+                crate::writes::plan(crate::read_input::<$input>(input)?, context, $function)
+            },
         };
     };
 }
 use define_write;
+
+/// An input that says by itself what is meant (R18 in `docs/architecture/sync.md`).
+///
+/// Each name is the number it stands for, each amount a number, and what the operation would look up
+/// is written out. A day and a month that were left out stay out: they are those of the day the
+/// change was made. What the operation does not look at is left out.
+trait Exact: Sized {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem>;
+
+    /// What a caller should know of what was looked up. The exact input does not show it any more.
+    fn looked_up(&self, _: &Context<'_>) -> Option<String> {
+        None
+    }
+}
+
+/// Plans a write from its exact input and from nothing else, so that the exact one plans the same
+/// again.
+fn plan<T: Exact + Serialize>(
+    input: T,
+    context: &Context<'_>,
+    plan: fn(T, &Context<'_>) -> Result<Plan, Problem>,
+) -> Result<Planned, Problem> {
+    let note = input.looked_up(context);
+    let input = input.exact(context)?;
+    let exact = serde_json::to_value(&input).expect("an input is JSON");
+    let mut plan = plan(input, context)?;
+    plan.notes.splice(0..0, note.clone());
+    Ok(Planned { plan, exact, note })
+}
+
+/// The number of a category, or 0 for Ready to assign.
+fn exact_place(named: &Named, context: &Context<'_>) -> Result<Named, Problem> {
+    Ok(place(context.budget, named)?.id().into())
+}
+
+fn exact_category(named: &Named, context: &Context<'_>) -> Result<Named, Problem> {
+    Ok(category(context.budget, named)?.id.into())
+}
+
+fn exact_group(named: &Named, context: &Context<'_>) -> Result<Named, Problem> {
+    Ok(group(context.budget, named)?.id.into())
+}
+
+fn exact_account(named: &Named, context: &Context<'_>) -> Result<Named, Problem> {
+    Ok(account(context.budget, named)?.id.into())
+}
+
+fn exact_amount(amount: &AmountInput, context: &Context<'_>) -> Result<AmountInput, Problem> {
+    amount.exact(context.format())
+}
+
+/// A field that may be left out.
+fn when_given<T>(
+    field: Option<&T>,
+    exact: impl Fn(&T, &Context<'_>) -> Result<T, Problem>,
+    context: &Context<'_>,
+) -> Result<Option<T>, Problem> {
+    field.map(|field| exact(field, context)).transpose()
+}
 
 /// Refuses changes that put money in a closed account, or pay more on a loan than was owed. An
 /// edit, a deletion or a restore can do so as well as a payment.
@@ -164,11 +229,6 @@ fn list(names: &[&str]) -> String {
 /// "1 target", "4 targets".
 fn count(number: usize, one: &str, several: &str) -> String {
     format!("{number} {}", if number == 1 { one } else { several })
-}
-
-/// Nothing would change: said, and not written to History.
-fn nothing_to_do(why: impl Into<String>) -> Problem {
-    Problem::refused(why)
 }
 
 impl Plan {

@@ -18,6 +18,10 @@ the doors that do not have it and the types of its input and result, whose schem
 - A **write** is a function from the input and the budget to a `Plan`: the records it changes, and
   one sentence that says what it did. History, the notice in the app and every other door show that
   sentence.
+- Before it plans, its input is made **exact** (R18 in [`sync.md`](sync.md)): each name is a number,
+  each amount too, and what it would look up is written out. `Exact` in `writes/mod.rs` does it, and
+  the plan gets nothing else. The log keeps the exact one, so it means the same on a budget where the
+  names are others. `tests/exact.rs` asks for an input of each write.
 
 Neither touches a file or a clock. The page runs the same functions on the budget it holds in memory
 (D13, `crates/kanz-wasm`), so what it shows before the server answers is what the server will answer.
@@ -80,7 +84,8 @@ Writes run one at a time. Reads run beside them, on a read-only connection and t
 same version.
 
 A refusal is a `Problem`: a code for programs, a message for people, what to do next, and the
-candidates or changes it is about.
+candidates or changes it is about. `nothing_to_do` says that the budget is as the change would leave it
+already. A change that cannot do what it was made for is `refused`.
 
 ## By itself
 

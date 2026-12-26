@@ -1,13 +1,15 @@
 //! Targets and goals, pinned categories and notes.
 
 use kanz_core::{
-    Category, CategoryTarget, Change, LoanKind, Money, Month, Note, Record, TargetKind,
+    Category, CategoryTarget, Change, Id, LoanKind, Money, Month, Note, Record, TargetKind,
     TargetState, short_month_and_year,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{Ids, define_write, nothing_to_do};
+use super::{
+    Exact, Ids, define_write, exact_account, exact_amount, exact_category, exact_group, when_given,
+};
 use crate::{AmountInput, Context, Named, Plan, Problem, account, category, group};
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -52,6 +54,61 @@ define_write!(
      what is left and the months to go: do a dry run to see it before saving."
 );
 
+impl Exact for SetGoalInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        let group = when_given(self.group.as_ref(), exact_group, context)?;
+        let category = match &group {
+            // The name of a new one.
+            Some(_) => self.category.clone(),
+            None => exact_category(&self.category, context)?,
+        };
+        if self.remove {
+            return Ok(Self {
+                category,
+                group,
+                kind: None,
+                amount: None,
+                by: None,
+                yearly: None,
+                loan: None,
+                paused: None,
+                remove: true,
+            });
+        }
+        let id = match category {
+            Named::Id(id) => Some(id),
+            Named::Name(_) => None,
+        };
+        let before = id.and_then(|id| context.budget.target(id));
+        let kind = kind(&self, before);
+        let (amount, loan) = if follows_loan(kind) {
+            let loan = when_given(self.loan.as_ref(), exact_account, context)?;
+            let kept = before.filter(|one| one.kind == kind && one.loan.is_some());
+            let found = id
+                .filter(|_| kept.is_none())
+                .and_then(|id| paid_from(id, context));
+            (None, loan.or(found.map(Named::from)))
+        } else {
+            let amount = when_given(self.amount.as_ref(), exact_amount, context)?;
+            (amount, None)
+        };
+        Ok(Self {
+            category,
+            group,
+            amount,
+            loan,
+            ..self
+        })
+    }
+}
+
+/// The loan that takes its payments from a category.
+fn paid_from(category: Id, context: &Context<'_>) -> Option<Id> {
+    let mut loans = context.budget.loans();
+    let loan = loans.find(|loan| loan.category == Some(category));
+    loan.map(|loan| loan.account)
+}
+
 fn set_goal(input: SetGoalInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let budget = context.budget;
     let month = context.this_month();
@@ -77,8 +134,11 @@ fn set_goal(input: SetGoalInput, context: &Context<'_>) -> Result<Plan, Problem>
     let name = &category.name;
 
     if input.remove {
+        if input.group.is_some() {
+            return Err(Problem::invalid("A new category has no target to remove."));
+        }
         let Some(before) = before else {
-            return Err(nothing_to_do(format!("{name} has no target.")));
+            return Err(Problem::nothing_to_do(format!("{name} has no target.")));
         };
         let what = noun(&before);
         changes.push(Change::remove(before));
@@ -89,7 +149,7 @@ fn set_goal(input: SetGoalInput, context: &Context<'_>) -> Result<Plan, Problem>
 
     let after = target(&input, before.as_ref(), &category, context)?;
     if before.as_ref() == Some(&after) {
-        return Err(nothing_to_do("Nothing changes."));
+        return Err(Problem::nothing_to_do("Nothing changes."));
     }
     let did = sentence(before.as_ref(), &after, name, context);
     let notes = asks(before.as_ref(), &after, context);
@@ -138,14 +198,9 @@ fn asks(
     })
 }
 
-/// The target as it will be: what is given, over what there is.
-fn target(
-    input: &SetGoalInput,
-    before: Option<&CategoryTarget>,
-    category: &Category,
-    context: &Context<'_>,
-) -> Result<CategoryTarget, Problem> {
-    let kind = match (input.kind, before) {
+/// The kind of target it will be.
+fn kind(input: &SetGoalInput, before: Option<&CategoryTarget>) -> TargetKind {
+    match (input.kind, before) {
         (Some(kind), _) => kind,
         // A date turns a monthly target into a goal; a loan that is paid off keeps its kind.
         (None, Some(before)) if input.by.is_none() || before.kind == TargetKind::PayOff => {
@@ -153,8 +208,23 @@ fn target(
         }
         (None, _) if input.by.is_some() => TargetKind::ByDate,
         (None, _) => TargetKind::Monthly,
-    };
-    let follows_loan = matches!(kind, TargetKind::PayOff | TargetKind::Payment);
+    }
+}
+
+/// Whether the loan says how much it asks for.
+fn follows_loan(kind: TargetKind) -> bool {
+    matches!(kind, TargetKind::PayOff | TargetKind::Payment)
+}
+
+/// The target as it will be: what is given, over what there is.
+fn target(
+    input: &SetGoalInput,
+    before: Option<&CategoryTarget>,
+    category: &Category,
+    context: &Context<'_>,
+) -> Result<CategoryTarget, Problem> {
+    let kind = kind(input, before);
+    let follows_loan = follows_loan(kind);
     let dated = matches!(kind, TargetKind::ByDate | TargetKind::PayOff);
     let kept = before.filter(|before| before.kind == kind);
 
@@ -184,13 +254,7 @@ fn target(
     let loan = if follows_loan {
         let loan = match (&input.loan, kept.and_then(|kept| kept.loan)) {
             (Some(named), _) => Some(account(context.budget, named)?.id),
-            (None, Some(loan)) => Some(loan),
-            // The loan that takes its payments from this category.
-            (None, None) => context
-                .budget
-                .loans()
-                .find(|loan| loan.category == Some(category.id))
-                .map(|loan| loan.account),
+            (None, kept) => kept,
         };
         let found = loan.and_then(|loan| context.budget.loan(loan));
         let Some(found) = found.filter(|loan| loan.kind != LoanKind::Lent) else {
@@ -283,10 +347,19 @@ define_write!(
     "Shows a category on Home, or takes it off."
 );
 
+impl Exact for PinCategoryInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            category: exact_category(&self.category, context)?,
+            ..self
+        })
+    }
+}
+
 fn pin_category(input: PinCategoryInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let before = category(context.budget, &input.category)?.clone();
     if before.pinned.is_some() == input.pinned {
-        return Err(nothing_to_do(if input.pinned {
+        return Err(Problem::nothing_to_do(if input.pinned {
             format!("{} is on Home already.", before.name)
         } else {
             format!("{} is not on Home.", before.name)
@@ -339,6 +412,15 @@ define_write!(
     not at App: "No screen has notes yet."
 );
 
+impl Exact for SetNoteInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            category: when_given(self.category.as_ref(), exact_category, context)?,
+            ..self
+        })
+    }
+}
+
 fn set_note(input: SetNoteInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let text = input.text.trim().to_owned();
     let this_month = context.this_month();
@@ -369,7 +451,7 @@ fn set_note(input: SetNoteInput, context: &Context<'_>) -> Result<Plan, Problem>
         (Note::change(kanz_core::Delta { before, after }), did)
     };
     if change.changes_nothing() {
-        return Err(nothing_to_do("The note says that already."));
+        return Err(Problem::nothing_to_do("The note says that already."));
     }
     Ok(Plan::budget(
         input.month.unwrap_or(this_month),

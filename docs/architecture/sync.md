@@ -163,8 +163,9 @@ CREATE TABLE budget (
 --   format  INTEGER         the data format of `input` (R36)
 ```
 
-An exact input comes with [#117](https://github.com/timscave/kanz/issues/117). Until then `input` is
-what the caller wrote, names and all, and its `format` is 0. The formats of R36 begin at 1.
+The formats of R36 begin at 1. An `input` with the `format` 0 is what the caller wrote, names and
+all: a version of Kanz between two releases wrote those. Every machine keeps exact ones, a main server
+for what is changed on it too.
 
 What is in the file already gets `version || '-' || at` as its stamp, so that two files of one
 budget that are migrated apart still agree.
@@ -793,8 +794,10 @@ finds what only it has.
   What the operation would look up in the budget is written out: the account that was left out, the
   category a title had last, the amount and the account of a loan payment, the change that Undo or
   Redo takes. The day and the month stay out when they were left out, since `made_on` gives them.
-  Without this a category that was renamed there would take, or lose, what was meant for it. A test
-  holds that the exact input plans the same change as the one the caller sent, for every operation.
+  What the operation does not look at is left out. Without this a category that was renamed there
+  would take, or lose, what was meant for it. A write is planned from its exact input and from nothing
+  else, on every machine, and a test holds that it plans the same change on a budget where each name
+  stands for another record, for every operation.
 - What an operation works out from the figures is worked out again there: what targets still need,
   what is overspent. History has what it did in the end.
 - **R19. A change keeps its day.** `made_on` is today for the operation when the main server makes
@@ -857,8 +860,8 @@ finds what only it has.
   request is made only when it still fits, and an undo needs no rule of its own here.
 - **R27. Nothing left to do is no conflict.** When every record is already as the change would leave
   it, the refusal has the code `nothing_to_do`, the row is `saved` without a version, and nobody is
-  asked. This comes before R25. An undo of what is undone is one of these. A change that cannot do
-  something is a plain refusal: a loan that is paid off already, because money was paid, or
+  asked. This comes before R25. An undo of what is undone is one of these, and a redo of what stands. A
+  change that cannot do something is a plain refusal: a loan that is paid off already, because money was paid, or
   `set_category` when the transactions that are left are split.
 - **R28.** A new group or category made with `manage_setup` counts as the one to which someone else
   gave the same name after `based_on`, a category only in the same group. It is `saved` without a

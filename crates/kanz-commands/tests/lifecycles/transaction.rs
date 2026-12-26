@@ -59,6 +59,7 @@ fn expected(step: &Step, state: &str, can_restore: bool) -> Expected {
         (Step::Delete, "Entered") => Goes("Deleted", "delete"),
         (Step::Restore, "Deleted") if can_restore => Goes("Entered", "restore"),
         (Step::Amount | Step::Title, "Entered") => Stays,
+        (Step::Delete, "Deleted") | (Step::Restore, "Entered") => Refused(Code::NothingToDo),
         _ => Refused(Code::Refused),
     }
 }

@@ -1,16 +1,19 @@
 //! Opening the two files and bringing each to the version this program knows.
 
+use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+use rusqlite::backup::{Backup, StepResult};
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
 
 use crate::error::twice;
 use crate::machine::{BUDGET_FILE, beside};
 use crate::step::{step, step_in_the_commit};
-use crate::{Result, StoreError, records};
+use crate::{Result, StoreError, place, records};
 
 /// Each brings the budget file from the version before it. One that was released is never edited.
 const MIGRATIONS: &[&str] = &[
@@ -103,6 +106,40 @@ pub(crate) fn open_to_compare(path: &Path) -> Result<Connection> {
     connection.pragma_update(None, "busy_timeout", BUSY)?;
     connection.pragma_update(None, "mmap_size", 0)?;
     Ok(connection)
+}
+
+/// Whether the file by itself says that it has a `-wal`, as each does while Kanz has it open. That is taken off
+/// when Kanz closes a budget, and a backup never had it. So such a file was put there.
+///
+/// The two bytes are in <https://sqlite.org/fileformat2.html#file_format_version_numbers>. SQLite reads them
+/// here, since a file that is opened beside it and closed ends the locks that it has on it. `immutable` has
+/// it leave the `-wal` alone, where the same page may be too. The copy in memory is there since only that one
+/// can be asked for its bytes without a panic when a page cannot be read.
+pub(crate) fn says_it_has_a_log(path: &Path) -> Result<bool> {
+    let mut name = b"file:".to_vec();
+    for byte in path.as_os_str().as_bytes() {
+        match byte {
+            b'%' | b'?' | b'#' => name.extend(format!("%{byte:02X}").bytes()),
+            _ => name.push(*byte),
+        }
+    }
+    name.extend(b"?immutable=1");
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_URI;
+    let file = Connection::open_with_flags(OsStr::from_bytes(&name), flags)?;
+    let mut copy = Connection::open_in_memory()?;
+    match Backup::new(&file, &mut copy)?
+        .step(-1)
+        .map_err(StoreError::from)
+    {
+        Ok(StepResult::Done) => {}
+        Ok(_) => return Err(place::still_in_use()),
+        // Such a file is not one that Kanz left there.
+        Err(error) if error.is_damage() => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    Ok(copy.serialize("main")?.get(18..20) == Some(&[2, 2]))
 }
 
 /// Whether a write to the file at `path` was cut, or goes on.
@@ -328,6 +365,37 @@ mod tests {
         let as_it_is = Some(|_: &Path| Ok(()));
         migrate(&mut connection, path, migrations, as_it_is, |_| Ok(()))?;
         Ok(connection)
+    }
+
+    #[test]
+    fn a_file_says_by_itself_whether_it_was_open() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path().join("100%20 of it? #1");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("budget.db");
+        let says = || says_it_has_a_log(&path);
+        assert!(says().is_err());
+        std::fs::write(&path, "").unwrap();
+        assert!(!says().unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"");
+
+        let open = open_with(&path, &[FIRST]).unwrap();
+        assert!(says().unwrap());
+        let of = |path: &Path| std::fs::read(path).unwrap();
+        let log = beside(&path, "-wal");
+        let (file, there) = (of(&path), of(&log));
+        // The log has a page that says it, and the file does not.
+        let packed = folder.join("packed.db");
+        open.execute("VACUUM INTO ?1", [packed.to_str().unwrap()])
+            .unwrap();
+        std::fs::write(&path, of(&packed)).unwrap();
+        assert!(!says().unwrap());
+        assert!(of(&path) == of(&packed) && of(&log) == there && !there.is_empty());
+
+        std::fs::write(&path, "This is no budget. ".repeat(500)).unwrap();
+        assert!(!says().unwrap());
+        std::fs::write(&path, file).unwrap();
+        assert!(says().unwrap());
     }
 
     #[test]

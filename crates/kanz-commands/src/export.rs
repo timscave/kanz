@@ -77,12 +77,8 @@ struct Everything {
 }
 
 fn read(commands: &Commands) -> Result<(std::sync::Arc<Budget>, Everything), Problem> {
-    let mut everything = Everything {
-        transactions: Vec::new(),
-        changes: Vec::new(),
-    };
-    let budget = commands.reading(|reading| {
-        everything.transactions = read_transactions(
+    commands.reading(|reading| {
+        let transactions = read_transactions(
             reading.sql,
             &format!("SELECT {TRANSACTION} FROM transactions t ORDER BY t.date, t.id"),
             [],
@@ -92,12 +88,15 @@ fn read(commands: &Commands) -> Result<(std::sync::Arc<Budget>, Everything), Pro
             limit: u32::MAX,
             ..log::Listing::default()
         };
-        everything.changes = log::list(reading.sql, &mut held(reading.words), &listing)
+        let changes = log::list(reading.sql, &mut held(reading.words), &listing)
             .map_err(problem)?
             .0;
-        Ok(commands.budget())
-    })?;
-    Ok((budget, everything))
+        let everything = Everything {
+            transactions,
+            changes,
+        };
+        Ok((commands.budget(), everything))
+    })
 }
 
 /// Every record as it is, amounts in thousandths, and the change log.

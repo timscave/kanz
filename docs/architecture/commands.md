@@ -138,8 +138,11 @@ Somebody can put another file in the place of `kanz.db` while it is open, or rem
 [Syncing](sync.md#the-files) says what follows from that. `src/damage.rs` has it for a main server too:
 
 - **`needs_a_budget` comes before whatever reads the file or writes to it**, and once more before an answer
-  is given. `opened` gives the store with the same question asked. When the file is not as it was left, the
+  is given. `opened` gives the store with the same question asked. When the file has another budget by now, the
   store lets go of it, and from then on everything gets the same `no_budget`.
+- **When it was only touched, nobody hears of it.** The store opens it again. What was read meanwhile may be
+  of a file that was half there, so `read_in_place` reads it again. `steadily` does the same for whoever has
+  the store and writes, and only when that failed: what is saved is saved.
 - **A read waits for a write at most a second.** The version in the file and the one in memory differ while
   a write is between the two. When they still differ with no write under way, another program wrote there,
   and that is refused as well. So no read waits for ever, whatever the file says.

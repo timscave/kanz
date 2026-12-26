@@ -6,6 +6,7 @@ use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -13,13 +14,13 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use rusqlite::hooks::Wal;
 
-use crate::Result;
 use crate::machine::{beside, remove};
 use crate::schema::on_the_disk;
+use crate::{Result, StoreError};
 
 /// Which file is at a path, when it was last written, and how long it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Written {
+pub(crate) struct Written {
     file: (u64, u64),
     at: (i64, i64),
     length: u64,
@@ -52,6 +53,11 @@ fn noted(path: &Path) -> Result<(Written, (i64, i64))> {
 const AT_REST: Duration = Duration::from_millis(300);
 /// How long that is waited for. Whoever looks next waits again.
 const PATIENCE: Duration = Duration::from_secs(2);
+
+pub(crate) fn still_in_use() -> StoreError {
+    let why = "something still uses it";
+    std::io::Error::new(ErrorKind::ResourceBusy, why).into()
+}
 
 /// What became of the file of a budget that is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,6 +214,7 @@ pub struct Place {
     /// beside this one, wherever a link leads by now.
     real: PathBuf,
     left: Mutex<Left>,
+    touches: AtomicU64,
 }
 
 #[derive(Debug)]
@@ -235,6 +242,7 @@ impl Place {
                 mark: None,
                 is_put_in: false,
             }),
+            touches: AtomicU64::new(0),
         }
     }
 
@@ -312,12 +320,38 @@ impl Place {
         let done = put();
         let mut left = self.left();
         left.is_put_in = false;
+        // When the disk does not answer now, the file is taken for written by somebody else from the next look
+        // on. Then what is in it says whose it is, and it is opened again.
         if let Ok(Some(now)) = written(&self.path)
             && left.file.is_some_and(|before| before.file == now.file)
         {
             left.file = Some(now);
         }
         Some(done)
+    }
+
+    /// How often the file was written by somebody else, had the same budget and was opened again. What is
+    /// read while this changes may be of a file that was half there.
+    pub fn touches(&self) -> u64 {
+        self.touches.load(Ordering::Acquire)
+    }
+
+    /// Opens a file that has the budget that it had, and takes it as it is from here on. `now` is how it was
+    /// when that was found out. When it cannot be opened, nothing is changed.
+    pub(crate) fn opens_again<T>(
+        &self,
+        now: Written,
+        open: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let before = self.left().file.replace(now);
+        let opened = self.puts_in(open).unwrap_or_else(|| Err(still_in_use()));
+        if opened.is_ok() {
+            self.has_its_log();
+            self.touches.fetch_add(1, Ordering::Release);
+        } else {
+            self.left().file = before;
+        }
+        opened
     }
 
     /// A commit is in the log, which has so many pages now.
@@ -370,6 +404,11 @@ impl Place {
         })
     }
 
+    /// Whether somebody removed the log that has what was saved here. SQLite still has it open.
+    pub(crate) fn has_lost_its_log(&self) -> bool {
+        self.left().mark.is_some() && written(&self.log()).is_ok_and(|log| log.is_none())
+    }
+
     /// Whether the file is still where it was, and only a symbolic link does not lead there any more. Its
     /// log is a part of it then.
     pub(crate) fn is_where_it_was(&self) -> bool {
@@ -377,23 +416,24 @@ impl Place {
         before.is_some() && written(&self.real).is_ok_and(|now| now.map(|now| now.file) == before)
     }
 
-    /// Asks something of what is in the file, once nobody writes to it or to the log any more. An error says
-    /// nothing of that: it could not be found out now, and may be later.
-    pub(crate) fn at_rest<T>(&self, ask: impl Fn() -> Result<T>) -> Result<T> {
+    /// Asks something of what is in the file, once nobody writes to it or to the log any more, and says how
+    /// the file was then. An error says nothing of what is in it: it could not be found out now, and may be
+    /// later.
+    pub(crate) fn at_rest<T>(&self, ask: impl Fn() -> Result<T>) -> Result<(T, Written)> {
         let began = Instant::now();
-        let look = || Ok::<_, crate::StoreError>((noted(&self.path)?, written(&self.log())?));
+        let look = || Ok::<_, StoreError>((noted(&self.path)?, written(&self.log())?));
         loop {
             let before = look()?;
             thread::sleep(AT_REST);
             if look()? == before {
                 let answer = ask();
                 if look()? == before {
-                    return answer;
+                    let ((file, _), _) = before;
+                    return Ok((answer?, file));
                 }
             }
             if began.elapsed() > PATIENCE {
-                let why = "something still writes to it";
-                return Err(std::io::Error::new(ErrorKind::ResourceBusy, why).into());
+                return Err(still_in_use());
             }
         }
     }
@@ -473,10 +513,12 @@ impl Place {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use rusqlite::Connection;
 
     use super::*;
-    use crate::{Store, copy_file, open_reader};
+    use crate::{Store, copy_file, open_reader, schema};
 
     fn reads(path: &Path) -> Connection {
         let reader = open_reader(path).unwrap();
@@ -554,6 +596,38 @@ mod tests {
             assert!(fs::read(&path).ok() == there, "{found:?}");
             drop(reader);
         }
+    }
+
+    /// The disk does not answer right after the log was put into the file, so nobody knows how the file was
+    /// left. That is no other file: it has the budget, and is opened again.
+    #[test]
+    fn a_disk_that_does_not_answer_after_a_write_changes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("kanz.db");
+        let mut store = Store::open(&path).unwrap();
+        store.set_replaced(1).unwrap();
+        let answers = |mode| {
+            let mode = fs::Permissions::from_mode(mode);
+            fs::set_permissions(folder.path(), mode).unwrap();
+            written(&path).is_ok()
+        };
+        let answered = store.place().puts_in(|| {
+            schema::move_the_log(&store.connection).unwrap();
+            answers(0)
+        });
+        assert!(answers(0o700));
+        if answered == Some(true) {
+            eprintln!("This user reads everything, so this cannot be tried here.");
+            return;
+        }
+        assert_eq!(answered, Some(false));
+        assert_eq!(store.place().look(), Found::Written);
+        assert_eq!(store.leave("today").unwrap(), None);
+        assert_eq!(store.place().look(), Found::AsLeft);
+        store.set_replaced(2).unwrap();
+        store.close().unwrap();
+        assert!(!folder.path().join("backups").exists());
+        assert_eq!(Store::open(&path).unwrap().replaced(), 2);
     }
 
     /// Another file came with its log within a commit. That one is a part of it.

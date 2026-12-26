@@ -137,12 +137,19 @@ main server, also one that never heard of syncing.
     is. That is compared with what Kanz left there: before and after every read, before every commit,
     before a write is answered, and every 2 seconds when nobody asks for anything. A look takes about a
     microsecond.
-  - *Nothing is written there any more.* A write that was about to be saved is refused. The file that
-    somebody put there stays as it is, also when Kanz stops: `kanz.db-wal` is taken away from it first.
+  - *A file that was only touched is the same budget.* A program changed its date, or wrote the same into
+    it. It is compared, which takes about half a second, and Kanz goes on. Whoever asks meanwhile waits.
+    Nobody is told, and a copy does not get its budget again for it.
+  - *Nothing is written there any more* otherwise. A write that was about to be saved is refused. The file
+    that somebody put there stays as it is, also when Kanz stops: `kanz.db-wal` is taken away from it first.
   - *What was open is kept.* When the file has lost its name, the budget goes to
     `backups/replaced-<day>-<seconds>.db` with all its changes. After a `cp` it is written over and nothing
-    of it is left but the end of its log, which goes there as `….db-wal`. A file that was only touched, or
-    has the same budget, keeps its log.
+    of it is left but the end of its log, which goes there as `….db-wal`. The answer says where each of them
+    is, and so does the admin log, on a copy too. [The store](store.md) has what becomes of the log in each
+    case.
+  - *While it cannot be compared nothing is given up*: somebody still writes to it, or the disk does not
+    answer. A main server says so, and looks again at each request and every 2 seconds. A copy gets its budget
+    again.
   - *A copy* counts the file as missing and gets the budget again with no new start, also when the main
     server has nothing new. What somebody put there is kept in `backups/`, as in step 5. `get_sync` answers
     the whole time. A change that meets it waits, as with a damaged file below.
@@ -155,6 +162,11 @@ main server, also one that never heard of syncing.
     Kanz writes. That is a few milliseconds each time, and once more when Kanz stops. A `cp` makes the file
     empty first. A read in that very moment ends the program with SIGBUS, since the file is mapped, and a
     `kanz.db-wal` that is left then is of another file.
+    A plain `cp` of `kanz.db` that was made while Kanz ran, without its `kanz.db-wal`, has the very bytes of
+    a file that was only touched. When it is copied back before the log was put into the file, the budget
+    stays as it is today, with no word. A backup of Kanz does not have this, and neither has a copy that was
+    made while Kanz was stopped. And a `cp` that stands still for longer than 0.3 seconds is judged by what
+    it has written by then.
 - **A `kanz.db` that is damaged while it is served** comes again on a copy in the same way. All of the file
   is read to find out, once and after a read of the budget failed. On the large sample that takes about
   100 ms. A disk that loses something says so nowhere, so it is noticed after the first read that fails. A

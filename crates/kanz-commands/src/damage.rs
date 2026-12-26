@@ -123,6 +123,40 @@ impl Commands {
         Ok(store)
     }
 
+    /// Reads something of the budget file. Somebody may write over the file meanwhile, or take it away, so it
+    /// is looked at again before anybody is told. When it was only touched, what was read may be of a file that
+    /// was half there, and it is read again.
+    pub(crate) fn read_in_place<T>(
+        &self,
+        read: impl Fn() -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
+        loop {
+            self.needs_a_budget()?;
+            let touches = self.place.touches();
+            let read = read();
+            self.needs_a_budget()?;
+            if self.place.touches() == touches {
+                return read;
+            }
+        }
+    }
+
+    /// Does something with the store, and once more when it failed since the file was touched meanwhile. What
+    /// is done is done.
+    pub(crate) fn steadily<T, E>(
+        &self,
+        store: &mut Store,
+        mut run: impl FnMut(&mut Store) -> Result<T, E>,
+    ) -> Result<T, E> {
+        loop {
+            let touches = self.place.touches();
+            let done = run(store);
+            if done.is_ok() || self.is_in_place(store).is_err() || self.place.touches() == touches {
+                return done;
+            }
+        }
+    }
+
     /// The same as [`Self::needs_a_budget`], for whoever has the store.
     pub(crate) fn is_in_place(&self, store: &mut Store) -> Result<(), Problem> {
         // Somebody else may have come here first.
@@ -133,7 +167,15 @@ impl Commands {
         if found == Found::AsLeft {
             return Ok(());
         }
-        let left = store.leave(&self.clock().now().name());
+        let left = match store.leave(&self.clock().now().name()) {
+            // It is the same budget, and was opened again. There is nothing to say about that.
+            Ok(None) => {
+                *held(&self.known) = Known::Whole;
+                return Ok(());
+            }
+            Ok(Some(kept)) => Ok(kept),
+            Err(error) => Err(error),
+        };
         let kept = match (found, &left) {
             // A copy gets its budget again, and what is there now is kept with the log that is beside it.
             (Found::Written, Err(_)) if self.is_copy() => String::new(),
@@ -207,9 +249,9 @@ impl Commands {
         if *known == Known::Nothing {
             *known = match can_be_read(self.path()) {
                 Ok(true) => Known::Whole,
-                Ok(false) => Known::Damaged,
-                // The disk does not answer. That says nothing of what is in the file.
-                Err(_) => Known::Nothing,
+                Ok(false) if self.place.look() == Found::AsLeft => Known::Damaged,
+                // The disk does not answer, or somebody writes to the file. That says nothing of what is in it.
+                Ok(false) | Err(_) => Known::Nothing,
             };
         }
         *known == Known::Damaged
@@ -249,7 +291,9 @@ impl Commands {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::fs;
+    use std::path::Path;
 
     use jiff::tz::TimeZone;
 
@@ -259,19 +303,52 @@ mod tests {
     /// It happens after the first look, in the middle of a read. What was read may be half of each file.
     #[test]
     fn it_is_looked_at_again_before_anything_is_answered() {
-        let ways: [fn(&Path); 2] = [
-            |path| fs::remove_file(path).unwrap(),
-            |path| fs::write(path, fs::read(path).unwrap()).unwrap(),
-        ];
-        for way in ways {
-            let folder = tempfile::tempdir().unwrap();
-            let commands = sample::seed(&folder.path().join("kanz.db"), TimeZone::UTC).unwrap();
-            let read = commands.reading(|_| {
-                way(commands.path());
+        let folder = tempfile::tempdir().unwrap();
+        let commands = sample::seed(&folder.path().join("kanz.db"), TimeZone::UTC).unwrap();
+        let (path, times) = (commands.path(), Cell::new(0));
+        let does = |what: fn(&Path)| {
+            times.set(0);
+            commands.reading(|_| {
+                if times.replace(times.get() + 1) == 0 {
+                    what(path);
+                }
                 Ok(())
+            })
+        };
+        does(|_| ()).unwrap();
+        assert_eq!(times.get(), 1);
+        // It is the same budget, and nobody knows what was read of it.
+        does(|path| fs::write(path, fs::read(path).unwrap()).unwrap()).unwrap();
+        assert_eq!(times.get(), 2);
+        let gone = does(|path| fs::remove_file(path).unwrap());
+        assert_eq!(gone.unwrap_err().code, Code::NoBudget);
+        assert_eq!(times.get(), 1);
+        assert!(!commands.has_a_budget());
+    }
+
+    /// Only what failed, and only for that reason.
+    #[test]
+    fn what_failed_since_the_file_was_touched_is_done_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let commands = sample::seed(&folder.path().join("kanz.db"), TimeZone::UTC).unwrap();
+        let path = commands.path();
+        for (is_touched, fails, expected) in [
+            (true, true, 2),
+            (true, false, 1),
+            (false, true, 1),
+            (false, false, 1),
+        ] {
+            let mut times = 0;
+            let done = commands.steadily(&mut held(&commands.store), |_| {
+                times += 1;
+                if is_touched && times == 1 {
+                    fs::write(path, fs::read(path).unwrap()).unwrap();
+                }
+                if fails && times == 1 { Err(()) } else { Ok(()) }
             });
-            assert_eq!(read.unwrap_err().code, Code::NoBudget);
-            assert!(!commands.has_a_budget());
+            assert_eq!(times, expected, "{is_touched}, {fails}");
+            assert_eq!(done.is_err(), fails && !is_touched);
+            commands.needs_a_budget().unwrap();
         }
     }
 }

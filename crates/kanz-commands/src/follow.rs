@@ -81,7 +81,7 @@ impl Commands {
                 there => is_here &= there.is_ok(),
             }
             let last = match is_here {
-                true => twice(|| store.last()),
+                true => self.steadily(&mut store, |store| twice(|| store.last())),
                 false => Ok(None),
             };
             let last = match last {
@@ -110,6 +110,10 @@ impl Commands {
     }
 
     pub fn contents(&self) -> Result<Contents, Problem> {
+        self.read_in_place(|| self.contents_once())
+    }
+
+    fn contents_once(&self) -> Result<Contents, Problem> {
         let store = self.opened()?;
         let says = "SELECT (SELECT count(*) FROM changes),
             (SELECT at FROM applications ORDER BY version DESC LIMIT 1)";
@@ -169,9 +173,11 @@ impl Commands {
         held(&self.machine).comes_to(joined, &last)?;
         let waiting = held(&self.machine).keys_without_a_version()?;
         for logged in all {
-            let applied = store.accept(logged);
-            self.is_in_place(&mut store).map_err(is_gone)?;
-            let applied = applied?;
+            let applied = self.steadily(&mut store, |store| {
+                let applied = store.accept(logged);
+                self.is_in_place(store).map_err(is_gone)?;
+                applied
+            })?;
             step("the log is in kanz.db");
             // R14: whoever waits for it is answered from here on, and finds it in the budget.
             let own = logged.key.as_ref().filter(|key| waiting.contains(key));
@@ -224,7 +230,7 @@ impl Commands {
         drop(machine);
         if self.role() == Role::Main {
             // What fails now, as on a full disk, still waits, and is tried again by the next start.
-            let _ = self.make_all(&mut store);
+            let _ = self.steadily(&mut store, |store| self.make_all(store));
         }
         left.map_err(problem)?;
         known

@@ -3,6 +3,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, SystemTime};
 
 use kanz_store::copy_file;
 use serde_json::{Value, json};
@@ -88,6 +90,38 @@ fn a_main_server_says_what_happened_and_changes_nothing() {
         main.adds_up();
         main.assign(7);
     }
+}
+
+/// A program changed the date of the file. It is found out while nobody asks for anything, or by the first
+/// who does, and nobody hears of it.
+#[test]
+fn a_main_server_goes_on_when_the_file_was_only_touched() {
+    let mut main = Pc::with_another();
+    main.assign(5);
+    let (mut events, version) = (main.events(), main.version());
+    let touch = || {
+        let file = fs::File::options().write(true).open(main.budget());
+        file.unwrap().set_modified(SystemTime::now()).unwrap();
+    };
+    touch();
+    main.assign(6);
+    touch();
+    // Longer than until somebody looks at the file by itself.
+    thread::sleep(Duration::from_secs(4));
+    main.assign(7);
+    for saved in [version + 1, version + 2] {
+        let (event, data) = events.next().unwrap();
+        assert_eq!(
+            (event.as_str(), &data["version"]),
+            ("change", &json!(saved))
+        );
+    }
+    assert_eq!(main.get("/v1/admin/status")["no_budget"], Value::Null);
+    assert_eq!(main.names("backups"), Vec::<String>::new());
+    main.stop();
+    main.start();
+    assert_eq!(main.version(), version + 2);
+    main.adds_up();
 }
 
 /// It has the budget that it had, and waits.

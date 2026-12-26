@@ -15,9 +15,11 @@ use std::time::Duration;
 use jiff::tz::TimeZone;
 use kanz_commands::admin::admin;
 use kanz_commands::queue::{self, Asked};
-use kanz_commands::{Caller, Clock, Commands, Limits, Operation, Run, Who, operation, sample};
+use kanz_commands::{
+    Caller, Clock, Commands, Limits, LogPart, Operation, Run, Who, operation, sample,
+};
 use kanz_ops::{Code, Problem};
-use kanz_store::{Follows, MainServer, RowState, open_reader};
+use kanz_store::{Follows, MainServer, RowState, admin_log, open_reader};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -366,30 +368,154 @@ fn it_is_written_over_beside_reads_and_writes() {
     it_happens_beside_others(Way::Copied);
 }
 
-/// Somebody touched it, or wrote the very same into it. All of the budget is there, and part of it may
-/// be in the log. A title that nothing has any more is still suggested, and is not suggested after a new
-/// start: that is no other budget.
-#[test]
-fn a_file_that_says_the_same_keeps_its_log() {
-    let machine = Machine::new();
-    buy(&machine.commands, "Before").unwrap();
-    buy(&machine.commands, "Never again").unwrap();
-    let saved = machine.commands.call("undo", json!({}), Caller::OWNER);
-    let saved = saved.unwrap();
-    let file = fs::File::options()
-        .write(true)
-        .open(machine.path())
-        .unwrap();
+fn touch(path: &Path) {
+    let file = fs::File::options().write(true).open(path).unwrap();
     file.set_modified(std::time::SystemTime::now()).unwrap();
-    drop(file);
-    let refused = answered(&machine.commands, |here| buy(here, "Meanwhile"));
-    is_refused(&refused.unwrap_err(), Way::Copied);
+}
+
+/// What Kanz says to a person about the file, wherever that is.
+fn told(commands: &Commands) -> Vec<String> {
+    let logged = admin_log(&commands.machine(), 1000).unwrap();
+    let logged = logged.into_iter().map(|entry| entry.did);
+    logged.filter(|did| did.contains("kanz.db")).collect()
+}
+
+/// A program changed the date of the file, or wrote the very same into it. All of the budget is there, and
+/// part of it may be in the log. So Kanz goes on, and nobody hears of it. A title that nothing has any more is
+/// still suggested, and is not suggested after a new start: that is no other budget.
+#[test]
+fn a_file_that_was_only_touched_is_the_same_budget() {
+    let undone = |here: &Commands| {
+        buy(here, "Never again").unwrap();
+        here.call("undo", json!({}), Caller::OWNER).unwrap();
+    };
+    let deleted = |here: &Commands| {
+        let bought = buy(here, "Never again").unwrap();
+        let bought = json!({"transaction": bought["record"]});
+        (here.call("delete_transaction", bought, Caller::OWNER)).unwrap();
+    };
+    let same = |path: &Path| fs::write(path, fs::read(path).unwrap()).unwrap();
+    type Does<'a> = (&'a dyn Fn(&Commands), &'a dyn Fn(&Path));
+    let all: [Does; 4] = [
+        (&|_| (), &touch),
+        (&undone, &touch),
+        (&deleted, &touch),
+        (&undone, &same),
+    ];
+    for (before, touches) in all {
+        for is_copy in [false, true] {
+            let machine = Machine::new();
+            buy(&machine.commands, "Before").unwrap();
+            before(&machine.commands);
+            if is_copy {
+                machine.follows();
+            }
+            let was = machine.commands.holds().unwrap();
+            touches(machine.path());
+            let now = answered(&machine.commands, Commands::holds).unwrap();
+            assert_eq!((now.is_here, now.last), (true, was.last));
+            touches(machine.path());
+            let read = |here: &Commands| here.call("get_overview", json!({}), Caller::OWNER);
+            answered(&machine.commands, read).unwrap();
+            let mut titles = vec!["Before"];
+            if !is_copy {
+                touches(machine.path());
+                answered(&machine.commands, |here| buy(here, "Meanwhile")).unwrap();
+                titles.push("Meanwhile");
+            }
+            touches(machine.path());
+            let problems = answered(&machine.commands, Commands::check).unwrap();
+            assert_eq!(problems, Vec::<String>::new());
+            assert_eq!(told(&machine.commands), Vec::<String>::new());
+            assert!(!machine.data().join("backups").exists());
+
+            touches(machine.path());
+            let saved = machine.commands.budget().version;
+            let path = machine.path().to_owned();
+            let folder = machine.close();
+            assert!(!path.with_file_name("backups").exists());
+            let there = found(&path, &["Before", "Never again", "Meanwhile"]);
+            assert_eq!(
+                there,
+                (saved, titles.iter().map(ToString::to_string).collect())
+            );
+            drop(folder);
+        }
+    }
+}
+
+/// It comes in the middle of them. Nobody is refused, and all that was answered as saved is there.
+#[test]
+fn it_is_touched_beside_reads_and_writes() {
+    let machine = Machine::new();
+    let before = machine.commands.budget().version;
+    let (is_over, saved) = (Arc::<AtomicBool>::default(), Arc::<AtomicU64>::default());
+    let work = ["", "get_overview", "find_transactions"].map(|name| {
+        let here = Arc::clone(&machine.commands);
+        let (is_over, saved) = (Arc::clone(&is_over), Arc::clone(&saved));
+        thread::spawn(move || {
+            while !is_over.load(Ordering::SeqCst) {
+                if name.is_empty() {
+                    buy(&here, "Beside").unwrap();
+                    saved.fetch_add(1, Ordering::SeqCst);
+                } else {
+                    here.call(name, json!({}), Caller::OWNER).unwrap();
+                }
+            }
+        })
+    });
+    for round in 0..8 {
+        thread::sleep(Duration::from_millis(20 + 7 * round));
+        touch(machine.path());
+    }
+    let start = answered(&machine.commands, |here| here.start().map(|_| ()));
+    start.unwrap();
+    is_over.store(true, Ordering::SeqCst);
+    for one in work {
+        answered(&machine.commands, move |_| one.join()).unwrap();
+    }
+    assert_eq!(told(&machine.commands), Vec::<String>::new());
     assert!(!machine.data().join("backups").exists());
     let path = machine.path().to_owned();
     let _folder = machine.close();
-    let (version, titles) = found(&path, &["Before", "Never again", "Meanwhile"]);
-    assert_eq!(version, saved["version"].as_u64().unwrap());
-    assert_eq!(titles, ["Before"]);
+    let (version, _) = found(&path, &[]);
+    assert_eq!(version, before + saved.load(Ordering::SeqCst));
+}
+
+/// The log of the main server goes on after that too, and what is made here is queued.
+#[test]
+fn a_copy_goes_on_after_a_touch() {
+    let (main, copy) = (Machine::new(), Machine::new());
+    copy.follows();
+    let holds = copy.commands.holds().unwrap();
+    buy(&main.commands, "At the main server").unwrap();
+    let version = holds.last.unwrap().version;
+    let LogPart::Next(log) = main.commands.log_after(version).unwrap() else {
+        panic!("the log is damaged");
+    };
+    touch(copy.path());
+    let joined = holds.joined.unwrap();
+    copy.commands.accept(&joined, &log, Some(NOW)).unwrap();
+    assert_eq!(copy.commands.budget().version, version + 1);
+
+    let here = &copy.commands;
+    let path = copy.path().to_owned();
+    let asked = Asked {
+        history: here.history().to_owned(),
+        operation: assigns_and(move || touch(&path)),
+        input: json!({"category": "Groceries", "add": 1}),
+        caller: Caller::OWNER,
+    };
+    let Some(queue::Found::Queued(id)) = here.queue(&asked, None).unwrap() else {
+        panic!("it is not queued");
+    };
+    assert_eq!(here.machine().how_many_wait().unwrap().queued, 1);
+    touch(copy.path());
+    assert!(matches!(
+        here.next(id, None, None).unwrap(),
+        queue::Next::Send(_)
+    ));
+    assert!(here.holds().unwrap().is_here);
 }
 
 /// Another program can write to a budget as SQLite does it. Kanz did not make that change, so it does

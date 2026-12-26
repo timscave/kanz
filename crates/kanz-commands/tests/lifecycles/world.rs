@@ -354,16 +354,18 @@ impl World {
         assert_eq!(page.snapshot(), self.commands.budget().snapshot());
     }
 
-    /// Somebody touches `kanz.db`, and then somebody writes, asks or stops Kanz. Kanz may start again for
-    /// it, and it has everything then. Nothing is taken away.
+    /// Somebody touches `kanz.db`, and then somebody asks, writes or stops Kanz. Nobody is told, and nothing is
+    /// taken away.
     pub fn touched(self, how: Touch, then: u8) -> Self {
         let kept = self.commands.budget().snapshot().facts();
-        let path = self.folder.path().join("kanz.db");
+        let folder = self.folder.path();
         if TELLS.get() {
             eprintln!("somebody touches kanz.db: {how:?}, {then}");
         }
-        how.does(&path);
+        how.does(&folder.join("kanz.db"));
+        let backups = folder.join("backups");
         let answer = match then % 4 {
+            // Whatever comes next is the first to find out.
             0 => Ok(()),
             1 => self.commands.needs_a_budget(),
             2 => (self.commands)
@@ -376,37 +378,44 @@ impl World {
                     .map(drop)
             }
         };
-        let is_noticed = answer.is_err_and(|why| why.code == Code::NoBudget);
-        let is_seen = matches!(how, Touch::Now | Touch::Copied) && !then.is_multiple_of(4);
-        assert_eq!(is_noticed, is_seen);
+        if let Err(why) = answer {
+            assert_ne!(why.code, Code::NoBudget, "{why:?}");
+        }
+        let world = match then {
+            ..128 => self,
+            128.. => self.opened_again(then < 192),
+        };
+        let left = fs::read_dir(backups);
+        let left: Vec<_> = (left.into_iter().flatten())
+            .map(|one| one.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("replaced-"))
+            .collect();
+        assert_eq!(left, Vec::<String>::new(), "nothing is taken away");
+        let budget = world.commands.budget().snapshot().facts();
+        assert_eq!(budget, kept, "nothing is lost");
+        world.sound();
+        world
+    }
+
+    /// Kanz stops and starts again.
+    fn opened_again(self, is_closed: bool) -> Self {
         let Self {
             commands,
             balanced,
             folder,
             ..
         } = self;
-        let commands = match then {
-            128.. => commands.close().open().unwrap(),
-            _ => {
-                let again = commands.to_open_again();
-                drop(commands);
-                again.open().unwrap()
-            }
+        let commands = if is_closed {
+            commands.close().open().unwrap()
+        } else {
+            let again = commands.to_open_again();
+            drop(commands);
+            again.open().unwrap()
         };
-        let left = fs::read_dir(folder.path().join("backups"));
-        let left: Vec<_> = (left.into_iter().flatten())
-            .map(|one| one.unwrap().file_name().into_string().unwrap())
-            .filter(|name| name.starts_with("replaced-"))
-            .collect();
-        assert_eq!(left, Vec::<String>::new(), "nothing is taken away");
-        let world = Self {
+        Self {
             balanced,
             ..Self::with(commands, folder)
-        };
-        let budget = world.commands.budget().snapshot().facts();
-        assert_eq!(budget, kept, "nothing is lost");
-        world.sound();
-        world
+        }
     }
 
     /// The changes that were applied, undone or redone since this was last asked, in order.

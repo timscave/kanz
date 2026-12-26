@@ -195,9 +195,12 @@ impl Commands {
         let mut input = asked.input.clone();
         let envelope = Envelope::take(&mut input)?;
         if envelope.key().is_some() {
-            let store = self.store_for(asked.caller.who)?;
+            let mut store = self.store_for(asked.caller.who)?;
             let request = request(asked.operation.name(), &input);
-            if let Some(before) = self.before(&store, &envelope, &request, false)? {
+            let before = self.steadily(&mut store, |store| {
+                self.before(store, &envelope, &request, false)
+            });
+            if let Some(before) = before? {
                 return Ok(Some(before.into()));
             }
         }
@@ -217,9 +220,22 @@ impl Commands {
         let mut input = asked.input.clone();
         let envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, asked.caller.who)?;
-        let request = request(asked.operation.name(), &input);
-        let store = self.store_for(asked.caller.who)?;
-        if let Some(before) = self.before(&store, &envelope, &request, true)? {
+        let mut store = self.store_for(asked.caller.who)?;
+        self.steadily(&mut store, |store| {
+            self.queue_in(store, asked, &envelope, &input, main)
+        })
+    }
+
+    fn queue_in(
+        &self,
+        store: &Store,
+        asked: &Asked,
+        envelope: &Envelope,
+        input: &Value,
+        main: Option<&Main>,
+    ) -> Result<Option<Found>, Problem> {
+        let request = request(asked.operation.name(), input);
+        if let Some(before) = self.before(store, envelope, &request, true)? {
             return Ok(Some(before.into()));
         }
         if asked.caller.who.is_a_device() {
@@ -231,19 +247,18 @@ impl Commands {
         self.is_for_this(&asked.history)?;
         let version = store.budget().version;
         kanz_ops::is_a_version(envelope.based_on, version)?;
-        let key = self.key_of(&envelope);
         let write = Write {
             operation: asked.operation,
             request,
-            key,
-            envelope,
+            key: self.key_of(envelope),
+            envelope: envelope.clone(),
             caller: asked.caller,
             now: self.clock().now(),
-            made: self.made_here(&store, main.map(|main| main.day))?,
+            made: self.made_here(store, main.map(|main| main.day))?,
             is_counted: false,
             names_it: true,
         };
-        let worked = self.work_out(&store, version, &write, input)?;
+        let worked = self.work_out(store, version, &write, input.clone())?;
         let Write { key, made, .. } = &write;
         let row = Queued {
             key: key.clone().unwrap_or_default(),
@@ -328,10 +343,18 @@ impl Commands {
         asked: Option<&Asked>,
         main: Option<&Main>,
     ) -> Result<Next, Problem> {
-        let store = match asked {
-            Some(asked) => self.store_for(asked.caller.who)?,
-            None => self.store_for(Who::Owner)?,
-        };
+        let who = asked.map_or(Who::Owner, |asked| asked.caller.who);
+        let mut store = self.store_for(who)?;
+        self.steadily(&mut store, |store| self.next_in(store, id, asked, main))
+    }
+
+    fn next_in(
+        &self,
+        store: &Store,
+        id: Id,
+        asked: Option<&Asked>,
+        main: Option<&Main>,
+    ) -> Result<Next, Problem> {
         if !self.still_follows(main)? {
             return Ok(Next::Another);
         }
@@ -339,7 +362,7 @@ impl Commands {
         let Some(row) = machine().queued(id).map_err(problem)? else {
             return Ok(Next::Over);
         };
-        if !row.state.waits() || self.is_here(&store, &row)? {
+        if !row.state.waits() || self.is_here(store, &row)? {
             return Ok(Next::Over);
         }
         let version = store.budget().version;
@@ -354,12 +377,12 @@ impl Commands {
             at: Some(row.made_at),
             on: row.made_on,
         };
-        let made = self.made_there(&store, made, main.map(|main| main.day))?;
+        let made = self.made_there(store, made, main.map(|main| main.day))?;
         if let Some(asked) = asked {
             if row.did.based_on != version {
-                self.check_again(&store, &row, asked, made, input.clone())?;
+                self.check_again(store, &row, asked, made, input.clone())?;
             }
-        } else if !self.still_fits(&store, &row, operation, made, input.clone())? {
+        } else if !self.still_fits(store, &row, operation, made, input.clone())? {
             return Ok(Next::Over);
         }
         machine().mark_sent(id).map_err(problem)?;
@@ -704,7 +727,8 @@ impl Commands {
         if self.role() != Role::Main || !self.has_a_budget() {
             return Ok(());
         }
-        self.make_all(&mut *self.opened()?)
+        let mut store = self.opened()?;
+        self.steadily(&mut store, |store| self.make_all(store))
     }
 
     pub(crate) fn make_all(&self, store: &mut Store) -> Result<(), Problem> {

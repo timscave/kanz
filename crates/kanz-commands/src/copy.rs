@@ -254,11 +254,7 @@ impl Commands {
     pub fn file_to_send(&self) -> Result<ToSend, Problem> {
         self.is_main_server()?;
         let _alone = held(&self.sending);
-        self.needs_a_budget()?;
-        let made = to_send(self.path()).map_err(problem);
-        // It may be of another file by now.
-        self.needs_a_budget()?;
-        made
+        self.read_in_place(|| to_send(self.path()).map_err(problem))
     }
 }
 

@@ -267,14 +267,16 @@ impl Store {
 
     /// Leaves the file alone, with nothing beside it, and closes it.
     pub fn close(mut self) -> Result<()> {
-        if self.place.look() != Found::AsLeft {
-            return self.leave(&since_1970()).map(drop);
+        if self.leave(&since_1970())?.is_some() {
+            return Ok(());
         }
         let is_the_budget = self
             .path
             .file_name()
             .is_some_and(|name| name == BUDGET_FILE);
         Place::watches_no_more(&mut self.connection)?;
+        // What is written from here on is no surprise.
+        self.has_let_go();
         step_in_the_commit(
             &mut self.connection,
             is_the_budget.then_some("in the middle of closing the budget"),
@@ -286,19 +288,27 @@ impl Store {
             .map_err(|(_, error)| StoreError::from(error))
     }
 
-    /// Lets go of a file that is not as it was left. Nothing is written there any more, and a log that does
-    /// not belong to the file goes away from it: see `Place::settles_the_log`.
+    /// Lets go of a file that has another budget by now, or none. Nothing is written there any more, and a log
+    /// that does not belong to the file goes away from it: see `Place::settles_the_log`.
     ///
     /// When the file has lost its name, what is open is all there is of it. It goes into `backups/`, and
     /// that is what comes back.
     ///
-    /// When this fails the budget stays open, and it can be asked again.
-    pub fn leave(&mut self, when: &str) -> Result<Kept> {
-        schema::keep_the_log(&self.connection, true)?;
-        let (what, whole) = match self.place.look() {
-            Found::AsLeft => return Ok(Kept::default()),
-            Found::Written => match self.place.at_rest(|| self.is_in_the_file()) {
-                Ok(true) => (What::Same, Ok(None)),
+    /// Nothing when the file has this very budget, also when somebody touched it or wrote the same into it.
+    /// The budget goes on then. When this fails it stays open, and can be asked again.
+    pub fn leave(&mut self, when: &str) -> Result<Option<Kept>> {
+        let found = self.place.look();
+        if found != Found::AsLeft {
+            schema::keep_the_log(&self.connection, true)?;
+        }
+        let (what, whole) = match found {
+            Found::AsLeft => return Ok(None),
+            Found::Written if self.place.has_lost_its_log() => {
+                let whole = self.place.at_rest(|| self.keeps_without_its_log(when));
+                (What::Other, whole.map(|(whole, _)| whole))
+            }
+            Found::Written => match self.goes_on() {
+                Ok(true) => return Ok(None),
                 Ok(false) => (What::Other, Ok(None)),
                 Err(error) => (What::Unknown, Err(error)),
             },
@@ -331,8 +341,54 @@ impl Store {
         if whole.is_some() && log == Log::Ours {
             let _ = schema::move_the_log(&self.connection);
         }
+        self.has_let_go();
+        Ok(Some(Kept { whole, log: is_at }))
+    }
+
+    /// Nothing that happens to the file concerns this one any more.
+    fn has_let_go(&mut self) {
         self.place = Arc::new(Place::of(Path::new("")));
-        Ok(Kept { whole, log: is_at })
+    }
+
+    /// Keeps all of a budget whose log was removed, when it can still be read from here. It cannot when
+    /// somebody wrote other pages into the file.
+    fn keeps_without_its_log(&self, when: &str) -> Result<Option<PathBuf>> {
+        // What was mapped may not be there any more.
+        self.connection.pragma_update(None, "mmap_size", 0)?;
+        let whole = match machine::keep_open(&self.connection, &self.path, when) {
+            Err(error) if error.is_damage() => return Ok(None),
+            whole => whole?,
+        };
+        if self.is_whole_in(&whole)? {
+            return Ok(Some(whole));
+        }
+        machine::remove(&whole)?;
+        Ok(None)
+    }
+
+    /// Opens the file again when it has this very budget, as a start does it. What the connection from before
+    /// remembers may be of a file with other pages.
+    fn goes_on(&mut self) -> Result<bool> {
+        let (is_the_same, now) = self.place.at_rest(|| self.is_in_the_file())?;
+        if !is_the_same {
+            return Ok(false);
+        }
+        let connection = self.place.opens_again(now, || {
+            let mut connection = schema::open_writer(&self.path, Opening::default())?;
+            schema::keep_the_log(&connection, false)?;
+            // The log is of the pages from before too.
+            schema::move_the_log(&connection)?;
+            match self.place.whose_log() {
+                Log::Empty => {}
+                _ => return Err(place::still_in_use()),
+            }
+            self.place.watches(&mut connection)?;
+            Ok(connection)
+        })?;
+        let mut before = std::mem::replace(&mut self.connection, connection);
+        // It is not the last one, so it writes nothing as it closes.
+        Place::watches_no_more(&mut before)?;
+        Ok(true)
     }
 
     /// Whether the file, with the log beside it, has this very budget and adds up: that is what the next
@@ -345,19 +401,36 @@ impl Store {
         {
             return Ok(false);
         }
-        match self.place.holds_the_log(|| twice(|| self.says_the_same())) {
+        self.place.holds_the_log(|| {
+            Ok(schema::says_it_has_a_log(&self.path)? && self.is_whole_in(&self.path)?)
+        })
+    }
+
+    /// Whether a file has this very budget and adds up. It is read by a connection of its own: what this one
+    /// remembers says nothing of it.
+    fn is_whole_in(&self, path: &Path) -> Result<bool> {
+        match twice(|| self.says_the_same(path)) {
             Err(error) if error.is_damage() => Ok(false),
             said => said,
         }
     }
 
-    /// The file is read by a connection of its own: what this one remembers says nothing of it.
-    fn says_the_same(&self) -> Result<bool> {
+    fn says_the_same(&self, path: &Path) -> Result<bool> {
         let mut there = Self::nowhere()?;
-        there.connection = schema::open_to_compare(&self.path)?;
-        let budget = Budget::from(records::load(&there.connection)?);
-        let mut differ = check::differences(&budget, &self.budget);
-        Ok(differ.next().is_none() && there.check()?.problems.is_empty())
+        there.connection = schema::open_to_compare(path)?;
+        let is_of_this = "SELECT identity = ?1 AND replaced = ?2 FROM budget";
+        let is_of_this =
+            there
+                .connection
+                .query_row(is_of_this, (&self.identity, self.replaced), |row| {
+                    row.get(0)
+                })?;
+        there.budget = Arc::new(Budget::from(records::load(&there.connection)?));
+        let mut differ = check::differences(&there.budget, &self.budget);
+        Ok(is_of_this
+            && schema::file_version(&there.connection)? == FILE_VERSION
+            && differ.next().is_none()
+            && there.check()?.problems.is_empty())
     }
 
     pub fn path(&self) -> &Path {
@@ -503,9 +576,7 @@ impl Store {
 impl Drop for Store {
     /// SQLite would put its log into the file as it closes, whosever it is.
     fn drop(&mut self) {
-        if self.place.look() != Found::AsLeft {
-            let _ = self.leave(&since_1970());
-        }
+        let _ = self.leave(&since_1970());
     }
 }
 

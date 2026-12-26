@@ -1468,7 +1468,7 @@ happen are in the table with what is done should they come all the same.
 | `connected` | `fault` | `connected` | It is sent again. The third time it is as `refused` |
 | `connected` | `full` | `needs_attention` | A change that is not in the queue is refused. When one is on its way, as for `silent`, without the next try. When it is the disk here that is full, its caller is told `queued` all the same |
 | `connected` | `unable` | `needs_attention` | As for `silent`, without the next try. A change that cannot be written to the queue is refused |
-| `connected` | `able` | `connected` | Nothing |
+| `connected` | `able` | `connected` | Cannot happen: it comes from an `offline.db`, and with one of those the copy is `syncing`. Nothing |
 | `connected` | `empty` | `connected` | Cannot happen: with an `offline.db` it is `syncing`. It is left |
 | `connected` | `done` | `connected` | Nothing |
 | `connected` | `ahead` | `syncing` | What waits is sent, and the server swaps to `kanz.db` after it (R48) |
@@ -1494,7 +1494,7 @@ happen are in the table with what is done should they come all the same.
 | `syncing` | `able` | `syncing` | Nothing |
 | `syncing` | `empty` | `syncing` | The server swaps to `kanz.db` and deletes `offline.db`, unless something came in meanwhile. The queue is looked at again (R48) |
 | `syncing` | `done` | `connected` | The changes that wait for their turn go on |
-| `syncing` | `ahead` | `syncing` | Nothing. It is under way |
+| `syncing` | `ahead` | `syncing` | Cannot happen: only a `connected` copy looks for it. Nothing, since it is under way |
 | `syncing` | `mine` | `syncing` | The rows go to the end of the queue. If there is an `offline.db`, it is made again |
 | `syncing` | `theirs` | `syncing` | The rows are dropped. If there is an `offline.db`, it is made again |
 | `syncing` | `connect` | `syncing` | It starts again with the new main server |
@@ -1517,7 +1517,7 @@ happen are in the table with what is done should they come all the same.
 | `offline` | `able` | `offline` | Nothing |
 | `offline` | `empty` | `offline` | Cannot happen without hello. It is left |
 | `offline` | `done` | `offline` | Cannot happen without hello. It is left |
-| `offline` | `ahead` | `offline` | Nothing. It ends once hello fits |
+| `offline` | `ahead` | `offline` | Cannot happen, as for `syncing`. Nothing, since it ends once hello fits |
 | `offline` | `mine` | `offline` | The rows go to the end of the queue. `offline.db` is made, or made again |
 | `offline` | `theirs` | `offline` | The rows are dropped. `offline.db` is made again |
 | `offline` | `connect` | `syncing` | It starts with the new main server |
@@ -1540,7 +1540,7 @@ happen are in the table with what is done should they come all the same.
 | `needs_attention` | `able` | `offline` | After `disk_full` here and after `unable`, which are over. A try comes in a second. Every other reason stays |
 | `needs_attention` | `empty` | `needs_attention` | Cannot happen without hello. It is left |
 | `needs_attention` | `done` | `needs_attention` | Cannot happen without hello. It is left |
-| `needs_attention` | `ahead` | `needs_attention` | As from `offline` |
+| `needs_attention` | `ahead` | `needs_attention` | Cannot happen, as for `syncing`. Nothing |
 | `needs_attention` | `mine` | `needs_attention` | As from `offline` |
 | `needs_attention` | `theirs` | `needs_attention` | As from `offline` |
 | `needs_attention` | `connect` | `syncing` | It starts with the new main server |
@@ -1908,7 +1908,8 @@ their queues.
   `queue.db`. For R4 and R10 `kanz-store` has a switch that only a test can call. A release has none, and
   does not compile with one (`crates/kanz-api/tests/timing.rs`).
 - The runs count how often each row of the table was taken, and fail when the table says that it cannot
-  happen. 10 000 runs have to come to every row. `moves.rs` names the rows that wait for an issue.
+  happen. Some rows are so rare that thousands of runs miss them, so `rows.rs` has a short run for each kind of
+  row, and together they come to every row that can happen.
 
 These rules are held by other tests, and the random runs do not look at them, or only by the way:
 

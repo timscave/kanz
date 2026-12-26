@@ -190,12 +190,13 @@ impl Commands {
         }
     }
 
-    /// Who this is. `last` is what the copy has, and nothing when it never had a budget. No header is
-    /// a reason to refuse it: this is how a copy finds out what is wrong.
-    pub fn hello(
+    /// Who this is. `had` is what the copy had: the last version of its budget file, and a later one that it knows
+    /// of when that file is an older one. Nothing when it never had a budget. No header is a reason to refuse it:
+    /// this is how a copy finds out what is wrong.
+    pub fn hello<'a>(
         &self,
         says: &CopySays,
-        last: Option<&Last>,
+        had: impl IntoIterator<Item = &'a Last>,
         told: impl FnOnce(),
     ) -> Result<Hello, Problem> {
         self.hear(says, told)?;
@@ -206,10 +207,7 @@ impl Commands {
         let standing = self.standing()?;
         // Nobody can have the version of an `offline.db`.
         let (version, known) = self.confirmed().reading(|reading| {
-            let known = match last {
-                Some(last) => begins_with(reading.sql, last)?,
-                None => true,
-            };
+            let known = has_all(reading.sql, had)?;
             Ok((reading.context.budget.version, known))
         })?;
         let now = self.clock().now();
@@ -228,14 +226,12 @@ impl Commands {
         })
     }
 
-    /// Refuses to send the log to a copy whose history is not the beginning of this one.
-    pub fn may_follow(&self, last: Option<&Last>) -> Result<(), Problem> {
+    /// Refuses to send the log to a copy whose history is not the beginning of this one. `had` is as for hello.
+    pub fn may_follow<'a>(&self, had: impl IntoIterator<Item = &'a Last>) -> Result<(), Problem> {
         self.is_main_server()?;
-        let Some(last) = last else { return Ok(()) };
-        if self.reading(|reading| begins_with(reading.sql, last))? {
-            Ok(())
-        } else {
-            Err(replaced())
+        match self.reading(|reading| has_all(reading.sql, had))? {
+            true => Ok(()),
+            false => Err(replaced()),
         }
     }
 
@@ -257,6 +253,19 @@ impl Commands {
         let _alone = held(&self.sending);
         to_send(self.path()).map_err(problem)
     }
+}
+
+/// Whether the history here has each of these versions.
+fn has_all<'a>(
+    sql: &rusqlite::Connection,
+    had: impl IntoIterator<Item = &'a Last>,
+) -> Result<bool, Problem> {
+    for one in had {
+        if !begins_with(sql, one)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn begins_with(sql: &rusqlite::Connection, last: &Last) -> Result<bool, Problem> {

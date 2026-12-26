@@ -331,12 +331,15 @@ pub(crate) fn pair(sql: &Connection, budget: &Connection, key: &str, version: u6
     Ok(())
 }
 
-/// No number of the history that was here means anything in the one that comes (R44). A budget that was
-/// made from the old one is compared from the beginning.
-pub(crate) fn undo_the_pairs(sql: &Connection) -> Result<()> {
+/// No number that was given after the version `common` means anything in the history that comes (R44). A budget
+/// that was made from the old one is compared from the beginning.
+pub(crate) fn undo_the_pairs(sql: &Connection, common: i64) -> Result<()> {
     sql.execute(
-        "UPDATE numbers SET real = iif(kind = ?1, 0, NULL), since = NULL WHERE real IS NOT NULL",
-        [VERSION],
+        "UPDATE numbers SET real = iif(kind = ?1, 0, NULL), since = NULL
+         WHERE real IS NOT NULL
+             AND iif(kind = ?1, real,
+                 coalesce(since, (SELECT version FROM queue WHERE queue.key = numbers.key), 0)) > ?2",
+        params![VERSION, common],
     )?;
     Ok(())
 }

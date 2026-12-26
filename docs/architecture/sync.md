@@ -518,9 +518,10 @@ is closed. It is sent again like one that was not answered, and never counts as 
   [Joining](#joining-a-main-server)).
 - `current` is false on a machine that knows it was replaced, and on one that is itself a copy.
 - `known` says whether this machine has that stamp at that version, so whether its history begins
-  with the one of the copy (R6). The copy sends the version and the stamp of its `kanz.db`, or those
-  in `queue.db` when `kanz.db` is lost. When it never had one it leaves the two out, and `known` is
-  true.
+  with the one of the copy (R6). The copy sends the version and the stamp of its `kanz.db`. When
+  `queue.db` has a later one, because `kanz.db` is older than what it had or is lost, it adds
+  `&known=851&known_stamp=77b0…` (R10), and `known` is true only when both are in the history here. A
+  copy that never had a budget sends none of the four, and `known` is true.
 - `file` is the version of the file, the number of its last migration. A copy that has to download
   counts a higher one than its own as another format, because it could not open the file.
 - `version` is 0 for a budget that was not started. A copy that sends version 0 needs no stamp, and
@@ -574,6 +575,9 @@ changes too is several applications, and the last one has the key.
 itself. `effect`, `input`, `before` and `after` are the bytes that the file has. `format` is null for
 what has no input, and 0 for an input that is not exact.
 
+A copy whose `kanz.db` is older than what it had adds `known` and `known_stamp` here as for hello. A stamp
+that is not in the history here is refused with `replaced`, for the one as for the other.
+
 The log ends when another file is served, when the machine hears that it was replaced, when the device
 is revoked and when the server stops. The copy then says hello again, and goes on after the last
 version it has.
@@ -606,7 +610,9 @@ device with many logs can make the others wait for a moment, and keeps no place 
   One that does not fit leaves those before it, and nothing of its own. Everybody reads the budget of the
   last one once all of them are on the disk, and is told of each in its order. When they do not get there
   the budget is the one of before, and nobody hears of it. After a crash `queue.db` can be up to 64 versions
-  ahead of `kanz.db`: the log goes on after the version that `kanz.db` has.
+  ahead of `kanz.db`: the log goes on after the version that `kanz.db` has. So it is when somebody puts an older
+  file there. The later version stays in `queue.db` until `kanz.db` is past it, since what waits may have been
+  made on it.
 - **R11.** A budget made from the log alone is the one the file has, and so is every other table. The
   connected app that asked is in neither. This goes for a budget that began with 0.1.0 or 0.2.0 too.
   `Store::accept` writes an application as R10 says.
@@ -1223,7 +1229,16 @@ finds what only it has.
   since that would make it a second main server by accident. It becomes a copy with `kanz connect`,
   or the main server again with `kanz promote`.
 - **R42.** A copy goes on when hello says `known`, and takes over a higher count. Otherwise it needs
-  attention, also when the count is the same.
+  attention, also when the count is the same. Hello names the version of `kanz.db`, and the one of `queue.db`
+  when that is later (R10). **The main server has to know both.** It may have taken the later one back and
+  given its number to something else, which nobody here has seen. And the file can be from the history
+  before: somebody puts back the one that a join left in `backups/`, and only the later version is of the
+  history that the main server has now. When both are known the log goes on after the version of `kanz.db` by
+  itself. The log is asked for with both, since a backup can be restored there after hello. Joining goes by
+  both too, in its hello and in the file that comes.
+  - **A log that is refused with `replaced` is never silence.** The copy says hello again at once, and most
+    often that says what changed. When it says that all is well and the log is refused once more, the copy
+    needs attention with `replaced`.
 - **R43.** A main server makes every change that is `queued` or `sent` in its `queue.db`, in order,
   with their keys and by the same rules. Each is marked `sent` first, as on a copy. It does so at
   each start, when it was a copy before, when a conflict was settled, and when a change that others
@@ -1410,7 +1425,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 |---|---|
 | `try` | It is time to try again, the computer woke up, or `sync_now` was asked |
 | `fits` | hello was answered: this budget, this format, `current` and `known` |
-| `unfit` | hello was answered, and one of these is not so. When the log or a write is refused for one of them, the connection counts as broken, and hello says what it is |
+| `unfit` | hello was answered, and one of these is not so. When the log or a write is refused for one of them, the connection counts as broken, and hello says what it is. A log that is refused with `replaced` twice in a row is `unfit` too, whatever hello said (R42), and so is a file that is refused with it |
 | `unauthorized` | Anything was answered with 401, in the words of Kanz |
 | `silent` | For 3 seconds nothing came: no beat, or no answer to hello or to a change, or hello was answered with something else than Kanz answers, or anything was answered with `busy`. A connection that broke is made again within them, with hello first, and nobody is told of it. It waits a quarter of a second before each. The fourth log in a row that ends before it said anything whole, a change or a beat, counts as `silent` too |
 | `record` | The log brought a change, and it is the next one |
@@ -1756,6 +1771,11 @@ After a crash before the end of 4 the machine is what it was. After it, the next
 `disconnect_main` is one transaction too: the address and the token go. The server then makes what is
 `queued` or `sent` on `kanz.db` (R43) before it serves it. Without a `kanz.db` that can be read it is
 refused, as `kanz promote` is.
+
+When `kanz.db` is older than what the machine had (R10), it never gets the rest now, and gives those numbers
+to something else. So the same transaction sets aside what waits and was made on a later version, with
+`unreadable`, and undoes each pair in `numbers` from after the version of `kanz.db` (R44). This goes for the
+versions of an `offline.db` too, so a form that was opened there is compared from the beginning.
 
 ## Making a copy the main server
 

@@ -39,6 +39,8 @@ const REPLACED: &str = "replaced-";
 const QUEUE: &str = "queue.db";
 /// What such a name has beside that until the file is whole.
 const MAKING: &str = ".making";
+/// Before every version. Nobody looks yet for the last one that two histories have together (#126).
+const NOTHING: i64 = -1;
 
 /// The file of this machine, open.
 pub struct Machine {
@@ -751,11 +753,12 @@ impl Machine {
     }
 
     /// Notes the last version that a copy is about to have, before `kanz.db` gets it. So it is known
-    /// when that file is lost, and what the main server says of it (R10).
+    /// when that file is lost, and what the main server says of it (R10). A later one stays: an older
+    /// `kanz.db` gets from the log what this machine had before, and what waits here was made on that.
     pub fn comes_to(&self, joined: &str, last: &Last) -> Result<()> {
         self.set_for(
             joined,
-            "version = ?1, stamp = ?2",
+            "stamp = iif(version > ?1, stamp, ?2), version = max(version, ?1)",
             &[&log::number(last.version), &last.stamp],
         )?;
         step("the last version is in queue.db");
@@ -793,8 +796,12 @@ impl Machine {
     /// meanwhile.
     pub fn leave(&self, store: &mut Store, at: i64, did: &str) -> Result<()> {
         self.catch_up()?;
+        let version = log::number(store.budget().version);
         self.with(|sql| {
             let all = sql.unchecked_transaction()?;
+            // An older file never gets the rest now, and gives those numbers to something else.
+            queue::lose_the_numbers(&all, version)?;
+            undo_the_pairs(&all, version)?;
             all.execute(
                 "UPDATE machine SET main_address = NULL, main_token = NULL, joined = NULL,
                      version = 0, stamp = NULL, synced_at = NULL",
@@ -950,8 +957,8 @@ impl Machine {
             if !same_budget {
                 queue::empty(&all)?;
             } else if !by.same_history {
-                queue::lose_the_numbers(&all)?;
-                undo_the_pairs(&all)?;
+                queue::lose_the_numbers(&all, NOTHING)?;
+                undo_the_pairs(&all, NOTHING)?;
             }
             // The right sides see the row from before: `budget` there is the one that goes.
             all.execute(

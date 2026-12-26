@@ -691,14 +691,14 @@ impl Machine {
 }
 
 /// The history here is replaced by another one of the same budget, where a number may stand for another
-/// record (R44). So what still has its input means nothing any more, and is never sent.
-pub(crate) fn lose_the_numbers(sql: &Connection) -> Result<()> {
+/// record (R44). So what was made on a version after `common` means nothing any more, and is never sent.
+pub(crate) fn lose_the_numbers(sql: &Connection, common: i64) -> Result<()> {
     sql.execute(
         "UPDATE queue SET state = iif(state = 'dropped', state, 'conflict'), why = 'unreadable',
              problem = NULL, for_its_format = 0,
              until = coalesce(until, (SELECT max(position) FROM queue))
-         WHERE input IS NOT NULL",
-        [],
+         WHERE input IS NOT NULL AND based_on > ?1",
+        [common],
     )?;
     Ok(())
 }

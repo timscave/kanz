@@ -783,10 +783,6 @@ impl World {
         }
         self.writes += 1;
         let (day, is_copy) = (machine.clock.now().today, knows.is_copy());
-        let there = match knows.is_copy() {
-            true => self.net.heard_day(asked.who),
-            false => Some(day),
-        };
         let had_it = !asked.sent.is_empty() && machine.keys().contains(&asked.full);
         let opened = asked.says_it.then(|| asked.look.opened.clone());
         let answer = machine.asks(
@@ -808,7 +804,6 @@ impl World {
             is_copy,
             was_replaced: !is_copy && knows.seen > knows.replaced,
             day,
-            there,
             told: None,
             answer: None,
         });
@@ -1200,6 +1195,7 @@ impl World {
         }
         let knows: Vec<_> = self.machines.iter().map(Machine::knows).collect();
         self.ledger.made_on = self.net.made_on();
+        self.ledger.heard_days = self.net.heard_days();
         for who in [main, OTHER] {
             if self.machines[who].runs() {
                 let budget = knows[who].as_ref().unwrap().budget.clone().unwrap();

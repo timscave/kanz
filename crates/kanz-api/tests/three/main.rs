@@ -32,8 +32,22 @@ mod steps;
 mod stories;
 mod world;
 
+use judge::Why;
 use runs::{All, How, LONG, apart, many, number};
 use steps::{at_once, steps};
+
+/// So much has to come of every hundred runs. Otherwise most of what is held in the end was about nothing.
+fn comes_to(all: &All, least: &[(&str, u64)]) {
+    for (what, least) in least {
+        let many = all.reached.told.get(*what).copied().unwrap_or(0);
+        let is_enough = u64::from(many) * 100 >= least * all.runs;
+        assert!(
+            all.runs < 100 || is_enough,
+            "only {many} times in {} runs: {what}",
+            all.runs
+        );
+    }
+}
 
 /// Holds the moves between the states against the table in `sync.md`, and says how often each was taken.
 fn is_the_table(all: &All) -> moves::Count {
@@ -53,9 +67,29 @@ fn three_servers_have_the_same_in_the_end() {
         return;
     };
     let count = is_the_table(&all);
+    comes_to(
+        &all,
+        &[
+            ("a copy says: Saved", 80),
+            ("a copy says: Queued", 10),
+            ("a main server says: Saved", 70),
+        ],
+    );
     // Some are rare, so only many runs come to all of them.
     if all.runs >= LONG {
         assert!(count.missing.is_empty(), "never: {:?}", count.missing);
+        let judged = [
+            Why::NothingToDo,
+            Why::Changed,
+            Why::Refused,
+            Why::Unreadable,
+        ];
+        for why in judged {
+            let what = format!("a change is not made, {why:?}");
+            assert!(all.reached.judged.contains_key(&what), "never: {what}");
+        }
+        let replaced = "a main server says: refused, Replaced";
+        assert!(all.reached.told.contains_key(replaced), "never: {replaced}");
     }
 }
 
@@ -67,6 +101,7 @@ fn one_copy_goes_on_in_any_order() {
         return;
     };
     is_the_table(&all);
+    comes_to(&all, &[("a copy says: Saved", 90)]);
     let mut never = net::MEETS.to_vec();
     never.retain(|one| !all.reached.meets.contains_key(one));
     assert!(all.runs < 100 || never.is_empty(), "never: {never:?}");

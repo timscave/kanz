@@ -204,9 +204,9 @@ struct Inner {
     meets: BTreeMap<&'static str, u32>,
     /// What the machines said by themselves and was found to be true.
     judged: BTreeMap<String, u32>,
-    /// The day it was at the main server of each copy when that one last said hello. No time goes by in a
-    /// run while the days do, so a copy cannot know better.
-    heard_day: [Option<Date>; MACHINES],
+    /// Which copy heard which day at its main server, each time that one said hello, and when. No time goes
+    /// by in a run while the days do, so a copy cannot know better.
+    heard_days: Vec<(usize, u32, Date)>,
     /// How often a step did what it says.
     done: BTreeMap<&'static str, u32>,
     /// The first answers.
@@ -574,8 +574,8 @@ impl Net {
         (ended, std::mem::replace(&mut inner.settled, settled))
     }
 
-    pub fn heard_day(&self, who: usize) -> Option<Date> {
-        self.inner().heard_day[who]
+    pub fn heard_days(&self) -> Vec<(usize, u32, Date)> {
+        self.inner().heard_days.clone()
     }
 
     /// A step did what it says.
@@ -1158,7 +1158,8 @@ impl Connection {
             let mut refused = None;
             if kind == Kind::Hello {
                 let today = there.clock.now().today;
-                self.net.inner().heard_day[self.from.who] = Some(today);
+                let one = (self.from.who, self.net.tick(), today);
+                self.net.inner().heard_days.push(one);
             }
             if kind == Kind::Change {
                 answer.extend(&part[..read]);

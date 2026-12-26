@@ -100,9 +100,8 @@ pub struct Sent {
     pub is_copy: bool,
     /// Whether it was a main server that another one had taken the place of.
     pub was_replaced: bool,
-    /// The day it was there, and the one it was at the main server when that one last said hello.
+    /// The day it was there.
     pub day: Date,
-    pub there: Option<Date>,
     /// What was told, and when.
     pub told: Option<(u32, Told)>,
     /// The whole answer.
@@ -228,6 +227,8 @@ pub struct Ledger {
     pub was_gone: BTreeSet<(String, String)>,
     /// The changes that were not made, and rightly.
     pub judged: BTreeSet<(String, Why)>,
+    /// See [`crate::net::Net::heard_days`].
+    pub heard_days: Vec<(usize, u32, Date)>,
     /// Which version each change was made on that went to a queue, by its key.
     pub made_on: BTreeMap<String, u64>,
 }
@@ -331,7 +332,7 @@ impl Ledger {
             self.is_told_the_same(asked, end)?;
             asked.is_made_by_no_other()?;
             if let Some(one) = one {
-                asked.keeps_its_day(one)?;
+                asked.keeps_its_day(one, &self.heard_days)?;
                 asked.is_of_its_history(end)?;
                 asked.means_the_same(one, &made, end)?;
                 asked.replaced_nothing_unseen(one, row, end)?;
@@ -480,11 +481,18 @@ impl Asked {
 
     /// R19: a change keeps the day it was made on. One that would be wrong at the main server gets the
     /// day of that one.
-    fn keeps_its_day(&self, one: &Logged) -> Result<(), Failure> {
+    fn keeps_its_day(&self, one: &Logged, heard: &[(usize, u32, Date)]) -> Result<(), Failure> {
         let Some(made_on) = one.made_on else {
             return Ok(());
         };
-        let is_far = |one: &Sent| one.there.is_none_or(|there| days(one.day, there) > 2);
+        // What the copy knew of the day there from when it was asked until it was sent.
+        let is_far = |one: &Sent| {
+            let heard = heard.iter().filter(|(who, ..)| *who == self.who);
+            let first = heard.clone().rfind(|(_, at, _)| *at < one.at);
+            let more = heard.filter(|(_, at, _)| *at > one.at);
+            let mut all = first.into_iter().chain(more);
+            all.any(|(.., there)| days(one.day, *there) > 2)
+        };
         // The day may have changed while it was on its way, and a retry may be the one that was made.
         let may_be = |one: &Sent| made_on == one.day || made_on == one.day.plus_days(1).unwrap();
         if self.sent.iter().any(|one| is_far(one) || may_be(one)) {

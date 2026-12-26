@@ -130,6 +130,15 @@ impl Two {
         self.here = Some(open(&self.path, self.limits));
     }
 
+    /// The queue begins empty, as after another budget was here. The log has what was made.
+    fn forget(&mut self) {
+        drop(self.here.take());
+        let sql = rusqlite::Connection::open(self.path.with_file_name("queue.db")).unwrap();
+        sql.execute("DELETE FROM queue", []).unwrap();
+        drop(sql);
+        self.here = Some(open(&self.path, self.limits));
+    }
+
     fn asks(&self, name: &str, input: Value) -> Asked {
         asked(self.here(), name, input, Caller::OWNER)
     }
@@ -411,6 +420,118 @@ fn a_retry_gets_the_first_answer() {
     late.input["idempotency_key"] = json!("new");
     assert_eq!(two.here().queue(&late, None).unwrap_err().code, Code::Stale);
     assert_eq!(two.times(first["did"].as_str().unwrap()), 1);
+}
+
+/// R13: the log has a change in the words of the main server, where nothing is left to look up (R18). The
+/// one who asked says it in their own.
+#[test]
+fn a_retry_is_known_from_the_log_alone() {
+    let mut two = Two::new();
+    let asks = [
+        (
+            "assign",
+            json!({"category": "Groceries", "add": "120+35.50"}),
+        ),
+        // The budget has all of these already when they are asked again.
+        (
+            "assign",
+            json!({"category": "Groceries", "amount": "1,200"}),
+        ),
+        (
+            "pin_category",
+            json!({"category": "Groceries", "pinned": false}),
+        ),
+        (
+            "add_transaction",
+            json!({"amount": "25.50", "title": "Bakery", "account": "Cash"}),
+        ),
+        // The category is looked up by the title.
+        (
+            "add_transaction",
+            json!({"amount": 5, "title": "Café du coin", "account": "Cash"}),
+        ),
+    ];
+    let asks = asks.into_iter().enumerate().map(|(at, (name, mut input))| {
+        input["idempotency_key"] = json!(format!("key {at}"));
+        (name, input)
+    });
+    let asks: Vec<_> = asks.collect();
+    // The queue alone kept the note of what was looked up here.
+    let without_the_note = |mut answer: Value| {
+        answer["effect"]["notes"] = json!([]);
+        answer
+    };
+    let made = |two: &Two, (name, input): &(&str, Value)| {
+        let asks = two.asks(name, input.clone());
+        two.write(&asks)
+            .unwrap_or_else(|problem| panic!("{name} {input}: {problem}"))
+    };
+    let first: Vec<_> = asks.iter().map(|one| made(&two, one)).collect();
+    let version = two.there.budget().version;
+    two.forget();
+    for (one, first) in asks.iter().zip(&first) {
+        let asks = two.asks(one.0, one.1.clone());
+        let Ok(Some(Found::Answered(answer))) = two.here().find(&asks) else {
+            panic!("{one:?} is not known");
+        };
+        assert_eq!(answer.value["change"], first["change"]);
+        let again = without_the_note(made(&two, one));
+        assert_eq!(again, without_the_note(first.clone()));
+    }
+    assert_eq!(two.there.budget().version, version);
+
+    let mut other = two.asks("assign", asks[0].1.clone());
+    other.input["add"] = json!("120+35.51");
+    let refused = two.here().queue(&other, None).unwrap_err();
+    assert_eq!(refused.code, Code::KeyReused);
+    assert_eq!(
+        refused.message,
+        "This key was used before, and this was done with it: Assigned 155.50 to Groceries."
+    );
+}
+
+/// Nobody can tell any more what a name stood for. What was done is said, so that nobody does it again.
+#[test]
+fn a_retry_with_a_name_that_is_another_one_by_now_is_told_what_was_done() {
+    let mut two = Two::new();
+    let input = json!({"category": "Groceries", "add": 1, "idempotency_key": "once"});
+    let first = two.done("assign", input.clone());
+    let rename = |name: &str, new: &str| {
+        let input = json!({"action": "rename", "what": "category", "target": name, "name": new});
+        two.there("manage_setup", input);
+    };
+    rename("Groceries", "Food at home");
+    two.bring();
+    let is_told = |two: &Two| {
+        let refused = two.here().queue(&two.asks("assign", input.clone()), None);
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.code, Code::KeyReused);
+        assert_eq!(
+            refused.message,
+            "This key was used before, and this was done with it: Assigned 1.00 to Groceries."
+        );
+        assert_eq!(
+            refused.next.as_deref(),
+            Some("If that is what you meant, it is done. For another write, choose a new key.")
+        );
+    };
+    // While the queue has it, the words are the same.
+    let asks = two.asks("assign", input.clone());
+    let Ok(Some(Found::Answered(answer))) = two.here().find(&asks) else {
+        panic!("it is in the queue");
+    };
+    assert_eq!(answer.value, first);
+    two.forget();
+    is_told(&two);
+    // Another one has the name now.
+    let rename = |name: &str, new: &str| {
+        let input = json!({"action": "rename", "what": "category", "target": name, "name": new});
+        two.there("manage_setup", input);
+    };
+    rename("Eating out", "Groceries");
+    two.bring();
+    is_told(&two);
+    assert_eq!(two.times("Assigned 1.00 to Groceries"), 1);
 }
 
 /// R13: somebody put an older `kanz.db` on the copy. The log brings the change again, so nobody is told to

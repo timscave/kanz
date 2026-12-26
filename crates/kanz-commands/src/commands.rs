@@ -828,7 +828,7 @@ impl Commands {
         &self,
         store: &Store,
         envelope: &Envelope,
-        request: &str,
+        wanted: &Wanted<'_>,
         has_all: bool,
     ) -> Result<Option<Before>, Problem> {
         let Some(given) = envelope.key() else {
@@ -842,7 +842,7 @@ impl Commands {
         for key in keys.iter().filter(|_| self.has_a_queue()) {
             let row = held(&self.machine).queued_as(key).map_err(problem)?;
             if let Some(row) = row {
-                is_the_same(&row.request, request)?;
+                is_the_same(&row.request, &wanted.request)?;
                 let became = self.became(store, &row, envelope.patch, has_all);
                 return became.map(Some);
             }
@@ -858,18 +858,82 @@ impl Commands {
         if main != self.path && main.exists() {
             let sql = open_reader(&main).map_err(problem)?;
             for key in &keys {
-                if let Some(answer) = first_answer(&sql, key, Some(request), envelope.patch)? {
+                if self.is_in(&sql, key, store, envelope, wanted)?
+                    && let Some(answer) = first_answer(&sql, key, envelope.patch)?
+                {
                     return done(answer, false);
                 }
             }
         }
         for key in &keys {
             let sql = store.connection();
-            if let Some(answer) = first_answer(sql, key, Some(request), envelope.patch)? {
+            if self.is_in(sql, key, store, envelope, wanted)?
+                && let Some(answer) = first_answer(sql, key, envelope.patch)?
+            {
                 return done(answer, true);
             }
         }
         Ok(None)
+    }
+
+    /// Whether a log has a write with this key. It is refused when it was another write, or when nobody can
+    /// tell.
+    ///
+    /// The queue has what the caller asked, and this is for a key that no row has any more. A main server
+    /// keeps what a copy sent, and that is exact (R18). So the words of the caller are made exact too.
+    fn is_in(
+        &self,
+        sql: &Connection,
+        key: &str,
+        store: &Store,
+        envelope: &Envelope,
+        wanted: &Wanted<'_>,
+    ) -> Result<bool, Problem> {
+        let Some(done) = log::by_key(sql, key).map_err(problem)? else {
+            return Ok(false);
+        };
+        // What another machine sends is as exact as it gets.
+        let is_exact = envelope.made_at.is_some();
+        let is_it = done.request.as_ref().is_some_and(|first| {
+            let exact = || self.exact(store, wanted, done.change.id);
+            *first == wanted.request || !is_exact && exact().as_ref() == Some(first)
+        });
+        if is_it {
+            return Ok(true);
+        }
+        let did = said(done.kind, &done.change.did);
+        Err(Problem::new(
+            Code::KeyReused,
+            format!("This key was used before, and this was done with it: {did}."),
+        )
+        .next("If that is what you meant, it is done. For another write, choose a new key."))
+    }
+
+    /// The request of a write with nothing left to look up on the budget as it is now. When that one has
+    /// it all already, it is looked up as if the change that did it was not there. Nothing when it cannot
+    /// be told any more.
+    fn exact(&self, store: &Store, wanted: &Wanted<'_>, change: Id) -> Option<String> {
+        let Run::Write(plan) = wanted.operation.run else {
+            return None;
+        };
+        let ledger = SqlLedger(store.connection());
+        let on = |budget: &Budget| {
+            let context = Context {
+                budget,
+                ledger: &ledger,
+                today: self.clock.now().today,
+                made_before: false,
+                next_id: store.next_id(),
+            };
+            plan(wanted.input.clone(), &context)
+        };
+        let planned = match on(&store.budget()) {
+            Err(problem) if problem.code == Code::NothingToDo => {
+                on(&store.preview_undo(change, How::Alone).ok()?.budget)
+            }
+            planned => planned,
+        };
+        Some(request(wanted.operation.name(), &planned.ok()?.exact))
     }
 
     fn has_a_queue(&self) -> bool {
@@ -935,9 +999,9 @@ impl Commands {
     ) -> Result<Answered, Problem> {
         let envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, caller.who)?;
-        let request = request(operation.name(), &input);
+        let wanted = Wanted::new(operation, &input);
         let store = self.store_for(caller.who)?;
-        match self.before(&store, &envelope, &request, false)? {
+        match self.before(&store, &envelope, &wanted, false)? {
             Some(Before::Done(answer)) => return Ok(*answer),
             Some(Before::Waits(row)) => return self.is_queued(row),
             None => {}
@@ -953,7 +1017,7 @@ impl Commands {
         }
         let write = Write {
             operation,
-            request,
+            request: wanted.request,
             key: self.key_of(&envelope),
             envelope,
             caller,
@@ -1497,6 +1561,23 @@ fn would(worked: Worked, version: u64, patch: bool) -> WriteResult {
     }
 }
 
+/// What a caller asks for, in their own words.
+pub(crate) struct Wanted<'a> {
+    operation: &'a Operation,
+    input: &'a Value,
+    pub(crate) request: String,
+}
+
+impl<'a> Wanted<'a> {
+    pub(crate) fn new(operation: &'a Operation, input: &'a Value) -> Self {
+        Self {
+            operation,
+            input,
+            request: request(operation.name(), input),
+        }
+    }
+}
+
 /// What a write asked, to know a retry from another write with the same key.
 pub(crate) fn request(name: &str, input: &Value) -> String {
     format!("{name} {input}")
@@ -1570,20 +1651,16 @@ fn is_the_same(first: &str, request: &str) -> Result<(), Problem> {
     .next("Choose a new key."))
 }
 
-/// What a file has as the answer to a write that was sent before with the same key. `request` is what
-/// is asked now, when that is not known to be the same.
+/// What a file has as the answer to a write that was sent before with the same key. Whoever asks knows
+/// that it is the same.
 pub(crate) fn first_answer(
     sql: &Connection,
     key: &str,
-    request: Option<&str>,
     patch: bool,
 ) -> Result<Option<WriteResult>, Problem> {
     let Some(done) = log::by_key(sql, key).map_err(problem)? else {
         return Ok(None);
     };
-    if let Some(request) = request {
-        is_the_same(done.request.as_deref().unwrap_or_default(), request)?;
-    }
     let patch = if patch {
         Some(log::rows_of_all(sql, done.version).map_err(problem)?)
     } else {

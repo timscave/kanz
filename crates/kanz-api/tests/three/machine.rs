@@ -423,12 +423,13 @@ impl Machine {
         let (net, who) = (Arc::clone(&self.net), self.who);
         let before = net.has_shown(who);
         let key = body["idempotency_key"].as_str().map(str::to_owned);
+        let what = format!("{method} {path}");
         ByTurns::new(&self.net, async move {
             let (life, router) = running?;
             let _asks = net.is_asked(who, key);
             let mut answer = ask(life, router, method, path, opened, body).await?;
             answer.at = net.tick();
-            net.shows(who, &before, &answer);
+            net.shows(who, &before, &what, &answer);
             Some(answer)
         })
     }

@@ -326,23 +326,22 @@ impl Net {
 
     /// R4 and R47: nobody goes on with a file that another one took the place of, and whoever looks after
     /// a change was saved sees it. `before` is what was shown when it was asked.
-    pub fn shows(&self, who: usize, before: &Shown, answer: &Answer) {
+    pub fn shows(&self, who: usize, before: &Shown, what: &str, answer: &Answer) {
         let mut inner = self.inner();
         let shown = inner.shown.entry(who).or_default();
         let opened = &answer.opened;
-        if opened.is_empty() {
+        // A refusal is of none, and names the one that the request came to.
+        if opened.is_empty() || answer.status != 200 {
             return;
         }
         let mut wrong = None;
         match shown.files.iter().position(|one| one == opened) {
             None => shown.files.push(opened.clone()),
             Some(at) if at + 1 == shown.files.len() => {}
-            // A refusal is of none, and names the one that the request came to.
-            Some(_) if answer.status != 200 => {}
             Some(at) => {
                 let more = shown.files.len() - 1 - at;
                 wrong = Some(format!(
-                    "{} answered with a file that {more} others took the place of",
+                    "{} answered {what} with a file that {more} others took the place of",
                     NAMES[who]
                 ));
             }
@@ -352,11 +351,11 @@ impl Net {
         let seen = before.versions.get(&history).copied().unwrap_or(0);
         if let Some(version) = looked.filter(|version| *version < seen) {
             wrong = Some(format!(
-                "{} shows version {version} to somebody who came after version {seen} was shown",
+                "{} shows version {version} to {what}, which came after version {seen} was shown",
                 NAMES[who]
             ));
         }
-        let is_saved = answer.status == 200 && answer.body["queued"] != true;
+        let is_saved = answer.body["queued"] != true;
         let saved = answer.body["version"].as_u64().filter(|_| is_saved);
         if let Some(version) = looked.or(saved) {
             let last = shown.versions.entry(history).or_default();

@@ -27,13 +27,14 @@ the_case() {
     until_it_says 10 offline sync .state
     is "the queue" "$(on copy queue | tail -1)" "always-$door sent"
     change "later-$door" "$door" assign
-    is "what a new change is told meanwhile" "$(told)" refused
+    is "what a new change is told meanwhile" "$(told)" queued
+    is "how much is queued" "$(sync .queued)" 2
     tell open
     until_it_says 45 yes is_level
     is_once "always-$door"
-    is "how often the refused one is there" "$(times "later-$door")" "0 0"
+    is_once "later-$door"
   done
-  note "always cut: told to be queued, a new one refused, and saved once later"
+  note "always cut: told to be queued, a new one queued behind it, and both saved once later"
 
   # At any moment, while each part of an answer takes 40 ms longer.
   tell "wait 40"

@@ -18,7 +18,7 @@ while_it_imports() {
   # The last change waits until the copy has everything.
   on copy end_writing
   until_it_says 120 yes is_level
-  shell_on copy "cat $folder/runs/$run/told" | jq -c --arg name "$name-" 'select(.key | startswith($name))' >"$work/times"
+  shell_on copy "cat $(folder_of copy)/runs/$run/told" | jq -c --arg name "$name-" 'select(.key | startswith($name))' >"$work/times"
   note "$name, $((added * 1000 / took)) lines a second: $(tally "$work/times" told). A change took $(
     jq -rs 'map(.ms) | sort | "\(.[length / 2 | floor]) ms in the middle and \(.[-1]) ms at most"' "$work/times"
   ). The copy was $behind versions behind at the end, and level $(($(date +%s%3N) - begun)) ms later"
@@ -27,7 +27,6 @@ while_it_imports() {
 the_case() {
   local speed
   two
-  shell_on main "touch $folder/runs/$run/told"
   note "a write to the disk takes $(on main time_of_the_disk) ms on the main server and $(on copy time_of_the_disk) ms on the copy"
   while_it_imports calm none 0
   # Lines a second. Each runs for half a minute.

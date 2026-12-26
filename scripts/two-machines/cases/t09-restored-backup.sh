@@ -35,8 +35,8 @@ the_case() {
   until_it_says 45 "needs_attention replaced" sync '.state + " " + .reason'
   is "what it says" "$(sync .text)" "The main server has changed"
   is "how often it is there and here" "$(times gone)" "0 1"
-  change refused
-  is "what a change was told" "$(told)" refused
+  change waits "" add_transaction
+  is "what a change was told" "$(told)" queued
   # It is asked before what only this computer has goes.
   let_in new >/dev/null
   if connect >"$work/connected" 2>&1; then fail "nobody was asked: $(cat "$work/connected")"; fi
@@ -45,6 +45,8 @@ the_case() {
   [ "$(jq -r '.kept // ""' "$work/connected")" != "" ] || fail "the budget that was here is not kept"
   until_it_says 30 yes is_level
   is "how often it is there and here" "$(times gone)" "0 0"
+  # R44: what was queued stays queued, and comes after the backup.
+  is_once waits
   change after
   is "what a change was told after it" "$(told)" saved
   is_once after

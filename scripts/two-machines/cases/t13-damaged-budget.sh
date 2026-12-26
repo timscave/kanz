@@ -5,7 +5,7 @@ the_case() {
   change first
   # Nothing is going on, and nobody starts anything.
   on main from_now
-  on copy spoil
+  on copy spoil kanz.db
   until_it_says 20 1 on main passed /v1/copy/file
   until_it_says 30 yes is_level
   is_once first
@@ -19,7 +19,7 @@ the_case() {
     on copy signal kanz TERM
     on copy serve
     until_it_says 20 yes is_level
-    on copy spoil
+    on copy spoil kanz.db
     change "meets-$door" "$door" assign
     is "what a change at the door $door was told" "$(told)" saved
     until_it_says 30 yes is_level
@@ -38,10 +38,18 @@ the_case() {
   is "what was told" "$(told)" queued
   tell close rules
   until_it_says 15 offline sync .state
-  on copy spoil
+  # The file that is served now is another one, and it is made again of the budget and the queue.
+  is "whether there is an offline.db" "$(on copy is_there_file offline.db)" yes
+  on copy spoil offline.db
+  change waits-too "" add_transaction
+  is "what was told with a damaged offline.db" "$(told)" queued
+  is "how often both are here" "$(on copy times waits) $(on copy times waits-too)" "1 1"
+  on copy spoil kanz.db
   tell open
   until_it_says 60 yes is_level
   is_once waits
+  is_once waits-too
+  is "whether there is an offline.db" "$(on copy is_there_file offline.db)" no
   the_same
 
   on copy signal kanz TERM

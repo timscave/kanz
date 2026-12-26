@@ -62,12 +62,17 @@ async function open(conflict) {
 
 const toSettle = (count) => (count > 0 ? `${count} to settle` : "Nothing to settle");
 let left = 0;
+/** Those that can be kept, by the list that was looked at last. */
+let canBeKept = new Set();
 
 const steps = {
   /** That the page has the list that a command gave, in the same words. */
   async conflicts(list, name) {
     const { conflicts } = JSON.parse(readFileSync(list, "utf8"));
     left = conflicts.length;
+    canBeKept = new Set(
+      conflicts.filter(({ choices }) => choices.includes("mine")).map((one) => `${one.conflict}`),
+    );
     await go("/conflicts");
     await page.getByRole("main").getByText(toSettle(left)).first().waitFor();
     await page.getByRole("link", { name: `${left} conflict${left === 1 ? "" : "s"}` }).waitFor();
@@ -87,6 +92,15 @@ const steps = {
     }
     await picture(`${name}-open`);
   },
+  /** That History has a change of this name as undone. */
+  async undone(name) {
+    await go("/history");
+    // The words of the line for a screen reader, and the mark that everybody else sees.
+    const line = page.getByRole("button", { name: new RegExp(`^Added .*${name}.*, undone`) });
+    await line.first().waitFor();
+    await page.getByRole("main").getByText("Undone", { exact: true }).first().waitFor();
+    await picture(`undone-${name}`);
+  },
   async settle(conflict, keep) {
     await open(conflict);
     // A click right after the band is drawn may have been meant for another one, so it takes none.
@@ -94,9 +108,12 @@ const steps = {
     await page.locator(".band").getByRole("button", { name: `Keep ${keep}` }).click();
     left -= 1;
     await page.getByRole("main").getByText(toSettle(left)).first().waitFor();
-    // The notice has the way back.
+    // The notice has the way back, and none to what cannot be kept.
+    const notice = page.locator(".notice");
+    await notice.waitFor();
     const back = keep === "mine" ? "Undo" : "Keep mine after all";
-    await page.locator(".notice").getByRole("button", { name: back }).waitFor();
+    if (canBeKept.has(conflict)) await notice.getByRole("button", { name: back }).waitFor();
+    else assert.equal(await notice.getByRole("button", { name: back }).count(), 0, back);
     await picture(`settled-${conflict}-${keep}`);
   },
   async connected() {

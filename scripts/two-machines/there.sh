@@ -131,6 +131,7 @@ serve() {
     mkdir -p "$data"
     with=(env "LD_PRELOAD=$base/bin/$KANZ_FAULTS" "KANZ_FAULT_DIR=$data" "KANZ_FAULT_FULL_WHILE=$run/is-full")
   fi
+  if [ -n "${KANZ_SLOW_DISK:-}" ]; then with=(env "LD_PRELOAD=$base/bin/slow-disk.so"); fi
   begin kanz "$run/serve.log" "${with[@]}" "$program" serve "$@"
   pid="$(process kanz)" || { tail -3 "$run/serve.log" >&2; return 1; }
   if ! until_true 20 is_served_or_dead "$pid" || is_dead "$pid"; then
@@ -257,11 +258,22 @@ input_of() {
     edit_transaction) jq -cn --argjson n "$3" --argjson one "$4" '{transaction: $one, amount: $n}' ;;
     delete_transaction | restore_transaction) jq -cn --argjson one "$4" '{transaction: $one}' ;;
     undo | redo) echo '{}' ;;
+    # The number is in the name, so two machines can give the same one.
+    add_account) jq -cn --argjson n "$3" '{action: "add", what: "account", kind: "cash", name: "Travel card \($n)", balance: 0}' ;;
+    rename_account)
+      jq -cn --argjson n "$3" '{action: "rename", what: "account", target: "Travel card \($n)", name: "Old travel card \($n)"}'
+      ;;
   esac | jq -c --arg key "$2" '. + {idempotency_key: $key, reason: $key}'
 }
 
 # What the operation of a change is called.
-operation_of() { if [ "$1" = set_amount ]; then echo assign; else echo "$1"; fi; }
+operation_of() {
+  case "$1" in
+    set_amount) echo assign ;;
+    *_account) echo manage_setup ;;
+    *) echo "$1" ;;
+  esac
+}
 
 route_of() {
   case "$1" in
@@ -272,6 +284,7 @@ route_of() {
     delete_transaction) echo DELETE "/v1/transactions/$2" ;;
     restore_transaction) echo POST "/v1/transactions/$2/restore" ;;
     undo | redo) echo POST "/v1/$1" ;;
+    *_account) echo POST /v1/setup ;;
   esac
 }
 

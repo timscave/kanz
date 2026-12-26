@@ -49,11 +49,43 @@ is_as_chosen() {
   done
 }
 
+# An assistant adds something and undoes it, and so does the app. Both are told the same, but for the name.
+add_and_undo() {
+  local where="$1" told_as="$2" door did
+  for door in mcp api; do
+    said="$(on copy change "$door" add_transaction "undo-$where-$door" 7)"
+    is "what $door was told of a new one" "$(told)" "$told_as"
+    did="$(jq -r .did <<<"$said")"
+    is "how often it is here" "$(on copy titled "Bread undo-$where-$door")" 1
+    said="$(on copy change "$door" undo "undone-$where-$door" 1)"
+    is "what $door was told of the undo" "$(told)" "$told_as"
+    did+=" $(jq -r .did <<<"$said")"
+    is "how often it is here after the undo" "$(on copy titled "Bread undo-$where-$door")" 0
+    echo "${did//-$door/}" >"$work/did.$door"
+  done
+  cmp -s "$work/did.mcp" "$work/did.api" || fail "an assistant was told: $(cat "$work/did.mcp"), and the app: $(cat "$work/did.api")"
+  step undone "undo-$where-mcp"
+}
+
 the_case() {
   local conflict version door round=mind
   two
   open_page copy
   is "what the main server says of conflicts" "$(on main kanz conflicts list)" "There are no conflicts."
+
+  add_and_undo connected saved
+  tell close
+  until_it_says 15 offline sync .state
+  add_and_undo alone queued
+  tell open
+  until_it_says 60 yes is_level
+  for conflict in connected-mcp connected-api alone-mcp alone-api; do
+    is "how often undo-$conflict is made and undone on the main server" \
+      "$(on main all_times | jq -c --arg key "$conflict" '[.["undo-" + $key][0], .["undone-" + $key][0]]')" "[1,1]"
+    is "how often it is in the budget there" "$(on main titled "Bread undo-$conflict")" 0
+  done
+  the_same
+  note "an assistant adds and undoes, connected and alone: the same as the app"
 
   make_conflicts connected 8
   settle_all connected false

@@ -23,6 +23,7 @@
 #   MINUTES   how long the case with random trouble takes: 2
 #   SEED      what that trouble begins with, to have the same again: another one each time
 #   OLDER     where the kanz of an older version is, for the cases with two versions
+#   SLOW_DISK how many milliseconds more each wait for the disk takes on the copy, for t12: 0
 #   KILLS     how many times a case that kills at many moments does so: 24
 #
 # What it leaves alone: the usual data folder, a Kanz that is installed or runs, its service, the

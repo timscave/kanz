@@ -25,13 +25,18 @@ while_it_imports() {
 }
 
 the_case() {
-  local speed
+  local speed slow="${SLOW_DISK:-0}"
+  if [ "$slow" != 0 ]; then
+    cc -shared -fPIC -O1 -o "$work/slow-disk.so" "$here/slow-disk.c" -ldl
+    bring "$work/slow-disk.so" slow-disk.so
+    on copy setting "KANZ_SLOW_DISK=$slow"
+  fi
   two
-  note "a write to the disk takes $(on main time_of_the_disk) ms on the main server and $(on copy time_of_the_disk) ms on the copy"
+  note "a write to the disk takes $(on main time_of_the_disk) ms on the main server and $(on copy time_of_the_disk) ms on the copy, and there $slow ms more for Kanz"
   while_it_imports calm none 0
-  # Lines a second. Each runs for half a minute.
-  for speed in 1 2 5 10 20 30; do while_it_imports "speed-$speed" "$speed/s" $((speed * 30)); done
-  while_it_imports fast none 600
+  # Lines a second. Each runs for 20 seconds.
+  for speed in 2 5 10 15 20 40; do while_it_imports "speed-$speed" "$speed/s" $((speed * 20)); done
+  while_it_imports fast none 2000
   the_same
   all_is_as_told
 }

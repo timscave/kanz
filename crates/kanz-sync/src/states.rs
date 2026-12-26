@@ -228,9 +228,6 @@ pub enum Do {
 
 /// The states of this machine and the time of the next try. Times are counted from any one moment that
 /// stays the same.
-///
-/// A copy settles no conflict until [#122](https://github.com/timscave/kanz/issues/122). So nothing raises
-/// `mine` and `theirs` yet. They lead where the table says, and nothing is done for them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Machine {
     /// Nothing on a machine that is no copy.

@@ -932,8 +932,8 @@ impl<S: Server> Follower<S> {
             let at = commands.clock().now().at;
             Ok(commands.accept(&joined, &changes, is_synced.then_some(at)))
         });
-        match written.await {
-            Ok(Ok(())) => {}
+        let has_let_go = match written.await {
+            Ok(Ok(has_let_go)) => has_let_go,
             Ok(Err(StoreError::NotFollowed)) => return Err(Stop::Another),
             Ok(Err(error)) if error.is_full() => {
                 return Err(Stop::Event(Event::Full(Side::Here)));
@@ -950,13 +950,17 @@ impl<S: Server> Follower<S> {
                 }));
             }
             Ok(Err(_)) | Err(_) => return Err(Stop::Event(Event::Unable)),
-        }
+        };
         self.is_fresh = false;
         if let Some(there) = &mut self.there {
             there.last = last;
         }
         self.brought(&keys);
         self.raise(Event::Record).await;
+        if has_let_go {
+            // What waited for a change that came is in the queue again (R29).
+            self.raise(Event::Mine).await;
+        }
         if is_synced {
             // The version in it is another one.
             self.told = None;

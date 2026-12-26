@@ -1218,7 +1218,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 | `able` | This machine could not write, and now it can: a change was made on `offline.db` or that file was made, or the disk that was full has a megabyte again as hello is said |
 | `empty` | `kanz.db` has the version hello named and no row is `queued` or `sent`, while `offline.db` is served |
 | `done` | The same, while `kanz.db` is served |
-| `mine` | A conflict, or a change that was dropped, was settled with `mine` |
+| `mine` | A conflict, or a change that was dropped, was settled with `mine`. Or the log let go of changes that waited for the one it brought (R29) |
 | `theirs` | A conflict was settled with `theirs` |
 | `connect` | `connect_main` is done |
 | `disconnect` | `disconnect_main` is done, or the copy was promoted |

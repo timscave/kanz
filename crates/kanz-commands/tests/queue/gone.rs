@@ -136,9 +136,12 @@ fn each_kind_that_is_gone_is_named() {
     two.adds("add_transaction", spent("Fuel", "Old purse"));
     let close = json!({"action": "close", "what": "account", "target": "Old purse"});
     two.there("manage_setup", close);
+    // What was done to it after that did not close it.
+    let rename = json!({"action": "rename", "what": "account", "target": "Old purse", "name": "Older purse"});
+    two.there("manage_setup", rename);
     two.sends_all();
     let only = two.only();
-    assert_eq!(only.message, "Old purse is closed.");
+    assert_eq!(only.message, "Older purse is closed.");
     assert!(only.next.starts_with("Reopen it first."), "{}", only.next);
     assert_eq!(did(&only.theirs), ["Closed Old purse"]);
 }

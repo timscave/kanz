@@ -1103,3 +1103,41 @@ fn a_budget_that_only_kanz_cannot_read_is_lost() {
         }
     }
 }
+
+/// R13, R31: the file still has the change that was refused, under the key that another one has by now. A retry
+/// of that one hears nothing of the first.
+#[test]
+fn a_retry_is_never_answered_with_the_refused_change_before_it() {
+    let bought = |title: &str| {
+        json!({
+            "amount": 12, "title": title, "category": "Groceries", "account": "Cash",
+            "idempotency_key": "one",
+        })
+    };
+    // Another change, and the same one once more.
+    for title in ["Market", "Bakery"] {
+        let mut two = Two::new();
+        two.away();
+        two.makes("add_transaction", bought("Bakery"));
+        let id = two.last_row().id;
+        let refused = Problem::refused("Not today.");
+        two.here().was_refused(id, &refused, true).unwrap();
+
+        let again = two.makes("add_transaction", bought(title));
+        assert!(again["did"].as_str().unwrap().contains(title), "{again}");
+        assert_eq!(again["change"], Value::Null, "{again}");
+        assert_eq!(two.makes("add_transaction", bought(title)), again);
+        let told = two.here().is_queued(two.last_row().id, true);
+        assert_eq!(told.unwrap().value, again);
+
+        // The next file has it, with a number.
+        two.back();
+        two.away();
+        let there = two.makes("add_transaction", bought(title));
+        assert_eq!(there["did"], again["did"]);
+        assert!(there["change"].is_i64(), "{there}");
+        two.sends_all();
+        two.back();
+        two.are_the_same();
+    }
+}

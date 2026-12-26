@@ -27,7 +27,7 @@ pub struct MadeOn<'a> {
 }
 
 /// The last place in the queue that was given.
-fn last_place(sql: &Connection) -> Result<i64> {
+pub(crate) fn last_place(sql: &Connection) -> Result<i64> {
     Ok(sql
         .prepare_cached("SELECT coalesce(max(position), 0) FROM queue")?
         .query_row([], |row| row.get(0))?)

@@ -176,12 +176,22 @@ impl QueueRow {
         self.state == RowState::Conflict && self.why == Some(Why::Waits)
     }
 
+    /// Whether the history of the budget was replaced since, so that no number in it means anything (R44).
+    pub fn has_no_meaning(&self) -> bool {
+        self.why == Some(Why::Unreadable) && self.problem.is_none()
+    }
+
     /// Whether whoever made this one, or kept it last, had another change of this machine in front of them
     /// (R25). It is asked of one that is in the budget here, by its place there. What became of it otherwise
     /// says nothing about that.
+    ///
+    /// Of one that only the budget file had, before it was replaced, nobody noted it. Then it is no, and a
+    /// person sees more than they have to.
     pub fn was_made_with(&self, other: &Self) -> bool {
+        let is_noted = self.seen > 0;
         let is_before = other.position < self.seen;
-        let was_before = other.id < self.id && other.until.is_some_and(|until| self.seen <= until);
+        let was_before =
+            is_noted && other.id < self.id && other.until.is_some_and(|until| self.seen <= until);
         is_before || was_before
     }
 }
@@ -690,8 +700,9 @@ impl Machine {
     }
 }
 
-/// The history here is replaced by another one of the same budget, where a number may stand for another
-/// record (R44). So what was made on a version after `common` means nothing any more, and is never sent.
+/// The budget here goes on from an older version than what waits was made on, and gives those numbers to
+/// something else (R44). So what was made on a version after `common` means nothing any more, and is never
+/// sent.
 pub(crate) fn lose_the_numbers(sql: &Connection, common: i64) -> Result<()> {
     sql.execute(
         "UPDATE queue SET state = iif(state = 'dropped', state, 'conflict'), why = 'unreadable',

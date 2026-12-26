@@ -1254,8 +1254,8 @@ impl<S: Server> Follower<S> {
                 count: hello.replaced,
                 keeps_the_queue: of_another,
                 // Whoever said that it may be replaced said so of all that is in it: it is kept with
-                // what was written meanwhile.
-                compared: (!input.replace).then_some(holds.last),
+                // what was written meanwhile. In the same budget that is a conflict.
+                compared: (!input.replace && !is_the_same).then_some(holds.last),
                 did: did.clone(),
             };
             let kept = self

@@ -1,5 +1,8 @@
 //! The queue in `queue.db`. The rules are those of `docs/architecture/sync.md`.
 
+#[path = "common/inputs.rs"]
+mod inputs;
+
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -10,6 +13,8 @@ use kanz_store::{
     Subject, Told, Touch, Waiting, Why, copy_file, new_file, open_here, open_to_replace,
 };
 use rusqlite::Connection;
+
+use inputs::Plain;
 
 const OF_0_2_0: &str = include_str!("files/budget-0.2.0.sql");
 const WHEN: &str = "2026-12-15-1";
@@ -311,7 +316,7 @@ fn replaced(folder: &Folder, same_budget: bool, same_history: bool) {
     let by = Replacement {
         identity: &identity,
         replaced: 1,
-        same_history,
+        apart: (!same_history).then_some(&Plain as _),
         follows: None,
         queue: None,
         at: 1,
@@ -320,40 +325,50 @@ fn replaced(folder: &Folder, same_budget: bool, same_history: bool) {
     machine.replace(&folder.file("kanz.db"), &by, WHEN).unwrap();
 }
 
-/// R44: a row belongs to the budget and the numbers it was made with.
+/// R44: a row belongs to the budget it was made in. What names nothing from after the last version that both
+/// have goes on waiting.
 #[test]
-fn a_change_is_never_sent_to_another_history() {
+fn a_change_goes_to_another_history_only_as_what_it_was() {
     let with_rows = || {
         let folder = Folder::new();
         let (machine, store) = folder.open();
-        for key in ["m/queued", "m/sent", "m/over"] {
-            let id = machine.queue(&change(key)).unwrap();
-            if key != "m/queued" {
+        for key in ["m/queued", "m/sent", "m/over", "m/later", "m/never"] {
+            let mut one = change(key);
+            if key == "m/never" {
+                // Nobody ever gave this number.
+                one.input = r#"{"transaction":3999}"#.to_owned();
+            }
+            let id = machine.queue(&one).unwrap();
+            if key == "m/sent" {
                 machine.mark_sent(id).unwrap();
             }
         }
         let budget = store.connection();
-        machine.is_over(budget, "m/over", 850, 9).unwrap();
-        folder
+        let version = store.budget().version;
+        machine.is_over(budget, "m/over", version, 9).unwrap();
+        machine.is_over(budget, "m/later", 8500, 9).unwrap();
+        (folder, version)
     };
-    let same = with_rows();
+    let (same, version) = with_rows();
     replaced(&same, true, true);
-    assert_eq!(same.open().0.waiting().unwrap().len(), 2);
+    assert_eq!(same.open().0.waiting().unwrap().len(), 3);
 
-    let other_history = with_rows();
+    let (other_history, _) = with_rows();
     replaced(&other_history, true, false);
     let (machine, _) = other_history.open();
-    assert_eq!(machine.waiting().unwrap().len(), 0);
-    assert_eq!(machine.how_many_wait().unwrap().conflicts, 2);
-    for key in ["m/queued", "m/sent"] {
-        assert_eq!(state(&machine, key), (RowState::Conflict, None, true));
-    }
+    let waiting = machine.waiting().unwrap();
+    let keys: Vec<_> = waiting.iter().map(|row| row.key.as_str()).collect();
+    assert_eq!(keys, ["m/queued", "m/sent"]);
+    assert!(waiting.iter().all(|row| row.did.based_on <= version));
+    assert_eq!(state(&machine, "m/never"), (RowState::Conflict, None, true));
     assert_eq!(
         state(&machine, "m/over"),
-        (RowState::Saved, Some(850), false)
+        (RowState::Saved, Some(version), false)
     );
+    // The backup does not have it, and nothing undoes a backup by itself (R45).
+    assert_eq!(state(&machine, "m/later"), (RowState::Dropped, None, false));
 
-    let other_budget = with_rows();
+    let (other_budget, _) = with_rows();
     replaced(&other_budget, false, false);
     let (machine, _) = other_budget.open();
     assert!(machine.queued_as("m/over").unwrap().is_none());

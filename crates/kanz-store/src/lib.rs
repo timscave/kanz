@@ -16,6 +16,7 @@ use schema::Opening;
 use step::step_in_the_commit;
 use together::Together;
 
+mod apart;
 mod check;
 mod conflicts;
 mod connections;
@@ -40,6 +41,7 @@ mod touches;
 mod undo;
 mod whole;
 
+pub use apart::{AsQueued, Inputs, Of, OnlyHere, Renumbered};
 pub use check::Report;
 pub use conflicts::{MadeOn, Uses};
 pub use connections::{

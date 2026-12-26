@@ -63,7 +63,17 @@ enum Knew {
 /// transaction of an account rests on all of them (R24). An undo rests on what the change did that it takes
 /// back, but for assigned amounts: those go back by their difference, whatever they are by then.
 pub(crate) fn touches(operation: &Operation, worked: &Worked) -> Vec<Touch> {
-    let (exact, changes) = (&worked.exact, &worked.changes);
+    let takes_back = &worked.takes_back.did;
+    touches_of(operation, &worked.exact, &worked.changes, takes_back)
+}
+
+/// The same for what is in the log. `takes_back` is what the change did that an undo or a redo is about.
+pub(crate) fn touches_of(
+    operation: &Operation,
+    exact: &Value,
+    changes: &[Change],
+    takes_back: &[Change],
+) -> Vec<Touch> {
     let given = |field: &str| exact.get(field).is_some_and(|value| !value.is_null());
     let sets = operation.name() == "assign" && (given("amount") || given("like"));
     // What comes back has the number that it had, and nobody else can have that one.
@@ -77,8 +87,9 @@ pub(crate) fn touches(operation: &Operation, worked: &Worked) -> Vec<Touch> {
     let mut touches: Vec<_> = (changes.iter())
         .map(|change| Touch::of(change, does(change)))
         .collect();
-    let goes_back = worked.takes_back.did.iter();
-    let goes_back = goes_back.filter(|change| change.entity() != Entity::Assignment);
+    let goes_back = takes_back
+        .iter()
+        .filter(|change| change.entity() != Entity::Assignment);
     touches.extend(goes_back.map(|change| Touch::of(change, Does::Replaces)));
     let adjusts = operation.name() == "reconcile" && exact["adjust"] == json!(true);
     let counted = exact["account"].as_i64().filter(|_| adjusts);

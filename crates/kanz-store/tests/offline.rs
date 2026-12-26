@@ -1,6 +1,9 @@
 //! `offline.db`, and the numbers of what is made in it. The rules are those of
 //! `docs/architecture/sync.md`.
 
+#[path = "common/inputs.rs"]
+mod inputs;
+
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -15,6 +18,8 @@ use kanz_store::{
     in_the_numbers_of, leave_offline, log, new_file, open_here, open_reader, open_to_replace,
 };
 use rusqlite::Connection;
+
+use inputs::Plain;
 
 const OF_0_2_0: &str = include_str!("files/budget-0.2.0.sql");
 const WHEN: &str = "2026-12-15-1";
@@ -497,7 +502,7 @@ fn another_history_undoes_the_pairs() {
     let by = Replacement {
         identity: &identity,
         replaced: 1,
-        same_history: false,
+        apart: Some(&Plain),
         follows: None,
         queue: None,
         at: 1,

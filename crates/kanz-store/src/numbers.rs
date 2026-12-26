@@ -148,6 +148,12 @@ impl Given {
         self.0.values().copied()
     }
 
+    /// Each with what it is of and its place.
+    pub(crate) fn each(&self) -> impl Iterator<Item = (Numbered, usize, Id)> + '_ {
+        let all = self.0.iter();
+        all.map(|(&(what, place), number)| (what, place, *number))
+    }
+
     /// Those of one kind, in their order.
     pub fn of(&self, what: Numbered) -> impl Iterator<Item = Id> + '_ {
         let of = self.0.range((what, 0)..=(what, usize::MAX));

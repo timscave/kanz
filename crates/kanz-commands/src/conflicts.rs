@@ -18,7 +18,7 @@ use serde_json::{Map, Value};
 use crate::admin::Moment;
 use crate::commands::{Role, Way, Write, held, said};
 use crate::compare::{Compared, Tried, named_by, newest_first};
-use crate::queue::{TakesBack, ThatDay, asks};
+use crate::queue::{TakesBack, ThatDay, asks, taken_away};
 use crate::{Commands, DATA_FORMAT, Who, offline, problem};
 
 /// Why a change waits for somebody to choose.
@@ -205,11 +205,6 @@ fn reason(why: Option<Why>) -> Reason {
         // One that waited for another one, which is gone, has nothing else to say either.
         Some(Why::Refused | Why::Waits) | None => Reason::Refused,
     }
-}
-
-/// Whether the history of the budget was replaced since, so that no number in a change means anything (R44).
-fn has_no_meaning(row: &QueueRow) -> bool {
-    row.why == Some(Why::Unreadable) && row.problem.is_none()
 }
 
 fn lost(row: &QueueRow) -> &'static str {
@@ -536,7 +531,7 @@ impl Commands {
     /// Looks whether a change could be kept on the budget as it is, and at what was done to the same thing.
     fn look_at(&self, store: &Store, tried: &Tried, row: QueueRow) -> Result<Found, Problem> {
         let kept = row.clone().if_kept(tried.place(), store.budget().version);
-        let planned = match has_no_meaning(&row) {
+        let planned = match row.has_no_meaning() {
             true => None,
             false => self.plan_there(store, tried, &kept)?,
         };
@@ -1175,6 +1170,10 @@ impl Commands {
     pub(crate) fn why_it_waits(&self, row: &QueueRow) -> Result<Problem, Problem> {
         let known = refusal_of(row).unwrap_or_else(|| Problem::refused(""));
         let number = row.id;
+        if row.state == RowState::Dropped && row.input.is_none() {
+            // A backup took it away, or it was dropped before that and nothing is left of it.
+            return Ok(taken_away());
+        }
         if row.state == RowState::Dropped {
             return Ok(Problem {
                 message: "Theirs was kept, so this change was left out.".to_owned(),

@@ -179,9 +179,10 @@ pub(crate) fn compare(
     if is_the_same && hello.known && holds.is_here {
         return Ok(Way::Stays);
     }
-    // What is lost cannot be kept, and it is no reason to ask. What waits for it is one.
-    if !replace && (has_one && holds.is_here || of_another && waits) {
-        return Err(which_one(holds, contents, is_the_same));
+    // What only this machine has of the same budget comes into the list of conflicts, so nobody is asked. What
+    // is lost of another one cannot be kept, and is no reason to ask. What waits for it is one.
+    if !replace && of_another && (holds.is_here || waits) {
+        return Err(which_one(holds, contents));
     }
     // Only now: a machine that stays with its own file never opens the other one.
     if hello.file > FILE_VERSION {
@@ -190,24 +191,15 @@ pub(crate) fn compare(
     Ok(Way::Download { of_another })
 }
 
-/// What is asked before the budget of a main server takes the place of the one here, or of what is left
-/// of it.
-fn which_one(holds: &Holds, contents: &Contents, is_the_same: bool) -> Problem {
+/// What is asked before the budget of a main server takes the place of another one, or of what is left of it.
+fn which_one(holds: &Holds, contents: &Contents) -> Problem {
     let asks = |message, next| Problem::new(Code::NeedsChoice, message).next(next);
     let is_here = holds.last.is_some() && holds.is_here;
     let is_kept = "The one that is here is kept in `backups/`";
     let replace = format!(
         "To put the one of the main server in its place, connect with `replace`. {is_kept}"
     );
-    let here = if is_the_same {
-        // They come up as conflicts with https://github.com/timscave/kanz/issues/126, and nothing is asked
-        // then.
-        match holds.last_known() == holds.last {
-            true => "The budget here has changes that the main server does not have.".to_owned(),
-            // The file here is an older one, and may have none of them.
-            false => "This computer had changes that the main server does not have.".to_owned(),
-        }
-    } else if is_here {
+    let here = if is_here {
         let accounts = many(contents.accounts, "account");
         let changes = many(usize::try_from(contents.changes).unwrap_or(0), "change");
         let changed = contents.changed.as_ref();
@@ -238,18 +230,6 @@ fn which_one(holds: &Holds, contents: &Contents, is_the_same: bool) -> Problem {
     let message = format!("{here} {}. If you replace the budget,", which.join(" and "));
     let is_one = queued + conflicts == 1;
     let them = if is_one { "it" } else { "them" };
-    if is_the_same {
-        // The numbers in them mean nothing in the history that comes (R44).
-        let become_conflicts = match is_one {
-            true => "it is set aside and never sent. It stays",
-            false => "they are set aside and never sent. They stay",
-        };
-        let message = format!(
-            "{message} {become_conflicts} in the list of conflicts, so that you can make {them} again \
-             yourself."
-        );
-        return asks(message, format!("{replace}, without {them}."));
-    }
     let leave = match is_one {
         true => "it is never sent and leaves",
         false => "they are never sent and leave",
@@ -372,7 +352,8 @@ mod tests {
             known: false,
             ..hello()
         };
-        assert_eq!(way(&further, &here, false), Err(Code::NeedsChoice));
+        // What only this one has is kept in the list of conflicts.
+        assert_eq!(way(&further, &here, false), download(false));
         assert_eq!(way(&further, &here, true), download(false));
         // A newer file is no matter for a machine that keeps its own.
         let newer = Hello {
@@ -417,7 +398,8 @@ mod tests {
             "There is no budget on the main server yet."
         );
         there.version = 852;
-        assert!(said(&there, &here).starts_with("The budget here has changes"));
+        let nothing_to_say = compare(&there, &here, &contents(), false);
+        assert_eq!(nothing_to_say, Ok(Way::Download { of_another: false }));
         there.budget = "two".into();
         assert_eq!(
             said(&there, &here),
@@ -542,51 +524,5 @@ mod tests {
         assert!(next.starts_with("To replace it, "));
         assert!(still_queued(1).message == "1 change is still queued.");
         assert!(still_queued(3).message == "3 changes are still queued.");
-    }
-
-    /// The same budget keeps what waits, but its numbers mean nothing in another history (R44).
-    #[test]
-    fn what_waits_is_counted_before_its_numbers_are_lost() {
-        let there = Hello {
-            known: false,
-            ..hello()
-        };
-        let refused = |queued, conflicts| {
-            let contents = Contents {
-                waiting: Waiting { queued, conflicts },
-                ..contents()
-            };
-            let refused = compare(&there, &holds(), &contents, false).unwrap_err();
-            assert_eq!(refused.code, Code::NeedsChoice);
-            (refused.message, refused.next.unwrap())
-        };
-        assert_eq!(
-            refused(0, 0),
-            (
-                "The budget here has changes that the main server does not have.".to_owned(),
-                "To put the one of the main server in its place, connect with `replace`. The one that \
-                 is here is kept in `backups/`."
-                    .to_owned()
-            )
-        );
-        assert_eq!(
-            refused(3, 2),
-            (
-                "The budget here has changes that the main server does not have. 3 changes are queued \
-                 and 2 conflicts are not settled. If you replace the budget, they are set aside and \
-                 never sent. They stay in the list of conflicts, so that you can make them again \
-                 yourself."
-                    .to_owned(),
-                "To put the one of the main server in its place, connect with `replace`. The one that \
-                 is here is kept in `backups/`, without them."
-                    .to_owned()
-            )
-        );
-        let (message, next) = refused(1, 0);
-        assert!(message.ends_with(
-            " 1 change is queued. If you replace the budget, it is set aside and never sent. It stays \
-             in the list of conflicts, so that you can make it again yourself."
-        ));
-        assert!(next.ends_with("without it."));
     }
 }

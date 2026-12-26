@@ -1,6 +1,9 @@
 //! `queue.db`, with what belongs to the machine, and how a budget file takes the place of another.
 //! The rules are those of `docs/architecture/sync.md`.
 
+#[path = "common/inputs.rs"]
+mod inputs;
+
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -12,6 +15,8 @@ use kanz_store::{
     open_here, open_reader, open_to_replace, to_send,
 };
 use rusqlite::Connection;
+
+use inputs::Plain;
 
 #[path = "common/cut.rs"]
 mod cut;
@@ -966,7 +971,7 @@ fn put_beside(
     let by = Replacement {
         identity: &identity,
         replaced: 1,
-        same_history: false,
+        apart: Some(&Plain),
         follows: None,
         queue,
         at: 1,

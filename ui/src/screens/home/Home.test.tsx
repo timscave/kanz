@@ -169,6 +169,33 @@ test("the conflicts are the first things to do, and are counted with them", asyn
   expect(toDo().getAllByRole("heading", { level: 2 })[0]?.textContent).toMatch(/^Conflicts/);
 });
 
+test("nothing opens by itself before it is known whether there are conflicts", async () => {
+  for (const [at, first] of [
+    ["/", /^There is one called Travel card/],
+    ["/?open=conflict-16", TWICE],
+  ] as const) {
+    const { server, router, unmount } = await openApp("/spending");
+    const { call } = server;
+    let known = () => {};
+    const isKnown = new Promise<void>((done) => {
+      known = done;
+    });
+    vi.spyOn(server, "call").mockImplementation(async (name, input) => {
+      if (name === "list_conflicts") await isKnown;
+      return call(name, input);
+    });
+    await act(() => router.navigate(at));
+    // The other things are there to be chosen meanwhile.
+    toDo().getByRole("button", { name: /^Pharmacie Atlas/ });
+    expect(current()).toBeUndefined();
+    expect(screen.queryByText("Nothing waits for you.")).toBeNull();
+    act(() => server.follows.is({ ...SYNCS.connected, conflicts: 7 }));
+    await act(async () => known());
+    await pane(first);
+    unmount();
+  }
+});
+
 test("a conflict is settled on Home, and the next thing has the focus", async () => {
   const { user, server } = await withConflicts(1);
   await pane(TWICE);

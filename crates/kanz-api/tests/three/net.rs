@@ -1100,6 +1100,7 @@ fn step_of(step: &str) -> &'static str {
         &kanz_store::STEPS_OF_A_COPY[..],
         &kanz_store::STEPS_OF_A_CHANGE[..],
         &kanz_store::STEPS_OFFLINE[..],
+        &kanz_store::STEPS_OF_A_PROMOTION[..],
     ];
     let known = all.into_iter().flatten().find(|one| **one == step);
     known.copied().unwrap_or("no step")

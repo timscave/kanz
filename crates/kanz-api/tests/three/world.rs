@@ -1361,7 +1361,8 @@ impl World {
     }
 
     /// The machine that the others connect to in the end: the one with the highest count, as a person
-    /// would find out. A copy that has it leaves its main server.
+    /// would find out. A copy that has it takes the place of its main server, and so does one that was
+    /// stopped when nobody else has the budget.
     async fn main_in_the_end(&mut self) -> usize {
         let count = |who: &usize| {
             let machine = &self.machines[*who];
@@ -1369,16 +1370,19 @@ impl World {
             let is_it = knows.budget.as_ref() == Some(&self.budget) && !machine.stamps().is_empty();
             // One that was told of a higher count makes no change any more.
             let is_current = knows.is_copy() || knows.seen <= knows.replaced;
-            (is_it && is_current).then_some((knows.seen, !knows.is_copy(), MACHINES - who))
+            is_it.then_some((is_current, knows.seen, !knows.is_copy(), MACHINES - who))
         };
         let best = self.all().filter(|who| count(who).is_some());
         let Some(main) = best.max_by_key(count) else {
-            // `kanz promote` would do it, with #125.
             self.has_a_new_main(Brought::Budget).await;
             return MAIN;
         };
-        if self.machines[main].knows().unwrap().is_copy() {
-            self.leaves(main, true, false).await;
+        let (is_current, _, is_a_main, _) = count(&main).unwrap();
+        if !(is_current && is_a_main) {
+            self.net.is_done("a machine is promoted");
+            self.machines[main].stop().await;
+            self.machines[main].takes_over();
+            self.starts(main).await;
         }
         self.net
             .note(format!("{} is the main server in the end", NAMES[main]));

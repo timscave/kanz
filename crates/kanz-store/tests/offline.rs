@@ -336,6 +336,12 @@ fn the_numbers_of_a_change_are_queued_with_it() {
     );
     assert_eq!(of(Numbered::Record(Entity::Account)), Vec::<Id>::new());
     assert_eq!(of(Numbered::Change), [FIRST.change]);
+
+    // R31: they go with it too, and nothing gets them again.
+    let row = machine.queued_as("m/one").unwrap().unwrap();
+    machine.was_refused(row.id).unwrap();
+    assert!(machine.given("m/one").unwrap().is_empty());
+    assert_eq!(machine.next_numbers().unwrap(), next);
 }
 
 /// R21.

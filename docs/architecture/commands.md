@@ -101,7 +101,7 @@ write at a time, and has the network.
 | `find` | Looks for the key, in every state of the copy, also when it has no budget |
 | `queue` | Steps 1 to 7 on the budget of the copy, while it still follows the main server of that join (R54). The exact input goes into `queue.db` in the place of the commit. The limits of an assistant and of a script are looked at here, with what waits in the queue |
 | `next` | Looks whether the budget has the change by now, compares it, and marks it as sent. It gives what is sent |
-| `was_refused` | The row goes when somebody waits, and is set aside when nobody does |
+| `was_refused` | The row goes with its numbers when somebody waits, and is set aside when nobody does |
 | `answer`, `is_queued` | What the caller gets, from the log, from `offline.db` or from the row. A budget that cannot be read counts as one that does not have it (R12) |
 | `make_what_waits` | On a main server: makes what is left from when it was a copy |
 

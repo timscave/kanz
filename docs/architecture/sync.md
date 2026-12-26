@@ -362,7 +362,8 @@ CREATE TABLE numbers (
 
 **A row is never removed,** so its key is known for good (R13), and what this machine sent is known
 as its own (R25). Only the input goes, once `kanz.db` has the change. The one row that goes is that
-of a new change which is refused while its caller waits (R31). `numbers` stays too.
+of a new change which is refused while its caller waits (R31), and its numbers go with it. All the others
+stay in `numbers` too.
 
 ## Who may ask what
 
@@ -963,7 +964,10 @@ finds what only it has.
 - **R31.** While the caller of a new change waits for the main server, a refusal goes to that caller
   and the row is removed. A row that was in the list and is refused again after `mine` goes back to
   the list. Without a caller it is set aside. A caller waits only for a change that was made on
-  `kanz.db`.
+  `kanz.db`, or asked again for one that is being sent (R13).
+
+  The temporary numbers of a row that is removed stand for nothing from then on. Its key is free, and what
+  the next change with it makes has other numbers. Whoever still has one of the first finds nothing.
 
 ### Interest, limits and dry runs
 

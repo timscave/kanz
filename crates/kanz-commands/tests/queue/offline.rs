@@ -921,3 +921,46 @@ fn a_change_that_is_set_aside_leaves_no_number_to_another() {
     two.back();
     two.are_the_same();
 }
+
+/// R20, R31: a change is refused while somebody waits for it, who asked again with its key. Nothing is left of it in
+/// the queue, so the key is free. A number that somebody has from then never stands for what has the key now.
+#[test]
+fn a_key_that_was_refused_is_free_again() {
+    let bought = |title: &str| {
+        json!({
+            "amount": 12, "title": title, "category": "Groceries", "account": "Cash",
+            "idempotency_key": "one",
+        })
+    };
+    for made_again_on in ["the same file", "another file", "kanz.db"] {
+        let mut two = Two::new();
+        two.away();
+        let first = two.makes("add_transaction", bought("Bakery"));
+        let id = two.last_row().id;
+        let refused = Problem::refused("Not today.");
+        two.here().was_refused(id, &refused, true).unwrap();
+        assert_eq!(two.waits().queued, 0);
+        match made_again_on {
+            "the same file" => {}
+            "another file" => {
+                two.back();
+                two.away();
+            }
+            _ => two.back(),
+        }
+        let again = if two.here().is_offline() {
+            let again = two.makes("add_transaction", bought("Market"));
+            assert_eq!(again["queued"], true, "{made_again_on}");
+            two.sends_all();
+            two.back();
+            again
+        } else {
+            two.done("add_transaction", bought("Market"))
+        };
+        let gone = json!({"transaction": first["record"]});
+        assert_eq!(two.refuses_one(gone), Code::NotFound, "{made_again_on}");
+        let times = |answer: &Value| two.times(answer["did"].as_str().unwrap());
+        assert_eq!((times(&first), times(&again)), (0, 1), "{made_again_on}");
+        two.are_the_same();
+    }
+}

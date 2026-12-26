@@ -475,12 +475,19 @@ impl Machine {
         Ok(())
     }
 
-    /// Removes a new change that was refused while its caller waits: the only row that ever goes (R31).
+    /// Removes a new change that was refused while its caller waits: the only row that ever goes (R31). What its
+    /// numbers stood for goes with it. The next change with this key has others, and nobody who still has
+    /// one of these may get to what that one made.
     pub fn was_refused(&self, id: Id) -> Result<()> {
         self.with(|sql| {
-            sql.prepare_cached("DELETE FROM queue WHERE id = ?1")?
+            let both = sql.unchecked_transaction()?;
+            both.prepare_cached(
+                "DELETE FROM numbers WHERE key = (SELECT key FROM queue WHERE id = ?1)",
+            )?
+            .execute([id])?;
+            both.prepare_cached("DELETE FROM queue WHERE id = ?1")?
                 .execute([id])?;
-            Ok(())
+            Ok(both.commit()?)
         })
     }
 

@@ -108,14 +108,7 @@ impl Place {
         let [before, after] = [(); 2].map(|()| Arc::clone(self));
         // The last moment before a commit is written. It would go beside a file that nobody finds again,
         // or beside one that is of somebody else.
-        connection.commit_hook(Some(move || {
-            let is_refused = before.look() != Found::AsLeft;
-            if is_refused {
-                // SQLite writes to the log earlier when a change does not fit in its memory.
-                before.has_written(false);
-            }
-            is_refused
-        }))?;
+        connection.commit_hook(Some(move || before.look() != Found::AsLeft))?;
         // It is in the log. This takes the place of what SQLite does here by itself: it puts a long log
         // into the file, and does not look which file that is.
         connection.wal_hook(Some(move |log: &mut Wal, pages| {

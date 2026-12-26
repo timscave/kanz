@@ -167,7 +167,7 @@ impl Store {
             |row| row.get(0),
         )?;
         schema::keep_the_log(&connection, false)?;
-        if let Some(emptied) = place.puts_in(|| schema::empty_the_log(&connection, &place.log())) {
+        if let Some(emptied) = place.puts_in(|| schema::empty_the_log(&connection, path)) {
             emptied?;
             place.has_written(true);
         }
@@ -288,7 +288,8 @@ impl Store {
             Found::Gone | Found::Another => {
                 let kept = machine::keep_open(&self.connection, &self.path, when);
                 if !self.place.is_where_it_was() {
-                    // Also with what was written there since, by a write that did not get to its end.
+                    // Also what a change wrote there that did not get to its end. SQLite does not wait
+                    // for that when it is too large for its memory.
                     self.place.has_written(false);
                     self.place.takes_the_log(None)?;
                 }

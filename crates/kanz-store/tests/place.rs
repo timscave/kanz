@@ -268,11 +268,12 @@ fn a_file_behind_a_link_is_known_by_what_the_link_leads_to() {
     let ends: [fn(Store); 2] = [drop, |store| store.close().unwrap()];
     for (what, put, found, is_whole) in ways {
         for end in ends {
-            let open = Open::through_a_link();
+            let mut open = Open::through_a_link();
             let (path, real) = (open.path(), real(&open));
             assert!(real.with_file_name("budget.db-wal").exists());
-            // While somebody reads, SQLite cannot put the log into the file.
+            // While somebody reads, SQLite cannot put what came since into the file.
             let reader = is_whole.then(|| reads(&path));
+            add(&mut open.store).unwrap();
             put(&open);
             assert_eq!(open.store.place().look(), found, "{what}");
             let there = fs::read(&path).ok();
@@ -286,10 +287,10 @@ fn a_file_behind_a_link_is_known_by_what_the_link_leads_to() {
             if found == Found::Written {
                 assert!(kept[0].to_str().unwrap().ends_with(".db-wal"), "{kept:?}");
             } else {
-                assert_eq!(version(&kept[0]), 3, "{what}");
+                assert_eq!(version(&kept[0]), 4, "{what}");
             }
             if is_whole {
-                assert_eq!(Store::open(&real).unwrap().budget().version, 3, "{what}");
+                assert_eq!(Store::open(&real).unwrap().budget().version, 4, "{what}");
             } else {
                 let log = real.with_file_name("budget.db-wal");
                 assert!(!log.exists(), "{what}");

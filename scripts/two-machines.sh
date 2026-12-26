@@ -414,6 +414,8 @@ open_page() {
 # One step in the page. It is over when the page says so.
 step() {
   steps=$((steps + 1))
+  # Nobody reads that any more when the browser did not start, and a write would wait for ever.
+  kill -0 "$page" 2>/dev/null || fail "the page is not there: $(head -c 2000 "$work/page.out")"
   echo "$*" >"$work/page.in"
   until_it_says 60 "$steps" grep -c '^\(done\|WRONG\)' "$work/page.out"
   ! grep '^WRONG' "$work/page.out" >/dev/null || fail "$(cat "$work/page.out")"

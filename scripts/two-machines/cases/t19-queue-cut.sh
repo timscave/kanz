@@ -19,7 +19,8 @@ the_case() {
   for how in close hold kill; do
     there="$(on main order_of line- | wc -l)"
     tell "wait 120" open
-    until_it_says 30 yes some_more_than "$there"
+    # After four tries that were of no use the next one is 30 seconds later, also when some of it was sent since.
+    until_it_says 60 yes some_more_than "$there"
     case "$how" in
       close | hold) tell "$how" ;;
       kill)

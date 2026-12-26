@@ -71,6 +71,12 @@ export const SYNCS = {
     text: "This computer is not the main server any more",
     next: "You can look at the budget here, and change nothing. Make a file with `kanz devices add` on the new main server, and connect with it.",
   },
+  "two-main-servers": {
+    ...alone,
+    reason: "two_main_servers",
+    text: "Another computer is a main server of this budget too",
+    next: "The one at http://100.64.0.10:4765 says so. What is changed on one of the two is not on the other. Choose the one that stays, make a file there with `kanz devices add`, and connect the other one with it.",
+  },
   "disk-full-here": asks(
     "disk_full",
     "The disk of this computer is full",

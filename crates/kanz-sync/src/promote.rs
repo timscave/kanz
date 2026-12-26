@@ -1,0 +1,410 @@
+//! `kanz promote`: a copy takes the place of its main server ("Making a copy the main server" in
+//! `docs/architecture/sync.md`). It works on the files, with no server on them, and never without a person
+//! who said so.
+
+use std::sync::Arc;
+
+use kanz_commands::sync::Synced;
+use kanz_commands::{Commands, DATA_FORMAT, Heard, Hello, Holds, is_possible, problem};
+use kanz_ops::{Code, Problem};
+use kanz_store::Waiting;
+use serde::Serialize;
+
+use crate::around::Around;
+use crate::client::Trouble;
+use crate::follower::client;
+use crate::join::{count, many, says};
+use crate::old;
+
+/// What the person said.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Yes {
+    pub yes: bool,
+    /// The main server answers, and they want it all the same.
+    pub even_if_it_answers: bool,
+}
+
+/// What a person has to know before they say yes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct About {
+    /// The main server that this copy follows. Nothing on one that another machine took the place of.
+    pub main: Option<Main>,
+    /// When this copy last had everything the main server had.
+    pub synced: Option<Synced>,
+    /// How many changes wait here. They are made in the budget here.
+    pub queued: u32,
+    pub conflicts: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Main {
+    pub address: String,
+    pub answers: bool,
+    /// How many changes it has that are not here. Nothing when nobody knows.
+    pub not_here: Option<u64>,
+}
+
+/// The old main server, when there is one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Old {
+    /// It knows that it is none any more.
+    Stopped,
+    /// It was not reached. This computer tells it once it answers.
+    NotToldYet,
+    /// It is a main server of the same budget, as new as this one. A person has to choose.
+    StillOne,
+}
+
+/// What was done.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Promoted {
+    pub did: String,
+    /// The backup from right before.
+    pub kept: Option<String>,
+    pub old: Option<Old>,
+    /// How many changes still wait here, such as for room on the disk.
+    pub queued: u32,
+    pub conflicts: u32,
+    /// What to do next, in order.
+    pub steps: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Promotion {
+    Done(Promoted),
+    /// Nothing was changed. The person has to say yes to this first.
+    Asks(About, Problem),
+}
+
+/// How the main server that this copy follows is.
+enum There {
+    Silent,
+    /// It has as many changes that are not here.
+    Has(u64),
+    /// It answers, and is no main server of the history here, or nobody can know.
+    Other(&'static str),
+}
+
+fn waiting(commands: &Commands) -> Result<Waiting, Problem> {
+    commands.machine().how_many_wait().map_err(problem)
+}
+
+/// Makes this machine the main server of the budget that it has. Nobody else may have the budget.
+pub async fn promote(
+    commands: &Commands,
+    around: Arc<dyn Around>,
+    yes: Yes,
+) -> Result<Promotion, Problem> {
+    let holds = commands.holds()?;
+    if holds.follows.is_none() && !holds.standing.was_replaced() {
+        return is_already(commands, around).await.map(Promotion::Done);
+    }
+    if !holds.is_here {
+        return Err(not_here(&holds));
+    }
+    let hello = match &holds.follows {
+        Some(follows) => {
+            let client = client(Arc::clone(&around), &follows.main);
+            match client {
+                Ok(client) => client.hello(&says(&holds), holds.last.as_ref()).await,
+                Err(trouble) => Err(trouble),
+            }
+        }
+        None => Err(Trouble::Silent),
+    };
+    let there = how_it_is(&holds, &hello);
+    let before = waiting(commands)?;
+    let asked = About {
+        main: holds.follows.as_ref().map(|follows| Main {
+            address: follows.main.address.clone(),
+            answers: !matches!(there, There::Silent),
+            not_here: match there {
+                There::Has(count) => Some(count),
+                There::Silent | There::Other(_) => None,
+            },
+        }),
+        synced: Option::zip(holds.last.as_ref(), holds.synced_at).map(|(last, at)| Synced {
+            version: last.version,
+            when: commands.moment(at),
+        }),
+        queued: before.queued,
+        conflicts: before.conflicts,
+    };
+    let is_silent = matches!(there, There::Silent);
+    if !(yes.yes && (is_silent || yes.even_if_it_answers)) {
+        let problem = asks(&asked, &there);
+        return Ok(Promotion::Asks(asked, problem));
+    }
+    let above = hello.as_ref().map_or(0, |hello| known_of(hello, &holds));
+    let did = match &asked.main {
+        Some(main) => format!("Became the main server, in the place of {}", main.address),
+        None => "Became the main server again".to_owned(),
+    };
+    let kept = commands.take_over(above, &did)?;
+    let address = asked.main.as_ref().map(|main| main.address.as_str());
+    let old = match address {
+        Some(_) => Some(tell(commands, around).await?),
+        None => None,
+    };
+    let after = waiting(commands)?;
+    Ok(Promotion::Done(Promoted {
+        did: did_it(before, after),
+        kept: Some(kept.display().to_string()),
+        old,
+        queued: after.queued,
+        conflicts: after.conflicts,
+        steps: steps(address, old, after),
+    }))
+}
+
+/// The count that the main server named, when it is one of the budget here.
+fn known_of(hello: &Hello, holds: &Holds) -> i64 {
+    let is_its_budget = holds.standing.budget.as_deref() == Some(hello.budget.as_str());
+    match is_its_budget && is_possible(hello.replaced, count(holds)) {
+        true => hello.replaced,
+        false => 0,
+    }
+}
+
+/// One that was cut after it became the main server does what is left, and says what to do next. On any
+/// other main server nothing is left.
+async fn is_already(commands: &Commands, around: Arc<dyn Around>) -> Result<Promoted, Problem> {
+    let before = waiting(commands)?;
+    // What cannot be made is counted.
+    let _ = commands.make_what_waits();
+    let after = waiting(commands)?;
+    let told = commands.whom_to_tell()?.map(|told| told.old.main.address);
+    let old = match told {
+        Some(_) => Some(tell(commands, around).await?),
+        None => None,
+    };
+    let mut did = "This computer is the main server already.".to_owned();
+    did.push_str(&made(before, after));
+    Ok(Promoted {
+        did,
+        kept: None,
+        old,
+        queued: after.queued,
+        conflicts: after.conflicts,
+        steps: match &told {
+            Some(address) => steps(Some(address), old, after),
+            None => Vec::new(),
+        },
+    })
+}
+
+fn not_here(holds: &Holds) -> Problem {
+    let problem = Problem::new(
+        Code::NoBudget,
+        "The budget is not on this computer, so it cannot be the main server.",
+    );
+    match holds.follows {
+        Some(_) => problem.next(
+            "It comes again by itself once the main server answers. If that one is lost, look in \
+             `backups/` for the newest budget, and put it back with `kanz --data-dir <a new folder> backups \
+             restore <file>`.",
+        ),
+        None => problem.next("Restore a backup on the computer that is the main server now."),
+    }
+}
+
+fn how_it_is(holds: &Holds, hello: &Result<Hello, Trouble>) -> There {
+    let hello = match hello {
+        Ok(hello) => hello,
+        Err(Trouble::Silent) => return There::Silent,
+        Err(Trouble::Unauthorized) => {
+            return There::Other(
+                "answers, and does not let this computer in any more, so nobody knows what it has that is \
+                 not here",
+            );
+        }
+        Err(Trouble::Full) => {
+            return There::Other(
+                "answers that its disk is full, so nobody knows what it has that is not here",
+            );
+        }
+    };
+    if holds.standing.budget.as_deref() != Some(hello.budget.as_str()) {
+        return There::Other("answers, and has another budget");
+    }
+    if !hello.current || hello.replaced < count(holds) {
+        return There::Other(
+            "answers, and is not the main server any more. If another computer is, connect to that one \
+             instead",
+        );
+    }
+    if !hello.known || hello.format != DATA_FORMAT {
+        return There::Other("answers, and has changes that this computer cannot get from it");
+    }
+    let here = holds.last.as_ref().map_or(0, |last| last.version);
+    There::Has(hello.version.saturating_sub(here))
+}
+
+fn sentence(queued: u32, conflicts: u32) -> String {
+    let mut text = String::new();
+    match queued {
+        0 => {}
+        1 => text.push_str(" 1 change is queued, and is made here."),
+        queued => text.push_str(&format!(" {queued} changes are queued, and are made here.")),
+    }
+    match conflicts {
+        0 => {}
+        1 => text.push_str(" 1 conflict stays in the list."),
+        conflicts => text.push_str(&format!(" {conflicts} conflicts stay in the list.")),
+    }
+    text
+}
+
+/// What the person has to say yes to.
+fn asks(asked: &About, there: &There) -> Problem {
+    let waits = sentence(asked.queued, asked.conflicts);
+    let Some(main) = &asked.main else {
+        return Problem::new(
+            Code::NeedsChoice,
+            format!(
+                "This computer was the main server until another one took its place. It would be the main \
+                 server again, with the budget as it is here. What was changed on the other one since is not \
+                 here.{waits}"
+            ),
+        )
+        .next(
+            "To go on with the budget of the other one, make a file there with `kanz devices add` and \
+             connect to it. To make this one the main server all the same, run `kanz promote --yes`.",
+        );
+    };
+    let address = &main.address;
+    let synced = match &asked.synced {
+        Some(synced) => format!("This copy was last synced {}.", synced.when.text),
+        None => "Nobody knows when this copy was last synced.".to_owned(),
+    };
+    let there_is = match there {
+        There::Silent => format!(
+            "The main server at {address} does not answer. What was changed there since is not here."
+        ),
+        There::Has(0) => {
+            format!("The main server at {address} answers, and has nothing that is not here.")
+        }
+        There::Has(count) => {
+            let count = usize::try_from(*count).unwrap_or(usize::MAX);
+            let (is, that) = match count {
+                1 => ("is", "it"),
+                _ => ("are", "them"),
+            };
+            format!(
+                "The main server at {address} answers, and has {} that {is} not here. `kanz sync now` gets \
+                 {that}.",
+                many(count, "change")
+            )
+        }
+        There::Other(how) => format!("The computer at {address} {how}."),
+    };
+    let next = match there {
+        There::Silent => {
+            "To make this computer the main server, run `kanz promote --yes`. The old one stops once this one \
+             reaches it."
+        }
+        There::Has(_) | There::Other(_) => {
+            "There can be one main server. To make it this computer all the same, run `kanz promote --yes \
+             --even-if-it-answers`. The other one stops then, and what only it has stays there."
+        }
+    };
+    Problem::new(Code::NeedsChoice, format!("{synced} {there_is}{waits}")).next(next)
+}
+
+/// What became of the changes that waited.
+fn made(before: Waiting, after: Waiting) -> String {
+    let refused = after.conflicts.saturating_sub(before.conflicts);
+    let made = before.queued.saturating_sub(after.queued + refused);
+    let mut text = String::new();
+    match made {
+        0 => {}
+        1 => text.push_str(" 1 change that was queued is in the budget."),
+        made => text.push_str(&format!(
+            " {made} changes that were queued are in the budget."
+        )),
+    }
+    match refused {
+        0 => {}
+        1 => text.push_str(" 1 did not fit, and is in the list of conflicts."),
+        refused => text.push_str(&format!(
+            " {refused} did not fit, and are in the list of conflicts."
+        )),
+    }
+    match after.queued {
+        0 => {}
+        1 => text
+            .push_str(" 1 could not be made now. It is kept, and the next start tries it again."),
+        queued => text.push_str(&format!(
+            " {queued} could not be made now. They are kept, and the next start tries them again."
+        )),
+    }
+    text
+}
+
+fn did_it(before: Waiting, after: Waiting) -> String {
+    format!(
+        "This computer is the main server now.{}",
+        made(before, after)
+    )
+}
+
+/// Tells the old main server at once, so that the two are never main servers together for longer than
+/// that takes.
+async fn tell(commands: &Commands, around: Arc<dyn Around>) -> Result<Old, Problem> {
+    // Once more when it had the same count.
+    for _ in 0..2 {
+        let Some(told) = commands.whom_to_tell()? else {
+            return Ok(Old::Stopped);
+        };
+        let Some(hello) = old::asks(Arc::clone(&around), &told).await else {
+            return Ok(Old::NotToldYet);
+        };
+        match commands.old_main_said(&told, &hello)? {
+            Heard::Knows => return Ok(Old::Stopped),
+            Heard::Two => return Ok(Old::StillOne),
+            Heard::Raised => {}
+            Heard::Stopped | Heard::NotYet => return Ok(Old::NotToldYet),
+        }
+    }
+    Ok(Old::NotToldYet)
+}
+
+fn steps(old_address: Option<&str>, old: Option<Old>, after: Waiting) -> Vec<String> {
+    let mut steps = vec![
+        "Give this computer an address on your private network, under `[network]` in kanz.toml, and start \
+         Kanz here. `kanz service install` has it run by itself."
+            .to_owned(),
+        "For each other computer, make a file here with `kanz devices add <name> --to <file>`, bring it \
+         there, and run `kanz connect <file>`. The files of the old main server do not work here. What waits \
+         on such a computer stays, and is sent to this one."
+            .to_owned(),
+    ];
+    if let Some(address) = old_address {
+        steps.push(match old {
+            Some(Old::Stopped) => format!(
+                "The old main server at {address} has stopped. It can be read, and changes nothing. To go on \
+                 using it, connect it like the others."
+            ),
+            Some(Old::StillOne) => format!(
+                "The computer at {address} says that it is the main server too. Change nothing there, and \
+                 connect it like the others."
+            ),
+            Some(Old::NotToldYet) | None => format!(
+                "The old main server at {address} does not know it yet. This computer tells it once it \
+                 answers, and it stops then. Change nothing there before. To go on using it, connect it like \
+                 the others."
+            ),
+        });
+    } else {
+        steps.push(
+            "The computer that was the main server until now does not know it yet. Change nothing there, and \
+             connect it like the others."
+                .to_owned(),
+        );
+    }
+    if after.conflicts > 0 {
+        steps.push("`kanz conflicts list` has the changes that you still choose about.".to_owned());
+    }
+    steps
+}

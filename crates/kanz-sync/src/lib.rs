@@ -4,7 +4,7 @@
 //! [`states`] decides, with no input and no output. One task does what it says, and [`Following`] is
 //! how everyone else asks for something.
 
-use std::future::Future;
+use std::future::{Future, pending};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -27,12 +27,15 @@ mod download;
 mod events;
 mod follower;
 mod join;
+mod old;
+pub mod promote;
 mod sending;
 pub mod states;
 mod view;
 
 pub use address::{Address, is_private};
 pub use around::{Around, Connects, Stream, away, computer};
+
 pub use sending::Wrote;
 
 use follower::{Did, Follower, Order, Seen, of_here};
@@ -137,13 +140,26 @@ impl<S: Server> Following<S> {
             ..Seen::default()
         };
         let (see, seen) = watch::channel(first);
-        let follower = Follower::new(server.clone(), stays, see, stopped);
+        let follower = Follower::new(server.clone(), stays, see, stopped.clone());
+        // Weak, so that the follower ends when nobody can ask it anything any more. Both end with it.
+        let tells = old::tells(server.clone(), orders.downgrade(), stopped);
+        let task = async move {
+            tokio::select! {
+                () = follower.run(received) => {}
+                () = async {
+                    if stays {
+                        tells.await;
+                    }
+                    pending().await
+                } => {}
+            }
+        };
         Self {
             server,
             orders,
             seen,
             stays,
-            task: Mutex::new(Some(tokio::spawn(follower.run(received)))),
+            task: Mutex::new(Some(tokio::spawn(task))),
         }
     }
 

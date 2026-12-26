@@ -14,6 +14,7 @@ mod lost;
 #[path = "../common/over.rs"]
 mod over;
 mod pc;
+mod promoted;
 mod trouble;
 mod waits;
 mod writing;

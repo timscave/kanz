@@ -110,6 +110,7 @@ the state. Settings shows both.
 | `other_budget` | The main server has another budget | Make a file there with `kanz devices add`, connect again with it, and choose which budget to keep. What you change meanwhile is kept here. |
 | `replaced`, on a copy | The main server has changed | Another computer took its place, or its budget was put back to an earlier day. Make a file with `kanz devices add` on the computer that is the main server now, and connect again with it. What you change meanwhile is kept here. |
 | `replaced`, on the main server | This computer is not the main server any more | You can look at the budget here, and change nothing. Make a file with `kanz devices add` on the new main server, and connect with it. |
+| `two_main_servers`, on the main server | Another computer is a main server of this budget too | The one at http://100.64.0.10:4765 says so. What is changed on one of the two is not on the other. Choose the one that stays, make a file there with `kanz devices add`, and connect the other one with it. |
 | `disk_full`, here | The disk of this computer is full | Make room on it. No change can be made here until then. |
 | `disk_full`, there | The disk of the main server is full | Make room on the main server. What you change meanwhile is kept here. |
 | `revoked` | This computer has lost its access | Make a new file on the main server with `kanz devices add`, and connect again with it. What you change meanwhile is kept here. |

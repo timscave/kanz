@@ -35,6 +35,7 @@ pub(crate) fn says(holds: &Holds) -> Says {
         .filter(|_| holds.last.is_some());
     Says {
         budget: budget.map(|budget| (budget, count(holds))),
+        name: None,
     }
 }
 

@@ -75,6 +75,8 @@ pub(crate) enum Reply {
 pub(crate) struct Says {
     /// The identity of its budget and the replacement count it knows. Nothing where there is none.
     pub(crate) budget: Option<(String, i64)>,
+    /// The name of this machine, for a main server that it follows.
+    pub(crate) name: Option<String>,
 }
 
 /// A main server, and the token for it.
@@ -218,6 +220,10 @@ impl Client {
             Some((budget, replaced)) => request
                 .header("kanz-budget", budget)
                 .header("kanz-replaced", *replaced),
+            None => request,
+        };
+        let request = match &says.name {
+            Some(name) => request.header("kanz-name", name),
             None => request,
         };
         let request = request
@@ -593,6 +599,7 @@ mod tests {
         };
         let says = Says {
             budget: Some(("b7f0c3".into(), 2)),
+            name: Some("c41d".into()),
         };
         let (client, asked) = answers(answer("200 OK", "", "")).await;
         assert!(!format!("{client:?}").contains(TOKEN));
@@ -602,6 +609,7 @@ mod tests {
         let authorization = format!("authorization: Bearer {TOKEN}");
         for line in [
             "kanz-budget: b7f0c3",
+            "kanz-name: c41d",
             "kanz-replaced: 2",
             &format!("kanz-format: {DATA_FORMAT}"),
             &authorization,

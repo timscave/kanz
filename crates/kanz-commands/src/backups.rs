@@ -21,6 +21,11 @@ pub(crate) fn folder(commands: &Commands) -> PathBuf {
     commands.path().with_file_name("backups")
 }
 
+/// The backup of the day.
+pub(crate) fn of_today(commands: &Commands) -> PathBuf {
+    folder(commands).join(format!("kanz-{}.db", commands.clock().now().today))
+}
+
 fn fault(error: std::io::Error) -> Problem {
     problem(error.into())
 }
@@ -71,7 +76,7 @@ pub(crate) fn make(commands: &Commands, who: Who, again: bool) -> Result<(), Pro
     commands.needs_a_budget()?;
     let _alone = held(&commands.backing_up);
     let folder = folder(commands);
-    let backup = folder.join(format!("kanz-{}.db", commands.clock().now().today));
+    let backup = of_today(commands);
     if backup.exists() && !again {
         return Ok(());
     }

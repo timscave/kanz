@@ -24,7 +24,7 @@ type IsHere = boolean | undefined;
 /** What this computer has, in the first of the two lines. Without its budget it has nothing yet. */
 function has({ role, reason }: SyncView, isHere: IsHere): string | undefined {
   if (role === "copy") return isHere ? "Has a copy of the budget." : undefined;
-  return reason ? "Has the budget as it was." : "Has the budget.";
+  return reason === "replaced" ? "Has the budget as it was." : "Has the budget.";
 }
 
 /** What is under the state: what to do, or that there is nothing to do. */

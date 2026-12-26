@@ -228,15 +228,22 @@ impl Commands {
         })
     }
 
-    /// Refuses to send the log to a copy whose history is not the beginning of this one.
-    pub fn may_follow(&self, last: Option<&Last>) -> Result<(), Problem> {
+    /// Refuses to send the log to a copy whose history is not the beginning of this one. `name` is the name
+    /// of the machine that follows, where it said it.
+    pub fn may_follow(&self, last: Option<&Last>, name: Option<&str>) -> Result<(), Problem> {
         self.is_main_server()?;
-        let Some(last) = last else { return Ok(()) };
-        if self.reading(|reading| begins_with(reading.sql, last))? {
-            Ok(())
-        } else {
-            Err(replaced())
+        let follows = match last {
+            Some(last) => self.reading(|reading| begins_with(reading.sql, last))?,
+            None => true,
+        };
+        if !follows {
+            return Err(replaced());
         }
+        if let Some(name) = name {
+            // The one that this machine took the place of has nothing left to hear.
+            self.machine().is_followed_by(name).map_err(problem)?;
+        }
+        Ok(())
     }
 
     /// The log after a version. What it has is on the disk (R8).

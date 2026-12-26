@@ -356,6 +356,19 @@ fn settled(result: &Value) -> String {
     out
 }
 
+/// A computer that became the main server, and what to do next.
+fn promoted(result: &Value) -> String {
+    let mut out = format!("{}\n", text(&result["did"]));
+    if let Some(kept) = result["kept"].as_str() {
+        let _ = writeln!(out, "The budget from right before is in {kept}");
+    }
+    let steps = result["steps"].as_array().into_iter().flatten();
+    for (number, step) in (1..).zip(steps) {
+        let _ = writeln!(out, "{number}. {}", text(step));
+    }
+    out
+}
+
 pub(crate) fn answer(value: &Value) -> String {
     if value["did"].is_string() && value["effect"].is_object() {
         return written(value);
@@ -373,6 +386,9 @@ pub(crate) fn answer(value: &Value) -> String {
             true => "There are no conflicts.\n".to_owned(),
             false => all.join("\n"),
         };
+    }
+    if value["steps"].is_array() {
+        return promoted(value);
     }
     if value["changes"].is_array() && value["conflicts"].is_u64() {
         return settled(value);

@@ -35,7 +35,7 @@ const A_MOMENT: Duration = Duration::from_millis(500);
 /// and a change that comes right after another one waits for nothing of that one.
 const REST: Duration = Duration::from_millis(100);
 /// How often it looks whether the computer slept.
-const LOOK: Duration = Duration::from_secs(2);
+pub(crate) const LOOK: Duration = Duration::from_secs(2);
 /// A budget that is changed all the time while it joins.
 const TIMES: usize = 3;
 /// How long after a budget came again it is no chance that the file here is damaged once more.
@@ -58,6 +58,8 @@ pub(crate) enum Order {
     Now(oneshot::Sender<()>),
     /// Something changed about this machine that the task did not do.
     Look,
+    /// Whether the computer at this address is a main server of the same budget, as new as this one.
+    AreTwo(Option<String>),
     /// A change was made here, on an `offline.db`.
     Made,
     /// One is in the queue, and not in the `offline.db`.
@@ -118,6 +120,8 @@ enum Came {
 pub(crate) struct There {
     pub(crate) client: Client,
     main: MainServer,
+    /// The name of this machine.
+    name: String,
     /// The join it was asked for. Nothing it says is written for another one.
     pub(crate) joined: String,
     pub(crate) hello: Hello,
@@ -137,6 +141,7 @@ impl There {
     pub(crate) fn says(&self) -> crate::client::Says {
         crate::client::Says {
             budget: Some((self.hello.budget.clone(), self.hello.replaced)),
+            name: Some(self.name.clone()),
         }
     }
 }
@@ -214,6 +219,8 @@ pub(crate) struct Follower<S> {
     waiting: Vec<oneshot::Sender<()>>,
     /// Those who kept a change that was set aside.
     choosing: Vec<oneshot::Sender<()>>,
+    /// Where another main server of the same budget is, on a main server.
+    two: Option<String>,
     /// What was told last.
     pub(crate) told: Option<SyncView>,
     /// How long the computer has slept since it was started.
@@ -310,7 +317,7 @@ async fn greet<S: Server>(
 }
 
 /// It was a private address when it was written down. One that is none now is never connected to.
-fn client(around: Arc<dyn Around>, main: &MainServer) -> Result<Client, Trouble> {
+pub(crate) fn client(around: Arc<dyn Around>, main: &MainServer) -> Result<Client, Trouble> {
     let address = crate::Address::read(&main.address).ok_or(Trouble::Silent)?;
     Ok(Client::new(around, address, main.token.clone()))
 }
@@ -352,6 +359,7 @@ impl<S: Server> Follower<S> {
             seen,
             waiting: Vec::new(),
             choosing: Vec::new(),
+            two: None,
             told: None,
             slept,
             stopped,
@@ -517,6 +525,7 @@ impl<S: Server> Follower<S> {
             downloads: matches!(self.doing, Doing::Download(_)),
             kanz: self.kanz.clone(),
             sending: self.writes.sending(),
+            two: self.two.clone(),
         };
         let is_trying = self.is_trying();
         self.is_known |= !is_trying;
@@ -629,6 +638,7 @@ impl<S: Server> Follower<S> {
                 self.waiting.push(answer);
             }
             Order::Look => self.told = None,
+            Order::AreTwo(two) => self.two = two,
             Order::Made => {
                 self.told = None;
                 self.raise(Event::Write).await;
@@ -829,10 +839,15 @@ impl<S: Server> Follower<S> {
             self.raise(Event::Silent).await;
             return;
         };
-        if matches!(event, Event::Fits { .. }) && hello.replaced > holds.standing.replaced {
-            let (higher, joined) = (hello.replaced, joined.clone());
+        if matches!(event, Event::Fits { .. }) {
+            let higher = (hello.replaced > holds.standing.replaced).then_some(hello.replaced);
+            let (name, joined) = (hello.name.clone(), joined.clone());
             let taken = self.server.run(move |commands| {
-                let taken = commands.machine().takes_the_count(&joined, higher);
+                let machine = commands.machine();
+                // A disk that is full is noticed by what comes next. The next hello has it again.
+                let _ = machine.main_is_named(&joined, &name);
+                let taken =
+                    higher.map_or(Ok(()), |higher| machine.takes_the_count(&joined, higher));
                 taken.map_err(kanz_commands::problem)
             });
             if let Err(problem) = taken.await {
@@ -844,6 +859,7 @@ impl<S: Server> Follower<S> {
         self.there = Some(There {
             client,
             main,
+            name: holds.standing.name,
             joined,
             hello,
             said: self.heard,
@@ -1166,6 +1182,7 @@ impl<S: Server> Follower<S> {
             };
             let asks = crate::client::Says {
                 budget: Some((hello.budget.clone(), hello.replaced)),
+                name: None,
             };
             let expected = Expected {
                 budget: hello.budget,
@@ -1249,7 +1266,7 @@ fn what_is_here(commands: &Commands) -> Result<(Holds, Contents, PathBuf, bool),
 }
 
 /// Ends once the server is told to stop.
-async fn is_true(stopped: &mut watch::Receiver<bool>) {
+pub(crate) async fn is_true(stopped: &mut watch::Receiver<bool>) {
     let _ = stopped.wait_for(|stopped| *stopped).await;
 }
 
@@ -1433,6 +1450,7 @@ mod tests {
         follower.there = Some(There {
             client: client(crate::computer(), &main).unwrap(),
             main,
+            name: "laptop".into(),
             joined: "this join".into(),
             hello: hello(),
             said: follower.heard,

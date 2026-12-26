@@ -540,6 +540,128 @@ fn a_machine_follows_and_stops_to_follow_with_the_budget_it_has() {
     assert_eq!(did[..2], ["Disconnected", "Connected"]);
 }
 
+const OLD_ONE: &str = "name of the old one";
+
+/// A copy of `main_server()`, which has said its name.
+fn a_copy(folder: &Folder) -> (Machine, Store) {
+    let (machine, store) = folder.open();
+    machine.follow(&main_server(), 4, 9, "Connected").unwrap();
+    let joined = machine.joined().unwrap().unwrap();
+    machine.main_is_named(&joined, OLD_ONE).unwrap();
+    (machine, store)
+}
+
+/// R40, R41: with one transaction it is the main server, and knows whom it has to tell.
+#[test]
+fn a_copy_takes_the_place_of_its_main_server() {
+    let folder = Folder::of_0_2_0();
+    let (machine, mut store) = a_copy(&folder);
+    let before = machine.standing().unwrap();
+    assert_eq!(machine.old_main().unwrap(), None);
+    machine
+        .take_over(&mut store, 2, 11, "Became the main server")
+        .unwrap();
+    let now = machine.standing().unwrap();
+    assert!(!now.is_copy && !now.was_replaced());
+    assert_eq!((now.replaced, now.seen, store.replaced()), (5, 5, 5));
+    assert_eq!((&now.name, &now.history), (&before.name, &before.history));
+    assert_eq!(machine.follows().unwrap(), None);
+    let old = machine.old_main().unwrap().unwrap();
+    assert_eq!(old.main, main_server().main);
+    assert_eq!(old.name.as_deref(), Some(OLD_ONE));
+    assert!(!format!("{old:?}").contains("the token"));
+    assert_eq!(
+        admin_log(&machine, 1).unwrap()[0].did,
+        "Became the main server"
+    );
+
+    // One that was stopped since is the main server again, above all that it heard of. It has nobody new to
+    // tell, and does not forget the one it had.
+    machine.heard_of(8).unwrap();
+    assert!(machine.standing().unwrap().was_replaced());
+    machine.take_over(&mut store, 11, 12, "Again").unwrap();
+    let now = machine.standing().unwrap();
+    assert_eq!((now.replaced, now.seen, store.replaced()), (12, 12, 12));
+    assert_eq!(machine.old_main().unwrap(), Some(old.clone()));
+
+    // The old one has the same count.
+    machine.raise(&mut store, 13, "Raised").unwrap();
+    let now = machine.standing().unwrap();
+    assert_eq!((now.replaced, now.seen, store.replaced()), (13, 13, 13));
+
+    // Only the one that was asked is forgotten.
+    let mut another = old.clone();
+    another.main.address = "http://127.0.0.1:2".into();
+    machine.forget_the_old_main(&another).unwrap();
+    assert!(machine.old_main().unwrap().is_some());
+    machine.forget_the_old_main(&old).unwrap();
+    assert_eq!(machine.old_main().unwrap(), None);
+}
+
+/// Two machines that took the place of each other would stop the wrong one, if the first went on with it.
+#[test]
+fn the_old_main_server_is_forgotten_once_one_of_the_two_follows_the_other() {
+    let promoted = || {
+        let folder = Folder::of_0_2_0();
+        let (machine, mut store) = a_copy(&folder);
+        machine
+            .take_over(&mut store, 0, 11, "Became the main server")
+            .unwrap();
+        assert!(machine.old_main().unwrap().is_some());
+        (folder, machine, store)
+    };
+    let to = |address: &str| Follows {
+        main: MainServer {
+            address: address.into(),
+            token: "another token".into(),
+        },
+        last: None,
+    };
+
+    let (_folder, machine, _store) = promoted();
+    machine.is_followed_by("somebody else").unwrap();
+    assert!(machine.old_main().unwrap().is_some());
+    machine.is_followed_by(OLD_ONE).unwrap();
+    assert_eq!(machine.old_main().unwrap(), None);
+
+    // At the same address, whoever has it now.
+    let (_folder, machine, _store) = promoted();
+    machine
+        .follow(&to("http://127.0.0.1:1"), 6, 12, "Connected")
+        .unwrap();
+    assert_eq!(machine.old_main().unwrap(), None);
+
+    // At another one: only its name tells.
+    let (_folder, machine, _store) = promoted();
+    machine
+        .follow(&to("http://127.0.0.1:2"), 6, 12, "Connected")
+        .unwrap();
+    let joined = machine.joined().unwrap().unwrap();
+    machine.main_is_named(&joined, "somebody else").unwrap();
+    assert!(machine.old_main().unwrap().is_some());
+    machine.main_is_named(&joined, OLD_ONE).unwrap();
+    assert_eq!(machine.old_main().unwrap(), None);
+    let late = machine.main_is_named("a join of before", "x");
+    assert!(matches!(late, Err(StoreError::NotFollowed)), "R54");
+}
+
+/// A count is about one budget (R40), and so is the machine that is to hear of it.
+#[test]
+fn the_old_main_server_is_forgotten_with_its_budget() {
+    let folder = Folder::of_0_2_0();
+    let (machine, mut store) = a_copy(&folder);
+    machine
+        .take_over(&mut store, 0, 11, "Became the main server")
+        .unwrap();
+    drop((machine, store));
+    let other = Folder::empty();
+    drop(other.open());
+    std::fs::rename(folder.budget(), folder.file("kept.db")).unwrap();
+    std::fs::copy(other.budget(), folder.budget()).unwrap();
+    let (machine, _store) = folder.open();
+    assert_eq!(machine.old_main().unwrap(), None);
+}
+
 /// R54: what a main server said is noted only while this machine follows it by the same join.
 #[test]
 fn what_comes_late_from_another_main_server_is_not_noted() {

@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::place::Place;
 use crate::reach::Near;
 use crate::stop::{Stop, failed};
-use crate::{devices, server, service, settings, sync};
+use crate::{devices, promote, server, service, settings, sync};
 
 pub(crate) fn commands() -> Vec<Command> {
     let needs_one = |command: Command| {
@@ -100,6 +100,7 @@ pub(crate) fn commands() -> Vec<Command> {
                     .about("Connect the assistant on this computer, again if it was revoked"),
             ),
         devices::command(),
+        promote::command(),
         Command::new("export")
             .about("Write everything to a file")
             .arg(
@@ -371,6 +372,7 @@ pub(crate) fn run(
         ("connections", Some(("list", _))) => connected(&near()?, None)?,
         ("tokens" | "connections", Some(("revoke", given))) => revoke(&near()?, given)?,
         ("devices", _) => return Ok(devices::run(place, given)?.map(Some)),
+        ("promote", _) => promote::run(place, given)?,
         ("service", _) => return Ok(service::run(place, given)?.map(Some)),
         ("connect" | "disconnect" | "sync" | "conflicts", _) => {
             return Ok(sync::run(place, name, given)?.map(Some));

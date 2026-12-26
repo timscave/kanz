@@ -519,6 +519,8 @@ fn the_rows_of_an_earlier_version_get_their_places() {
          ALTER TABLE queue DROP COLUMN until;
          ALTER TABLE queue DROP COLUMN dropped_with;
          ALTER TABLE numbers DROP COLUMN since;
+         ALTER TABLE machine DROP COLUMN main_name;
+         ALTER TABLE machine DROP COLUMN old_name;
          PRAGMA user_version = 3;",
     )
     .unwrap();

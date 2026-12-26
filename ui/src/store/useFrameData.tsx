@@ -47,7 +47,7 @@ export function useFrameData(): FrameData {
   const accounts = overview?.accounts;
   const open = useMemo(() => accounts?.filter((one) => !one.closed) ?? [], [accounts]);
   const redo = status.redo?.did;
-  // A main server has a state only once another machine took its place.
+  // A main server has a state only once another machine is one, in its place or beside it.
   const state = view?.state ?? (view?.reason ? "needs_attention" : undefined);
   const text = view?.text;
   const conflicts = view?.conflicts ?? 0;

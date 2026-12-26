@@ -31,6 +31,7 @@ mod made;
 mod numbers;
 mod offline;
 mod opener;
+mod promote;
 pub mod queue;
 mod register;
 mod registry;
@@ -59,6 +60,7 @@ pub use log::{
 };
 pub use lost::Lost;
 pub use numbers::{Numbered, fields_with_numbers, renumber, temporary_numbers};
+pub use promote::{Heard, ToTell};
 pub use registry::{ALL, Operation, Run, operation};
 pub use token::{is_device_token, new_device_token, new_token, token_hash};
 pub use transactions::{FindTransactionsInput, Found, Show};

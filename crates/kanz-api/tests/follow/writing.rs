@@ -44,11 +44,16 @@ fn log(pc: &Pc) -> Vec<Value> {
         .collect()
 }
 
+/// The keys in the log of a machine, as their callers gave them.
+pub fn keys(pc: &Pc) -> Vec<String> {
+    let all = log(pc);
+    let given = |one: &Value| Some(one["key"].as_str()?.split_once('/')?.1.to_owned());
+    all.iter().filter_map(given).collect()
+}
+
 /// How often a key is in the log of a machine.
 pub fn times(pc: &Pc, key: &str) -> usize {
-    let ends = format!("/{key}");
-    let is_it = |one: &&Value| one["key"].as_str().is_some_and(|key| key.ends_with(&ends));
-    log(pc).iter().filter(is_it).count()
+    keys(pc).iter().filter(|one| *one == key).count()
 }
 
 /// The states of the queue, in its order, and that no row that is over keeps its input.

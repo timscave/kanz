@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -355,6 +356,7 @@ impl Machine {
         assert!(self.running.is_none());
         self.looks_at_the_clock();
         let life = Life::new(self.who, self.folder.path(), &self.clock);
+        life.restores.store(true, Ordering::Relaxed);
         let now = self.clock.now();
         let restored = as_one(&life, || kanz_commands::restore(&self.path(), backup, now));
         (!life.is_over()).then(|| restored.map(drop))

@@ -134,8 +134,8 @@ pub struct World {
     lost: [u32; MACHINES],
     /// A person had to look, and nothing was wrong. It is said in the end, when nothing worse came of it.
     false_alarm: Option<Failure>,
-    /// When each machine got the token that it has.
-    joined: [u32; MACHINES],
+    /// Every join that was answered: whose, when the token for it was made, and when the answer came.
+    joined: Vec<(usize, u32, u32)>,
     /// The files with which a machine joins, and the backups that are brought somewhere.
     files: tempfile::TempDir,
     /// What a person is about to restore on a machine that is off.
@@ -209,7 +209,7 @@ impl World {
             joining: Vec::new(),
             histories: BTreeMap::new(),
             causes: Vec::new(),
-            joined: [0; MACHINES],
+            joined: Vec::new(),
             did_restore: [false; MACHINES],
             lost: [0; MACHINES],
             false_alarm: None,
@@ -304,7 +304,11 @@ impl World {
         for alarm in self.net.alarms() {
             let main = (0..MACHINES).find(|who| alarm.main == Some(address(*who)));
             let was = |cause: &dyn Fn(Cause) -> bool| {
-                let since = self.joined[alarm.who];
+                // A join that was not answered yet says nothing of the main server before.
+                let is_it =
+                    |(on, _, done): &&(usize, u32, u32)| *on == alarm.who && *done < alarm.at;
+                let last = self.joined.iter().rfind(is_it);
+                let since = last.map_or(0, |(_, since, _)| *since);
                 let mut later = self
                     .causes
                     .iter()
@@ -536,7 +540,9 @@ impl World {
     async fn has_joined(&mut self, one: Joins) {
         let answer = one.answer.await.unwrap_or(None);
         if let Some(answer) = answer.as_ref().filter(|answer| answer.status == 200) {
-            self.joined[one.on] = one.since.unwrap_or(self.joined[one.on]);
+            if let Some(since) = one.since {
+                self.joined.push((one.on, since, answer.at));
+            }
             let lists = self.machines[one.on].lists();
             let new = lists.difference(&one.lists);
             let new = new.filter(|list| has_something_to_do(list));

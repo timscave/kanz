@@ -51,6 +51,8 @@ pub struct Life {
     pub who: usize,
     folder: PathBuf,
     clock: Arc<Clock>,
+    /// Whether it is no server, and only restores a backup.
+    pub restores: AtomicBool,
     is_over: AtomicBool,
     over: watch::Sender<bool>,
     /// Its connections, which have its budget open.
@@ -63,6 +65,7 @@ impl Life {
             who,
             folder: folder.to_owned(),
             clock: Arc::clone(clock),
+            restores: AtomicBool::new(false),
             is_over: AtomicBool::new(false),
             over: watch::Sender::new(false),
             tasks: Mutex::default(),
@@ -717,7 +720,9 @@ impl Net {
             }
         }
         if step == "kanz.new.db is ready" {
-            let is_another = nobodys(|| is_another_history(&life.folder));
+            // A restored backup is another history, whatever it has (R40).
+            let is_another = life.restores.load(Ordering::Relaxed)
+                || nobodys(|| is_another_history(&life.folder));
             let has = nobodys(|| what_is_on(&life.folder));
             let mut inner = self.inner();
             inner.takes_another[life.who] = is_another;
@@ -1077,6 +1082,21 @@ impl Connection {
         }
     }
 
+    /// Whether the main server has a change already.
+    fn has_it(&self, request: &[u8]) -> bool {
+        let folder = {
+            let inner = self.net.inner();
+            inner
+                .here
+                .get(&self.to)
+                .map(|(life, _)| life.folder.clone())
+        };
+        let body = body_of(request);
+        let key = body["idempotency_key"].as_str();
+        let has = folder.map(|folder| nobodys(|| what_is_on(&folder)));
+        has.is_some_and(|has| key.is_some_and(|key| has.made.contains(key)))
+    }
+
     /// Nothing comes any more. It ends when the one who asked gives up.
     async fn is_silent(&self, near: &mut (impl AsyncRead + Unpin)) {
         let mut nobody = [0; 64];
@@ -1119,9 +1139,9 @@ impl Connection {
             }
             Some(Fate::Says(status)) => {
                 self.passes(takes).await?;
-                // It never refuses what it is going to make when it arrives later.
+                // It never refuses what it is going to make when it arrives later, or what it has.
                 let status = match status {
-                    409 if self.net.something_is_late() => 503,
+                    409 if self.net.something_is_late() || self.has_it(&request) => 503,
                     status => status,
                 };
                 let _ = near.write_all(&refusal(status)).await;

@@ -8,7 +8,7 @@ use kanz_store::Rule;
 use crate::kept::{restore, write};
 use crate::runs::{How, alone};
 use crate::settles::{Keeps, Looked};
-use crate::steps::{Fate, Kind, MAIN, Step, Way};
+use crate::steps::{Fate, Kind, MAIN, Step, Waits, Way};
 
 /// A rule that a run goes without. Most are left out from here, by the connection or in `queue.db`. For
 /// two of them the product has a switch, in a debug build only.
@@ -185,20 +185,55 @@ fn serving_while_a_machine_joins() {
     is_noticed(Without::ComparedAgain, steps, "saved is there");
 }
 
-/// Two transactions get a category on a copy, and one of them was split at the main server meanwhile.
-#[test]
-fn comparing_only_what_a_change_would_replace_now() {
-    let steps = vec![
+/// Two transactions get a category on a copy, which is held up like this, and one of them is split at the
+/// main server meanwhile (R24).
+fn one_of_two_is_split(held_up: Vec<Step>, waits: Waits) -> Vec<Step> {
+    let mut steps = vec![
         write(MAIN, "add_transaction", NOTHING, None),
         write(MAIN, "add_transaction", NOTHING, None),
         Step::Wait(700),
-        Step::Way {
-            on: 2,
-            way: Way::Down,
-        },
-        write(2, "set_category", &[0, 0, 0, 1], None),
-        write(MAIN, "edit_transaction", &[0, 0, 0, 0, 0, 0, 0, 0, 7], None),
     ];
+    steps.extend(held_up);
+    let mut change = write(2, "set_category", &[0, 0, 0, 1], None);
+    if let Step::Write { waits: until, .. } = &mut change {
+        *until = waits;
+    }
+    let split = [0, 0, 0, 0, 0, 0, 0, 0, 7];
+    steps.extend([change, write(MAIN, "edit_transaction", &split, None)]);
+    steps
+}
+
+/// The connection goes while it is on its way.
+#[test]
+fn comparing_only_what_a_change_would_replace_now() {
+    let down = Step::Way {
+        on: 2,
+        way: Way::Down,
+    };
+    let steps = one_of_two_is_split(vec![down], Waits::ToTheEnd);
+    is_noticed(Without::WhenItWasMade, steps, "nothing is left out");
+}
+
+/// The copy is alone for a while already, so it is made on an `offline.db`.
+#[test]
+fn comparing_only_now_what_was_made_alone() {
+    let down = Step::Way {
+        on: 2,
+        way: Way::Down,
+    };
+    let steps = one_of_two_is_split(vec![down, Step::Wait(5000)], Waits::ToTheEnd);
+    is_noticed(Without::WhenItWasMade, steps, "nothing is left out");
+}
+
+/// The copy stays connected, and nobody waits any more when it is sent again.
+#[test]
+fn comparing_only_now_what_was_cut_on_its_way() {
+    let cut = Step::Fault {
+        on: 2,
+        kind: Kind::Change,
+        fate: Fate::CutBefore,
+    };
+    let steps = one_of_two_is_split(vec![cut], Waits::Until(30));
     is_noticed(Without::WhenItWasMade, steps, "nothing is left out");
 }
 

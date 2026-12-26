@@ -121,13 +121,16 @@ async fn within<T, E>(
 /// The version and the stamp for a query. A stamp is made of digits and letters, and one that is not is
 /// left out: it could be no part of an address.
 fn query(version: &str, last: Option<&Last>) -> String {
-    let Some(last) = last else {
-        return String::new();
-    };
+    last.map_or(String::new(), |last| {
+        format!("?{}", named(version, "stamp", last))
+    })
+}
+
+fn named(version: &str, stamp_is: &str, last: &Last) -> String {
     let fine = |one: u8| one.is_ascii_alphanumeric() || one == b'-';
     let stamp = Some(&last.stamp).filter(|stamp| stamp.bytes().all(fine));
     let stamp = stamp.map_or("", |stamp| stamp);
-    format!("?{version}={}&stamp={stamp}", last.version)
+    format!("{version}={}&{stamp_is}={stamp}", last.version)
 }
 
 /// What a refusal is. It counts only in the words of Kanz: anything else on the way could say 401.
@@ -302,10 +305,20 @@ impl Client {
         timeout(SILENCE, whole).await.map_err(|_| Trouble::Silent)?
     }
 
-    /// Opens the log after a version.
-    pub(crate) async fn log(&self, says: &Says, last: Option<&Last>) -> Result<Log, Trouble> {
+    /// Opens the log after the version `last`. `known` is the last one that this machine had. It is said too when
+    /// it is later: the main server may have another history by now, since it said hello.
+    pub(crate) async fn log(
+        &self,
+        says: &Says,
+        last: Option<&Last>,
+        known: Option<&Last>,
+    ) -> Result<Log, Trouble> {
         let after = last.map_or_else(|| "?after=0".to_owned(), |last| query("after", Some(last)));
-        let path = format!("/v1/copy/log{after}");
+        let known = known.filter(|known| last.is_none_or(|last| known.version > last.version));
+        let known = known.map_or(String::new(), |known| {
+            format!("&{}", named("known", "known_stamp", known))
+        });
+        let path = format!("/v1/copy/log{after}{known}");
         let answer = self.ask(&path, says, SILENCE).await?;
         let (read, parts) = mpsc::channel(TOGETHER);
         let unread = Arc::default();
@@ -596,6 +609,20 @@ mod tests {
         };
         let (client, asked) = answers(answer("200 OK", "", "")).await;
         assert!(!format!("{client:?}").contains(TOKEN));
+        let had = |version| Last {
+            version,
+            stamp: "77b0".into(),
+        };
+        for (known, says_too) in [
+            (had(851), "&known=851&known_stamp=77b0"),
+            (had(848), ""),
+            (last.clone(), ""),
+        ] {
+            let (client, asked) = answers(answer("200 OK", "", "")).await;
+            let _ = client.log(&says, Some(&last), Some(&known)).await;
+            let line = format!("GET /v1/copy/log?after=849&stamp=9d41{says_too} HTTP/1.1\r\n");
+            assert!(asked.await.unwrap().starts_with(&line), "{line}");
+        }
         let _ = client.hello(&says, Some(&last)).await;
         let asked = asked.await.unwrap();
         assert!(asked.starts_with("GET /v1/copy/hello?version=849&stamp=9d41 HTTP/1.1\r\n"));
@@ -648,7 +675,7 @@ mod tests {
             .collect();
         let head = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
         let (client, asked) = answers(format!("{head}{chunks}")).await;
-        let log = client.log(&Says::default(), None).await.unwrap();
+        let log = client.log(&Says::default(), None, None).await.unwrap();
         // All of it comes while the copy does something else.
         tokio::time::sleep(Duration::from_millis(200)).await;
         (log, asked)
@@ -692,7 +719,7 @@ mod tests {
     async fn a_log_is_silent_after_three_seconds_however_it_is_waited_for() {
         let head = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
         let (client, _asked) = answers(format!("{head}7\r\n: beat\n\r\n")).await;
-        let mut log = client.log(&Says::default(), None).await.unwrap();
+        let mut log = client.log(&Says::default(), None, None).await.unwrap();
         let beat = log.next().await.unwrap();
         assert!(beat.is_whole && beat.said.is_empty());
         let begun = std::time::Instant::now();

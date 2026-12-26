@@ -523,6 +523,12 @@ fn a_machine_follows_and_stops_to_follow_with_the_budget_it_has() {
         stamp: "the next".into(),
     };
     machine.comes_to(&joined, &next).unwrap();
+    // An older `kanz.db` gets the versions before it once more, and what waits was made on this one.
+    let before = Last {
+        version: 17,
+        stamp: "the one before".into(),
+    };
+    machine.comes_to(&joined, &before).unwrap();
     assert_eq!(machine.follows().unwrap().unwrap().last, Some(next));
     assert!(!format!("{follows:?}").contains("the token"));
 

@@ -320,7 +320,8 @@ impl Follows {
     }
 }
 
-/// `GET /v1/copy/log?after=849&stamp=9d41…`
+/// `GET /v1/copy/log?after=849&stamp=9d41…`, and `&known=851&known_stamp=77b0…` from a copy whose budget file
+/// is older than what it had.
 pub(crate) async fn log(
     Extract(state): Extract<State>,
     Extension(taken): Extension<Taken>,
@@ -329,6 +330,7 @@ pub(crate) async fn log(
     let query = query.as_deref();
     let after = field(query, "after")
         .ok_or_else(|| Problem::invalid("Say after which version, with after and stamp."))?;
+    let known = last(field(query, "known"), field(query, "known_stamp"))?;
     let last = last(Some(after), field(query, "stamp"))?;
     let version = last.as_ref().map_or(0, |last| last.version);
     // Before anything is looked at, so that nothing falls between the two.
@@ -346,7 +348,7 @@ pub(crate) async fn log(
         },
     };
     taken
-        .run(move |commands| commands.may_follow(last.as_ref()))
+        .run(move |commands| commands.may_follow(last.as_ref(), known.as_ref()))
         .await?;
     let events = futures_util::stream::unfold(follows, Follows::next);
     Ok(Sse::new(events)

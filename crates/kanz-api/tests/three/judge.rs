@@ -58,21 +58,25 @@ pub fn is_another_history(folder: &Path) -> bool {
         let sql = open_reader(path).ok()?;
         sql.query_row(says, [], |row| row.get(0)).ok()?
     };
-    let stamp = match budget.exists() {
+    let of_the_file = match budget.exists() {
         true => last(
             &budget,
             "SELECT stamp FROM applications ORDER BY version DESC LIMIT 1",
         ),
         false => None,
     };
-    // Its file may be lost.
-    let stamp = stamp.or_else(|| last(&folder.join("queue.db"), "SELECT stamp FROM machine"));
-    let Some(stamp) = stamp else { return true };
+    // Its file may be lost, or an older one (R10).
+    let of_the_queue = last(&folder.join("queue.db"), "SELECT stamp FROM machine");
     let sql = open_reader(&kanz_store::new_file(&budget)).unwrap();
-    let has = "SELECT count(*) FROM applications WHERE stamp = ?1";
-    sql.query_row(has, [stamp], |row| row.get::<_, i64>(0))
-        .unwrap()
-        == 0
+    let has = |stamp: &String| {
+        let has = "SELECT count(*) FROM applications WHERE stamp = ?1";
+        sql.query_row(has, [stamp], |row| row.get::<_, i64>(0))
+            .unwrap()
+            > 0
+    };
+    let had = [of_the_file, of_the_queue];
+    let mut had = had.iter().flatten().peekable();
+    had.peek().is_none() || !had.all(has)
 }
 
 /// The changes that lost their numbers on a machine since somebody looked.

@@ -189,7 +189,11 @@ fn which_one(holds: &Holds, contents: &Contents, is_the_same: bool) -> Problem {
     let here = if is_the_same {
         // They come up as conflicts with https://github.com/timscave/kanz/issues/126, and nothing is asked
         // then.
-        "The budget here has changes that the main server does not have.".to_owned()
+        match holds.last_known() == holds.last {
+            true => "The budget here has changes that the main server does not have.".to_owned(),
+            // The file here is an older one, and may have none of them.
+            false => "This computer had changes that the main server does not have.".to_owned(),
+        }
     } else if is_here {
         let accounts = many(contents.accounts, "account");
         let changes = many(usize::try_from(contents.changes).unwrap_or(0), "change");

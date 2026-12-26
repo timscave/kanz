@@ -127,6 +127,8 @@ pub(crate) struct There {
     path: PathBuf,
     /// The last version here.
     last: Option<Last>,
+    /// The last one that this machine had. Later than that when the budget file is older (R10).
+    known: Option<Last>,
 }
 
 impl There {
@@ -295,7 +297,7 @@ async fn greet<S: Server>(
     let hello = async {
         let main = &holds.follows.as_ref().ok_or(Trouble::Silent)?.main;
         client(around, main)?
-            .hello(&says(&holds), holds.last.as_ref())
+            .hello(&says(&holds), holds.last_known().as_ref())
             .await
     };
     let hello = timeout(patience, hello)
@@ -820,6 +822,7 @@ impl<S: Server> Follower<S> {
             &holds,
             self.broken.filter(|_| is_broken && !was_asked),
         );
+        let known = holds.last_known();
         let main = holds.follows.map(|follows| follows.main);
         let there = main.and_then(|main| {
             let client = client(self.server.around(), &main).ok()?;
@@ -849,16 +852,18 @@ impl<S: Server> Follower<S> {
             said: self.heard,
             path: greeted.path,
             last: holds.last,
+            known,
         });
         self.raise(event).await;
     }
 
     fn open_the_log(&mut self) {
         let Some(there) = &self.there else { return };
-        let (client, says, last) = (there.client.clone(), there.says(), there.last.clone());
-        self.doing = Doing::Opening(Box::pin(
-            async move { client.log(&says, last.as_ref()).await },
-        ));
+        let (client, says) = (there.client.clone(), there.says());
+        let (last, known) = (there.last.clone(), there.known.clone());
+        self.doing = Doing::Opening(Box::pin(async move {
+            client.log(&says, last.as_ref(), known.as_ref()).await
+        }));
     }
 
     /// Nothing when it was started.
@@ -883,7 +888,7 @@ impl<S: Server> Follower<S> {
             Expected {
                 budget: there.hello.budget.clone(),
                 count: there.hello.replaced,
-                last: there.last.clone(),
+                last: there.known.clone(),
             },
             self.alone.clone(),
         )));
@@ -947,6 +952,7 @@ impl<S: Server> Follower<S> {
             (self.is_unknown, self.machine) = (true, Machine::main());
             return;
         };
+        there.known = holds.last_known();
         there.last = holds.last;
         there.joined = holds.joined.clone().unwrap_or_default();
         self.joined = holds.joined;
@@ -1145,7 +1151,9 @@ impl<S: Server> Follower<S> {
             if !has_room {
                 return Err(join::full_here());
             }
-            let hello = client.hello(&says(&holds), holds.last.as_ref()).await;
+            let hello = client
+                .hello(&says(&holds), holds.last_known().as_ref())
+                .await;
             let hello = hello.map_err(join::no_hello)?;
             let of_another = match compare(&hello, &holds, &contents, input.replace)? {
                 Way::Stays => {
@@ -1170,7 +1178,7 @@ impl<S: Server> Follower<S> {
             let expected = Expected {
                 budget: hello.budget,
                 count: hello.replaced,
-                last: holds.last.clone().filter(|_| !of_another),
+                last: holds.last_known().filter(|_| !of_another),
             };
             let coming = download(client, asks, path, expected, self.alone.clone()).await;
             let coming = coming.map_err(join::not_come)?;
@@ -1438,6 +1446,7 @@ mod tests {
             said: follower.heard,
             path: "kanz.db".into(),
             last: None,
+            known: None,
         });
         follower
     }

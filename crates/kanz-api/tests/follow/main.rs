@@ -1,6 +1,8 @@
 //! A copy that follows its main server: two real servers in one process, over 127.0.0.1, with a relay
 //! between them. The rules are those of `docs/architecture/sync.md`.
 
+mod another;
+mod asleep;
 mod cuts;
 mod joining;
 mod pc;

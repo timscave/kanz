@@ -8,7 +8,7 @@ use proptest::prelude::*;
 
 const DESIGN: &str = include_str!("../../../docs/architecture/sync.md");
 
-const REASONS: [Reason; 8] = [
+const REASONS: [Reason; 9] = [
     Reason::Revoked,
     Reason::OtherBudget,
     Reason::OtherFormat(Side::Here),
@@ -17,6 +17,7 @@ const REASONS: [Reason; 8] = [
     Reason::DiskFull(Side::Here),
     Reason::DiskFull(Side::There),
     Reason::Damaged,
+    Reason::Unable,
 ];
 
 /// Every form an event has. A new one is asked for here.
@@ -44,6 +45,7 @@ fn events(kind: Kind) -> Vec<Event> {
         Kind::Stale => vec![Event::Stale],
         Kind::Fault => vec![Event::Fault],
         Kind::Full => vec![Event::Full(Side::Here), Event::Full(Side::There)],
+        Kind::Unable => vec![Event::Unable],
         Kind::Empty => vec![Event::Empty],
         Kind::Done => vec![Event::Done],
         Kind::Mine => vec![Event::Mine],
@@ -78,6 +80,7 @@ fn copies(place: Place) -> Vec<Machine> {
                 Reason::Replaced => after(&[Event::Unfit(Unfit::Replaced)]),
                 Reason::DiskFull(side) => after(&[Event::Full(side)]),
                 Reason::Damaged => after(&[fits, Event::Broken]),
+                Reason::Unable => after(&[Event::Unable]),
             })
             .collect(),
     }
@@ -155,6 +158,7 @@ fn a_reason_is_tried_again_when_the_table_says_so() {
             Reason::Replaced => "replaced",
             Reason::DiskFull(_) => "disk_full",
             Reason::Damaged => "damaged",
+            Reason::Unable => "unable",
         };
         left.remove(word);
         let again = rows.iter().find(|row| row.0 == word).expect(word).1;

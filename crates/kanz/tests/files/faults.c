@@ -1,7 +1,9 @@
-/* Loaded before the C library by tests/update.rs, to have a disk that fails.
+/* Loaded before the C library by tests/update.rs and tests/journal.rs, to have a disk that fails.
  *
- * KANZ_FAULT_READ=3   the third read of the budget file fails, and no other
- * KANZ_FAULT_FULL=3   from the third write in KANZ_FAULT_DIR on, the disk is full
+ * KANZ_FAULT_READ=3     the third read of the budget file fails, and no other
+ * KANZ_FAULT_FULL=3     from the third write in KANZ_FAULT_DIR on, the disk is full
+ * KANZ_FAULT_UNLINK=3   the program is killed as it removes the -journal of the budget the third time.
+ *                       What SQLite wrote is in the file by then, and is taken back at the next start
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -16,7 +18,7 @@
 
 #define NEXT(name) ((__typeof__(&name))dlsym(RTLD_NEXT, #name))
 
-static atomic_long reads, writes;
+static atomic_long reads, writes, unlinks;
 
 static int comes(const char *name, atomic_long *count, int stays) {
     const char *at = getenv(name);
@@ -71,6 +73,11 @@ ssize_t pwrite(int fd, const void *from, size_t size, off_t at) {
 }
 ssize_t pwrite64(int fd, const void *from, size_t size, off64_t at) {
     return full(fd) ? -1 : NEXT(pwrite64)(fd, from, size, at);
+}
+int unlink(const char *path) {
+    const char *name = strrchr(path, '/');
+    if (name && !strcmp(name, "/kanz.db-journal") && comes("KANZ_FAULT_UNLINK", &unlinks, 0)) _exit(9);
+    return NEXT(unlink)(path);
 }
 int mkdir(const char *path, mode_t mode) {
     return full_at(path) ? -1 : NEXT(mkdir)(path, mode);

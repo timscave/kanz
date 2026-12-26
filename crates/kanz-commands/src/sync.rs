@@ -93,6 +93,8 @@ pub enum SyncReason {
     DiskFull,
     /// The budget of the main server does not add up.
     Damaged,
+    /// This computer cannot read or write the files of the budget.
+    Unable,
 }
 
 /// The main server that a copy follows.

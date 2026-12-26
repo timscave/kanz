@@ -16,7 +16,8 @@ use crate::connections::numbers_of;
 use crate::error::twice;
 use crate::log;
 use crate::schema::{
-    self, FILE_VERSION, Opening, WITH_IDENTITY, file_version, on_the_disk, open_reader,
+    self, FILE_VERSION, Opening, WITH_IDENTITY, file_version, has_a_journal, on_the_disk,
+    open_reader, take_back,
 };
 use crate::sending::remove_sending;
 use crate::step::step;
@@ -228,6 +229,17 @@ pub fn remove_whole(path: &Path) -> Result<()> {
         remove(&beside(path, ending))?;
     }
     Ok(())
+}
+
+/// Has a file that is whole take the place of another one. SQLite would put what is left beside that one,
+/// such as after a cut, into the file that comes.
+pub fn take_the_place(whole: &Path, of: &Path) -> Result<()> {
+    // First, so that a crash in between leaves the old one as good as it can be.
+    take_back(of);
+    for ending in ["-wal", "-shm", "-journal"] {
+        remove(&beside(of, ending))?;
+    }
+    Ok(fs::rename(whole, of)?)
 }
 
 /// A connected app as either file has it, with the hash of its token.
@@ -667,14 +679,44 @@ impl Machine {
         self.with(|sql| Ok(sql.query_row(row, [], |row| row.get(0))?))
     }
 
-    pub fn set_synced_at(&self, at: i64) -> Result<()> {
-        self.set("synced_at = ?1", &[&at])
+    /// The name of the join: another text each time this machine became a copy. Nothing on one that is
+    /// none. What a main server says is noted only with the join it was asked for.
+    pub fn joined(&self) -> Result<Option<String>> {
+        let row = "SELECT joined FROM machine WHERE main_address IS NOT NULL";
+        self.with(|sql| {
+            Ok(sql
+                .query_row(row, [], |row| row.get(0))
+                .optional()?
+                .flatten())
+        })
+    }
+
+    /// Notes something that a main server said, when this machine still follows it by the join that it was
+    /// asked for. That is looked at in the statement that writes, so nothing can come between the two.
+    fn set_for(&self, joined: &str, what: &str, params: &[&dyn ToSql]) -> Result<()> {
+        let changed = self.with(|sql| {
+            let update = format!(
+                "UPDATE machine SET {what} WHERE main_address IS NOT NULL AND joined = ?{}",
+                params.len() + 1
+            );
+            let all: Vec<_> = params.iter().copied().chain([&joined as _]).collect();
+            Ok(sql.execute(&update, &*all)?)
+        })?;
+        match changed {
+            0 => Err(StoreError::NotFollowed),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn set_synced_at(&self, joined: &str, at: i64) -> Result<()> {
+        self.set_for(joined, "synced_at = ?1", &[&at])
     }
 
     /// Notes the last version that a copy is about to have, before `kanz.db` gets it. So it is known
     /// when that file is lost, and what the main server says of it (R10).
-    pub fn comes_to(&self, last: &Last) -> Result<()> {
-        self.set(
+    pub fn comes_to(&self, joined: &str, last: &Last) -> Result<()> {
+        self.set_for(
+            joined,
             "version = ?1, stamp = ?2",
             &[&log::number(last.version), &last.stamp],
         )?;
@@ -683,8 +725,9 @@ impl Machine {
     }
 
     /// Takes over the count of the main server, on a copy (R42).
-    pub fn takes_the_count(&self, count: i64) -> Result<()> {
-        self.set(
+    pub fn takes_the_count(&self, joined: &str, count: i64) -> Result<()> {
+        self.set_for(
+            joined,
             "replaced = max(replaced, ?1), seen = max(seen, ?1)",
             &[&count],
         )
@@ -713,8 +756,8 @@ impl Machine {
         self.with(|sql| {
             let all = sql.unchecked_transaction()?;
             all.execute(
-                "UPDATE machine SET main_address = NULL, main_token = NULL, version = 0,
-                     stamp = NULL, synced_at = NULL",
+                "UPDATE machine SET main_address = NULL, main_token = NULL, joined = NULL,
+                     version = 0, stamp = NULL, synced_at = NULL",
                 [],
             )?;
             write_line(&all, at, did)?;
@@ -740,8 +783,8 @@ impl Machine {
                 let copy = Connection::open(&making)?;
                 copy.pragma_update_and_check(None, "journal_mode", "off", |_| Ok(()))?;
                 copy.execute(
-                    "UPDATE machine SET main_address = NULL, main_token = NULL, old_address = NULL,
-                     old_token = NULL",
+                    "UPDATE machine SET main_address = NULL, main_token = NULL, joined = NULL,
+                     old_address = NULL, old_token = NULL",
                     [],
                 )?;
                 remove_whole(&place)?;
@@ -888,7 +931,7 @@ fn write_follows(sql: &Connection, follows: &Follows) -> Result<()> {
     let last = follows.last.as_ref();
     sql.execute(
         "UPDATE machine SET main_address = ?1, main_token = ?2, version = ?3, stamp = ?4,
-             synced_at = NULL",
+             synced_at = NULL, joined = lower(hex(randomblob(16)))",
         params![
             follows.main.address,
             follows.main.token,
@@ -924,8 +967,12 @@ fn private(path: &Path) -> Result<()> {
 /// Keeps the budget at `path` in `backups/`, whatever state it is in, and leaves nothing beside it
 /// that SQLite would take for a part of the next file. It may have been cut before.
 fn keep(path: &Path, when: &str) -> Result<Option<PathBuf>> {
+    // A write that was cut is taken back while its `-journal` is beside the file: that one is about to go.
+    take_back(path);
     let log = beside(path, "-wal");
     if !path.exists() && !log.exists() {
+        // SQLite would put what is left of a file that is gone into the one that comes.
+        remove_whole(path)?;
         return Ok(None);
     }
     let folder = path.with_file_name("backups");
@@ -935,6 +982,12 @@ fn keep(path: &Path, when: &str) -> Result<Option<PathBuf>> {
         // Only a file that could not be closed as it should still has one.
         let to = beside(&place, "-wal");
         fs::copy(&log, &to)?;
+        on_the_disk(&to)?;
+    }
+    if has_a_journal(path) {
+        // It could not be taken back. Without this the file would be half of something for good.
+        let to = beside(&place, "-journal");
+        fs::copy(beside(path, "-journal"), &to)?;
         on_the_disk(&to)?;
     }
     if path.exists() && !place.exists() && fs::hard_link(path, &place).is_err() {
@@ -972,6 +1025,9 @@ fn free(folder: &Path, when: &str) -> Result<PathBuf> {
             1 => folder.join(format!("{REPLACED}{when}.db")),
             _ => folder.join(format!("{REPLACED}{when}-{number}.db")),
         })
-        .find(|place| !place.exists() && !beside(place, "-wal").exists())
+        .find(|place| {
+            let mut all = ["", "-wal", "-journal"].into_iter();
+            all.all(|ending| !beside(place, ending).exists())
+        })
         .ok_or_else(|| std::io::Error::other("there is no name left").into())
 }

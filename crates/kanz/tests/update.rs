@@ -10,7 +10,7 @@ use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use common::{Kanz, Said, Serving, ask_to_stop};
+use common::{Kanz, Said, Serving, again, ask_to_stop, faults};
 use kanz_api::client::Client;
 use kanz_commands::token_hash;
 use kanz_store::STEPS;
@@ -81,25 +81,6 @@ fn of_0_2_0() -> Kanz {
     let kanz = Kanz::empty();
     write_0_2_0(&kanz.file("kanz.db"));
     write_0_2_0(&kanz.file("backups/kanz-2026-12-14.db"));
-    kanz
-}
-
-fn copy_folder(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for one in std::fs::read_dir(from).unwrap() {
-        let one = one.unwrap();
-        let to = to.join(one.file_name());
-        if one.file_type().unwrap().is_dir() {
-            copy_folder(&one.path(), &to);
-        } else {
-            std::fs::copy(one.path(), to).unwrap();
-        }
-    }
-}
-
-fn again(from: &Kanz) -> Kanz {
-    let kanz = Kanz::empty();
-    copy_folder(&from.data(), &kanz.data());
     kanz
 }
 
@@ -528,21 +509,6 @@ fn whoever_was_revoked_stays_out_of_every_file_that_comes_back() {
     let restored = kanz.run(RESTORE);
     assert_eq!(restored.code, 0, "{restored:?}");
     the_same_get_in(&kanz, "with the backup restored");
-}
-
-/// A library that is loaded before the C library, and has the disk fail.
-fn faults() -> (tempfile::TempDir, PathBuf) {
-    let folder = tempfile::tempdir().unwrap();
-    let library = folder.path().join("faults.so");
-    // SQLite is built with the same compiler, so it is there.
-    let built = std::process::Command::new("cc")
-        .args(["-shared", "-fPIC", "-O1", "-o"])
-        .arg(&library)
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/files/faults.c"))
-        .arg("-ldl")
-        .status();
-    assert!(built.unwrap().success());
-    (folder, library)
 }
 
 fn run_with(kanz: &Kanz, args: &[&str], library: &Path, fault: &str, at: u32) -> Said {

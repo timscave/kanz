@@ -2,7 +2,7 @@
 //! refusals are those of `docs/plan.md`, "The words of syncing": after any of them nothing has changed
 //! here.
 
-use kanz_commands::{Contents, DATA_FORMAT, Hello, Holds};
+use kanz_commands::{Contents, DATA_FORMAT, Hello, Holds, is_possible};
 use kanz_ops::{Code, Problem};
 use kanz_store::FILE_VERSION;
 
@@ -70,7 +70,14 @@ pub(crate) fn not_come(failed: Failed) -> Problem {
         Failed::Damaged => Problem::refused("What came from the main server does not add up.")
             .next("Run `kanz check` on the main server, then connect again."),
         Failed::Full => full_here(),
-        Failed::Here(problem) => problem,
+        Failed::Here { problem, .. } => {
+            let next = "Look that Kanz may write in its data folder and that the disk works, then \
+                        connect again.";
+            match problem.next {
+                Some(_) => problem,
+                None => problem.next(next),
+            }
+        }
     }
 }
 
@@ -101,6 +108,13 @@ pub(crate) fn compare(
     }
     let has_one = holds.last.is_some();
     let is_the_same = has_one && holds.standing.budget.as_deref() == Some(hello.budget.as_str());
+    let known = if is_the_same { count(holds) } else { 0 };
+    if !is_possible(hello.replaced, known) {
+        return Err(
+            Problem::refused("What the main server says of its budget cannot be right.")
+                .next("Update Kanz on both computers, then connect again."),
+        );
+    }
     if is_the_same && count(holds) > hello.replaced {
         return Err(Problem::new(
             Code::Replaced,
@@ -197,6 +211,7 @@ mod tests {
                 stamp: "9d41".into(),
             }),
             synced_at: None,
+            joined: None,
         }
     }
 

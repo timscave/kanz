@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::address::Address;
-use crate::events::{Events, Said};
+use crate::events::{Events, Heard};
 
 /// A main server that says nothing for this long is silent. It sends a beat every second.
 pub(crate) const SILENCE: Duration = Duration::from_secs(3);
@@ -225,9 +225,9 @@ pub(crate) struct Log {
 }
 
 impl Log {
-    /// What it said next. Nothing in it for a beat. Waiting for it can be given up at any time, and
-    /// nothing is lost: the silence is counted from what was heard last.
-    pub(crate) async fn next(&mut self) -> Result<Vec<Said>, Trouble> {
+    /// What it said next. Waiting for it can be given up at any time, and nothing is lost: the silence is
+    /// counted from what was heard last.
+    pub(crate) async fn next(&mut self) -> Result<Heard, Trouble> {
         let frame = timeout_at(self.heard + SILENCE, self.body.frame()).await;
         self.heard = Instant::now();
         // It ended, as it does when the main server stops.
@@ -409,7 +409,8 @@ mod tests {
         let head = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
         let (client, _asked) = answers(format!("{head}7\r\n: beat\n\r\n")).await;
         let mut log = client.log(&Says::default(), None).await.unwrap();
-        assert!(log.next().await.unwrap().is_empty());
+        let beat = log.next().await.unwrap();
+        assert!(beat.is_whole && beat.said.is_empty());
         let begun = std::time::Instant::now();
         let mut said = None;
         while said.is_none() {

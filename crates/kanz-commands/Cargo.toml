@@ -14,6 +14,7 @@ jiff.workspace = true
 kanz-core.workspace = true
 kanz-ops.workspace = true
 kanz-store.workspace = true
+rustix = { workspace = true, features = ["time"] }
 memchr.workspace = true
 rusqlite.workspace = true
 schemars.workspace = true

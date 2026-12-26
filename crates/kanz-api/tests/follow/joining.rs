@@ -9,15 +9,11 @@ use kanz_relay::{Does, Relay, Rule};
 use kanz_store::{open_reader, whole_after};
 use serde_json::{Value, json};
 
+use crate::cuts::asked_for;
 use crate::pc::{Pc, until};
 
 const ANOTHER: &str = "The budget was replaced by another one in the meantime.";
 const A_COPY: &str = "This computer has a copy of the budget, so nothing was changed.";
-
-fn asked_for(relay: &Relay, of: &str) -> usize {
-    let all = relay.passed();
-    all.iter().filter(|one| one.line.contains(of)).count()
-}
 
 /// The code, the message and what to do next.
 fn refusal(answer: &(u16, Value)) -> (&str, &str, &str) {

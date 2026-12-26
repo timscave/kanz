@@ -67,7 +67,7 @@ with a sentence that says where to make it. A dry run is answered (R35).
   its own name. A copy of `queue.db` has all of them, so each one gets mode 0600, which `VACUUM
   INTO` does not give it. The server looks a token up in `queue.db`, whichever budget is served and
   whatever the machine is. What a crash leaves of such a copy still has the token of the main server, so
-  the next start removes it. So a swap, a restored backup or a change of role lets nobody in and shuts
+  the next start removes it. A migration of `queue.db` makes no copy of it before. So a swap, a restored backup or a change of role lets nobody in and shuts
   nobody out, an app that is connected while offline stays connected, and one that is revoked never
   works again on that machine.
 - **R4. `kanz.db` is replaced while nothing is served.** One way for a download, a join and a
@@ -82,7 +82,7 @@ with a sentence that says where to make it. A dry run is answered (R35).
   4. One transaction in `queue.db` says that `kanz.new.db` is to take the place of `kanz.db`, with
      all that this changes in the queue. **From here on it is done.**
   5. The old file gets a second name in `backups/replaced-<day>-<seconds>.db`, with a `-wal` that is
-     left of a damaged one, and `kanz.new.db` is renamed over it.
+     left of a damaged one and a `-journal` that could not be taken back, and `kanz.new.db` is renamed over it.
      There is a `kanz.db` at every moment. Then `queue.db` says that it is finished. When
      `kanz.new.db` is gone already, this is all that is left to do. When it cannot be done, such as
      on a full disk, the answer says that it is decided and that the next start finishes it.
@@ -92,6 +92,20 @@ with a sentence that says where to make it. A dry run is answered (R35).
   After a crash before 4 everything is as it was, and `kanz.new.db` is deleted. After it, whoever
   takes the lock next does 5 before anything else: the server, and also `export`, `check`, `promote`
   and `backups`.
+- **A write that was cut in the middle of the file is taken back by whoever comes first.** Closing and
+  opening `kanz.db` changes a page of it, and SQLite has what was there in `kanz.db-journal` meanwhile.
+  After a kill or a power cut in that moment it gives nobody the file to read before somebody opened it to
+  write. So every way to a budget file looks for a `-journal` first and opens the file to write when there
+  is one, also a way that only reads: `check`, `export` and a backup that is restored.
+
+  | What is there | What the next start does |
+  |---|---|
+  | `kanz.db-journal`, begun and not on the disk yet | `kanz.db` was not touched. It is read as it is |
+  | `kanz.db-journal`, whole | `kanz.db` may be half of something. It becomes what it was before the write |
+  | The same, in a folder where nobody may write | It is refused with the reason, and nothing is changed |
+  | `kanz.db-journal`, and `kanz.db` is gone | It is removed. SQLite would put it into the next `kanz.db` |
+  | The same beside a backup | It is taken back as the backup is read, or before a new one takes its place |
+
 - `offline.db` is made again in such a pause too, when one is served. No row can come in between,
   and the file has one name.
 - A file from another machine or from `backups/` has to pass `check`. `offline.db` does not: the
@@ -217,6 +231,8 @@ CREATE TABLE machine (
     -- On a copy, the main server it follows. Both are there or none.
     main_address TEXT,
     main_token TEXT,
+    -- On a copy, the name of the join: random, another one each time (R54).
+    joined TEXT,
     -- The main server this machine took the place of, until that one knows it.
     old_address TEXT,
     old_token TEXT,
@@ -377,7 +393,8 @@ body, and refuses with 409:
 | `replaced` | The count is another one, or this machine is no longer the main server. A higher count is kept in `seen` first |
 
 A count that is more than 1 000 above the one the main server knows is refused with 400 and kept
-nowhere. No budget is replaced that often, and a wrong number would stop the main server.
+nowhere. No budget is replaced that often, and a wrong number would stop the main server. A copy
+believes no such count either: hello with one is `silent`, and `connect_main` is refused.
 
 Each header may be left out, and may be there once. `Kanz-Replaced` needs `Kanz-Budget` beside it,
 since it is the count of a budget. A header that is there twice or cannot be read is refused with 400.
@@ -500,6 +517,11 @@ device with many logs can make the others wait for a moment, and keeps no place 
 - **R11.** A budget made from the log alone is the one the file has, and so is every other table. The
   connected app that asked is in neither. This goes for a budget that began with 0.1.0 or 0.2.0 too.
   `Store::accept` writes an application as R10 says.
+- **R54. What a main server says is written only for the join it was asked for.** Each join has a name in
+  `queue.db`, also one with the same file as before. A log and a download are begun with the name of that
+  moment. It is compared again under the lock of the write, before the versions are, and in the pause of
+  R4. So what comes late from a main server that is none of this machine any more writes nothing. A version
+  proves nothing there: two budgets can both have a version 813, and the next one of each fits the other.
 
 ### A write
 
@@ -569,7 +591,8 @@ the owner and the assistant. A device on the network has none of them.
   budget (R4) `next` does not say that changes are kept here, since none can be made. The sentences
   of each state and reason are in [`../plan.md`](../plan.md#the-words-of-syncing).
 - `main` has the version of Kanz there once it was heard. `synced.when` is the last moment at which
-  this copy had all that the main server has.
+  this copy had all that the main server has: when the main server was last heard. The time that the
+  computer slept since is counted.
 - `queued` counts the rows that are `queued` or `sent`. `conflicts` counts the choices there are to
   make: what waits for another conflict is part of it.
 
@@ -1030,6 +1053,12 @@ the file that is served.
 
 A copy starts in `offline`, with a `try` at once. The state is not kept on the disk.
 
+After every `connect_main` and `disconnect_main`, also after one that failed, the follower reads from
+`queue.db` whom this machine follows, and drops the connection and what it knew. A join may be decided
+although its answer was a refusal (R4). When it is still the same join, hello is said at once and nobody is
+told. While `queue.db` or the budget cannot be read it looks again every 2 seconds. It looks as often
+whether the computer slept, and then says hello at once.
+
 `crates/kanz-sync/src/states.rs` decides it, and nothing else does. It has no input, no output and no
 clock: a state, an event and the time go in, and the next state and what to do come out. A state is an
 `enum`, and no `match` on one has an arm for "the rest". So whoever adds one is asked by the compiler
@@ -1047,6 +1076,7 @@ that is not served any more is over: it is deleted, and the next one is made new
 | `replaced` | Connect to the new main server, or to this one again | every 30 seconds |
 | `disk_full` | Make room on the machine it names | every 30 seconds, once a megabyte can be written here |
 | `revoked` | Make a new file on the main server with `kanz devices add`, and connect with it | no |
+| `unable` | Look that the data folder may be written to and that the disk works, then sync now | every 30 seconds it says hello, and goes on when it can. A main server that made the whole file for nothing makes another one only when somebody asks |
 | `damaged` | Run `kanz check` on the main server | every 30 seconds it says hello. It goes on once hello names another version or another count than when it broke, or when somebody asks |
 
 When several are true, the first in this order is named: `revoked`, `other_budget`, `other_format`,
@@ -1058,7 +1088,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 | `fits` | hello was answered: this budget, this format, `current` and `known` |
 | `unfit` | hello was answered, and one of these is not so. When the log or a write is refused for one of them, the connection counts as broken, and hello says what it is |
 | `unauthorized` | Anything was answered with 401, in the words of Kanz |
-| `silent` | For 3 seconds nothing came: no beat, or no answer to hello or to a change, or hello was answered with something else than Kanz answers, or anything was answered with `busy`. A connection that broke is made again within them, with hello first, and nobody is told of it. The fourth log in a row that ends before it said anything counts as `silent` too |
+| `silent` | For 3 seconds nothing came: no beat, or no answer to hello or to a change, or hello was answered with something else than Kanz answers, or anything was answered with `busy`. A connection that broke is made again within them, with hello first, and nobody is told of it. It waits a quarter of a second before each. The fourth log in a row that ends before it said anything whole, a change or a beat, counts as `silent` too |
 | `record` | The log brought a change, and it is the next one |
 | `gap` | The log brought one that does not fit `kanz.db`, or `kanz.db` cannot be read |
 | `broken` | A file that was just downloaded does not pass `check`, or the log does not fit it, or the log brought `event: damaged`. Or it was `damaged` before, nobody asked, and hello names the same version and count as then: `fits` would only lead there again |
@@ -1068,6 +1098,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 | `stale` | It was answered with `stale` |
 | `fault` | It was answered with a 5xx other than 507 and `busy` |
 | `full` | The disk is full here, or the main server answered 507 |
+| `unable` | A file on this machine cannot be read or written, and the disk is not full. It says nothing about the main server, so it is not `silent` |
 | `empty` | `kanz.db` has the version hello named and no row is `queued` or `sent`, while `offline.db` is served |
 | `done` | The same, while `kanz.db` is served |
 | `mine` | A conflict, or a change that was dropped, was settled with `mine` |
@@ -1095,6 +1126,7 @@ happen are in the table with what is done should they come all the same.
 | `connected` | `stale` | `connected` | The write is checked again from the start, the caller's own `based_on` too, as soon as `kanz.db` is past the version it was sent with. That may already be so |
 | `connected` | `fault` | `connected` | It is sent again. The third time it is as `refused` |
 | `connected` | `full` | `needs_attention` | A change that is not in the queue is refused. When one is on its way, as for `silent`, without the next try. When it is the disk here that is full, its caller is told `queued` all the same |
+| `connected` | `unable` | `needs_attention` | As for `silent`, without the next try. A change that cannot be written to the queue is refused |
 | `connected` | `empty` | `connected` | Cannot happen: `offline.db` is not served. It is left |
 | `connected` | `done` | `connected` | Nothing |
 | `connected` | `mine` | `syncing` | The rows go to the end of the queue and are sent |
@@ -1115,6 +1147,7 @@ happen are in the table with what is done should they come all the same.
 | `syncing` | `stale` | `syncing` | It is compared again as soon as `kanz.db` is past the version it was sent with. That may already be so |
 | `syncing` | `fault` | `syncing` | It is sent again. The third time it is as `refused` |
 | `syncing` | `full` | `needs_attention` | As for `unfit`, and as from `connected` when it is the disk here |
+| `syncing` | `unable` | `needs_attention` | The same |
 | `syncing` | `empty` | `syncing` | The server swaps to `kanz.db`, and the queue is looked at again (R48). What came in meanwhile is sent |
 | `syncing` | `done` | `connected` | `offline.db` is deleted. The changes that wait for their turn go on |
 | `syncing` | `mine` | `syncing` | The rows go to the end of the queue. If there is an `offline.db`, it is made again |
@@ -1135,6 +1168,7 @@ happen are in the table with what is done should they come all the same.
 | `offline` | `stale` | `offline` | Cannot happen. It is left in the same way |
 | `offline` | `fault` | `offline` | Cannot happen. It is left in the same way |
 | `offline` | `full` | `needs_attention` | The change that found it full is refused |
+| `offline` | `unable` | `needs_attention` | It could not even look at what it has. A change that cannot be written to the queue is refused |
 | `offline` | `empty` | `offline` | Cannot happen without hello. It is left |
 | `offline` | `done` | `offline` | Cannot happen without hello. It is left |
 | `offline` | `mine` | `offline` | The rows go to the end of the queue. `offline.db` is made, or made again |
@@ -1155,6 +1189,7 @@ happen are in the table with what is done should they come all the same.
 | `needs_attention` | `stale` | `needs_attention` | Cannot happen. It is left |
 | `needs_attention` | `fault` | `needs_attention` | Cannot happen. It is left |
 | `needs_attention` | `full` | `needs_attention` | With `disk_full` |
+| `needs_attention` | `unable` | `needs_attention` | With `unable` |
 | `needs_attention` | `empty` | `needs_attention` | Cannot happen without hello. It is left |
 | `needs_attention` | `done` | `needs_attention` | Cannot happen without hello. It is left |
 | `needs_attention` | `mine` | `needs_attention` | As from `offline` |
@@ -1385,8 +1420,10 @@ their queues.
   computers.
 - `crates/kanz-api/tests/follow` has a copy and its main server in one process, with the relay between
   them: the log within a second, a cut at any byte of the download, of hello and of the log, writes while
-  a machine joins, and each reason of `needs_attention`. `crates/kanz/tests/sync.rs` kills the program at
-  every step of joining and of leaving.
+  a machine joins, a join that is decided and cannot be finished, a sleep, and each reason of
+  `needs_attention`. `crates/kanz/tests/sync.rs` kills the program at every step of joining and of leaving.
+- `crates/kanz/tests/journal.rs` leaves a file as a power cut does in the middle of a write, and goes
+  through every command with it. It also kills the program at that moment as it joins.
 - Still to come, with [#118](https://github.com/timscave/kanz/issues/118): `kanz-sync` runs a main
   server and two copies in one process, with random cuts, lost and late
   answers, kills, lost files, restored backups, promotions, a budget that was brought as a file and

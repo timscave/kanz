@@ -14,6 +14,15 @@ pub(crate) enum Said {
     Damaged,
 }
 
+/// What one part of the log had.
+#[derive(Debug, Default)]
+pub(crate) struct Heard {
+    pub(crate) said: Vec<Said>,
+    /// Whether anything in it was whole: an event, or a beat. A part of a change is none, however large:
+    /// the next log begins with that change again.
+    pub(crate) is_whole: bool,
+}
+
 /// This is no log of Kanz.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NotALog;
@@ -36,8 +45,8 @@ enum Name {
 
 impl Events {
     /// Reads what came, and gives each event that ended with it.
-    pub(crate) fn read(&mut self, mut bytes: &[u8]) -> Result<Vec<Said>, NotALog> {
-        let mut said = Vec::new();
+    pub(crate) fn read(&mut self, mut bytes: &[u8]) -> Result<Heard, NotALog> {
+        let mut heard = Heard::default();
         while let Some(end) = bytes.iter().position(|one| *one == b'\n') {
             self.add(&bytes[..end])?;
             bytes = &bytes[end + 1..];
@@ -45,10 +54,13 @@ impl Events {
             if line.last() == Some(&b'\r') {
                 line.pop();
             }
-            said.extend(self.end_of(line)?);
+            heard.is_whole |= line.first() == Some(&b':');
+            let said = self.end_of(line)?;
+            heard.is_whole |= said.is_some();
+            heard.said.extend(said);
         }
         self.add(bytes)?;
-        Ok(said)
+        Ok(heard)
     }
 
     fn add(&mut self, bytes: &[u8]) -> Result<(), NotALog> {
@@ -124,8 +136,8 @@ mod tests {
         for cut in 0..=text.len() {
             let mut events = Events::default();
             let (first, rest) = text.as_bytes().split_at(cut);
-            let mut said = events.read(first).unwrap();
-            said.extend(events.read(rest).unwrap());
+            let mut said = events.read(first).unwrap().said;
+            said.extend(events.read(rest).unwrap().said);
             assert_eq!(versions(&said), [Some(850), None], "cut at {cut}");
         }
     }
@@ -134,7 +146,13 @@ mod tests {
     fn what_did_not_end_is_no_event() {
         let mut events = Events::default();
         let begun = format!("event: change\ndata: {CHANGE}\n");
-        assert_eq!(versions(&events.read(begun.as_bytes()).unwrap()), []);
+        let heard = events.read(begun.as_bytes()).unwrap();
+        assert_eq!(versions(&heard.said), []);
+        assert!(!heard.is_whole);
+        assert!(events.read(b"\n").unwrap().is_whole);
+        assert!(!events.read(b"\n: be").unwrap().is_whole);
+        assert!(events.read(b"at\n").unwrap().is_whole, "a beat");
+        assert!(!events.read(b"\n").unwrap().is_whole);
     }
 
     #[test]

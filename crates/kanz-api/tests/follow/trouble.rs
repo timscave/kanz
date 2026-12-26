@@ -7,6 +7,7 @@ use kanz_relay::Relay;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
+use crate::cuts::asked_for;
 use crate::pc::{Pc, TOKEN, agent, until};
 
 fn revoke_all(main: &Pc) {
@@ -140,6 +141,152 @@ fn a_main_server_that_was_replaced_says_so() {
     assert_eq!((status, &answer["code"]), (409, &json!("replaced")));
     // A stream that begins later has it first.
     assert_eq!(main.events().next(), Some(("sync".to_owned(), sync)));
+}
+
+fn change(file: &Path, sql: &str) {
+    let file = Connection::open(file).unwrap();
+    assert_eq!(file.execute(sql, []).unwrap(), 1, "{sql}");
+}
+
+/// How many times the budget was replaced, as `queue.db` knows it, and the most that it heard of.
+fn counts(copy: &Pc) -> (i64, i64) {
+    let queue = Connection::open(copy.file("queue.db")).unwrap();
+    let counts = "SELECT replaced, seen FROM machine";
+    let row = queue.query_row(counts, [], |row| Ok((row.get(0)?, row.get(1)?)));
+    row.unwrap()
+}
+
+/// R42: it went back to a day after which nothing had changed, so a copy has all of its history.
+#[test]
+fn a_higher_count_with_the_same_history_is_taken_over() {
+    let (mut main, copy) = (Pc::with_another(), Pc::empty());
+    let relay = copy.follow(&main);
+    assert_eq!(counts(&copy), (0, 0));
+    let backup = main.file("before.db");
+    kanz_store::copy_file(&main.budget(), &backup).unwrap();
+    main.stop();
+    restore(&main.budget(), &backup, main.clock.now()).unwrap();
+    main.start();
+    relay.leads_to(main.network());
+    main.assign(7);
+    copy.sync_now();
+    copy.gets_all_of(&main);
+    assert_eq!(copy.state(), "connected");
+    assert_eq!(
+        counts(&copy),
+        (1, 1),
+        "or an older main server would be followed again"
+    );
+    assert_eq!(asked_for(&relay, "/v1/copy/file"), 1);
+    copy.is_like(&main);
+}
+
+/// No budget was ever replaced that often. A machine that believed it could never be a main server
+/// again that others follow.
+#[test]
+fn a_count_that_cannot_be_is_not_believed() {
+    let (mut main, mut copy, other) = (Pc::with_another(), Pc::empty(), Pc::empty());
+    let relay = copy.follow(&main);
+    let file = main.device_for(relay.address());
+    let before = copy.log();
+    main.stop();
+    change(
+        &main.budget(),
+        &format!("UPDATE budget SET replaced = {}", i64::MAX),
+    );
+    main.start();
+    relay.leads_to(main.network());
+    main.assign(1);
+    until("it is offline", || copy.state() == "offline");
+    assert_eq!(copy.sync_now()["state"], "offline");
+    assert_eq!((counts(&copy), copy.log()), ((0, 0), before));
+    let (status, answer) = other.connect_with(&file, false);
+    assert_eq!(status, 409, "{answer}");
+    let says = "What the main server says of its budget cannot be right.";
+    assert_eq!(answer["message"], says);
+    assert_eq!(asked_for(&relay, "/v1/copy/file"), 1);
+
+    // One that believed it before is no worse for it than any other.
+    assert_eq!(copy.ask("DELETE", "/v1/sync/main", &Value::Null).0, 200);
+    let queue = format!("UPDATE machine SET replaced = {0}, seen = {0}", i64::MAX);
+    change(&copy.file("queue.db"), &queue);
+    let backup = copy.file("before.db");
+    kanz_store::copy_file(&copy.budget(), &backup).unwrap();
+    copy.stop();
+    restore(&copy.budget(), &backup, copy.clock.now()).unwrap();
+    copy.start();
+    copy.assign(1);
+    copy.adds_up();
+}
+
+/// R4: the figures of a budget that does not add up would be believed here.
+#[test]
+fn a_budget_that_does_not_add_up_there_is_not_taken() {
+    let (main, copy) = (Pc::with_the_sample(), Pc::with_another());
+    let relay = Relay::start(main.network()).unwrap();
+    let file = main.device_for(relay.address());
+    change(
+        &main.budget(),
+        "UPDATE category_months SET assigned = assigned + 1000 WHERE (category_id, month) IN
+         (SELECT category_id, month FROM category_months WHERE assigned > 0 LIMIT 1)",
+    );
+    let (before, names) = (copy.log(), copy.names("."));
+    let (status, answer) = copy.connect_with(&file, true);
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(
+        (&answer["message"], &answer["next"]),
+        (
+            &json!("What came from the main server does not add up."),
+            &json!("Run `kanz check` on the main server, then connect again.")
+        )
+    );
+    assert_eq!(asked_for(&relay, "/v1/copy/file"), 1);
+    assert_eq!((copy.log(), copy.names(".")), (before, names));
+    assert_eq!(copy.sync()["role"], "main");
+    copy.assign(1);
+}
+
+/// The main server answers, so nobody is told to wait for it, and it does not make the whole file for
+/// nothing.
+#[test]
+fn a_fault_on_this_computer_says_so_and_what_to_do() {
+    let (main, mut copy) = (Pc::with_another(), Pc::empty());
+    let relay = copy.follow(&main);
+    copy.stop();
+    std::fs::remove_file(copy.budget()).unwrap();
+    relay.close();
+    copy.start();
+    let coming = copy.file("kanz.db.coming");
+    std::fs::create_dir_all(coming.join("x")).unwrap();
+    relay.open();
+    let files = asked_for(&relay, "/v1/copy/file");
+    let sync = copy.sync_now();
+    let folder = copy.folder.path().display();
+    assert_eq!(
+        (
+            &sync["state"],
+            &sync["reason"],
+            &sync["text"],
+            &sync["next"]
+        ),
+        (
+            &json!("needs_attention"),
+            &json!("unable"),
+            &json!("This computer cannot write the budget"),
+            &json!(format!(
+                "Look that the folder {folder} and all that is in it are yours, that you may write \
+                 there, and that the disk works. Then sync now. No change can be made here until the budget is \
+                 here."
+            )),
+        )
+    );
+    let (status, answer) = copy.ask("GET", "/v1/overview", &Value::Null);
+    assert_eq!((status, &answer["code"]), (503, &json!("no_budget")));
+    assert_eq!(answer["next"], sync["next"]);
+    assert_eq!(asked_for(&relay, "/v1/copy/file"), files);
+    std::fs::remove_dir_all(coming).unwrap();
+    assert_eq!(copy.sync_now()["state"], "connected");
+    copy.is_like(&main);
 }
 
 /// `event: damaged` is an end that no retry repairs. Once the main server is repaired it goes on.

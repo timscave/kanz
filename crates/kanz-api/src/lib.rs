@@ -104,6 +104,7 @@ impl Api {
         let tell = ends_the_revoked(&network, &revoked);
         let state = State(Arc::new(Shared {
             host: sync::Host {
+                clock: commands.to_open_again().clock,
                 file: Arc::new(file::Served::new(commands, tell)),
                 network,
                 told: watch::Sender::default(),

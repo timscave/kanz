@@ -5,6 +5,8 @@
     clippy::match_wildcard_for_single_variants
 )]
 
+use std::path::Path;
+
 use kanz_commands::sync::{MainView, Role, SyncReason, SyncState, SyncView, Synced};
 use kanz_commands::{Commands, Holds};
 use kanz_ops::Problem;
@@ -36,7 +38,7 @@ const fn meanwhile(is_here: bool) -> &'static str {
 }
 
 /// The sentence of a reason, and what to do.
-fn attention(reason: Reason, is_here: bool) -> (SyncReason, &'static str, String) {
+fn attention(reason: Reason, is_here: bool, folder: &Path) -> (SyncReason, &'static str, String) {
     let meanwhile = meanwhile(is_here);
     let (reason, text, next) = match reason {
         Reason::Revoked => (
@@ -82,6 +84,15 @@ fn attention(reason: Reason, is_here: bool) -> (SyncReason, &'static str, String
             "What came from the main server does not add up",
             "Run `kanz check` on the main server. Once the budget adds up there, sync now.",
         ),
+        Reason::Unable => {
+            let next = format!(
+                "Look that the folder {} and all that is in it are yours, that you may write there, \
+                 and that the disk works. Then sync now. {meanwhile}",
+                folder.display()
+            );
+            let text = "This computer cannot write the budget";
+            return (SyncReason::Unable, text, next);
+        }
     };
     (reason, text, format!("{next} {meanwhile}"))
 }
@@ -90,6 +101,7 @@ fn attention(reason: Reason, is_here: bool) -> (SyncReason, &'static str, String
 fn of_a_copy(
     shown: &Shown,
     is_here: bool,
+    folder: &Path,
 ) -> (SyncState, Option<SyncReason>, &'static str, Option<String>) {
     match shown.state {
         Some(State::Connected) => (SyncState::Connected, None, "Up to date", None),
@@ -100,7 +112,7 @@ fn of_a_copy(
         // It has not looked yet.
         Some(State::Offline) | None => (SyncState::Offline, None, "Offline", None),
         Some(State::NeedsAttention(reason)) => {
-            let (reason, text, next) = attention(reason, is_here);
+            let (reason, text, next) = attention(reason, is_here, folder);
             (SyncState::NeedsAttention, Some(reason), text, Some(next))
         }
     }
@@ -112,7 +124,8 @@ pub(crate) fn view(commands: &Commands, shown: &Shown) -> Result<SyncView, Probl
     Ok(match &holds.follows {
         None => of_a_main_server(&holds),
         Some(follows) => {
-            let (state, reason, text, next) = of_a_copy(shown, holds.is_here);
+            let folder = commands.path().parent().unwrap_or(Path::new("."));
+            let (state, reason, text, next) = of_a_copy(shown, holds.is_here, folder);
             let version = holds.last.as_ref().map(|last| last.version);
             SyncView {
                 role: Role::Copy,

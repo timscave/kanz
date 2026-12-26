@@ -485,7 +485,7 @@ a download, there is one pause in which nothing is (`Api::replace`, R4 in [Synci
 5. Whoever waited goes on. The clients that followed come back for the snapshot.
 
 It goes on when the one who asked for it is gone. When no file can be opened after it, the server tries
-again every 20 seconds. Until then nobody can be looked up, so **only the token of the owner is told
+again every 20 seconds, and every 2 after a machine joined or left. Until then nobody can be looked up, so **only the token of the owner is told
 why**. Everybody else gets the same 503, `busy`, and on the network an address waits for it as for the
 refusal of a wrong token, with no line in the admin log. `kanz-sync` uses a replacement for a download
 and for joining, and whatever replaces a file later uses it too.

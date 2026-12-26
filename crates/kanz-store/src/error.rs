@@ -42,6 +42,9 @@ pub enum StoreError {
         after: u64,
         came: u64,
     },
+    /// It came from a main server that this machine does not follow any more, or for a join before the
+    /// last one.
+    NotFollowed,
     AlreadyUndone(Box<ChangeHead>),
     NotUndone(Box<ChangeHead>),
 }
@@ -83,6 +86,9 @@ impl fmt::Display for StoreError {
             Self::UnknownChange(id) => write!(f, "there is no change {id}"),
             Self::NotNext { after, came } => {
                 write!(f, "version {came} came after version {after}")
+            }
+            Self::NotFollowed => {
+                write!(f, "this machine does not follow that main server any more")
             }
             Self::AlreadyUndone(_) => write!(f, "it is undone already"),
             Self::NotUndone(_) => write!(f, "it is not undone"),

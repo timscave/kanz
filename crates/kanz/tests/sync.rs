@@ -5,13 +5,13 @@
 mod common;
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::Mutex;
 use std::time::Instant;
 
 use common::session::Session;
-use common::{Kanz, Said, Serving, ask_to_stop, ended, wait};
+use common::{Kanz, Said, Serving, again, ask_to_stop, ended, wait};
 use kanz_api::client::Client;
 use kanz_commands::sync::{SYNC, syncing};
 use kanz_store::{STEPS, STEPS_OF_A_COPY};
@@ -66,25 +66,6 @@ fn history(kanz: &Kanz) -> Value {
 fn role(kanz: &Kanz) -> String {
     let sync = kanz.ask(&["sync", "status"]);
     sync["role"].as_str().unwrap().to_owned()
-}
-
-fn copy_folder(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for one in std::fs::read_dir(from).unwrap() {
-        let one = one.unwrap();
-        let to = to.join(one.file_name());
-        if one.file_type().unwrap().is_dir() {
-            copy_folder(&one.path(), &to);
-        } else {
-            std::fs::copy(one.path(), to).unwrap();
-        }
-    }
-}
-
-fn again(from: &Kanz) -> Kanz {
-    let kanz = Kanz::empty();
-    copy_folder(&from.data(), &kanz.data());
-    kanz
 }
 
 /// The app needs no window for it: `kanz serve` is all that runs.
@@ -316,6 +297,8 @@ fn a_machine_that_is_killed_while_it_joins_is_what_it_was_or_a_copy() {
     };
     let expected = vec![
         ("the budget came", false),
+        ("in the middle of closing the budget", false),
+        ("in the middle of opening the budget", true),
         ("the count is in queue.db", false),
         ("kanz.new.db is copied", false),
         ("kanz.new.db is ready", false),
@@ -326,7 +309,9 @@ fn a_machine_that_is_killed_while_it_joins_is_what_it_was_or_a_copy() {
     ];
     assert_eq!(of("nothing"), expected);
     let mut with_the_queue = expected;
-    with_the_queue.insert(1, ("the queue is kept", false));
+    for step in ["the queue is kept", "the queue is copied"] {
+        with_the_queue.insert(3, (step, false));
+    }
     assert_eq!(of("another"), with_the_queue);
     let the_same = [
         ("the machine is a copy", true),
@@ -401,6 +386,7 @@ fn a_copy_that_is_killed_while_it_follows_goes_on() {
     });
     let expected = [
         "the budget came",
+        "in the middle of opening the budget",
         "kanz.new.db is copied",
         "kanz.new.db is ready",
         "the replacement is decided",
@@ -425,10 +411,11 @@ fn a_copy_without_its_budget_says_so_at_the_command_line() {
         (&sync["role"], &sync["state"]),
         (&json!("copy"), &json!("offline"))
     );
-    let commands: [&[&str]; 9] = [
+    let status = copy.ask(&["status"]);
+    assert_eq!(status["changes"], 0, "{status}");
+    let commands: [&[&str]; 8] = [
         &["init"],
         &["get-overview"],
-        &["status"],
         &["check"],
         &["export"],
         &["log"],

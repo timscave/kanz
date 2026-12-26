@@ -64,9 +64,16 @@ then decides it, the old file gets a second name in `backups/`, and the new one 
 Whoever opens the budget next finishes one that was cut after the decision, and removes the new file
 of one that was cut before. A damaged file is kept as it is, with its `-wal`.
 
+**A budget file is read with `open_reader`, never with a connection of your own.** After a cut in the
+middle of a write SQLite refuses to read it, and `open_reader` takes that write back first:
+[syncing](sync.md#the-files) has every case. A file that takes the place of another one does it with
+`take_the_place`, or what is left beside the old one gets into it.
+
 **On a copy** the same transaction writes which main server it follows. `Machine::follow` does that when
 the budget stays as it is, and `Machine::leave` ends it. `Machine::comes_to` notes the last version and
-its stamp before `kanz.db` gets it, so it is known when `kanz.db` is lost. `open_here` makes no empty
+its stamp before `kanz.db` gets it, so it is known when `kanz.db` is lost. What the main server said is
+noted only with the name of the join it was asked for, `Machine::joined`. With another one it is
+`StoreError::NotFollowed`, and nothing is written. `open_here` makes no empty
 budget on a copy whose own is gone: it gives the machine without one. `keep_a_copy` puts `queue.db`
 beside a budget that is replaced by another one, without the tokens for other machines.
 

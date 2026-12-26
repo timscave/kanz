@@ -12,6 +12,7 @@ use kanz_core::{Budget, Change, Entity, Id, Touched, Transaction};
 use rusqlite::Connection;
 
 use schema::Opening;
+use step::step_in_the_commit;
 
 mod check;
 mod connections;
@@ -38,7 +39,7 @@ pub use log::{
 };
 pub use machine::{
     BUDGET_FILE, Follows, Here, Last, MACHINE_FILE, Machine, MainServer, Replacement, Standing,
-    coming_file, is_there, new_file, open_here, open_to_replace, remove_whole,
+    coming_file, is_there, new_file, open_here, open_to_replace, remove_whole, take_the_place,
 };
 pub use numbers::{Numbers, REAL_NUMBERS_END};
 pub use records::{TRANSACTION, read_transactions, transaction};
@@ -222,7 +223,15 @@ impl Store {
     }
 
     /// Leaves the file alone, with nothing beside it, and closes it.
-    pub fn close(self) -> Result<()> {
+    pub fn close(mut self) -> Result<()> {
+        let is_the_budget = self
+            .path
+            .file_name()
+            .is_some_and(|name| name == BUDGET_FILE);
+        step_in_the_commit(
+            &mut self.connection,
+            is_the_budget.then_some("in the middle of closing the budget"),
+        )?;
         self.connection
             .pragma_update_and_check(None, "journal_mode", "delete", |_| Ok(()))?;
         self.connection

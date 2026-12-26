@@ -56,6 +56,42 @@ pub fn port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
+/// A library that is loaded before the C library, and has the disk fail or the program killed. See
+/// `files/faults.c`.
+pub fn faults() -> (tempfile::TempDir, PathBuf) {
+    let folder = tempfile::tempdir().unwrap();
+    let library = folder.path().join("faults.so");
+    // SQLite is built with the same compiler, so it is there.
+    let built = Command::new("cc")
+        .args(["-shared", "-fPIC", "-O1", "-o"])
+        .arg(&library)
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/files/faults.c"))
+        .arg("-ldl")
+        .status();
+    assert!(built.unwrap().success());
+    (folder, library)
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for one in std::fs::read_dir(from).unwrap() {
+        let one = one.unwrap();
+        let to = to.join(one.file_name());
+        if one.file_type().unwrap().is_dir() {
+            copy_folder(&one.path(), &to);
+        } else {
+            std::fs::copy(one.path(), to).unwrap();
+        }
+    }
+}
+
+/// The data directory as it is, which no server has.
+pub fn again(from: &Kanz) -> Kanz {
+    let kanz = Kanz::empty();
+    copy_folder(&from.data(), &kanz.data());
+    kanz
+}
+
 /// Asks a process to stop, as the system does.
 pub fn ask_to_stop(pid: &str) {
     let done = Command::new("kill").args(["-s", "TERM", pid]).status();

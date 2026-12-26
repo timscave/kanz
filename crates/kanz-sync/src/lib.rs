@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use kanz_commands::sync::{Ask, ConnectMainInput, Connected, DisconnectMainInput, SyncView};
-use kanz_commands::{Commands, Unopened};
+use kanz_commands::{Clock, Commands, Unopened};
 use kanz_ops::{Code, Problem, read_input};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -45,6 +45,9 @@ pub trait Server: Clone + Send + Sync + 'static {
         &self,
         work: impl FnOnce(Commands) -> (T, Result<Commands, Box<Unopened>>) + Send + 'static,
     ) -> impl Future<Output = Result<T, Problem>> + Send;
+
+    /// The clock of the budget, also while none is served.
+    fn clock(&self) -> &Clock;
 
     /// Tells those who follow this server that the state is another one.
     fn tell(&self, view: &SyncView);

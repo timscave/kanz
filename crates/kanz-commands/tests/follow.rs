@@ -47,6 +47,11 @@ fn follows(commands: &Commands) -> Follows {
     }
 }
 
+/// The join by which it follows.
+fn joined(commands: &Commands) -> String {
+    commands.holds().unwrap().joined.unwrap()
+}
+
 fn assign(commands: &Commands, dry_run: bool) -> Result<Value, Problem> {
     let input = json!({"category": "Groceries", "add": 1, "dry_run": dry_run});
     commands.call("assign", input, Caller::OWNER)
@@ -98,14 +103,14 @@ fn a_copy_takes_what_the_log_brings_and_nothing_else() {
     }
     let new = log(&there, before);
     assert_eq!(new.len(), 3);
-    here.accept(&new[..1], None).unwrap();
+    here.accept(&joined(&here), &new[..1], None).unwrap();
     assert_eq!(here.holds().unwrap().synced_at, None, "there is more");
     // One that was lost on the way, and one that came twice.
     for wrong in [&new[2..], &new[..1]] {
-        let refused = here.accept(wrong, Some(NOW)).unwrap_err();
+        let refused = here.accept(&joined(&here), wrong, Some(NOW)).unwrap_err();
         assert!(matches!(refused, StoreError::NotNext { .. }), "{refused:?}");
     }
-    here.accept(&new[1..], Some(NOW)).unwrap();
+    here.accept(&joined(&here), &new[1..], Some(NOW)).unwrap();
     assert_eq!(*told.lock().unwrap(), [before + 1, before + 2, before + 3]);
     let whole = |of: &Commands| json!(log(of, 0));
     assert_eq!(whole(&here), whole(&there));
@@ -120,6 +125,39 @@ fn a_copy_takes_what_the_log_brings_and_nothing_else() {
     let (holds, all) = (here.holds().unwrap(), there.holds().unwrap());
     assert_eq!((&holds.last, holds.synced_at), (&all.last, Some(NOW)));
     assert_eq!(holds.follows.unwrap().last, all.last);
+}
+
+/// R54: a log of A that is still open when the machine has joined B. The two have as many changes, so
+/// the version alone would let it in.
+#[test]
+fn a_log_that_comes_late_writes_nothing_into_the_budget_of_another() {
+    let (_folder, here, there) = two();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let (of_a, before) = (joined(&here), here.budget().version);
+    assign(&there, false).unwrap();
+    let late = log(&there, before);
+    let refused = |here: &Commands, joined: &str| {
+        let said = here.accept(joined, &late, Some(NOW + 5)).unwrap_err();
+        assert!(matches!(said, StoreError::NotFollowed), "{said:?}");
+        let holds = here.holds().unwrap();
+        assert_eq!(
+            (holds.last.unwrap().version, holds.synced_at),
+            (before, None)
+        );
+    };
+    let mut other = follows(&here);
+    other.main.address = "http://100.64.0.11:4765".to_owned();
+    here.follow_main(&other, 0, "Connected").unwrap();
+    refused(&here, &of_a);
+    assert_eq!(here.holds().unwrap().follows.unwrap(), other);
+    // One that does not even fit says no more than that: whoever is told of a gap downloads the budget.
+    let gone = here.accept(&of_a, &log(&there, 0)[..1], None).unwrap_err();
+    assert!(matches!(gone, StoreError::NotFollowed), "{gone:?}");
+
+    let of_b = joined(&here);
+    here.leave_main("Disconnected").unwrap();
+    refused(&here, &of_b);
+    assign(&here, false).unwrap();
 }
 
 /// It is compared before, and nobody holds up a write for that.
@@ -186,13 +224,13 @@ fn the_version_is_in_the_file_of_the_machine_before_the_budget_has_it() {
     let cut = "CREATE TEMP TRIGGER cut BEFORE INSERT ON applications
                BEGIN SELECT RAISE(ABORT, 'cut'); END";
     here.store().connection().execute_batch(cut).unwrap();
-    assert!(here.accept(&new, None).is_err());
+    assert!(here.accept(&joined(&here), &new, None).is_err());
     assert_eq!(here.holds().unwrap().last.unwrap().version, before);
     let known = here.machine().follows().unwrap().unwrap().last.unwrap();
     assert_eq!(known.version, before + 2);
     let again = "DROP TRIGGER cut";
     here.store().connection().execute_batch(again).unwrap();
-    here.accept(&new, None).unwrap();
+    here.accept(&joined(&here), &new, None).unwrap();
     assert_eq!(here.holds().unwrap().last, Some(known));
 }
 
@@ -248,12 +286,12 @@ fn the_interest_is_looked_at_again_once_a_copy_left() {
 
     let join = |here: &Commands| here.follow_main(&follows(here), 0, "Connected").unwrap();
     assert!(join(&here));
-    here.accept(interest, None).unwrap();
+    here.accept(&joined(&here), interest, None).unwrap();
     here.leave_main("Disconnected").unwrap();
     here.new_day().unwrap();
     assert_eq!(here.budget().version, brought, "nothing is due");
     assert!(join(&here));
-    here.accept(loan, None).unwrap();
+    here.accept(&joined(&here), loan, None).unwrap();
     here.leave_main("Disconnected").unwrap();
     here.new_day().unwrap();
     assert_eq!(here.budget().version, brought + 2, "it is due again");

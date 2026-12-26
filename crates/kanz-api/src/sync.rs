@@ -10,7 +10,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, post, put};
 use kanz_commands::sync::{Role, SyncView, Syncing};
-use kanz_commands::{Caller, Commands, Unopened};
+use kanz_commands::{Caller, Clock, Commands, Unopened};
 use kanz_ops::{Code, Method, OPENED, Problem};
 use tokio::sync::watch;
 
@@ -36,6 +36,7 @@ pub(crate) struct Host {
     pub(crate) file: Arc<Served>,
     pub(crate) network: Arc<Network>,
     pub(crate) told: watch::Sender<Told>,
+    pub(crate) clock: Arc<Clock>,
 }
 
 impl kanz_sync::Server for Host {
@@ -46,7 +47,12 @@ impl kanz_sync::Server for Host {
         // Apart, so that the file is let go of also when nobody waits for this any more, or not now: a
         // replacement would wait for it for ever.
         let file = Arc::clone(&self.file);
-        tokio::spawn(async move { file.to_read().await?.run(work).await })
+        let run = async move {
+            // A budget that was put in its place and could not be opened is opened as soon as it can be.
+            file.try_again().await;
+            file.to_read().await?.run(work).await
+        };
+        tokio::spawn(run)
             .await
             .unwrap_or_else(|_| Err(crate::file::stopped()))
     }
@@ -56,6 +62,10 @@ impl kanz_sync::Server for Host {
         work: impl FnOnce(Commands) -> (T, Result<Commands, Box<Unopened>>) + Send + 'static,
     ) -> Result<T, Problem> {
         self.file.replace(work).await
+    }
+
+    fn clock(&self) -> &Clock {
+        &self.clock
     }
 
     fn tell(&self, view: &SyncView) {

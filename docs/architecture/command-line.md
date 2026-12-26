@@ -113,6 +113,9 @@ tasks of the command line, so they are not in it.
 same answer of `get_sync` over HTTP, MCP and the command line, a copy that is killed at every step of
 joining and of leaving, and one that lost its budget.
 
+`tests/journal.rs` leaves the budget as a power cut does in the middle of a write to the file, and goes
+through every command with it.
+
 `tests/service.rs` has a stand-in for systemd, `tests/files/systemctl`. `KANZ_REAL_SYSTEMD=1` runs the
 same tests with the systemd of the user: each has a unit with a name of its own, a temporary data
 directory, and takes its unit away at the end. `scripts/service-smoke.sh` starts a whole computer

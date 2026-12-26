@@ -5048,6 +5048,11 @@
             "const": "damaged",
             "description": "The budget of the main server does not add up.",
             "type": "string"
+          },
+          {
+            "const": "unable",
+            "description": "This computer cannot read or write the files of the budget.",
+            "type": "string"
           }
         ]
       },

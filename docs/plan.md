@@ -112,6 +112,7 @@ the state. Settings shows both.
 | `disk_full`, here | The disk of this computer is full | Make room on it. No change can be made here until then. |
 | `disk_full`, there | The disk of the main server is full | Make room on the main server. What you change meanwhile is kept here. |
 | `revoked` | This computer has lost its access | Make a new file on the main server with `kanz devices add`, and connect again with it. What you change meanwhile is kept here. |
+| `unable` | This computer cannot write the budget | Look that the folder `<folder>` and all that is in it are yours, that you may write there, and that the disk works. Then sync now. What you change meanwhile is kept here. |
 | `damaged` | What came from the main server does not add up | Run `kanz check` on the main server. Once the budget adds up there, sync now. What you change meanwhile is kept here. |
 
 - One of them is "1 change queued".
@@ -189,6 +190,8 @@ The refusals of `connect_main`. Nothing has changed on this computer after any o
 | The name of this machine | This file leads back to this computer, or to one that Kanz was copied to with its whole folder. | Start one of the two with an empty data folder, and keep the old folder. |
 | The disk here is full | The disk of this computer is full. | Make room on it, then connect again. |
 | The disk there is full | The disk of the main server is full. | Make room on the main server, then connect again. |
+| A count of its budget that cannot be | What the main server says of its budget cannot be right. | Update Kanz on both computers, then connect again. |
+| A file here cannot be read or written | What it was | Look that Kanz may write in its data folder and that the disk works, then connect again. |
 | The download fails `check` | What came from the main server does not add up. | Run `kanz check` on the main server, then connect again. |
 | `needs_choice`: another budget is here | This computer has another budget: 6 accounts and 668 changes, last changed today at 09:12. | To put the one of the main server in its place, connect with `replace`. The one that is here is kept in `backups/replaced-2026-12-15.db`. |
 | The same, and changes or conflicts wait | The same, and: 3 changes are queued and 2 conflicts are not settled. If you replace the budget, they are never sent and leave the list. | To have the 3 changes in this budget first, keep it and disconnect. To replace it, connect with `replace`. The one that is here is kept in `backups/replaced-2026-12-15.db`, without them. |

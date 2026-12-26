@@ -56,6 +56,7 @@ words! {
         Stale = "stale",
         Fault = "fault",
         Full = "full",
+        Unable = "unable",
         Empty = "empty",
         Done = "done",
         Mine = "mine",
@@ -85,6 +86,8 @@ pub enum Reason {
     DiskFull(Side),
     /// The main server cannot read its history, or what came from it does not add up.
     Damaged,
+    /// This machine cannot read or write its own files, and not for want of room.
+    Unable,
 }
 
 /// How often it tries by itself once the first tries were of no use, and while a person has to look.
@@ -108,7 +111,8 @@ impl Reason {
             | Self::OtherFormat(_)
             | Self::Replaced
             | Self::DiskFull(_)
-            | Self::Damaged => true,
+            | Self::Damaged
+            | Self::Unable => true,
         }
     }
 }
@@ -159,6 +163,7 @@ pub enum Event {
     Stale,
     Fault,
     Full(Side),
+    Unable,
     Empty,
     Done,
     Mine,
@@ -193,6 +198,7 @@ impl Event {
             Self::Stale => Kind::Stale,
             Self::Fault => Kind::Fault,
             Self::Full(_) => Kind::Full,
+            Self::Unable => Kind::Unable,
             Self::Empty => Kind::Empty,
             Self::Done => Kind::Done,
             Self::Mine => Kind::Mine,
@@ -209,7 +215,7 @@ pub enum Do {
     /// Close what is open to the main server and give up what it was asked. An answer that comes later
     /// is not read.
     Close,
-    /// Say hello: `fits`, `unfit`, `unauthorized`, `silent` or `full`.
+    /// Say hello: `fits`, `unfit`, `unauthorized`, `silent`, `full` or `unable`.
     Hello,
     /// Get the whole file and put it in its place (R4), then open the log after it.
     Download,
@@ -289,6 +295,7 @@ impl Machine {
             Event::Unfit(Unfit::Replaced) => self.needs(Reason::Replaced, now),
             Event::Unauthorized => self.needs(Reason::Revoked, now),
             Event::Full(side) => self.needs(Reason::DiskFull(side), now),
+            Event::Unable => self.needs(Reason::Unable, now),
             Event::Silent => match state {
                 State::Connected | State::Syncing | State::Offline => {
                     let after = TRIES.get(self.failed).copied().unwrap_or(SLOWEST);
@@ -367,6 +374,7 @@ impl Machine {
             | Event::Stale
             | Event::Fault
             | Event::Full(_)
+            | Event::Unable
             | Event::Empty
             | Event::Done
             | Event::Mine

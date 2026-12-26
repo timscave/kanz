@@ -36,7 +36,7 @@ pub use clock::{Clock, Now};
 pub use commands::{
     Again, Answered, Caller, Closed, Commands, Next, Published, SETTINGS_FILE, Start, Unopened, Who,
 };
-pub use copy::{CopySays, DATA_FORMAT, Hello, LogPart, ROOM};
+pub use copy::{CopySays, DATA_FORMAT, Hello, LogPart, ROOM, is_possible};
 pub use details::Detail;
 pub use envelope::{Envelope, NextStep, WriteResult};
 pub use error::problem;

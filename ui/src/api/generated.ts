@@ -1178,7 +1178,7 @@ export interface StripPart {
 
 export type SyncNowInput = Readonly<Record<string, never>>;
 
-export type SyncReason = "revoked" | "other_budget" | "other_format" | "replaced" | "disk_full" | "damaged";
+export type SyncReason = "revoked" | "other_budget" | "other_format" | "replaced" | "disk_full" | "damaged" | "unable";
 
 export type SyncState = "connected" | "syncing" | "offline" | "needs_attention";
 

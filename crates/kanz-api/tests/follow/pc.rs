@@ -18,6 +18,9 @@ use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+/// 15 December 2026, at 09:12.
+pub const NOW: i64 = 1_797_325_920;
+
 pub const TOKEN: &str = "the-token-of-this-launch";
 
 pub struct Pc {
@@ -54,8 +57,7 @@ pub fn until(what: &str, mut is_so: impl FnMut() -> bool) -> Duration {
 
 impl Pc {
     fn on(folder: tempfile::TempDir) -> Self {
-        // 15 December 2026, at 09:12.
-        let clock = Arc::new(Clock::fixed(TimeZone::UTC, 1_797_325_920));
+        let clock = Arc::new(Clock::fixed(TimeZone::UTC, NOW));
         let mut pc = Self {
             folder,
             clock,

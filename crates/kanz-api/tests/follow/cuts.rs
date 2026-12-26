@@ -10,6 +10,12 @@ use crate::pc::{Pc, until};
 const FILE: &str = "/v1/copy/file";
 const LOG: &str = "/v1/copy/log";
 
+/// How many requests of this kind came through.
+pub fn asked_for(relay: &Relay, of: &str) -> usize {
+    let all = relay.passed();
+    all.iter().filter(|one| one.line.contains(of)).count()
+}
+
 /// How many bytes the last answer to this request had.
 fn passed(relay: &Relay, of: &str) -> u64 {
     let all = relay.passed();
@@ -93,6 +99,44 @@ fn a_log_that_is_cut_anywhere_goes_on_where_it_was() {
         bytes += 29;
     }
     assert!(bytes > 1000, "{bytes}");
+    copy.is_like(&main);
+}
+
+/// R11: whatever cuts every log is no main server that started again. It is asked with a pause, the copy
+/// says that it is behind, and what came of a change is no part of the budget.
+#[test]
+fn a_log_that_never_gets_through_is_offline_and_asked_for_slowly() {
+    let (main, copy) = (Pc::with_another(), Pc::empty());
+    let relay = copy.follow(&main);
+    // Before it is answered, and in the middle of the first change.
+    for (bytes, is_answered) in [(0, false), (40, false), (300, true), (900, true)] {
+        assert_eq!(copy.sync_now()["state"], "connected");
+        // It hears a beat, so nothing is counted from before.
+        std::thread::sleep(Duration::from_millis(1500));
+        let before = copy.version();
+        relay.close();
+        main.assign(1);
+        relay.set([Rule::always(LOG, Does::CutsAfter(bytes))]);
+        let (logs, hellos) = (asked_for(&relay, LOG), asked_for(&relay, "/v1/copy/hello"));
+        relay.open();
+        let offline = until("it is offline", || copy.state() == "offline");
+        // Four logs that began, with a quarter of a second between two. One that is not even answered is
+        // silence.
+        let least = if is_answered { 700 } else { 0 };
+        assert!(offline > Duration::from_millis(least), "{offline:?}");
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(passed(&relay, LOG), bytes);
+        assert_eq!(copy.version(), before);
+        for (what, asked) in [
+            ("logs", asked_for(&relay, LOG) - logs),
+            ("hellos", asked_for(&relay, "/v1/copy/hello") - hellos),
+        ] {
+            assert!((2..15).contains(&asked), "{asked} {what} at {bytes}");
+        }
+        relay.set([]);
+        assert_eq!(copy.sync_now()["state"], "connected");
+        copy.gets_all_of(&main);
+    }
     copy.is_like(&main);
 }
 

@@ -8,7 +8,7 @@ use kanz_core::Date;
 use kanz_ops::Problem;
 use kanz_store::{
     Here, Replacement, Standing, Store, WITH_IDENTITY, copy_file, file_version, first_stamp,
-    new_file, open_reader, open_to_replace, remove_whole,
+    new_file, open_reader, open_to_replace, remove_whole, take_the_place,
 };
 
 use crate::admin::{Backup, Backups};
@@ -85,7 +85,7 @@ pub(crate) fn make(commands: &Commands, who: Who, again: bool) -> Result<(), Pro
         let _ = fs::remove_file(&making);
         return Err(refused);
     }
-    fs::rename(&making, &backup).map_err(fault)?;
+    take_the_place(&making, &backup).map_err(problem)?;
     for old in backups_in(&folder).into_iter().skip(KEPT) {
         fs::remove_file(folder.join(old.name)).map_err(fault)?;
     }
@@ -217,7 +217,7 @@ pub fn restore(path: &Path, backup: &Path, now: Now) -> Result<Restored, Problem
             store.forget_connections().map_err(problem)?;
         }
         let highest = [standing.replaced, standing.seen, known, store.replaced()];
-        let replaced = highest.into_iter().max().unwrap_or(0) + 1;
+        let replaced = highest.into_iter().max().unwrap_or(0).saturating_add(1);
         store.set_replaced(replaced).map_err(problem)?;
         let identity = store.identity().to_owned();
         store.close().map_err(problem)?;

@@ -28,7 +28,7 @@ kanz-store = { path = "crates/kanz-store" }
 kanz-sync = { path = "crates/kanz-sync" }
 memchr = "2.8"
 proptest = "1.12"
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "hooks"] }
 rustix = { version = "1.1", default-features = false, features = ["event", "fs", "net", "process", "std"] }
 schemars = "1"
 semver = "1"

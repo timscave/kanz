@@ -12,7 +12,7 @@ use kanz_core::{
 use kanz_store::{
     Act, Applied, Area, Did, Does, Entry, Given, How, Kept, Machine, MadeOn, Numbered, Numbers,
     OFFLINE_FILE, Queued, REAL_NUMBERS_END, Real, Replacement, Store, Touch, copy_file,
-    in_the_numbers_of, log, new_file, open_here, open_reader, open_to_replace,
+    in_the_numbers_of, leave_offline, log, new_file, open_here, open_reader, open_to_replace,
 };
 use rusqlite::Connection;
 
@@ -196,7 +196,8 @@ fn offline_db_goes_on_from_the_budget_with_numbers_of_its_own() {
     assert!(folder.offline().len() > 1, "its log is left beside it");
     let away = store.go_offline(next).unwrap();
     assert_eq!(facts(&away), facts(&store));
-    away.discard().unwrap();
+    away.close_offline();
+    assert!(leave_offline(store.path(), WHEN, true).unwrap());
     assert_eq!(folder.offline(), Vec::<String>::new());
 
     // And a start removes it.
@@ -571,7 +572,7 @@ fn both_sides_of_a_balanced_transfer_keep_their_numbers() {
             transactions: kept,
         });
         let applied = away.undo(moved, how, &act).unwrap().remove(0).changes;
-        away.discard().unwrap();
+        away.close_offline();
         applied
     };
     let one = made_once(FIRST, Vec::new());

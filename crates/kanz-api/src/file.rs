@@ -169,12 +169,17 @@ fn another(next: &Commands, current: &File) -> Result<(), Problem> {
 /// What is served of a budget: an `offline.db` once something waits (R2). Where none can be made, as on a
 /// full disk, it is the budget as the main server has it, and what waits is only in the queue.
 fn to_show(commands: Arc<Commands>) -> Arc<Commands> {
-    let lacks_something =
-        !commands.is_offline() && commands.has_what_waits().is_ok_and(|waits| waits);
-    match lacks_something.then(|| commands.go_offline()) {
-        Some(Ok(offline)) => Arc::new(offline),
-        Some(Err(_)) | None => commands,
+    if commands.is_offline() {
+        return commands;
     }
+    if commands.has_what_waits().is_ok_and(|waits| waits)
+        && let Ok(offline) = commands.go_offline()
+    {
+        return Arc::new(offline);
+    }
+    // There may be one from before, which was left for as long as nobody knew what comes.
+    commands.forget_offline();
+    commands
 }
 
 /// Closes a file that is not served any more. An `offline.db` is removed with that, and the budget it was
@@ -409,11 +414,11 @@ impl Served {
         let commands = Arc::clone(&old.commands);
         drop(old);
         gone.await;
-        // An `offline.db` that is served goes first, and is made again of what comes.
+        // An `offline.db` that is served goes first, and is made again of what comes. Until then its file stays.
         let commands =
             away(&*self.around, move || {
                 Ok(Arc::try_unwrap(commands)
-                    .and_then(|served| Arc::try_unwrap(served.leave_offline())))
+                    .and_then(|served| Arc::try_unwrap(served.close_offline())))
             });
         let commands = match commands.await? {
             Ok(commands) => commands,

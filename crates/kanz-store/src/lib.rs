@@ -52,7 +52,7 @@ pub use machine::{
     coming_file, is_there, new_file, open_here, open_to_replace, remove_whole, take_the_place,
 };
 pub use numbers::{Given, Kept, Numbered, Numbers, REAL_NUMBERS_END, Real};
-pub use offline::{OFFLINE_FILE, offline_file};
+pub use offline::{OFFLINE_FILE, last_whole, leave_offline, offline_file};
 pub use queue::{Did, QueueRow, Queued, RowState, Waiting, Why};
 pub use readable::{Written, can_be_read, written};
 pub use records::{TRANSACTION, read_transactions, transaction};
@@ -67,8 +67,8 @@ pub use sending::{ToSend, sending_file, to_send};
 #[cfg(debug_assertions)]
 pub use step::at_each_step;
 pub use step::{
-    Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_CHOICE, STEPS_OF_A_COPY, STEPS_OF_AN_END,
-    STEPS_OFFLINE, step,
+    Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_CHOICE, STEPS_OF_A_COPY, STEPS_OF_A_LOSS,
+    STEPS_OF_AN_END, STEPS_OFFLINE, step,
 };
 pub use touches::{Does, Subject, Touch, guessed, in_the_numbers_of};
 pub use undo::{How, Outcome};

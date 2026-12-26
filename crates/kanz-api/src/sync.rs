@@ -66,11 +66,11 @@ impl kanz_sync::Server for Host {
         self.file.replace(work).await
     }
 
-    async fn go_offline(&self) -> Result<(), Problem> {
+    async fn go_offline(&self) -> Result<bool, Problem> {
         self.file.go_offline().await
     }
 
-    async fn show_what_waits(&self) -> Result<(), Problem> {
+    async fn show_what_waits(&self) -> Result<bool, Problem> {
         self.file.show_what_waits().await
     }
 

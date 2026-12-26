@@ -53,12 +53,12 @@ pub trait Server: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<T, Problem>> + Send;
 
     /// Serves an `offline.db` from now on: the budget with all that is in the queue made on it (R2, R46).
-    /// Nothing is done where one is served that has it all.
-    fn go_offline(&self) -> impl Future<Output = Result<(), Problem>> + Send;
+    /// Nothing is done where one is served that has it all. Answers whether one was made.
+    fn go_offline(&self) -> impl Future<Output = Result<bool, Problem>> + Send;
 
     /// The same when something waits that the file does not have which is served, as when there was no
     /// room for it.
-    fn show_what_waits(&self) -> impl Future<Output = Result<(), Problem>> + Send;
+    fn show_what_waits(&self) -> impl Future<Output = Result<bool, Problem>> + Send;
 
     /// Serves the budget as the main server has it again, unless something waits (R48).
     fn come_back(&self) -> impl Future<Output = Result<(), Problem>> + Send;
@@ -88,6 +88,7 @@ pub struct Following<S> {
     server: S,
     orders: mpsc::Sender<Order>,
     seen: watch::Receiver<Seen>,
+    stays: bool,
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -101,8 +102,9 @@ fn to_value(answer: &impl serde::Serialize) -> Result<Value, Problem> {
 }
 
 impl<S: Server> Following<S> {
-    /// Starts it. It ends once `stopped` is true.
-    pub fn start(server: S, stopped: watch::Receiver<bool>) -> Self {
+    /// Starts it. It ends once `stopped` is true. `stays` is false for a server that lives as long as one
+    /// command: it has no other time to send a change than that of its first try.
+    pub fn start(server: S, stays: bool, stopped: watch::Receiver<bool>) -> Self {
         let (orders, received) = mpsc::channel(8);
         let first = Seen {
             is_trying: true,
@@ -110,11 +112,12 @@ impl<S: Server> Following<S> {
             ..Seen::default()
         };
         let (see, seen) = watch::channel(first);
-        let follower = Follower::new(server.clone(), see, stopped);
+        let follower = Follower::new(server.clone(), stays, see, stopped);
         Self {
             server,
             orders,
             seen,
+            stays,
             task: Mutex::new(Some(tokio::spawn(follower.run(received)))),
         }
     }
@@ -133,6 +136,11 @@ impl<S: Server> Following<S> {
     pub fn look(&self) {
         // One that is not taken now has as many before it that say the same.
         let _ = self.orders.try_send(Order::Look);
+    }
+
+    /// A change was made on the `offline.db`, and waits for the main server.
+    pub fn made(&self) {
+        let _ = self.orders.try_send(Order::Made);
     }
 
     /// Runs one of [`kanz_commands::sync::SYNC`]. Never have the budget while you wait for it: it may be
@@ -167,10 +175,10 @@ impl<S: Server> Following<S> {
         }
     }
 
-    /// Whether the first try after the start is not over. A write waits for it, since the main server may be
-    /// there.
-    pub fn is_first_try(&self) -> bool {
-        self.seen.borrow().is_first
+    /// Whether a change waits for the first try after the start, also when an `offline.db` is served. It does
+    /// only where the server ends with it: nothing would ever be sent there otherwise.
+    pub fn waits_for_the_first_try(&self) -> bool {
+        !self.stays && self.seen.borrow().is_first
     }
 
     /// Hands a write of a copy to the main server, and says what came of it. `found` is its row, when it

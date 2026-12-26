@@ -71,14 +71,14 @@ impl Server for Here {
         unreachable!("nothing takes its place")
     }
 
-    async fn go_offline(&self) -> Result<(), Problem> {
+    async fn go_offline(&self) -> Result<bool, Problem> {
         Err(Problem::new(
             Code::DiskFull,
             "The disk of this computer is full, so nothing was changed.",
         ))
     }
 
-    async fn show_what_waits(&self) -> Result<(), Problem> {
+    async fn show_what_waits(&self) -> Result<bool, Problem> {
         self.go_offline().await
     }
 
@@ -107,7 +107,7 @@ async fn nobody_hears_that_nothing_was_changed_when_it_is_queued() {
         panic!("it is not queued");
     };
     let (stop, stopped) = watch::channel(false);
-    let following = Following::start(here.clone(), stopped);
+    let following = Following::start(here.clone(), true, stopped);
 
     // Without a connection.
     let told = following.write(here.asks("first"), None).await;

@@ -536,9 +536,9 @@ impl<S: Server> Follower<S> {
     /// refused.
     async fn work_alone(&mut self) {
         (self.writes.sent, self.writes.of) = (0, 0);
-        // Whoever asks right after the start waits for the first try. It may be answered at once.
-        let is_first = self.is_trying() && !self.is_known;
-        let has_a_turn = !is_first && !self.writes.turn.is_empty();
+        // Whoever gave up needs nothing here.
+        (self.writes.turn).retain(|one| !one.answer.is_closed());
+        let has_a_turn = !self.is_held_back() && !self.writes.turn.is_empty();
         let made = if has_a_turn {
             self.raise(Event::Write).await;
             self.server.go_offline().await
@@ -548,22 +548,27 @@ impl<S: Server> Follower<S> {
             return;
         };
         self.over(Wrote::Queued);
-        if has_a_turn {
-            match &made {
-                Ok(()) => {
+        match made {
+            Ok(is_new) => {
+                if has_a_turn {
                     for one in self.writes.turn.drain(..) {
                         let _ = one.answer.send(Ok(Wrote::Again));
                     }
                 }
-                Err(problem) => self.end_the_turns(problem),
+                if is_new {
+                    self.raise(Event::Able).await;
+                }
+            }
+            Err(problem) => {
+                if has_a_turn {
+                    self.end_the_turns(&problem);
+                }
+                if matches!(problem.code, Code::DiskFull | Code::Internal) {
+                    self.raise(of_here(&problem)).await;
+                }
             }
         }
-        if let Err(problem) = made
-            && matches!(problem.code, Code::DiskFull | Code::Internal)
-        {
-            self.raise(of_here(&problem)).await;
-        }
-        // The next try looks again.
+        // After the next try, and not before: each of these events sets the time of that one.
         self.may_lack = false;
     }
 

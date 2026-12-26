@@ -1192,6 +1192,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 | `fault` | It was answered with a 5xx other than 507 and `busy` |
 | `full` | The disk is full here, or the main server answered 507 |
 | `unable` | A file on this machine cannot be read or written, and the disk is not full. Or `kanz.db` came again less than 24 hours ago, and is lost once more. It says nothing about the main server, so it is not `silent` |
+| `able` | This machine could not write, and now it can: a change was made on `offline.db` or that file was made, or the disk that was full has a megabyte again as hello is said |
 | `empty` | `kanz.db` has the version hello named and no row is `queued` or `sent`, while `offline.db` is served |
 | `done` | The same, while `kanz.db` is served |
 | `mine` | A conflict, or a change that was dropped, was settled with `mine` |
@@ -1220,6 +1221,7 @@ happen are in the table with what is done should they come all the same.
 | `connected` | `fault` | `connected` | It is sent again. The third time it is as `refused` |
 | `connected` | `full` | `needs_attention` | A change that is not in the queue is refused. When one is on its way, as for `silent`, without the next try. When it is the disk here that is full, its caller is told `queued` all the same |
 | `connected` | `unable` | `needs_attention` | As for `silent`, without the next try. A change that cannot be written to the queue is refused |
+| `connected` | `able` | `connected` | Nothing |
 | `connected` | `empty` | `connected` | Cannot happen: `offline.db` is not served. It is left |
 | `connected` | `done` | `connected` | Nothing |
 | `connected` | `mine` | `syncing` | The rows go to the end of the queue and are sent |
@@ -1241,6 +1243,7 @@ happen are in the table with what is done should they come all the same.
 | `syncing` | `fault` | `syncing` | It is sent again. The third time it is as `refused` |
 | `syncing` | `full` | `needs_attention` | As for `unfit`, and as from `connected` when it is the disk here |
 | `syncing` | `unable` | `needs_attention` | The same |
+| `syncing` | `able` | `syncing` | Nothing |
 | `syncing` | `empty` | `syncing` | The server swaps to `kanz.db`, and the queue is looked at again (R48). What came in meanwhile is sent |
 | `syncing` | `done` | `connected` | `offline.db` is deleted. The changes that wait for their turn go on |
 | `syncing` | `mine` | `syncing` | The rows go to the end of the queue. If there is an `offline.db`, it is made again |
@@ -1262,6 +1265,7 @@ happen are in the table with what is done should they come all the same.
 | `offline` | `fault` | `offline` | Cannot happen. It is left in the same way |
 | `offline` | `full` | `needs_attention` | The change that found it full is refused |
 | `offline` | `unable` | `needs_attention` | It could not even look at what it has. A change that cannot be written to the queue is refused |
+| `offline` | `able` | `offline` | Nothing |
 | `offline` | `empty` | `offline` | Cannot happen without hello. It is left |
 | `offline` | `done` | `offline` | Cannot happen without hello. It is left |
 | `offline` | `mine` | `offline` | The rows go to the end of the queue. `offline.db` is made, or made again |
@@ -1272,7 +1276,7 @@ happen are in the table with what is done should they come all the same.
 | `needs_attention` | `fits` | `syncing` | What was wrong is over. As from `offline` |
 | `needs_attention` | `unfit` | `needs_attention` | With the reason of now |
 | `needs_attention` | `unauthorized` | `needs_attention` | With `revoked` |
-| `needs_attention` | `silent` | `needs_attention` | The reason stays: it is not over because nobody answers |
+| `needs_attention` | `silent` | `needs_attention` | The reason stays: it is not over because nobody answers. What this machine could not do is over with `able` |
 | `needs_attention` | `record` | `needs_attention` | Cannot happen: the log is closed. It is left |
 | `needs_attention` | `gap` | `needs_attention` | As from `offline` |
 | `needs_attention` | `broken` | `needs_attention` | Nothing has changed on the main server since. The next try is set |
@@ -1283,6 +1287,7 @@ happen are in the table with what is done should they come all the same.
 | `needs_attention` | `fault` | `needs_attention` | Cannot happen. It is left |
 | `needs_attention` | `full` | `needs_attention` | With `disk_full` |
 | `needs_attention` | `unable` | `needs_attention` | With `unable` |
+| `needs_attention` | `able` | `offline` | After `disk_full` here and after `unable`, which are over. A try comes in a second. Every other reason stays |
 | `needs_attention` | `empty` | `needs_attention` | Cannot happen without hello. It is left |
 | `needs_attention` | `done` | `needs_attention` | Cannot happen without hello. It is left |
 | `needs_attention` | `mine` | `needs_attention` | As from `offline` |

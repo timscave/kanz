@@ -1507,6 +1507,7 @@ their queues.
   R18 for every operation.
 - `crates/kanz/tests/journal.rs` leaves a file as a power cut does in the middle of a write, and goes
   through every command with it. It also kills the program at that moment as it joins.
+- `scripts/two-machines.sh` tries it on two real computers: see [below](#on-two-computers).
 - Still to come, with [#118](https://github.com/timscave/kanz/issues/118): `kanz-sync` runs a main
   server and two copies in one process, with random cuts, lost and late
   answers, kills, lost files, restored backups, promotions, a budget that was brought as a file and
@@ -1525,3 +1526,36 @@ their queues.
   answer.
 - Each rule that can be switched off is switched off once, to see that the tests notice.
 - It counts how often each move of the table was taken.
+
+### On two computers
+
+`scripts/two-machines.sh <main> <copy>` runs release programs on two computers, over ssh and their private
+network. The relay is in front of the main server, so nothing else of the network is touched. It works in
+a folder of its own with the sample budget, and refuses the usual data folder. CI has no two computers, so
+a person runs it.
+
+| Case | What |
+|---|---|
+| `t00` | Nothing goes wrong: each door, and changes on both |
+| `t01` | Cut while a change is sent: at a byte of the request, each time, and at any moment |
+| `t02` | The answer is lost, and then the log with it. The key is found, and the change is not sent again |
+| `t03` | The main server is killed while both are changed. Each caller was told what is so |
+| `t04` | The copy is killed at many moments of a change. It says in which state the change was on the disk |
+| `t05` | A server that is paused, and a network that holds what both say |
+| `t06` | The access is taken away, while the copy is connected and while it is offline |
+| `t07` | `kanz.db` of the copy is lost, also with a change on its way and a download that stops |
+| `t08` | `queue.db` of the copy is lost |
+| `t09` | A backup is restored on the main server |
+| `t10` | Two time zones, the end of a month, and a clock that is wrong |
+
+**After each case** both budget files are compared row by row, with the stamps, then both Histories as
+`kanz log` has them, and `kanz check` on both. The changes are made at the app's API, with `kanz mcp` and
+with `kanz` in turn. Each has a text of its own as its key and as its reason, so it can be counted in History.
+
+**A case is a file** in `scripts/two-machines/cases`. Its first line says what it is about, and its function
+`the_case` begins with `two`, which makes the two machines, and ends with `the_same`. `on main …` and `on
+copy …` call the functions of `scripts/two-machines/there.sh` there, and `tell …` gives the relay a line.
+A case that needs more, such as another version of Kanz, brings it in the same way.
+
+**What it says at the end** is a table of the cases, the states the copy was in, and its moves. They come
+from `event: sync`, so a state that is over at once is not among them.

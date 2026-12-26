@@ -304,6 +304,44 @@ fn first_of(did: &str, how_many: usize) -> String {
     }
 }
 
+/// What was in a list: the budget at a version, and what waited here up to a place in the queue. When the list
+/// is made on `kanz.db`, what waits is only tried there and has no version that stays. So the `version` of such
+/// a list says both, as a number behind every version that there is.
+struct Seen {
+    version: Option<u64>,
+    last: Option<i64>,
+}
+
+impl Seen {
+    /// Every number up to twice this is exact in the page too.
+    const BOTH: u64 = 1 << 52;
+    const PLACE: u64 = 1 << 30;
+
+    /// Only the version when one of them is too large. Then what waits counts as not seen.
+    fn with(version: u64, last: i64) -> u64 {
+        let place = u64::try_from(last).ok();
+        let place = place.filter(|place| *place < Self::BOTH / Self::PLACE);
+        match place {
+            Some(place) if version < Self::PLACE => Self::BOTH + place * Self::PLACE + version,
+            _ => version,
+        }
+    }
+
+    fn read(based_on: Option<u64>) -> Self {
+        let both = based_on.and_then(|both| both.checked_sub(Self::BOTH));
+        match both.filter(|both| *both < Self::BOTH) {
+            Some(both) => Self {
+                version: Some(both % Self::PLACE),
+                last: i64::try_from(both / Self::PLACE).ok(),
+            },
+            None => Self {
+                version: based_on,
+                last: None,
+            },
+        }
+    }
+}
+
 /// The first of the places that no queue ever gets to.
 const PLACES: i64 = i64::MAX / 2;
 
@@ -319,13 +357,18 @@ impl Commands {
     pub fn list_conflicts(&self) -> Result<ConflictList, Problem> {
         self.needs_a_budget()?;
         self.on_what_is_shown(|here, store, aside| {
-            let version = store.budget().version;
-            let conflicts = match aside.is_empty() {
-                true => Vec::new(),
-                false => {
-                    here.trying(store, |store, tried| here.look_at_all(store, tried, aside))?
+            let mut version = store.budget().version;
+            if aside.is_empty() {
+                let conflicts = Vec::new();
+                return Ok(ConflictList { version, conflicts });
+            }
+            let conflicts = here.trying(store, |store, tried| {
+                if !tried.rows.is_empty() {
+                    let last = held(&here.machine).last_place().map_err(problem)?;
+                    version = Seen::with(version, last);
                 }
-            };
+                here.look_at_all(store, tried, aside)
+            })?;
             Ok(ConflictList { version, conflicts })
         })
     }
@@ -997,12 +1040,18 @@ impl Commands {
                 "Keep mine for that one first. It has the number",
             ));
         }
-        let based_on = self.version_here(based_on)?;
+        let seen = Seen::read(based_on);
+        let based_on = self.version_here(seen.version)?;
         kanz_ops::is_a_version(based_on, store.budget().version)?;
         let (found, later) = self.trying(store, |store, tried| {
             let found = self.look_at(store, tried, row.clone())?;
-            let is_later = |one: &&Later| based_on.is_some_and(|version| one.version > version);
-            let later: Vec<_> = found.theirs.iter().filter(is_later).cloned().collect();
+            let mut later = Vec::new();
+            for one in &found.theirs {
+                let is_later = based_on.is_some_and(|version| one.version > version);
+                if is_later && !self.was_tried_there(one, seen.last, tried)? {
+                    later.push(one.clone());
+                }
+            }
             let later = newest_first(store, &later)?;
             Ok((found, later))
         })?;
@@ -1031,6 +1080,19 @@ impl Commands {
             self.set_aside(row.id, why.unwrap_or(Why::Changed), &refused)?;
         }
         Err(refused)
+    }
+
+    /// Whether a change is one of this machine that was tried on `kanz.db` for a list, when `last` was the last
+    /// place in the queue.
+    fn was_tried_there(
+        &self,
+        one: &Later,
+        last: Option<i64>,
+        tried: &Tried,
+    ) -> Result<bool, Problem> {
+        let Some(last) = last else { return Ok(false) };
+        let own = self.own(one.key.as_deref(), tried)?;
+        Ok(own.is_some_and(|own| own.was_there_at(last)))
     }
 
     /// Puts a change back into the list that a main server could not make, as on a full disk, so that nobody

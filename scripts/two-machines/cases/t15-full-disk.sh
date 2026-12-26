@@ -2,7 +2,7 @@
 
 # The real disk of the computer is left alone. A library is loaded before the C library of our servers and
 # answers "no space left" in the data folder of the run, for as long as the case says so.
-faults="crates/kanz/tests/files/faults.c"
+faults="${FAULTS:-crates/kanz/tests/files/faults.c}"
 
 the_case() {
   local door
@@ -18,7 +18,8 @@ the_case() {
   for door in "${doors[@]}"; do
     change "full-$door" "$door" assign
     is "what was told on a full disk" "$(told)" refused
-    [[ "$(jq -r .why.message <<<"$said")" = "The disk of this computer is full"* ]] || fail "it says: $said"
+    # The words differ: an assistant that connects for the first time finds the disk full before its change.
+    [[ "$(jq -r .why.message <<<"$said")" = "The disk of "*" is full"* ]] || fail "it says: $said"
     is "how often it is on the main server" "$(on main times "full-$door")" 0
   done
   is "what it says" "$(sync .text)" "The disk of this computer is full"

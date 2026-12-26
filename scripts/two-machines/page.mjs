@@ -106,7 +106,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     console.log(`done ${line}`);
   } catch (error) {
     await picture(`wrong-${line}`).catch(() => {});
-    console.log(`WRONG ${line}: ${String(error).replaceAll(token, "(the token)").replaceAll("\n", " ")}`);
+    console.log(
+      `WRONG ${line}: ${String(error).replaceAll(token, "(the token)").replaceAll("\n", " ")}`,
+    );
   }
 }
 await browser.close();

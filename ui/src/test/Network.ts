@@ -1,3 +1,4 @@
+import type { Problem } from "../api/generated";
 import type { Rules } from "../store/rules";
 import type { Follower, Input, Loaded, Operation, Reply, Server } from "../store/server";
 
@@ -113,6 +114,20 @@ export class Network implements Server {
     const { version } = this.now();
     const result = { did, version, queued: true, change: null, undo: null, dry_run: false };
     if (one) one.answer = { value: { opened: this.opened, result } };
+  }
+
+  /** The same on a copy that goes on alone: it was made on the budget there, and has its number. */
+  queued(at: number) {
+    const some = this.#requests.filter((one) => one.answer);
+    const value = some[at % some.length]?.answer?.value as { result?: object } | undefined;
+    if (value?.result) Object.assign(value.result, { queued: true });
+  }
+
+  /** A write gets to the server, which refuses it. */
+  refuse(at: number, problem: Problem) {
+    const going = this.#requests.filter((one) => !one.answer);
+    const one = going[at % going.length];
+    if (one) one.answer = { value: { opened: this.opened, problem } };
   }
 
   /** An answer gets back to the page. */

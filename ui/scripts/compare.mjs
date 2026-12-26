@@ -45,6 +45,7 @@ const SCREENS = {
   "reports-cat": "/reports?category=18",
   "reports-income": "/reports?show=income",
   "history-open": "/history?open=667",
+  "history-queued": "/history?open=667",
   "spending-open": "/spending?open=502",
   "spending-uncat": "/spending?show=needs_category",
   "account-reconcile": "/accounts/1?open=reconcile",
@@ -61,6 +62,7 @@ const BUDGETS = {
   "settings-offline": "?sync=offline-queue",
   "settings-attention": "?sync=revoked&queued=3",
   "settings-disconnect": "?sync=offline-queue",
+  "history-queued": "?sync=offline-queue",
   "settings-connect-replace-queue": "?sync=other-budget&queued=3&conflicts=2",
 };
 

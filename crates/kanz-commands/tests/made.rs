@@ -8,6 +8,7 @@ use jiff::tz::{Offset, TimeZone};
 use kanz_commands::{ALL, Caller, Clock, Commands, Door, Limits, Who, token_hash};
 use kanz_core::Date;
 use kanz_ops::{Code, Problem};
+use kanz_store::Numbers;
 use serde_json::{Value, json};
 
 const DEVICE: Caller = Caller {
@@ -837,4 +838,29 @@ fn a_change_that_is_sent_twice_is_done_once() {
     let first = main.sent("add_transaction", input.clone(), "2027-01-01");
     main.go_to("2027-01-05");
     assert_eq!(main.sent("add_transaction", input, "2027-01-01"), first);
+}
+
+/// What is last done with a change says whether the main server has it, also for one that it had before.
+#[test]
+fn history_says_which_changes_are_queued() {
+    let main = Main::on("2026-12-31");
+    let input = json!({"amount": 30, "account": "Cash", "title": "Bakery"});
+    let old = main.done("add_transaction", input.clone());
+    let queued = || {
+        let list = main.done("list_changes", json!({}));
+        let all = list["changes"].as_array().unwrap().clone();
+        all.into_iter()
+            .filter(|one| one["queued"] == true)
+            .map(|one| one["id"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(queued().is_empty());
+    main.commands.number_from(Numbers::TEMPORARY);
+    assert!(queued().is_empty());
+    let new = main.done("add_transaction", input);
+    assert_eq!(queued(), [new["change"].clone()]);
+    main.done("undo", json!({"change": old["change"]}));
+    assert_eq!(queued(), [new["change"].clone(), old["change"].clone()]);
+    let detail = main.done("get_change", json!({"change": old["change"]}));
+    assert_eq!(detail["change"]["queued"], true);
 }

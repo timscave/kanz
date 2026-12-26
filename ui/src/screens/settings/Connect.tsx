@@ -3,16 +3,16 @@ import { Actions, Band, BandTitle, Hint, Lead } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { Labelled } from "../../parts/Fields";
 import { Says } from "../../parts/Says";
-import { type Problem, type SyncView, useMainServer } from "../../store";
-import { changesIn } from "./MainServer";
+import { type Problem, useMainServer } from "../../store";
 
 const ONE_BUDGET = "A budget is here already";
+/** The file of the other one is missing or damaged, and something still waits for it. */
+const LOST_BUDGET = "This computer had another budget";
 /** How long the question takes no click, so that a double click on Connect does not answer it. */
 export const TO_READ = 700;
 const GETTING = "Getting the budget from the main server. This can take a minute.";
 
 interface ConnectProps {
-  readonly sync: SyncView | undefined;
   /** The folder of the backups, where a budget is kept that is replaced. */
   readonly folder: string | undefined;
   readonly onClose: () => void;
@@ -22,7 +22,7 @@ interface ConnectProps {
  * Connects this computer with a main server, with the file that was made there. What is under way
  * goes on when the band is closed, and the notice tells how it ended.
  */
-export function Connect({ sync, folder, onClose }: ConnectProps) {
+export function Connect({ folder, onClose }: ConnectProps) {
   const { joining, connectMain, watchJoining } = useMainServer();
   const waits = joining?.waiting ?? false;
   const choice = joining?.choice;
@@ -37,12 +37,11 @@ export function Connect({ sync, folder, onClose }: ConnectProps) {
   }, [joining, isOpen, onClose]);
 
   return (
-    <Band label={choice ? ONE_BUDGET : "Connect to a main server"} onClose={onClose}>
+    <Band label={choice ? asks(choice).title : "Connect to a main server"} onClose={onClose}>
       {choice ? (
         <Replace
           choice={choice}
           waits={waits}
-          sync={sync}
           folder={folder}
           onReplace={() => connectMain(joining.file, true)}
           onKeep={onClose}
@@ -160,17 +159,30 @@ function Form({ file: asked = "", waits, unsure, problem, onConnect, onCancel }:
   );
 }
 
+/**
+ * What the server asks, for a person who answers with a button. Its first sentence is what is here,
+ * and the others are what is lost with it. Its `next` begins with how to keep that, when there is a
+ * way, and goes on with how to replace it from a terminal.
+ */
+function asks({ message, next }: Problem) {
+  const end = message.indexOf(". ") + 1;
+  const here = end > 0 ? message.slice(0, end) : message;
+  const keep = next?.split(/To (?:replace|put) /)[0]?.trim();
+  const isLost = here.includes("missing or damaged");
+  const title = isLost ? LOST_BUDGET : ONE_BUDGET;
+  return { title, here, lost: end > 0 ? message.slice(end + 1) : "", keep, isLost };
+}
+
 interface ReplaceProps {
   readonly choice: Problem;
   readonly waits: boolean;
-  readonly sync: SyncView | undefined;
   readonly folder: string | undefined;
   readonly onReplace: () => void;
   readonly onKeep: () => void;
 }
 
 /** Another budget is here. Nothing of it goes before the person has read what is in it. */
-function Replace({ choice, waits, sync, folder, onReplace, onKeep }: ReplaceProps) {
+function Replace({ choice, waits, folder, onReplace, onKeep }: ReplaceProps) {
   const title = useRef<HTMLDivElement>(null);
   // The field that had the focus is gone. The band takes it, and no button.
   useEffect(() => title.current?.closest<HTMLElement>(".band")?.focus({ preventScroll: true }), []);
@@ -181,31 +193,34 @@ function Replace({ choice, waits, sync, folder, onReplace, onKeep }: ReplaceProp
     if (performance.now() - since >= TO_READ) answer();
   };
 
-  const { queued = 0, conflicts = 0 } = sync ?? {};
-  const waiting = queued + conflicts > 0;
-  // The first sentence is what is here, and the others are what is lost with it.
-  const end = choice.message.indexOf(". ") + 1;
-  const here = end > 0 ? choice.message.slice(0, end) : choice.message;
-  const lost = end > 0 ? choice.message.slice(end + 1) : "";
-  const first = `To have the ${queued === 1 ? "change" : changesIn(queued)} in this budget first, keep it and disconnect.`;
+  const { title: name, here, lost, keep, isLost } = asks(choice);
+  const after = isLost
+    ? "This computer gets a copy of the budget on the main server. The list of what waits is kept, and Kanz does not use it again. It is in"
+    : lost
+      ? "The budget that is here now is kept without them. Kanz keeps the queue and the conflicts beside it and does not use them again."
+      : "This computer gets a copy of the budget on the main server. What only this computer has is not in it. The budget that is here now is kept, in";
 
   return (
     <>
       <div ref={title} className="about-server">
-        <BandTitle title={ONE_BUDGET} />
+        <BandTitle title={name} />
         <Hint>
-          It is not the same as the one on the main server. Only one of them can stay here.
+          {isLost
+            ? "It is not the one on the main server. What still waits here is for that budget and fits no other."
+            : "It is not the same as the one on the main server. Only one of them can stay here."}
         </Hint>
       </div>
       <div>
         <Lead>On this computer now</Lead>
         <p className="here-now">{here}</p>
-        {(lost || queued > 0) && (
-          <Lead need>{[lost, queued > 0 && first].filter(Boolean).join(" ")}</Lead>
-        )}
+        {(lost || keep) && <Lead need>{[lost, keep].filter(Boolean).join(" ")}</Lead>}
         {waits && <Says text={GETTING} />}
         <Apart>
-          {!waits && <Button onClick={answers(onKeep)}>Keep this one</Button>}
+          {!waits && (
+            <Button onClick={answers(onKeep)}>
+              {isLost ? "Keep what waits" : "Keep this one"}
+            </Button>
+          )}
           <Button
             look={waits ? "plain" : "dark"}
             aria-disabled={waits}
@@ -217,11 +232,7 @@ function Replace({ choice, waits, sync, folder, onReplace, onKeep }: ReplaceProp
       </div>
       <div>
         <h3 className="lines-title">If you replace it</h3>
-        <Hint>
-          {waiting
-            ? "The budget that is here now is kept without them. Kanz keeps the queue and the conflicts beside it and does not use them again."
-            : "This computer gets a copy of the budget on the main server. What only this computer has is not in it. The budget that is here now is kept, in"}
-        </Hint>
+        <Hint>{after}</Hint>
         {folder && <code className="token">{folder}</code>}
       </div>
     </>

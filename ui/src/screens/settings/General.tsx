@@ -56,7 +56,7 @@ export function General() {
       id="general"
       band={
         open === "connect" ? (
-          <Connect sync={sync} folder={status?.backups.folder} onClose={onClose} />
+          <Connect folder={status?.backups.folder} onClose={onClose} />
         ) : (
           open === "disconnect" && <Disconnect sync={sync} onClose={onClose} />
         )

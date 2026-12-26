@@ -13,7 +13,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::cuts::asked_for;
-use crate::damaged::spoil;
+use crate::damaged::{spoil, spoil_all};
 use crate::joining::refusal;
 use crate::pc::{Pc, TOKEN, log_of, until};
 use crate::trouble::revoke_all;
@@ -566,22 +566,33 @@ fn a_file_that_is_damaged_while_it_is_served_is_made_again() {
     assert_eq!(assigned(&main), all);
 }
 
-/// R4: it is `kanz.db` that is damaged, under an `offline.db` that is whole. What is shown stays, and changes go on.
-/// The budget comes again once the main server answers, and what waits is sent after that.
+/// R4: it is `kanz.db` that is damaged, under an `offline.db` that is whole. What is shown stays, and changes go on,
+/// with a key as well as without. A retry gets the answer that it had (R13). The budget comes again once the
+/// main server answers, and what waits is sent after that.
 #[test]
 fn a_damaged_budget_under_an_offline_file_comes_again() {
     let (main, copy, relay) = two();
+    let (status, saved) = copy.ask("POST", ASSIGN, &with_key(1, "saved"));
+    assert_eq!(status, 200, "{saved}");
     goes_away(&copy, &relay);
     let before = assigned(&copy);
-    queues(&copy, "POST", ASSIGN, &with_key(5, "before"));
-    spoil(&copy.budget());
+    let queued = queues(&copy, "POST", ASSIGN, &with_key(5, "before"));
+    spoil_all(&copy);
     let add = json!({"category": "Groceries", "add": 2});
     queues(&copy, "POST", ASSIGN, &add);
-    assert_eq!(assigned(&copy), before + 7);
+    queues(&copy, "POST", ASSIGN, &with_key(3, "after"));
+    for (add, key, first) in [(1, "saved", &saved), (5, "before", &queued)] {
+        let again = copy.ask("POST", ASSIGN, &with_key(add, key));
+        assert_eq!(again, (200, first.clone()));
+    }
+    let refused = copy.ask("POST", ASSIGN, &with_key(2, "saved"));
+    assert_eq!(refusal(&refused).0, "key_reused");
+    assert_eq!(assigned(&copy), before + 10);
+    assert_eq!(copy.state(), "offline", "no person has to do anything");
     is_in_sync(&main, &copy, &relay);
     assert!(kanz_store::can_be_read(&copy.budget()).unwrap());
     assert_eq!(asked_for(&relay, "/v1/copy/file"), 2);
-    assert_eq!(assigned(&main), before + 7);
+    assert_eq!(assigned(&main), before + 10);
 }
 
 /// A main server that says nothing at a start holds nobody up: not who reads, and not who makes a change. The
@@ -635,6 +646,14 @@ fn a_budget_that_comes_again_has_what_waits() {
     assert_eq!(copy.ask("GET", "/v1/overview", &Value::Null).0, 503);
     let refused = copy.ask("POST", ASSIGN, &with_key(1, "none"));
     assert_eq!(refusal(&refused).0, "no_budget");
+    // R12, R13: what is in the queue is known without a budget too.
+    for (add, key) in [(30, "sent"), (2, "queued")] {
+        let (status, answer) = copy.ask("POST", ASSIGN, &with_key(add, key));
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(answer["did"], format!("Assigned {add}.00 to Groceries"));
+        let (queued, change) = (&answer["queued"], &answer["change"]);
+        assert_eq!((queued, change), (&json!(true), &Value::Null), "{answer}");
+    }
     // It takes a while until the log has brought the first one.
     relay.set([late(LOG)]);
     relay.open();

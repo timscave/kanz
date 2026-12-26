@@ -195,7 +195,7 @@ impl Commands {
         let mut input = asked.input.clone();
         let envelope = Envelope::take(&mut input)?;
         if envelope.key().is_some() {
-            let store = self.store_for(asked.caller.who)?;
+            let store = self.turn_of(asked.caller.who)?;
             let request = request(asked.operation.name(), &input);
             if let Some(before) = self.before(&store, &envelope, &request, false)? {
                 return Ok(Some(before.into()));
@@ -633,23 +633,23 @@ impl Commands {
     }
 
     /// The answer to a write whose row is over: what the log brought (R15). Nothing for one that still
-    /// waits, or when the budget here cannot say it. `has_all` is whether that has everything that the main
-    /// server has.
+    /// waits, or when the budget here cannot say it. `has_all` is whether that has everything that the
+    /// main server has.
     pub fn answer(&self, id: Id, patch: bool, has_all: bool) -> Result<Option<Answered>, Problem> {
         let store = held(&self.store);
         let row = held(&self.machine).queued(id).map_err(problem)?;
         let row = row.ok_or_else(is_gone)?;
-        match self.became(&store, &row, patch, has_all) {
-            Ok(Before::Done(answer)) => Ok(Some(*answer)),
-            Ok(Before::Waits(_)) => Ok(None),
-            // The main server has the change, and something is wrong with the budget here.
-            Err(failed) if row.version.is_some() && is_of_the_machine(&failed) => Ok(None),
-            Err(refused) => Err(refused),
-        }
+        Ok(match self.became(&store, &row, patch, has_all)? {
+            Before::Done(answer) => Some(*answer),
+            Before::Waits(_) => None,
+        })
     }
 
     /// What became of a change, for somebody who asks with its key (R13). With `has_all` a copy has
     /// everything that its main server has.
+    ///
+    /// The queue knows it also when the budget of a copy cannot be read, so that is no error (R12). A change that
+    /// the main server has counts as one that waits then, unless an `offline.db` still has its answer.
     pub(crate) fn became(
         &self,
         store: &Store,
@@ -657,15 +657,25 @@ impl Commands {
         patch: bool,
         has_all: bool,
     ) -> Result<Before, Problem> {
-        // A budget that cannot be read says nothing of a change that waits.
         if row.state.waits() && !self.is_here(store, row).unwrap_or(false) {
             return Ok(Before::Waits(row.id));
         }
-        if let Some(mut answer) = self.in_the_budget(store, row, patch)? {
-            add_the_notes(&mut answer.value.effect.notes, &row.did.effect);
+        let look = |sql: &Connection| first_answer(sql, &row.key, None, patch);
+        let there = match self.in_kanz_db(store, look) {
+            Err(failed) if self.role() == Role::Copy && is_of_the_machine(&failed) => {
+                let there = self.was_in_kanz_db(store, look).unwrap_or(None);
+                if there.is_none() && (row.state.waits() || row.version.is_some()) {
+                    return Ok(Before::Waits(row.id));
+                }
+                there
+            }
+            there => there?,
+        };
+        if let Some(mut answer) = there {
+            add_the_notes(&mut answer.effect.notes, &row.did.effect);
             return Ok(Before::Done(Box::new(Answered {
-                value: to_value(&answer.value)?,
-                of_this_file: answer.of_this_file,
+                value: to_value(&answer)?,
+                of_this_file: !self.is_offline(),
             })));
         }
         // Somebody put an older file here. The log brings the change again, unless a backup took it away
@@ -843,26 +853,6 @@ impl Commands {
         }
         Ok(())
     }
-
-    /// The answer that `kanz.db` has to the change of a row.
-    fn in_the_budget(
-        &self,
-        store: &Store,
-        row: &QueueRow,
-        patch: bool,
-    ) -> Result<Option<Kept>, Problem> {
-        let answer = self.in_kanz_db(store, |sql| first_answer(sql, &row.key, None, patch))?;
-        Ok(answer.map(|value| Kept {
-            value,
-            of_this_file: !self.is_offline(),
-        }))
-    }
-}
-
-/// An answer that is in the log.
-struct Kept {
-    value: WriteResult,
-    of_this_file: bool,
 }
 
 /// Whether a change that waits adds a record, and this machine gave it its number. Undo and Redo bring

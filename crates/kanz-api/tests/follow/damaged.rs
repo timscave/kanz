@@ -3,6 +3,7 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::thread;
 use std::time::Duration;
 
 use kanz_store::can_be_read;
@@ -11,6 +12,8 @@ use serde_json::{Value, json};
 
 use crate::cuts::asked_for;
 use crate::pc::{Pc, until};
+use crate::trouble::revoke_all;
+use crate::writing::{ASSIGN, has_a_late_log, times, two, with_key};
 
 const FILE: &str = "/v1/copy/file";
 
@@ -22,6 +25,17 @@ pub fn spoil(path: &Path) {
     let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
     let length = usize::try_from(file.metadata().unwrap().len()).unwrap();
     file.write_all(&vec![SPOILT; length]).unwrap();
+}
+
+/// The same for all that a computer has of its budget: also what the log brought, and what SQLite has in its
+/// memory. It reads a file again when another program wrote to it.
+pub fn spoil_all(pc: &Pc) {
+    let another = Connection::open(pc.budget()).unwrap();
+    let writes = "CREATE TABLE another (one); DROP TABLE another";
+    another.execute_batch(writes).unwrap();
+    for name in ["kanz.db", "kanz.db-wal"] {
+        spoil(&pc.file(name));
+    }
 }
 
 /// Waits until the copy has its budget again. `/v1/sync` answers the whole time, and never says that
@@ -264,5 +278,61 @@ fn a_change_that_meets_a_damaged_file_waits_for_the_budget() {
         comes_again(&copy, &main);
         assert_eq!(main.version(), version + u64::from(is_made));
         assert_eq!(asked_for(&relay, FILE), 2);
+    }
+}
+
+/// R12: the main server has a change when the budget here is lost, and no new one comes by itself. The queue
+/// knows the change, so its caller hears that it is queued. So does whoever asks again, also for a change
+/// that was saved before.
+#[test]
+fn a_change_that_is_sent_is_queued_while_the_budget_here_is_lost() {
+    for is_revoked in [false, true] {
+        let (main, copy, relay) = two();
+        if !is_revoked {
+            // That was the one of today.
+            spoil(&copy.budget());
+            comes_again(&copy, &main);
+        }
+        assert_eq!(copy.ask("POST", ASSIGN, &with_key(1, "saved")).0, 200);
+        has_a_late_log(&copy, &relay);
+        let told = thread::scope(|scope| {
+            let first = scope.spawn(|| copy.ask("POST", ASSIGN, &with_key(2, "sent")));
+            until("the main server has it", || times(&main, "sent") == 1);
+            if is_revoked {
+                revoke_all(&main);
+            }
+            spoil_all(&copy);
+            first.join().unwrap()
+        });
+        let is_queued = |(status, answer): (u16, Value), add: i64| {
+            assert_eq!(status, 200, "{answer}");
+            let did = format!("Assigned {add}.00 to Groceries");
+            assert_eq!(answer["did"], did, "{answer}");
+            let (queued, change) = (&answer["queued"], &answer["change"]);
+            assert_eq!((queued, change), (&json!(true), &Value::Null), "{answer}");
+        };
+        is_queued(told, 2);
+        // Only the main server has a whole one, so what it says comes first.
+        let reason = if is_revoked { "revoked" } else { "unable" };
+        until(reason, || copy.sync()["reason"] == reason);
+        for (add, key) in [(2, "sent"), (1, "saved")] {
+            is_queued(copy.ask("POST", ASSIGN, &with_key(add, key)), add);
+        }
+        assert_eq!(copy.state(), format!("needs_attention {reason}"));
+        relay.set([]);
+        if is_revoked {
+            let file = main.device_for(relay.address());
+            let (status, answer) = copy.connect_with(&file, false);
+            assert_eq!(status, 200, "{answer}");
+        }
+        assert_eq!(copy.sync_now()["state"], "connected");
+        copy.is_like(&main);
+        for (add, key) in [(2, "sent"), (1, "saved")] {
+            let (status, answer) = copy.ask("POST", ASSIGN, &with_key(add, key));
+            assert_eq!(status, 200, "{answer}");
+            assert!(answer["change"].is_i64(), "{answer}");
+            assert!(answer.get("queued").is_none(), "{answer}");
+            assert_eq!(times(&main, key), 1);
+        }
     }
 }

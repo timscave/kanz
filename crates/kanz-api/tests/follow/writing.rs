@@ -228,17 +228,22 @@ fn an_answer_that_is_cut_anywhere_is_no_matter() {
     assert!(rows(&copy).iter().all(|state| state == "saved"));
 }
 
+/// From now on the log is two seconds behind. The one that was open is not.
+pub fn has_a_late_log(copy: &Pc, relay: &Relay) {
+    let logs = asked_for(relay, LOG);
+    relay.set([Rule::always(LOG, Does::Waits(Duration::from_secs(2)))]);
+    relay.cut();
+    until("the log is open again", || asked_for(relay, LOG) > logs);
+    until("it is connected", || copy.state() == "connected");
+}
+
 /// Has a change on its way when the network goes, before or after the main server has it. Two ask for it
 /// and are told that it is queued, at the same time (R13). It is in the budget of the copy by then.
 pub fn lose(main: &Pc, copy: &Pc, relay: &Relay, add: &Value, arrives: bool) {
     let key = add["idempotency_key"].as_str().unwrap();
     if arrives {
-        // The log is two seconds behind, so that nothing of it is here when the network goes.
-        let logs = asked_for(relay, LOG);
-        relay.set([Rule::always(LOG, Does::Waits(Duration::from_secs(2)))]);
-        relay.cut();
-        until("the log is open again", || asked_for(relay, LOG) > logs);
-        until("it is connected", || copy.state() == "connected");
+        // Nothing of it is here when the network goes.
+        has_a_late_log(copy, relay);
     } else {
         relay.set([Rule::once(ASSIGN, Does::Loses)]);
     }

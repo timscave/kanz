@@ -23,7 +23,7 @@ use crate::commands::{Caller, Way, Worked, Write, held, to_value};
 use crate::error::{not_changed, not_queued};
 use crate::numbers::{renumber, temporary_numbers};
 use crate::queue::{Asked, as_json, is_of_the_machine, no_main_server, unreadable};
-use crate::{Answered, Commands, Envelope, Now, Operation, problem};
+use crate::{Answered, Commands, Envelope, Now, Operation, WriteResult, problem};
 
 /// What there is more of an `offline.db` than of the budget of this machine.
 ///
@@ -187,6 +187,20 @@ impl Commands {
             Some(offline) => offline.confirmed.reading(|reading| read(reading.sql)),
             None => read(store.connection()),
         }
+    }
+
+    /// Looks in the `offline.db` for an answer of `kanz.db`, when that one cannot be read under it (R4). It has
+    /// what was there when it was made. What this machine changed since then is in the queue.
+    pub(crate) fn was_in_kanz_db(
+        &self,
+        store: &Store,
+        look: impl FnOnce(&Connection) -> Result<Option<WriteResult>, Problem>,
+    ) -> Result<Option<WriteResult>, Problem> {
+        if !self.is_offline() {
+            return Ok(None);
+        }
+        let first = look(store.connection())?;
+        Ok(first.filter(|first| first.version < Numbers::TEMPORARY.version))
     }
 
     /// Whether something waits for the main server, so that the budget to be shown is an `offline.db`.

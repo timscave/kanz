@@ -135,8 +135,9 @@ sent, and what this file says of conflicts is built as far as this:
   damaged: a copy starts without it. A main server says what is wrong and does not start, since nobody
   else has its budget. Until the file is here the server of a copy
   answers 503 with the code `no_budget`, and takes no change, since nothing could be checked or
-  shown. The queue stays. A file of another budget that somebody put there counts as missing. A read
-  that failed does not, since the file may be whole.
+  shown. The queue stays, and whoever asks again for a change that is in it is answered (R12). A file of
+  another budget that somebody put there counts as missing. A read that failed does not, since the file
+  may be whole.
 - **The same goes for a `kanz.db` that is damaged or removed while it is served.** The copy gets it
   again with no new start, also when the main server has nothing new. The damaged one is kept in
   `backups/`, as in step 5. `get_sync` answers the whole time.
@@ -154,7 +155,8 @@ sent, and what this file says of conflicts is built as far as this:
     start.
   - *A change that meets it.* With a key it waits like any other that has its turn, and is checked and
     queued on the file that comes. Without one it is refused with what the disk said: something may have
-    been written before that, and nobody could tell a second try from a second change.
+    been written before that, and nobody could tell a second try from a second change. While an
+    `offline.db` is served, which is another file, changes go on with a key as well as without.
 - **R5. Only a confirmed budget is backed up.** The backup of the day is made by a main server, of
   its `kanz.db`, and by no copy. One that is asked for on a copy is of its `kanz.db`, also while
   `offline.db` is served. `offline.db` and `queue.db` never go to `backups/` under the name of a
@@ -803,14 +805,16 @@ finds what only it has.
   there would hold up every other one.
 
   Once it is there, nothing that is wrong with a budget file here is an error of the change. Its caller is
-  told `queued`, without a number when no file here has one, and the file is made again. A machine
-  refuses a change for its own files, or begins it again on another one, only when nothing of it is in
-  the queue. Otherwise it would be made twice.
+  told `queued`, without a number when no file here has one, and the file is made again. Whoever asks again
+  with its key is told the same, also when the main server has the change by then, or when the copy is
+  without its budget. A machine refuses a change for its own files, or begins it again on another one, only
+  when nothing of it is in the queue. Otherwise it would be made twice.
 - **R13. A retry gets the first answer, across every swap.** The key never changes, however often
   and in whatever form the change is sent (R7). Every machine looks for the key of a caller in
   `queue.db` first and then in `kanz.db`, whichever file is served, and never only in the served
-  one. It looks once the retry has its file, so a first try that still runs is found, and before it
-  compares `based_on` or `Kanz-Opened`:
+  one. When `kanz.db` cannot be read, an `offline.db` that is served has what was in it when that one was
+  made, and `queue.db` has what this machine changed since. It looks once the retry has its file, so a
+  first try that still runs is found, and before it compares `based_on` or `Kanz-Opened`:
 
   | Found | The answer to a retry |
   |---|---|
@@ -819,6 +823,7 @@ finds what only it has.
   | `queued` or `sent`, without a connection | The first answer, with `queued` |
   | A row with a `version`, or in `kanz.db` alone | The first answer, with the numbers of the main server |
   | A row with a `version` that `kanz.db` has not reached, as when somebody put an older file there | It waits for the log like one that is `sent`. Without a connection the answer is the first one, with `queued` |
+  | A row with a `version`, and no budget here that can be read | The first answer, with `queued` and without numbers |
   | A row with a `version`, and a copy that has everything has not got the change | A backup that was restored took it away, or a join with `replace` did. It is refused with "The budget that is here now does not have it", and `next` says to make it again with another key |
   | `saved` without a version | `nothing_to_do` |
   | `conflict`, or `dropped` without a version | The refusal in `problem`. `next` names the conflict |

@@ -546,7 +546,7 @@ time the write has its turn. After that it is refused with `busy`. A dry run is 
 A copy whose `kanz.db` is lost or damaged has nothing to serve until it comes again. What asks for the
 budget gets a 503 with the code `no_budget` and what to do. What belongs to the machine is answered:
 `get_sync`, `connect_main`, letting an app in, cutting one off, `get_status` with the apps, and the
-admin log.
+admin log. So is whoever asks again, with its key, for a change that is in the queue.
 
 ## The file and who may connect
 

@@ -660,34 +660,53 @@ fn a_change_that_is_queued_and_cannot_be_made_here_is_not_lost() {
 #[test]
 fn a_budget_that_cannot_be_read_makes_no_error_of_a_change() {
     let assign = |add: i64| json!({"category": "Groceries", "add": add, "idempotency_key": format!("{add}")});
+    let no_keys = "ALTER TABLE applications RENAME COLUMN idempotency_key TO gone";
+    let is_told = |two: &Two, id: Id| match two.here().answer(id, false, true).unwrap() {
+        Some(answer) => answer.value,
+        None => two.here().is_queued(id, false).unwrap().value,
+    };
     for is_away in [false, true] {
         let mut two = Two::new();
-        two.write(&two.asks("assign", assign(1))).unwrap();
-        let asks = two.asks("assign", assign(2));
-        let waits = two.queued(&asks);
-        let saved = waits - 1;
-        assert!(two.row(saved).version.is_some());
+        let first = two.write(&two.asks("assign", assign(1))).unwrap();
+        let waits = two.queued(&two.asks("assign", assign(2)));
+        let mut all = vec![(1, waits - 1), (2, waits)];
         if is_away {
+            // The last one is saved after the file here was made.
             two.away();
+            two.sends_all();
+            two.makes("assign", assign(3));
+            two.sends_all();
+            all.push((3, two.row(waits).id + 1));
+            two.makes("assign", assign(4));
         }
-        let no_keys = "ALTER TABLE applications RENAME COLUMN idempotency_key TO gone";
+        let waiting = two.here().waiting().unwrap();
         let budget = Connection::open(&two.path).unwrap();
         budget.execute_batch(no_keys).unwrap();
-        for (id, did) in [(saved, "Assigned 1.00"), (waits, "Assigned 2.00")] {
-            assert!(two.here().answer(id, true, true).unwrap().is_none());
-            let told = two.here().is_queued(id, true).unwrap().value;
-            assert_eq!(told["did"], format!("{did} to Groceries"));
-            assert_eq!(told["queued"], true);
-            assert_eq!(told["change"].is_i64(), is_away, "{told}");
+        for (add, id) in all {
+            assert_eq!(two.row(id).version.is_some(), is_away || add == 1);
+            let told = is_told(&two, id);
+            let did = format!("Assigned {add}.00 to Groceries");
+            assert_eq!(told["did"], did, "{told}");
+            if is_away && add == 1 {
+                // It was in the budget that the file here was made of.
+                assert_eq!(told, first);
+            } else {
+                assert_eq!(told["queued"], true, "{told}");
+                assert_eq!(told["change"].is_i64(), is_away, "{told}");
+            }
+            // Whoever asks again is told the same.
+            if is_away {
+                assert_eq!(two.makes("assign", assign(add)), told);
+            } else {
+                let found = two.here().find(&two.asks("assign", assign(add))).unwrap();
+                assert!(matches!(found, Some(Found::Queued(same)) if same == id));
+            }
         }
-        // Whoever asks again is told that it waits.
-        let found = two.here().find(&asks).unwrap();
-        assert!(matches!(found, Some(Found::Queued(id)) if id == waits));
-        if is_away {
-            let again = two.makes("assign", assign(2));
-            assert_eq!(again["change"], Numbers::TEMPORARY.change);
-        }
-        assert_eq!(two.waits().queued, 1);
+        assert_eq!(
+            two.here().waiting().unwrap(),
+            waiting,
+            "no other one was made"
+        );
     }
 }
 

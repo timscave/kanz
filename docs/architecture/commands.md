@@ -98,7 +98,7 @@ write at a time, and has the network.
 
 | Function | What it does |
 |---|---|
-| `find` | Looks for the key, in every state of the copy |
+| `find` | Looks for the key, in every state of the copy, also when it has no budget |
 | `queue` | Steps 1 to 7 on the budget of the copy, while it still follows the main server of that join (R54). The exact input goes into `queue.db` in the place of the commit. The limits of an assistant and of a script are looked at here, with what waits in the queue |
 | `next` | Looks whether the budget has the change by now, compares it, and marks it as sent. It gives what is sent |
 | `was_refused` | The row goes when somebody waits, and is set aside when nobody does |
@@ -123,7 +123,8 @@ others do, and differ in this:
   same places. Whoever touches interest that is only here is refused (R33).
 - `in_kanz_db` reads the budget as the main server has it: for a key, for what others changed, and for whether
   a row is over. Whoever holds the store of an `offline.db` may take the one of `kanz.db`, and never the other
-  way round.
+  way round. When that one is damaged, `was_in_kanz_db` looks for a key in the `offline.db`. A change with a
+  temporary version does not count there: it is in the queue, or it was refused since (R13).
 - A backup, `check_books` and the size of the file are of `kanz.db`. An export has what is shown.
 
 `leave_offline` closes the file, removes it, and gives back the others.
@@ -146,7 +147,7 @@ with a main server. [`kanz-sync`](sync.md) says when. `src/sync.rs` defines the 
 they are not in History, so they have a list of their own, `SYNC`.
 
 A copy can be without its budget, or have one that is damaged. `Commands::open` gives it all the same, and
-what needs the budget is refused with `no_budget`.
+what needs the budget is refused with `no_budget`. A change that is in the queue needs none to be found.
 
 **Whether the file of a copy is still whole** is in `src/damage.rs`. `holds` looks there, and says of a
 damaged one that it is not here. The whole file is read only when it was written since the last time or

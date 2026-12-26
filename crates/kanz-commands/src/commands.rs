@@ -24,6 +24,7 @@ use crate::log::{
     view,
 };
 use crate::offline::{self, Offline};
+use crate::queue::is_of_the_machine;
 use crate::register::Register;
 use crate::registry::{Operation, Reading, Run, operation};
 use crate::token::random_text;
@@ -576,6 +577,11 @@ impl Commands {
     /// has this write done before that is answered: see [`Self::cutting`].
     pub(crate) fn store_for(&self, who: Who) -> Result<MutexGuard<'_, Store>, Problem> {
         self.needs_a_budget()?;
+        self.turn_of(who)
+    }
+
+    /// The same on a machine that may be without a budget.
+    pub(crate) fn turn_of(&self, who: Who) -> Result<MutexGuard<'_, Store>, Problem> {
         let store = held(&self.store);
         // The owner has nothing to ask there, and another program may hold up `queue.db`.
         if who.connection().is_some() {
@@ -880,7 +886,8 @@ impl Commands {
 
     /// What there is of a write that was sent before with the same key, whichever file it was made on
     /// (R13). It is looked for before anything is compared, once the write has the file to itself, and
-    /// in the queue first. With `has_all` a copy has everything that its main server has.
+    /// in the queue first: that one knows it without a budget too. With `has_all` a copy has everything
+    /// that its main server has.
     pub(crate) fn before(
         &self,
         store: &Store,
@@ -904,15 +911,8 @@ impl Commands {
                 return became.map(Some);
             }
         }
-        let done = |answer: WriteResult, of_this_file| {
-            let value = to_value(&answer)?;
-            Ok(Some(Before::Done(Box::new(Answered {
-                value,
-                of_this_file,
-            }))))
-        };
-        // What only an `offline.db` has is in the queue.
-        let first = self.in_kanz_db(store, |sql| {
+        self.needs_a_budget()?;
+        let look = |sql: &Connection| {
             for key in &keys {
                 let first = first_answer(sql, key, Some(request), envelope.patch)?;
                 if first.is_some() {
@@ -920,8 +920,21 @@ impl Commands {
                 }
             }
             Ok(None)
-        });
-        first?.map_or(Ok(None), |answer| done(answer, !self.is_offline()))
+        };
+        // What only an `offline.db` has is in the queue.
+        let first = match self.in_kanz_db(store, look) {
+            Err(failed) if self.is_offline() && is_of_the_machine(&failed) => {
+                self.was_in_kanz_db(store, look)?
+            }
+            first => first?,
+        };
+        let done = |answer: WriteResult| {
+            Ok(Before::Done(Box::new(Answered {
+                value: to_value(&answer)?,
+                of_this_file: !self.is_offline(),
+            })))
+        };
+        first.map(done).transpose()
     }
 
     fn has_a_queue(&self) -> bool {

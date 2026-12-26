@@ -564,7 +564,8 @@ impl<S: Server> Follower<S> {
                     self.end_the_turns(&problem);
                 }
                 if matches!(problem.code, Code::DiskFull | Code::Internal) {
-                    self.raise(of_here(&problem)).await;
+                    let event = self.failed_here(&problem).await;
+                    self.raise(event).await;
                 }
             }
         }

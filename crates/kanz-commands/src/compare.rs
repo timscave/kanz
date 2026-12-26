@@ -23,7 +23,7 @@ use crate::{Commands, Operation, problem, temporary_numbers};
 /// What there is to say of a change on a budget.
 pub(crate) enum Compared {
     /// It can be made there.
-    Fits(Worked),
+    Fits(Box<Worked>),
     /// Every record is already as it would leave it (R27).
     NothingToDo,
     /// It makes a group or a category that somebody else made too, and counts as that one (R28).
@@ -174,7 +174,7 @@ impl Commands {
                 let others =
                     self.done_by_others(store, row, write.operation, Some(&worked), tried)?;
                 Ok(match others.is_empty() {
-                    true => Compared::Fits(worked),
+                    true => Compared::Fits(Box::new(worked)),
                     false => Compared::Changed(newest_first(store, &others)?),
                 })
             }

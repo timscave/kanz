@@ -422,7 +422,7 @@ impl Commands {
                 }
                 let records = made(&worked.changes);
                 let is_new = matches!(worked.way, Way::New(_));
-                let (_, answer) = self.save(store, write, worked)?;
+                let (_, answer) = self.save(store, write, *worked)?;
                 let mut stands = |temporary: Option<Id>, number| {
                     let real = Real {
                         number,
@@ -492,7 +492,7 @@ impl Commands {
             });
         };
         let worked = match &compared {
-            Compared::Fits(worked) => Some(worked),
+            Compared::Fits(worked) => Some(&**worked),
             _ => None,
         };
         let sql = store.connection();

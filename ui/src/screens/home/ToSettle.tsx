@@ -25,7 +25,8 @@ import type { Thing } from "./things";
 type Settle = (write: () => void) => void;
 
 interface ToSettleProps {
-  readonly thing: Thing;
+  /** A conflict has a component of its own: it can leave by itself. */
+  readonly thing: Exclude<Thing, { readonly kind: "conflict" }>;
   readonly month: string;
   /** Does what a button says: the thing may go with it, and the next one open. */
   readonly settle: Settle;

@@ -170,7 +170,6 @@ and looks for every app and every line after whatever comes next. `tests/files/f
 reads fail there, and the disk full from any write on.
 `tests/formats.rs`: a queue in a format that is made up, what cannot be brought along, and a failure in
 the middle.
-`tests/place.rs`: another file in the place of one that is open, moved there, copied over it and removed.
 `tests/place.rs`: another file in the place of one that is open, moved there, copied over it and removed,
 also behind a symbolic link and after a write that failed. What happens in the middle of a commit is tried
 in `src/place.rs`.

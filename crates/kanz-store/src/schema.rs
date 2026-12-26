@@ -156,7 +156,7 @@ pub(crate) fn connect(path: &Path) -> Result<Connection> {
 /// out of the file is still in its pages until then. A reader keeps it from that, and is waited for
 /// half a second only: closing the file does it too, or else the next start.
 pub(crate) fn empty_the_log(connection: &Connection, path: &Path) -> Result<()> {
-    if !std::fs::metadata(crate::machine::beside(path, "-wal")).is_ok_and(|log| log.len() > 0) {
+    if !std::fs::metadata(beside(path, "-wal")).is_ok_and(|log| log.len() > 0) {
         return Ok(());
     }
     move_the_log(connection)

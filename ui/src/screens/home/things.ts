@@ -79,6 +79,8 @@ export function useChosen(
   const held = found < 0 && last.thing?.key === key && stays(last.thing) ? last.thing : undefined;
   const chosen = held ?? things[at];
   const now = { asked, key: chosen?.key ?? null, at, thing: chosen };
-  if (now.asked !== last.asked || now.key !== last.key || now.at !== last.at) setLast(now);
+  // The thing itself is not known yet when its key came from the address.
+  const isNew = now.key !== last.key || now.at !== last.at || (chosen && !last.thing);
+  if (isNew || now.asked !== last.asked) setLast(now);
   return { chosen, leave };
 }

@@ -227,8 +227,7 @@ no budget.
 ### `queue.db`
 
 It has migrations of its own, WAL and `synchronous = FULL`. Beside these tables it has `connections`
-and `admin_log`, as they were in `kanz.db`. `queue` and `numbers` come with
-[#117](https://github.com/timscave/kanz/issues/117).
+and `admin_log`, as they were in `kanz.db`.
 
 ```sql
 -- One row.
@@ -293,10 +292,12 @@ CREATE TABLE queue (
     -- The version of `kanz.db` that the budget it was made on came from. The comparison of R25
     -- starts there.
     based_on INTEGER NOT NULL,
-    -- What it did here, in its own sentence, and the records it touched here. An assigned amount is
-    -- named by its category and its month:
-    -- [["transaction", 512, "replaces"], ["assignment", 14, "2026-12", "adds"]].
+    -- What it did here, in its own sentence, and to the balances, as `applications` keeps it. The
+    -- caller is told of what was looked up from here: the exact input does not say it any more.
     did TEXT NOT NULL,
+    effect TEXT,
+    -- The records it touched here. An assigned amount is named by its category and its month:
+    -- [["transaction", 512, "replaces"], ["assignment", 14, "2026-12", "adds"]].
     touches TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('queued', 'sent', 'saved', 'conflict', 'dropped')),
     -- The conflicts that have to be settled before this one can go: [12, 15].

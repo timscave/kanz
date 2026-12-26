@@ -36,6 +36,17 @@ pub const STEPS_OF_A_COPY: [&str; 8] = [
     "the last version is in queue.db",
 ];
 
+/// Those of a change on its way from a copy to its main server, in their order. The change is saved on
+/// the main server between the second and the third.
+pub const STEPS_OF_A_CHANGE: [&str; 6] = [
+    "the change is queued",
+    "the change is marked as sent",
+    "the change of a device is saved",
+    "the answer came",
+    "the log is in kanz.db",
+    "the row is saved",
+];
+
 /// Comes to a step in the next commit of a connection, once SQLite has begun it. With no name it does
 /// not any more.
 pub(crate) fn step_in_the_commit(sql: &mut Connection, name: Option<&'static str>) -> Result<()> {
@@ -55,7 +66,9 @@ pub(crate) fn step_in_the_commit(sql: &mut Connection, name: Option<&'static str
 /// The work comes to a step. The crates above this one have some of their own.
 pub fn step(name: &str) {
     debug_assert!(
-        STEPS.contains(&name) || STEPS_OF_A_COPY.contains(&name),
+        [&STEPS[..], &STEPS_OF_A_COPY, &STEPS_OF_A_CHANGE]
+            .iter()
+            .any(|steps| steps.contains(&name)),
         "{name} is no step"
     );
     #[cfg(debug_assertions)]

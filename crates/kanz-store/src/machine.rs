@@ -15,6 +15,7 @@ use rusqlite::{Connection, OptionalExtension, ToSql, params};
 use crate::connections::numbers_of;
 use crate::error::twice;
 use crate::log;
+use crate::queue;
 use crate::schema::{
     self, FILE_VERSION, Opening, WITH_IDENTITY, file_version, has_a_journal, on_the_disk,
     open_reader, take_back,
@@ -857,6 +858,7 @@ impl Machine {
         if now.budget.is_some() {
             // Someone put the file of another budget here by hand.
             store.forget_connections()?;
+            self.with(queue::empty)?;
         }
         self.set(
             "history = iif(budget IS NULL, history, lower(hex(randomblob(16)))),
@@ -882,6 +884,15 @@ impl Machine {
         // From here on it is done: whoever takes the lock next goes on with it.
         let decided = self.with(|sql| {
             let all = sql.unchecked_transaction()?;
+            let same_budget: bool =
+                all.query_row("SELECT budget IS ?1 FROM machine", [by.identity], |row| {
+                    row.get(0)
+                })?;
+            if !same_budget {
+                queue::empty(&all)?;
+            } else if !by.same_history {
+                queue::lose_the_numbers(&all)?;
+            }
             // The right sides see the row from before: `budget` there is the one that goes.
             all.execute(
                 "UPDATE machine SET budget = ?1, replaced = ?2,

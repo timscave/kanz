@@ -1,0 +1,475 @@
+//! The queue of a machine: what was changed here and what became of it at the main server (R12 to R31
+//! in `docs/architecture/sync.md`). A row is on the disk when a function here returns.
+//!
+//! What is in a row is private, so none of it is in an error or a log.
+
+use std::fmt;
+
+use kanz_core::{Assignment, Change, Date, Entity, Id, Month};
+use rusqlite::types::Type;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::{Value, json};
+
+use crate::log::{number, read_version};
+use crate::step::step;
+use crate::{Machine, Result, StoreError};
+
+/// A record that a change touches, and how (R23).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Touch {
+    pub entity: Entity,
+    /// The number of the record, as the log has it.
+    pub record: Id,
+    /// The category and the month of an assigned amount.
+    assigned: Option<(Id, Month)>,
+    /// False when it only adds: what others did to the record is no reason to ask anybody.
+    pub replaces: bool,
+}
+
+impl Touch {
+    pub fn of(change: &Change, replaces: bool) -> Self {
+        let assigned = match change {
+            Change::Assignment(delta) => delta.after.as_ref().or(delta.before.as_ref()),
+            _ => None,
+        };
+        Self {
+            entity: change.entity(),
+            record: change.id(),
+            assigned: assigned.map(|one| (one.category, one.month)),
+            replaces,
+        }
+    }
+
+    fn write(self) -> Value {
+        let how = if self.replaces { "replaces" } else { "adds" };
+        match self.assigned {
+            Some((category, month)) => json!([self.entity, category, month, how]),
+            None => json!([self.entity, self.record, how]),
+        }
+    }
+
+    fn read(value: &Value) -> Option<Self> {
+        fn part<T: serde::de::DeserializeOwned>(value: &Value) -> Option<T> {
+            serde_json::from_value(value.clone()).ok()
+        }
+        let (entity, number, month, how) = match value.as_array()?.as_slice() {
+            [entity, number, how] => (entity, number, None, how),
+            [entity, category, month, how] => (entity, category, Some(month), how),
+            _ => return None,
+        };
+        let assigned = match month {
+            Some(month) => Some((number.as_i64()?, part(month)?)),
+            None => None,
+        };
+        Some(Self {
+            entity: part(entity)?,
+            record: match assigned {
+                Some((category, month)) => Assignment::id(category, month),
+                None => number.as_i64()?,
+            },
+            assigned,
+            replaces: match how.as_str()? {
+                "replaces" => true,
+                "adds" => false,
+                _ => return None,
+            },
+        })
+    }
+}
+
+fn write_touches(touches: &[Touch]) -> String {
+    Value::Array(touches.iter().map(|one| one.write()).collect()).to_string()
+}
+
+fn read_touches(text: &str) -> Option<Vec<Touch>> {
+    let all: Vec<Value> = serde_json::from_str(text).ok()?;
+    all.iter().map(Touch::read).collect()
+}
+
+/// What became of a change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowState {
+    /// It was never sent.
+    Queued,
+    /// It was sent at least once, and no answer is known.
+    Sent,
+    /// The main server has it, or it had nothing left to do there.
+    Saved,
+    /// It is set aside. A person has to choose.
+    Conflict,
+    /// A person chose the other side, or it came by way of another machine.
+    Dropped,
+}
+
+impl RowState {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Sent => "sent",
+            Self::Saved => "saved",
+            Self::Conflict => "conflict",
+            Self::Dropped => "dropped",
+        }
+    }
+
+    fn read(word: &str) -> Option<Self> {
+        let all = [
+            Self::Queued,
+            Self::Sent,
+            Self::Saved,
+            Self::Conflict,
+            Self::Dropped,
+        ];
+        all.into_iter().find(|state| state.word() == word)
+    }
+
+    /// Whether it still has to get to the main server.
+    pub fn waits(self) -> bool {
+        matches!(self, Self::Queued | Self::Sent)
+    }
+}
+
+/// Why a change was set aside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// Someone else changed what it replaces.
+    Changed,
+    /// The main server does not allow it.
+    Refused,
+    /// It cannot be sent as it is.
+    Unreadable,
+}
+
+impl Why {
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Changed => "changed",
+            Self::Refused => "refused",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// What a change did on the budget it was last compared with. It is worked out again each time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Did {
+    /// The version of that budget.
+    pub based_on: u64,
+    /// In its own sentence.
+    pub did: String,
+    /// What it did to the balances, as JSON.
+    pub effect: String,
+    pub touches: Vec<Touch>,
+}
+
+/// A change that goes into the queue.
+#[derive(Clone)]
+pub struct Queued {
+    /// `<name of the machine>/<key of the caller>` (R7).
+    pub key: String,
+    /// The data format of the input.
+    pub format: i64,
+    pub operation: String,
+    /// The exact input, as JSON.
+    pub input: String,
+    /// What the caller sent.
+    pub request: String,
+    pub reason: Option<String>,
+    pub made_at: i64,
+    pub made_on: Date,
+    pub door: String,
+    pub connection: Option<Id>,
+    pub did: Did,
+}
+
+/// A change of this machine, with what became of it.
+#[derive(Clone)]
+pub struct QueueRow {
+    /// The number of a conflict.
+    pub id: Id,
+    pub key: String,
+    pub format: i64,
+    pub operation: String,
+    /// Nothing once the change is in `kanz.db` or had nothing left to do.
+    pub input: Option<String>,
+    pub request: String,
+    pub reason: Option<String>,
+    pub made_at: i64,
+    pub made_on: Date,
+    pub door: String,
+    pub did: Did,
+    pub state: RowState,
+    /// The version it has in `kanz.db`.
+    pub version: Option<u64>,
+    /// The refusal of one that is set aside, as JSON.
+    pub problem: Option<String>,
+}
+
+/// What a change was asked to do is in no log and in no message, whoever prints one.
+impl fmt::Debug for Queued {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Queued")
+            .field("key", &self.key)
+            .field("operation", &self.operation)
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for QueueRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("QueueRow")
+            .field("id", &self.id)
+            .field("key", &self.key)
+            .field("operation", &self.operation)
+            .field("state", &self.state)
+            .field("version", &self.version)
+            .finish_non_exhaustive()
+    }
+}
+
+const ROW: &str =
+    "SELECT id, key, format, operation, input, request, reason, made_at, made_on, door,
+     based_on, did, effect, touches, state, version, problem FROM queue";
+
+fn read_row(row: &Row<'_>) -> rusqlite::Result<QueueRow> {
+    // Never with what is in it.
+    let unreadable = |index| {
+        let what = "a change in the queue that cannot be read";
+        rusqlite::Error::FromSqlConversionFailure(index, Type::Text, what.into())
+    };
+    let text = |index: usize| row.get::<_, String>(index);
+    Ok(QueueRow {
+        id: row.get(0)?,
+        key: row.get(1)?,
+        format: row.get(2)?,
+        operation: row.get(3)?,
+        input: row.get(4)?,
+        request: row.get(5)?,
+        reason: row.get(6)?,
+        made_at: row.get(7)?,
+        made_on: text(8)?.parse().map_err(|_| unreadable(8))?,
+        door: row.get(9)?,
+        did: Did {
+            based_on: read_version(row, 10)?,
+            did: row.get(11)?,
+            effect: row.get::<_, Option<String>>(12)?.unwrap_or_default(),
+            touches: read_touches(&text(13)?).ok_or_else(|| unreadable(13))?,
+        },
+        state: RowState::read(&text(14)?).ok_or_else(|| unreadable(14))?,
+        version: row
+            .get::<_, Option<i64>>(15)?
+            .map(|_| read_version(row, 15))
+            .transpose()?,
+        problem: row.get(16)?,
+    })
+}
+
+/// How many changes wait here, and how many of them a person has to choose about.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Waiting {
+    pub queued: u32,
+    pub conflicts: u32,
+}
+
+impl Machine {
+    /// Puts a change at the end of the queue, before a byte of it is sent (R12). Answers with its
+    /// number.
+    pub fn queue(&self, change: &Queued) -> Result<Id> {
+        let id = self.with(|sql| {
+            sql.prepare_cached(
+                "INSERT INTO queue (position, key, format, operation, input, request, reason, made_at,
+                     made_on, door, connection_id, based_on, did, effect, touches, state)
+                 VALUES ((SELECT coalesce(max(position), 0) + 1 FROM queue), ?1, ?2, ?3, ?4, ?5, ?6,
+                     ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'queued')",
+            )?
+            .execute(params![
+                change.key,
+                change.format,
+                change.operation,
+                change.input,
+                change.request,
+                change.reason,
+                change.made_at,
+                change.made_on.to_string(),
+                change.door,
+                change.connection,
+                number(change.did.based_on),
+                change.did.did,
+                change.did.effect,
+                write_touches(&change.did.touches),
+            ])?;
+            Ok(sql.last_insert_rowid())
+        })?;
+        step("the change is queued");
+        Ok(id)
+    }
+
+    /// The change with a key, whatever became of it (R13).
+    pub fn queued_as(&self, key: &str) -> Result<Option<QueueRow>> {
+        self.one_row("WHERE key = ?1", params![key])
+    }
+
+    pub fn queued(&self, id: Id) -> Result<Option<QueueRow>> {
+        self.one_row("WHERE id = ?1", params![id])
+    }
+
+    fn one_row(&self, rest: &str, params: &[&dyn rusqlite::ToSql]) -> Result<Option<QueueRow>> {
+        self.with(|sql| {
+            Ok(sql
+                .prepare_cached(&format!("{ROW} {rest}"))?
+                .query_row(params, read_row)
+                .optional()?)
+        })
+    }
+
+    /// What still has to get to the main server, in its order.
+    pub fn waiting(&self) -> Result<Vec<QueueRow>> {
+        self.with(|sql| {
+            let rest = "WHERE state IN ('queued', 'sent') ORDER BY position";
+            Ok(sql
+                .prepare_cached(&format!("{ROW} {rest}"))?
+                .query_map([], read_row)?
+                .collect::<Result<_, _>>()?)
+        })
+    }
+
+    pub fn how_many_wait(&self) -> Result<Waiting> {
+        self.with(|sql| {
+            let says = "SELECT count(*) FILTER (WHERE state IN ('queued', 'sent')),
+                 count(*) FILTER (WHERE state = 'conflict') FROM queue";
+            Ok(sql.prepare_cached(says)?.query_row([], |row| {
+                Ok(Waiting {
+                    queued: row.get(0)?,
+                    conflicts: row.get(1)?,
+                })
+            })?)
+        })
+    }
+
+    /// Notes that the main server may have a change, before a byte of it is sent (R12).
+    pub fn mark_sent(&self, id: Id) -> Result<()> {
+        self.set_row("state = 'sent' WHERE id = ?1", params![id])?;
+        step("the change is marked as sent");
+        Ok(())
+    }
+
+    /// Takes over what a change does on a budget that it was compared with later.
+    pub fn compared(&self, id: Id, now: &Did) -> Result<()> {
+        self.set_row(
+            "based_on = ?2, did = ?3, effect = ?4, touches = ?5 WHERE id = ?1",
+            params![
+                id,
+                number(now.based_on),
+                now.did,
+                now.effect,
+                write_touches(&now.touches)
+            ],
+        )
+    }
+
+    /// `kanz.db` has a change, so its row is over, whatever it was (R14). One that another machine sent
+    /// is not this machine's own. The input is in `kanz.db` now.
+    ///
+    /// Answers whether there is such a row and something about it changed.
+    pub fn is_over(&self, key: &str, version: u64, at: i64) -> Result<bool> {
+        let changed = self.with(|sql| {
+            Ok(sql
+                .prepare_cached(
+                    "UPDATE queue SET state = iif(state IN ('sent', 'saved'), 'saved', 'dropped'),
+                         version = ?2, input = NULL, why = NULL, problem = NULL, waits_for = '[]',
+                         ended = ?3
+                     WHERE key = ?1 AND (version IS NULL OR version <> ?2)",
+                )?
+                .execute(params![key, number(version), at])?)
+        })?;
+        if changed > 0 {
+            step("the row is saved");
+        }
+        Ok(changed > 0)
+    }
+
+    /// The budget was already as a change would have left it (R27).
+    pub fn had_nothing_to_do(&self, id: Id, at: i64) -> Result<()> {
+        self.set_row(
+            "state = 'saved', input = NULL, ended = ?2 WHERE id = ?1",
+            params![id, at],
+        )
+    }
+
+    /// Sets a change aside, for a person to choose. `problem` is the refusal, as JSON.
+    pub fn set_aside(&self, id: Id, why: Why, problem: &str) -> Result<()> {
+        self.set_row(
+            "state = 'conflict', why = ?2, problem = ?3 WHERE id = ?1",
+            params![id, why.word(), problem],
+        )
+    }
+
+    /// Removes a new change that was refused while its caller waits: the only row that ever goes (R31).
+    pub fn was_refused(&self, id: Id) -> Result<()> {
+        self.with(|sql| {
+            sql.prepare_cached("DELETE FROM queue WHERE id = ?1")?
+                .execute([id])?;
+            Ok(())
+        })
+    }
+
+    fn set_row(&self, rest: &str, params: &[&dyn rusqlite::ToSql]) -> Result<()> {
+        self.with(|sql| {
+            let changed = sql
+                .prepare_cached(&format!("UPDATE queue SET {rest}"))?
+                .execute(params)?;
+            match changed {
+                1 => Ok(()),
+                _ => Err(StoreError::Unreadable("no such change".to_owned())),
+            }
+        })
+    }
+
+    /// Whether this machine sent the change with this key itself (R25). The name in a key does not
+    /// count: this machine may have made a change that another one sent.
+    pub fn sent_itself(&self, key: &str) -> Result<bool> {
+        self.with(|sql| {
+            let says = "SELECT 1 FROM queue WHERE key = ?1 AND state IN ('sent', 'saved')";
+            Ok(sql.prepare_cached(says)?.exists([key])?)
+        })
+    }
+
+    /// How many changes a connected app made since a moment that went through the queue (R34).
+    pub fn queued_since(&self, connection: Id, at: i64) -> Result<u32> {
+        self.with(|sql| {
+            let says = "SELECT count(*) FROM queue WHERE connection_id = ?1 AND made_at > ?2";
+            Ok(sql
+                .prepare_cached(says)?
+                .query_row(params![connection, at], |row| row.get(0))?)
+        })
+    }
+
+    /// The keys of every row that `kanz.db` may have by now: at a start each is looked for there (R14).
+    pub fn keys_without_a_version(&self) -> Result<Vec<String>> {
+        self.with(|sql| {
+            let says = "SELECT key FROM queue WHERE version IS NULL ORDER BY position";
+            Ok(sql
+                .prepare(says)?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?)
+        })
+    }
+}
+
+/// The history here is replaced by another one of the same budget, where a number may stand for another
+/// record (R44). So what still has its input means nothing any more, and is never sent.
+pub(crate) fn lose_the_numbers(sql: &Connection) -> Result<()> {
+    sql.execute(
+        "UPDATE queue SET state = iif(state = 'dropped', state, 'conflict'), why = 'unreadable',
+             problem = NULL WHERE input IS NOT NULL",
+        [],
+    )?;
+    Ok(())
+}
+
+/// Starts with an empty queue, for a budget that nothing in it was made for.
+pub(crate) fn empty(sql: &Connection) -> Result<()> {
+    sql.execute("DELETE FROM queue", [])?;
+    sql.execute("DELETE FROM numbers", [])?;
+    Ok(())
+}

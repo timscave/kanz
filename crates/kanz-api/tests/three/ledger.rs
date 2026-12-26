@@ -12,6 +12,7 @@ use crate::judge::Why;
 use crate::machine::{Answer, Knows, Row, Says};
 use crate::net::NAMES;
 use crate::settles::{self, Front};
+use crate::unknown::holds_nothing;
 
 /// Something that may never be so. Its name stands in "Tests" of `docs/architecture/sync.md`.
 #[derive(Clone, Debug)]
@@ -166,8 +167,8 @@ pub struct Sent {
     /// Whether the budget on that machine had the change by then.
     pub had_it: bool,
     pub is_copy: bool,
-    /// The budget file that was shown, and its last version.
-    pub shown: (&'static str, u64),
+    /// The budget file that was shown, its last version, and which file of that name it was.
+    pub shown: (&'static str, u64, u64),
     /// Whether it was a main server that another one had taken the place of.
     pub was_replaced: bool,
     /// The day it was there, up to the one when it was answered, and the time in seconds since 1970.
@@ -178,11 +179,28 @@ pub struct Sent {
     pub told: Option<(u32, Told)>,
     /// The whole answer.
     pub answer: Option<Value>,
+    /// Whether no row had the key when it was heard, so that only a log could know the change.
+    pub is_of_the_log: bool,
 }
 
 impl Sent {
     fn is_said(&self, what: &Told) -> bool {
         self.told.as_ref().is_some_and(|(_, told)| told == what)
+    }
+
+    /// The queue alone has the note of what was looked up here. The rest of the answer is in the log too.
+    fn says_the_same_as(&self, first: &Self) -> bool {
+        let without = |one: &Self| {
+            let mut answer = one.answer.clone();
+            if let Some(notes) = answer
+                .as_mut()
+                .and_then(|all| all.pointer_mut("/effect/notes"))
+            {
+                *notes = Value::Null;
+            }
+            answer
+        };
+        self.answer == first.answer || self.is_of_the_log && without(self) == without(first)
     }
 }
 
@@ -425,8 +443,10 @@ impl Ledger {
             if let Some(one) = one {
                 asked.keeps_its_day(one, &self.heard_days, end.log)?;
                 asked.is_of_its_history(end)?;
+                let which = (end.budget.clone(), asked.full.clone());
+                let was_gone = self.was_gone.contains(&which);
                 let counts_as = |maker: &Maker| self.counts_as(maker, end.log);
-                asked.means_the_same(one, &made, machine, &counts_as, end)?;
+                asked.means_the_same(one, &made, machine, was_gone, &counts_as, end)?;
                 let front = self.noted.fronts.get(&asked.full);
                 // One that another machine sent is `dropped`.
                 let is_own = |key: &str| {
@@ -471,17 +491,18 @@ impl Ledger {
     /// R13: a retry gets the first answer. When a budget lost the change in between, it is a new one.
     fn is_told_the_same(&self, asked: &Asked, end: &Final<'_>) -> Result<(), Failure> {
         let which = (end.budget.clone(), asked.full.clone());
-        if self.was_gone.contains(&which) {
-            return Ok(());
-        }
         let is_saved = |one: &&Sent| {
             let is_here = one.budget.as_ref() == Some(&end.budget);
             is_here && matches!(one.told, Some((_, Told::Saved)))
         };
         let mut answers = asked.sent.iter().filter(is_saved);
         let first = answers.next();
-        let other = first.and_then(|first| answers.find(|one| one.answer != first.answer));
+        let other = first.and_then(|first| answers.find(|one| !one.says_the_same_as(first)));
         if let Some(other) = other {
+            if self.was_gone.contains(&which) {
+                holds_nothing("a retry got another answer, and its budget had lost the change");
+                return Ok(());
+            }
             let first = first.map(|first| &first.answer);
             let what = format!("{asked} got {first:?} and then {:?}", other.answer);
             return Err(Failure::of("a retry gets the first answer", what));
@@ -664,6 +685,7 @@ impl Asked {
         log: &[Logged],
     ) -> Result<(), Failure> {
         let Some(made_on) = made.made_on else {
+            holds_nothing("the budget does not say on which day a change was made");
             return Ok(());
         };
         // What the copy knew of the day there from when it was asked until it was sent.
@@ -724,24 +746,38 @@ impl Asked {
         one: &Logged,
         made: &Made<'_>,
         machine: Option<&Knows>,
+        was_gone: bool,
         counts_as: &dyn Fn(&Maker) -> BTreeSet<Id>,
         end: &Final<'_>,
     ) -> Result<(), Failure> {
-        // Who asks again without a word about what they saw takes the budget as it is (R53).
-        if !self.says_it && self.sent.len() > 1 {
+        // Who asks again without a word about what they saw takes the budget as it is (R53). When the first one
+        // was taken, that is the one that was made.
+        let is_first = self.sent[0].is_said(&Told::Saved) || self.sent[0].is_said(&Told::Queued);
+        if !self.says_it && self.sent.len() > 1 && (!is_first || was_gone) {
+            if !self.means.is_empty() {
+                holds_nothing(
+                    "a retry that says nothing of what its maker saw may be about another record",
+                );
+            }
             return Ok(());
         }
         let (input, seen) = (input(one), self.screen.has_seen(end.log));
         for means in &self.means {
             let Some(now) = input.pointer(&means.place).and_then(Value::as_i64) else {
+                holds_nothing(format!(
+                    "a change has no number any more in {}",
+                    means.place
+                ));
                 continue;
             };
             if means.number > REAL_NUMBERS_END {
                 let maker = self.screen.more.made.get(&means.number);
                 // The key of a change that was refused can be used again, and what that one makes is something else.
+                // A row that is not there says nothing: a queue is emptied when its machine joins again.
                 let is_the_same_row = maker.zip(machine).is_none_or(|(maker, machine)| {
                     let then = self.screen.more.rows.get(&maker.key);
-                    then == machine.queue.get(&maker.key).map(|row| &row.id)
+                    let now = machine.queue.get(&maker.key);
+                    now.is_none_or(|now| then == Some(&now.id))
                 });
                 let is_it = self.real(means.number, made).filter(|_| is_the_same_row);
                 let is_the_same_one = maker.is_some_and(|maker| counts_as(maker).contains(&now));

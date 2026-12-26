@@ -14,6 +14,7 @@ use crate::broken::Without;
 use crate::ledger::Failure;
 use crate::net::Reached;
 use crate::steps::Step;
+use crate::unknown;
 use crate::world::World;
 
 thread_local! {
@@ -66,11 +67,14 @@ pub struct Ran {
     pub failure: Option<Failure>,
     pub trace: Vec<String>,
     pub reached: Reached,
+    /// What was not held, and why.
+    unknown: BTreeMap<String, u32>,
     writes: u32,
 }
 
 fn run(steps: &[Step], how: How) -> Ran {
     PANICS.take();
+    unknown::taken();
     kanz_store::leave_out(how.without.and_then(Without::of_the_product));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -112,6 +116,7 @@ fn run(steps: &[Step], how: How) -> Ran {
         failure,
         trace: net.as_ref().map_or(Vec::new(), |net| net.trace()),
         reached: net.map_or(Reached::default(), |net| net.reached()),
+        unknown: unknown::taken(),
         writes,
     }
 }
@@ -168,6 +173,8 @@ pub struct All {
     /// How many there were. No new one begins after five that failed.
     pub runs: u64,
     pub reached: Reached,
+    /// What was not held, and why.
+    pub unknown: BTreeMap<String, u32>,
     writes: u64,
     failures: Vec<String>,
 }
@@ -276,6 +283,7 @@ pub fn many(usual: u64, makes: Makes<'_>) -> Option<All> {
         adds(&mut all.reached.judged, &ran.reached.judged);
         adds(&mut all.reached.done, &ran.reached.done);
         adds(&mut all.reached.told, &ran.reached.told);
+        adds(&mut all.unknown, &ran.unknown);
         all.reached.connections += ran.reached.connections;
         all.failures.extend(failed);
     });
@@ -305,6 +313,9 @@ pub fn many(usual: u64, makes: Makes<'_>) -> Option<All> {
     }
     for (what, many) in &reached.judged {
         println!("{many:>8} looked at, and so: {what}");
+    }
+    for (what, many) in &all.unknown {
+        println!("{many:>8} not held: {what}");
     }
     assert!(all.failures.is_empty(), "\n{}", all.failures.join("\n"));
     Some(all)

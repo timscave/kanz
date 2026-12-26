@@ -1320,6 +1320,8 @@ the file that is served.
   has not loaded yet: it loads the budget then, without waiting for the stream to say so. A retry whose
   first answer is found in `kanz.db` while another file is served (R13) has the numbers of `kanz.db`,
   so its `Kanz-Opened` is `<history>-before`, which is the name of no file.
+  That history is the one that the request came to. When the machine joined another budget while the retry
+  waited, the answer is of the new one all the same, and what is made after it on the old numbers is refused.
 - **R52. Where a number can stand for another record.** Only between two histories, and never
   between the files of one:
 
@@ -1825,12 +1827,17 @@ their queues.
     number on the screen, that is what the same change made at the main server (R21);
   - a change that had nothing left to do left the budget as it would have;
   - a retry got the first answer;
+  - whoever was told that there is nothing to do, or that it cannot be done, was told what is so on the budget
+    that they were shown;
+  - what waits on a copy is in the budget that it shows (R2). In an `offline.db` it always is, but for one made
+    from a file that is older than what the copy had (R25). A copy that is alone shows its `kanz.db` without it
+    for a few seconds at most (R46);
   - a list of changes that left with its budget was named in the answer to the person who joined;
   - a change that was told `queued` and is not in History has a row that says why, and the test found it to
     be so on the budget of that moment, which is the new `offline.db` for one that is made again there: nothing
     was left to do, somebody else had changed the same, it could not be done, the machine took a budget with
-    another history (R44), or what it is about was made by a change that ended in this way itself. The last
-    one is until [#122](https://github.com/timscave/kanz/issues/122);
+    another history (R44), what it is about is made by nothing in the queue any more, or it needs a change that
+    is set aside itself;
   - nobody was told to look after a main server for `revoked`, `replaced` or `other_budget` without
     somebody having revoked, restored or replaced something, and a copy that can go on by itself does so
     without being told;
@@ -1838,25 +1845,23 @@ their queues.
     higher count makes nothing (R41), and a change keeps the day it was made on (R19);
   - no change was set aside on a file that is older than the one it was made on;
   - no machine undid a restored backup by itself, and none knows of a replacement that nobody made;
-  - no change had to be given up while the one it needs was still in the queue. This one comes with
-    [#122](https://github.com/timscave/kanz/issues/122).
+  - no change had to be given up while the one it needs was still in the queue, also when that one is set aside.
 - A second kind of run has one copy. Its requests, retries, joins, the work on its files and the connection
   go on step by step, and what goes first is random. Nothing waits for ever, two changes at once
   see each other, a retry gets the first answer, and no answer is of a file that another one took the
   place of. After a swap between `kanz.db` and `offline.db` only somebody who had asked before may still have the
   other file. It counts how often two changes, a retry and its first try, a new file and somebody who
   asks, or a swap and somebody who looks came at the same time, and 100 runs have to come to each of these.
+- A check that does not know enough to hold a rule says so, with the reason. The runs print how often that
+  was, as `not held`, so that a check which never holds anything is seen.
 - A run goes the same way each time. Names, stamps, tokens and histories are random in it, and no order
   depends on them. A run that fails is made as short as it can be and printed, one of the second kind with
   its order and with all that happened. One that found something becomes a test in `kept.rs`. A number
   stands for other steps once the steps of a run are made in another way.
 - `broken.rs` leaves out each rule that can be left out, and needs the run to fail: R4, R10, R12, R13,
-  R24, R43 and R44. Most are broken from the outside, by the connection or by a trigger in `queue.db`. For
-  R4 and R10 `kanz-store` has a switch that only a test can call. A release has none, and
+  R16, R24, R25, R43 and R44. Most are broken from the outside, by the connection or by a trigger in
+  `queue.db`. For R4 and R10 `kanz-store` has a switch that only a test can call. A release has none, and
   does not compile with one (`crates/kanz-api/tests/timing.rs`).
-- One fault is known and left out by a switch in `world.rs`, only where it can be the cause, with its steps in
-  `kept.rs`: `LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER` until
-  [#199](https://github.com/timscave/kanz/issues/199). Whoever closes that takes the switch away.
 - The runs count how often each row of the table was taken, and fail when the table says that it cannot
   happen. 10 000 runs have to come to every row. `moves.rs` names the rows that wait for an issue.
 

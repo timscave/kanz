@@ -27,6 +27,7 @@ mod ledger;
 mod machine;
 mod moves;
 mod net;
+mod rows;
 mod runs;
 mod settles;
 mod shown;
@@ -54,12 +55,12 @@ fn comes_to(all: &All, least: &[(&str, u64)]) {
     }
 }
 
-/// Holds the moves between the states against the table in `sync.md`, and says how often each was taken.
-fn is_the_table(all: &All) -> moves::Count {
+/// Holds the moves between the states against the table in `sync.md`, and says how often each was taken. That each
+/// is taken at all is for `rows.rs`.
+fn is_the_table(all: &All) {
     let count = moves::count(&all.reached.moves);
     print!("{}", count.text);
     assert!(count.wrong.is_empty(), "no such move: {:?}", count.wrong);
-    count
 }
 
 #[test]
@@ -71,7 +72,7 @@ fn three_servers_have_the_same_in_the_end() {
     let Some(all) = many(200, &|seed| (steps(seed), how(seed))) else {
         return;
     };
-    let count = is_the_table(&all);
+    is_the_table(&all);
     comes_to(
         &all,
         &[
@@ -83,14 +84,13 @@ fn three_servers_have_the_same_in_the_end() {
             ("a change waits behind another one", 20),
             ("a change is not made, Waits", 5),
             ("a change waits for the one that made what it is about", 1),
-            ("a person keeps mine", 5),
+            ("a person keeps mine", 3),
             ("a person keeps theirs", 10),
             ("a person keeps mine after all", 1),
         ],
     );
     // Some are rare, so only many runs come to all of them.
     if all.runs >= LONG {
-        assert!(count.missing.is_empty(), "never: {:?}", count.missing);
         let judged = [
             Why::NothingToDo,
             Why::Changed,

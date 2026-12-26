@@ -8,6 +8,11 @@ export interface Joining {
   /** The path of the file. The page never reads it. */
   readonly file: string;
   readonly waiting: boolean;
+  /**
+   * It failed in a way that may be a success all the same, such as an answer that was lost. Nobody
+   * can connect again before the server has said how it ended.
+   */
+  readonly unsure?: boolean;
   /** Another budget is here: what the server said of it. The person chooses which one stays. */
   readonly choice?: Problem;
   /** Why it was refused otherwise. */
@@ -55,9 +60,14 @@ export class Syncing {
     }
   }
 
-  /** What was heard last is shown now: somebody waited for it. */
-  settle() {
-    if (this.#latest !== this.#shown) this.#show();
+  /**
+   * The answer to what somebody did, asked at a turn. What was heard meanwhile is newer. Either way
+   * the state of the answer is shown now, since somebody waited for it.
+   */
+  answered(view: SyncView, turn: number) {
+    if (turn === this.#turn) this.heard(view);
+    const latest = this.#latest;
+    if (latest && latest !== this.#shown && stateOf(latest) === stateOf(view)) this.#show();
   }
 
   close() {

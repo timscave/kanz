@@ -166,8 +166,20 @@ const NO_ANSWER: Problem = {
   message: "Kanz did not answer.",
   next: "Try again.",
 };
+/**
+ * What a connect of this page brings. Another budget is no surprise then. `lost` when something was
+ * not saved in the one before, `loaded` when the new one is shown, and `kept` where the old one is.
+ */
+interface Expected {
+  lost: boolean;
+  loaded: boolean;
+  kept?: string | null;
+  answered?: boolean;
+}
 /** What the page says itself. The words of the server have the address, which nobody needs here. */
 const CONNECTED = "Connected. This computer has a copy of the budget now.";
+/** Whether something that was refused with it may be done all the same. */
+const mayBeDone = ({ code }: Problem) => ["internal", "server_unreachable"].includes(code);
 const told = ({ message, next }: Problem): string => (next ? `${message} ${next}` : message);
 
 /**
@@ -206,15 +218,16 @@ export class Store {
   readonly #syncing = new Syncing(() => this.#tell());
   /** Something on the screen asks how this machine follows its main server. */
   #asksSync = false;
-  #askingSync = false;
+  /** Another number for each time it is asked: only the last one goes on asking. */
+  #asking = 0;
+  #isAsking = false;
   #joining: Joining | undefined;
   /** How many forms show what becomes of a connect. Without one the notice does. */
   #watching = 0;
-  /**
-   * A connect of this page is under way, or its budget is not loaded yet. Then another budget is no
-   * surprise. `lost` when something was not saved in the one before.
-   */
-  #expects: { lost: boolean; loaded: boolean } | undefined;
+  /** The connect that is under way, or whose budget is not loaded yet. */
+  #expects: Expected | undefined;
+  /** The connect that the notice is about. */
+  #connects: { readonly notice: number; readonly expects: Expected } | undefined;
   /** What waits for its next try. */
   readonly #pauses = new Set<() => void>();
 
@@ -386,6 +399,11 @@ export class Store {
   /** What the server answers to something that is no write of the budget. */
   async #ask(name: Operation, input: Input): Promise<Reply> {
     this.#writes += 1;
+    return this.#reach(name, input);
+  }
+
+  /** The same for a question. It is nothing that a person did, so notices go on as they were. */
+  async #reach(name: Operation, input: Input): Promise<Reply> {
     try {
       return await this.#server.call(name, input);
     } catch {
@@ -414,31 +432,48 @@ export class Store {
   /** Something shows it. A main server says nothing by itself, so it is asked once. */
   readonly openSync = () => {
     this.#asksSync = true;
-    if (!this.#syncing.shown && !this.#askingSync) void this.#askSync();
+    if (!this.#syncing.shown && !this.#isAsking) void this.#askSync();
   };
 
-  /** Asks how it is. What the stream says meanwhile is newer than the answer. */
-  async #askSync() {
-    const { turn } = this.#syncing;
-    this.#askingSync = true;
-    try {
-      const { result } = await this.#server.call("get_sync", {});
-      if (result && turn === this.#syncing.turn) this.#syncing.heard(result as SyncView);
-    } catch {
-      // It is asked again once the connection is back.
-    } finally {
-      this.#askingSync = false;
+  /**
+   * Asks how it is, until there is an answer. What the stream says meanwhile is newer than that.
+   * Nothing when it is asked anew before, or the page goes.
+   */
+  async #askSync(): Promise<{ view: SyncView; opened: string | undefined } | undefined> {
+    this.#asking += 1;
+    const asking = this.#asking;
+    this.#isAsking = true;
+    for (let tries = 1; asking === this.#asking && !this.#closed; tries += 1) {
+      const { turn } = this.#syncing;
+      const { result, opened } = await this.#reach("get_sync", {});
+      if (result && asking === this.#asking) {
+        this.#isAsking = false;
+        const view = result as SyncView;
+        if (turn === this.#syncing.turn) this.#syncing.heard(view);
+        return { view, opened };
+      }
+      if (!result) await this.#pause(tries);
     }
+    return undefined;
+  }
+
+  /** The same, for something that has to know: also when it is asked anew. */
+  async #knowSync() {
+    while (!this.#closed) {
+      const answer = await this.#askSync();
+      if (answer) return answer;
+    }
+    return undefined;
   }
 
   /** Has the main server asked now. Gives how it is after that. */
   readonly syncNow = async (): Promise<SyncView | undefined> => {
+    const { turn } = this.#syncing;
     const { result, problem } = await this.#ask("sync_now", {});
     if (problem) this.#inform(told(problem), true);
     if (!result) return undefined;
     const view = result as Syncs["sync_now"]["result"];
-    this.#syncing.heard(view);
-    this.#syncing.settle();
+    this.#syncing.answered(view, turn);
     return view;
   };
 
@@ -447,60 +482,127 @@ export class Store {
    * in the place of another one that is here, after the person was asked.
    */
   readonly connectMain = async (file: string, replace = false): Promise<void> => {
-    if (this.#joining?.waiting) return;
+    if (this.#joining?.waiting || this.#joining?.unsure) return;
     this.#joining = { file, waiting: true, choice: replace ? this.#joining?.choice : undefined };
-    const expects = { lost: false, loaded: false };
+    const expects: Expected = { lost: false, loaded: false };
     this.#expects = expects;
+    const { turn, shown } = this.#syncing;
+    const { history } = this.#status;
     this.#tell();
     const { result, problem, opened } = await this.#ask("connect_main", { file, replace });
     if (problem) {
-      this.#expects = undefined;
-      const isChoice = problem.code === "needs_choice";
-      const refusal = isChoice ? { choice: problem } : { problem };
-      this.#joining = { file, waiting: false, ...refusal };
-      if (expects.loaded) this.#sayReplaced(expects.lost);
-      else if (this.#watching === 0) {
-        const next = "Connect again in Settings to choose which one to keep.";
-        this.#inform(told(isChoice ? { ...problem, next } : problem), true);
-      }
-      this.#tell();
+      this.#refuseJoining(file, problem);
+      this.#heard(opened);
+      if (mayBeDone(problem)) await this.#howItEnded(expects, history, shown?.role);
+      else this.#didNotConnect(expects);
     } else {
       const { kept, sync } = result as Syncs["connect_main"]["result"];
-      this.#joining = undefined;
-      this.#syncing.heard(sync);
-      const before = kept ? ` The one that was here is kept in ${kept}.` : "";
-      this.#inform(CONNECTED + before + (expects.lost ? ` ${NOT_IN_IT}` : ""), false);
-      // The answer may be here before its budget is.
-      if (expects.loaded || !opened || historyOf(opened) === this.#status.history) {
-        this.#expects = undefined;
-      }
+      this.#syncing.answered(sync, turn);
+      this.#didConnect(expects, kept, opened);
+      this.#heard(opened);
     }
-    this.#heard(opened);
     this.#looks.again(lookKey("get_status", {}));
   };
 
+  /** The form tells it while there is one. Else the notice does, and the next form asks anew. */
+  #refuseJoining(file: string, problem: Problem) {
+    const isChoice = problem.code === "needs_choice";
+    const unsure = mayBeDone(problem);
+    const refusal = isChoice ? { choice: problem } : { problem };
+    const isTold = this.#watching > 0;
+    this.#joining = isTold || unsure ? { file, waiting: false, unsure, ...refusal } : undefined;
+    if (!isTold) {
+      const next = "Connect again in Settings to choose which one to keep.";
+      this.#inform(told(isChoice ? { ...problem, next } : problem), true);
+    }
+    this.#tell();
+  }
+
+  /**
+   * The server failed, or its answer was lost. The budget may be decided on all the same, and nobody
+   * is answered while it is not in its place. So the first answer says how it ended: this machine is a
+   * copy that it was not, or its budget is another one.
+   */
+  async #howItEnded(expects: Expected, history: string, role: SyncView["role"] = "main") {
+    const answer = await this.#knowSync();
+    if (!answer) return;
+    const isAnother =
+      this.#status.history !== history ||
+      (answer.opened !== undefined && historyOf(answer.opened) !== history);
+    if (answer.view.role !== "copy" || (role === "copy" && !isAnother)) {
+      const { unsure: _, ...joining } = this.#joining ?? { file: "", waiting: false };
+      this.#joining = this.#watching > 0 ? joining : undefined;
+      this.#didNotConnect(expects);
+      this.#tell();
+      return;
+    }
+    // Only the answer to the connect names the file, so this is the folder of it.
+    const { result } = isAnother ? await this.#reach("get_status", {}) : {};
+    const folder = (result as Admin["get_status"]["result"] | undefined)?.backups.folder;
+    this.#didConnect(expects, folder, answer.opened);
+    this.#heard(answer.opened);
+  }
+
+  #didConnect(expects: Expected, kept: string | null | undefined, opened: string | undefined) {
+    this.#joining = undefined;
+    expects.kept = kept;
+    expects.answered = true;
+    this.#sayConnected(expects);
+    // The answer may be here before its budget is.
+    if (expects.loaded || !opened || historyOf(opened) === this.#status.history) {
+      this.#expects = undefined;
+    }
+  }
+
+  /** Another budget that came meanwhile was not the one of this connect. */
+  #didNotConnect(expects: Expected) {
+    this.#expects = undefined;
+    if (expects.loaded || expects.lost) this.#sayReplaced(expects.lost);
+  }
+
+  #sayConnected(expects: Expected) {
+    const { kept, lost } = expects;
+    const before = kept ? ` The one that was here is kept in ${kept}.` : "";
+    this.#inform(CONNECTED + before + (lost ? ` ${NOT_IN_IT}` : ""), false);
+    this.#connects = { notice: this.#writes, expects };
+  }
+
   /** The form is closed: what was refused is over. What is under way goes on. */
   readonly forgetJoining = () => {
-    if (!this.#joining || this.#joining.waiting) return;
+    if (!this.#joining || this.#joining.waiting || this.#joining.unsure) return;
     this.#joining = undefined;
     this.#tell();
   };
 
-  /** A form tells what becomes of a connect, until the function it gives back is called. */
+  /**
+   * A form tells what becomes of a connect, until the function it gives back is called. What was
+   * asked goes with the form, however that goes: the budget may be another one when it comes back.
+   */
   readonly watchJoining = (): (() => void) => {
     this.#watching += 1;
     return () => {
       this.#watching -= 1;
+      if (this.#watching === 0) this.forgetJoining();
     };
   };
 
-  /** Lets this machine go on by itself. Gives why not, for the form to tell. */
-  readonly disconnectMain = async (even_if_queued: boolean): Promise<Problem | undefined> => {
+  /**
+   * Lets this machine go on by itself. Gives why not, for the form to tell. The notice tells it when
+   * `quiet` says that there is no form any more.
+   */
+  readonly disconnectMain = async (
+    even_if_queued: boolean,
+    quiet: () => boolean = () => false,
+  ): Promise<Problem | undefined> => {
+    const { turn } = this.#syncing;
     const { result, problem, opened } = await this.#ask("disconnect_main", { even_if_queued });
     if (result) {
       const { did, sync } = result as Syncs["disconnect_main"]["result"];
-      this.#syncing.heard(sync);
+      this.#syncing.answered(sync, turn);
       this.#inform(did, false);
+    } else if (problem && !quiet()) {
+      const next = "Disconnect again in Settings to see what becomes of them.";
+      this.#inform(told(problem.code === "needs_choice" ? { ...problem, next } : problem), true);
     }
     this.#heard(opened);
     this.#looks.again(lookKey("get_status", {}));
@@ -567,12 +669,17 @@ export class Store {
   }
 
   /** The budget of a connect is here. The notice of the connect tells it, now or with its answer. */
-  #sayExpected(expects: { lost: boolean; loaded: boolean }, lost: boolean) {
-    expects.lost = lost;
+  #sayExpected(expects: Expected, lost: boolean) {
     expects.loaded = true;
-    if (this.#joining?.waiting) return;
-    this.#expects = undefined;
-    if (lost) this.#sayReplaced(true);
+    if (lost) this.#sayLost(expects);
+    if (expects.answered) this.#expects = undefined;
+  }
+
+  /** Something was not saved in the budget before a connect. Its notice says that too. */
+  #sayLost(expects: Expected) {
+    if (expects.lost) return;
+    expects.lost = true;
+    if (expects.answered) this.#sayConnected(expects);
   }
 
   /**
@@ -643,7 +750,10 @@ export class Store {
       if (isOver || (opened && historyOf(opened) !== madeFor)) {
         // Also of a form that tells its refusals itself: it closes with its budget.
         this.#lost = !isOver;
-        this.#sayReplaced(true);
+        const { notice, expects } = this.#connects ?? {};
+        const connect = this.#expects ?? (notice === this.#notice?.id ? expects : undefined);
+        if (connect) this.#sayLost(connect);
+        else this.#sayReplaced(true);
       } else if (problem !== NOT_SAVED && !(typeof quiet === "function" ? quiet(problem) : quiet)) {
         this.#notice = { id: one.number, text: told(problem), refused: true, undo: undefined };
       }
@@ -749,6 +859,8 @@ export class Store {
           this.#unsaved.clear();
         }
         this.#follow();
+        // The stream of the file before may have ended with this unsaid.
+        if (this.#asksSync || this.#syncing.shown) void this.#askSync();
         break;
       } catch {
         await this.#pause(tries);

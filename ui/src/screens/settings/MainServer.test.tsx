@@ -3,14 +3,31 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import type { SyncView } from "../../api/generated";
-import { NOTHING_HERE, REFUSALS, SYNCS, type SyncName, withoutBudget } from "../../mock/syncing";
+import {
+  NOTHING_HERE,
+  OWN_CHANGES,
+  REFUSALS,
+  SYNCS,
+  type SyncName,
+  withoutBudget,
+} from "../../mock/syncing";
 import { openApp } from "../../test/page";
+import { TO_READ } from "./Connect";
 
 const FIELD = "The file from the main server";
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const field = () => screen.getByLabelText<HTMLInputElement>(FIELD);
 const band = (name: string) => screen.getByRole("region", { name });
 const said = (element: Element) => element.textContent?.replaceAll("\u00a0", " ");
+/** Compared here: what does not have it would be printed with the whole page. */
+const hasFocus = (element: Element) => {
+  const { activeElement: is } = document;
+  if (is !== element)
+    throw new Error(`The focus is on ${is?.tagName} ${is?.textContent?.slice(0, 40)}`);
+};
+const QUESTION = "A budget is here already";
+/** Until the question takes a click. */
+const readIt = () => new Promise((done) => setTimeout(done, TO_READ));
 const lives = () => screen.getByRole("region", { name: "Where the budget lives" });
 
 interface Options {
@@ -47,6 +64,7 @@ async function open({ sync = SYNCS.alone, at = "", missing, browser }: Options =
   return { ...app, user, connects };
 }
 
+const CRATES = `${import.meta.dirname}/../../../../crates`;
 /** The table of `docs/plan.md`, by `text`: the sentences are written once, there. */
 const PLAN = readFileSync(`${import.meta.dirname}/../../../../docs/plan.md`, "utf8")
   .split("`text` and `next` of `get_sync`")[1]
@@ -54,7 +72,10 @@ const PLAN = readFileSync(`${import.meta.dirname}/../../../../docs/plan.md`, "ut
   ?.split("\n")
   .filter((line) => /^\| [`]/.test(line))
   .map((line) => line.split("|").map((cell) => cell.trim()))
-  .map(([, , text, next]) => ({ text, next: next || undefined }));
+  .map(([, , text, next]) => ({
+    text,
+    next: next?.replace("`<folder>`", "<folder>") || undefined,
+  }));
 
 test("every state and reason in the plan is in the sample, with its words", () => {
   const { alone: _, ...states } = SYNCS;
@@ -131,15 +152,22 @@ test("a copy without a budget never says that changes are kept here", async () =
 test("Sync now asks the main server and tells a screen reader how it is", async () => {
   const { user, server } = await open({ sync: SYNCS.offline });
   server.follows.answer = (name) => {
-    expect(name).toBe("sync_now");
+    if (name !== "sync_now") return { result: SYNCS.offline };
     return { result: SYNCS.connected };
   };
   await user.click(button("Sync now"));
-  await waitFor(() => expect(lives().querySelector("[aria-live]")?.textContent).toBe("Up to date"));
-  // At once: the person waited for it.
+  // At once, and not after a second: the person waited for it.
+  await waitFor(() => expect(button("Sync now").getAttribute("aria-disabled")).toBe("false"));
   expect(said(lives())).toContain("Up to date. Last synced");
-  expect(document.activeElement).toBe(button("Sync now"));
-  // It goes with the state it was about.
+  hasFocus(button("Sync now"));
+  // Another state is told by the sidebar, so it is not said twice.
+  const live = () => [...document.querySelectorAll("[aria-live]")].map((one) => one.textContent);
+  expect(live().filter((words) => words === "Up to date")).toHaveLength(1);
+  expect(lives().querySelector("[aria-live]")?.textContent).toBe("");
+
+  // The same state again is no news for the sidebar, and somebody asked.
+  await user.click(button("Sync now"));
+  await waitFor(() => expect(lives().querySelector("[aria-live]")?.textContent).toBe("Up to date"));
   act(() => server.follows.is(SYNCS.alone));
   expect(lives().querySelector("[aria-live]")?.textContent).toBe("");
 });
@@ -148,23 +176,21 @@ test("connecting works with the keyboard alone", async () => {
   const { user, server } = await open();
   button("Connect to a main server").focus();
   await user.keyboard("{Enter}");
-  expect(document.activeElement).toBe(field());
+  hasFocus(field());
   // Tab goes: Choose the file, Connect, Cancel, Close.
   await user.keyboard("/media/usb/notes.txt");
   const order = ["Choose the file", "Connect", "Cancel", "Close"];
   for (const name of order) {
     await user.tab();
-    expect(document.activeElement).toBe(
-      within(band("Connect to a main server")).getByRole("button", { name }),
-    );
+    hasFocus(within(band("Connect to a main server")).getByRole("button", { name }));
   }
   for (const _ of order) await user.tab({ shift: true });
-  expect(document.activeElement).toBe(field());
+  hasFocus(field());
 
   // The refusal: the focus is in the field, and the line under it is what describes it.
   await user.keyboard("{Enter}");
   await screen.findByText(/This is not a file that/);
-  expect(document.activeElement).toBe(field());
+  hasFocus(field());
   expect(field().getAttribute("aria-invalid")).toBe("true");
   const line = document.getElementById(field().getAttribute("aria-describedby") ?? "");
   expect(said(line as Element)).toBe(
@@ -174,12 +200,13 @@ test("connecting works with the keyboard alone", async () => {
   await user.tab();
   await user.keyboard("{Enter}");
   await waitFor(() => expect(field().value).toBe("/media/usb/laptop.kanz"));
-  expect(document.activeElement).toBe(field());
+  hasFocus(field());
   await user.keyboard("{Enter}");
   await screen.findByText("Connected. This computer has a copy of the budget now.");
   expect(server.follows.view.role).toBe("copy");
-  expect(screen.queryByLabelText(FIELD)).toBeNull();
-  await waitFor(() => expect(document.activeElement).toBe(lives()));
+  await waitFor(() => expect(screen.queryByLabelText(FIELD)).toBeNull());
+  // On the button that opened the form, which is another one by now.
+  await waitFor(() => hasFocus(button("Sync now")));
 });
 
 test.each(Object.keys(REFUSALS) as (keyof typeof REFUSALS)[])(
@@ -213,7 +240,7 @@ test("a dialog that is closed leaves what was typed", async () => {
   await user.type(field(), "/media/usb/mine.kanz");
   await user.click(button("Choose the file"));
   expect(field().value).toBe("/media/usb/mine.kanz");
-  await waitFor(() => expect(document.activeElement).toBe(field()));
+  await waitFor(() => hasFocus(field()));
 });
 
 test("the band can be closed while it connects, and the notice tells the end", async () => {
@@ -240,24 +267,29 @@ test("the band can be closed while it connects, and the notice tells the end", a
 test("another budget is replaced only after its size, its age and where it is kept are read", async () => {
   const { user, server, connects } = await open({ at: "?open=connect" });
   await connects("other.kanz");
-  const choice = await screen.findByRole("region", { name: "Two different budgets" });
+  const choice = await screen.findByRole("region", { name: QUESTION });
   expect(said(choice)).toContain("6 accounts and 668 changes, last changed today at 09:12.");
-  expect(said(choice)).toContain("The one that is here now is kept, in/home/sample");
+  expect(said(choice)).toContain(
+    "What only this computer has is not in it. The budget that is here now is kept, in/home/sample",
+  );
   expect(said(choice)).not.toMatch(/queue|conflict/);
+  await readIt();
   // A second Enter replaces nothing.
-  await waitFor(() => expect(document.activeElement).toBe(choice));
+  await waitFor(() => hasFocus(choice));
   await user.keyboard("{Enter}");
   expect(server.follows.view.role).toBe("main");
-  for (const name of ["Replace the budget here", "Keep this one", "Close"]) {
+  for (const name of ["Keep this one", "Replace the budget here", "Close"]) {
     await user.tab();
-    expect(document.activeElement).toBe(within(choice).getByRole("button", { name }));
+    hasFocus(within(choice).getByRole("button", { name }));
   }
   await user.click(button("Keep this one"));
   expect(server.follows.view.role).toBe("main");
 
   await user.click(button("Connect to a main server"));
   await connects("other.kanz");
-  await user.click(await screen.findByRole("button", { name: "Replace the budget here" }));
+  await screen.findByRole("button", { name: "Replace the budget here" });
+  await readIt();
+  await user.click(button("Replace the budget here"));
   await screen.findByText(/^Connected\..* The one that was here is kept in .*\.db\.$/);
 });
 
@@ -267,7 +299,7 @@ test("replacing a budget with a queue and conflicts says what becomes of both", 
     at: "?open=connect",
   });
   await connects("other.kanz");
-  const words = said(await screen.findByRole("region", { name: "Two different budgets" }));
+  const words = said(await screen.findByRole("region", { name: QUESTION }));
   expect(words).toContain(
     "3 changes are queued and 2 conflicts are not settled. If you replace the budget, they are never sent and leave the list. To have the 3 changes in this budget first, keep it and disconnect.",
   );
@@ -280,7 +312,7 @@ test("disconnecting says what it means, and what becomes of the queue", async ()
   const { user, server } = await open({ sync: SYNCS.connected });
   await user.click(button("Disconnect"));
   const form = band("Disconnect");
-  expect(document.activeElement).toBe(form);
+  hasFocus(form);
   expect(said(form)).not.toContain("queued");
   // One is queued after the band was opened: it is told before it is done.
   act(() => server.follows.is({ ...SYNCS.connected, queued: 1 }));
@@ -316,4 +348,146 @@ test("disconnecting without a budget says why it is refused", async () => {
     ),
   );
   expect(server.follows.view.role).toBe("copy");
+});
+
+test("a double click on Connect does not answer the question", async () => {
+  const { user, server } = await open({ at: "?open=connect" });
+  const asked = vi.spyOn(server, "call");
+  await user.type(field(), "/media/usb/other.kanz");
+  await user.click(button("Connect"));
+  await screen.findByRole("region", { name: QUESTION });
+  // The second click of a double click, on each of the answers.
+  for (const name of ["Replace the budget here", "Keep this one"]) await user.click(button(name));
+  expect(screen.getByRole("region", { name: QUESTION })).toBeTruthy();
+  const connects = asked.mock.calls.filter(([name]) => name === "connect_main");
+  expect(connects.map(([, input]) => input.replace)).toEqual([false]);
+  expect(server.follows.view.role).toBe("main");
+});
+
+test("the question goes with the form, however that goes, and is asked again", async () => {
+  const { server, router, connects } = await open();
+  await act(() => router.navigate("/settings?open=connect"));
+  await connects("other.kanz");
+  await screen.findByRole("region", { name: QUESTION });
+  // Back, and not the button of the form.
+  await act(() => router.navigate(-1));
+  await waitFor(() => expect(screen.queryByRole("region", { name: QUESTION })).toBeNull());
+  const asked = vi.spyOn(server, "call");
+  await act(() => router.navigate("/settings?open=connect"));
+  expect(field().value).toBe("");
+  await connects("other.kanz");
+  await screen.findByRole("region", { name: QUESTION });
+  expect(asked.mock.calls.map(([name]) => name)).toContain("connect_main");
+});
+
+test("the sample asks in the words of the server", () => {
+  const server = readFileSync(`${CRATES}/kanz-sync/src/join.rs`, "utf8");
+  expect(server).toContain(`"${OWN_CHANGES.message}"`);
+  expect(server).toContain('"This computer has another budget: {accounts} and {changes}{when}."');
+  expect(server).toContain('format!(", last changed {}", when.text)');
+});
+
+test.each([
+  ["other.kanz", "This computer has another budget: 6 accounts and 668 changes"],
+  ["changed.kanz", OWN_CHANGES.message],
+])("the question is true of another budget and of the same one: %s", async (file, sentence) => {
+  const { connects } = await open({ at: "?open=connect" });
+  await connects(file);
+  const question = said(await screen.findByRole("region", { name: QUESTION })) ?? "";
+  expect(question).toContain(sentence);
+  expect(question).toContain("It is not the same as the one on the main server.");
+  expect(question).toContain("What only this computer has is not in it.");
+  expect(question).toContain("The budget that is here now is kept, in/home/sample");
+  expect(question).not.toMatch(/[Dd]ifferent budget|Conflicts/);
+});
+
+/** Holds the answer to one operation until the test lets it go. */
+function hold(server: Awaited<ReturnType<typeof open>>["server"], which: string) {
+  const call = vi.isMockFunction(server.call)
+    ? (server.call.getMockImplementation() as typeof server.call)
+    : server.call;
+  let go = () => {};
+  const spy = vi.spyOn(server, "call").mockImplementation(async (name, input) => {
+    if (name === which) {
+      await new Promise<void>((done) => {
+        go = done;
+      });
+    }
+    return call(name, input);
+  });
+  const times = () => spy.mock.calls.filter(([name]) => name === which).length;
+  return { times, go: () => act(async () => go()) };
+}
+
+test("a disconnect that is refused after its form was closed is told by the notice", async () => {
+  const { user, server } = await open({ sync: SYNCS.revoked, missing: true });
+  const held = hold(server, "disconnect_main");
+  await user.click(button("Disconnect"));
+  await user.click(within(band("Disconnect")).getByRole("button", { name: "Disconnect" }));
+  await user.click(button("Close"));
+  await held.go();
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "The budget is not on this computer yet, so it cannot go on by itself.",
+  );
+});
+
+test("a second press while it is under way asks nothing more", async () => {
+  const { user, server } = await open({ sync: SYNCS.connected });
+  const sync = hold(server, "sync_now");
+  await user.click(button("Sync now"));
+  await user.click(button("Syncing"));
+  expect(sync.times()).toBe(1);
+  await sync.go();
+  await screen.findByRole("button", { name: "Sync now" });
+  vi.mocked(server.call).mockRestore();
+
+  const leave = hold(server, "disconnect_main");
+  await user.click(button("Disconnect"));
+  const press = () => within(band("Disconnect")).getByRole("button", { name: "Disconnect" });
+  await user.click(press());
+  await user.click(press());
+  expect(leave.times()).toBe(1);
+  await leave.go();
+});
+
+test("the focus stays in Settings when the form is closed while it connects", async () => {
+  const { user, server, connects } = await open();
+  await user.click(button("Connect to a main server"));
+  const held = hold(server, "connect_main");
+  await connects("laptop.kanz");
+  await user.click(button("Close"));
+  hasFocus(button("Connect to a main server"));
+  await held.go();
+  await waitFor(() => hasFocus(button("Sync now")));
+});
+
+test("nothing is promised before it is known whether the budget is here", async () => {
+  const app = await openApp("/");
+  const held = hold(app.server, "get_status");
+  act(() => app.server.follows.is(SYNCS.offline));
+  await act(() => app.router.navigate("/settings"));
+  await screen.findByText(/The main server does not answer\./);
+  expect(said(document.body)).not.toMatch(/kept here|No change can be made/);
+  await held.go();
+  await screen.findByText(/what you change is kept here/);
+});
+
+test("the lines of offline have their room in every state of a copy", async () => {
+  const { server } = await open({ sync: SYNCS.connected });
+  const room = () => lives().querySelector("[data-room]")?.getAttribute("data-room");
+  const words = room();
+  expect(words).toContain("The main server does not answer. Go on as usual");
+  act(() => server.follows.is(SYNCS.offline));
+  await screen.findByText(words ?? "", {}, { timeout: 2000 });
+  expect(room()).toBe(words);
+  act(() => server.follows.is(SYNCS.alone));
+  expect(room()).toBeUndefined();
+});
+
+test("disconnecting promises no conflicts", async () => {
+  await open({ sync: SYNCS.connected, at: "?open=disconnect" });
+  const words = said(band("Disconnect"));
+  expect(words).toContain("What is changed here from then on is not on the main server.");
+  expect(words).toContain("Kanz then asks which budget stays here.");
+  expect(words).not.toContain("Conflicts");
 });

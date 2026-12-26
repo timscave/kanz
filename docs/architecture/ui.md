@@ -102,11 +102,17 @@ on the screen, and the page adds only those of Settings, which are in
 [the plan](../plan.md#the-words-of-syncing).
 
 - The stream brings it as `event: sync`. A main server says nothing there, so `get_sync` is asked once
-  when Settings shows it. It is asked again when the page has its server back, and on a new day.
+  when Settings shows it. It is asked again when the page has its server back, when the budget was loaded again, and on a new
+  day.
 - Another state is shown once it has lasted a second. The words of the same state, another role and
   the answer to Sync now are shown at once.
 - A connect goes on when its form is closed, and is in the store until it ends: `Joining`. The form
-  tells a refusal while it is open, and the notice does when it is not.
+  tells a refusal while it is open, and the notice does when it is not. What was asked goes with the
+  form. A refused disconnect is told the same way.
+- An answer to one of these is left out when the stream said something newer meanwhile.
+- A connect that ends with `internal`, or without an answer, may be done all the same. The server
+  answers nothing while a budget that is decided is not in its place. So `get_sync` is asked until it
+  answers, and that says how it ended. Nobody can connect again before.
 - A connect may bring another history. The notice then says that this computer is connected and where
   the budget before is kept, in the place of "The budget was replaced by another one."
 
@@ -193,7 +199,7 @@ is found in any recorded list.
 `mock/syncing.ts` has every state and every reason of following a main server, with a name each. A test
 holds their words to the table in the plan. `?sync=revoked&queued=3&conflicts=2` opens the sample in
 one. In the form, the name of the file says what comes of a connect: `/media/usb/laptop.kanz` works,
-`other.kanz` is of another budget, `slow.kanz` takes 20 seconds, and `no-answer.kanz`, `revoked.kanz`
+`other.kanz` is of another budget, `changed.kanz` of the same one without what was changed here, `slow.kanz` takes 20 seconds, and `no-answer.kanz`, `revoked.kanz`
 and the other names in `REFUSALS` are refused.
 
 To record one more, add the call to a file of your screen in `mock/calls/`, then write the answers:

@@ -1,6 +1,6 @@
 import type { Syncs } from "../api/generated";
 import type { Input, Reply } from "../store/server";
-import { choiceOf, NOT_A_FILE, REFUSALS, SYNCS } from "./syncing";
+import { choiceOf, NOT_A_FILE, OWN_CHANGES, REFUSALS, SYNCS } from "./syncing";
 
 const KEPT = "/home/sample/.local/share/kanz/backups/replaced-2026-12-15.db";
 
@@ -36,13 +36,16 @@ export class Follows {
     }
   }
 
-  /** The name of the file says what comes of it. `other.kanz` is of another budget. */
+  /** The name of the file says what comes of it. `other.kanz` is of another budget, and `changed.kanz`
+   * of the same one without what was changed here. */
   #connect(file: string, replaces: boolean): Reply {
     const name = /([^/]+)\.kanz$/.exec(file)?.[1];
     if (!name) return { problem: NOT_A_FILE };
     if (name in REFUSALS) return { problem: REFUSALS[name as keyof typeof REFUSALS] };
-    const isOther = name === "other";
-    if (isOther && !replaces) return { problem: choiceOf(this.#view) };
+    const isOther = name === "other" || name === "changed";
+    if (isOther && !replaces) {
+      return { problem: name === "other" ? choiceOf(this.#view) : OWN_CHANGES };
+    }
     this.is(SYNCS.connected);
     const did = "Connected to the main server. This computer has a copy of its budget.";
     return { result: { did, kept: isOther ? KEPT : null, sync: this.#view } };

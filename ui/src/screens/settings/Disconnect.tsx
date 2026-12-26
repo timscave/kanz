@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Actions, Band, BandTitle, Hint, Lead } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { Says } from "../../parts/Says";
@@ -21,12 +21,20 @@ export function Disconnect({ sync, onClose }: DisconnectProps) {
   const [waits, setWaits] = useState(false);
   const [problem, setProblem] = useState<Problem>();
   const queued = sync?.queued ?? 0;
+  const isThere = useRef(true);
+  useEffect(() => {
+    isThere.current = true;
+    return () => {
+      isThere.current = false;
+    };
+  }, []);
 
   const disconnect = async () => {
     if (waits) return;
     setWaits(true);
     // Only what the person was told of. One that is queued meanwhile is told first.
-    const refused = await disconnectMain(queued > 0);
+    const refused = await disconnectMain(queued > 0, () => isThere.current);
+    if (!isThere.current) return;
     setWaits(false);
     setProblem(refused);
     if (!refused) onClose();
@@ -55,8 +63,8 @@ export function Disconnect({ sync, onClose }: DisconnectProps) {
       <div>
         <h3 className="lines-title">After that</h3>
         <Hint>
-          What you change on one is not seen on the other. You can connect again with a new file.
-          What only this computer has then comes up under Conflicts.
+          What is changed here from then on is not on the main server. You can connect again with a
+          new file. Kanz then asks which budget stays here.
         </Hint>
       </div>
     </Band>

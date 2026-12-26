@@ -24,6 +24,7 @@
   padding-block: 0;
 }
 .setting-more {
+  display: grid;
   grid-column: 2 / -1;
   white-space: normal;
   font-size: 15px;
@@ -48,6 +49,20 @@
 }
 .about-server ~ div .hint {
   line-height: 1.35;
+}
+.setting-more > * {
+  grid-area: 1 / 1;
+}
+/* Nobody sees or hears it. It keeps the room of the lines that come when the main server is away. */
+.setting-more > [data-room]::before {
+  content: attr(data-room);
+}
+.setting-more > [data-room] {
+  visibility: hidden;
+}
+.apart .button.dark,
+.apart .button:only-child {
+  margin-left: auto;
 }
 .file-line {
   display: flex;
@@ -80,7 +95,7 @@
     overflow-y: auto;
   }
 }
-@media (max-width: 900px) {
+@media (max-width: 970px) {
   .main-server .setting {
     grid-template-columns: minmax(0, 1fr);
     gap: 3px;

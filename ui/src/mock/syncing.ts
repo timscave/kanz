@@ -82,7 +82,7 @@ export const SYNCS = {
   unable: asks(
     "unable",
     "This computer cannot write the budget",
-    "Look that the folder `/home/sample/.local/share/kanz` and all that is in it are yours, that you may write there, and that the disk works. Then sync now.",
+    "Look that the folder /home/sample/.local/share/kanz and all that is in it are yours, that you may write there, and that the disk works. Then sync now.",
   ),
   damaged: asks(
     "damaged",
@@ -155,6 +155,13 @@ export const NOT_A_FILE = refused(
 );
 
 const many = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+
+/** What is asked when the budget is the same one, and has changes of this computer alone. */
+export const OWN_CHANGES = refused(
+  "The budget here has changes that the main server does not have.",
+  "To put the one of the main server in its place, connect with `replace`. The one that is here is kept in `backups/`.",
+  "needs_choice",
+);
 
 /** What is asked before another budget goes, with what waits in it. */
 export function choiceOf({ queued, conflicts }: SyncView): Problem {

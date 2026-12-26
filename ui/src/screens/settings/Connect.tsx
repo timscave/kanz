@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Actions, Band, BandTitle, Hint, Lead } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { Labelled } from "../../parts/Fields";
@@ -6,6 +6,9 @@ import { Says } from "../../parts/Says";
 import { type Problem, type SyncView, useMainServer } from "../../store";
 import { changesIn } from "./MainServer";
 
+const ONE_BUDGET = "A budget is here already";
+/** How long the question takes no click, so that a double click on Connect does not answer it. */
+export const TO_READ = 700;
 const GETTING = "Getting the budget from the main server. This can take a minute.";
 
 interface ConnectProps {
@@ -20,24 +23,21 @@ interface ConnectProps {
  * goes on when the band is closed, and the notice tells how it ended.
  */
 export function Connect({ sync, folder, onClose }: ConnectProps) {
-  const { joining, connectMain, forgetJoining, watchJoining } = useMainServer();
+  const { joining, connectMain, watchJoining } = useMainServer();
   const waits = joining?.waiting ?? false;
   const choice = joining?.choice;
   useEffect(() => watchJoining(), [watchJoining]);
 
   // It is done when what was under way is gone.
-  const waited = useRef(false);
+  const isOpen = waits || (joining?.unsure ?? false);
+  const wasOpen = useRef(false);
   useEffect(() => {
-    if (waited.current && !joining) onClose();
-    waited.current = waits;
-  }, [joining, waits, onClose]);
+    if (wasOpen.current && !joining) onClose();
+    wasOpen.current = isOpen;
+  }, [joining, isOpen, onClose]);
 
-  const close = () => {
-    forgetJoining();
-    onClose();
-  };
   return (
-    <Band label={choice ? "Two different budgets" : "Connect to a main server"} onClose={close}>
+    <Band label={choice ? ONE_BUDGET : "Connect to a main server"} onClose={onClose}>
       {choice ? (
         <Replace
           choice={choice}
@@ -45,15 +45,16 @@ export function Connect({ sync, folder, onClose }: ConnectProps) {
           sync={sync}
           folder={folder}
           onReplace={() => connectMain(joining.file, true)}
-          onKeep={close}
+          onKeep={onClose}
         />
       ) : (
         <Form
           file={joining?.file}
           waits={waits}
+          unsure={joining?.unsure ?? false}
           problem={joining?.problem}
           onConnect={(file) => connectMain(file)}
-          onCancel={close}
+          onCancel={onClose}
         />
       )}
     </Band>
@@ -63,12 +64,14 @@ export function Connect({ sync, folder, onClose }: ConnectProps) {
 interface FormProps {
   readonly file: string | undefined;
   readonly waits: boolean;
+  /** The server has not said yet how it ended. */
+  readonly unsure: boolean;
   readonly problem: Problem | undefined;
   readonly onConnect: (file: string) => void;
   readonly onCancel: () => void;
 }
 
-function Form({ file: asked = "", waits, problem, onConnect, onCancel }: FormProps) {
+function Form({ file: asked = "", waits, unsure, problem, onConnect, onCancel }: FormProps) {
   const { chooseFile } = useMainServer();
   const [file, setFile] = useState(asked);
   const input = useRef<HTMLInputElement>(null);
@@ -80,7 +83,7 @@ function Form({ file: asked = "", waits, problem, onConnect, onCancel }: FormPro
   const isEmpty = file.trim() === "";
   const connect = (event: FormEvent) => {
     event.preventDefault();
-    if (!isEmpty && !waits) onConnect(file.trim());
+    if (!isEmpty && !waits && !unsure) onConnect(file.trim());
   };
   const choose = async () => {
     const chosen = await chooseFile?.();
@@ -132,9 +135,9 @@ function Form({ file: asked = "", waits, problem, onConnect, onCancel }: FormPro
         <Actions>
           <Button
             type="submit"
-            look={waits ? "plain" : "dark"}
+            look={waits || unsure ? "plain" : "dark"}
             disabled={isEmpty}
-            aria-disabled={waits}
+            aria-disabled={waits || unsure}
           >
             {waits ? "Connecting" : "Connect"}
           </Button>
@@ -172,6 +175,12 @@ function Replace({ choice, waits, sync, folder, onReplace, onKeep }: ReplaceProp
   // The field that had the focus is gone. The band takes it, and no button.
   useEffect(() => title.current?.closest<HTMLElement>(".band")?.focus({ preventScroll: true }), []);
 
+  // It comes under the pointer of somebody who may still be pressing Connect.
+  const [since] = useState(() => performance.now());
+  const answers = (answer: () => void) => () => {
+    if (performance.now() - since >= TO_READ) answer();
+  };
+
   const { queued = 0, conflicts = 0 } = sync ?? {};
   const waiting = queued + conflicts > 0;
   // The first sentence is what is here, and the others are what is lost with it.
@@ -183,9 +192,9 @@ function Replace({ choice, waits, sync, folder, onReplace, onKeep }: ReplaceProp
   return (
     <>
       <div ref={title} className="about-server">
-        <BandTitle title="Two different budgets" />
+        <BandTitle title={ONE_BUDGET} />
         <Hint>
-          The one on the main server is not the one on this computer. Only one can stay here.
+          It is not the same as the one on the main server. Only one of them can stay here.
         </Hint>
       </div>
       <div>
@@ -195,26 +204,35 @@ function Replace({ choice, waits, sync, folder, onReplace, onKeep }: ReplaceProp
           <Lead need>{[lost, queued > 0 && first].filter(Boolean).join(" ")}</Lead>
         )}
         {waits && <Says text={GETTING} />}
-        <Actions>
-          <Button look={waits ? "plain" : "dark"} aria-disabled={waits} onClick={onReplace}>
+        <Apart>
+          {!waits && <Button onClick={answers(onKeep)}>Keep this one</Button>}
+          <Button
+            look={waits ? "plain" : "dark"}
+            aria-disabled={waits}
+            onClick={answers(onReplace)}
+          >
             {waits ? "Connecting" : "Replace the budget here"}
           </Button>
-          {!waits && (
-            <Button look="quiet" onClick={onKeep}>
-              Keep this one
-            </Button>
-          )}
-        </Actions>
+        </Apart>
       </div>
       <div>
         <h3 className="lines-title">If you replace it</h3>
         <Hint>
           {waiting
             ? "The budget that is here now is kept without them. Kanz keeps the queue and the conflicts beside it and does not use them again."
-            : "This computer gets a copy of the budget on the main server. The one that is here now is kept, in"}
+            : "This computer gets a copy of the budget on the main server. What only this computer has is not in it. The budget that is here now is kept, in"}
         </Hint>
         {folder && <code className="token">{folder}</code>}
       </div>
     </>
+  );
+}
+
+/** Two answers on one line. The last is at the end, away from where Connect was. */
+function Apart({ children }: { readonly children: ReactNode }) {
+  return (
+    <div className="apart">
+      <Actions>{children}</Actions>
+    </div>
   );
 }

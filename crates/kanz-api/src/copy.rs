@@ -169,9 +169,8 @@ async fn pack((mut packed, kept): Packing) -> io::Result<Option<(Bytes, Packing)
         part.truncate(bytes);
         Ok::<_, io::Error>((part, packed))
     };
-    let (part, packed) = tokio::task::spawn_blocking(read)
-        .await
-        .map_err(io::Error::other)??;
+    let stopped = || io::Error::other("Kanz stopped in the middle of it.");
+    let (part, packed) = kanz_sync::away(read).await.ok_or_else(stopped)??;
     Ok((!part.is_empty()).then(|| (part.into(), (packed, kept))))
 }
 

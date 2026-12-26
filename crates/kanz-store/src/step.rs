@@ -1,6 +1,9 @@
 //! Where the tests cut the work on the files in two. A debug build ends at the step that
-//! `KANZ_END_AT` names, as if it was killed there: nothing is closed and nothing is told. A release
-//! has none of this.
+//! `KANZ_END_AT` names, as if it was killed there: nothing is closed and nothing is told. A test with
+//! more than one server in it hears of each step instead. A release has none of this.
+
+#[cfg(debug_assertions)]
+use std::cell::RefCell;
 
 use rusqlite::Connection;
 
@@ -64,6 +67,20 @@ pub(crate) fn step_in_the_commit(sql: &mut Connection, name: Option<&'static str
     Ok(())
 }
 
+/// What hears of each step.
+pub type Hears = Box<dyn Fn(&str)>;
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static HEARS: RefCell<Option<Hears>> = const { RefCell::new(None) };
+}
+
+/// Has something hear of each step that the work on this thread comes to, before it goes on.
+#[cfg(debug_assertions)]
+pub fn at_each_step(hears: Option<Hears>) {
+    HEARS.with_borrow_mut(|now| *now = hears);
+}
+
 /// The work comes to a step. The crates above this one have some of their own.
 pub fn step(name: &str) {
     debug_assert!(
@@ -76,4 +93,10 @@ pub fn step(name: &str) {
     if std::env::var_os("KANZ_END_AT").is_some_and(|at| at == name) {
         std::process::exit(9);
     }
+    #[cfg(debug_assertions)]
+    HEARS.with_borrow(|hears| {
+        if let Some(hears) = hears {
+            hears(name);
+        }
+    });
 }

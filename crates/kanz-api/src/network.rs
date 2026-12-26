@@ -18,7 +18,7 @@ use hyper::service::{Service, service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use kanz_core::Id;
-use kanz_sync::is_private;
+use kanz_sync::{Stream, is_private};
 use rustix::net::sockopt::set_tcp_user_timeout;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
@@ -177,7 +177,7 @@ fn ends_unread(stream: &TcpStream, after: Duration) {
 async fn answer(
     state: State,
     router: Router,
-    stream: TcpStream,
+    stream: impl Stream,
     peer: Peer,
     closed: oneshot::Receiver<()>,
 ) {
@@ -216,6 +216,12 @@ async fn answer(
     }
     connection.as_mut().graceful_shutdown();
     let _ = tokio::time::timeout(STOPPING, connection).await;
+}
+
+/// Answers one connection of a device that came by something else than the listener.
+pub(crate) async fn answer_one(state: State, router: Router, stream: impl Stream, from: IpAddr) {
+    let (peer, closed) = state.host.network.enter(from);
+    answer(state, router, stream, peer, closed).await;
 }
 
 /// Answers the owner's devices until the server stops, and then what they have asked already.

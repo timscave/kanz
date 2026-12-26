@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::future::Future;
+use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,7 @@ use axum::Router;
 use kanz_commands::{Commands, Unopened};
 use kanz_core::Id;
 use kanz_ops::Problem;
-use kanz_sync::Following;
+use kanz_sync::{Following, Link, Stream};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -99,6 +100,12 @@ pub struct Api {
 impl Api {
     /// `token` is the owner's.
     pub fn new(commands: Arc<Commands>, token: String) -> Self {
+        Self::by_a_link(commands, token, kanz_sync::network())
+    }
+
+    /// The same, for a machine that gets to its main server by something else than the network. The test
+    /// with three servers has a link of its own.
+    pub fn by_a_link(commands: Arc<Commands>, token: String, link: Arc<dyn Link>) -> Self {
         let (stop, stopped) = watch::channel(false);
         let (network, revoked) = (Arc::default(), watch::Sender::default());
         let tell = ends_the_revoked(&network, &revoked);
@@ -108,6 +115,7 @@ impl Api {
                 file: Arc::new(file::Served::new(commands, tell)),
                 network,
                 told: watch::Sender::default(),
+                link,
             },
             following: OnceLock::new(),
             token,
@@ -235,6 +243,12 @@ impl Api {
     pub async fn serve_devices(self, listener: TcpListener) {
         let router = routes::on_the_network(&self.state);
         network::serve(self.state, router, listener).await;
+    }
+
+    /// Answers one device whose connection did not come by a listener, as `serve_devices` does.
+    pub async fn serve_device(self, stream: impl Stream, from: IpAddr) {
+        let router = routes::on_the_network(&self.state);
+        network::answer_one(self.state, router, stream, from).await;
     }
 
     /// Ends when the server is asked to stop.

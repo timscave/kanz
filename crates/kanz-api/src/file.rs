@@ -27,9 +27,9 @@ pub(crate) fn stopped() -> Problem {
 async fn away<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, Problem> + Send + 'static,
 ) -> Result<T, Problem> {
-    tokio::task::spawn_blocking(work)
+    kanz_sync::away(work)
         .await
-        .unwrap_or_else(|_| Err(stopped()))
+        .unwrap_or_else(|| Err(stopped()))
 }
 
 /// A budget file while it is served.

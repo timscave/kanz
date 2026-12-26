@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::future::{Future, pending};
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use kanz_commands::sync::{ConnectMainInput, DisconnectMainInput, SyncView};
@@ -20,6 +21,7 @@ use crate::client::{Client, Log, SILENCE, Trouble};
 use crate::download::{Alone, Coming, Expected, Failed, Kept, Put, changed, download, put};
 use crate::events::{Heard, Said};
 use crate::join::{self, Way, compare, count, says};
+use crate::link::Link;
 use crate::sending::{self, Writer, Writes};
 use crate::states::{Do, Event, Machine, Reason, Side, State, Unfit};
 use crate::view::{Shown, view};
@@ -265,9 +267,10 @@ async fn greet<S: Server>(
         })
         .await;
     let (holds, path, has_room) = here?;
+    let link = server.link();
     let hello = async {
         let main = &holds.follows.as_ref().ok_or(Trouble::Silent)?.main;
-        client(main)?
+        client(link, main)?
             .hello(&says(&holds), holds.last.as_ref())
             .await
     };
@@ -283,9 +286,9 @@ async fn greet<S: Server>(
 }
 
 /// It was a private address when it was written down. One that is none now is never connected to.
-fn client(main: &MainServer) -> Result<Client, Trouble> {
+fn client(link: Arc<dyn Link>, main: &MainServer) -> Result<Client, Trouble> {
     let address = crate::Address::read(&main.address).ok_or(Trouble::Silent)?;
-    Ok(Client::new(address, main.token.clone()))
+    Ok(Client::new(link, address, main.token.clone()))
 }
 
 impl<S: Server> Follower<S> {
@@ -629,6 +632,9 @@ impl<S: Server> Follower<S> {
             }
             let before = self.machine.state();
             let all = self.machine.on(event, self.now());
+            self.server
+                .link()
+                .moved(before, event, self.machine.state());
             // What is known of another main server says nothing about when this one was heard.
             let is_another = matches!(event, Event::Connect | Event::Disconnect);
             if before == Some(State::Connected) && self.machine.state() != before && !is_another {
@@ -708,7 +714,10 @@ impl<S: Server> Follower<S> {
             self.broken.filter(|_| is_broken && !was_asked),
         );
         let main = holds.follows.map(|follows| follows.main);
-        let there = main.and_then(|main| Some((client(&main).ok()?, main, holds.joined?)));
+        let there = main.and_then(|main| {
+            let client = client(self.server.link(), &main).ok()?;
+            Some((client, main, holds.joined?))
+        });
         let Some((client, main, joined)) = there else {
             self.raise(Event::Silent).await;
             return;
@@ -1020,7 +1029,7 @@ impl<S: Server> Follower<S> {
         }
         let file = input.file;
         let (address, main) = self.server.run(move |_| device::read(&file)).await?;
-        let client = Client::new(address, main.token.clone());
+        let client = Client::new(self.server.link(), address, main.token.clone());
         let did = format!("Connected to the main server at {}", main.address);
         let done = |kept| Did {
             did: format!("{did}. This computer has a copy of its budget."),
@@ -1255,7 +1264,7 @@ mod tests {
             token: "token".into(),
         };
         follower.there = Some(There {
-            client: client(&main).unwrap(),
+            client: client(crate::network(), &main).unwrap(),
             main,
             joined: "this join".into(),
             hello: hello(),

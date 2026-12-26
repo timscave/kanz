@@ -5,6 +5,7 @@
 
 use std::fmt;
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Full};
@@ -23,6 +24,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::address::Address;
 use crate::events::{Events, Heard};
+use crate::link::Link;
 
 /// A main server that says nothing for this long is silent. It sends a beat every second.
 pub(crate) const SILENCE: Duration = Duration::from_secs(3);
@@ -76,6 +78,7 @@ pub(crate) struct Says {
 /// A main server, and the token for it.
 #[derive(Clone)]
 pub(crate) struct Client {
+    link: Arc<dyn Link>,
     address: Address,
     token: String,
 }
@@ -185,8 +188,12 @@ async fn small(mut body: Incoming, most: usize) -> Result<Vec<u8>, Trouble> {
 }
 
 impl Client {
-    pub(crate) fn new(address: Address, token: String) -> Self {
-        Self { address, token }
+    pub(crate) fn new(link: Arc<dyn Link>, address: Address, token: String) -> Self {
+        Self {
+            link,
+            address,
+            token,
+        }
     }
 
     /// Sends a request and gives the answer once its head is there.
@@ -210,7 +217,7 @@ impl Client {
         let request = request
             .body(Full::new(Bytes::from(body)))
             .map_err(|_| Trouble::Silent)?;
-        let stream = within(SILENCE, self.address.connect()).await?;
+        let stream = within(SILENCE, self.link.connect(&self.address)).await?;
         let made = http1::Builder::new()
             .max_buf_size(HEAD)
             .handshake(TokioIo::new(stream));
@@ -394,7 +401,8 @@ mod tests {
             let _ = stream.read_to_end(&mut rest).await;
             String::from_utf8(asked).unwrap()
         });
-        let client = Client::new(Address::read(&address).unwrap(), TOKEN.to_owned());
+        let address = Address::read(&address).unwrap();
+        let client = Client::new(crate::network(), address, TOKEN.to_owned());
         (client, asked)
     }
 

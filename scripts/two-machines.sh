@@ -254,8 +254,11 @@ until_it_says() {
   done
 }
 
-# What `get_sync` says on the copy: `sync .state`.
-sync() { on copy api GET /v1/sync | jq -r ".body | $1"; }
+# The machine that follows the other one. A case in which the two change places sets it.
+follows=copy
+
+# What `get_sync` says on the one that follows: `sync .state`.
+sync() { on "$follows" api GET /v1/sync | jq -r ".body | $1"; }
 
 # A line of the relay: `tell cut-after 0 /v1/assign`. Several are several arguments: `tell "rules" "open"`.
 tell() { on main tell "$@"; }
@@ -292,12 +295,11 @@ two() {
 
 is_level() {
   local sync
-  sync="$(on copy api POST /v1/sync/now '{}')"
+  sync="$(on "$follows" api POST /v1/sync/now '{}')"
   [ "$(jq -r '.body | .state + " " + (.queued | tostring)' <<<"$sync")" = "connected 0" ] || { echo "$sync"; return; }
   [ "$(on main last_version)" = "$(on copy last_version)" ] && echo yes
 }
 
-# The two budgets, both Histories and `kanz check` on both. Every case ends with this.
 # Waits until the copy has sent everything. A long queue on a slow disk takes its time: 60 seconds count from
 # the last moment at which it got shorter.
 until_level() {
@@ -313,6 +315,7 @@ until_level() {
   done
 }
 
+# The two budgets, both Histories and `kanz check` on both. Every case ends with this.
 the_same() {
   local who
   until_level

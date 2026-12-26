@@ -898,7 +898,8 @@ finds what only it has.
   server takes is refused before it is queued: one that never gets there would hold up every other one.
 
   Once it is there, nothing that is wrong with a budget file here is an error of the change. Its caller is
-  told `queued`, without a number when no file here has one, and the file is made again. Whoever asks again
+  told `queued`, without a number when no file here has one, and the file is made again. When no budget can be
+  opened at all the answer is made of `queue.db` alone, in the same form. Whoever asks again
   with its key is told the same, also when the main server has the change by then, or when the copy is
   without its budget. A machine refuses a change for its own files, or begins it again on another one, only
   when nothing of it is in the queue. Otherwise it would be made twice.
@@ -1290,7 +1291,9 @@ the file that is served.
   when something waits. After it the copy looks once more, and only an empty queue makes the state
   `connected`.
 - **R49. `based_on` is a version of one file.** The snapshot and every other answer say with
-  `Kanz-Opened` which file they are of, at both addresses. A 401 does not, since it goes to somebody
+  `Kanz-Opened` which file they are of, at both addresses. That is the file the answer was read from, also
+  when another one is served before the answer goes: a version with the name of another file could let a
+  change through over something nobody saw. A 401 does not, since it goes to somebody
   who may be a stranger. A client sends it with each write, with the value it had
   when the form was opened. Another file is no reason to refuse. The records are compared, from this
   version on:
@@ -1538,6 +1541,7 @@ The disk is waited for four times before 6: for the row, for the main server, fo
 | Crash offline, between 2 and 4 | `queued` | `offline.db` is made again with it |
 | No room for `offline.db`, or it cannot be made | `queued` or `sent`, or nothing of a new change | Whoever waits for a change that is in the queue is told `queued`, without a number. A new one is refused. The file is looked at again after each try, and then what waits is shown |
 | Offline, the change is queued and cannot be made on `offline.db`, or cannot be read there | `queued` | The same (R12). The file is made again before the next change |
+| `kanz.db` came again and cannot be opened, as when something else has the name of `offline.db` | `queued` or `sent` | Whoever waits is told `queued`, without a number: `queue.db` says what the change did (R12). The budget is tried again every 2 seconds |
 | Power cut on the copy | Every row, and every change the log brought: both files are written in full (R8) | As after a crash |
 | `kanz.db` of the copy is lost | `queue.db` has the rows, and the last version with its stamp | It is downloaded again. When the main server does not have that stamp, see [Joining](#joining-a-main-server) |
 | The same while an `offline.db` is served | The same, and the `offline.db` is the last whole budget | It is served on, and changes are made on it. A start keeps it under a name of its own (R2), and has no budget until the main server answers |

@@ -1374,7 +1374,7 @@ mod tests {
         async fn run_as_served<T: Send + 'static>(
             &self,
             _: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
-        ) -> Result<T, Problem> {
+        ) -> Result<(T, String), Problem> {
             unreachable!()
         }
 

@@ -100,6 +100,45 @@ fn has_real_numbers(pc: &Pc) {
     }
 }
 
+/// R4, R12: the budget is lost while a change is on its way, and the one that comes cannot be opened, since a
+/// folder has the name of the `offline.db`. The change is in the queue all the same, and its caller hears that
+/// and nothing of the file. Whoever hears that it went wrong makes it a second time.
+#[test]
+fn a_change_is_queued_also_when_no_budget_can_be_opened() {
+    let (main, copy, relay) = two();
+    let before = copy.version();
+    relay.set([Rule::once(ASSIGN, Does::Loses)]);
+    let in_the_way = copy.file("offline.db");
+    let (status, told) = thread::scope(|scope| {
+        let first = scope.spawn(|| copy.ask("POST", ASSIGN, &with_key(30, "first")));
+        until("it is on its way", || rows(&copy) == ["sent"]);
+        std::fs::create_dir_all(in_the_way.join("x")).unwrap();
+        spoil_all(&copy, "kanz.db");
+        relay.cut();
+        first.join().unwrap()
+    });
+    assert_eq!(status, 200, "{told}");
+    assert_eq!(told["did"], "Assigned 30.00 to Groceries", "{told}");
+    assert_eq!(told["queued"], true, "{told}");
+    assert_eq!(
+        (&told["change"], &told["undo"]),
+        (&Value::Null, &Value::Null),
+        "{told}"
+    );
+    assert_eq!(told["version"], before, "{told}");
+
+    // Without the folder the budget is there again, and has it once.
+    std::fs::remove_dir_all(&in_the_way).unwrap();
+    until("the budget is here", || {
+        copy.ask("GET", "/v1/snapshot", &Value::Null).0 == 200
+    });
+    is_in_sync(&main, &copy, &relay);
+    let (status, again) = copy.ask("POST", ASSIGN, &with_key(30, "first"));
+    assert_eq!((status, &again["did"]), (200, &told["did"]), "{again}");
+    assert!(again["change"].is_i64(), "{again}");
+    assert_eq!(times(&main, "first"), 1);
+}
+
 /// The main server is there again, and gets everything.
 pub fn is_in_sync(main: &Pc, copy: &Pc, relay: &Relay) {
     relay.open();

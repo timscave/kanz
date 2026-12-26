@@ -1,0 +1,545 @@
+//! A copy goes on while its main server is away. What is changed then is queued and made on an
+//! `offline.db`, and all of it is on the main server later (R1, R2, R12, R13, R20, R31, R46 to R51).
+
+use std::io::Write;
+use std::net::TcpStream;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use kanz_relay::{Does, Relay, Rule};
+use kanz_store::{Numbers, REAL_NUMBERS_END};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+
+use crate::cuts::asked_for;
+use crate::joining::refusal;
+use crate::pc::{Pc, TOKEN, until};
+use crate::trouble::revoke_all;
+use crate::writing::{ASSIGN, lose, rows, times, two, with_key};
+
+const LOG: &str = "/v1/copy/log";
+
+/// Makes a change that the main server does not have yet.
+fn queues(pc: &Pc, method: &str, path: &str, body: &Value) -> Value {
+    let (status, answer) = pc.ask(method, path, body);
+    assert_eq!(status, 200, "{path} {body}: {answer}");
+    assert_eq!(answer["queued"], true, "{path} {body}: {answer}");
+    let change = answer["change"].as_i64();
+    assert!(change >= Some(Numbers::TEMPORARY.change), "{answer}");
+    answer
+}
+
+fn goes_away(copy: &Pc, relay: &Relay) {
+    relay.close();
+    until("it is offline", || copy.state() == "offline");
+}
+
+/// What is assigned to Groceries in the budget that is served.
+fn assigned(pc: &Pc) -> i64 {
+    let found = pc.get("/v1/categories/Groceries");
+    found["category"]["assigned"]["milli"].as_i64().unwrap() / 1000
+}
+
+/// The budget as a client gets it, without what is new each time a file is served.
+fn shown(pc: &Pc) -> (Value, Value) {
+    let mut snapshot = pc.get("/v1/snapshot");
+    snapshot["version"].take();
+    (snapshot, pc.get("/v1/changes?limit=20"))
+}
+
+fn biggest(value: &Value) -> i64 {
+    match value {
+        Value::Number(number) => number.as_i64().unwrap_or(0),
+        Value::Array(all) => all.iter().map(biggest).max().unwrap_or(0),
+        Value::Object(fields) => fields.values().map(biggest).max().unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// R1: no figure of the sample is as large as a temporary number.
+fn has_real_numbers(pc: &Pc) {
+    for line in pc.log() {
+        let one: Value = serde_json::from_str(&line).unwrap();
+        assert!(biggest(&one) <= REAL_NUMBERS_END, "{line}");
+    }
+}
+
+/// The main server is there again, and gets everything.
+fn is_in_sync(main: &Pc, copy: &Pc, relay: &Relay) {
+    relay.open();
+    copy.sync_now();
+    until("it is up to date", || copy.state() == "connected");
+    let rows = rows(copy);
+    assert!(rows.iter().all(|one| one == "saved"), "{rows:?}");
+    assert!(!copy.file("offline.db").exists());
+    copy.gets_all_of(main);
+    copy.is_like(main);
+    has_real_numbers(main);
+}
+
+/// R2, R16, R20, R46, R48, R50: all that a person does in a day. It is there after a restart, and on the
+/// main server once that is back.
+#[test]
+fn a_copy_goes_on_alone_and_is_like_its_main_server_later() {
+    let (main, mut copy, relay) = two();
+    let opened = copy.opened();
+    let is_the_end = |events: &mut dyn Iterator<Item = (String, Value)>| events.last().unwrap().0;
+    let mut events = copy.events();
+    goes_away(&copy, &relay);
+    // Whoever only looks pays nothing.
+    copy.get("/v1/overview");
+    assert_eq!(copy.opened(), opened);
+    assert!(!copy.file("offline.db").exists());
+
+    let before = assigned(&copy);
+    let first = queues(&copy, "POST", ASSIGN, &with_key(25, "first"));
+    assert_eq!(first["did"], "Assigned 25.00 to Groceries");
+    assert_eq!(assigned(&copy), before + 25);
+    assert_eq!(
+        is_the_end(&mut events),
+        "restart",
+        "the page loads it again"
+    );
+    let of_the_copy = copy.opened();
+    let history = |opened: &str| opened.split_once('-').unwrap().0.to_owned();
+    assert_eq!(history(&of_the_copy), history(&opened));
+    assert_ne!(of_the_copy, opened);
+
+    let group = copy.get("/v1/setup")["groups"][0]["id"].clone();
+    let add = json!({"action": "add", "what": "category", "name": "Picnics", "group": group});
+    let picnics = queues(&copy, "POST", "/v1/setup", &add)["record"].clone();
+    assert!(picnics.as_i64() > Some(REAL_NUMBERS_END));
+    queues(
+        &copy,
+        "POST",
+        ASSIGN,
+        &json!({"category": picnics, "add": 40}),
+    );
+    let bought =
+        json!({"amount": 12, "title": "Bakery", "category": picnics, "account": "Current"});
+    let bought = queues(&copy, "POST", "/v1/transactions", &bought);
+    let path = format!("/v1/transactions/{}", bought["record"]);
+    queues(&copy, "PATCH", &path, &json!({"title": "Baker"}));
+    let undone = queues(
+        &copy,
+        "POST",
+        "/v1/undo",
+        &json!({"change": first["change"]}),
+    );
+    assert_eq!(undone["change"], first["change"]);
+    assert_eq!(assigned(&copy), before);
+    queues(&copy, "POST", "/v1/redo", &json!({}));
+    let sync = copy.sync();
+    assert_eq!(sync["text"], "Offline, 7 changes queued", "{sync}");
+    assert_eq!(rows(&copy), ["queued"; 7]);
+    let made = shown(&copy);
+    let queued = made.1["changes"].as_array().unwrap().iter();
+    assert_eq!(queued.filter(|one| one["queued"] == true).count(), 5);
+
+    // Nothing of it is in the budget as the main server has it.
+    assert_eq!(copy.log(), main.log());
+    has_real_numbers(&copy);
+
+    copy.stop();
+    copy.start();
+    assert_eq!(shown(&copy), made);
+    assert_eq!(rows(&copy), ["queued"; 7]);
+
+    let mut events = copy.events();
+    is_in_sync(&main, &copy, &relay);
+    assert_eq!(is_the_end(&mut events), "restart");
+    assert_eq!(assigned(&copy), before + 25);
+    // Whoever still has the number from then means the same one (R22).
+    let detail = copy.get(&format!("/v1/changes/{}", bought["change"]));
+    let real = &detail["change"];
+    assert_eq!(real["did"], bought["did"], "{detail}");
+    assert!(real["id"].as_i64() <= Some(REAL_NUMBERS_END), "{detail}");
+    let later = json!({"category": picnics, "add": 1});
+    let (status, later) = copy.ask("POST", ASSIGN, &later);
+    assert_eq!(status, 200, "{later}");
+    assert_eq!(later["did"], "Assigned 1.00 to Picnics");
+    assert!(later.get("queued").is_none(), "{later}");
+    copy.is_like(&main);
+}
+
+/// R12, R13, R46, R47: each is made once, whoever is gone by then, and everyone else is answered.
+#[test]
+fn several_first_changes_at_the_same_moment_are_each_made_once() {
+    let (main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    let before = assigned(&copy);
+    // Somebody else has `queue.db`, so all of them come while the file is made.
+    let queue = Connection::open(copy.file("queue.db")).unwrap();
+    queue.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let body = with_key(1, "gone").to_string();
+    let at = copy.here();
+    let mut gone = TcpStream::connect(at.strip_prefix("http://").unwrap()).unwrap();
+    let request = format!(
+        "POST {ASSIGN} HTTP/1.1\r\nhost: kanz\r\nauthorization: Bearer {TOKEN}\r\n\
+         content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    gone.write_all(request.as_bytes()).unwrap();
+    let keys: Vec<_> = (0..4).map(|one| format!("first-{one}")).collect();
+    let answers = thread::scope(|scope| {
+        // Each of them is sent twice.
+        let all = keys.iter().chain(&keys).map(|key| {
+            let copy = &copy;
+            scope.spawn(move || queues(copy, "POST", ASSIGN, &with_key(1, key)))
+        });
+        let all: Vec<_> = all.collect();
+        thread::sleep(Duration::from_millis(300));
+        assert!(
+            all.iter().all(|one| !one.is_finished()),
+            "it was not held up"
+        );
+        drop(gone);
+        thread::sleep(Duration::from_millis(200));
+        queue.execute_batch("ROLLBACK").unwrap();
+        all.into_iter()
+            .map(|one| one.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let (first, second) = answers.split_at(keys.len());
+    assert_eq!(first, second, "the second try gets the answer of the first");
+    // The one that is gone was made, or nothing was done with it.
+    let waits = rows(&copy).len();
+    assert!((4..=5).contains(&waits), "{waits}");
+    queues(&copy, "POST", ASSIGN, &with_key(1, "gone"));
+    assert_eq!(rows(&copy), ["queued"; 5]);
+    assert_eq!(assigned(&copy), before + 5);
+
+    is_in_sync(&main, &copy, &relay);
+    for key in keys.iter().map(String::as_str).chain(["gone"]) {
+        assert_eq!((times(&main, key), times(&copy, key)), (1, 1), "{key}");
+    }
+}
+
+/// R47, R49: the second one sees what the first one did, on the file that is made for them and on one that
+/// is there.
+#[test]
+fn two_changes_of_one_record_at_once_see_each_other() {
+    let (main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    for round in 0..3 {
+        let version = copy.version();
+        let set = |amount: i64| {
+            let body = json!({"category": "Groceries", "amount": amount, "based_on": version});
+            copy.ask("POST", ASSIGN, &body)
+        };
+        let (one, two) = thread::scope(|scope| {
+            let one = scope.spawn(|| set(310 + round));
+            let two = scope.spawn(|| set(420 + round));
+            (one.join().unwrap(), two.join().unwrap())
+        });
+        let mut both = [one.0, two.0];
+        both.sort_unstable();
+        assert_eq!(both, [200, 409], "{} {}", one.1, two.1);
+        let (made, refused) = if one.0 == 200 { (one, two) } else { (two, one) };
+        assert_eq!(made.1["queued"], true);
+        assert_eq!(refusal(&refused).0, "stale");
+        let [change] = refused.1["changes"].as_array().unwrap().as_slice() else {
+            panic!("{}", refused.1);
+        };
+        assert_eq!(change["change"], made.1["change"]);
+        assert_eq!(rows(&copy).len(), round as usize + 1);
+    }
+    is_in_sync(&main, &copy, &relay);
+}
+
+/// R46: one was sent and the next one has not had its turn when the connection goes. Both are in the new
+/// file, in their order, after three seconds of silence.
+#[test]
+fn a_change_that_was_let_through_before_the_connection_went_is_in_the_new_file() {
+    let (main, copy, relay) = two();
+    let before = assigned(&copy);
+    relay.set([Rule::always(ASSIGN, Does::Loses)]);
+    let begun = Instant::now();
+    let (first, second) = thread::scope(|scope| {
+        let first = scope.spawn(|| queues(&copy, "POST", ASSIGN, &with_key(30, "first")));
+        until("it is on its way", || rows(&copy) == ["sent"]);
+        let second = scope.spawn(|| queues(&copy, "POST", ASSIGN, &with_key(12, "second")));
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(rows(&copy), ["sent"], "one at a time");
+        relay.hold();
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    let took = begun.elapsed();
+    let seconds = Duration::from_secs;
+    assert!(took > seconds(2) && took < seconds(10), "{took:?}");
+    relay.set([]);
+    assert_eq!(assigned(&copy), before + 42);
+    assert_eq!(rows(&copy), ["sent", "queued"]);
+    let changes = [&first, &second].map(|one| one["change"].as_i64().unwrap());
+    assert_eq!(changes[1], changes[0] + 1);
+    assert_eq!(copy.sync()["text"], "Offline, 2 changes queued");
+    relay.close();
+    is_in_sync(&main, &copy, &relay);
+    assert_eq!((times(&main, "first"), times(&main, "second")), (1, 1));
+}
+
+/// R2, R5: a backup has only its day for a name, so one of an `offline.db` would take the place of the one of
+/// the budget.
+#[test]
+fn a_day_alone_leaves_only_copies_of_the_budget() {
+    let (main, mut copy, relay) = two();
+    let before = copy.names("backups");
+    goes_away(&copy, &relay);
+    queues(&copy, "POST", ASSIGN, &with_key(5, "today"));
+    copy.stop();
+    copy.clock.set("2026-12-16".parse().unwrap(), 9, 0);
+    copy.start();
+    queues(&copy, "POST", ASSIGN, &with_key(6, "tomorrow"));
+    // What it does once a day is done as it starts.
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(copy.names("backups"), before);
+
+    for _ in 0..2 {
+        let (status, made) = copy.ask("POST", "/v1/admin/backups", &Value::Null);
+        assert_eq!(status, 200, "{made}");
+        let [only] = made["files"].as_array().unwrap().as_slice() else {
+            panic!("{made}");
+        };
+        assert_eq!(only["name"], "kanz-2026-12-16.db");
+        let backup = copy.file("backups/kanz-2026-12-16.db");
+        let sql = kanz_store::open_reader(&backup).unwrap();
+        let all = kanz_store::whole_after(&sql, 0).unwrap();
+        let there = main.log();
+        assert_eq!(all.len(), there.len());
+        for (one, there) in all.iter().zip(&there) {
+            assert_eq!(serde_json::to_string(one).unwrap(), *there);
+        }
+        queues(
+            &copy,
+            "POST",
+            ASSIGN,
+            &json!({"category": "Groceries", "add": 1}),
+        );
+    }
+    main.clock.set("2026-12-16".parse().unwrap(), 9, 0);
+    is_in_sync(&main, &copy, &relay);
+}
+
+/// R13, R51: a retry gets the first answer, whichever file has it and whichever is served.
+#[test]
+fn a_retry_finds_the_first_answer_in_either_file() {
+    let (main, copy, relay) = two();
+    let asks = |key: &str| copy.hear("POST", ASSIGN, &with_key(40, key));
+    let (_, of_the_budget, saved) = asks("saved");
+    assert!(saved.get("queued").is_none(), "{saved}");
+    goes_away(&copy, &relay);
+    let (_, opened, kept) = asks("kept");
+    assert_eq!(kept["queued"], true);
+    assert_ne!(opened, of_the_budget);
+
+    // Its version is none of the file that is served, and it says so.
+    let (status, of, again) = asks("saved");
+    assert_eq!((status, &again), (200, &saved));
+    let before = format!("{}-before", opened.split_once('-').unwrap().0);
+    assert_eq!(of, before);
+    assert_eq!(asks("kept"), (200, opened.clone(), kept.clone()));
+    for key in ["saved", "kept"] {
+        let refused = copy.ask("POST", ASSIGN, &with_key(41, key));
+        assert_eq!(refusal(&refused).0, "key_reused");
+    }
+
+    // The first one is saved while another one waits, so the same file is served.
+    queues(&copy, "POST", ASSIGN, &with_key(1, "last"));
+    relay.set([Rule::always(ASSIGN, Does::Waits(Duration::from_secs(1)))]);
+    relay.open();
+    copy.sync_now();
+    until("the first one is saved", || rows(&copy)[1] == "saved");
+    let (status, of, now) = asks("kept");
+    assert_eq!((status, &of), (200, &before), "{now}");
+    assert!(now.get("queued").is_none(), "{now}");
+    assert!(now["change"].as_i64() <= Some(REAL_NUMBERS_END), "{now}");
+    relay.set([]);
+    is_in_sync(&main, &copy, &relay);
+    assert_eq!(asks("kept"), (200, copy.opened(), now));
+}
+
+/// R31, R48: whoever makes a change while the queue is sent waits for nobody, and it goes to the end.
+#[test]
+fn a_change_made_while_the_queue_is_sent_goes_to_its_end() {
+    let (main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    for key in ["one", "two"] {
+        queues(&copy, "POST", ASSIGN, &with_key(1, key));
+    }
+    relay.set([Rule::always(ASSIGN, Does::Waits(Duration::from_secs(1)))]);
+    relay.open();
+    until("the first is on its way", || {
+        copy.sync()["sending"] == json!({"number": 1, "of": 2})
+    });
+    let begun = Instant::now();
+    let answer = queues(&copy, "POST", ASSIGN, &with_key(1, "three"));
+    assert!(begun.elapsed() < Duration::from_millis(900), "{answer}");
+    assert_eq!(copy.state(), "syncing");
+    relay.set([]);
+    is_in_sync(&main, &copy, &relay);
+    let made = main.get("/v1/changes?limit=3");
+    let made = made["changes"].as_array().unwrap();
+    assert!(
+        made.iter()
+            .all(|one| one["did"] == "Assigned 1.00 to Groceries")
+    );
+    assert_eq!(rows(&copy), ["saved"; 3]);
+    for key in ["one", "two", "three"] {
+        assert_eq!(times(&main, key), 1);
+    }
+    assert_eq!(asked_for(&relay, "/v1/copy/file"), 1, "only as it joined");
+}
+
+/// The main server is there and does not want this computer any more, which is as good as away. What was
+/// changed goes there once it has a new file.
+#[test]
+fn a_copy_that_was_revoked_goes_on_alone() {
+    let (main, copy, relay) = two();
+    revoke_all(&main);
+    until("it is revoked", || {
+        copy.state() == "needs_attention revoked"
+    });
+    queues(&copy, "POST", ASSIGN, &with_key(3, "alone"));
+    let sync = copy.sync();
+    assert_eq!(
+        (&sync["queued"], &sync["reason"]),
+        (&json!(1), &json!("revoked"))
+    );
+    assert_eq!(times(&main, "alone"), 0);
+    let file = main.device_for(relay.address());
+    let (status, answer) = copy.connect_with(&file, false);
+    assert_eq!(status, 200, "{answer}");
+    is_in_sync(&main, &copy, &relay);
+    assert_eq!(times(&main, "alone"), 1);
+}
+
+/// Something is in the way of `offline.db`. What was on its way is safe in the queue and its caller hears so. A
+/// new change is refused, since nothing could show it. Once it is away, all goes on.
+#[test]
+fn a_file_that_cannot_be_made_loses_nothing() {
+    let (main, copy, relay) = two();
+    let before = assigned(&copy);
+    let in_the_way = copy.file("offline.db");
+    std::fs::create_dir_all(in_the_way.join("x")).unwrap();
+    relay.set([Rule::once(ASSIGN, Does::Loses)]);
+    let told = thread::scope(|scope| {
+        let first = scope.spawn(|| copy.ask("POST", ASSIGN, &with_key(30, "sent")));
+        until("it is on its way", || rows(&copy) == ["sent"]);
+        relay.hold();
+        first.join().unwrap()
+    });
+    assert_eq!(told.0, 200, "{}", told.1);
+    assert_eq!(
+        (&told.1["queued"], &told.1["change"]),
+        (&json!(true), &Value::Null)
+    );
+    assert_eq!(told.1["did"], "Assigned 30.00 to Groceries");
+    until("it says so", || copy.state() == "needs_attention unable");
+    assert_eq!(assigned(&copy), before, "its figures are not in the budget");
+    let refused = copy.ask("POST", ASSIGN, &with_key(1, "new"));
+    assert_eq!(refusal(&refused).0, "internal", "{}", refused.1);
+    assert_eq!(rows(&copy), ["sent"]);
+
+    std::fs::remove_dir_all(&in_the_way).unwrap();
+    copy.sync_now();
+    until("it is shown", || assigned(&copy) == before + 30);
+    queues(&copy, "POST", ASSIGN, &with_key(1, "new"));
+    assert_eq!(assigned(&copy), before + 31);
+    relay.close();
+    relay.set([]);
+    is_in_sync(&main, &copy, &relay);
+    assert_eq!((times(&main, "sent"), times(&main, "new")), (1, 1));
+}
+
+/// R4, step 6: the budget is replaced by a whole one from the main server while something waits. The
+/// `offline.db` is made again from that one.
+#[test]
+fn a_budget_that_comes_again_has_what_waits() {
+    let (main, mut copy, relay) = two();
+    let before = assigned(&copy);
+    lose(&main, &copy, &relay, &with_key(30, "sent"), false);
+    queues(&copy, "POST", ASSIGN, &with_key(2, "queued"));
+    copy.stop();
+    for name in ["kanz.db", "kanz.db-wal", "kanz.db-shm"] {
+        let _ = std::fs::remove_file(copy.file(name));
+    }
+    copy.start();
+    assert_eq!(copy.ask("GET", "/v1/overview", &Value::Null).0, 503);
+    let refused = copy.ask("POST", ASSIGN, &with_key(1, "none"));
+    assert_eq!(refusal(&refused).0, "no_budget");
+    // The first one stays on its way for a while.
+    relay.set([Rule::always(ASSIGN, Does::Waits(Duration::from_secs(1)))]);
+    relay.open();
+    copy.sync_now();
+    until("the budget is here", || {
+        copy.ask("GET", "/v1/overview", &Value::Null).0 == 200
+    });
+    assert_eq!(assigned(&copy), before + 32);
+    queues(&copy, "POST", ASSIGN, &with_key(4, "last"));
+    relay.set([]);
+    is_in_sync(&main, &copy, &relay);
+    assert_eq!(assigned(&main), before + 36);
+}
+
+/// Everyone goes on while the connection comes and goes at any moment. Each change that somebody was told of
+/// is made once, and whoever was refused is told that nothing was changed.
+#[test]
+fn nothing_is_lost_while_the_connection_comes_and_goes() {
+    let (main, copy, relay) = two();
+    let before = assigned(&main);
+    let is_over = AtomicBool::new(false);
+    let writes = |who: usize| {
+        let (mut made, mut refused, mut queued) = (Vec::new(), Vec::new(), 0);
+        while !is_over.load(Ordering::Relaxed) {
+            let key = format!("{who}-{}", made.len() + refused.len());
+            let (status, answer) = copy.ask("POST", ASSIGN, &with_key(1, &key));
+            if status == 200 {
+                queued += usize::from(answer["queued"] == true);
+                made.push(key);
+            } else {
+                assert_eq!(answer["code"], "busy", "{answer}");
+                refused.push(key);
+            }
+        }
+        (made, refused, queued)
+    };
+    let all = thread::scope(|scope| {
+        let writers: Vec<_> = (0..4).map(|who| scope.spawn(move || writes(who))).collect();
+        for round in 0..12_u64 {
+            let steps: [&dyn Fn(); 3] = [&|| relay.close(), &|| relay.cut(), &|| {
+                relay.set([Rule::once(ASSIGN, Does::CutsAfter(round * 37))])
+            }];
+            steps[round as usize % 3]();
+            thread::sleep(Duration::from_millis(97 * (round % 5)));
+            relay.open();
+            if round % 4 == 0 {
+                copy.sync_now();
+            }
+            thread::sleep(Duration::from_millis(61 * (round % 7)));
+        }
+        is_over.store(true, Ordering::Relaxed);
+        writers
+            .into_iter()
+            .map(|one| one.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    relay.set([]);
+    is_in_sync(&main, &copy, &relay);
+    let mut count = 0;
+    for (made, refused, _) in &all {
+        count += made.len();
+        for key in made {
+            assert_eq!(times(&main, key), 1, "{key}");
+        }
+        for key in refused {
+            assert_eq!(times(&main, key), 0, "{key}");
+        }
+    }
+    assert_eq!(assigned(&main), before + i64::try_from(count).unwrap());
+    let queued: usize = all.iter().map(|one| one.2).sum();
+    let refused: usize = all.iter().map(|one| one.1.len()).sum();
+    eprintln!("{count} were made, {queued} of them queued, and {refused} refused");
+    assert!(queued > 0 && queued < count);
+    assert!(asked_for(&relay, LOG) > 1);
+}

@@ -10,12 +10,13 @@ use std::time::{Duration, Instant};
 
 use kanz_core::Date;
 use kanz_relay::{Does, Relay, Rule};
+use kanz_store::Numbers;
 use serde_json::{Value, json};
 
 use crate::joining::refusal;
 use crate::pc::{Pc, TOKEN, agent, hear, until};
 
-const ASSIGN: &str = "/v1/assign";
+pub const ASSIGN: &str = "/v1/assign";
 const SETUP: &str = "/v1/setup";
 const LOG: &str = "/v1/copy/log";
 
@@ -223,7 +224,7 @@ fn an_answer_that_is_cut_anywhere_is_no_matter() {
 }
 
 /// Has a change on its way when the network goes, before or after the main server has it. Two ask for it
-/// and are told that it is queued, at the same time (R13).
+/// and are told that it is queued, at the same time (R13). It is in the budget of the copy by then.
 pub fn lose(main: &Pc, copy: &Pc, relay: &Relay, add: &Value, arrives: bool) {
     let key = add["idempotency_key"].as_str().unwrap();
     if arrives {
@@ -254,12 +255,15 @@ pub fn lose(main: &Pc, copy: &Pc, relay: &Relay, add: &Value, arrives: bool) {
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["queued"], true, "{answer}");
     assert_eq!(answer["did"], "Assigned 30.00 to Groceries");
-    assert!(answer["change"].is_null(), "{answer}");
+    let change = Numbers::TEMPORARY.change;
+    assert_eq!(answer["undo"]["change"], change, "{answer}");
+    assert_eq!(copy.get("/v1/changes")["changes"][0]["id"], change);
     assert_eq!(rows(copy), ["sent"]);
 }
 
 /// The answer and the log are lost: its caller is told that it is queued, and it goes on alone. A retry
-/// an hour and a restart later gets the first answer (R13).
+/// an hour and a restart later gets the first answer (R13). The changes that are made meanwhile are sent
+/// after it (R16).
 #[test]
 fn a_change_whose_answer_never_comes_is_queued_and_saved_once() {
     for arrives in [true, false] {
@@ -269,12 +273,9 @@ fn a_change_whose_answer_never_comes_is_queued_and_saved_once() {
         let sync = copy.sync();
         assert_eq!(sync["text"], "Offline, 1 change queued", "{sync}");
         assert_eq!(sync["queued"], 1);
-        // Nothing new is taken meanwhile, and nothing of it is kept.
-        let refused = copy.ask("POST", ASSIGN, &with_key(1, "later"));
-        assert_eq!(
-            refusal(&refused).1,
-            "The main server does not answer, so nothing was changed."
-        );
+        let later = copy.ask("POST", ASSIGN, &with_key(1, "later")).1;
+        assert_eq!(later["queued"], true, "{later}");
+        assert_eq!(rows(&copy), ["sent", "queued"]);
         assert_eq!(copy.ask("POST", ASSIGN, &add).1["queued"], true);
         copy.stop();
         for pc in [&copy, &main] {
@@ -283,17 +284,22 @@ fn a_change_whose_answer_never_comes_is_queued_and_saved_once() {
         copy.start();
         assert_eq!(copy.ask("POST", ASSIGN, &add).1["queued"], true);
         relay.open();
-        assert_eq!(copy.sync_now()["text"], "Up to date");
-        until("it is saved", || rows(&copy) == ["saved"]);
-        assert_eq!(times(&main, "lost"), 1);
+        copy.sync_now();
+        until("it is up to date", || copy.sync()["text"] == "Up to date");
+        assert_eq!(rows(&copy), ["saved", "saved"]);
+        assert_eq!((times(&main, "lost"), times(&main, "later")), (1, 1));
         let (status, answer) = copy.ask("POST", ASSIGN, &add);
         assert_eq!(status, 200, "{answer}");
         assert!(answer.get("queued").is_none(), "{answer}");
         assert_eq!(answer["did"], "Assigned 30.00 to Groceries");
-        let last = log(&main).pop().unwrap();
-        assert_eq!(answer["change"], last["change"]["id"]);
-        // It was made an hour ago.
-        assert_eq!(last["made_at"], 1_797_325_920);
+        let all = log(&main);
+        let [first, second] = all.last_chunk().unwrap();
+        assert!(first["key"].as_str().unwrap().ends_with("/lost"));
+        assert_eq!(answer["change"], first["change"]["id"]);
+        for one in [first, second] {
+            // They were made an hour ago.
+            assert_eq!(one["made_at"], 1_797_325_920);
+        }
         copy.is_like(&main);
     }
 }

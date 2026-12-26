@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::cuts::asked_for;
 use crate::pc::{Pc, TOKEN, agent, until};
 
-fn revoke_all(main: &Pc) {
+pub fn revoke_all(main: &Pc) {
     for device in main.get("/v1/admin/devices")["devices"].as_array().unwrap() {
         if device["revoked"] != Value::Null {
             continue;
@@ -33,8 +33,8 @@ fn a_copy_that_was_revoked_asks_nobody_until_it_has_a_new_file() {
     assert_eq!(sync["text"], "This computer has lost its access");
     assert_eq!(
         sync["next"],
-        "Make a new file on the main server with `kanz devices add`, and connect again with it. You \
-         can look at the budget here meanwhile, and change nothing."
+        "Make a new file on the main server with `kanz devices add`, and connect again with it. What \
+         you change meanwhile is kept here."
     );
     let asked = relay.passed().len();
     std::thread::sleep(std::time::Duration::from_millis(1500));

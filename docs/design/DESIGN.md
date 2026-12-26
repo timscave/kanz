@@ -126,15 +126,16 @@ of the parts above and add none.
   lives". A main server has none, unless it was replaced.
 - The mark is a dot: pale when up to date, dark while syncing, a ring when offline, brown when
   something is asked. The words always say the same, so nothing depends on the colour.
-- Offline is normal: no colour, no notice, no question. Only "Needs attention" is brown.
+- Offline is normal: no colour, no notice, no question. Only "Needs attention" is brown. A budget file
+  here that is damaged is told in the same line with more words, since nobody has to do anything.
 - Above it is "2 conflicts" while there are some, on a main server too. It opens the list. Home counts
   them among the things to do.
 - The three lines stay at the bottom of the sidebar, and the accounts scroll behind them. So going
   offline moves nothing: one line changes its words.
 - A state is shown once it has lasted a second, so a short one does not flicker. Before the first one
   is known the place is empty.
-- A screen reader is told of offline, of needs attention, of a conflict, and of up to date after one
-  of these. It is not told of syncing.
+- A screen reader is told of offline, of a budget file that is lost meanwhile, of needs attention, of a
+  conflict, and of up to date after one of these. It is not told of syncing.
 - The notice after a change is the same when the change is queued. Only one that has no number yet says
   "Queued until the main server answers", without Undo. History has the mark "Queued"
   after its sentence, where "Undone" is, and Undo works. Its band says "The main server has not

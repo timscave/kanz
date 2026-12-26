@@ -37,6 +37,14 @@ export const SYNCS = {
   downloading: copy("syncing", "Getting the whole budget"),
   offline: copy("offline", "Offline"),
   "offline-queue": copy("offline", "Offline, 3 changes queued", { queued: 3 }),
+  "offline-lost": copy(
+    "offline",
+    "Offline, 3 changes queued, and the budget file here is damaged",
+    {
+      queued: 3,
+      next: "The budget file on this computer is damaged. The 3 changes that wait are safe, and a new file comes by itself once this computer syncs again. A whole one is kept in /home/sample/.local/share/kanz/offline.db.",
+    },
+  ),
   "older-here": asks(
     "other_format",
     "Kanz is older here than on the main server",

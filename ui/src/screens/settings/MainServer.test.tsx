@@ -133,6 +133,17 @@ test("offline says that what is changed is kept, and when it synced", async () =
   );
 });
 
+test.each([
+  ["that is shown", false, "Go on as usual: what you change is kept here until it is back."],
+  ["that is not here", true, NOTHING_HERE],
+])("offline says what became of the file of a budget %s", async (_, missing, first) => {
+  const { next, ...sync } = SYNCS["offline-lost"];
+  await open({ sync: { ...sync, next }, missing });
+  expect(said(lives())).toContain(
+    `The main server does not answer. ${first} ${next} Last synced today at 09:12.`,
+  );
+});
+
 test("a copy without a budget never says that changes are kept here", async () => {
   const { server } = await open({ sync: { ...SYNCS.offline, synced: undefined }, missing: true });
   const words = () => said(document.body) ?? "";

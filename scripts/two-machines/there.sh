@@ -515,11 +515,11 @@ is_marked_queued() { kanz log --limit 1000 --json | jq -r --arg key "$1" '[.chan
 # What is assigned to a category this month, as this machine shows it.
 assigned() { api GET "/v1/categories/$(jq -rn --arg name "$1" '$name | @uri')" | jq -r '.body.category.assigned.milli / 1000'; }
 
-# How many files in `backups` are such a one.
+# How many files in `backups` are such a one. SQLite may have written a page or two into it as it was closed.
 spoilt_ones() {
   local one many=0
   for one in "$data"/backups/*.db; do
-    if [ "$(head -c 1000 "$one")" = "$(printf 'U%.0s' $(seq 1000))" ]; then many=$((many + 1)); fi
+    if [ "$(tr -cd U <"$one" | wc -c)" -gt 10000 ]; then many=$((many + 1)); fi
   done
   echo "$many"
 }

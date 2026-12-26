@@ -9,18 +9,18 @@ use std::collections::VecDeque;
 use std::future::pending;
 use std::time::Duration;
 
-use kanz_commands::queue::{Asked, Found, Next, ThatDay, is_of_the_machine};
+use kanz_commands::queue::{Asked, Found, Main, Next, ThatDay, is_of_the_machine};
 use kanz_commands::sync::Sending;
 use kanz_core::Id;
-use kanz_ops::{Code, Problem};
+use kanz_ops::Problem;
 use kanz_store::step;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep_until};
 
 use crate::Server;
 use crate::client::{Reply, SILENCE, Trouble};
-use crate::follower::{Follower, Later, SOON, There, event_of};
-use crate::states::{Event, Side, State};
+use crate::follower::{Follower, Later, SOON, There, event_of, of_here};
+use crate::states::{Event, State};
 use crate::view;
 
 /// How long after a failure of the main server a change is sent again.
@@ -161,14 +161,17 @@ pub(crate) async fn heard(writes: &mut Writes) -> Heard {
     }
 }
 
-/// What the main server has for a clock now. Hello said it a while ago.
-fn that_day(there: &There, slept: Duration) -> ThatDay {
+/// The main server, with what it has for a clock now. Hello said it a while ago.
+fn as_of_now(there: &There, slept: Duration) -> Main {
     let since = there.said.ago(slept).as_secs();
     let days = i32::try_from(since / 86_400).unwrap_or(0);
     let today = there.hello.today;
-    ThatDay {
-        at: there.hello.at + i64::try_from(since).unwrap_or(0),
-        today: today.plus_days(days).unwrap_or(today),
+    Main {
+        joined: there.joined.clone(),
+        day: ThatDay {
+            at: there.hello.at + i64::try_from(since).unwrap_or(0),
+            today: today.plus_days(days).unwrap_or(today),
+        },
     }
 }
 
@@ -189,6 +192,10 @@ impl<S: Server> Follower<S> {
     /// Starts what has its turn. Nothing is waited for but this machine.
     pub(crate) async fn send_next(&mut self) {
         loop {
+            if self.is_unknown {
+                // It looks again in a moment.
+                return;
+            }
             match self.machine.state() {
                 None => {
                     // What was queued was made here, or set aside.
@@ -230,9 +237,12 @@ impl<S: Server> Follower<S> {
     /// The first change that the main server does not have. When there is none the copy is up to date.
     async fn next_of_the_queue(&mut self) {
         let waiting = self.server.run(|commands| commands.waiting()).await;
-        let Ok(waiting) = waiting else {
-            self.raise(Event::Silent).await;
-            return;
+        let waiting = match waiting {
+            Ok(waiting) => waiting,
+            Err(problem) => {
+                self.raise(of_here(&problem)).await;
+                return;
+            }
         };
         // It is one less, or one was made meanwhile.
         self.told = None;
@@ -272,22 +282,27 @@ impl<S: Server> Follower<S> {
         }
         self.raise(Event::Write).await;
         let slept = self.server.clock().slept();
-        let main = self.there.as_ref().map(|there| that_day(there, slept));
+        let main = self.there.as_ref().map(|there| as_of_now(there, slept));
         let asked = writer.asked.clone();
         let found = self
             .server
-            .run(move |commands| commands.queue(&asked, main));
+            .run(move |commands| commands.queue(&asked, main.as_ref()));
         match found.await {
-            Ok(Found::Answered(_)) => drop(writer.answer.send(Ok(Wrote::Again))),
-            Ok(Found::Queued(id)) => {
+            Ok(None) => {
+                // R54: it follows another one by now, or none. The change has its turn there.
+                self.writes.turn.push_front(writer);
+                self.begin_anew().await;
+            }
+            Ok(Some(Found::Answered(_))) => drop(writer.answer.send(Ok(Wrote::Again))),
+            Ok(Some(Found::Queued(id))) => {
                 let one = OnItsWay::new(id, Some(writer.asked), vec![writer.answer]);
                 self.writes.on_its_way = Some(one);
             }
             Err(problem) => {
-                let is_full = problem.code == Code::DiskFull;
+                let event = is_of_the_machine(&problem).then(|| of_here(&problem));
                 let _ = writer.answer.send(Err(problem));
-                if is_full {
-                    self.raise(Event::Full(Side::Here)).await;
+                if let Some(event) = event {
+                    self.raise(event).await;
                 }
             }
         }
@@ -301,12 +316,13 @@ impl<S: Server> Follower<S> {
         let id = one.id;
         // A caller that is gone would never hear of a refusal. It is compared like one that waited.
         let asked = one.asked.clone().filter(|_| one.somebody_waits());
-        let main = Some(that_day(there, self.server.clock().slept()));
+        let main = as_of_now(there, self.server.clock().slept());
         let next = self
             .server
-            .run(move |commands| commands.next(id, asked.as_ref(), main));
+            .run(move |commands| commands.next(id, asked.as_ref(), Some(&main)));
         match next.await {
             Ok(Next::Over) => self.over(Wrote::Over),
+            Ok(Next::Another) => self.begin_anew().await,
             Ok(Next::Send(change)) => {
                 if one.sent.is_none() {
                     one.was_heard();
@@ -316,10 +332,7 @@ impl<S: Server> Follower<S> {
                 one.step =
                     Step::Reply(Box::pin(async move { client.change(&says, *change).await }));
             }
-            Err(problem) if problem.code == Code::DiskFull => {
-                self.raise(Event::Full(Side::Here)).await;
-            }
-            Err(problem) if is_of_the_machine(&problem) => self.raise(Event::Silent).await,
+            Err(problem) if is_of_the_machine(&problem) => self.raise(of_here(&problem)).await,
             Err(problem) => self.is_refused(problem).await,
         }
     }
@@ -407,15 +420,7 @@ impl<S: Server> Follower<S> {
             Ok(false) => self.over(Wrote::Over),
             Ok(true) => self.tell_the_callers(|_| Err(problem.clone())),
             // The row stays, so nobody can say that it is over. It is sent again.
-            Err(problem) => {
-                let is_full = problem.code == Code::DiskFull;
-                let event = if is_full {
-                    Event::Full(Side::Here)
-                } else {
-                    Event::Silent
-                };
-                self.raise(event).await;
-            }
+            Err(problem) => self.raise(of_here(&problem)).await,
         }
     }
 
@@ -466,6 +471,12 @@ impl<S: Server> Follower<S> {
             .run(move |commands| Ok(view::not_now(state, view::folder_of(commands))));
         let problem = why.await.unwrap_or_else(|problem| problem);
         self.end_the_turns(&problem);
+    }
+
+    /// Nobody can say what this machine is. What is on its way stays in the queue.
+    pub(crate) fn cannot_say(&mut self, problem: &Problem) {
+        self.over(Wrote::Queued);
+        self.end_the_turns(problem);
     }
 
     fn end_the_turns(&mut self, problem: &Problem) {

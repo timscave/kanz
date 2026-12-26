@@ -304,15 +304,14 @@ fn a_machine_without_a_queue_gets_one() {
     drop((machine, store));
     let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
     queue
-        .execute_batch("DROP TABLE queue; DROP TABLE numbers; PRAGMA user_version = 1;")
+        .execute_batch("DROP TABLE queue; DROP TABLE numbers; PRAGMA user_version = 2;")
         .unwrap();
     drop(queue);
     let (machine, _store) = folder.open();
     assert_eq!(machine.standing().unwrap(), standing);
     machine.queue(&change("m/one")).unwrap();
-    let kept = folder.file("queue.db.version-1");
-    let mode = std::fs::metadata(kept).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600);
+    // R3: a copy of it would have the token of the main server.
+    assert!(!folder.file("queue.db.version-2").exists());
 }
 
 /// R24, R25.

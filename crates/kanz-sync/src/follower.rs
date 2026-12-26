@@ -395,10 +395,14 @@ impl<S: Server> Follower<S> {
     /// Reads from `queue.db` whom this machine follows, as it starts.
     async fn begin(&mut self) {
         self.let_go();
-        let Ok(holds) = self.server.run(Commands::holds).await else {
-            // The budget cannot be opened. The server tries it again, and this looks again.
-            (self.is_unknown, self.machine) = (true, Machine::main());
-            return;
+        let holds = match self.server.run(Commands::holds).await {
+            Ok(holds) => holds,
+            Err(problem) => {
+                // The budget cannot be opened. The server tries it again, and this looks again.
+                (self.is_unknown, self.machine) = (true, Machine::main());
+                self.cannot_say(&problem);
+                return;
+            }
         };
         self.is_unknown = false;
         self.machine = match holds.follows {
@@ -410,7 +414,7 @@ impl<S: Server> Follower<S> {
 
     /// Reads from `queue.db` whom this machine follows after somebody connected or disconnected, also when
     /// that failed: it may be decided all the same. Nothing that was open before is read any more.
-    async fn begin_anew(&mut self) {
+    pub(crate) async fn begin_anew(&mut self) {
         self.let_go();
         let Ok(holds) = self.server.run(Commands::holds).await else {
             (self.is_unknown, self.machine) = (true, Machine::main());

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use jiff::tz::TimeZone;
-use kanz_commands::queue::{Asked, Found, Next, ThatDay};
+use kanz_commands::queue::{Asked, Found, Main, Next, ThatDay};
 use kanz_commands::{Caller, Clock, Commands, Door, Limit, Limits, Who, operation, sample};
 use kanz_core::{Id, Money};
 use kanz_ops::{Code, Problem};
@@ -93,15 +93,31 @@ impl Two {
             _seed: seed,
         };
         two.there.add_device("Laptop", &"0".repeat(64)).unwrap();
+        two.join();
+        two
+    }
+
+    /// Makes this one a copy, with a join of its own each time.
+    fn join(&self) {
         let follows = Follows {
             main: MainServer {
                 address: "http://100.64.0.10:4765".to_owned(),
                 token: "the token of the device".to_owned(),
             },
-            last: two.here().holds().unwrap().last,
+            last: self.here().holds().unwrap().last,
         };
-        assert!(two.here().follow_main(&follows, 0, "Connected").unwrap());
-        two
+        assert!(self.here().follow_main(&follows, 0, "Connected").unwrap());
+    }
+
+    /// The main server as hello says it now.
+    fn main(&self) -> Main {
+        Main {
+            joined: self.here().holds().unwrap().joined.unwrap(),
+            day: ThatDay {
+                at: NOW,
+                today: "2026-12-15".parse().unwrap(),
+            },
+        }
     }
 
     fn here(&self) -> &Commands {
@@ -119,7 +135,7 @@ impl Two {
     }
 
     fn queued(&self, asked: &Asked) -> Id {
-        match self.here().queue(asked, None).unwrap() {
+        match self.here().queue(asked, None).unwrap().unwrap() {
             Found::Queued(id) => id,
             Found::Answered(answer) => panic!("it is answered: {}", answer.value),
         }
@@ -137,6 +153,7 @@ impl Two {
     fn send(&self, id: Id, asked: Option<&Asked>) -> Option<Result<Value, Problem>> {
         match self.here().next(id, asked, None).unwrap() {
             Next::Over => None,
+            Next::Another => panic!("it follows another one"),
             Next::Send(change) => {
                 assert_eq!(
                     self.row(id).state,
@@ -164,13 +181,14 @@ impl Two {
 
     /// All of it, as `kanz-sync` does it for a caller who waits.
     fn write(&self, asked: &Asked) -> Result<Value, Problem> {
-        let id = match self.here().queue(asked, None)? {
+        let id = match self.here().queue(asked, None)?.unwrap() {
             Found::Answered(answer) => return Ok(answer.value),
             Found::Queued(id) => id,
         };
         loop {
             let refused = match self.here().next(id, Some(asked), None) {
                 Ok(Next::Over) => break,
+                Ok(Next::Another) => panic!("it follows another one"),
                 Ok(Next::Send(_)) => match self.send(id, Some(asked)).unwrap() {
                     Ok(_) => {
                         self.bring();
@@ -352,7 +370,7 @@ fn a_retry_gets_the_first_answer() {
         .clock()
         .set("2026-12-15".parse().unwrap(), 10, 30);
     let again = two.asks("assign", input);
-    let Ok(Found::Answered(answer)) = two.here().queue(&again, None) else {
+    let Ok(Some(Found::Answered(answer))) = two.here().queue(&again, None) else {
         panic!("it was made once more");
     };
     assert_eq!(answer.value, first);
@@ -365,7 +383,7 @@ fn a_retry_gets_the_first_answer() {
     late.history = "another".into();
     assert!(matches!(
         two.here().queue(&late, None),
-        Ok(Found::Answered(_))
+        Ok(Some(Found::Answered(_)))
     ));
     late.input["idempotency_key"] = json!("new");
     assert_eq!(two.here().queue(&late, None).unwrap_err().code, Code::Stale);
@@ -847,13 +865,35 @@ fn a_main_server_makes_what_waited_when_it_was_a_copy() {
     }
 }
 
+/// R54: what hello said is of the join it was asked for. By the next one this machine may follow another
+/// main server.
+#[test]
+fn a_change_goes_only_to_the_main_server_that_is_followed_now() {
+    let two = Two::new();
+    let before = two.main();
+    let asks = |add| two.asks("assign", json!({"category": "Groceries", "add": add}));
+    let Ok(Some(Found::Queued(id))) = two.here().queue(&asks(1), Some(&before)) else {
+        panic!("it is not queued");
+    };
+    two.join();
+    let late = two.here().next(id, Some(&asks(1)), Some(&before)).unwrap();
+    assert!(matches!(late, Next::Another));
+    assert_eq!(two.row(id).state, RowState::Queued, "nobody has it");
+    assert!(two.here().queue(&asks(2), Some(&before)).unwrap().is_none());
+    assert_eq!(two.waits().queued, 1);
+
+    // It is the same budget, so what waited goes to the main server of now.
+    let next = two.here().next(id, None, Some(&two.main())).unwrap();
+    assert!(matches!(next, Next::Send(_)));
+    let now = two.main();
+    two.here().leave_main("Disconnected").unwrap();
+    assert!(two.here().queue(&asks(3), Some(&now)).unwrap().is_none());
+    assert_eq!(two.waits().queued, 0, "it is made here (R43)");
+}
+
 /// R19.
 #[test]
 fn a_clock_that_is_wrong_is_put_right_before_a_change_is_sent() {
-    let main = ThatDay {
-        at: NOW,
-        today: "2026-12-15".parse().unwrap(),
-    };
     for (day, becomes) in [
         // The clock is behind: it was not made before the last version here.
         ("1970-01-02", None),
@@ -866,7 +906,7 @@ fn a_clock_that_is_wrong_is_put_right_before_a_change_is_sent() {
         two.bring();
         two.here().clock().set(day.parse().unwrap(), 9, 0);
         let asks = two.asks("assign", json!({"category": "Groceries", "add": 1}));
-        let Ok(Found::Queued(id)) = two.here().queue(&asks, Some(main)) else {
+        let Ok(Some(Found::Queued(id))) = two.here().queue(&asks, Some(&two.main())) else {
             panic!("it is not queued");
         };
         let row = two.row(id);

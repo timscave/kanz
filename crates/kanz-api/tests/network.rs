@@ -466,31 +466,80 @@ fn a_device_gets_in_whichever_file_is_served() {
     assert_eq!(all(tokens), [401, 200, 401, 200]);
 }
 
+/// Whether a write that comes now waits for a swap. This one is refused for its body as soon as it has its
+/// turn, so nothing is done. `time` is how long it may take when it does not wait.
+fn a_write_waits_for_a_swap(server: &Server, time: Duration) -> bool {
+    let mut write = server.connect(another(), server.here());
+    let what = request("POST", "/v1/assign", Some(&bearer(TOKEN)), "[1]");
+    write.write_all(what.as_bytes()).unwrap();
+    // What asks for no file never waits, so a server that is slow is not taken for one.
+    let health = request("GET", "/health", None, "");
+    let asked = server.connect(another(), server.here());
+    assert_eq!(last_answer(asked, &health).0, 200);
+    write.set_read_timeout(Some(time)).unwrap();
+    write.peek(&mut [0]).is_err()
+}
+
+/// Waits until a swap waits for the write that was there before it. False when it did not wait: the
+/// write had no turn yet.
+fn waits_its_turn<T>(server: &Server, swap: &thread::ScopedJoinHandle<'_, T>) -> bool {
+    let start = Instant::now();
+    while !swap.is_finished() {
+        if a_write_waits_for_a_swap(server, SECOND * 2) {
+            return true;
+        }
+        assert!(start.elapsed() < SECOND * 20, "no write waits for the swap");
+    }
+    false
+}
+
+/// Nothing shows from outside when a write has its turn. So `round` gets a time for that, and says
+/// whether it was enough for the swap to come second.
+fn with_a_swap_that_comes_second(round: impl Fn(Duration) -> bool) {
+    let times = [SECOND / 5, SECOND, SECOND * 5, SECOND * 15];
+    let is_done = times.into_iter().any(round);
+    assert!(is_done, "a swap does not wait for the write before it");
+}
+
 #[test]
 fn a_device_that_is_let_in_while_a_swap_waits_gets_in_after_it() {
+    with_a_swap_that_comes_second(lets_in_while_a_swap_waits);
+}
+
+fn lets_in_while_a_swap_waits(time: Duration) -> bool {
     let server = Server::with_the_sample();
     let (network, _) = server.open_to_devices();
     let next = Arc::new(sample::seed(&server.place("next.db"), TimeZone::UTC).unwrap());
     let token = new_device_token();
     let body = json!({"name": "Laptop", "token_hash": token_hash(&token)});
-    thread::scope(|scope| {
+    let comes_second = thread::scope(|scope| {
         // The owner's request has its turn already, and the swap is ready for the change.
         let busy = server.commands.machine();
         let adds = scope.spawn(|| server.send("POST", "/v1/admin/devices", &body));
-        thread::sleep(SECOND / 5);
+        thread::sleep(time);
+        assert!(
+            !a_write_waits_for_a_swap(&server, SECOND * 20),
+            "there is none yet"
+        );
         let swap = scope.spawn(|| server.swap(next));
-        thread::sleep(SECOND / 2);
-        assert!(!adds.is_finished() && !swap.is_finished());
+        let comes_second = waits_its_turn(&server, &swap);
+        assert!(!adds.is_finished());
         drop(busy);
         adds.join().unwrap();
         swap.join().unwrap().unwrap();
+        comes_second
     });
     assert_eq!(asks(&server, network, &token), 200);
+    comes_second
 }
 
 /// A write that waits for a swap has one place, and needs no other for the look at its token after it.
 #[test]
 fn every_write_that_waits_for_a_swap_is_made() {
+    with_a_swap_that_comes_second(makes_every_write_that_waits);
+}
+
+fn makes_every_write_that_waits(time: Duration) -> bool {
     let server = Server::with_the_sample();
     let (network, _) = server.open_to_devices();
     // A copy, since a write that does not name its file is refused on another budget (R49).
@@ -500,13 +549,19 @@ fn every_write_that_waits_for_a_swap_is_made() {
     let before = next.budget().version;
     let body = json!({"category": "Fuel", "add": 1});
     let tokens = ["Laptop", "Desk"].map(|name| device(&server.commands, name).1);
-    thread::scope(|scope| {
+    let comes_second = thread::scope(|scope| {
         // The owner's write has its turn and the swap waits for it.
         let busy = server.commands.store();
         let owners = scope.spawn(|| server.send("POST", "/v1/assign", &body));
-        thread::sleep(SECOND / 5);
+        thread::sleep(time);
+        assert!(
+            !a_write_waits_for_a_swap(&server, SECOND * 20),
+            "there is none yet"
+        );
         let swap = scope.spawn(|| server.swap(Arc::clone(&next)));
-        thread::sleep(SECOND / 2);
+        if !waits_its_turn(&server, &swap) {
+            return false;
+        }
         // As many as all devices may have at once, and as one of them may.
         let writes: Vec<_> = (0..16)
             .map(|number| {
@@ -516,6 +571,7 @@ fn every_write_that_waits_for_a_swap_is_made() {
                 scope.spawn(move || last_answer(server.connect(another(), network), &write))
             })
             .collect();
+        // None of them gets by.
         thread::sleep(SECOND / 2);
         assert!(!swap.is_finished() && writes.iter().all(|one| !one.is_finished()));
         drop(busy);
@@ -525,8 +581,12 @@ fn every_write_that_waits_for_a_swap_is_made() {
             let (status, said) = one.join().unwrap();
             assert_eq!(status, 200, "{said}");
         }
+        true
     });
-    assert_eq!(next.budget().version, before + 16);
+    if comes_second {
+        assert_eq!(next.budget().version, before + 16);
+    }
+    comes_second
 }
 
 /// A read whose body comes after a swap. Nothing else would refuse it: what is asked again once a write
@@ -538,14 +598,8 @@ fn a_read_that_a_swap_overtakes_is_not_for_a_revoked_app() {
     let script = server.commands.connect("Script", "token").unwrap();
     let get = request("GET", "/v1/overview", Some(&bearer(&script.token)), "{}");
     let (head, body) = get.split_at(get.len() - 2);
-    let (mut stays, mut goes) = (
-        Open(server.connect(another(), server.here())),
-        Open(server.connect(another(), server.here())),
-    );
-    for one in [&mut stays, &mut goes] {
-        one.0.write_all(head.as_bytes()).unwrap();
-    }
-    thread::sleep(SECOND / 5);
+    let [mut stays, mut goes] =
+        [(); 2].map(|()| Open(let_in(&server, another(), server.here(), head)));
     server.swap(next).unwrap();
     assert_eq!(stays.ask(body), Some(200));
     let path = format!("/v1/admin/connections/{}", script.id);
@@ -674,28 +728,26 @@ fn the_look_at_a_token_has_a_place_too() {
     thread::scope(|scope| {
         let busy = server.commands.machine();
         let (tell, told) = std::sync::mpsc::channel();
-        for _ in 0..20 {
-            let (server, get, tell) = (&server, &gets[0], tell.clone());
-            scope.spawn(move || {
-                let mut open = Open(server.connect(another(), network));
-                let status = open.ask(get);
-                let ended = status == Some(503) && open.closes_in() < SECOND;
-                tell.send((status, ended)).unwrap();
-            });
-        }
         let next = || told.recv_timeout(SECOND * 15).unwrap();
-        for _ in 0..12 {
-            assert_eq!(next(), (Some(503), true), "it waits, or stays open");
+        // The first one has 8 places. That takes none from the other one, which has 8 as well.
+        for get in &gets {
+            for _ in 0..20 {
+                let (server, tell) = (&server, tell.clone());
+                scope.spawn(move || {
+                    let mut open = Open(server.connect(another(), network));
+                    let status = open.ask(get);
+                    let ended = status == Some(503) && open.closes_in() < SECOND;
+                    tell.send((status, ended)).unwrap();
+                });
+            }
+            for _ in 0..12 {
+                assert_eq!(next(), (Some(503), true), "it waits, or stays open");
+            }
         }
-        // The other one waits like the 8 that have a place, and is not refused.
-        let desk = scope.spawn(|| last_answer(server.connect(another(), network), &gets[1]).0);
-        thread::sleep(SECOND / 5);
-        assert!(!desk.is_finished());
         drop(busy);
-        for _ in 0..8 {
+        for _ in 0..16 {
             assert_eq!(next(), (Some(200), false));
         }
-        assert_eq!(desk.join().unwrap(), 200);
     });
 }
 
@@ -717,29 +769,44 @@ fn a_write_that_waits_is_not_made_once_its_sender_is_revoked() {
         assert_eq!(asks(), Some(200));
         let body = json!({"category": "Fuel", "add": 1}).to_string();
         let write = request("POST", "/v1/assign", Some(&bearer(&token)), &body);
+        let (head, _) = write.split_at(write.len() - body.len());
         let before = server.commands.budget().version;
         thread::scope(|scope| {
             // A long write has the budget.
             let busy = server.commands.store();
-            // As many as one device may have at once.
-            let writes: Vec<_> = (0..8)
-                .map(|_| {
-                    let mut stream = server.connect(from, at);
-                    stream.write_all(write.as_bytes()).unwrap();
-                    stream
-                })
-                .collect();
-            thread::sleep(SECOND / 5);
+            // As many as one device may have at once. Each was let in.
+            let writes = if kind == "device" {
+                take_every_place(&server, from, at, (head, &body))
+            } else {
+                let mut writes: Vec<_> = (0..8).map(|_| let_in(&server, from, at, head)).collect();
+                for one in &mut writes {
+                    one.write_all(body.as_bytes()).unwrap();
+                }
+                writes
+            };
             let owner = scope.spawn(|| {
                 let path = format!("/v1/admin/{revoke}/{id}");
                 server.send("DELETE", &path, &Value::Null);
             });
+            let start = Instant::now();
+            loop {
+                match asks() {
+                    Some(401) => break,
+                    // Until it is revoked. A device has no place left.
+                    Some(503) if kind == "device" => {}
+                    Some(200) if kind != "device" => {}
+                    // It was revoked before it had its answer, and its connection is closed then.
+                    None if kind == "device" => {}
+                    other => panic!("a {kind} is told {other:?}"),
+                }
+                assert!(
+                    start.elapsed() < SECOND * 20,
+                    "a {kind} is not out while the budget is busy"
+                );
+                thread::sleep(SECOND / 100);
+            }
+            // Time for it to be over, which it may not be.
             thread::sleep(SECOND / 5);
-            assert_eq!(
-                asks(),
-                Some(401),
-                "a {kind} is out while the budget is busy"
-            );
             assert!(
                 !owner.is_finished(),
                 "the write that runs may be of a {kind}"
@@ -747,6 +814,7 @@ fn a_write_that_waits_is_not_made_once_its_sender_is_revoked() {
             drop(busy);
             owner.join().unwrap();
             for mut one in writes {
+                one.set_nonblocking(false).unwrap();
                 let mut said = [0; 12];
                 match one.read(&mut said).unwrap_or(0) {
                     // Its connection was closed when it was revoked.
@@ -1105,12 +1173,11 @@ fn a_server_that_stops_does_not_wait_for_the_network() {
     half.write_all(b"POST /v1/undo HTTP/1.1\r\nauthorization: ")
         .unwrap();
     // A device that sent half of what it wants to write.
-    let mut writes = server.connect(another(), network);
     let whole = request("POST", "/v1/undo", Some(&bearer(&token)), &" ".repeat(500));
-    writes
-        .write_all(&whole.as_bytes()[..whole.len() - 100])
-        .unwrap();
-    thread::sleep(SECOND / 5);
+    let (head, body) = whole.split_at(whole.len() - 500);
+    // It is let in, so the server has those that came before it too.
+    let mut writes = let_in(&server, another(), network, head);
+    writes.write_all(&body.as_bytes()[..400]).unwrap();
     let start = Instant::now();
     server.stop();
     assert!(stream.closes_in() < SECOND);

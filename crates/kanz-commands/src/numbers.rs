@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use kanz_core::Id;
-use kanz_ops::{Code, Problem};
 use kanz_store::{Numbers, REAL_NUMBERS_END};
 use serde_json::Value;
 
@@ -230,50 +229,10 @@ pub fn temporary_numbers(operation: &Operation, input: &Value) -> BTreeSet<Id> {
     found
 }
 
-/// Temporary numbers that have no real one yet. An input that has one is not sent.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NoRealNumber(pub BTreeSet<Id>);
-
-impl From<NoRealNumber> for Problem {
-    fn from(NoRealNumber(numbers): NoRealNumber) -> Self {
-        let numbers: Vec<_> = numbers.iter().map(Id::to_string).collect();
-        let one = if numbers.len() == 1 {
-            "number"
-        } else {
-            "numbers"
-        };
-        Self::new(
-            Code::NotFound,
-            format!(
-                "The main server does not know what this is about: the {one} {} was given here and \
-                 has no real one yet.",
-                numbers.join(", ")
-            ),
-        )
-    }
-}
-
-/// An input with the real number in the place of each temporary one. `real` has them by the
-/// temporary ones. The input itself stays as it is, for the queue to keep.
-pub fn renumber(
-    operation: &Operation,
-    input: &Value,
-    real: &BTreeMap<Id, Id>,
-) -> Result<Value, NoRealNumber> {
-    let mut real = real.clone();
-    real.retain(|_, real| Numbered::temporary(*real).is_none());
-    let (input, left) = replace(operation, input.clone(), &real);
-    if left.is_empty() {
-        Ok(input)
-    } else {
-        Err(NoRealNumber(left))
-    }
-}
-
 /// An input with the numbers that `known` has in the place of temporary ones, and the temporary ones that
 /// it does not have. Those stay as they are, and so does one of the wrong kind: the number of a change in
 /// the place of a record is about nothing.
-pub(crate) fn replace(
+pub fn renumber(
     operation: &Operation,
     mut input: Value,
     known: &BTreeMap<Id, Id>,

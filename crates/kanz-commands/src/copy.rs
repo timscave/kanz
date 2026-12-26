@@ -204,7 +204,8 @@ impl Commands {
             return Err(crate::error::full());
         }
         let standing = self.standing()?;
-        let (version, known) = self.reading(|reading| {
+        // Nobody can have the version of an `offline.db`.
+        let (version, known) = self.confirmed().reading(|reading| {
             let known = match last {
                 Some(last) => begins_with(reading.sql, last)?,
                 None => true,

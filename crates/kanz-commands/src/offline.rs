@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use crate::commands::{Caller, Way, Worked, Write, held, to_value};
 use crate::error::not_queued;
-use crate::numbers::{replace, temporary_numbers};
+use crate::numbers::{renumber, temporary_numbers};
 use crate::queue::{as_json, is_of_the_machine, no_main_server, unreadable};
 use crate::{Answered, Commands, Envelope, Now, Operation, problem};
 
@@ -446,7 +446,7 @@ impl Commands {
         if known.is_empty() {
             return Ok(input);
         }
-        Ok(replace(operation, input, &known).0)
+        Ok(renumber(operation, input, &known).0)
     }
 
     /// What a row asks, with the numbers that the file here has (R21). `here` has the temporary ones that
@@ -465,7 +465,7 @@ impl Commands {
             temporary.into_iter().partition(|id| here.contains(id));
         let mut known = self.real_numbers(others)?;
         known.extend(here.into_iter().map(|id| (id, id)));
-        let (input, left) = replace(operation, input, &known);
+        let (input, left) = renumber(operation, input, &known);
         Ok(left.is_empty().then_some((operation, input)))
     }
 

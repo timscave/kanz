@@ -53,7 +53,7 @@ pub use log::{
     ChangeDetail, ChangeList, ChangeMonth, ChangeView, Choice, ChoiceView, ExplainInput, Explained,
     GetChangeInput, ListChangesInput, Part, RedoInput, UndoInput,
 };
-pub use numbers::{NoRealNumber, Numbered, fields_with_numbers, renumber, temporary_numbers};
+pub use numbers::{Numbered, fields_with_numbers, renumber, temporary_numbers};
 pub use registry::{ALL, Operation, Run, operation};
 pub use token::{is_device_token, new_device_token, new_token, token_hash};
 pub use transactions::{FindTransactionsInput, Found, Show};

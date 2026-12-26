@@ -82,6 +82,19 @@ fn is_another_history(folder: &Path) -> bool {
     had.peek().is_none() || !had.all(has)
 }
 
+/// Each change that is in no budget of a machine, or that lost its numbers, and whether it has its input.
+fn in_the_list(queue: &Connection) -> Vec<(End, bool)> {
+    let says = "SELECT key, id, why, input IS NOT NULL FROM queue WHERE state = 'conflict'
+         OR (state = 'dropped' AND why = 'unreadable' AND problem IS NULL)";
+    let mut rows = queue.prepare(says).unwrap();
+    let rows = rows.query_map([], |row| {
+        let why: Option<String> = row.get(2)?;
+        let end: End = (row.get(0)?, row.get(1)?, Why::of(why.as_deref()));
+        Ok((end, row.get::<_, bool>(3)?))
+    });
+    rows.unwrap().map(Result::unwrap).collect()
+}
+
 /// What a machine has in its list since its history was replaced, and what is wrong about that. `known` are the
 /// ends that were looked at before. It is held against the two budget files, as they were just before.
 pub fn of_another_history(
@@ -90,20 +103,13 @@ pub fn of_another_history(
     known: &mut BTreeSet<End>,
 ) -> (Vec<(String, Why)>, Option<String>) {
     let sql = open_reader(&folder.join("queue.db")).unwrap();
-    let says = "SELECT key, id, why, input IS NOT NULL FROM queue WHERE state = 'conflict'
-         OR (state = 'dropped' AND why = 'unreadable' AND problem IS NULL)";
-    let mut rows = sql.prepare(says).unwrap();
-    let rows = rows.query_map([], |row| {
-        let why: Option<String> = row.get(2)?;
-        let end: End = (row.get(0)?, row.get(1)?, Why::of(why.as_deref()));
-        Ok((end, row.get::<_, bool>(3)?))
-    });
-    let rows: Vec<_> = rows.unwrap().map(Result::unwrap).collect();
+    let rows = in_the_list(&sql);
     let mut wrong = None;
     let mut new = Vec::new();
     let is_restored = had.came == Came::Backup;
     for ((key, id, why), has_input) in rows {
-        if !known.insert((key.clone(), id, why)) {
+        let end = (key.clone(), id, why);
+        if !known.insert(end.clone()) || had.aside.contains(&end) {
             continue;
         }
         let what = match why {
@@ -210,6 +216,8 @@ pub struct Had {
     pub there: BTreeSet<String>,
     /// Whether the file here can be read and has the last version that the machine knew of.
     pub says_what_was_meant: bool,
+    /// What was in its list already.
+    pub aside: BTreeSet<End>,
     pub is_copy: bool,
     /// When that was.
     pub at: Option<u32>,
@@ -239,6 +247,15 @@ pub fn what_is_replaced(folder: &Path, is_restored: bool) -> Had {
             (true, false) if is_another_history(folder) => Came::Another,
             (true, false) => Came::Same,
         },
+        aside: open_reader(&machine).map_or_else(
+            |_| BTreeSet::new(),
+            |queue| {
+                in_the_list(&queue)
+                    .into_iter()
+                    .map(|(end, _)| end)
+                    .collect()
+            },
+        ),
         there: keys(&new, made),
         says_what_was_meant: budget.exists()
             && log_of(&budget)

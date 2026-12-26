@@ -354,11 +354,13 @@ fn asks(asked: &About, there: &There) -> Problem {
         }
         There::Has(_) => {
             "There can be one main server. To make it this computer all the same, run `kanz promote --yes \
-             --even-if-it-answers`. The other one stops then, and what only it has stays there."
+             --even-if-it-answers`. The other one stops then. What only it has comes into its list of \
+             conflicts once you connect it to this one."
         }
         There::Other(_) => {
             "To make this computer the main server all the same, run `kanz promote --yes \
-             --even-if-it-answers`. What only the other one has stays there."
+             --even-if-it-answers`. What only the other one has comes into its list of conflicts once \
+             you connect it to this one."
         }
     };
     Problem::new(
@@ -462,8 +464,7 @@ fn of_the_main_server(old_address: Option<&str>, old: Option<Old>) -> Vec<String
             .to_owned(),
         "For each other computer, make a file here with `kanz devices add <name> --to <file>`, bring it \
          there, and run `kanz connect <file>`. The files of the old main server do not work here. What waits \
-         on such a computer is sent to this one. When it had changes that are not here, it asks you first, \
-         and what waits there stays in its list of conflicts."
+         on such a computer is sent to this one. Changes that are not here come into its list of conflicts."
             .to_owned(),
     ];
     if let Some(address) = old_address {
@@ -488,7 +489,7 @@ fn of_the_main_server(old_address: Option<&str>, old: Option<Old>) -> Vec<String
             Some(Old::NotToldYet | Old::TookItBack) | None => format!(
                 "The old main server at {address} does not know it yet. This computer tells it once it \
                  answers, and it stops then. Change nothing there before. To go on using it, connect it like \
-                 the others."
+                 the others: what only it has comes into its list of conflicts."
             ),
         });
     } else {

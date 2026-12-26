@@ -13,10 +13,10 @@ use crate::admin::Moment;
 use crate::commands::{Role, held, said};
 use crate::{Commands, problem};
 
-/// How many changes of the log are written together at most. Nobody else gets the budget meanwhile. To work
-/// one out takes about an eighth of a millisecond, so 64 of them take less than a single wait for a slow
-/// disk, and the budget is hardly held longer than for one. A copy takes in about a thousand a second that
-/// way, and an import on the main server saves less than a hundred.
+/// How many changes of the log are written together at most. Nobody else gets the budget meanwhile. With a small
+/// budget all of them are worked out in less than a single wait for a slow disk. With 30 000 transactions each
+/// took about half a millisecond, and 64 of them 37 ms, on a computer that was busy (#228). A copy takes in many
+/// hundreds a second that way, and an import on the main server saves less than a hundred.
 pub const TOGETHER: usize = 64;
 
 /// What this machine has, for a main server to be compared with.

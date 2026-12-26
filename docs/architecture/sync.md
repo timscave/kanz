@@ -949,6 +949,11 @@ finds what only it has.
   here is written at once, and so is one with temporary numbers, since what comes after it needs the real
   ones (R21).
 
+  Whatever sets a change aside or lets others go (R29) reads the rows of the file, so what was put off is
+  written before that, in the same turn. Otherwise a change that is saved could be set aside with another one.
+  When that write fails, nothing else of it is done. When the one after a tenth of a second fails, it is tried
+  again with the next change, or as the server stops.
+
   When a copy last had everything (`synced_at`) is written with it. It is for the eye alone.
 - **R15. The log, never the answer.** What the main server answers to a write is not applied to
   anything. The caller's answer is read from `kanz.db`, by the key, once the log has brought it.

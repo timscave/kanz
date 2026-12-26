@@ -166,7 +166,9 @@ fn a_row_that_nothing_needs_is_over_before_the_file_has_it() {
     machine.queue_as_sent(&change("m/sent")).unwrap();
     add("m/queued");
     machine
-        .set_aside(add("m/aside"), Why::Changed, r#"{"code":"stale"}"#)
+        .set_aside(add("m/aside"), Why::Changed, r#"{"code":"stale"}"#, &|_| {
+            BTreeSet::new()
+        })
         .unwrap();
     machine.had_nothing_to_do(add("m/nothing"), 5).unwrap();
     let in_the_file = |key: &str| {
@@ -192,20 +194,20 @@ fn a_row_that_nothing_needs_is_over_before_the_file_has_it() {
         assert_eq!(in_the_file(key), "sent");
     }
     assert_eq!(queued(), 1);
-    // The one is written on its own, and the other one with what was put off.
-    assert!(
-        machine
-            .is_over(store.connection(), "m/first", 850, 9)
-            .unwrap()
-    );
-    assert_eq!((queued(), &*in_the_file("m/first")), (1, "saved"));
-    assert_eq!(in_the_file("m/sent"), "sent");
     machine.catch_up().unwrap();
-    assert_eq!((queued(), &*in_the_file("m/sent")), (1, "saved"));
+    for key in ["m/first", "m/sent"] {
+        assert_eq!((queued(), &*in_the_file(key)), (1, "saved"));
+    }
     assert_eq!(
         state(&machine, "m/sent"),
         (RowState::Saved, Some(851), false)
     );
+    // What is written at once has the others written before it.
+    machine.queue_as_sent(&change("m/last")).unwrap();
+    assert!(machine.is_over_soon("m/last", 852, 9).unwrap());
+    let released = machine.is_over(store.connection(), "m/queued", 853, 9);
+    assert_eq!(released.unwrap(), Some(Vec::new()));
+    assert_eq!((queued(), &*in_the_file("m/last")), (0, "saved"));
     machine.catch_up().unwrap();
 }
 

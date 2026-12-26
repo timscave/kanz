@@ -4,14 +4,17 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use kanz_commands::conflicts::Keep;
 use kanz_commands::queue::{Begun, Found, Next};
 use kanz_commands::{Caller, Door, Who};
 use kanz_core::Id;
+use kanz_ops::Code;
 use kanz_store::{Numbers, RowState};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+use crate::conflicts::{CHANGED, SAVED, title};
 use crate::{LAPTOP, NOW, Two, log, open};
 
 /// The rows as the file has them: the state, the version and whether the input is still there.
@@ -31,8 +34,8 @@ fn row(state: RowState, version: Option<u64>) -> (String, Option<i64>, bool) {
 
 impl Two {
     /// Has a change begin, as `kanz-sync` does for one that has its turn.
-    fn begins(&self, input: Value) -> Id {
-        let asks = self.asks("assign", input);
+    fn begins(&self, name: &str, input: Value) -> Id {
+        let asks = self.asks(name, input);
         match self.here().begin(&asks, None).unwrap().unwrap() {
             Begun::Sends(id, change) => {
                 assert_eq!(change.based_on, self.here().budget().version);
@@ -72,7 +75,7 @@ fn once() -> Value {
 #[test]
 fn a_change_that_goes_at_once_is_sent_from_the_start() {
     let two = Two::new();
-    let id = two.begins(once());
+    let id = two.begins("assign", once());
     assert_eq!(in_the_file(&two.file()), [row(RowState::Sent, None)]);
     assert_eq!(two.row(id).state, RowState::Sent);
     // A retry finds it, and so does whoever begins it once more.
@@ -110,7 +113,7 @@ fn a_change_that_goes_at_once_is_sent_from_the_start() {
 #[test]
 fn a_row_is_over_for_everybody_before_the_file_says_so() {
     let two = Two::new();
-    let id = two.begins(once());
+    let id = two.begins("assign", once());
     let there = two.send(id, None).unwrap().unwrap();
     two.bring();
     assert_eq!(in_the_file(&two.file()), [row(RowState::Sent, None)]);
@@ -134,7 +137,6 @@ fn a_row_is_over_for_everybody_before_the_file_says_so() {
         machine.keys_without_a_version().unwrap(),
         Vec::<String>::new()
     );
-    assert!(machine.sent_itself(key).unwrap());
     drop(machine);
     let answer = two.here().answer(id, false, true).unwrap().unwrap();
     assert_eq!(answer.value["change"], there["change"]);
@@ -156,7 +158,7 @@ fn a_row_is_over_for_everybody_before_the_file_says_so() {
 #[test]
 fn what_cannot_be_written_now_stays_put_off() {
     let two = Two::new();
-    let id = two.begins(once());
+    let id = two.begins("assign", once());
     two.send(id, None).unwrap().unwrap();
     two.bring();
     let sql = Connection::open(two.file().with_file_name("queue.db")).unwrap();
@@ -169,7 +171,7 @@ fn what_cannot_be_written_now_stays_put_off() {
         assert_eq!(two.row(id).state, RowState::Saved);
     }
     sql.execute_batch("DROP TRIGGER full").unwrap();
-    let second = two.begins(json!({"category": "Groceries", "add": 6}));
+    let second = two.begins("assign", json!({"category": "Groceries", "add": 6}));
     two.send(second, None).unwrap().unwrap();
     two.bring();
     two.here().machine().catch_up().unwrap();
@@ -192,7 +194,7 @@ fn a_computer_that_stops_while_several_come_has_its_own_change_once() {
         let mut two = Two::new();
         let before = two.here().budget().version;
         // The main server gets it when it has some others, as when an answer was `stale` on its way.
-        let id = two.begins(once());
+        let id = two.begins("assign", once());
         for add in 1..=3 {
             two.there("assign", json!({"category": "Groceries", "add": add}));
             if add == 2 {
@@ -274,7 +276,7 @@ fn what_was_put_off_is_written_before_the_machine_becomes_another() {
     ];
     for (what, does) in becomes {
         let mut two = Two::new();
-        let id = two.begins(once());
+        let id = two.begins("assign", once());
         let version = two.send(id, None).unwrap().unwrap()["version"].as_u64();
         two.bring();
         does(&two);
@@ -317,4 +319,44 @@ fn a_row_that_something_may_need_is_written_at_once() {
     two.bring();
     let version = there["version"].as_u64();
     assert_eq!(in_the_file(&two.file()), [row(RowState::Saved, version)]);
+}
+
+/// R14, R29: a change is saved and its row does not say so yet. Others change the same record after it, and a
+/// person comes back to an older change of it that they had left out. The one that is saved is no conflict.
+#[test]
+fn a_change_that_is_saved_is_no_conflict_whatever_comes_after_it() {
+    let mut two = Two::new();
+    two.away();
+    let taxi = two.transaction("Taxi");
+    let left_out = two.adds("edit_transaction", title(taxi, "Cab"));
+    two.there("edit_transaction", title(taxi, "Minicab"));
+    two.away_again();
+    assert_eq!(two.is(left_out), CHANGED);
+    two.keeps_theirs(left_out);
+    two.back();
+    let before = two.here().budget().version;
+
+    let id = two.begins("edit_transaction", title(taxi, "Van"));
+    two.send(id, None).unwrap().unwrap();
+    two.bring();
+    two.there("edit_transaction", title(taxi, "Bus"));
+    two.bring();
+    let is_put_off = |two: &Two| in_the_file(&two.file()).contains(&row(RowState::Sent, None));
+    assert!(is_put_off(&two));
+    assert_eq!((two.is(id), two.list()), (SAVED, Vec::new()));
+
+    // They have the list from before in front of them, so they are asked again.
+    let refused = two.settles(left_out, Keep::Mine, Some(before));
+    assert_eq!(refused.unwrap_err().code, Code::Stale);
+    assert!(!is_put_off(&two), "it is written first");
+    for _ in 0..2 {
+        assert_eq!((two.is(left_out), two.is(id)), (CHANGED, SAVED));
+        assert_eq!(two.waits().conflicts, 1);
+        let [only] = &two.list()[..] else {
+            panic!("one is asked about")
+        };
+        assert_eq!(only.conflict, left_out);
+        two.start_again();
+    }
+    two.are_the_same();
 }

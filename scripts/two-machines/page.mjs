@@ -54,7 +54,51 @@ async function settings(text, name) {
   await picture(`${name}-settings`);
 }
 
+/** Opens a conflict by its number, as its line in the list does. */
+async function open(conflict) {
+  await go(`/conflicts?open=${conflict}`);
+  await page.locator(".band").getByRole("heading", { level: 2 }).waitFor();
+}
+
+const toSettle = (count) => (count > 0 ? `${count} to settle` : "Nothing to settle");
+let left = 0;
+
 const steps = {
+  /** That the page has the list that a command gave, in the same words. */
+  async conflicts(list, name) {
+    const { conflicts } = JSON.parse(readFileSync(list, "utf8"));
+    left = conflicts.length;
+    await go("/conflicts");
+    await page.getByRole("main").getByText(toSettle(left)).first().waitFor();
+    await page.getByRole("link", { name: `${left} conflict${left === 1 ? "" : "s"}` }).waitFor();
+    await picture(`${name}-list`);
+    for (const one of conflicts) {
+      await open(one.conflict);
+      const says = [one.message, one.next, one.mine.did, one.mine.leaves, one.theirs_leaves];
+      says.push(one.cannot_keep, ...one.theirs.map(({ did }) => did));
+      says.push(...one.with.flatMap(({ did, then }) => [did, then]));
+      for (const text of says.filter(Boolean)) {
+        await page.locator(".band").getByText(text).first().waitFor();
+      }
+      for (const keep of ["mine", "theirs"]) {
+        const button = page.locator(".band").getByRole("button", { name: `Keep ${keep}` });
+        assert.equal(await button.count(), one.choices.includes(keep) ? 1 : 0, `Keep ${keep}`);
+      }
+    }
+    await picture(`${name}-open`);
+  },
+  async settle(conflict, keep) {
+    await open(conflict);
+    // A click right after the band is drawn may have been meant for another one, so it takes none.
+    await page.waitForTimeout(900);
+    await page.locator(".band").getByRole("button", { name: `Keep ${keep}` }).click();
+    left -= 1;
+    await page.getByRole("main").getByText(toSettle(left)).first().waitFor();
+    // The notice has the way back.
+    const back = keep === "mine" ? "Undo" : "Keep mine after all";
+    await page.locator(".notice").getByRole("button", { name: back }).waitFor();
+    await picture(`settled-${conflict}-${keep}`);
+  },
   async connected() {
     await go("/history");
     await status("Up to date");
@@ -105,11 +149,12 @@ const steps = {
 
 for await (const line of createInterface({ input: process.stdin })) {
   if (line === "end") break;
+  const [name, ...given] = line.split(" ");
   try {
-    await steps[line]();
+    await steps[name](...given);
     console.log(`done ${line}`);
   } catch (error) {
-    await picture(`wrong-${line}`).catch(() => {});
+    await picture(`wrong-${name}`).catch(() => {});
     console.log(
       `WRONG ${line}: ${String(error).replaceAll(token, "(the token)").replaceAll("\n", " ")}`,
     );

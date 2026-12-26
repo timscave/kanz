@@ -1932,6 +1932,9 @@ a person runs it.
 | `t15` | The disk of the copy is full, connected and alone, and then the one of the main server. The real disk is left alone: `crates/kanz/tests/files/faults.c` answers for it |
 | `t16`, `t17` | An older version on both, with changes that wait. The copy is updated first, or the main server. `OLDER` says where the older `kanz` is |
 | `t18` | The page in a browser on the copy, while the main server is off and after it is back. The pictures of the notice, History and Settings are for somebody to look at |
+| `t19` | The connection is cut again while the queue is being sent, in three ways: the rest stays queued, in its order, and a new change goes behind it |
+| `t20` | Conflicts are settled on the copy: in the page, by command, over MCP and at the API, both ways, connected and with the main server away. Every door has the same list. Also another mind, an old list, and somebody who was quicker |
+| `t21` | The same on a main server: a copy that left with its conflicts |
 
 **After each case** both budget files are compared row by row, with the stamps, then both Histories as
 `kanz log` has them, and `kanz check` on both. The changes are made at the app's API, with `kanz mcp` and

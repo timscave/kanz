@@ -342,6 +342,84 @@ change() {
 }
 told() { jq -r .told <<<"$said"; }
 
+# Opens the page of the server on a machine in the Chromium of this computer, and keeps it open. The other
+# machine is reached through ssh. The pictures stay in FOLDER/pictures.
+open_page() {
+  local who="$1" url
+  [ -d ui/node_modules/playwright-core ] || skip "ui/node_modules is not there: npm ci --prefix ui"
+  pictures="$HOME/$folder/pictures/$run"
+  mkdir -p "$pictures"
+  on "$who" where_it_is >"$work/server.json"
+  url="$(jq -r .url "$work/server.json")"
+  if [ "$(name_of "$who")" != here ]; then
+    ssh -O forward -o ControlPath="$work/$who.ssh" -L "${url##*:}:127.0.0.1:${url##*:}" "$(name_of "$who")"
+  fi
+  curl -sf -m 5 "$url/" 2>/dev/null | grep '/assets/' >/dev/null ||
+    skip "this kanz has no page in it: npm run build --prefix ui, and then build it"
+  rm -f "$work/page.in"
+  mkfifo "$work/page.in"
+  node scripts/two-machines/page.mjs "$work/server.json" "$pictures" <>"$work/page.in" >"$work/page.out" 2>&1 &
+  page=$!
+  steps=0
+}
+
+# One step in the page. It is over when the page says so.
+step() {
+  steps=$((steps + 1))
+  echo "$*" >"$work/page.in"
+  until_it_says 60 "$steps" grep -c '^\(done\|WRONG\)' "$work/page.out"
+  ! grep '^WRONG' "$work/page.out" >/dev/null || fail "$(cat "$work/page.out")"
+}
+
+close_page() {
+  echo end >"$work/page.in"
+  wait "$page"
+}
+
+# Has both change the same transactions while they are apart: `make_conflicts name 4` leaves 4 conflicts on
+# the copy. Number 1 has a later change that needs it. In `records` are the transactions, in their order.
+make_conflicts() {
+  local name="$1" many="$2" number
+  records=()
+  for number in $(seq "$many"); do
+    change "$name-base-$number" api add_transaction
+    is "what was told" "$(told)" saved
+    records+=("$(jq -r .record <<<"$said")")
+  done
+  tell close
+  until_it_says 15 offline sync .state
+  for number in $(seq "$many"); do
+    said="$(on main change api edit_transaction "$name-there-$number" $((20 + number)) "${records[$((number - 1))]}")"
+    is "what was told there" "$(told)" saved
+    said="$(on copy change "${doors[$((number % 3))]}" edit_transaction "$name-here-$number" $((40 + number)) "${records[$((number - 1))]}")"
+    is "what was told here" "$(told)" queued
+  done
+  said="$(on copy change api edit_transaction "$name-later-1" 60 "${records[0]}")"
+  is "what was told here" "$(told)" queued
+  tell open
+  until_it_says 60 yes is_level
+  is "how many are set aside" "$(on copy conflicts api | jq '.conflicts | length')" "$many"
+}
+
+# The number of the conflict that a change with this key is.
+number_of() { on copy read_file queue.db "SELECT id FROM queue WHERE key LIKE '%/$1'"; }
+
+# That every door of a machine has one and the same list, in the same words. It is in $work/list then.
+the_same_list() {
+  local who="$1" door text one
+  on "$who" conflicts api >"$work/list"
+  for door in mcp cli; do
+    on "$who" conflicts "$door" >"$work/list.$door"
+    cmp -s "$work/list" "$work/list.$door" || fail "the list at $door is another one: $(diff "$work/list" "$work/list.$door" | head -c 2000)"
+  done
+  # What a person reads in a terminal has each sentence of it. Lines are broken nowhere.
+  on "$who" kanz conflicts list >"$work/list.text"
+  while IFS= read -r one; do
+    grep -qF -- "$one" "$work/list.text" || fail "kanz conflicts list does not say \"$one\""
+  done < <(jq -r '.conflicts[] | .short, .message, .next, .mine.did, .mine.leaves, .theirs_leaves, .theirs[].did, .cannot_keep,
+    (.with[] | .did, .then) | select(. != null)' "$work/list")
+}
+
 log_is_open() { [ "$(on main passed /v1/copy/log)" -ge 1 ] && echo yes; }
 
 # Makes a change on the copy that the main server saves, while nothing of it comes back: the log is late

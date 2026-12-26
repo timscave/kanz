@@ -524,6 +524,50 @@ spoilt_ones() {
   echo "$many"
 }
 
+# The keys that begin so, in the order in which their changes were saved here.
+order_of() {
+  read_file kanz.db "SELECT substr(idempotency_key, instr(idempotency_key, '/') + 1) AS key FROM applications
+    WHERE key LIKE '$1%' ORDER BY version"
+}
+
+# What a transaction costs, in the budget of the main server and in no other one.
+cost_of() { read_file kanz.db "SELECT -amount / 1000 FROM transactions WHERE id = $1"; }
+
+# --- conflicts ---
+
+# The list as this door has it. An assistant is told which texts are from outside, and nobody else is.
+conflicts() {
+  case "$1" in
+    api) api GET /v1/sync/conflicts | jq '.body' ;;
+    mcp) mcp list_conflicts '{}' | jq '.result.structuredContent' ;;
+    cli) kanz conflicts list --json ;;
+  esac | jq -cS 'del(.text_from_outside)'
+}
+
+# Settles one at a door, and says what its caller was told.
+settle() {
+  local door="$1" conflict="$2" keep="$3" based_on="${4:-null}" answer
+  case "$door" in
+    api)
+      answer="$(api POST "/v1/sync/conflicts/$conflict" "{\"keep\": \"$keep\", \"based_on\": $based_on}")"
+      jq -c 'if .status == 200 then .body else {no: .body} end' <<<"$answer"
+      ;;
+    mcp)
+      answer="$(mcp settle_conflict "{\"conflict\": $conflict, \"keep\": \"$keep\", \"based_on\": $based_on}")"
+      jq -c 'if .result.isError == true then {no: (.result.content[0].text | fromjson)} else .result.structuredContent end' <<<"$answer"
+      ;;
+    cli)
+      local -a on=()
+      [ "$based_on" = null ] || on=(--based-on "$based_on")
+      if answer="$(kanz conflicts settle "$conflict" --keep "$keep" "${on[@]}" --json 2>"$run/settle")"; then
+        jq -c . <<<"$answer"
+      else
+        jq -c '{no: .}' "$run/settle"
+      fi
+      ;;
+  esac | jq -c 'del(.text_from_outside, .no.text_from_outside?)'
+}
+
 # --- what a copy says ----------------------------------------------------------------------------
 
 # Follows the event stream and keeps what `event: sync` says, with the moment it came.

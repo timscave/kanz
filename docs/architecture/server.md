@@ -181,6 +181,10 @@ a query hold only text, so the schema of the operation says which are numbers. `
 the month it is, in the place of `{month}`. A read answers with
 its result. A write answers with the result all writes share.
 
+A body of more than 2 MB is refused with 413 and a problem like any other, at both addresses. The rest of
+it is read and thrown away, up to 64 MB: a client that still sends when its connection is closed would
+not get to the answer, and would send the same again.
+
 The owner's token has no limits. A client that holds it says which door it is with the header
 `Kanz-Door: cli` or `mcp`, for the change log; without it, it is the app. A copy says every door, of the
 one who made the change there. A connected app has a token

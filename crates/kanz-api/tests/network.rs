@@ -1174,3 +1174,56 @@ fn only_the_owner_is_told_why_the_budget_cannot_be_opened() {
         assert!(begun.elapsed() < Duration::from_millis(250), "{token:?}");
     }
 }
+
+/// A body that nobody takes is refused like anything else, and its connection carries the next request.
+/// What is after the limit is read too: a client that still sends would not get to the answer.
+#[test]
+fn a_body_that_is_too_large_is_refused_in_words() {
+    let server = Server::with_the_sample();
+    let (network, _open) = server.open_to_devices();
+    let (_, of_a_device) = device(&server.commands, "Laptop");
+    let here = TcpStream::connect(server.here()).unwrap();
+    let there = server.connect(Ipv4Addr::LOCALHOST, network);
+    let title = |length: usize| {
+        json!({"amount": 5, "account": "Cash", "title": "x".repeat(length)}).to_string()
+    };
+    for (mut stream, token) in [(here, TOKEN), (there, of_a_device.as_str())] {
+        let authorization = format!("Bearer {token}");
+        let sends = |body: &str| {
+            let post = "/v1/transactions";
+            request("POST", post, Some(&authorization), body)
+        };
+        for length in [2 << 20, 5 << 20] {
+            stream.write_all(sends(&title(length)).as_bytes()).unwrap();
+            let (head, refusal) = next_answer(&mut stream);
+            assert!(head.starts_with("HTTP/1.1 413 "), "{head}");
+            assert!(head.contains("\r\nkanz-opened: "), "{head}");
+            assert_eq!(
+                refusal,
+                json!({
+                    "code": "invalid_input",
+                    "message": "This change is larger than the main server takes.",
+                    "next": "Make it shorter, or make it in parts.",
+                })
+            );
+        }
+        stream.write_all(sends(&title(5)).as_bytes()).unwrap();
+        let (head, made) = next_answer(&mut stream);
+        assert!(head.starts_with("HTTP/1.1 200 "), "{head} {made}");
+    }
+}
+
+/// The head and the body of one answer, on a connection that goes on.
+fn next_answer(stream: &mut TcpStream) -> (String, Value) {
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        stream.read_exact(&mut byte).unwrap();
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8(head).unwrap();
+    let length = head.split("content-length: ").nth(1).unwrap();
+    let mut body = vec![0; length.split("\r\n").next().unwrap().parse().unwrap()];
+    stream.read_exact(&mut body).unwrap();
+    (head, serde_json::from_slice(&body).unwrap())
+}

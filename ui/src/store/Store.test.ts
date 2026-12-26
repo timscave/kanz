@@ -1,5 +1,6 @@
 // @vitest-environment node
 
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import budget from "../mock/recorded/budget.json";
 import { Network } from "../test/Network";
@@ -7,6 +8,8 @@ import { mockModule } from "../test/page";
 import { Rules } from "./rules";
 import { Store } from "./Store";
 import { type Follower, httpServer, type Reply, route, type Server, withMonth } from "./server";
+
+const CRATES = `${import.meta.dirname}/../../../crates`;
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => {
@@ -343,8 +346,6 @@ test("a write that a copy has queued is told, and hides no change of somebody el
   const basedOn = store.seen();
   const sent = store.run("assign", { category: "Groceries", amount: 90 });
   expect(shown()).not.toEqual(before);
-  // An Undo that was pressed before the answer has no change to name.
-  store.notice()?.undo?.();
   network.queue(0, "Changed what is assigned to Groceries to 90.00");
   await step("answer");
   expect(store.waiting()).toBe(0);
@@ -363,6 +364,55 @@ test("a write that a copy has queued is told, and hides no change of somebody el
   const form = store.run("assign", { category: "Groceries", amount: 5 }, { basedOn });
   await step("arrive", "answer");
   expect((await form).problem).toMatchObject({ code: "stale" });
+});
+
+test("an Undo pressed before a write was queued is not lost without a word", async () => {
+  const { network, store, step } = await openBeforeReplaced();
+  for (const press of [() => store.notice()?.undo?.(), () => store.undo()]) {
+    store.run("assign", { category: "Groceries", amount: 90 });
+    press();
+    network.queue(0, "Changed what is assigned to Groceries to 90.00");
+    await step("answer");
+    expect(store.waiting()).toBe(0);
+    // The change is made all the same, so it does not say that nothing was saved.
+    expect(store.notice()).toMatchObject({
+      text: "The change is still queued, so it cannot be taken back yet. Do it in History once the main server has answered.",
+      refused: true,
+      undo: undefined,
+    });
+  }
+});
+
+test("a queued write that was made on the budget here has its number, and is told and undone as ever", async () => {
+  const { network, store, step } = await openBeforeReplaced();
+  const sent = store.run("assign", { category: "Groceries", amount: 90 });
+  network.arrive(0);
+  network.queued(0);
+  await step("answer");
+  const { result } = await sent;
+  expect(result).toMatchObject({ queued: true, change: expect.any(Number) });
+  expect(store.notice()).toMatchObject({ text: result?.did, refused: false });
+  const undo = vi.spyOn(network, "call");
+  store.notice()?.undo?.();
+  await step("arrive", "answer");
+  expect(undo.mock.calls[0]?.[1]).toMatchObject({ change: result?.change });
+  expect(store.notice()?.refused).toBe(false);
+});
+
+test("a change that is larger than the main server takes is refused in its own words", async () => {
+  const { network, store, step } = await openBeforeReplaced();
+  const [message, next] = [
+    "This change is larger than the main server takes.",
+    "Make it shorter, or make it in parts.",
+  ];
+  const server = readFileSync(`${CRATES}/kanz-commands/src/copy.rs`, "utf8");
+  for (const one of [message, next]) expect(server).toContain(`"${one}"`);
+  const before = store.read("get_category", { category: "Groceries" });
+  store.run("assign", { category: "Groceries", amount: 90 });
+  network.refuse(0, { code: "invalid_input", message, next });
+  await step("answer");
+  expect(store.notice()).toMatchObject({ text: `${message} ${next}`, refused: true });
+  expect(store.read("get_category", { category: "Groceries" })).toEqual(before);
 });
 
 test("a list of another history is gone at once, and one of the same stays meanwhile (R52)", async () => {

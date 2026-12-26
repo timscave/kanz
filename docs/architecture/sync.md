@@ -649,7 +649,7 @@ What it adds has temporary numbers from [#119](https://github.com/timscave/kanz/
 the copy knows later too (R22). Until then it has none: `record`, and the `id` of a new account or
 category in `effect`, are null. The next free number here can be another record's by the time the
 change is saved. `list_changes` has the same field on a change whose latest version is a temporary
-one.
+one. Interest never has it, since it is not sent.
 
 ### `list_conflicts`
 

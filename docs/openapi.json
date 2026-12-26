@@ -816,6 +816,10 @@
             ],
             "description": "The day it was made, when it was saved here on another one."
           },
+          "queued": {
+            "description": "Whether what was last done with it is not on the main server yet.",
+            "type": "boolean"
+          },
           "reason": {
             "description": "Why, when a reason was given.",
             "type": [

@@ -163,10 +163,11 @@ export const OWN_CHANGES = refused(
   "needs_choice",
 );
 
-/** What is asked before another budget goes, with what waits in it. */
-export function choiceOf({ queued, conflicts }: SyncView): Problem {
-  const here =
-    "This computer has another budget: 6 accounts and 668 changes, last changed today at 09:12.";
+/** What is asked before another budget goes, with what waits for it. Its file may be missing. */
+export function choiceOf({ queued, conflicts }: SyncView, isHere = true): Problem {
+  const here = isHere
+    ? "This computer has another budget: 6 accounts and 668 changes, last changed today at 09:12."
+    : "This computer has another budget, and the file of it is missing or damaged.";
   const kept = "The one that is here is kept in `backups/`";
   const replace = "connect with `replace`.";
   if (queued + conflicts === 0) {
@@ -177,9 +178,17 @@ export function choiceOf({ queued, conflicts }: SyncView): Problem {
     queued > 0 && `${many(queued, "change")} ${queued === 1 ? "is" : "are"} queued`,
     conflicts > 0 && `${many(conflicts, "conflict")} ${conflicts === 1 ? "is" : "are"} not settled`,
   ].filter(Boolean);
+  const isOne = queued + conflicts === 1;
+  const leaves = isOne ? "it is never sent and leaves" : "they are never sent and leave";
+  const them = isOne ? "it" : "them";
+  const changes = queued === 1 ? "change" : many(queued, "change");
+  const first =
+    queued > 0 ? `To have the ${changes} in this budget first, keep it and disconnect. ` : "";
   return refused(
-    `${here} ${waiting.join(" and ")}. If you replace the budget, they are never sent and leave the list.`,
-    `To have the ${many(queued, "change")} in this budget first, keep it and disconnect. To replace it, ${replace} ${kept}, without them.`,
+    `${here} ${waiting.join(" and ")}. If you replace the budget, ${leaves} the list.`,
+    isHere
+      ? `${first}To replace it, ${replace} ${kept}, without ${them}.`
+      : `To keep ${them}, let this computer get its budget from its own main server again first: sync now. To replace the budget, ${replace} The list is kept in \`backups/\`.`,
     "needs_choice",
   );
 }

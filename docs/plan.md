@@ -140,7 +140,11 @@ What is said of a change on a copy:
 
 | When | Where | What |
 |---|---|---|
-| It is in the queue, and the main server has not answered | The notice in the app, without Undo, and the first line of the command | Queued until the main server answers: Assigned 25.00 to Groceries |
+| It is in the queue, and the main server has not answered. It has no number yet | The notice in the app, without Undo, and the first line of the command | Queued until the main server answers: Assigned 25.00 to Groceries |
+| Undo was pressed in the app before it was known that the change is only queued | The notice | The change is still queued, so it cannot be taken back yet. Do it in History once the main server has answered. |
+| It is in the queue and was made on the budget here, so it has a number. From #119 on | The notice in the app, with Undo | The same as for any change: Assigned 25.00 to Groceries |
+| The same | Its line in History, and what a screen reader says after it | Queued. The main server has not confirmed it yet. The line shows the first word |
+| The same | Its band in History | Queued. It is saved on this computer. The main server has not confirmed it yet. |
 | The main server is not there. Until #119 | The refusal | The main server does not answer, so nothing was changed. Try again once it does. `kanz sync status` says how it is. |
 | The copy needs attention. Until #119 | The refusal | The disk of this computer is full, so nothing was changed. With the `next` of that reason |
 | Kanz is told to stop before the change had its turn | The refusal | Kanz stops, so nothing was changed. Make the change again once it runs. |
@@ -223,7 +227,7 @@ The refusals of `disconnect_main`:
 
 | When | `message` | `next` |
 |---|---|---|
-| `needs_choice`: changes are queued | 3 changes are still queued. | To make them in the budget here and send them no more, disconnect with `even_if_queued`. One that does not fit comes up under Conflicts. |
+| `needs_choice`: changes are queued | 3 changes are still queued. | To make them in the budget here and send them no more, disconnect with `even_if_queued`. One that does not fit is set aside. |
 | `no_budget`: no budget here that can be read | The budget is not on this computer yet, so it cannot go on by itself. | Disconnect once the budget is here. |
 
 The refusals of any other write that come from syncing:

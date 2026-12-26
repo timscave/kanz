@@ -109,12 +109,21 @@ on the screen, and the page adds only those of Settings, which are in
 - A connect goes on when its form is closed, and is in the store until it ends: `Joining`. The form
   tells a refusal while it is open, and the notice does when it is not. What was asked goes with the
   form. A refused disconnect is told the same way.
+- What is asked before a budget is replaced comes from the server, so its counts are right also when the
+  page has not heard of them. The page shows `message`, and of `next` only how to keep what is here: the
+  rest is for a terminal. When the file of the budget is missing or damaged the form has other words,
+  since only the list of what waits can be kept.
 - An answer to one of these is left out when the stream said something newer meanwhile.
 - A connect that ends with `internal`, or without an answer, may be done all the same. The server
   answers nothing while a budget that is decided is not in its place. So `get_sync` is asked until it
   answers, and that says how it ended. Nobody can connect again before.
 - A connect may bring another history. The notice then says that this computer is connected and where
-  the budget before is kept, in the place of "The budget was replaced by another one."
+  the budget before is kept, and the list of what waited for it, in the place of "The budget was
+  replaced by another one."
+- A write that is only in the queue is answered with `queued` and without `change` or `record`. The
+  budget here is without it until the stream brings it, so its notice has no Undo, and a form that opens
+  what it made only closes. An Undo that was pressed before that answer is refused with words of its own.
+  One with `queued` and a `change` was made on the budget here, and is like any other.
 
 ### The hooks
 
@@ -194,11 +203,12 @@ The same store, with `mock/MockServer.ts` in the place of HTTP. Writes are plann
 rules, so they are real, and are gone when the page is loaded again. The answers that need the file
 are recorded from the real operations on the sample budget, on 2026-12-15. A write changes one thing
 in them: a change of History that is undone or redone says so. One transaction, asked by its number,
-is found in any recorded list.
+is found in any recorded list. While the sample is a copy with a queue, the last changes of History are
+the queued ones.
 
 `mock/syncing.ts` has every state and every reason of following a main server, with a name each. A test
 holds their words to the table in the plan. `?sync=revoked&queued=3&conflicts=2` opens the sample in
-one. In the form, the name of the file says what comes of a connect: `/media/usb/laptop.kanz` works,
+one, and `&missing` leaves out the file of its budget. In the form, the name of the file says what comes of a connect: `/media/usb/laptop.kanz` works,
 `other.kanz` is of another budget, `changed.kanz` of the same one without what was changed here, `slow.kanz` takes 20 seconds, and `no-answer.kanz`, `revoked.kanz`
 and the other names in `REFUSALS` are refused.
 
@@ -343,6 +353,12 @@ letter by letter.
   says what Undo or Redo does, and `choices` what each choice does when later changes need this one.
 - A change that came from another device on a later day has `made`, which says when it was made. Its
   line has it after the sentence.
+- A change with `queued` has "Queued" at the end of its line, and its name for a screen reader ends with a
+  sentence. The band has the words for as long as it is open: once the main server has the change they
+  are hidden and keep their room, so nothing moves.
+- A queued change gets another number once it is saved. `get_change` still finds it under the old one,
+  which the address keeps. The band stays, and the list selects the number that came back. A line with
+  the focus that is drawn anew under another number keeps it: `VirtualList` sees to that.
 - Undo or Redo of the frame, right after a write of the page, waits for the answer to that write and then
   names its change. It is based on that write, and what somebody else did elsewhere just before does
   not refuse it. A second Undo in the same moment names no change, and may be refused for that.

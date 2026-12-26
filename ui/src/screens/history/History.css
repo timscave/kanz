@@ -24,6 +24,8 @@
   margin-left: 10px;
   font-size: 14px;
   font-style: normal;
+  font-weight: 400;
+  color: var(--slate);
 }
 .change-time {
   font-size: 14.5px;
@@ -37,6 +39,9 @@
 .change-none {
   grid-column: 1 / -1;
   min-height: 134px;
+}
+.change-confirmed {
+  visibility: hidden;
 }
 .change-later {
   min-width: 0;

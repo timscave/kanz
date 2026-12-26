@@ -44,14 +44,16 @@ export class Follows {
     if (!name) return { problem: NOT_A_FILE };
     if (name in REFUSALS) return { problem: REFUSALS[name as keyof typeof REFUSALS] };
     const isOther = name === "other" || name === "changed";
-    if (isOther && !replaces) {
-      return { problem: name === "other" ? choiceOf(this.#view) : OWN_CHANGES };
-    }
     const { queued, conflicts } = this.#view;
     const hasQueue = name === "other" && queued + conflicts > 0;
+    // What is lost cannot be kept, and is no reason to ask. What waits for it is one.
+    if (isOther && !replaces && (this.isHere || hasQueue)) {
+      return { problem: name === "other" ? choiceOf(this.#view, this.isHere) : OWN_CHANGES };
+    }
     this.is(SYNCS.connected);
     const did = "Connected to the main server. This computer has a copy of its budget.";
-    const kept = isOther ? KEPT : null;
+    const kept = isOther && this.isHere ? KEPT : null;
+    this.isHere = true;
     return { result: { did, kept, kept_queue: hasQueue ? KEPT_QUEUE : null, sync: this.#view } };
   }
 
@@ -71,7 +73,10 @@ export class Follows {
         problem: {
           code: "needs_choice",
           message: `${queued} ${queued === 1 ? "change is" : "changes are"} still queued.`,
-          next: "To make them in the budget here and send them no more, disconnect with `even_if_queued`. One that does not fit comes up under Conflicts.",
+          next:
+            queued === 1
+              ? "To make it in the budget here and send it no more, disconnect with `even_if_queued`. If it does not fit, it is set aside."
+              : "To make them in the budget here and send them no more, disconnect with `even_if_queued`. One that does not fit is set aside.",
         },
       };
     }

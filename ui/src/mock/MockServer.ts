@@ -31,9 +31,6 @@ const isAdmin = (name: Operation): name is OfTheFile => ROUTES[name].path.starts
 const isSync = (name: Operation): name is keyof Syncs =>
   /^\/v1\/sync(\/|$)/.test(ROUTES[name].path);
 
-/** It never changes to another file. */
-const OPENED = "sample-1";
-
 const LISTS: Readonly<Record<string, string>> = {
   find_transactions: "transactions",
   list_changes: "changes",
@@ -53,7 +50,8 @@ function asked(name: string, input: Input): string {
 /**
  * In place of `kanz serve`: the sample budget in memory. Writes are planned and applied by the same
  * rules, and nothing is kept. The reads that need the file have the answers that were recorded, so
- * they do not change with a write. Only what is undone and redone shows in the changes.
+ * they do not change with a write. Only what is undone and redone shows in the changes, and what is
+ * queued: on a copy the last changes are.
  */
 export class MockServer implements Server {
   readonly #rules: Rules;
@@ -63,6 +61,12 @@ export class MockServer implements Server {
   readonly follows = new Follows(() => this.#tellSync());
   /** In place of the dialog of the desktop window. Taken away, the page is in a browser. */
   chooseFile: Server["chooseFile"] = async () => "/media/usb/laptop.kanz";
+  /**
+   * How many of the last changes are queued. All of them are until the queue is empty, as on a copy,
+   * which goes back to the file of the confirmed budget only then.
+   */
+  #queued = 0;
+  #file = 1;
   /** The changes of History that were undone or redone since. */
   readonly #undone = new Map<number, boolean>();
   readonly #followers = new Set<{ after: number; readonly follower: Follower }>();
@@ -73,8 +77,12 @@ export class MockServer implements Server {
     rules.must({ stand_in: { open: sample } });
   }
 
+  get #opened() {
+    return `sample-${this.#file}`;
+  }
+
   readonly snapshot = async (): Promise<Loaded> => ({
-    opened: OPENED,
+    opened: this.#opened,
     start: new TextEncoder().encode(JSON.stringify(this.#rules.must({ stand_in: "start" }))),
   });
 
@@ -97,7 +105,7 @@ export class MockServer implements Server {
     if (name === "connect_main" && String(input.file).endsWith("/slow.kanz")) {
       await new Promise((done) => setTimeout(done, 20_000));
     }
-    return { ...this.#answer(name, input), opened: OPENED };
+    return { ...this.#answer(name, input), opened: this.#opened };
   };
 
   #answer(name: Operation, input: Input): Reply {
@@ -153,9 +161,11 @@ export class MockServer implements Server {
 
   /** A recorded answer, with the changes in it undone or redone as they are now. */
   #marked(answer: unknown): unknown {
-    if (this.#undone.size === 0) return answer;
-    const mark = (one: ChangeView): ChangeView => {
-      const undone = this.#undone.get(one.id);
+    if (this.#undone.size === 0 && this.#queued === 0) return answer;
+    const waits = this.#waiting();
+    const mark = (change: ChangeView): ChangeView => {
+      const undone = this.#undone.get(change.id);
+      const one = waits.has(change.id) ? { ...change, queued: true } : change;
       return undone === undefined ? one : { ...one, undone, can_undo: !undone, can_redo: undone };
     };
     if (hasField<ChangeList>(answer, "changes")) {
@@ -176,6 +186,13 @@ export class MockServer implements Server {
     return answer;
   }
 
+  /** The changes that are queued. What the budget did by itself never is. */
+  #waiting(): ReadonlySet<number> {
+    const all = this.#recorded.get(asked("list_changes", {})) as ChangeList | undefined;
+    const own = (all?.changes ?? []).filter((one) => !one.automatic);
+    return new Set(own.slice(0, this.#queued).map((one) => one.id));
+  }
+
   /** One transaction, from the first recorded list that has it. */
   #transaction(id: number): Found | undefined {
     for (const answer of this.#recorded.values()) {
@@ -188,7 +205,15 @@ export class MockServer implements Server {
   }
 
   #tellSync() {
-    for (const { follower } of this.#followers) follower.sync(this.follows.view);
+    const { role, queued } = this.follows.view;
+    const now = role === "copy" && queued > 0 ? Math.max(this.#queued, queued) : 0;
+    const isAnother = now !== this.#queued;
+    this.#queued = now;
+    if (isAnother) this.#file += 1;
+    for (const { follower } of [...this.#followers]) {
+      follower.sync(this.follows.view);
+      if (isAnother) follower.restart();
+    }
   }
 
   #publish() {

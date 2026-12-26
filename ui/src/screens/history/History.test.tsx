@@ -1,7 +1,8 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import type { ChangeView } from "../../api/generated";
+import { SYNCS } from "../../mock/syncing";
 import { openApp } from "../../test/page";
 
 const MOVED = "Moved 300.00";
@@ -148,4 +149,93 @@ test("a change that was made on another day says so", async () => {
   const [first] = await rows();
   expect(first?.getAttribute("aria-label")).toMatch(/, Today at \d\d:\d\d\. Made Sun 13 Dec$/);
   expect((await lines()).getAllByText(/^Made /)).toHaveLength(1);
+});
+
+const NOT_CONFIRMED = "The main server has not confirmed it yet.";
+const labels = async () => (await rows()).map((one) => one.getAttribute("aria-label") ?? "");
+
+test("a queued change has a mark and a sentence, and both go once the main server has it", async () => {
+  const { server } = await openApp("/history");
+  await waitFor(async () => expect((await rows()).length).toBeGreaterThan(20));
+  const before = await labels();
+  expect(before.join()).not.toContain("Queued");
+
+  act(() => server.follows.is(SYNCS["offline-queue"]));
+  await waitFor(async () => expect((await lines()).getAllByText("Queued")).toHaveLength(3));
+  expect(await labels()).toEqual(
+    before.map((one, at) => (at < 3 ? `${one}. Queued. ${NOT_CONFIRMED}` : one)),
+  );
+  // While they are sent, none of them is confirmed here before all are.
+  act(() => server.follows.is(SYNCS.sending));
+  expect((await lines()).getAllByText("Queued")).toHaveLength(3);
+
+  act(() => server.follows.is(SYNCS.connected));
+  await waitFor(async () => expect((await lines()).queryByText("Queued")).toBeNull());
+  expect(await labels()).toEqual(before);
+});
+
+test("the mark is the last thing of its line, so nothing takes its place", async () => {
+  const user = userEvent.setup();
+  const { server } = await openApp("/history");
+  act(() => server.follows.is(SYNCS["offline-queue"]));
+  await user.click(await screen.findByRole("button", { name: new RegExp(`^Undo: ${MOVED}`) }));
+  await (await lines()).findByRole("button", { name: new RegExp(`^Redo: ${MOVED}`) });
+  const row = (await rows()).find((one) => one.getAttribute("aria-label")?.startsWith(MOVED));
+  expect(row?.getAttribute("aria-label")).toMatch(/, undone, Today at .*\. Queued\. The main/);
+  const did = row?.parentElement?.querySelector(".change-did");
+  expect([...(did?.querySelectorAll("i") ?? [])].map((one) => one.textContent)).toEqual([
+    "Undone",
+    "Queued",
+  ]);
+});
+
+test("the band of a queued change says so, can undo it, and keeps the room of the words", async () => {
+  const user = userEvent.setup();
+  const { server } = await openApp("/history?open=667");
+  act(() => server.follows.is(SYNCS["offline-queue"]));
+  const words = `Queued. It is saved on this computer. ${NOT_CONFIRMED}`;
+  const said = await screen.findByText(words);
+  await user.click(screen.getByRole("button", { name: "Undo this change" }));
+  await screen.findByRole("button", { name: "Redo this change" });
+
+  act(() => server.follows.is(SYNCS.connected));
+  await waitFor(() => expect(said.closest(".change-confirmed")).not.toBeNull());
+  expect(screen.getByText(words)).toBe(said);
+});
+
+test("a change that was confirmed never had those words", async () => {
+  const { server } = await openApp("/history?open=653");
+  act(() => server.follows.is(SYNCS["offline-queue"]));
+  await waitFor(async () => expect((await lines()).getAllByText("Queued")).toHaveLength(3));
+  await band(/^Added .* Pizzeria Roma/);
+  expect(screen.queryByText(/It is saved on this computer/)).toBeNull();
+});
+
+test("a queued change that gets its real number stays open, selected and in the focus", async () => {
+  const { server, router } = await openApp("/history");
+  const HERE = 1_000_667;
+  let isSaved = false;
+  // As a copy does: it knows the number from before, and answers with the one of now.
+  const answers = server.call;
+  vi.spyOn(server, "call").mockImplementation(async (name, input) => {
+    const reply = await answers(name, input.change === HERE ? { ...input, change: 667 } : input);
+    if (isSaved || !reply.result) return reply;
+    return JSON.parse(JSON.stringify(reply).replaceAll('"id":667,', `"id":${HERE},`));
+  });
+  act(() => server.follows.is(SYNCS["offline-queue"]));
+  await waitFor(async () => expect((await lines()).getAllByText("Queued")).toHaveLength(3));
+  await act(() => router.navigate(`/history?open=${HERE}`));
+  const open = await band(new RegExp(`^${MOVED}`));
+  const current = () => document.querySelector("[data-row][aria-current]");
+  await waitFor(() => expect(current()?.getAttribute("aria-label")).toMatch(/^Moved 300/));
+  const before = current() as HTMLElement;
+  act(() => before.focus());
+
+  isSaved = true;
+  act(() => server.follows.is(SYNCS.connected));
+  await waitFor(async () => expect((await lines()).queryByText("Queued")).toBeNull());
+  await waitFor(() => expect(current()?.getAttribute("aria-label")).toMatch(/^Moved 300/));
+  expect(current() === before).toBe(false);
+  expect(document.activeElement === current()).toBe(true);
+  expect(open.isConnected).toBe(true);
 });

@@ -5,20 +5,22 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::{Extension, RawQuery, State as Extract};
+use axum::extract::{Extension, RawPathParams, RawQuery, State as Extract};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, post, put};
 use kanz_commands::sync::{Role, SyncView, Syncing};
 use kanz_commands::{Caller, Clock, Commands, Unopened};
 use kanz_ops::{Code, Method, OPENED, Problem};
+use kanz_sync::Asker;
 use tokio::sync::watch;
 
 use crate::State;
+use crate::auth::MadeFor;
 use crate::file::Served;
 use crate::input::Fields;
 use crate::network::Network;
-use crate::operations::json;
+use crate::operations::{json, read};
 use crate::refusal::Refusal;
 
 /// The last `event: sync`, for the streams that are open and for those that begin.
@@ -53,6 +55,20 @@ impl kanz_sync::Server for Host {
             let file = file.to_read().await?;
             // An `offline.db` is made of the budget here, and has nothing to do with the main server.
             file.run(move |commands| work(commands.confirmed())).await
+        };
+        tokio::spawn(run)
+            .await
+            .unwrap_or_else(|_| Err(crate::file::stopped()))
+    }
+
+    async fn run_as_served<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
+    ) -> Result<T, Problem> {
+        let file = Arc::clone(&self.file);
+        let run = async move {
+            file.try_again().await;
+            file.to_write().await?.run(work).await
         };
         tokio::spawn(run)
             .await
@@ -122,6 +138,8 @@ pub(crate) fn route(one: &'static Syncing) -> MethodRouter<State> {
     let fields = Fields::of(&one.input_schema());
     let answer = async move |Extract(state): Extract<State>,
                              Extension(caller): Extension<Caller>,
+                             Extension(MadeFor(history)): Extension<MadeFor>,
+                             path: RawPathParams,
                              RawQuery(query): RawQuery,
                              body: Bytes|
                 -> Result<Response, Refusal> {
@@ -130,16 +148,17 @@ pub(crate) fn route(one: &'static Syncing) -> MethodRouter<State> {
                 .next("Do it in the app, or with kanz on this computer.");
             return Ok((StatusCode::FORBIDDEN, Json(problem)).into_response());
         }
-        let query: Vec<(String, String)> =
-            serde_html_form::from_str(query.as_deref().unwrap_or_default())
-                .map_err(|error| Problem::invalid(format!("The query cannot be read: {error}.")))?;
-        let input = fields.read(&body, query)?;
+        let input = read(&fields, &path, query.as_deref(), &body)?;
         // It may have been revoked since it was let in.
         let file = state.host.file.to_read().await?;
         file.run(move |commands| commands.is_let_in(caller.who))
             .await?;
         drop(file);
-        let mut answer = json(&state.following().call(one.ask, input).await?)?;
+        let by = Asker {
+            who: caller.who,
+            history,
+        };
+        let mut answer = json(&state.following().call(one.ask, input, by).await?)?;
         // Of the file that is served now, which may be another one than when this was asked.
         let opened = state.host.file.now();
         if let Some(opened) = opened.and_then(|file| HeaderValue::try_from(&file.opened).ok()) {

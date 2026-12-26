@@ -8,9 +8,10 @@ use std::future::Future;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use kanz_commands::conflicts::{Chosen, SettleConflictInput};
 use kanz_commands::queue::{Asked, Found, is_of_the_machine};
 use kanz_commands::sync::{Ask, ConnectMainInput, Connected, DisconnectMainInput, SyncView};
-use kanz_commands::{Clock, Commands, Unopened};
+use kanz_commands::{Clock, Commands, Unopened, Who};
 use kanz_core::Id;
 use kanz_ops::{Code, Problem, read_input};
 use serde_json::Value;
@@ -41,6 +42,13 @@ pub trait Server: Clone + Send + Sync + 'static {
     /// budget is let go of when that is over, whether or not anybody waits for this: [`Self::replace`]
     /// waits until nobody has it.
     fn run<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
+    ) -> impl Future<Output = Result<T, Problem>> + Send;
+
+    /// The same on the file that is served: the budget as it is shown here. No other file takes its place
+    /// meanwhile.
+    fn run_as_served<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
     ) -> impl Future<Output = Result<T, Problem>> + Send;
@@ -76,12 +84,21 @@ pub trait Server: Clone + Send + Sync + 'static {
     fn changed_its_role(&self);
 }
 
-/// How long `sync_now` waits for the try that it starts, and `connect_main` for the first changes.
+/// How long `sync_now` waits for the try that it starts, `connect_main` for the first changes, and
+/// `settle_conflict` for the main server.
 const PATIENCE: Duration = Duration::from_secs(10);
 /// How long `get_sync` waits for the first try after the start. Nobody knows how it is before.
 const FIRST: Duration = Duration::from_secs(4);
 /// How long the end of the task is waited for.
 const ENDS: Duration = Duration::from_secs(3);
+
+/// Whoever asks for one of [`kanz_commands::sync::SYNC`].
+#[derive(Clone, Debug)]
+pub struct Asker {
+    pub who: Who,
+    /// The history of the budget that they have in front of them (R49).
+    pub history: String,
+}
 
 /// The task that has to do with the main server, for those who ask something of it.
 pub struct Following<S> {
@@ -158,7 +175,7 @@ impl<S: Server> Following<S> {
 
     /// Runs one of [`kanz_commands::sync::SYNC`]. Never have the budget while you wait for it: it may be
     /// replaced.
-    pub async fn call(&self, ask: Ask, input: Value) -> Result<Value, Problem> {
+    pub async fn call(&self, ask: Ask, input: Value, by: Asker) -> Result<Value, Problem> {
         match ask {
             Ask::GetSync => {
                 let mut seen = self.seen.clone();
@@ -171,6 +188,11 @@ impl<S: Server> Following<S> {
                 let _ = timeout(PATIENCE, answered).await;
                 to_value(&self.view().await?)
             }
+            Ask::ListConflicts => {
+                self.has_tried().await;
+                to_value(&self.server.run_as_served(Commands::list_conflicts).await?)
+            }
+            Ask::SettleConflict => self.settle(read_input(input)?, by).await,
             Ask::ConnectMain => {
                 let input: ConnectMainInput = read_input(input)?;
                 let (answer, answered) = oneshot::channel();
@@ -186,6 +208,41 @@ impl<S: Server> Following<S> {
                 self.done(answered.await.map_err(|_| stopped())??).await
             }
         }
+    }
+
+    /// A server that lives as long as one command hears of the main server only now.
+    async fn has_tried(&self) {
+        if !self.stays {
+            self.is_over(PATIENCE).await;
+        }
+    }
+
+    /// Settles a conflict, and says what came of it once that is known, or after 10 seconds. Never have the
+    /// budget while you wait for it (R46).
+    async fn settle(&self, input: SettleConflictInput, by: Asker) -> Result<Value, Problem> {
+        self.has_tried().await;
+        let settle = move |commands: &Commands| commands.settle(&by.history, &input, by.who);
+        let kept = match self.server.run_as_served(settle).await {
+            Ok(Chosen::Kept(kept)) => kept,
+            Ok(Chosen::LeftOut(settled)) => {
+                self.order(Order::LeftOut).await?;
+                return to_value(&settled);
+            }
+            Err(refused) => {
+                // One that was left out before is in the list again.
+                self.look();
+                return Err(refused);
+            }
+        };
+        let (answer, answered) = oneshot::channel();
+        // It is kept, whatever is said about it.
+        if self.order(Order::Kept(answer)).await.is_ok() {
+            let _ = timeout(PATIENCE, answered).await;
+        }
+        let settled = self
+            .server
+            .run_as_served(move |commands| commands.settled(&kept));
+        to_value(&settled.await?)
     }
 
     /// Whether a change waits for the first try after the start, also when an `offline.db` is served. It does

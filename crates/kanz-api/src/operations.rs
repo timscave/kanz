@@ -37,7 +37,7 @@ fn of_another_file(mut answer: Response, history: &str) -> Response {
 }
 
 /// What a request asks, by the schema of its operation.
-fn read(
+pub(crate) fn read(
     fields: &Fields,
     path: &RawPathParams,
     query: Option<&str>,

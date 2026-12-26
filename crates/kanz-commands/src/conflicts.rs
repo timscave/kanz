@@ -880,6 +880,11 @@ fn as_in_the_list(found: &Found) -> Problem {
     }
 }
 
+/// What a change was set aside with.
+fn refusal_of(row: &QueueRow) -> Option<Problem> {
+    serde_json::from_str(row.problem.as_deref()?).ok()
+}
+
 fn has_changed(later: Vec<kanz_store::ChangeHead>) -> Problem {
     Problem {
         message: "This conflict has changed.".to_owned(),
@@ -1003,18 +1008,14 @@ impl Commands {
         Err(refused)
     }
 
-    /// What came of a change that was kept, with those that were queued with it. Nothing while one of them is
-    /// on its way, unless nobody waits for that any more: `is_enough`. One that could not be made after all
-    /// is refused.
-    pub fn settled(&self, kept: &[Id], is_enough: bool) -> Result<Option<Settled>, Problem> {
+    /// What came of a change that was kept, with those that were queued with it, as far as it is known now.
+    /// One that could not be made after all is refused.
+    pub fn settled(&self, kept: &[Id]) -> Result<Settled, Problem> {
         let mut rows = Vec::new();
         for id in kept {
             rows.extend(held(&self.machine).queued(*id).map_err(problem)?);
         }
         let queued = rows.iter().any(|row| row.state.waits());
-        if queued && !is_enough {
-            return Ok(None);
-        }
         let first = rows.first().ok_or_else(no_such_conflict)?;
         if first.state == RowState::Conflict {
             return Err(self.why_not(first.clone())?);
@@ -1043,30 +1044,32 @@ impl Commands {
             (None, false) => "The budget has this already. Nothing was changed.".to_owned(),
         };
         let waiting = held(&self.machine).how_many_wait().map_err(problem)?;
-        Ok(Some(Settled {
+        Ok(Settled {
             did,
             changes,
             queued,
             conflicts: waiting.conflicts,
-        }))
+        })
     }
 
     /// Why a change that was kept is a conflict again.
     fn why_not(&self, row: QueueRow) -> Result<Problem, Problem> {
+        let known = refusal_of(&row);
         self.on_what_is_shown(|here, store, _| {
             let found = here.trying(store, |store, tried| here.look_at(store, tried, row))?;
-            Ok(match &found.can {
+            Ok(match (&found.can, known) {
+                // The main server did not want it, for something that is not known here.
+                (Can::Be, Some(refused)) if found.why == Reason::Refused => refused,
                 // Somebody changed the same thing again before it could be made.
-                Can::Be => has_changed(Vec::new()),
-                Can::NotNow(_) | Can::NotHere | Can::Never(_) => as_in_the_list(&found),
+                (Can::Be, _) => has_changed(Vec::new()),
+                (Can::NotNow(_) | Can::NotHere | Can::Never(_), _) => as_in_the_list(&found),
             })
         })
     }
 
     /// What somebody is told who sends a change again that is in no budget (R13).
     pub(crate) fn why_it_waits(&self, row: &QueueRow) -> Result<Problem, Problem> {
-        let known = (row.problem.as_deref()).and_then(|text| serde_json::from_str(text).ok());
-        let known: Problem = known.unwrap_or_else(|| Problem::refused(""));
+        let known = refusal_of(row).unwrap_or_else(|| Problem::refused(""));
         let number = row.id;
         if row.state == RowState::Dropped {
             return Ok(Problem {

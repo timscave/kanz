@@ -45,7 +45,7 @@ impl Two {
                 if here.holds()?.joined.is_some() {
                     self.sends_all();
                 }
-                Ok(here.settled(&kept, false)?.expect("nothing waits any more"))
+                here.settled(&kept)
             }
         }
     }

@@ -563,13 +563,20 @@ impl<S: Server> Follower<S> {
                 if has_a_turn {
                     self.end_the_turns(&problem);
                 }
-                if matches!(problem.code, Code::DiskFull | Code::Internal) {
-                    self.raise(of_here(&problem)).await;
-                }
+                self.could_be_made(Err(problem)).await;
             }
         }
         // After the next try, and not before: each of these events sets the time of that one.
         self.may_lack = false;
+    }
+
+    /// A person hears of it when no `offline.db` can be made because of this machine.
+    pub(crate) async fn could_be_made(&mut self, made: Result<(), Problem>) {
+        if let Err(problem) = made
+            && matches!(problem.code, Code::DiskFull | Code::Internal)
+        {
+            self.raise(of_here(&problem)).await;
+        }
     }
 
     /// Nobody can say what this machine is. What is on its way stays in the queue.

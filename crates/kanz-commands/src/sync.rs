@@ -1,6 +1,6 @@
-//! What is about the main server that this machine follows: how far the budget here is, and whom it
-//! follows. It is no change to the budget, so it is not in History, takes no `dry_run` and is not undone
-//! with `undo`. The routes, the MCP tools and the commands are made from [`SYNC`]. `kanz-sync` runs
+//! What is about the main server that this machine follows: how far the budget here is, whom it follows, and
+//! which changes wait for a person to choose. It is no change to the budget, so it is not in History, takes
+//! no `dry_run` and is not undone with `undo`. The routes, the MCP tools and the commands are made from [`SYNC`]. `kanz-sync` runs
 //! them.
 
 use std::sync::LazyLock;
@@ -12,12 +12,15 @@ use serde_json::Value;
 
 use crate::Who;
 use crate::admin::Moment;
+use crate::conflicts::{ConflictList, SettleConflictInput, Settled};
 
 /// What is asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
     GetSync,
     SyncNow,
+    ListConflicts,
+    SettleConflict,
     ConnectMain,
     DisconnectMain,
 }
@@ -41,14 +44,16 @@ impl Syncing {
         output.map_or(Value::Null, |output| output().to_value())
     }
 
-    /// Whether somebody may ask it. The owner and the assistant all, a script how far it is, and
-    /// another machine none: it asks its own.
+    /// Whether somebody may ask it. The owner and the assistant all, a script what it can read, and another
+    /// machine none: it asks its own.
     pub fn is_for(&self, who: Who) -> bool {
         match who {
             Who::Owner | Who::Assistant(_) => true,
             Who::Script(_) => match self.ask {
-                Ask::GetSync => true,
-                Ask::SyncNow | Ask::ConnectMain | Ask::DisconnectMain => false,
+                Ask::GetSync | Ask::ListConflicts => true,
+                Ask::SyncNow | Ask::SettleConflict | Ask::ConnectMain | Ask::DisconnectMain => {
+                    false
+                }
             },
             Who::Device(_) => false,
         }
@@ -207,6 +212,16 @@ pub static SYNC: LazyLock<Vec<Syncing>> = LazyLock::new(|| {
         sync!(SyncNow "sync_now"(NothingToSay) -> SyncView, Post "/sync/now", Write, "Sync now",
             "Asks the main server now, instead of waiting for the next try. Answers once that is over, \
              or after 10 seconds."),
+        sync!(ListConflicts "list_conflicts"(NothingToSay) -> ConflictList, Get "/sync/conflicts", Read,
+            "Conflicts",
+            "The changes of this computer that are in no budget, because somebody else changed the same \
+             thing or because they do not fit any more. Each has what was done here, what was done there, \
+             what waits with it, and the choices there are. A person chooses with `settle_conflict`."),
+        sync!(SettleConflict "settle_conflict"(SettleConflictInput) -> Settled,
+            Post "/sync/conflicts/{conflict}", Write, "Settle a conflict",
+            "Keeps `mine`, so that the change is made on top of the budget as it is, with those that wait \
+             for it. Or keeps `theirs`, so that it is left out with them. Ask the person first which one \
+             they want. What was left out can still be kept later, by its number."),
         sync!(ConnectMain "connect_main"(ConnectMainInput) -> Connected, Put "/sync/main",
             Destructive, "Connect to a main server",
             "Makes this computer a copy of the budget on a main server, with the file that `kanz \

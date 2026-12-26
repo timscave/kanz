@@ -31,11 +31,14 @@ pub(crate) struct Shown {
 const NEW_FILE: &str = "Make a new file on the main server with `kanz devices add`, and connect again \
                         with it.";
 
-/// What a person can do meanwhile. A change that has no room on this disk is not kept.
+/// What a person can do meanwhile, as far as anybody can promise it. A change that has no room on this disk is
+/// not kept.
 const fn meanwhile(reason: Reason, is_here: bool) -> &'static str {
     match (is_here, reason) {
-        (false, _) => "No change can be made here until the budget is here.",
-        (true, Reason::DiskFull(Side::Here)) => "No change can be made here until then.",
+        (false, _) => " No change can be made here until the budget is here.",
+        (true, Reason::DiskFull(Side::Here)) => " No change can be made here until then.",
+        // Nobody knows which file it cannot write. Whoever makes a change hears whether it was kept.
+        (true, Reason::Unable) => "",
         (
             true,
             Reason::Revoked
@@ -43,9 +46,8 @@ const fn meanwhile(reason: Reason, is_here: bool) -> &'static str {
             | Reason::OtherFormat(_)
             | Reason::Replaced
             | Reason::DiskFull(Side::There)
-            | Reason::Damaged
-            | Reason::Unable,
-        ) => "What you change meanwhile is kept here.",
+            | Reason::Damaged,
+        ) => " What you change meanwhile is kept here.",
     }
 }
 
@@ -99,14 +101,14 @@ fn attention(reason: Reason, is_here: bool, folder: &Path) -> (SyncReason, &'sta
         Reason::Unable => {
             let next = format!(
                 "Look that the folder {} and all that is in it are yours, that you may write there, \
-                 and that the disk works. Then sync now. {meanwhile}",
+                 and that the disk works. Then sync now.{meanwhile}",
                 folder.display()
             );
             let text = "This computer cannot write the budget";
             return (SyncReason::Unable, text, next);
         }
     };
-    (reason, text, format!("{next} {meanwhile}"))
+    (reason, text, format!("{next}{meanwhile}"))
 }
 
 /// With the changes that wait, when there are some.
@@ -261,7 +263,7 @@ mod tests {
         }
         let unable = says(Reason::Unable, true);
         assert!(
-            unable.contains("/data") && unable.ends_with("is kept here."),
+            unable.contains("/data") && unable.ends_with("Then sync now."),
             "{unable}"
         );
         let full = "Make room on it. No change can be made here until then.";

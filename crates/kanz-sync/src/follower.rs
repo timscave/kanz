@@ -29,6 +29,8 @@ use crate::{Server, device};
 
 /// How long after a short cut it says hello, and says it again when nobody answered.
 pub(crate) const SOON: Duration = Duration::from_millis(250);
+/// How long after the start a change waits for the first try, on a server that stays.
+const A_MOMENT: Duration = Duration::from_millis(500);
 /// How often it looks whether the computer slept.
 const LOOK: Duration = Duration::from_secs(2);
 /// A budget that is changed all the time while it joins.
@@ -53,6 +55,8 @@ pub(crate) enum Order {
     Now(oneshot::Sender<()>),
     /// Something changed about this machine that the task did not do.
     Look,
+    /// A change was made here, on an `offline.db`.
+    Made,
     Connect(ConnectMainInput, oneshot::Sender<Result<Did, Problem>>),
     Disconnect(DisconnectMainInput, oneshot::Sender<Result<Did, Problem>>),
     /// A change of a copy.
@@ -150,6 +154,8 @@ enum Stop {
 
 pub(crate) struct Follower<S> {
     pub(crate) server: S,
+    /// Whether the server goes on after what it was asked.
+    stays: bool,
     /// The join by which this machine follows, as `queue.db` had it when that was looked at last.
     joined: Option<String>,
     /// Whether nobody could look there since somebody connected or disconnected, or since the start.
@@ -297,6 +303,7 @@ fn client(around: Arc<dyn Around>, main: &MainServer) -> Result<Client, Trouble>
 impl<S: Server> Follower<S> {
     pub(crate) fn new(
         server: S,
+        stays: bool,
         seen: watch::Sender<Seen>,
         stopped: watch::Receiver<bool>,
     ) -> Self {
@@ -304,6 +311,7 @@ impl<S: Server> Follower<S> {
         let slept = server.clock().slept();
         Self {
             server,
+            stays,
             joined: None,
             is_unknown: true,
             machine: Machine::main(),
@@ -361,6 +369,8 @@ impl<S: Server> Follower<S> {
                     None => break,
                 },
                 _ = look.tick(), if looks => self.look().await,
+                // What has its turn goes on alone then.
+                () = sleep_until(self.began + A_MOMENT), if self.stays && self.is_held_back() => {}
                 heard = sending::heard(&mut self.writes) => self.heard_of(heard).await,
                 came = came(&mut self.doing, self.machine.next_try().map(|at| self.began + at)) => {
                     self.on(came).await;
@@ -378,6 +388,13 @@ impl<S: Server> Follower<S> {
         let is_copy = self.machine.state().is_some();
         let tries = self.machine.is_trying() || self.cut.is_some() || !self.was_tried;
         self.is_unknown || (is_copy && tries)
+    }
+
+    /// Whether a change that comes right after the start waits for the first try, since the main server may be
+    /// there. One that would be queued by a server that stays is sent later, so nobody waits there for long.
+    pub(crate) fn is_held_back(&self) -> bool {
+        let is_first = self.is_trying() && !self.is_known;
+        is_first && (!self.stays || self.began.elapsed() < A_MOMENT)
     }
 
     /// Whether something is waited for, on a copy that nobody has to give a new token.
@@ -577,6 +594,10 @@ impl<S: Server> Follower<S> {
                 self.waiting.push(answer);
             }
             Order::Look => self.told = None,
+            Order::Made => {
+                self.told = None;
+                self.raise(Event::Able).await;
+            }
             Order::Connect(input, answer) => {
                 let mut stopped = self.stopped.clone();
                 let answered = tokio::select! {
@@ -696,6 +717,9 @@ impl<S: Server> Follower<S> {
         if was_full && !greeted.has_room {
             self.raise(Event::Full(Side::Here)).await;
             return;
+        }
+        if was_full {
+            self.raise(Event::Able).await;
         }
         let hello = match greeted.hello {
             Ok(hello) => hello,
@@ -1269,11 +1293,11 @@ mod tests {
             unreachable!()
         }
 
-        async fn go_offline(&self) -> Result<(), Problem> {
+        async fn go_offline(&self) -> Result<bool, Problem> {
             unreachable!()
         }
 
-        async fn show_what_waits(&self) -> Result<(), Problem> {
+        async fn show_what_waits(&self) -> Result<bool, Problem> {
             unreachable!()
         }
 
@@ -1303,7 +1327,7 @@ mod tests {
         let clock = kanz_commands::Clock::fixed(jiff::tz::TimeZone::UTC, 1_797_325_920);
         let (seen, _) = watch::channel(Seen::default());
         let (_, stopped) = watch::channel(false);
-        let mut follower = Follower::new(Nobody(clock.into()), seen, stopped);
+        let mut follower = Follower::new(Nobody(clock.into()), true, seen, stopped);
         let main = MainServer {
             address: "http://127.0.0.1:1".into(),
             token: "token".into(),

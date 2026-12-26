@@ -46,7 +46,8 @@ pub(crate) struct State(Arc<Shared>);
 pub(crate) struct Shared {
     host: sync::Host,
     /// Whom this machine follows. It is started when `serve` begins, or when somebody asks about it: a
-    /// server that lives as long as one command has nothing to do with the main server.
+    /// server that lives as long as one command has nothing to do with the main server unless that is
+    /// about it, or changes something.
     following: OnceLock<Following<sync::Host>>,
     token: String,
     /// Turns true when the server stops.
@@ -58,8 +59,13 @@ pub(crate) struct Shared {
 
 impl Shared {
     fn following(&self) -> &Following<sync::Host> {
+        self.follows(false)
+    }
+
+    /// `stays` is whether this server goes on after what it was asked. The first who asks decides it.
+    fn follows(&self, stays: bool) -> &Following<sync::Host> {
         self.following
-            .get_or_init(|| Following::start(self.host.clone(), self.stopped.clone()))
+            .get_or_init(|| Following::start(self.host.clone(), stays, self.stopped.clone()))
     }
 }
 
@@ -181,7 +187,8 @@ impl Api {
         make: impl FnOnce(&Arc<Commands>) -> Result<Arc<Commands>, Problem> + Send + 'static,
     ) -> Result<(), Problem> {
         let file = &self.state.host.file;
-        file.swap(|current| make(current).map(Some)).await
+        file.swap(|current| make(current).map(Some)).await?;
+        Ok(())
     }
 
     /// Has another file take the very place of the budget here, while clients go on asking (R4 in
@@ -216,7 +223,7 @@ impl Api {
         listener: TcpListener,
         until: impl Future<Output = ()> + Send + 'static,
     ) -> std::io::Result<()> {
-        self.state.following();
+        self.state.follows(true);
         let days = tokio::spawn(events::days(self.state.clone()));
         let heard = tokio::spawn(sync::hears_of_another(self.state.clone()));
         let served = self.answer(listener, until).await;

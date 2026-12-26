@@ -162,13 +162,12 @@ async fn make(state: &State, mut file: Taken, asked: Asked) -> Result<Response, 
     let patch = asked.input["patch"] == Value::Bool(true);
     for _ in 0..TIMES {
         let write = asked.clone();
-        // The main server may be there right after a start, whatever is served.
-        let waits = file.commands.is_offline() && state.following().is_first_try();
+        let waits = file.commands.is_offline() && state.following().waits_for_the_first_try();
         let here = file.run(move |commands| here(commands, &write, waits));
         let found = match here.await? {
             Here::Done(answer) => return Ok(of(&file.opened, answer)),
             Here::Kept(answer) => {
-                state.following().look();
+                state.following().made();
                 return Ok(of(&file.opened, answer));
             }
             Here::Goes(found) => found,
@@ -215,7 +214,7 @@ fn of(opened: &str, mut answer: Response) -> Response {
     answer
 }
 
-/// `waits` is whether it is not known yet if the main server is there.
+/// `waits` is whether it is not known yet if the main server is there, and this server may end before it is.
 fn here(commands: &Commands, asked: &Asked, waits: bool) -> Result<Here, Problem> {
     let Asked {
         history,

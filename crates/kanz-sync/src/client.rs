@@ -53,8 +53,9 @@ pub(crate) enum Trouble {
     Unauthorized,
     /// Its disk is full.
     Full,
-    /// Nothing that Kanz would say, or nothing at all. What the log and the file are refused for is
-    /// this too: hello says what is wrong.
+    /// The log or the file is refused, since it is another history or no main server. Hello says what it is.
+    Replaced,
+    /// Nothing that Kanz would say, or nothing at all.
     Silent,
 }
 
@@ -118,14 +119,19 @@ async fn within<T, E>(
     }
 }
 
-/// The version and the stamp for a query. A stamp is made of digits and letters, and one that is not is
-/// left out: it could be no part of an address.
-fn query(version: &str, last: Option<&Last>) -> String {
-    last.map_or(String::new(), |last| {
-        format!("?{}", named(version, "stamp", last))
-    })
+/// The versions that a machine had, for a query: `last` of its budget, and `known`, the last one that it ever had,
+/// when that is later (R10). A main server has to know both (R42).
+fn query(version: &str, last: Option<&Last>, known: Option<&Last>) -> String {
+    let known = known.filter(|known| last.is_none_or(|last| known.version > last.version));
+    let all = [
+        last.map(|last| named(version, "stamp", last)),
+        known.map(|known| named("known", "known_stamp", known)),
+    ];
+    let all: Vec<_> = all.into_iter().flatten().collect();
+    all.join("&")
 }
 
+/// A stamp is made of digits and letters, and one that is not is left out: it could be no part of an address.
 fn named(version: &str, stamp_is: &str, last: &Last) -> String {
     let fine = |one: u8| one.is_ascii_alphanumeric() || one == b'-';
     let stamp = Some(&last.stamp).filter(|stamp| stamp.bytes().all(fine));
@@ -139,6 +145,7 @@ fn trouble(status: StatusCode, body: &[u8]) -> Trouble {
     match (status, code) {
         (StatusCode::UNAUTHORIZED, Ok(Code::Unauthorized)) => Trouble::Unauthorized,
         (StatusCode::INSUFFICIENT_STORAGE, Ok(Code::DiskFull)) => Trouble::Full,
+        (StatusCode::CONFLICT, Ok(Code::Replaced)) => Trouble::Replaced,
         _ => Trouble::Silent,
     }
 }
@@ -293,9 +300,19 @@ impl Client {
         reply(status, &body.map_err(|_| Trouble::Silent)??)
     }
 
-    /// Who the main server is, and whether its history begins with this version.
-    pub(crate) async fn hello(&self, says: &Says, last: Option<&Last>) -> Result<Hello, Trouble> {
-        let path = format!("/v1/copy/hello{}", query("version", last));
+    /// Who the main server is, and whether its history has the version `last`, and `known`, the last one that this
+    /// machine had.
+    pub(crate) async fn hello(
+        &self,
+        says: &Says,
+        last: Option<&Last>,
+        known: Option<&Last>,
+    ) -> Result<Hello, Trouble> {
+        let had = match query("version", last, known) {
+            none if none.is_empty() => none,
+            had => format!("?{had}"),
+        };
+        let path = format!("/v1/copy/hello{had}");
         let whole = async {
             let answer = self.ask(&path, says, SILENCE).await?;
             let body = small(answer.body, SMALL).await?;
@@ -305,20 +322,21 @@ impl Client {
         timeout(SILENCE, whole).await.map_err(|_| Trouble::Silent)?
     }
 
-    /// Opens the log after the version `last`. `known` is the last one that this machine had. It is said too when
-    /// it is later: the main server may have another history by now, since it said hello.
+    /// Opens the log after the version `last`. `known` is said here too: the main server may have another history
+    /// by now, since it said hello.
     pub(crate) async fn log(
         &self,
         says: &Says,
         last: Option<&Last>,
         known: Option<&Last>,
     ) -> Result<Log, Trouble> {
-        let after = last.map_or_else(|| "?after=0".to_owned(), |last| query("after", Some(last)));
-        let known = known.filter(|known| last.is_none_or(|last| known.version > last.version));
-        let known = known.map_or(String::new(), |known| {
-            format!("&{}", named("known", "known_stamp", known))
-        });
-        let path = format!("/v1/copy/log{after}{known}");
+        let had = query("after", last, known);
+        let had = match last {
+            Some(_) => had,
+            None if had.is_empty() => "after=0".to_owned(),
+            None => format!("after=0&{had}"),
+        };
+        let path = format!("/v1/copy/log?{had}");
         let answer = self.ask(&path, says, SILENCE).await?;
         let (read, parts) = mpsc::channel(TOGETHER);
         let unread = Arc::default();
@@ -493,13 +511,15 @@ mod tests {
             ("401 No", problem(Code::DiskFull), Trouble::Silent),
             ("401 No", long, Trouble::Silent),
             ("507 Full", html.clone(), Trouble::Silent),
-            ("409 No", problem(Code::Replaced), Trouble::Silent),
+            ("409 No", problem(Code::Replaced), Trouble::Replaced),
+            ("409 No", problem(Code::OtherBudget), Trouble::Silent),
+            ("503 No", problem(Code::Replaced), Trouble::Silent),
             ("503 No", problem(Code::Busy), Trouble::Silent),
             ("500 No", problem(Code::Internal), Trouble::Silent),
             ("200 OK", html, Trouble::Silent),
         ] {
             let (client, asked) = answers(answer(status, "", &body)).await;
-            let said = client.hello(&Says::default(), None).await;
+            let said = client.hello(&Says::default(), None, None).await;
             assert_eq!(said, Err(expected), "{status} {body:.60}");
             drop(asked);
         }
@@ -591,7 +611,7 @@ mod tests {
         );
         for status in ["301 There", "302 There", "307 There", "308 There"] {
             let (client, _asked) = answers(answer(status, &to, "")).await;
-            let said = client.hello(&Says::default(), None).await;
+            let said = client.hello(&Says::default(), None, None).await;
             assert_eq!(said, Err(Trouble::Silent), "{status}");
         }
         let came = timeout(Duration::from_millis(200), elsewhere.accept()).await;
@@ -622,8 +642,12 @@ mod tests {
             let _ = client.log(&says, Some(&last), Some(&known)).await;
             let line = format!("GET /v1/copy/log?after=849&stamp=9d41{says_too} HTTP/1.1\r\n");
             assert!(asked.await.unwrap().starts_with(&line), "{line}");
+            let (client, asked) = answers(answer("200 OK", "", "")).await;
+            let _ = client.hello(&says, Some(&last), Some(&known)).await;
+            let line = format!("GET /v1/copy/hello?version=849&stamp=9d41{says_too} HTTP/1.1\r\n");
+            assert!(asked.await.unwrap().starts_with(&line), "{line}");
         }
-        let _ = client.hello(&says, Some(&last)).await;
+        let _ = client.hello(&says, Some(&last), None).await;
         let asked = asked.await.unwrap();
         assert!(asked.starts_with("GET /v1/copy/hello?version=849&stamp=9d41 HTTP/1.1\r\n"));
         let authorization = format!("authorization: Bearer {TOKEN}");
@@ -641,7 +665,7 @@ mod tests {
 
         // A machine without a budget says the format alone.
         let (client, asked) = answers(answer("200 OK", "", "")).await;
-        let _ = client.hello(&Says::default(), None).await;
+        let _ = client.hello(&Says::default(), None, None).await;
         let asked = asked.await.unwrap();
         assert!(asked.starts_with("GET /v1/copy/hello HTTP/1.1\r\n"));
         assert!(!asked.contains("kanz-budget") && !asked.contains("kanz-replaced"));
@@ -654,7 +678,7 @@ mod tests {
             version: 1,
             stamp: "a&after=9 HTTP/1.1\r\nx: y".into(),
         };
-        assert_eq!(query("version", Some(&last)), "?version=1&stamp=");
+        assert_eq!(query("version", Some(&last), None), "version=1&stamp=");
     }
 
     #[tokio::test]
@@ -662,7 +686,7 @@ mod tests {
         let begun = std::time::Instant::now();
         let (client, _asked) =
             answers("HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\n{".into()).await;
-        let said = client.hello(&Says::default(), None).await;
+        let said = client.hello(&Says::default(), None, None).await;
         assert_eq!(said, Err(Trouble::Silent));
         let took = begun.elapsed();
         assert!(took >= SILENCE && took < SILENCE * 2, "{took:?}");

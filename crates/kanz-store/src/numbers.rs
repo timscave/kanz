@@ -337,7 +337,8 @@ pub(crate) fn undo_the_pairs(sql: &Connection, common: i64) -> Result<()> {
     sql.execute(
         "UPDATE numbers SET real = iif(kind = ?1, 0, NULL), since = NULL
          WHERE real IS NOT NULL
-             AND coalesce(since, (SELECT version FROM queue WHERE queue.key = numbers.key), 0) > ?2",
+             AND iif(kind = ?1, real,
+                 coalesce(since, (SELECT version FROM queue WHERE queue.key = numbers.key), 0)) > ?2",
         params![VERSION, common],
     )?;
     Ok(())

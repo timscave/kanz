@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use jiff::tz::TimeZone;
-use kanz_commands::{Caller, Clock, Commands, Limits};
-use kanz_core::{Change, Date, Entity};
-use kanz_ops::Code;
-use kanz_store::{LoggedRow, open_reader};
+use kanz_commands::{Caller, Clock, Commands, Limits, Now};
+use kanz_core::{Change, Date, Entity, Id};
+use kanz_ops::{Code, Problem};
+use kanz_store::{Logged, LoggedRow, open_reader};
 use serde_json::{Value, json};
 
 use crate::already::instead;
@@ -76,6 +76,24 @@ pub fn without_numbers(folder: &Path, known: &mut BTreeSet<End>) -> Vec<String> 
     new.map(|(key, ..)| key).collect()
 }
 
+/// The last version of the budget in a folder, and 0 when there is none that can be read.
+pub fn version_of(folder: &Path) -> u64 {
+    let read = || {
+        let sql = open_reader(&folder.join("kanz.db")).ok()?;
+        let says = "SELECT max(version) FROM applications";
+        sql.query_row(says, [], |row| row.get::<_, Option<i64>>(0))
+            .ok()?
+    };
+    read()
+        .and_then(|version| u64::try_from(version).ok())
+        .unwrap_or(0)
+}
+
+/// Whether the budget in a folder has a version with this stamp.
+pub fn has_the_stamp(folder: &Path, stamp: &str) -> bool {
+    keys(&folder.join("kanz.db"), "SELECT stamp FROM applications").contains(stamp)
+}
+
 /// What a machine had when another budget took the place of the one there.
 #[derive(Default)]
 pub struct Had {
@@ -121,13 +139,16 @@ pub struct Ended {
     made_on: String,
     /// The exact input, when it is still there.
     input: Value,
-    /// The records it touched when it was made.
-    touches: BTreeSet<String>,
+    /// The records it replaced when it was made, and none that it only added to (R23).
+    replaces: BTreeSet<String>,
     /// The changes that the same machine sent itself.
     own: BTreeSet<String>,
     made_at: i64,
     /// The day it was at the main server that said so.
     there: Option<Date>,
+    /// Whether that one had another version than the one that the change was compared with, before it
+    /// answered and after.
+    is_at_another_version: bool,
     budget: tempfile::TempDir,
 }
 
@@ -158,6 +179,9 @@ impl Ended {
             let why = Why::of(why.as_deref());
             let input = input.map_or(Value::Null, |text| serde_json::from_str(&text).unwrap());
             let touches: Vec<Vec<Value>> = serde_json::from_str(&touches).unwrap();
+            let replaces = touches
+                .iter()
+                .filter(|one| one.last() == Some(&json!("replaces")));
             let id: i64 = row.get(0)?;
             Ok((
                 id,
@@ -168,10 +192,11 @@ impl Ended {
                     based_on: u64::try_from(based_on).unwrap(),
                     made_on: row.get(4)?,
                     input,
-                    touches: touches.iter().map(|one| named(one)).collect(),
+                    replaces: replaces.map(|one| named(one)).collect(),
                     own: own.clone(),
                     made_at: row.get(7)?,
                     there: None,
+                    is_at_another_version: false,
                     budget: folder(),
                 },
             ))
@@ -186,20 +211,21 @@ impl Ended {
         new
     }
 
-    /// What a main server said of a change that came to it. Nothing when its budget is another one by
-    /// now than the one that the change was compared with.
+    /// What a main server said of a change that came to it when it had version `before`. Nothing when it has
+    /// saved something since: nobody knows what it was compared with.
     pub fn by_a_main_server(
         from: &Path,
         who: usize,
         today: Date,
         body: &Value,
         code: Code,
+        before: u64,
     ) -> Option<Self> {
         let (based_on, made_at) = (body["based_on"].as_u64()?, body["made_at"].as_i64()?);
-        let budget = copied(&from.join("kanz.db"));
-        let log = log_of(&budget.path().join("kanz.db"))?;
-        let is_the_same = log.last().map_or(0, |last| last.version) == based_on;
-        is_the_same.then(|| Self {
+        if version_of(from) != before {
+            return None;
+        }
+        Some(Self {
             key: body["idempotency_key"]
                 .as_str()
                 .unwrap_or_default()
@@ -212,10 +238,31 @@ impl Ended {
             based_on,
             made_on: body["made_on"].as_str().unwrap_or_default().to_owned(),
             input: body.clone(),
-            touches: BTreeSet::new(),
+            replaces: BTreeSet::new(),
             own: BTreeSet::new(),
             made_at,
             there: Some(today),
+            is_at_another_version: before != based_on,
+            budget: copied(&from.join("kanz.db")),
+        })
+    }
+
+    /// What somebody was told at once: that there is nothing to do. Nothing when the budget cannot be read.
+    pub fn at_once(from: &Path, who: usize, now: Now, asked: &Asked) -> Option<Self> {
+        let budget = folder();
+        kanz_store::copy_file(&from.join("kanz.db"), &budget.path().join("kanz.db")).ok()?;
+        Some(Self {
+            key: asked.full.clone(),
+            who,
+            why: Why::NothingToDo,
+            based_on: 0,
+            made_on: now.today.to_string(),
+            input: Value::Null,
+            replaces: BTreeSet::new(),
+            own: BTreeSet::new(),
+            made_at: now.at,
+            there: None,
+            is_at_another_version: false,
             budget,
         })
     }
@@ -234,13 +281,17 @@ impl Ended {
         made_on > there.plus_days(2).unwrap() || began > made_on.plus_days(2).unwrap()
     }
 
-    /// What the change would do to that budget. Nothing when it cannot be done.
-    fn would(&self, asked: &Asked) -> Option<Value> {
+    /// What the change would do to that budget.
+    fn would(&self, asked: &Asked) -> Result<Value, Problem> {
         let clock = Clock::fixed(TimeZone::UTC, self.made_at);
         let path = self.budget.path().join("kanz.db");
         let commands = Commands::open(&path, clock, Limits::default()).unwrap();
-        let mut input = self.input.clone();
-        let fields = input.as_object_mut()?;
+        // The exact input is gone when nothing was left to do.
+        let mut input = match self.input.is_null() {
+            true => asked.body.clone(),
+            false => self.input.clone(),
+        };
+        let fields = input.as_object_mut().unwrap();
         for of_the_way in [
             "idempotency_key",
             "reason",
@@ -252,64 +303,106 @@ impl Ended {
         }
         fields.insert("dry_run".to_owned(), json!(true));
         fields.insert("patch".to_owned(), json!(true));
-        commands.call(asked.name, input, Caller::OWNER).ok()
+        commands.call(asked.name, input, Caller::OWNER)
     }
 
-    /// The records that it would touch.
-    fn would_touch(&self, asked: &Asked) -> Option<BTreeSet<String>> {
-        let done = self.would(asked)?;
-        let patch: Vec<Change> = serde_json::from_value(done["patch"].clone()).unwrap();
-        let name = |change: &Change| {
-            let word = json!(change.entity());
-            match change {
-                Change::Assignment(delta) => {
-                    let one = delta.after.as_ref().or(delta.before.as_ref()).unwrap();
-                    format!("{word} {} {}", json!(one.category), json!(one.month))
-                }
-                _ => format!("{word} {}", change.id()),
-            }
+    /// The records that it would replace. What it only adds to is in nobody's way (R23).
+    fn would_replace(&self, asked: &Asked) -> BTreeSet<String> {
+        let Ok(done) = self.would(asked) else {
+            return BTreeSet::new();
         };
-        Some(patch.iter().map(name).collect())
+        let patch: Vec<Change> = serde_json::from_value(done["patch"].clone()).unwrap();
+        let given = |field: &str| !self.input[field].is_null();
+        let sets = asked.name == "assign" && (given("amount") || given("like"));
+        let replaces = |change: &&Change| match change {
+            Change::Assignment(_) => sets,
+            Change::Account(delta) => delta.before.is_some(),
+            Change::Group(delta) => delta.before.is_some(),
+            Change::Category(delta) => delta.before.is_some(),
+            Change::Transaction(delta) => delta.before.is_some(),
+            _ => true,
+        };
+        patch
+            .iter()
+            .filter(replaces)
+            .map(name_of_a_change)
+            .collect()
+    }
+
+    /// The account whose transactions it is worked out from.
+    fn worked_out_from(&self, asked: &Asked) -> Option<Id> {
+        let adjusts = asked.name == "reconcile" && self.input["adjust"] == json!(true);
+        self.input["account"].as_i64().filter(|_| adjusts)
     }
 
     /// What is wrong about it.
     pub fn is_wrong(&self, asked: &Asked) -> Option<String> {
         let path = self.budget.path().join("kanz.db");
+        if self.is_at_another_version && !self.is_of_a_wrong_day() {
+            return Some(format!(
+                "was compared with version {} and refused with {:?} at another one, where only `stale` is right",
+                self.based_on, self.why
+            ));
+        }
         match self.why {
             Why::NothingToDo => {
                 let month = self.made_on.get(..7).unwrap_or_default();
-                let has = instead(asked, &open_reader(&path).unwrap(), month)?;
+                let sql = open_reader(&path).unwrap();
+                let has = match instead(asked, &sql, month) {
+                    Some(has) => has?,
+                    // It is not known here, so the budget is asked once more.
+                    None => self.would(asked).ok()?["did"].to_string(),
+                };
                 Some(format!("had something to do: {has}"))
             }
             Why::Changed => {
                 let log = log_of(&path).unwrap();
-                let is_later = |key: Option<&String>, version| {
-                    version > self.based_on && key.is_none_or(|key| !self.own.contains(key))
+                // What the budget does by itself is in nobody's way, and neither is what this machine sent.
+                let is_later = |one: &&Logged| {
+                    let is_own = one.key.as_ref().is_some_and(|key| self.own.contains(key));
+                    one.version > self.based_on && !one.change.automatic && !is_own
                 };
-                let later = log
-                    .iter()
-                    .filter(|one| is_later(one.key.as_ref(), one.version));
-                let mut rows = later.flat_map(|one| &one.rows);
-                // What it touched when it was made, and what it would touch now (R24). One is worked out from
-                // all that is in the account, and one that could not be done now has everything in its way.
-                let now = self.would_touch(asked);
-                let takes_all = asked.name == "reconcile" || now.is_none();
-                let touches = self.touches.iter().chain(now.iter().flatten());
-                let touches: BTreeSet<_> = touches.collect();
-                let is_it = |row: &LoggedRow| takes_all || touches.contains(&name_of(row));
+                let mut rows = log.iter().filter(is_later).flat_map(|one| &one.rows);
+                // What it replaced when it was made, and what it would replace now (R24).
+                let now = self.would_replace(asked);
+                let account = self.worked_out_from(asked);
+                let is_in_it = |row: &LoggedRow| match row.change().unwrap() {
+                    Change::Transaction(delta) => {
+                        let mut sides = delta.before.iter().chain(&delta.after);
+                        account.is_some() && sides.any(|one| Some(one.account) == account)
+                    }
+                    _ => false,
+                };
+                let is_it = |row: &LoggedRow| {
+                    let name = name_of(row);
+                    self.replaces.contains(&name) || now.contains(&name) || is_in_it(row)
+                };
                 let is_true = rows.any(is_it);
                 (!is_true).then(|| {
-                    format!("was set aside as changed, and since version {} nobody else did anything to {:?}",
-                        self.based_on, self.touches)
+                    format!(
+                        "was set aside as changed, and since version {} nobody else did anything to {:?} or {now:?}",
+                        self.based_on, self.replaces
+                    )
                 })
             }
             Why::Refused if self.is_of_a_wrong_day() => None,
             Why::Refused => {
-                let done = self.would(asked)?;
+                let done = self.would(asked).ok()?;
                 Some(format!("was refused, and could be done: {}", done["did"]))
             }
             Why::Unreadable => Some("cannot be read".to_owned()),
         }
+    }
+}
+
+fn name_of_a_change(change: &Change) -> String {
+    let word = json!(change.entity());
+    match change {
+        Change::Assignment(delta) => {
+            let one = delta.after.as_ref().or(delta.before.as_ref()).unwrap();
+            format!("{word} {} {}", json!(one.category), json!(one.month))
+        }
+        _ => format!("{word} {}", change.id()),
     }
 }
 

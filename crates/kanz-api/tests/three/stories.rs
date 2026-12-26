@@ -271,15 +271,15 @@ fn two_change_one_place(dice: &mut Dice, on: usize) -> Vec<Step> {
 /// One of them, now and then with something else in the middle.
 pub fn story(dice: &mut Dice) -> Vec<Step> {
     let on = dice.one_of(&COPIES);
-    let all = match dice.below(15) {
+    let all = match dice.below(18) {
         0 => a_change_is_missing(dice, on),
         1 => it_is_changed_while_it_joins(dice, on),
         2 => one_of_several_is_split(dice, on),
         3 | 4 => it_goes_on_alone_with_what_was_sent(dice, on),
         5 => its_disk_is_full(dice, on),
         6 | 7 => two_change_one_place(dice, on),
-        8..=10 => it_does_not_fit_any_more(dice, on),
-        11 | 12 => another_takes_its_place(dice, on),
+        8..=13 => it_does_not_fit_any_more(dice, on),
+        14 | 15 => another_takes_its_place(dice, on),
         _ => a_number_is_given_again(dice, on),
     };
     let mut with_more = Vec::new();

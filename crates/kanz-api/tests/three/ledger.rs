@@ -110,18 +110,6 @@ pub struct Sent {
 }
 
 impl Sent {
-    /// The same answer. The note about what was looked up is in the queue alone, and goes with it.
-    fn is_answered_like(&self, other: &Self) -> bool {
-        let without_the_notes = |one: &Self| {
-            let mut answer = one.answer.clone().unwrap_or_default();
-            if let Some(notes) = answer.pointer_mut("/effect/notes") {
-                *notes = Value::Null;
-            }
-            answer
-        };
-        without_the_notes(self) == without_the_notes(other)
-    }
-
     fn is_said(&self, what: &Told) -> bool {
         self.told.as_ref().is_some_and(|(_, told)| told == what)
     }
@@ -381,7 +369,7 @@ impl Ledger {
         };
         let mut answers = asked.sent.iter().filter(is_saved);
         let first = answers.next();
-        let other = first.and_then(|first| answers.find(|one| !one.is_answered_like(first)));
+        let other = first.and_then(|first| answers.find(|one| one.answer != first.answer));
         if let Some(other) = other {
             let first = first.map(|first| &first.answer);
             let what = format!("{asked} got {first:?} and then {:?}", other.answer);
@@ -443,7 +431,7 @@ impl Ledger {
         let is_before = |other: &&&Sent| last_gone.is_some_and(|gone| other.at <= gone);
         let is_the_first = |one: &Sent| {
             let mut before = sent.iter().filter(is_before);
-            one.answer.is_some() && before.any(|other| other.is_answered_like(one))
+            one.answer.is_some() && before.any(|other| other.answer == one.answer)
         };
         let after = |one: &&&Sent| {
             let is_new = !one.had_it && !is_the_first(one);

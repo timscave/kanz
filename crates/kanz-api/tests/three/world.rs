@@ -10,14 +10,14 @@ use kanz_commands::{Operation, new_device_token, token_hash};
 use kanz_core::{Budget, Date, Id, Snapshot};
 use kanz_ops::Code;
 use kanz_store::{Logged, open_reader};
-use kanz_sync::states::Reason;
+use kanz_sync::states::{Reason, Side};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
-use crate::already::instead;
 use crate::inputs::{Inputs, Seen};
+use crate::judge::Ended;
 use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, named};
 use crate::machine::{Answer, Knows, Machine};
 use crate::net::{NAMES, Net, address, damage, folder, write_effect};
@@ -79,8 +79,6 @@ struct Before {
 /// What a person did to a main server, or what happened to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cause {
-    /// A backup took the place of its budget.
-    Restored(usize),
     /// It is another computer, which knows of no device.
     IsNew(usize),
     /// A copy may not follow it any more.
@@ -316,20 +314,18 @@ impl World {
                 later.any(|(one, _)| cause(*one))
             };
             let is_new = |cause| matches!(cause, Cause::IsNew(who) if Some(who) == main);
-            let is_restored = |cause| matches!(cause, Cause::Restored(who) if Some(who) == main);
+            let hello = alarm.hello;
             let is_true = match alarm.reason {
-                Reason::Replaced | Reason::OtherBudget if alarm.is_over => true,
                 Reason::Revoked => {
                     was(&|cause| cause == Cause::Revoked(alarm.who) || is_new(cause))
                 }
-                Reason::Replaced => {
-                    let knows = main.and_then(|main| self.machines[main].knows());
-                    let is_over = knows.is_some_and(|knows| knows.seen > knows.replaced);
-                    is_over || was(&|cause| is_restored(cause) || is_new(cause))
-                }
-                // No main server here ever gets another budget.
-                Reason::OtherBudget | Reason::OtherFormat(_) => false,
-                _ => true,
+                // R42: a copy that is no further than its main server goes on, also after a backup.
+                Reason::Replaced => hello.is_over || hello.lacks_the_last,
+                Reason::OtherBudget => hello.has_another,
+                Reason::OtherFormat(_) | Reason::DiskFull(Side::Here) => false,
+                Reason::DiskFull(Side::There) => self.net.was_full(alarm.who),
+                Reason::Damaged => self.net.was_damaged(alarm.who),
+                Reason::Unable => self.lost[alarm.who] > 0 || self.had_a_block[alarm.who],
             };
             if !is_true {
                 let who = NAMES[alarm.who];
@@ -596,22 +592,27 @@ impl World {
             };
             self.net.is_told(format!("{who} says: {word}"));
         }
-        let is_copy = self.machines[asked.who]
-            .knows()
-            .is_some_and(|knows| knows.is_copy());
+        let machine = &self.machines[asked.who];
+        let knows = machine.knows();
+        let is_copy = knows.as_ref().is_some_and(Knows::is_copy);
+        let is_alone_without = !is_copy && !machine.keys().contains(&asked.full);
         let is_of_here = |why: &str| why.contains("the budget that is here now does not have it");
-        if !is_copy && matches!(&told, Told::Refused(_, why) if is_of_here(why)) {
+        if is_alone_without && matches!(&told, Told::Refused(_, why) if is_of_here(why)) {
             // It says so of the file that it has alone, and nothing of any other one.
             told = Told::Nothing;
         }
-        let was_asked_before = sent > 0;
+        let has_a_row = knows
+            .as_ref()
+            .is_some_and(|knows| knows.queue.contains_key(&asked.full));
         if LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER
-            && was_asked_before
+            && sent > 0
+            && !has_a_row
             && matches!(told, Told::Refused(Code::KeyReused, _))
         {
             told = Told::Nothing;
         }
         if LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ
+            && self.lost[asked.who] > 0
             && matches!(&told, Told::Refused(Code::Internal, why) if why.contains("could not do it"))
         {
             told = Told::Nothing;
@@ -897,14 +898,12 @@ impl World {
         if !matches!(told, Some((_, Told::NothingToDo))) || !machine.runs() {
             return Ok(());
         }
-        let Ok(sql) = open_reader(&machine.path()) else {
-            return Ok(());
-        };
-        let today = machine.clock.now().today.to_string();
-        match instead(asked, &sql, &today[..7]) {
+        let folder = machine.path().with_file_name("");
+        let ended = Ended::at_once(&folder, asked.who, machine.clock.now(), asked);
+        match ended.and_then(|ended| ended.is_wrong(asked)) {
             None => Ok(()),
-            Some(instead) => {
-                let what = format!("{asked} and has {instead}");
+            Some(wrong) => {
+                let what = format!("{asked} {wrong}");
                 Err(Failure::of("nothing to do", what))
             }
         }
@@ -1114,7 +1113,6 @@ impl World {
             return;
         };
         self.machines[who].stop().await;
-        self.causes.push((Cause::Restored(who), self.tick()));
         self.is_about_to(who, By::Backup);
         let knows = self.machines[who].knows().unwrap();
         // It is refused then, and the budget has to be there still.

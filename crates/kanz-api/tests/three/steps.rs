@@ -550,7 +550,7 @@ pub fn steps(seed: u64) -> Vec<Step> {
         false => usual(dice),
     };
     let mut all: Vec<_> = (0..many).map(|_| step(&mut dice)).collect();
-    if dice.rarely(3) {
+    if dice.rarely(2) {
         let at = usize::try_from(dice.below(many)).unwrap();
         all.splice(at..at, story(&mut dice));
     }

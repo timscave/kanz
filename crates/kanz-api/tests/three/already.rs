@@ -8,9 +8,9 @@ use serde_json::Value;
 
 use crate::ledger::Asked;
 
-/// What the budget has in the place of what was asked for. Nothing when it has that, or when the
-/// operation is none of those that are looked at.
-pub fn instead(asked: &Asked, sql: &Connection, this_month: &str) -> Option<String> {
+/// What the budget has in the place of what was asked for, or nothing when it has that. No answer at all when
+/// the operation is none of those that are looked at, or names what cannot be looked up here.
+pub fn instead(asked: &Asked, sql: &Connection, this_month: &str) -> Option<Option<String>> {
     let body = &asked.body;
     let number = |place: &str| asked.number_in(place);
     let one = |place: &str| -> Option<Transaction> { transaction(sql, number(place)?).unwrap() };
@@ -19,7 +19,7 @@ pub fn instead(asked: &Asked, sql: &Connection, this_month: &str) -> Option<Stri
         Counts::Category(category) => category == asked,
         Counts::Uncategorised => false,
     };
-    match asked.name {
+    let has = match asked.name {
         // These add something each time.
         "add_transaction" | "transfer" | "record_loan_payment" => Some("nothing new".to_owned()),
         "assign" if !body["add"].is_null() => {
@@ -72,8 +72,9 @@ pub fn instead(asked: &Asked, sql: &Connection, this_month: &str) -> Option<Stri
             let is_so = pinned == Ok(body["pinned"] != Value::Bool(false));
             (!is_so).then(|| "it is not so".to_owned())
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    Some(has)
 }
 
 /// An amount as the file has it. What a person types is rounded to a hundredth.

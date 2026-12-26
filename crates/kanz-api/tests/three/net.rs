@@ -25,7 +25,10 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::broken::Without;
-use crate::judge::{End, Ended, Had, Why, is_another_history, what_is_on, without_numbers};
+use crate::judge::{
+    End, Ended, Had, Why, has_the_stamp, is_another_history, version_of, what_is_on,
+    without_numbers,
+};
 use crate::ledger::Failure;
 use crate::machine::{Answer, Knows};
 use crate::runs::How;
@@ -200,6 +203,13 @@ struct Inner {
     /// What a machine had when another budget was ready, and what it had when that one took the place.
     has: BTreeMap<usize, Had>,
     went: BTreeMap<usize, Had>,
+    /// What each main server was when it last said hello to a copy.
+    hellos: BTreeMap<(usize, usize), Greeted>,
+    /// Who was told that a disk is full, whose log lost a change on its way, and whether a main server ever
+    /// had something damaged.
+    full: BTreeSet<usize>,
+    skipped: BTreeSet<usize>,
+    was_damaged: bool,
     /// Each time that somebody was told to look after the main server.
     alarms: Vec<Alarm>,
     /// Who looks while a machine does something by itself, and how often still.
@@ -271,6 +281,17 @@ pub enum What {
 /// Asks a machine for its budget.
 pub type Looker = Box<dyn Fn() -> ByTurns<Option<Answer>> + Send>;
 
+/// What was so of a main server when it answered hello, whatever it said.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Greeted {
+    /// It has another budget than the copy.
+    pub has_another: bool,
+    /// It is none any more: another one took its place, or it follows somebody itself.
+    pub is_over: bool,
+    /// Its log does not have the last version of the copy (R42).
+    pub lacks_the_last: bool,
+}
+
 /// A copy says that a person has to look, for a reason that lies with the main server.
 #[derive(Clone, Debug)]
 pub struct Alarm {
@@ -278,9 +299,8 @@ pub struct Alarm {
     pub reason: Reason,
     /// The address of the main server that it follows.
     pub main: Option<String>,
-    /// Whether that one had another budget then, or was none any more: another one had taken its place, or
-    /// it followed somebody itself.
-    pub is_over: bool,
+    /// What was so when the main server last said hello to it.
+    pub hello: Greeted,
     pub at: u32,
 }
 
@@ -606,6 +626,17 @@ impl Net {
         *self.inner().judged.entry(what).or_default() += 1;
     }
 
+    /// Whether a copy was ever told that the disk of its main server is full.
+    pub fn was_full(&self, who: usize) -> bool {
+        self.inner().full.contains(&who)
+    }
+
+    /// Whether what came to a copy ever did not add up.
+    pub fn was_damaged(&self, who: usize) -> bool {
+        let inner = self.inner();
+        inner.was_damaged || inner.skipped.contains(&who)
+    }
+
     pub fn alarms(&self) -> Vec<Alarm> {
         std::mem::take(&mut self.inner().alarms)
     }
@@ -655,7 +686,8 @@ impl Net {
     }
 
     pub fn is_damaged(&self, what: (i64, String)) {
-        self.inner().damaged = Some(what);
+        let mut inner = self.inner();
+        (inner.damaged, inner.was_damaged) = (Some(what), true);
     }
 
     /// Gives what has to be put back.
@@ -751,6 +783,7 @@ impl Net {
             let damaged = damage(&life.folder.join("kanz.db"));
             let mut inner = self.inner();
             (inner.damages, inner.damaged) = (None, Some(damaged));
+            inner.was_damaged = true;
         }
         if step == "the new file is in its place" {
             let mut inner = self.inner();
@@ -813,10 +846,17 @@ impl Net {
 
     /// The key of a change that a main server refuses, once the whole answer is there. Whether it is right
     /// is looked at later, with the budget that it has now.
-    fn is_refused(&self, there: &Life, request: &[u8], answer: &[u8]) -> Option<String> {
+    fn is_refused(
+        &self,
+        there: &Life,
+        request: &[u8],
+        answer: &[u8],
+        before: u64,
+    ) -> Option<String> {
         let code = serde_json::from_value(body_of(answer)["code"].clone()).ok()?;
-        // These say nothing of the change.
+        // These say nothing of the change, or that it is there already.
         let of_the_machine = [
+            Code::KeyReused,
             Code::Stale,
             Code::Busy,
             Code::Internal,
@@ -835,6 +875,7 @@ impl Net {
                 there.clock.now().today,
                 &body,
                 code,
+                before,
             )
         });
         self.inner().ended.extend(ended);
@@ -942,6 +983,31 @@ fn forget_what_waits(queue: &Path) {
 fn named(kind: Kind, fate: Fate) -> String {
     let fate = format!("{fate:?}");
     format!("{kind:?} {}", fate.split('(').next().unwrap())
+}
+
+impl Greeted {
+    /// As the files of the main server have it, for a copy that says whose budget it has and up to where.
+    fn now(folder: &Path, request: &[u8]) -> Self {
+        let text = String::from_utf8_lossy(request);
+        let stamp = text
+            .lines()
+            .next()
+            .and_then(|line| line.split("stamp=").nth(1));
+        let stamp = stamp.map(|stamp| stamp.split(['&', ' ']).next().unwrap().to_owned());
+        let budget = text.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("kanz-budget")
+                .then(|| value.trim().to_owned())
+        });
+        let Some(knows) = Knows::read(&folder.join("queue.db")) else {
+            return Self::default();
+        };
+        Self {
+            has_another: budget.is_some() && knows.budget != budget,
+            is_over: knows.is_copy() || knows.seen > knows.replaced,
+            lacks_the_last: stamp.is_some_and(|stamp| !has_the_stamp(folder, &stamp)),
+        }
+    }
 }
 
 /// What is in a request or in an answer. Nothing before it is whole.
@@ -1145,6 +1211,9 @@ impl Connection {
                     status => status,
                 };
                 let _ = near.write_all(&refusal(status)).await;
+                if status == 507 {
+                    self.net.inner().full.insert(self.from.who);
+                }
                 if status == 409 && kind == Kind::Change {
                     let key = body_of(&request)["idempotency_key"]
                         .as_str()
@@ -1156,6 +1225,10 @@ impl Connection {
             _ => {}
         }
         let (there, mut far) = self.net.hands(self.to, self.from.who).ok_or(Cut)?;
+        let before = match kind {
+            Kind::Change => nobodys(|| version_of(&there.folder)),
+            _ => 0,
+        };
         if far.write_all(&request).await.is_err() {
             return Err(Cut);
         }
@@ -1168,6 +1241,9 @@ impl Connection {
             is_in_the_log: false,
             done: None,
         });
+        if skips.is_some() {
+            self.net.inner().skipped.insert(self.from.who);
+        }
         let is_noticed = async |skips: &Option<Skips>| match skips {
             Some(skips) => skips.is_noticed().await,
             None => std::future::pending().await,
@@ -1193,14 +1269,16 @@ impl Connection {
                 return Err(Cut);
             }
             let mut refused = None;
+            let mut hello = None;
             if kind == Kind::Hello {
+                hello = Some(nobodys(|| Greeted::now(&there.folder, &request)));
                 let today = there.clock.now().today;
                 let one = (self.from.who, self.net.tick(), today);
                 self.net.inner().heard_days.push(one);
             }
             if kind == Kind::Change {
                 answer.extend(&part[..read]);
-                refused = self.net.is_refused(&there, &request, &answer);
+                refused = self.net.is_refused(&there, &request, &answer, before);
             }
             self.passes(takes).await?;
             if let Some(skips) = &mut skips {
@@ -1215,7 +1293,10 @@ impl Connection {
                 return Ok(());
             }
             if sent == read {
-                self.net.inner().by_main.extend(refused);
+                let mut inner = self.net.inner();
+                inner.by_main.extend(refused);
+                let hello = hello.map(|hello| ((self.from.who, self.to), hello));
+                inner.hellos.extend(hello);
             } else {
                 let fate = fate.unwrap();
                 *(self.net.inner().faults)
@@ -1350,20 +1431,14 @@ impl Around for Computer {
             let at = self.net.ticks.fetch_add(1, Ordering::Relaxed);
             let knows = Knows::read(&self.life.folder.join("queue.db"));
             let main = knows.as_ref().and_then(|knows| knows.main.clone());
-            let its = inner
-                .here
-                .iter()
-                .find(|(who, _)| main == Some(address(**who)));
-            let its = its.and_then(|(_, (life, _))| Knows::read(&life.folder.join("queue.db")));
-            let is_over = its.is_some_and(|its| {
-                let budget = knows.and_then(|knows| knows.budget);
-                its.is_copy() || its.seen > its.replaced || its.budget != budget
-            });
+            let to = (0..MACHINES).find(|who| main == Some(address(*who)));
+            let hello = to.and_then(|to| inner.hellos.get(&(self.life.who, to)));
+            let hello = hello.copied().unwrap_or_default();
             inner.alarms.push(Alarm {
                 who: self.life.who,
                 reason,
                 main,
-                is_over,
+                hello,
                 at,
             });
             *inner.reasons.entry(format!("{reason:?}")).or_default() += 1;

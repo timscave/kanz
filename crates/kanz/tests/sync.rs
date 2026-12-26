@@ -8,12 +8,13 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use common::session::Session;
 use common::{Kanz, Said, Serving, again, ask_to_stop, ended, wait};
 use kanz_api::client::Client;
 use kanz_commands::sync::{SYNC, syncing};
+use kanz_relay::{Does, Relay, Rule};
 use kanz_store::{STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, open_reader};
 use serde_json::{Map, Value, json};
 
@@ -46,6 +47,18 @@ impl Main {
 
     fn file(&self) -> &str {
         self.file.to_str().unwrap()
+    }
+
+    /// A network between the main server and a copy, and the file for a copy that goes that way.
+    fn by_a_relay(&self) -> (Relay, String) {
+        let at = self.kanz.address()["network"]["url"].clone();
+        let at = at.as_str().unwrap().strip_prefix("http://").unwrap();
+        let relay = Relay::start(at.parse().unwrap()).unwrap();
+        let mut says: Value = serde_json::from_slice(&std::fs::read(&self.file).unwrap()).unwrap();
+        says["address"] = json!(format!("http://{}", relay.address()));
+        let file = self.file.with_extension("relay.kanz");
+        std::fs::write(&file, says.to_string()).unwrap();
+        (relay, file.to_str().unwrap().to_owned())
     }
 
     fn assign(&self) {
@@ -464,15 +477,25 @@ fn times(kanz: &Kanz, key: &str) -> i64 {
 }
 
 /// R12 to R15: a change on a copy that ends at any step is saved once, whether somebody asks for it
-/// again or not.
+/// again or not. The answer and the log come by two connections, and either may be the first.
 #[test]
 fn a_change_is_saved_once_wherever_the_copy_is_killed() {
+    const ASSIGN: &str = "/v1/assign";
+    const LOG: &str = "/v1/copy/log";
+    let mut steps = BTreeSet::from(STEPS_OF_A_CHANGE);
+    // The one of the main server.
+    steps.remove("the change of a device is saved");
+    let each = |late| steps.iter().map(move |step| (late, *step));
+    let all: Vec<_> = each(LOG).chain(each(ASSIGN)).collect();
     let reached = Mutex::new(BTreeSet::new());
-    beside(&STEPS_OF_A_CHANGE, |step| {
+    beside(&all, |&(late, step)| {
+        let at = format!("{step}, and {late} is late");
         // One of its own, so that what the others change does not bring a copy to its step.
         let main = Main::new();
         let kanz = Kanz::empty();
-        kanz.ask(&["connect", main.file()]);
+        let (relay, file) = main.by_a_relay();
+        kanz.ask(&["connect", &file]);
+        relay.set([Rule::always(late, Does::Waits(Duration::from_secs(2)))]);
         let assign = [
             "assign",
             "--category",
@@ -482,31 +505,31 @@ fn a_change_is_saved_once_wherever_the_copy_is_killed() {
             "--idempotency-key",
             "once",
         ];
-        if !cut(&kanz, &assign, step) {
-            return;
+        if cut(&kanz, &assign, step) {
+            reached.lock().unwrap().insert((late, step));
         }
-        reached.lock().unwrap().insert(*step);
+        relay.set([]);
         // Nobody asks for it again, and the next start sends it.
         let alone = again(&kanz);
         let sync = alone.ask(&["sync", "now"]);
-        assert_eq!(sync["state"], "connected", "{step}: {sync}");
-        assert_eq!(sync["queued"], 0, "{step}: {sync}");
-        assert_eq!(times(&main.kanz, "once"), 1, "{step}");
-        assert_eq!(times(&alone, "once"), 1, "{step}");
+        assert_eq!(sync["state"], "connected", "{at}: {sync}");
+        assert_eq!(sync["queued"], 0, "{at}: {sync}");
+        assert_eq!(times(&main.kanz, "once"), 1, "{at}");
+        assert_eq!(times(&alone, "once"), 1, "{at}");
         // Somebody asks for it again, before or after that.
         for kanz in [&kanz, &alone] {
             let answer = kanz.ask(&assign);
-            assert_eq!(answer["did"], "Assigned 5.00 to Groceries", "{step}");
-            assert!(answer["change"].is_i64(), "{step}: {answer}");
+            assert_eq!(answer["did"], "Assigned 5.00 to Groceries", "{at}");
+            assert!(answer["change"].is_i64(), "{at}: {answer}");
         }
-        assert_eq!(times(&main.kanz, "once"), 1, "{step}");
+        assert_eq!(times(&main.kanz, "once"), 1, "{at}");
         for kanz in [&main.kanz, &kanz] {
-            assert_eq!(kanz.ask(&["check"])["fine"], true, "{step}");
+            assert_eq!(kanz.ask(&["check"])["fine"], true, "{at}");
         }
     });
-    let mut expected = BTreeSet::from(STEPS_OF_A_CHANGE);
-    // The one of the main server.
-    expected.remove("the change of a device is saved");
+    let mut expected: BTreeSet<_> = all.into_iter().collect();
+    // The log has brought the change by then, and nobody waits for the answer any more.
+    expected.remove(&(ASSIGN, "the answer came"));
     assert_eq!(reached.into_inner().unwrap(), expected);
 }
 

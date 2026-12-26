@@ -670,6 +670,7 @@ dependencies = [
  "kanz-core",
  "kanz-mcp",
  "kanz-ops",
+ "kanz-relay",
  "kanz-store",
  "rusqlite",
  "rustix",

@@ -822,12 +822,13 @@ impl Commands {
 
     /// What there is of a write that was sent before with the same key, whichever file it was made on
     /// (R13). It is looked for before anything is compared, once the write has the file to itself, and
-    /// in the queue first.
+    /// in the queue first. With `has_all` a copy has everything that its main server has.
     pub(crate) fn before(
         &self,
         store: &Store,
         envelope: &Envelope,
         request: &str,
+        has_all: bool,
     ) -> Result<Option<Before>, Problem> {
         let Some(given) = envelope.key() else {
             return Ok(None);
@@ -841,7 +842,8 @@ impl Commands {
             let row = held(&self.machine).queued_as(key).map_err(problem)?;
             if let Some(row) = row {
                 is_the_same(&row.request, request)?;
-                return self.became(store, &row, envelope.patch).map(Some);
+                let became = self.became(store, &row, envelope.patch, has_all);
+                return became.map(Some);
             }
         }
         let done = |answer: WriteResult, of_this_file| {
@@ -934,7 +936,7 @@ impl Commands {
         made::may_tell(&envelope, caller.who)?;
         let request = request(operation.name(), &input);
         let store = self.store_for(caller.who)?;
-        match self.before(&store, &envelope, &request)? {
+        match self.before(&store, &envelope, &request, false)? {
             Some(Before::Done(answer)) => return Ok(*answer),
             Some(Before::Waits(row)) => return self.is_queued(row),
             None => {}

@@ -151,18 +151,19 @@ fn write(operation: &'static Operation) -> MethodRouter<State> {
             };
             drop(file);
             let wrote = state.following().write(asked.clone(), found).await?;
-            let row = match wrote {
+            let (row, has_all) = match wrote {
                 Wrote::Again => {
                     file = state.host.file.to_write().await?;
                     continue;
                 }
-                Wrote::Over(row) | Wrote::Queued(row) => row,
+                Wrote::Over(row) => (row, true),
+                Wrote::Queued(row) => (row, false),
             };
             // The one that is served now, which the log may have been written to since.
             file = state.host.file.to_read().await?;
             let history = asked.history;
             let answer = file.run(move |commands| {
-                let answered = match commands.answer(row, patch)? {
+                let answered = match commands.answer(row, patch, has_all)? {
                     Some(answered) => answered,
                     None => commands.is_queued(row)?,
                 };

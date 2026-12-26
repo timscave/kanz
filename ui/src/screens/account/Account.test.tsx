@@ -1,14 +1,14 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
-import { openApp } from "../../test/page";
+import { openApp, press } from "../../test/page";
 
 const header = () => screen.getByRole("banner").textContent;
 const said = (text: string) =>
   waitFor(() => expect(screen.getByRole("status").textContent).toContain(text));
 const balance = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Real balance" });
 const undo = (did: string) => async (user: ReturnType<typeof userEvent.setup>) => {
-  await user.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
+  await press(user, within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
   await said(`Undone: ${did}`);
 };
 

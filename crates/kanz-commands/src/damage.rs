@@ -176,8 +176,14 @@ impl Commands {
     /// Under an `offline.db` the budget it was made from is looked after as well. What became of that one is
     /// told to whoever asks for it.
     pub fn looks_after_the_file(&self) -> Result<(), Problem> {
-        if let Ok(store) = self.confirmed().opened() {
-            store.puts_the_log_in();
+        let confirmed = self.confirmed();
+        let put_in = confirmed
+            .opened()
+            .is_ok_and(|store| store.puts_the_log_in());
+        // The budget is let go of in between, since each of the two waits for the disk.
+        if put_in && let Ok(store) = confirmed.opened() {
+            // Without it the next change does it.
+            let _ = store.begins_the_log();
         }
         self.needs_a_budget()
     }

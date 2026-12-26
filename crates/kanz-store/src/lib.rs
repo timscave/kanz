@@ -489,8 +489,30 @@ impl Store {
 
     /// Puts the last changes into the file, when nobody asks for anything. A write does so only when the log is
     /// long, since that would make it slower.
-    pub fn puts_the_log_in(&self) {
-        self.place.puts_in_what_waits(&self.connection);
+    ///
+    /// Answers whether all of it is in the file since just now. [`Self::begins_the_log`] is due then.
+    pub fn puts_the_log_in(&self) -> bool {
+        self.place.puts_in_what_waits(&self.connection)
+    }
+
+    /// Begins the log anew after all of it was put into the file. The next change would have to do that, and SQLite
+    /// waits for the disk once more for it: what is left of the old log may never be read after a power cut. So
+    /// this is one commit that changes nothing, and only its beginning is waited for.
+    pub fn begins_the_log(&self) -> Result<()> {
+        if !self.place.is_all_in_the_file() {
+            // Somebody saved something since.
+            return Ok(());
+        }
+        let waits = |how| self.connection.pragma_update(None, "synchronous", how);
+        waits("normal")?;
+        let version = schema::file_version(&self.connection)?;
+        let version = i64::try_from(version).unwrap_or(i64::MAX);
+        let begun = (self.connection).pragma_update(None, "user_version", version);
+        // Whatever came of it, each change is waited for from here on.
+        waits("full")?;
+        begun?;
+        self.place.has_nothing_to_put_in();
+        Ok(())
     }
 
     /// Whether a file has this very budget and adds up. It is read by a connection of its own: what this one

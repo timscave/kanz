@@ -78,6 +78,9 @@ disk says with what the store left there.
   commit tries again.
 - **The last changes are put into the file within 2 seconds**, by `Store::puts_the_log_in`. The server calls
   it with the look that it takes every 2 seconds. A write does not do it, since it would take longer then.
+  SQLite begins the log anew with the next commit after that, and waits for the disk once more for it. So
+  `Store::begins_the_log` does that right away, with a commit that changes nothing. A change waits as often as
+  it did before.
 - `Store::leave` is asked when the file is not as it was left. `close` and dropping the store ask it too. A
   file that lost its name is let go of, and what was open is kept in `backups/`. A file that was written is
   read first, to see which budget is in it.

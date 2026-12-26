@@ -426,13 +426,24 @@ impl Place {
 
     /// Puts the last changes into the file when some are only in the log, and waits for nobody. A copy of the
     /// file from before is known by what it does not have, and one that is made from now on has them.
-    pub(crate) fn puts_in_what_waits(&self, connection: &Connection) {
-        if self.left().is_ahead {
+    pub(crate) fn puts_in_what_waits(&self, connection: &Connection) -> bool {
+        let is_ahead = self.left().is_ahead;
+        if is_ahead {
             // What stays in the log is put in later. Nothing is lost when the disk is full.
             let is_all = |put_in: &Result<bool>| matches!(put_in, Ok(true));
             let put_in = self.puts_in(|| put_the_log_in(connection), is_all);
             self.left().is_ahead = !put_in.as_ref().is_some_and(is_all);
         }
+        is_ahead && self.is_all_in_the_file()
+    }
+
+    pub(crate) fn is_all_in_the_file(&self) -> bool {
+        !self.left().is_ahead
+    }
+
+    /// What was written since changed nothing.
+    pub(crate) fn has_nothing_to_put_in(&self) {
+        self.left().is_ahead = false;
     }
 
     /// Whether this lacks something that was put into the file here before, or is of another budget. The number of

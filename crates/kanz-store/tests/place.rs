@@ -917,7 +917,9 @@ fn what_a_reader_keeps_in_the_log_is_put_in_later() {
         Store::open(&own).map_or(0, |store| store.budget().version)
     };
     let puts_in: [(&str, Put); 2] = [
-        ("short", |open| open.store.puts_the_log_in()),
+        ("short", |open| {
+            open.store.puts_the_log_in();
+        }),
         ("long", |open| fill(&open.store, 1000).unwrap()),
     ];
     for (what, puts_in) in puts_in {

@@ -914,8 +914,13 @@ fn is_in_the_file(one: &Budgeted, version: u64) {
     assert_eq!(one.budget().version, version);
     assert!(one.store.connection().is_autocommit(), "it is all over");
     assert_eq!(log_of(one).len() as u64, version);
-    let read = Store::open(one.store.path()).unwrap();
+    // To open it here would put the log into the file, and that is another program for the one that has it.
+    let copy = one.store.path().with_file_name("read.db");
+    kanz_store::copy_file(one.store.path(), &copy).unwrap();
+    let read = Store::open(&copy).unwrap();
     assert_eq!(read.budget().snapshot(), one.budget().snapshot());
+    drop(read);
+    std::fs::remove_file(copy).unwrap();
     one.sound();
 }
 

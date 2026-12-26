@@ -54,6 +54,26 @@ fn a_copy_that_catches_up_waits_for_the_disk_once_for_many_changes() {
     copy.is_like(&main);
 }
 
+/// Without what comes by itself every 2 seconds: the log of a budget is put into its file and begun anew.
+fn without_the_look(waited: Vec<String>) -> Vec<String> {
+    let mut left: Vec<String> = Vec::new();
+    let mut begins = Vec::new();
+    for one in waited {
+        let log = format!("{one}-wal");
+        if one.ends_with("/kanz.db") {
+            // The log was waited for right before the file, and is once more after it.
+            let of_the_look = left.iter().rposition(|before| *before == log);
+            left.remove(of_the_look.expect("the log comes first"));
+            begins.push(log);
+        } else if let Some(place) = begins.iter().position(|begun| *begun == one) {
+            begins.remove(place);
+        } else {
+            left.push(one);
+        }
+    }
+    left
+}
+
 /// Has something happen a few times, and looks at the waits until it was over and at those that come
 /// `later`. Those may have begun when this looks, so one time has to be without them.
 fn waits_for(main: &Pc, copy: &Pc, does: impl Fn(), before: &[&str], later: &[&str]) {
@@ -65,11 +85,12 @@ fn waits_for(main: &Pc, copy: &Pc, does: impl Fn(), before: &[&str], later: &[&s
         thread::sleep(Duration::from_millis(300));
         let waits = waits_of(main, copy);
         does();
-        let waited = waits.so_far();
+        let so_far = || without_the_look(waits.so_far());
+        let waited = so_far();
         assert_eq!(waited[..before.len()], *before, "{waited:?}");
-        until("the rest is written", || waits.so_far().len() >= all.len());
+        until("the rest is written", || so_far().len() >= all.len());
         thread::sleep(Duration::from_millis(300));
-        assert_eq!(waits.so_far(), all);
+        assert_eq!(so_far(), all);
         if waited.len() == before.len() {
             return;
         }
@@ -89,6 +110,23 @@ fn a_change_waits_for_the_disk_four_times_before_its_answer() {
     let before = [QUEUE, MAIN, QUEUE, BUDGET];
     waits_for(&main, &copy, does, &before, &[QUEUE]);
     assert!(rows(&copy).iter().all(|state| state == "saved"));
+}
+
+/// The same for one that comes long after the last. The changes are put into `kanz.db` within 2 seconds, and SQLite
+/// begins the log anew after that. Nobody who makes a change waits for it.
+#[test]
+fn a_change_that_comes_later_waits_as_often() {
+    let (main, copy, _relay) = two();
+    copy.assign(1);
+    for _ in 0..3 {
+        main.has_put_them_in();
+        copy.has_put_them_in();
+        // The log is begun right after that.
+        thread::sleep(Duration::from_millis(300));
+        let waits = waits_of(&main, &copy);
+        copy.assign(1);
+        assert_eq!(waits.so_far()[..4], [QUEUE, MAIN, QUEUE, BUDGET]);
+    }
 }
 
 /// R10: one change of the main server waits for nothing but its own two files, as before.

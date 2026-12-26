@@ -490,6 +490,8 @@ fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Probl
         }
         Err(why) => return Err(why),
     };
+    // An `offline.db` is only for as long as something waits. The budget is in the other file.
+    let file = commands.confirmed().path();
     let budget = commands.budget();
     let limits = commands.limits();
     let last = commands
@@ -499,10 +501,10 @@ fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Probl
     Ok(Status {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         no_budget,
-        file: commands.path().display().to_string(),
-        bytes: std::fs::metadata(commands.path()).map_or(0, |file| file.len()),
+        file: file.display().to_string(),
+        bytes: std::fs::metadata(file).map_or(0, |file| file.len()),
         file_version: u32::try_from(file_version).unwrap_or(u32::MAX),
-        changes: budget.version,
+        changes: commands.how_many_changes(),
         last_change: last_change.map(|head| head.did),
         connections: connections
             .into_iter()
@@ -600,7 +602,8 @@ fn revoke_connection(
 }
 
 fn check_books(_: Nothing, commands: &Commands, who: Who) -> Result<Checked, Problem> {
-    commands.note_check(who, commands.check()?)
+    // What an `offline.db` has is made again from this one.
+    commands.note_check(who, commands.confirmed().check()?)
 }
 
 fn make_backup(_: Nothing, commands: &Commands, who: Who) -> Result<Backups, Problem> {

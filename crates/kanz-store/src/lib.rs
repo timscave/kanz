@@ -23,6 +23,7 @@ mod formats;
 pub mod log;
 mod machine;
 mod numbers;
+mod offline;
 mod place;
 mod queue;
 mod readable;
@@ -51,7 +52,8 @@ pub use machine::{
     BUDGET_FILE, Follows, Here, Last, MACHINE_FILE, Machine, MainServer, Replacement, Standing,
     coming_file, is_there, new_file, open_here, open_to_replace, remove_whole, take_the_place,
 };
-pub use numbers::{Numbers, REAL_NUMBERS_END};
+pub use numbers::{Given, Kept, Numbered, Numbers, REAL_NUMBERS_END, Real};
+pub use offline::{OFFLINE_FILE, offline_file};
 use place::{Alone, Log, What};
 pub use place::{Found, Place};
 pub use queue::{Did, QueueRow, Queued, RowState, Touch, Waiting, Why};
@@ -67,7 +69,9 @@ pub use schema::{
 pub use sending::{ToSend, sending_file, to_send};
 #[cfg(debug_assertions)]
 pub use step::at_each_step;
-pub use step::{Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, STEPS_OF_AN_END, step};
+pub use step::{
+    Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, STEPS_OF_AN_END, STEPS_OFFLINE, step,
+};
 pub use undo::{How, Outcome};
 pub use whole::{Logged, LoggedChange, LoggedRow, whole_after};
 
@@ -81,11 +85,13 @@ pub struct Store {
     next_id: Id,
     /// The number the next change gets. SQLite gives it the one after the highest without it.
     next_change: Option<Id>,
+    /// What the next change gets before new ones.
+    kept: Kept,
 }
 
 /// What was kept of a budget that was open while something happened to its file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Kept {
+pub struct KeptBudget {
     /// All of it is in this file.
     pub whole: Option<PathBuf>,
     /// The log that was beside the file. It may have changes that are in no other file.
@@ -95,21 +101,26 @@ pub struct Kept {
 /// What [`Store::attempt`] goes back to when it is dropped before it is kept, after a panic too.
 struct Attempt<'a> {
     store: &'a mut Store,
-    before: (Arc<Budget>, Id, Option<Id>),
+    before: (Arc<Budget>, Id, Option<Id>, Kept),
     is_outermost: bool,
-    is_kept: bool,
+    stays: bool,
 }
 
 impl Drop for Attempt<'_> {
     fn drop(&mut self) {
-        if self.is_kept {
+        if self.stays {
             return;
         }
         together::go_back(&self.store.connection, self.is_outermost);
-        let (budget, next_id, next_change) = &self.before;
+        let (budget, next_id, next_change, kept) = &mut self.before;
         self.store.budget = Arc::clone(budget);
-        self.store.next_id = *next_id;
-        self.store.next_change = *next_change;
+        self.store.kept = std::mem::take(kept);
+        // The numbers of an `offline.db` are noted elsewhere before anything has them, so they are used up
+        // (R20 in `docs/architecture/sync.md`).
+        if next_change.is_none() {
+            self.store.next_id = *next_id;
+            self.store.next_change = None;
+        }
     }
 }
 
@@ -190,6 +201,7 @@ impl Store {
             budget,
             next_id,
             next_change: None,
+            kept: Kept::default(),
         })
     }
 
@@ -204,6 +216,7 @@ impl Store {
             budget: Arc::default(),
             next_id: 1,
             next_change: None,
+            kept: Kept::default(),
         })
     }
 
@@ -296,7 +309,7 @@ impl Store {
     ///
     /// Nothing when the file has this very budget, also when somebody touched it or wrote the same into it.
     /// The budget goes on then. When this fails it stays open, and can be asked again.
-    pub fn leave(&mut self, when: &str) -> Result<Option<Kept>> {
+    pub fn leave(&mut self, when: &str) -> Result<Option<KeptBudget>> {
         let found = self.place.look();
         if found != Found::AsLeft {
             schema::keep_the_log(&self.connection, true)?;
@@ -350,7 +363,7 @@ impl Store {
             let _ = schema::move_the_log(&self.connection);
         }
         self.has_let_go();
-        Ok(Some(Kept { whole, log: is_at }))
+        Ok(Some(KeptBudget { whole, log: is_at }))
     }
 
     /// Nothing that happens to the file concerns this one any more.
@@ -506,22 +519,30 @@ impl Store {
 
     /// Writes several changes in one transaction: all of them, or none when `run` fails. Without
     /// `keep` none is written either, for a dry run. No reader sees one before this returns.
+    ///
+    /// An `offline.db` does not get the numbers back that were given meanwhile: see
+    /// [`Self::given_until`].
     pub fn attempt<T, E>(
         &mut self,
         keep: bool,
         run: impl FnOnce(&mut Self) -> Result<T, E>,
     ) -> Result<Result<T, E>> {
-        let before = (self.budget(), self.next_id, self.next_change);
+        let before = (
+            self.budget(),
+            self.next_id,
+            self.next_change,
+            self.kept.clone(),
+        );
         let mut attempt = Attempt {
             is_outermost: together::begin(&self.connection)?,
             store: self,
             before,
-            is_kept: false,
+            stays: false,
         };
         let done = run(attempt.store);
         if keep && done.is_ok() {
             together::keep(&attempt.store.connection)?;
-            attempt.is_kept = true;
+            attempt.stays = true;
         }
         Ok(done)
     }
@@ -561,13 +582,15 @@ impl Store {
         budget.version = version;
 
         let sql = Together::begin(&self.connection)?;
-        let change = log::write_entry(&sql, entry, act, version, self.next_change)?;
+        let number = self.kept.change.or(self.next_change);
+        let change = log::write_entry(&sql, entry, act, version, number)?;
         log::write_application(&sql, version, change, ApplicationKind::Do, act, &changes)?;
         write_all(&sql, &budget, &changes, &touched)?;
         sql.keep()?;
 
         self.take(Arc::new(budget), &changes);
-        self.next_change = self.next_change.map(|_| change + 1);
+        self.next_change = self.next_change.map(|next| next.max(change + 1));
+        self.kept = Kept::default();
         let budget = self.budget();
         Ok(Applied {
             change,
@@ -581,18 +604,8 @@ impl Store {
     /// Makes a budget that was written the current one.
     fn take(&mut self, budget: Arc<Budget>, changes: &[Change]) {
         self.budget = budget;
-        let own_number = |change: &&Change| {
-            matches!(
-                change.entity(),
-                Entity::Account | Entity::Group | Entity::Category | Entity::Transaction
-            )
-        };
-        let highest = changes
-            .iter()
-            .filter(own_number)
-            .map(Change::id)
-            .max()
-            .unwrap_or(0);
+        let new = changes.iter().filter(|change| change.makes_a_record());
+        let highest = new.map(Change::id).max().unwrap_or(0);
         self.next_id = self.next_id.max(highest + 1);
     }
 
@@ -620,7 +633,10 @@ impl Store {
 impl Drop for Store {
     /// SQLite would put its log into the file as it closes, whosever it is.
     fn drop(&mut self) {
-        let _ = self.leave(&since_1970());
+        // Nothing of an `offline.db` is kept, and its log stays beside it until both are removed.
+        if self.path.file_name() != Some(OFFLINE_FILE.as_ref()) {
+            let _ = self.leave(&since_1970());
+        }
     }
 }
 

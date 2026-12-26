@@ -45,11 +45,15 @@ History, they take no `dry_run`, and `undo` does not take them back: before you 
 and ask.
 
 This computer may have a copy of a budget whose main server is another computer. `get_sync` says how \
-far the copy is and what the person has to do, and `sync_now` tries at once. While it is a copy, a \
-change goes to the main server and is answered once it is saved there. An answer with `queued` is of a \
-change that is kept here and goes there by itself: do not make it again, and say that it is not in the \
-figures yet. What it adds has no number yet, so its `record` and `id` are null. While the main server does not answer, a new change is refused and says so, and `dry_run` \
-works. \
+far the copy is and what the person has to do, and `sync_now` tries at once. A change goes to the main \
+server and is answered once it is saved there. Without the main server everything works too, `undo` \
+included. The answer has `queued` then: the change is made here, it is in the figures you read from now \
+on, and it goes to the main server by itself. Say that it is queued, and never make it again. What it \
+adds has long numbers, which go on meaning the same after it is sent. When `change` is null in an answer \
+with `queued`, the change is kept and is not in the figures yet. `queued` in `get_sync` counts what waits. \
+One that turns out to have nothing left to do is counted until it is sent, and is not in History. One \
+that does not fit what others changed meanwhile is set aside: it is in no figure any more, and \
+`conflicts` counts it. \
 `connect_main` makes this computer a copy, with a file that `kanz devices add` wrote on the main \
 server, and `disconnect_main` ends that. Do either only when the person asks for it. When it says that \
 another budget is here, tell them what it says before you go on with `replace`. None of these are in \

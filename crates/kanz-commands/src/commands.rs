@@ -1,19 +1,18 @@
 //! Runs the operations on one budget: reads side by side, writes one at a time.
 
 use std::collections::HashMap;
-use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use kanz_core::{Budget, Change, Date, Id, Snapshot};
-use kanz_ops::{Code, Context, Effect, LaterChange, Planned, Problem, effect};
+use kanz_ops::{Code, Context, Effect, LaterChange, PROVISIONAL, Plan, Planned, Problem, effect};
 use kanz_store::log::{self, ApplicationHead, Words};
 use kanz_store::{
-    Act, ApplicationKind, Applied, Asked, BUDGET_FILE, ChangeHead, Connected, Entry, How, Keyed,
-    Machine, Made, Numbers, Outcome, Place, Standing, Store, StoreError, device_hashes,
-    find_connection, is_connected, open_here, open_reader, step, twice,
+    Act, ApplicationKind, Applied, Asked, ChangeHead, Connected, Entry, Given, How, Keyed, Machine,
+    Made, Outcome, Place, Standing, Store, StoreError, device_hashes, find_connection,
+    is_connected, open_here, open_reader, step, twice,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -25,6 +24,8 @@ use crate::log::{
     ChangeDetail, Choice, ChoiceView, GetChangeInput, RedoInput, UndoInput, in_two, store_area,
     view,
 };
+use crate::offline::{self, Offline};
+use crate::queue::is_of_the_machine;
 use crate::register::Register;
 use crate::registry::{Operation, Reading, Run, operation};
 use crate::token::random_text;
@@ -178,14 +179,15 @@ pub struct Commands {
     pub(crate) readers: Mutex<Vec<(u64, Connection)>>,
     pub(crate) store: Mutex<Store>,
     /// What belongs to this machine: the connected apps and the admin log. Whichever budget is
-    /// open, it is the one beside it (R3).
-    pub(crate) machine: Mutex<Machine>,
+    /// open, it is the one beside it (R3). An `offline.db` shares it with the budget it was made from,
+    /// with all that is in an [`Arc`] here.
+    pub(crate) machine: Arc<Mutex<Machine>>,
     /// What the machine is, as `queue.db` says it. It is kept here, since another program may hold up
     /// that file and each write asks.
-    role: RwLock<Role>,
+    role: Arc<RwLock<Role>>,
     /// Whether anything ever was in the queue of this machine. A main server that never was a copy need
     /// not look there, so nobody who holds up `queue.db` holds up its writes.
-    pub(crate) has_a_queue: AtomicBool,
+    pub(crate) has_a_queue: Arc<AtomicBool>,
     /// Why nothing of the budget can be asked: it still has to come to this copy, or another file took its
     /// place (R4). Nothing where it is here.
     pub(crate) missing: RwLock<Option<Problem>>,
@@ -199,19 +201,21 @@ pub struct Commands {
     words: Mutex<Words>,
     follower: RwLock<Option<Follower>>,
     /// Ends what a connection has open.
-    when_revoked: RwLock<Option<WhenRevoked>>,
+    when_revoked: Arc<RwLock<Option<WhenRevoked>>>,
     /// Sends those who follow the budget back to ask for it.
     pub(crate) when_gone: RwLock<Option<WhenGone>>,
     /// The hash of the token of each device, and its number: all that is needed to say no to somebody
     /// on the network. Who is let in is always looked up in the file.
-    devices: RwLock<HashMap<String, Id>>,
+    devices: Arc<RwLock<HashMap<String, Id>>>,
     /// The day interest was last looked at. Whoever has the budget may take this, and never the other
     /// way round: each would wait for the other one.
-    looked: Mutex<Option<Date>>,
+    pub(crate) looked: Mutex<Option<Date>>,
     /// One backup is made at a time.
     pub(crate) backing_up: Mutex<()>,
     /// And one copy to send.
     pub(crate) sending: Mutex<()>,
+    /// What there is more of an `offline.db`. Nothing for the budget of this machine.
+    pub(crate) offline: Option<Offline>,
 }
 
 /// A write that somebody asked for.
@@ -230,6 +234,8 @@ pub(crate) struct Write<'a> {
     pub(crate) is_counted: bool,
     /// Whether the caller named the change that is undone or redone.
     pub(crate) names_it: bool,
+    /// The numbers it had on an `offline.db` before, which it gets again there (R20).
+    pub(crate) had: Given,
 }
 
 /// What a write would do to the budget, worked out and not saved.
@@ -239,12 +245,21 @@ pub(crate) struct Worked {
     pub(crate) exact: Value,
     pub(crate) effect: Effect,
     pub(crate) changes: Vec<Change>,
+    /// How many versions it takes.
+    pub(crate) versions: u64,
     record: Option<Id>,
-    way: Way,
+    pub(crate) way: Way,
+}
+
+/// The interest of one month for one loan, not added yet.
+struct Interest {
+    /// The account of the loan.
+    loan: Id,
+    plan: Plan,
 }
 
 /// How a write is saved.
-enum Way {
+pub(crate) enum Way {
     /// As a new change.
     New(kanz_ops::Area),
     /// By taking back one that is there, or putting it back.
@@ -264,7 +279,7 @@ pub(crate) enum Before {
 pub(crate) struct Latest {
     budget: Arc<Budget>,
     register: Arc<Register>,
-    /// The version it began at, when that one is in no file: see [`Commands::number_from`].
+    /// The version it began at, when that one is in no file: that of an `offline.db` (R20).
     began: u64,
 }
 
@@ -322,7 +337,7 @@ pub struct Again {
 
 /// What belongs to the machine, while its budget is closed.
 pub struct Closed {
-    pub machine: Machine,
+    machine: Arc<Mutex<Machine>>,
     pub again: Again,
 }
 
@@ -345,6 +360,10 @@ impl Again {
 }
 
 impl Closed {
+    pub fn machine(&self) -> impl std::ops::Deref<Target = Machine> + '_ {
+        held(&self.machine)
+    }
+
     /// Opens the budget that is there now.
     pub fn open(self) -> Result<Commands, Box<Unopened>> {
         // Nobody else may have `queue.db` while it is looked at whether something is left to do.
@@ -393,11 +412,11 @@ impl Commands {
         };
         let opened = Self {
             path: path.to_owned(),
-            role: RwLock::new(Role::of(&standing)),
+            role: Arc::new(RwLock::new(Role::of(&standing))),
             history: standing.history,
             name: standing.name,
             identity,
-            has_a_queue: AtomicBool::new(machine.has_a_queue().map_err(problem)?),
+            has_a_queue: Arc::new(AtomicBool::new(machine.has_a_queue().map_err(problem)?)),
             missing: RwLock::new(missing),
             place: Arc::clone(store.place()),
             known: Mutex::default(),
@@ -410,15 +429,16 @@ impl Commands {
             }),
             words: Mutex::new(words),
             store: Mutex::new(store),
-            machine: Mutex::new(machine),
-            readers: Mutex::new(Vec::new()),
-            follower: RwLock::new(None),
-            when_revoked: RwLock::new(None),
-            when_gone: RwLock::new(None),
-            devices: RwLock::default(),
-            looked: Mutex::new(None),
-            backing_up: Mutex::new(()),
-            sending: Mutex::new(()),
+            machine: Arc::new(Mutex::new(machine)),
+            readers: Mutex::default(),
+            follower: RwLock::default(),
+            when_revoked: Arc::default(),
+            when_gone: RwLock::default(),
+            devices: Arc::default(),
+            looked: Mutex::default(),
+            backing_up: Mutex::default(),
+            sending: Mutex::default(),
+            offline: None,
         };
         opened.read_machine()?;
         if opened.has_a_budget() {
@@ -428,16 +448,17 @@ impl Commands {
         Ok(opened)
     }
 
-    /// What it takes to open the budget here once more.
+    /// What it takes to open the budget here once more. An `offline.db` is made of it again (R2).
     pub fn to_open_again(&self) -> Again {
         Again {
-            path: self.path.clone(),
+            path: self.confirmed().path.clone(),
             clock: Arc::clone(&self.clock),
             limits: self.limits(),
         }
     }
 
-    /// Closes the budget, so that another file can take its place.
+    /// Closes the budget, so that another file can take its place. An `offline.db` is left before that:
+    /// see [`Self::leave_offline`].
     pub fn close(self) -> Closed {
         // Whatever became of the file is noted while the machine is here.
         let _ = self.needs_a_budget();
@@ -454,10 +475,58 @@ impl Commands {
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner)
             .close();
-        Closed {
-            machine: machine.into_inner().unwrap_or_else(PoisonError::into_inner),
-            again,
+        Closed { machine, again }
+    }
+
+    /// The budget of an `offline.db` that was just copied from the one here, before anything is made on
+    /// it. It has a version of its own, so nobody who has one of `kanz.db` can follow it.
+    pub(crate) fn with_offline(&self, store: Store, offline: Offline) -> Self {
+        let Latest { register, .. } = self.latest();
+        let (budget, place) = (store.budget(), Arc::clone(store.place()));
+        Self {
+            path: store.path().to_owned(),
+            history: self.history.clone(),
+            identity: self.identity.clone(),
+            name: self.name.clone(),
+            clock: Arc::clone(&self.clock),
+            limits: RwLock::new(self.limits()),
+            readers: Mutex::default(),
+            latest: RwLock::new(Latest {
+                began: budget.version,
+                budget,
+                register,
+            }),
+            store: Mutex::new(store),
+            machine: Arc::clone(&self.machine),
+            role: Arc::clone(&self.role),
+            has_a_queue: Arc::clone(&self.has_a_queue),
+            missing: RwLock::default(),
+            place,
+            known: Mutex::default(),
+            words: Mutex::new(held(&self.words).clone()),
+            follower: RwLock::default(),
+            when_revoked: Arc::clone(&self.when_revoked),
+            when_gone: RwLock::default(),
+            devices: Arc::clone(&self.devices),
+            looked: Mutex::default(),
+            backing_up: Mutex::default(),
+            sending: Mutex::default(),
+            offline: Some(offline),
         }
+    }
+
+    /// Leaves an `offline.db` that nobody has any more. It is removed, and the budget that it was made from
+    /// is what there is. The one of this machine stays as it is.
+    pub fn leave_offline(mut self) -> Arc<Self> {
+        let Some(offline) = self.offline.take() else {
+            return Arc::new(self);
+        };
+        let Self { readers, store, .. } = self;
+        drop(readers);
+        // One that stays, as on a disk that fails, is removed at the next start (R2).
+        let _ = (store.into_inner().unwrap_or_else(PoisonError::into_inner)).discard();
+        step("offline.db is left");
+        offline.confirmed
     }
 
     pub(crate) fn role(&self) -> Role {
@@ -540,7 +609,16 @@ impl Commands {
     /// was let in before that. So the machine is asked again here. One that is revoked a moment later
     /// has this write done before that is answered: see [`Self::cutting`].
     pub(crate) fn store_for(&self, who: Who) -> Result<MutexGuard<'_, Store>, Problem> {
-        let store = self.opened()?;
+        self.needs_a_budget()?;
+        let mut store = self.turn_of(who)?;
+        // Another file may have been found while this waited.
+        self.is_in_place(&mut store)?;
+        Ok(store)
+    }
+
+    /// The same on a machine that may be without a budget. What became of the file is not looked at.
+    pub(crate) fn turn_of(&self, who: Who) -> Result<MutexGuard<'_, Store>, Problem> {
+        let store = held(&self.store);
         // The owner has nothing to ask there, and another program may hold up `queue.db`.
         if who.connection().is_some() {
             drop(self.machine_for(who)?);
@@ -653,16 +731,6 @@ impl Commands {
         held(&self.store)
     }
 
-    /// Gives what is made from here on these numbers, for an `offline.db` (R20). Its budget has the
-    /// version of them from now on, and nobody who has an earlier one can follow it.
-    pub fn number_from(&self, first: Numbers) {
-        let mut store = held(&self.store);
-        store.number_from(first);
-        let mut latest = self.latest.write().unwrap_or_else(PoisonError::into_inner);
-        latest.budget = store.budget();
-        latest.began = latest.budget.version;
-    }
-
     /// What belongs to this machine: who may connect, and the admin log. For a moment only, since
     /// each write of a connected app asks it. Never take the store while it is held.
     pub fn machine(&self) -> impl std::ops::Deref<Target = Machine> + '_ {
@@ -770,19 +838,26 @@ impl Commands {
         self.new_day()?;
         match operation.run {
             Run::Read(answer) => {
+                let input = self.in_numbers_here(operation, input)?;
                 // Most reads never look at the file, so they do not wait for it.
                 self.reading(|reading| answer(input.clone(), &reading.context))
                     .map(Answered::here)
             }
-            Run::Look(answer) => self
-                .reading(|reading| answer(input.clone(), reading))
-                .map(Answered::here),
+            Run::Look(answer) => {
+                let input = self.in_numbers_here(operation, input)?;
+                self.reading(|reading| answer(input.clone(), reading))
+                    .map(Answered::here)
+            }
             Run::GetChange => {
+                let input = self.in_numbers_here(operation, input)?;
                 let input: GetChangeInput = kanz_ops::read_input(input)?;
                 let change = self.read_in_place(|| self.change(input.change))?;
                 to_value(&change).map(Answered::here)
             }
-            Run::Write(_) | Run::Undo | Run::Redo => self.write(history, operation, input, caller),
+            Run::Write(_) | Run::Undo | Run::Redo => {
+                let answered = self.write(history, operation, input, caller)?;
+                answered.ok_or_else(offline::behind)
+            }
         }
     }
 
@@ -880,12 +955,13 @@ impl Commands {
 
     /// What there is of a write that was sent before with the same key, whichever file it was made on
     /// (R13). It is looked for before anything is compared, once the write has the file to itself, and
-    /// in the queue first. With `has_all` a copy has everything that its main server has.
+    /// in the queue first: that one knows it without a budget too. With `has_all` a copy has everything
+    /// that its main server has.
     pub(crate) fn before(
         &self,
         store: &Store,
         envelope: &Envelope,
-        request: &str,
+        wanted: &Wanted<'_>,
         has_all: bool,
     ) -> Result<Option<Before>, Problem> {
         let Some(given) = envelope.key() else {
@@ -899,34 +975,97 @@ impl Commands {
         for key in keys.iter().filter(|_| self.has_a_queue()) {
             let row = held(&self.machine).queued_as(key).map_err(problem)?;
             if let Some(row) = row {
-                is_the_same(&row.request, request)?;
+                is_the_same(&row.request, &wanted.request)?;
                 let became = self.became(store, &row, envelope.patch, has_all);
                 return became.map(Some);
             }
         }
-        let done = |answer: WriteResult, of_this_file| {
-            let value = to_value(&answer)?;
-            Ok(Some(Before::Done(Box::new(Answered {
-                value,
-                of_this_file,
-            }))))
-        };
-        let main = self.path.with_file_name(BUDGET_FILE);
-        if main != self.path && main.exists() {
-            let sql = open_reader(&main).map_err(problem)?;
+        // Whoever has the store looks at the file, before this and after.
+        if let Some(why) = self.missing() {
+            return Err(why);
+        }
+        let look = |sql: &Connection| {
             for key in &keys {
-                if let Some(answer) = first_answer(&sql, key, Some(request), envelope.patch)? {
-                    return done(answer, false);
+                if self.is_in(sql, key, store, envelope, wanted)? {
+                    return first_answer(sql, key, envelope.patch);
                 }
             }
-        }
-        for key in &keys {
-            let sql = store.connection();
-            if let Some(answer) = first_answer(sql, key, Some(request), envelope.patch)? {
-                return done(answer, true);
+            Ok(None)
+        };
+        // What only an `offline.db` has is in the queue.
+        let first = match self.in_kanz_db(store, look) {
+            Err(failed) if self.is_offline() && is_of_the_machine(&failed) => {
+                self.was_in_kanz_db(store, look)?
             }
+            first => first?,
+        };
+        let done = |answer: WriteResult| {
+            Ok(Before::Done(Box::new(Answered {
+                value: to_value(&answer)?,
+                of_this_file: !self.is_offline(),
+            })))
+        };
+        first.map(done).transpose()
+    }
+
+    /// Whether a log has a write with this key. It is refused when it was another write, or when nobody can
+    /// tell.
+    ///
+    /// The queue has what the caller asked, and this is for a key that no row has any more. A main server
+    /// keeps what a copy sent, and that is exact (R18). So the words of the caller are made exact too.
+    fn is_in(
+        &self,
+        sql: &Connection,
+        key: &str,
+        store: &Store,
+        envelope: &Envelope,
+        wanted: &Wanted<'_>,
+    ) -> Result<bool, Problem> {
+        let Some(done) = log::by_key(sql, key).map_err(problem)? else {
+            return Ok(false);
+        };
+        // What another machine sends is as exact as it gets.
+        let is_exact = envelope.made_at.is_some();
+        let is_it = done.request.as_ref().is_some_and(|first| {
+            let exact = || self.exact(store, wanted, done.change.id);
+            *first == wanted.request || !is_exact && exact().as_ref() == Some(first)
+        });
+        if is_it {
+            return Ok(true);
         }
-        Ok(None)
+        let did = said(done.kind, &done.change.did);
+        Err(Problem::new(
+            Code::KeyReused,
+            format!("This key was used before, and this was done with it: {did}."),
+        )
+        .next("If that is what you meant, it is done. For another write, choose a new key."))
+    }
+
+    /// The request of a write with nothing left to look up on the budget as it is now. When that one has
+    /// it all already, it is looked up as if the change that did it was not there. Nothing when it cannot
+    /// be told any more.
+    fn exact(&self, store: &Store, wanted: &Wanted<'_>, change: Id) -> Option<String> {
+        let Run::Write(plan) = wanted.operation.run else {
+            return None;
+        };
+        let ledger = SqlLedger(store.connection());
+        let on = |budget: &Budget| {
+            let context = Context {
+                budget,
+                ledger: &ledger,
+                today: self.clock.now().today,
+                made_before: false,
+                next_id: store.next_id(),
+            };
+            plan(wanted.input.clone(), &context)
+        };
+        let planned = match on(&store.budget()) {
+            Err(problem) if problem.code == Code::NothingToDo => {
+                on(&store.preview_undo(change, How::Alone).ok()?.budget)
+            }
+            planned => planned,
+        };
+        Some(request(wanted.operation.name(), &planned.ok()?.exact))
     }
 
     fn has_a_queue(&self) -> bool {
@@ -983,24 +1122,41 @@ impl Commands {
         }
     }
 
-    fn write(
+    /// Nothing when this is an `offline.db` that has to be made again first: see [`Self::write_here`].
+    pub(crate) fn write(
         &self,
         history: &str,
         operation: &Operation,
         mut input: Value,
         caller: Caller,
-    ) -> Result<Answered, Problem> {
-        let envelope = Envelope::take(&mut input)?;
+    ) -> Result<Option<Answered>, Problem> {
+        let mut envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, caller.who)?;
+        let wanted = Wanted::new(operation, &input);
         let mut store = self.store_for(caller.who)?;
-        let asked = self.steadily(&mut store, |store| {
-            self.asked(store, history, operation, &envelope, &input, caller)
+        let before = self.steadily(&mut store, |store| {
+            Ok(match self.before(store, &envelope, &wanted, false)? {
+                Some(Before::Done(answer)) => Some(*answer),
+                Some(Before::Waits(row)) => {
+                    Some(self.is_queued_in(store.connection(), row, envelope.patch)?)
+                }
+                None => None,
+            })
         })?;
-        let write = match asked {
-            ControlFlow::Break(answer) => return Ok(answer),
-            ControlFlow::Continue(write) => write,
-        };
-        let answer = self.make_in(&mut store, &write, input)?;
+        if before.is_some() {
+            return Ok(before);
+        }
+        self.is_for_this(history)?;
+        let request = wanted.request;
+        let input = self.in_numbers_here(operation, input)?;
+        envelope.based_on = self.version_here(envelope.based_on)?;
+        if let Some(offline) = &self.offline {
+            return self.write_offline(offline, store, operation, request, envelope, input, caller);
+        }
+        let write = self.steadily(&mut store, |store| {
+            self.may_be_made(store, operation, &request, &envelope, caller)
+        })?;
+        let answer = self.make_in(&mut store, &write, input, |_, _| Ok(()))?;
         drop(store);
         if !envelope.dry_run && write.made.on.month() < write.now.today.month() {
             // The months since then can have interest now that they had not.
@@ -1008,26 +1164,18 @@ impl Commands {
             // The change is saved. What fails here is tried again by the next request.
             let _ = self.new_day();
         }
-        Ok(Answered::here(to_value(&answer)?))
+        to_value(&answer).map(Answered::here).map(Some)
     }
 
-    /// Whether a change may be made here, and what it is made with. Or the answer that there is to it already.
-    fn asked<'a>(
+    /// Whether a new change may be made here, and what it is made with.
+    fn may_be_made<'a>(
         &self,
         store: &Store,
-        history: &str,
         operation: &'a Operation,
+        request: &str,
         envelope: &Envelope,
-        input: &Value,
         caller: Caller,
-    ) -> Result<ControlFlow<Answered, Write<'a>>, Problem> {
-        let request = request(operation.name(), input);
-        match self.before(store, envelope, &request, false)? {
-            Some(Before::Done(answer)) => return Ok(ControlFlow::Break(*answer)),
-            Some(Before::Waits(row)) => return Ok(ControlFlow::Break(self.is_queued(row)?)),
-            None => {}
-        }
-        self.is_for_this(history)?;
+    ) -> Result<Write<'a>, Problem> {
         self.may_change(envelope)?;
         let now = self.clock.now();
         let made = self.made(store, envelope, now)?;
@@ -1036,9 +1184,9 @@ impl Commands {
         if caller.who.is_a_device() && envelope.based_on.is_some_and(is_later) {
             return Err(problem(StoreError::Stale(Vec::new())));
         }
-        Ok(ControlFlow::Continue(Write {
+        Ok(Write {
             operation,
-            request,
+            request: request.to_owned(),
             key: self.key_of(envelope),
             envelope: envelope.clone(),
             caller,
@@ -1046,7 +1194,8 @@ impl Commands {
             made,
             is_counted: false,
             names_it: true,
-        }))
+            had: Given::default(),
+        })
     }
 
     /// When a write was made. What it says of the budget has to be true of this one: no version is
@@ -1088,7 +1237,7 @@ impl Commands {
         let before = store.budget();
         let Planned { plan, exact, .. } = {
             let ledger = SqlLedger(store.connection());
-            let context = context(write, store, &before, &ledger);
+            let context = self.context(write, store, &before, &ledger);
             let mut planned = plan(input, &context)?;
             let changes = &mut planned.plan.changes;
             changes.retain(|change| !change.changes_nothing());
@@ -1096,6 +1245,9 @@ impl Commands {
                 return Err(Problem::nothing_to_do("Nothing changes."));
             }
             self.within_limits(store, write, changes, &context)?;
+            if self.is_offline() {
+                offline::number(&mut planned.plan, &write.had, store.next_id());
+            }
             planned
         };
         let after = store.preview(&plan.changes).map_err(problem)?;
@@ -1110,6 +1262,7 @@ impl Commands {
             exact,
             effect,
             changes: plan.changes,
+            versions: 1,
             record: plan.record,
             way: Way::New(plan.area),
         })
@@ -1122,7 +1275,7 @@ impl Commands {
         write: &Write<'_>,
         worked: Worked,
     ) -> Result<(Vec<Applied>, WriteResult), Problem> {
-        let act = act(write, &worked)?;
+        let act = self.act(write, &worked)?;
         let patch = write.envelope.patch;
         let (applied, change, undo) = match worked.way {
             Way::New(area) => {
@@ -1160,7 +1313,7 @@ impl Commands {
             change: Some(change),
             version: applied.last().map_or(0, |last| last.version),
             dry_run: false,
-            queued: false,
+            queued: self.is_offline(),
             record: worked.record,
             patch: patch.then(|| applied.iter().flat_map(|one| one.changes.clone()).collect()),
         };
@@ -1168,6 +1321,7 @@ impl Commands {
     }
 
     /// Makes a change that was compared, and tells about it. It is worked out and saved in one transaction.
+    /// `first` is done when it is known what the change does, and before a byte of it is written.
     ///
     /// When it was made in a month that has not begun here, the interest up to that month comes
     /// first (R32), and stays only when the change does.
@@ -1176,17 +1330,25 @@ impl Commands {
         store: &mut Store,
         write: &Write<'_>,
         input: Value,
+        mut first: impl FnMut(&mut Store, &Worked) -> Result<(), Problem>,
     ) -> Result<WriteResult, Problem> {
         let &Write { now, made, .. } = write;
         let seen = store.budget().version;
         let works_out = |store: &mut Store| {
             let mut interest = Vec::new();
             if made.on.month() > now.today.month() {
-                while let Some(due) = interest_due(store, now, made.on)? {
-                    interest.push((due.add(store)?, due.entry.did));
+                while let Some(due) = self.interest_due(store, made.on)? {
+                    interest.push(self.add_interest(store, now, &due)?);
                 }
             }
-            Ok((interest, self.work_out(store, seen, write, input.clone())?))
+            if self.is_offline() {
+                offline::keep(store, &write.had);
+            }
+            let worked = self.work_out(store, seen, write, input.clone())?;
+            if self.is_offline() {
+                offline::is_final(store, write.operation, &worked)?;
+            }
+            Ok((interest, worked))
         };
         if write.envelope.dry_run {
             let (_, worked) = self.tries(store, works_out)?;
@@ -1194,6 +1356,7 @@ impl Commands {
         }
         let ((interest, applied, answer), told) = self.saves(store, |store| {
             let (interest, worked) = works_out(store)?;
+            first(store, &worked)?;
             let (applied, answer) = self.save(store, write, worked)?;
             Ok((interest, applied, answer))
         })?;
@@ -1204,9 +1367,12 @@ impl Commands {
             self.publish(store.connection(), vec![one], &did);
         }
         self.publish_undo(store, applied, &answer.did);
-        if let Some(key) = write.key.as_ref().filter(|_| self.has_a_queue()) {
+        // Nothing is over because of an `offline.db`.
+        let has_a_row = !self.is_offline() && self.has_a_queue();
+        if let Some(key) = write.key.as_ref().filter(|_| has_a_row) {
             // R14. It is saved, whatever becomes of the row: the next start looks at it again.
-            let _ = held(&self.machine).is_over(key, answer.version, now.at);
+            let budget = store.connection();
+            let _ = held(&self.machine).is_over(budget, key, answer.version, now.at);
         }
         told.map(|()| answer)
     }
@@ -1322,7 +1488,7 @@ impl Commands {
         let before = store.budget();
         {
             let ledger = SqlLedger(store.connection());
-            let context = context(write, store, &before, &ledger);
+            let context = self.context(write, store, &before, &ledger);
             self.within_limits(store, write, &outcome.changes, &context)?;
         }
         let mut notes = Vec::new();
@@ -1354,6 +1520,7 @@ impl Commands {
             exact,
             effect: effect(&before, &outcome.budget, month, notes),
             changes: outcome.changes,
+            versions: outcome.versions,
             record: first.and_then(|first| first.record),
             way: Way::Again(Box::new(head), kind, how),
         })
@@ -1394,30 +1561,153 @@ impl Commands {
     }
 
     /// On a new day, adds the interest that is due. The budget does it itself. On a copy the log
-    /// brings it, and a main server that was replaced adds none either (R41).
+    /// brings it, and a main server that was replaced adds none either (R41). An `offline.db` gets its
+    /// own, so that loans look right (R33).
     pub fn new_day(&self) -> Result<(), Problem> {
         let now = self.clock.now();
-        let is_done = || self.role() != Role::Main || *held(&self.looked) == Some(now.today);
+        let is_done = || {
+            let adds = self.is_offline() || self.role() == Role::Main;
+            !adds || *held(&self.looked) == Some(now.today)
+        };
         if is_done() {
             return Ok(());
         }
-        let mut store = self.opened()?;
+        let mut store = match self.opened() {
+            // It is made again, and gets its interest then.
+            Err(_) if self.is_offline() => return Ok(()),
+            store => store?,
+        };
         // It may have become a copy while this waited.
         if is_done() {
             return Ok(());
         }
-        self.add_all_interest(&mut store, now)?;
+        match self.add_all_interest(&mut store, now, now.today) {
+            // Nobody has to wait for what is thrown away again, as on a full disk.
+            Err(_) if self.is_offline() => return Ok(()),
+            added => added?,
+        }
         *held(&self.looked) = Some(now.today);
         Ok(())
     }
 
-    pub(crate) fn add_all_interest(&self, store: &mut Store, now: Now) -> Result<(), Problem> {
-        while let Some(due) = self.steadily(store, |store| interest_due(store, now, now.today))? {
-            let (applied, told) = self.saves(store, |store| due.add(store))?;
-            self.publish(store.connection(), vec![applied], &due.entry.did);
+    /// Adds the interest that is due on a day.
+    pub(crate) fn add_all_interest(
+        &self,
+        store: &mut Store,
+        now: Now,
+        today: Date,
+    ) -> Result<(), Problem> {
+        while let Some(due) = self.steadily(store, |store| self.interest_due(store, today))? {
+            let ((applied, did), told) =
+                self.saves(store, |store| self.add_interest(store, now, &due))?;
+            self.publish(store.connection(), vec![applied], &did);
             told?;
         }
         Ok(())
+    }
+
+    /// The next interest that is due on a day.
+    fn interest_due(&self, store: &Store, today: Date) -> Result<Option<Interest>, Problem> {
+        let budget = store.budget();
+        let ledger = SqlLedger(store.connection());
+        let context = Context {
+            budget: &budget,
+            ledger: &ledger,
+            today,
+            made_before: false,
+            next_id: self.next_id(store),
+        };
+        Ok(budget.loans().find_map(|loan| {
+            let plan = kanz_ops::writes::interest(loan, &context)?;
+            let loan = loan.account;
+            Some(Interest { loan, plan })
+        }))
+    }
+
+    /// Adds the interest of one month to one loan, and says what it did.
+    fn add_interest(
+        &self,
+        store: &mut Store,
+        now: Now,
+        due: &Interest,
+    ) -> Result<(Applied, String), Problem> {
+        let budget = store.budget();
+        let mut plan = due.plan.clone();
+        let at = match &self.offline {
+            Some(offline) => self.number_interest(offline, store, due.loan, &mut plan)?,
+            None => now.at,
+        };
+        let after = store.preview(&plan.changes).map_err(problem)?;
+        let effect = effect(&budget, &after, plan.month, plan.notes);
+        let entry = Entry {
+            operation: "interest".to_owned(),
+            area: store_area(plan.area),
+            did: plan.did,
+            reason: None,
+            automatic: true,
+            door: Door::Budget.word().to_owned(),
+        };
+        let act = Act {
+            at,
+            record: plan.record,
+            effect: Some(kept(&effect)?),
+            ..Act::default()
+        };
+        let applied = store
+            .commit(&entry, &act, plan.changes, None)
+            .map_err(problem)?;
+        Ok((applied, entry.did))
+    }
+
+    /// Where the numbers of what is planned begin. Those of an `offline.db` are given after.
+    fn next_id(&self, store: &Store) -> Id {
+        match self.is_offline() {
+            true => PROVISIONAL,
+            false => store.next_id(),
+        }
+    }
+
+    /// What a write works from.
+    fn context<'a>(
+        &self,
+        write: &Write<'_>,
+        store: &Store,
+        before: &'a Budget,
+        ledger: &'a SqlLedger<'a>,
+    ) -> Context<'a> {
+        Context {
+            budget: before,
+            ledger,
+            today: write.made.on,
+            made_before: write.made.at.is_some(),
+            next_id: self.next_id(store),
+        }
+    }
+
+    /// What the log keeps about one time a change is applied that somebody asked for: what they wrote,
+    /// to know a retry, and what it meant (R18).
+    fn act(&self, write: &Write<'_>, worked: &Worked) -> Result<Act, Problem> {
+        let is_offline = self.is_offline();
+        Ok(Act {
+            at: write.now.at,
+            // What went through the queue is counted there (R34).
+            connection: write.caller.who.connection().filter(|_| !is_offline),
+            record: worked.record,
+            effect: Some(kept(&worked.effect)?),
+            keyed: write.key.clone().map(|key| Keyed {
+                key,
+                request: write.request.clone(),
+            }),
+            made: Some(Made {
+                // It is saved there as it is made.
+                at: write.made.at.filter(|_| !is_offline),
+                ..write.made
+            }),
+            asked: Some(Asked {
+                input: worked.exact.to_string(),
+                format: DATA_FORMAT,
+            }),
+        })
     }
 
     fn change(&self, id: Id) -> Result<ChangeDetail, Problem> {
@@ -1486,75 +1776,6 @@ impl Commands {
     }
 }
 
-/// The interest of one month for one loan, not added yet.
-struct Interest {
-    entry: Entry,
-    act: Act,
-    changes: Vec<Change>,
-}
-
-impl Interest {
-    fn add(&self, store: &mut Store) -> Result<Applied, Problem> {
-        (store.commit(&self.entry, &self.act, self.changes.clone(), None)).map_err(problem)
-    }
-}
-
-/// The next interest that is due on a day.
-fn interest_due(store: &Store, now: Now, today: Date) -> Result<Option<Interest>, Problem> {
-    let budget = store.budget();
-    let plan = {
-        let ledger = SqlLedger(store.connection());
-        let context = Context {
-            budget: &budget,
-            ledger: &ledger,
-            today,
-            made_before: false,
-            next_id: store.next_id(),
-        };
-        budget
-            .loans()
-            .find_map(|loan| kanz_ops::writes::interest(loan, &context))
-    };
-    let Some(plan) = plan else { return Ok(None) };
-    let after = store.preview(&plan.changes).map_err(problem)?;
-    let effect = effect(&budget, &after, plan.month, plan.notes);
-    let entry = Entry {
-        operation: "interest".to_owned(),
-        area: store_area(plan.area),
-        did: plan.did,
-        reason: None,
-        automatic: true,
-        door: Door::Budget.word().to_owned(),
-    };
-    let act = Act {
-        at: now.at,
-        record: plan.record,
-        effect: Some(kept(&effect)?),
-        ..Act::default()
-    };
-    Ok(Some(Interest {
-        entry,
-        act,
-        changes: plan.changes,
-    }))
-}
-
-/// What a write works from.
-fn context<'a>(
-    write: &Write<'_>,
-    store: &Store,
-    before: &'a Budget,
-    ledger: &'a SqlLedger<'a>,
-) -> Context<'a> {
-    Context {
-        budget: before,
-        ledger,
-        today: write.made.on,
-        made_before: write.made.at.is_some(),
-        next_id: store.next_id(),
-    }
-}
-
 /// The answer to a dry run.
 fn would(worked: Worked, version: u64, patch: bool) -> WriteResult {
     WriteResult {
@@ -1571,29 +1792,26 @@ fn would(worked: Worked, version: u64, patch: bool) -> WriteResult {
     }
 }
 
+/// What a caller asks for, in their own words.
+pub(crate) struct Wanted<'a> {
+    operation: &'a Operation,
+    input: &'a Value,
+    pub(crate) request: String,
+}
+
+impl<'a> Wanted<'a> {
+    pub(crate) fn new(operation: &'a Operation, input: &'a Value) -> Self {
+        Self {
+            operation,
+            input,
+            request: request(operation.name(), input),
+        }
+    }
+}
+
 /// What a write asked, to know a retry from another write with the same key.
 pub(crate) fn request(name: &str, input: &Value) -> String {
     format!("{name} {input}")
-}
-
-/// What the log keeps about one time a change is applied that somebody asked for: what they wrote,
-/// to know a retry, and what it meant (R18).
-fn act(write: &Write<'_>, worked: &Worked) -> Result<Act, Problem> {
-    Ok(Act {
-        at: write.now.at,
-        connection: write.caller.who.connection(),
-        record: worked.record,
-        effect: Some(kept(&worked.effect)?),
-        keyed: write.key.clone().map(|key| Keyed {
-            key,
-            request: write.request.clone(),
-        }),
-        made: Some(write.made),
-        asked: Some(Asked {
-            input: worked.exact.to_string(),
-            format: DATA_FORMAT,
-        }),
-    })
 }
 
 /// An effect as the log keeps it. [`kept_effect`] reads it.
@@ -1644,20 +1862,16 @@ fn is_the_same(first: &str, request: &str) -> Result<(), Problem> {
     .next("Choose a new key."))
 }
 
-/// What a file has as the answer to a write that was sent before with the same key. `request` is what
-/// is asked now, when that is not known to be the same.
+/// What a file has as the answer to a write that was sent before with the same key. Whoever asks knows
+/// that it is the same.
 pub(crate) fn first_answer(
     sql: &Connection,
     key: &str,
-    request: Option<&str>,
     patch: bool,
 ) -> Result<Option<WriteResult>, Problem> {
     let Some(done) = log::by_key(sql, key).map_err(problem)? else {
         return Ok(None);
     };
-    if let Some(request) = request {
-        is_the_same(done.request.as_deref().unwrap_or_default(), request)?;
-    }
     let patch = if patch {
         Some(log::rows_of_all(sql, done.version).map_err(problem)?)
     } else {

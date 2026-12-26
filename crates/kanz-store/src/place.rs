@@ -689,6 +689,23 @@ mod tests {
         }
     }
 
+    /// While the log is put into the file it is written, and still it is another one when it gets the name.
+    #[test]
+    fn a_file_that_comes_while_the_log_is_put_in_is_noticed() {
+        let folder = tempfile::tempdir().unwrap();
+        let [path, other] = ["kanz.db", "other.db"].map(|name| folder.path().join(name));
+        let mut store = Store::open(&path).unwrap();
+        copy_file(&path, &other).unwrap();
+        store.set_replaced(1).unwrap();
+        let put_in = store.place().puts_in(|| {
+            schema::move_the_log(&store.connection).unwrap();
+            fs::rename(&other, &path).unwrap();
+        });
+        assert_eq!(put_in, Some(()));
+        assert_eq!(store.place().look(), Found::Another);
+        assert!(store.set_replaced(2).is_err());
+    }
+
     /// The disk does not answer right after the log was put into the file, so nobody knows how the file was
     /// left. That is no other file: it has the budget, and is opened again.
     #[test]

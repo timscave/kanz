@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{MutexGuard, PoisonError};
 
 use kanz_ops::{Code, Problem};
-use kanz_store::{Found, Kept, Store, StoreError, can_be_read};
+use kanz_store::{Found, KeptBudget, Store, StoreError, can_be_read};
 
 use crate::commands::{Latest, held};
 use crate::{Commands, Who, not_here, problem};
@@ -87,6 +87,16 @@ fn is_not_known(error: &StoreError) -> Problem {
     )
 }
 
+/// Somebody did something to an `offline.db`, or removed it. Nothing is only in it, so it is not compared and not
+/// kept: the server makes it again, and this is said to whoever came upon it.
+fn is_made_again() -> Problem {
+    Problem::new(
+        Code::Internal,
+        "offline.db is not as Kanz left it, so it is made again.",
+    )
+    .next("Try again in a moment.")
+}
+
 /// For whoever asked for a change that was committed, when nobody can say what became of it.
 fn may_be_made(why: Problem) -> Problem {
     let message = format!(
@@ -98,8 +108,8 @@ fn may_be_made(why: Problem) -> Problem {
 }
 
 /// What is said of it wherever that is written down.
-fn kept(left: Result<&Kept, &StoreError>) -> String {
-    let Kept { whole, log } = match left {
+fn kept(left: Result<&KeptBudget, &StoreError>) -> String {
+    let KeptBudget { whole, log } = match left {
         Ok(kept) => kept,
         Err(error) => {
             return format!(
@@ -162,9 +172,14 @@ impl Commands {
 
     /// What is due every few seconds, also when nobody asks for anything. The file is looked at, and the last
     /// changes are put into it, so that an older copy of it is known for one.
+    ///
+    /// Under an `offline.db` the budget it was made from is looked after as well. What became of that one is
+    /// told to whoever asks for it.
     pub fn looks_after_the_file(&self) -> Result<(), Problem> {
-        self.opened()?.puts_the_log_in();
-        Ok(())
+        if let Ok(store) = self.confirmed().opened() {
+            store.puts_the_log_in();
+        }
+        self.needs_a_budget()
     }
 
     /// The store with the budget in it. Another file may have been found while this waited for it.
@@ -206,6 +221,7 @@ impl Commands {
             let touches = self.place.touches();
             let did = run(store);
             let there = self.is_in_place(store);
+            // An `offline.db` is never opened again. So nothing runs twice on it, where a row would be queued twice.
             if there.is_err() || self.place.touches() == touches || !may_repeat(&did) {
                 return (did, there);
             }
@@ -281,6 +297,10 @@ impl Commands {
         if found == Found::AsLeft {
             return Ok(());
         }
+        if self.is_offline() {
+            self.has_found_damage();
+            return Err(is_made_again());
+        }
         let left = match store.leave(&self.clock().now().name()) {
             // It is the same budget, and was opened again. There is nothing to say about that.
             Ok(None) => {
@@ -320,6 +340,7 @@ impl Commands {
     pub(crate) fn was_in_place(&self) -> Result<(), Problem> {
         match self.place.look() {
             Found::AsLeft => Ok(()),
+            _ if self.is_offline() => Err(is_made_again()),
             _ if self.is_copy() => Err(not_here(None)),
             found => Err(is_another(found, "")),
         }
@@ -328,6 +349,10 @@ impl Commands {
     /// The file has what no write of this program explains, and it is as this program left it. So
     /// another program wrote to its log, as SQLite does it. Both are left as they are.
     pub(crate) fn is_written_by_another(&self) -> Problem {
+        if self.is_offline() {
+            self.has_found_damage();
+            return is_made_again();
+        }
         let why = match self.is_copy() {
             true => {
                 self.has_found_damage();
@@ -360,6 +385,9 @@ impl Commands {
         }
         // Until it is known, so that two who ask at once read the file once.
         let mut known = held(&self.known);
+        if self.is_offline() && self.place.look() != Found::AsLeft {
+            *known = Known::Damaged;
+        }
         if *known == Known::Nothing {
             *known = match can_be_read(self.path()) {
                 Ok(true) => Known::Whole,
@@ -385,6 +413,15 @@ impl Commands {
     pub fn has_lost_its_file(&self) -> bool {
         self.doubts_its_file();
         self.is_damaged() || (self.is_copy() && *held(&self.known) == Known::Damaged)
+    }
+
+    /// Notes that the file was just made here, so that nobody has to read it for that.
+    pub(crate) fn has_a_new_file(&self) {
+        *held(&self.known) = Known::Whole;
+    }
+
+    pub(crate) fn is_known_to_be_damaged(&self) -> bool {
+        *held(&self.known) == Known::Damaged
     }
 
     pub(crate) fn has_found_damage(&self) {

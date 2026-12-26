@@ -7,6 +7,7 @@ use std::convert::Infallible;
 use std::io::ErrorKind;
 use std::net::IpAddr;
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -29,7 +30,8 @@ use crate::connections::{Connections, Shown};
 use crate::places::Places;
 use crate::tries::Tries;
 
-/// How long a connection may last on which no device has shown its token.
+/// How long a connection may last on which no device has shown its token. It is for what the other end
+/// sends: what was asked by then gets its answer, however long that takes here.
 const STRANGER: Duration = Duration::from_secs(5);
 /// How long one of a device may wait for its next request.
 const UNUSED: Duration = Duration::from_secs(120);
@@ -183,11 +185,18 @@ async fn answer(
 ) {
     let _leaves = Leaves(Arc::clone(&state.host.network), peer);
     let router = TowerToHyperService::new(router);
+    // One at a time on a connection.
+    let is_asked = Arc::new(AtomicBool::new(false));
+    let asked = Arc::clone(&is_asked);
     let service = service_fn(move |mut request: hyper::Request<_>| {
         request.extensions_mut().insert(peer);
         let answer = router.call(request);
+        let asked = Arc::clone(&asked);
+        asked.store(true, Ordering::Relaxed);
         async move {
-            let mut answer = answer.await?;
+            let answer = answer.await;
+            asked.store(false, Ordering::Relaxed);
+            let mut answer = answer?;
             // It would say which paths there are, also to somebody without a token.
             answer.headers_mut().remove(ALLOW);
             Ok::<_, Infallible>(answer)
@@ -200,9 +209,14 @@ async fn answer(
         .serve_connection(TokioIo::new(stream), service);
     let mut connection = pin!(connection);
     let is_a_stranger_for_too_long = async {
-        tokio::time::sleep(STRANGER).await;
-        if !held(&state.host.network.connections).is_a_strangers(peer.number) {
-            std::future::pending::<()>().await;
+        loop {
+            tokio::time::sleep(STRANGER).await;
+            if !held(&state.host.network.connections).is_a_strangers(peer.number) {
+                std::future::pending::<()>().await;
+            }
+            if !is_asked.load(Ordering::Relaxed) {
+                return;
+            }
         }
     };
     let mut stopped = state.stopped.clone();

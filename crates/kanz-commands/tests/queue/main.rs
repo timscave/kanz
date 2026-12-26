@@ -2,6 +2,8 @@
 //! `docs/architecture/sync.md`. What `kanz-sync` does between the two is done here by hand, one step at
 //! a time.
 
+mod offline;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -26,7 +28,7 @@ fn open(path: &Path, limits: Limits) -> Commands {
 
 /// A copy and its main server.
 struct Two {
-    here: Option<Commands>,
+    here: Option<Arc<Commands>>,
     there: Commands,
     limits: Limits,
     path: PathBuf,
@@ -85,7 +87,7 @@ impl Two {
             kanz_store::copy_file(&seed.path().join("kanz.db"), path).unwrap();
         }
         let two = Self {
-            here: Some(open(&here, limits)),
+            here: Some(Arc::new(open(&here, limits))),
             there: open(&there, Limits::default()),
             limits,
             path: here,
@@ -127,7 +129,16 @@ impl Two {
     /// The program of the copy is started again.
     fn start_again(&mut self) {
         drop(self.here.take());
-        self.here = Some(open(&self.path, self.limits));
+        self.here = Some(Arc::new(open(&self.path, self.limits)));
+    }
+
+    /// The queue begins empty, as after another budget was here. The log has what was made.
+    fn forget(&mut self) {
+        drop(self.here.take());
+        let sql = rusqlite::Connection::open(self.path.with_file_name("queue.db")).unwrap();
+        sql.execute("DELETE FROM queue", []).unwrap();
+        drop(sql);
+        self.start_again();
     }
 
     fn asks(&self, name: &str, input: Value) -> Asked {
@@ -151,7 +162,7 @@ impl Two {
 
     /// Sends a change. Nothing when it was over before.
     fn send(&self, id: Id, asked: Option<&Asked>) -> Option<Result<Value, Problem>> {
-        match self.here().next(id, asked, None).unwrap() {
+        match self.here().confirmed().next(id, asked, None).unwrap() {
             Next::Over => None,
             Next::Another => panic!("it follows another one"),
             Next::Send(change) => {
@@ -172,10 +183,10 @@ impl Two {
 
     /// The log brings everything.
     fn bring(&self) {
-        let after = self.here().budget().version;
-        let joined = self.here().holds().unwrap().joined.unwrap();
-        self.here()
-            .accept(&joined, &log(&self.there, after), Some(NOW))
+        let here = self.here().confirmed();
+        let after = here.budget().version;
+        let joined = here.holds().unwrap().joined.unwrap();
+        here.accept(&joined, &log(&self.there, after), Some(NOW))
             .unwrap();
     }
 
@@ -351,7 +362,11 @@ fn a_queued_answer_tells_the_numbers_that_are_known() {
     assert_eq!(&made["effect"]["accounts"][0]["id"], id);
     for name in ["undo", "redo"] {
         let asks = two.asks(name, json!({}));
-        let queued = two.here().is_queued(two.queued(&asks)).unwrap().value;
+        let queued = two
+            .here()
+            .is_queued(two.queued(&asks), false)
+            .unwrap()
+            .value;
         assert_eq!(
             &queued["effect"]["accounts"][0]["id"], id,
             "{name}: {queued}"
@@ -359,7 +374,7 @@ fn a_queued_answer_tells_the_numbers_that_are_known() {
         two.write(&asks).unwrap();
     }
     let add = two.asks("assign", json!({"category": "Groceries", "add": 1}));
-    let queued = two.here().is_queued(two.queued(&add)).unwrap().value;
+    let queued = two.here().is_queued(two.queued(&add), false).unwrap().value;
     assert!(queued["effect"]["categories"][0]["id"].is_i64(), "{queued}");
 }
 
@@ -375,7 +390,7 @@ fn a_retry_gets_the_first_answer() {
         assert!(matches!(two.here().find(&asks), Ok(Some(Found::Queued(same))) if same == id));
         two.start_again();
     }
-    let queued = two.here().is_queued(id).unwrap().value;
+    let queued = two.here().is_queued(id, false).unwrap().value;
     assert_eq!(queued["queued"], json!(true));
     assert_eq!(
         (&queued["change"], &queued["undo"]),
@@ -413,6 +428,118 @@ fn a_retry_gets_the_first_answer() {
     assert_eq!(two.times(first["did"].as_str().unwrap()), 1);
 }
 
+/// R13: the log has a change in the words of the main server, where nothing is left to look up (R18). The
+/// one who asked says it in their own.
+#[test]
+fn a_retry_is_known_from_the_log_alone() {
+    let mut two = Two::new();
+    let asks = [
+        (
+            "assign",
+            json!({"category": "Groceries", "add": "120+35.50"}),
+        ),
+        // The budget has all of these already when they are asked again.
+        (
+            "assign",
+            json!({"category": "Groceries", "amount": "1,200"}),
+        ),
+        (
+            "pin_category",
+            json!({"category": "Groceries", "pinned": false}),
+        ),
+        (
+            "add_transaction",
+            json!({"amount": "25.50", "title": "Bakery", "account": "Cash"}),
+        ),
+        // The category is looked up by the title.
+        (
+            "add_transaction",
+            json!({"amount": 5, "title": "Café du coin", "account": "Cash"}),
+        ),
+    ];
+    let asks = asks.into_iter().enumerate().map(|(at, (name, mut input))| {
+        input["idempotency_key"] = json!(format!("key {at}"));
+        (name, input)
+    });
+    let asks: Vec<_> = asks.collect();
+    // The queue alone kept the note of what was looked up here.
+    let without_the_note = |mut answer: Value| {
+        answer["effect"]["notes"] = json!([]);
+        answer
+    };
+    let made = |two: &Two, (name, input): &(&str, Value)| {
+        let asks = two.asks(name, input.clone());
+        two.write(&asks)
+            .unwrap_or_else(|problem| panic!("{name} {input}: {problem}"))
+    };
+    let first: Vec<_> = asks.iter().map(|one| made(&two, one)).collect();
+    let version = two.there.budget().version;
+    two.forget();
+    for (one, first) in asks.iter().zip(&first) {
+        let asks = two.asks(one.0, one.1.clone());
+        let Ok(Some(Found::Answered(answer))) = two.here().find(&asks) else {
+            panic!("{one:?} is not known");
+        };
+        assert_eq!(answer.value["change"], first["change"]);
+        let again = without_the_note(made(&two, one));
+        assert_eq!(again, without_the_note(first.clone()));
+    }
+    assert_eq!(two.there.budget().version, version);
+
+    let mut other = two.asks("assign", asks[0].1.clone());
+    other.input["add"] = json!("120+35.51");
+    let refused = two.here().queue(&other, None).unwrap_err();
+    assert_eq!(refused.code, Code::KeyReused);
+    assert_eq!(
+        refused.message,
+        "This key was used before, and this was done with it: Assigned 155.50 to Groceries."
+    );
+}
+
+/// Nobody can tell any more what a name stood for. What was done is said, so that nobody does it again.
+#[test]
+fn a_retry_with_a_name_that_is_another_one_by_now_is_told_what_was_done() {
+    let mut two = Two::new();
+    let input = json!({"category": "Groceries", "add": 1, "idempotency_key": "once"});
+    let first = two.done("assign", input.clone());
+    let rename = |name: &str, new: &str| {
+        let input = json!({"action": "rename", "what": "category", "target": name, "name": new});
+        two.there("manage_setup", input);
+    };
+    rename("Groceries", "Food at home");
+    two.bring();
+    let is_told = |two: &Two| {
+        let refused = two.here().queue(&two.asks("assign", input.clone()), None);
+        let refused = refused.unwrap_err();
+        assert_eq!(refused.code, Code::KeyReused);
+        assert_eq!(
+            refused.message,
+            "This key was used before, and this was done with it: Assigned 1.00 to Groceries."
+        );
+        assert_eq!(
+            refused.next.as_deref(),
+            Some("If that is what you meant, it is done. For another write, choose a new key.")
+        );
+    };
+    // While the queue has it, the words are the same.
+    let asks = two.asks("assign", input.clone());
+    let Ok(Some(Found::Answered(answer))) = two.here().find(&asks) else {
+        panic!("it is in the queue");
+    };
+    assert_eq!(answer.value, first);
+    two.forget();
+    is_told(&two);
+    // Another one has the name now.
+    let rename = |name: &str, new: &str| {
+        let input = json!({"action": "rename", "what": "category", "target": name, "name": new});
+        two.there("manage_setup", input);
+    };
+    rename("Eating out", "Groceries");
+    two.bring();
+    is_told(&two);
+    assert_eq!(two.times("Assigned 1.00 to Groceries"), 1);
+}
+
 /// R13: somebody put an older `kanz.db` on the copy. The log brings the change again, so nobody is told to
 /// make it with another key. Only a copy that has everything knows that a backup took it away.
 #[test]
@@ -439,7 +566,7 @@ fn a_change_that_an_older_file_lacks_is_waited_for() {
             panic!("the log has not brought it yet");
         };
         assert!(two.here().answer(id, false, false).unwrap().is_none());
-        let queued = two.here().is_queued(id).unwrap().value;
+        let queued = two.here().is_queued(id, false).unwrap().value;
         assert_eq!(
             (&queued["queued"], &queued["did"]),
             (&json!(true), &first["did"])

@@ -3,13 +3,15 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::process::Stdio;
+use std::time::Duration;
 
-use common::{Kanz, Said, Serving, ask_to_stop, ended, port, wait};
+use common::{Kanz, PATIENCE, Said, Serving, ask_to_stop, ended, port, wait};
 use kanz_api::client::Client;
 use kanz_commands::operation;
 use kanz_ops::{Code, Problem};
@@ -63,6 +65,20 @@ fn is_in_no_file(folder: &Path, token: &str) {
             assert!(!holds(&content, token), "{}", path.display());
         }
     }
+}
+
+/// The tests of a program run beside each other, and their servers may have the same tokens. One that
+/// asks at the port of another would believe what it hears.
+#[test]
+fn no_two_tests_get_the_same_port() {
+    let some = || (0..200).map(|_| port()).collect::<Vec<_>>();
+    let all: Vec<_> = std::thread::scope(|scope| {
+        let all: Vec<_> = (0..8).map(|_| scope.spawn(some)).collect();
+        all.into_iter()
+            .flat_map(|one| one.join().unwrap())
+            .collect()
+    });
+    assert_eq!(all.iter().collect::<BTreeSet<_>>().len(), all.len());
 }
 
 #[test]
@@ -172,7 +188,7 @@ fn a_device_gets_a_file_and_is_cut_off_again() {
     );
 
     // The whole budget, over the limits of a script.
-    wait(|| laptop.reaches_it());
+    assert!(laptop.reaches_it());
     let assign = json!({"category": "Groceries", "add": 6000});
     let done = laptop.call("assign", assign.clone()).unwrap();
     assert_eq!(done["did"], "Assigned 6\u{202f}000.00 to Groceries");
@@ -227,7 +243,7 @@ fn a_device_gets_a_file_and_is_cut_off_again() {
 fn an_address_that_is_not_there_yet_is_opened_later() {
     let kanz = Kanz::with_the_sample();
     // A service may start before the network does. Here something else has the port first.
-    let first = TcpListener::bind("127.0.0.1:0").unwrap();
+    let first = TcpListener::bind(("127.0.0.1", port())).unwrap();
     let at = first.local_addr().unwrap();
     settings(
         &kanz,
@@ -239,7 +255,11 @@ fn an_address_that_is_not_there_yet_is_opened_later() {
     let mut command = kanz.command(&["serve"]);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut serving = Serving(command.spawn().unwrap());
-    wait(|| kanz.file("server.json").exists());
+    // A test that would ask it there is told that this is not its server.
+    let told = kanz.has_its_ports(serving.0.id(), Duration::ZERO);
+    let told = told.unwrap_err();
+    assert!(told.contains("is not the server of this test"), "{told}");
+    assert!(told.contains("in use"), "{told}");
     // This computer has the budget meanwhile, and a device can be let in. Both commands say that it
     // is something else that answers there now, which would get the token.
     kanz.ask(&["get-overview"]);
@@ -263,7 +283,8 @@ fn an_address_that_is_not_there_yet_is_opened_later() {
     assert!(next.contains("would send it the token"), "{next}");
     let laptop = Laptop::with(&kanz.data().with_file_name("laptop.kanz"));
     drop(first);
-    wait(|| laptop.reaches_it());
+    kanz.has_its_ports(serving.0.id(), PATIENCE).unwrap();
+    assert!(laptop.reaches_it());
     assert_eq!(
         network(),
         json!({"url": format!("http://{at}"), "open": true})
@@ -316,7 +337,7 @@ fn a_device_needs_an_address_to_come_to() {
     drop(serving);
     let serving = kanz.serve();
     let laptop = Laptop::with(&file);
-    wait(|| laptop.reaches_it());
+    assert!(laptop.reaches_it());
     // Without a server there is none to start again: the next one reads the file.
     drop(serving);
     std::fs::remove_file(&file).unwrap();
@@ -438,9 +459,8 @@ fn a_main_server_without_room_says_so() {
             command.env(name, value.unwrap());
         }
         command.stdin(Stdio::null()).stdout(Stdio::null());
-        let _serving = Serving(command.spawn().unwrap());
-        let is_open = || TcpStream::connect(("127.0.0.1", port)).is_ok();
-        wait(is_open);
+        let serving = Serving(command.spawn().unwrap());
+        kanz.has_its_ports(serving.0.id(), PATIENCE).unwrap();
         let full = |path| {
             let (status, body) = gets(port, &token, path);
             let refusal: Value = serde_json::from_str(&body).unwrap();

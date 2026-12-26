@@ -1,11 +1,13 @@
 //! Runs the `kanz` binary on a data directory of its own.
 #![allow(dead_code, unreachable_pub)]
 
+pub mod copying;
 pub mod session;
 
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -14,6 +16,32 @@ pub struct Kanz {
     folder: tempfile::TempDir,
     /// The one that is tested, unless a test says another version of it.
     pub program: PathBuf,
+}
+
+impl Drop for Kanz {
+    /// Ends the server that a command such as `kanz mcp` left in the background. It would stay for ten minutes,
+    /// for a folder that is gone.
+    fn drop(&mut self) {
+        let address = std::fs::read(self.file("server.json")).unwrap_or_default();
+        let address: Value = serde_json::from_slice(&address).unwrap_or_default();
+        let Some(pid) = address["pid"].as_u64() else {
+            return;
+        };
+        // The file may be a copy of another one's, and the number that of some other program by now.
+        let process = PathBuf::from(format!("/proc/{pid}"));
+        let runs = std::fs::read_to_string(process.join("cmdline")).unwrap_or_default();
+        let is_of_here = runs.split('\0').any(|part| Path::new(part) == self.data());
+        if !is_of_here || !runs.contains("--quit-when-unused") {
+            return;
+        }
+        let _ = Command::new("kill")
+            .args(["-s", "TERM", &pid.to_string()])
+            .status();
+        let start = Instant::now();
+        while process.exists() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 /// What a command answered.
@@ -52,10 +80,24 @@ impl Drop for Serving {
     }
 }
 
-/// A port that is free now, at 127.0.0.1.
+/// A port at 127.0.0.1 that is free now, and that no other test of this program gets.
+///
+/// It is below 32768. From there on the system gives a number to whoever asks for any, and that one could
+/// be somebody else's before the server of the test is there. Each program begins at another number, since
+/// two may run at once.
 pub fn port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
+    const FIRST: u16 = 10_000;
+    const MANY: u16 = 22_000;
+    static GIVEN: AtomicU16 = AtomicU16::new(0);
+    let begins = u16::try_from(std::process::id() * 97 % u32::from(MANY)).unwrap();
+    loop {
+        let given = GIVEN.fetch_add(1, Ordering::Relaxed);
+        assert!(given < MANY, "every port was given");
+        let port = FIRST + (begins + given) % MANY;
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 /// A library that is loaded before the C library, and has the disk fail or the program killed. See
@@ -160,8 +202,28 @@ impl Kanz {
         let mut command = self.command(&[&["serve"], args].concat());
         let child = command.stdout(Stdio::null()).stderr(Stdio::inherit());
         let serving = Serving(child.spawn().unwrap());
-        wait(|| is_written(&self.file("server.json"), serving.0.id()));
+        self.has_its_ports(serving.0.id(), PATIENCE)
+            .unwrap_or_else(|why| panic!("{why}"));
         serving
+    }
+
+    /// Waits until the server with this process number has every address it was asked to open, or says why
+    /// it has not. It goes on when another program has its port, and whoever asks there asks that one.
+    pub fn has_its_ports(&self, pid: u32, time: Duration) -> Result<(), String> {
+        wait(|| is_written(&self.file("server.json"), pid));
+        let start = Instant::now();
+        loop {
+            // It has none when no other machine may come.
+            let network = self.address()["network"].take();
+            if network.is_null() || network["open"] == true {
+                return Ok(());
+            }
+            if start.elapsed() > time {
+                let (url, why) = (&network["url"], &network["why"]);
+                return Err(format!("{url} is not the server of this test: {why}"));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     pub fn address(&self) -> Value {
@@ -202,10 +264,13 @@ pub fn ended(process: &mut Child) -> ExitStatus {
     status.unwrap()
 }
 
+/// How long anything is waited for.
+pub const PATIENCE: Duration = Duration::from_secs(20);
+
 pub fn wait(mut until: impl FnMut() -> bool) {
     let start = Instant::now();
     while !until() {
-        assert!(start.elapsed() < Duration::from_secs(20), "it never came");
+        assert!(start.elapsed() < PATIENCE, "it never came");
         std::thread::sleep(Duration::from_millis(10));
     }
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use kanz_core::{Change, Counts, Date, Entity, Id};
 use kanz_ops::Code;
-use kanz_store::{ApplicationKind, Logged, LoggedRow, Touch};
+use kanz_store::{ApplicationKind, Logged, LoggedRow, REAL_NUMBERS_END, Touch};
 use serde_json::Value;
 
 use crate::judge::Why;
@@ -74,11 +74,66 @@ impl Told {
 pub struct Look {
     pub version: u64,
     pub opened: String,
-    /// The stamps of all versions up to that one.
+    /// The stamps of all versions up to that one. For an `offline.db`: up to the one that it was made from.
     pub stamps: Arc<[String]>,
+    pub more: Arc<More>,
+}
+
+/// What only an `offline.db` has: the changes that waited, and what they made there.
+#[derive(Clone, Debug, Default)]
+pub struct More {
+    /// The last version. Nothing before anything was made on it.
+    pub version: Option<u64>,
+    pub keys: BTreeSet<String>,
+    /// What has each temporary number.
+    pub made: BTreeMap<Id, Maker>,
+    /// The rows of the queue as it was then, by their keys. A row that goes and its key that is used again are
+    /// two.
+    pub rows: BTreeMap<String, i64>,
+    /// The keys of those that waited. One that had nothing to do is not in the file, and may still be made.
+    pub waited: BTreeSet<String>,
+}
+
+/// The change that made something, by its key, what it is, and its place among those of its kind. A
+/// change has no kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Maker {
+    pub key: String,
+    pub what: Option<Entity>,
+    pub place: usize,
+}
+
+impl More {
+    /// One more change of the file. What the budget did by itself has no key, and nothing can be sent that is
+    /// about it (R33).
+    pub fn adds(&mut self, one: &Logged) {
+        self.version = Some(one.version);
+        let Some(key) = &one.key else { return };
+        self.keys.insert(key.clone());
+        for (what, place, number) in made_by(one) {
+            let key = key.clone();
+            self.made.insert(number, Maker { key, what, place });
+        }
+    }
+}
+
+/// What a write made: the change itself, and its records, each with its place among those of its kind.
+fn made_by(one: &Logged) -> Vec<(Option<Entity>, usize, Id)> {
+    let changes: Vec<_> = one.rows.iter().map(|row| row.change().unwrap()).collect();
+    let records = kanz_core::made(&changes).into_iter();
+    let mut all: Vec<_> = (records.map(|(entity, place, id)| (Some(entity), place, id))).collect();
+    if one.kind == ApplicationKind::Do {
+        all.push((None, 0, one.change.id));
+    }
+    all
 }
 
 impl Look {
+    /// The version of the main server that it was made from.
+    fn from(&self) -> u64 {
+        self.stamps.len() as u64
+    }
+
     /// How many versions of a log they had seen.
     fn has_seen(&self, log: &[Logged]) -> u64 {
         let both = self.stamps.iter().zip(log);
@@ -98,6 +153,8 @@ pub struct Sent {
     /// Whether the budget on that machine had the change by then.
     pub had_it: bool,
     pub is_copy: bool,
+    /// The budget file that was shown, and its last version.
+    pub shown: (&'static str, u64),
     /// Whether it was a main server that another one had taken the place of.
     pub was_replaced: bool,
     /// The day it was there, up to the one when it was answered, and the time in seconds since 1970.
@@ -133,6 +190,8 @@ pub struct Asked {
     pub method: axum::http::Method,
     pub path: String,
     pub body: Value,
+    /// All that was asked, also what stands in the path.
+    pub input: Value,
     /// The records and the changes it was made for.
     pub means: Vec<Means>,
     /// What was on the screen when it was made.
@@ -285,13 +344,18 @@ fn whole<'a>(log: &'a [Logged], made: &Logged) -> &'a [Logged] {
 }
 
 /// The version that made each record and each change of a log.
-struct Made {
+pub struct Made<'a> {
     records: BTreeMap<Id, u64>,
     changes: BTreeMap<Id, u64>,
+    by_key: BTreeMap<&'a str, &'a Logged>,
 }
 
-impl Made {
-    fn of(log: &[Logged]) -> Self {
+impl<'a> Made<'a> {
+    pub fn of(log: &'a [Logged]) -> Self {
+        let by_key = log
+            .iter()
+            .filter_map(|one| Some((one.key.as_deref()?, one)));
+        let by_key = by_key.collect();
         let (mut records, mut changes) = (BTreeMap::new(), BTreeMap::new());
         for one in log {
             changes.entry(one.change.id).or_insert(one.version);
@@ -306,7 +370,20 @@ impl Made {
                 }
             }
         }
-        Self { records, changes }
+        Self {
+            records,
+            changes,
+            by_key,
+        }
+    }
+
+    /// The number that something has here which had another one on an `offline.db`. The table in `queue.db`
+    /// says so too, and nobody has to believe it.
+    pub fn number_of(&self, maker: &Maker) -> Option<Id> {
+        let one = self.by_key.get(&*maker.key)?;
+        let all = made_by(one).into_iter();
+        let mut all = all.filter(|(what, place, _)| (*what, *place) == (maker.what, maker.place));
+        all.next().map(|(_, _, id)| id)
     }
 }
 
@@ -320,29 +397,42 @@ impl Ledger {
 
     /// Holds what everyone was told against a budget in the end.
     pub fn holds(&self, end: &Final<'_>, machines: &[Option<Knows>]) -> Result<(), Failure> {
-        let by_key: BTreeMap<_, _> = (end.log.iter())
-            .filter_map(|one| Some((one.key.as_deref()?, one)))
-            .collect();
         let made = Made::of(end.log);
         for asked in &self.asked {
             self.is_once(asked, end)?;
             let machine = machines[asked.who].as_ref();
             let machine = machine.filter(|machine| machine.name == asked.machine);
             let row = machine.and_then(|machine| machine.queue.get(&asked.full));
-            let one = by_key.get(&*asked.full).copied();
+            let one = made.by_key.get(&*asked.full).copied();
             self.is_as_told(asked, one, row, end)?;
             self.is_told_the_same(asked, end)?;
             asked.is_made_by_no_other()?;
             if let Some(one) = one {
                 asked.keeps_its_day(one, &self.heard_days, end.log)?;
                 asked.is_of_its_history(end)?;
-                asked.means_the_same(one, &made, end)?;
-                asked.replaced_nothing_unseen(one, row, end)?;
+                asked.means_the_same(one, &made, machine, end)?;
+                // What was before it in the queue was in the budget that it was made on.
+                let is_before = |other: &str| {
+                    let queue = machine.map(|machine| &machine.queue);
+                    let other = queue.and_then(|queue| queue.get(other));
+                    (row.zip(other)).is_some_and(|(row, other)| other.id < row.id)
+                };
+                asked.replaced_nothing_unseen(one, row, &is_before, end)?;
                 let made_on = self.made_on.get(&asked.full).copied();
-                asked.left_nothing_out(one, made_on, end)?;
+                asked.left_nothing_out(one, made_on, &made, &is_before, end)?;
             }
         }
         Ok(())
+    }
+
+    /// How many changes of a log were asked for by somebody who had a temporary number in front of them.
+    pub fn of_temporary_numbers(&self, log: &[Logged]) -> usize {
+        let is_in = |asked: &&Asked| log.iter().any(|one| one.key.as_ref() == Some(&asked.full));
+        let is_of_one = |asked: &&Asked| {
+            let mut means = asked.means.iter();
+            means.any(|means| means.number > REAL_NUMBERS_END)
+        };
+        self.asked.iter().filter(is_of_one).filter(is_in).count()
     }
 
     fn is_once(&self, asked: &Asked, end: &Final<'_>) -> Result<(), Failure> {
@@ -545,10 +635,23 @@ impl Asked {
         Ok(())
     }
 
+    /// The number in the end of what its maker saw under this one.
+    fn real(&self, number: Id, made: &Made<'_>) -> Option<Id> {
+        if number <= REAL_NUMBERS_END {
+            return Some(number);
+        }
+        made.number_of(self.screen.more.made.get(&number)?)
+    }
+
     /// Every record it was made for is the one that its maker had in front of them, whatever number
-    /// that one has now. A number that a temporary one became is not looked at yet: those come with
-    /// #119 and #122.
-    fn means_the_same(&self, one: &Logged, made: &Made, end: &Final<'_>) -> Result<(), Failure> {
+    /// that one has now.
+    fn means_the_same(
+        &self,
+        one: &Logged,
+        made: &Made<'_>,
+        machine: Option<&Knows>,
+        end: &Final<'_>,
+    ) -> Result<(), Failure> {
         // Who asks again without a word about what they saw takes the budget as it is (R53).
         if !self.says_it && self.sent.len() > 1 {
             return Ok(());
@@ -558,6 +661,24 @@ impl Asked {
             let Some(now) = input.pointer(&means.place).and_then(Value::as_i64) else {
                 continue;
             };
+            if means.number > REAL_NUMBERS_END {
+                let maker = self.screen.more.made.get(&means.number);
+                // The key of a change that was refused can be used again, and what that one makes is something else.
+                let is_the_same_row = maker.zip(machine).is_none_or(|(maker, machine)| {
+                    let then = self.screen.more.rows.get(&maker.key);
+                    then == machine.queue.get(&maker.key).map(|row| &row.id)
+                });
+                let is_it = self.real(means.number, made).filter(|_| is_the_same_row);
+                if is_it != Some(now) {
+                    let what = format!(
+                        "{self} was made for {} in {}, which {maker:?} made. That one is {is_it:?}, and it was \
+                         done to {now}",
+                        means.number, means.place
+                    );
+                    return Err(Failure::of("it is the record that was meant", what));
+                }
+                continue;
+            }
             let all = match means.is_change {
                 true => &made.changes,
                 false => &made.records,
@@ -580,6 +701,7 @@ impl Asked {
         &self,
         made: &Logged,
         row: Option<&Row>,
+        is_before: &dyn Fn(&str) -> bool,
         end: &Final<'_>,
     ) -> Result<(), Failure> {
         let log = end.log;
@@ -588,8 +710,12 @@ impl Asked {
         // machine has to know what the budget was.
         let seen = match (self.says_it, self.waited(), row) {
             (true, _, _) => seen,
-            (false, false, Some(row)) if seen == self.look.version => row.based_on,
+            (false, false, Some(row)) if seen == self.look.from() => row.based_on,
             _ => return Ok(()),
+        };
+        let was_seen = |key: &str| match self.says_it {
+            true => self.look.more.keys.contains(key) || self.look.more.waited.contains(key),
+            false => is_before(key),
         };
         let whole = whole(log, made);
         let first = whole.first().map_or(made.version, |first| first.version);
@@ -601,7 +727,9 @@ impl Asked {
         let own: Option<Id> = self.body["change"].as_i64();
         for between in log {
             let is_between = between.version > seen && between.version < first;
-            if !is_between || between.change.automatic || Some(between.change.id) == own {
+            let was_seen = between.key.as_deref().is_some_and(was_seen);
+            if !is_between || was_seen || between.change.automatic || Some(between.change.id) == own
+            {
                 continue;
             }
             let touched: BTreeSet<_> = between.rows.iter().map(record).collect();
@@ -625,7 +753,7 @@ impl Asked {
 
     /// Whether the change had something to do for a transaction when it was made. It leaves one alone
     /// that has the category already, that is split or that is deleted.
-    fn was_for(&self, id: Id, version: u64, log: &[Logged]) -> bool {
+    fn was_for(&self, id: Id, version: u64, made: &Made<'_>, log: &[Logged]) -> bool {
         let there = log.iter().filter(|one| one.version <= version);
         let changes = there.flat_map(|one| &one.rows).map(LoggedRow::change);
         let mut last = changes.filter_map(|change| match change.unwrap() {
@@ -633,6 +761,7 @@ impl Asked {
             _ => None,
         });
         let asked = self.number_in("/category");
+        let asked = asked.and_then(|number| self.real(number, made));
         let has_it = |category: &Counts<Id>| match *category {
             Counts::ReadyToAssign => self.body["category"] == "Ready to assign",
             Counts::Category(category) => Some(category) == asked,
@@ -646,36 +775,45 @@ impl Asked {
     /// that it leaves alone. Whoever waits is told so in the answer.
     fn left_nothing_out(
         &self,
-        made: &Logged,
+        one: &Logged,
         made_on: Option<u64>,
+        made: &Made<'_>,
+        is_before: &dyn Fn(&str) -> bool,
         end: &Final<'_>,
     ) -> Result<(), Failure> {
         let log = end.log;
-        let is_of_this_log = self.screen.has_seen(log) == self.screen.version;
+        let is_of_this_log = self.screen.has_seen(log) == self.screen.from();
         let Some(seen) = made_on.filter(|_| is_of_this_log) else {
             return Ok(());
         };
         if self.name != "set_category" || self.waited() {
             return Ok(());
         }
-        let whole = whole(log, made);
-        let first = whole.first().map_or(made.version, |first| first.version);
+        let whole = whole(log, one);
+        let first = whole.first().map_or(one.version, |first| first.version);
         let touched: BTreeSet<_> = (whole.iter())
             .flat_map(|one| one.rows.iter().map(record))
             .map(|(_, id, _)| id)
             .collect();
         for means in &self.means {
-            let id = means.number;
+            let Some(id) = self.real(means.number, made) else {
+                continue;
+            };
             if !means.place.starts_with("/transactions") || touched.contains(&id) {
                 continue;
             }
-            if !self.was_for(id, seen, log) {
+            if !self.was_for(id, seen, made, log) {
                 continue;
             }
             let is_it = |one: &&Logged| {
                 let is_between = one.version > seen && one.version < first;
                 is_between && one.rows.iter().any(|row| record(row).1 == id)
             };
+            // Something that waited before it may have done the same already, and then it was not for this one.
+            let is_own = |one: &Logged| one.key.as_deref().is_some_and(is_before);
+            if log.iter().filter(is_it).any(is_own) {
+                continue;
+            }
             if let Some(between) = log.iter().find(is_it) {
                 let what = format!(
                     "{self} was made on version {seen} and left transaction {id} out, which version {} \

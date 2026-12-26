@@ -295,8 +295,14 @@ pub(crate) async fn looks_at_the_file(state: State) {
 /// Also at the end, or what became of the file since would be noted nowhere.
 pub(crate) async fn looks_once(state: &State) {
     // The file is let go again at once, or a swap would wait for it.
-    if let Some(file) = state.host.file.now() {
-        let _ = Taken::of(file).run(Commands::looks_after_the_file).await;
+    let Some(file) = state.host.file.now() else {
+        return;
+    };
+    let (opened, is_offline) = (file.opened.clone(), file.commands.is_offline());
+    let looked = Taken::of(file).run(Commands::looks_after_the_file).await;
+    if let (Err(problem), true) = (looked, is_offline) {
+        // An `offline.db` that is not as it was left is made again.
+        state.following().failed(&problem, &opened);
     }
 }
 

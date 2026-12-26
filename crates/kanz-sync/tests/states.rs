@@ -46,6 +46,7 @@ fn events(kind: Kind) -> Vec<Event> {
         Kind::Fault => vec![Event::Fault],
         Kind::Full => vec![Event::Full(Side::Here), Event::Full(Side::There)],
         Kind::Unable => vec![Event::Unable],
+        Kind::Able => vec![Event::Able],
         Kind::Empty => vec![Event::Empty],
         Kind::Done => vec![Event::Done],
         Kind::Mine => vec![Event::Mine],
@@ -106,6 +107,15 @@ fn table() -> Vec<(String, String, String)> {
         .collect()
 }
 
+/// What `able` ends, which the table has in words.
+fn is_of_the_disk_here(state: Option<State>) -> bool {
+    let full = Reason::DiskFull(Side::Here);
+    [full, Reason::Unable].contains(&match state {
+        Some(State::NeedsAttention(reason)) => reason,
+        _ => return false,
+    })
+}
+
 #[test]
 fn the_machine_does_what_the_table_says() {
     let table = table();
@@ -124,6 +134,10 @@ fn the_machine_does_what_the_table_says() {
                     let mut copy = copy.clone();
                     let before = copy.state();
                     copy.on(event, Duration::ZERO);
+                    if event == Event::Able && !is_of_the_disk_here(before) {
+                        assert_eq!(copy.state(), before, "{event:?}");
+                        continue;
+                    }
                     let after = copy.state().map_or("none", |state| state.place().word());
                     assert_eq!(after, next, "{before:?} and {event:?}");
                 }

@@ -13,7 +13,9 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use kanz_core::{Change, Group};
-use kanz_store::{Act, Area, Entry, Found, How, Kept, Store, StoreError, open_reader, whole_after};
+use kanz_store::{
+    Act, Area, Entry, Found, How, KeptBudget, Store, StoreError, open_reader, whole_after,
+};
 use rusqlite::Connection;
 use rusqlite::config::DbConfig;
 use tempfile::TempDir;
@@ -983,7 +985,7 @@ fn a_backup_that_was_never_opened_is_another_file() {
     copied(&open);
     let (path, there) = (open.path(), fs::read(open.path()).unwrap());
     let kept = open.store.leave("today").unwrap();
-    assert_eq!(kept, Some(Kept::default()));
+    assert_eq!(kept, Some(KeptBudget::default()));
     drop(open.store);
     assert!(fs::read(&path).unwrap() == there);
     assert_eq!(version(&path), 3);
@@ -1061,7 +1063,10 @@ fn a_file_with_another_name_or_count_is_another_budget() {
         other.connection().execute_batch(&sql).unwrap();
         copied(&open);
         let there = fs::read(open.path()).unwrap();
-        assert_eq!(open.store.leave("today").unwrap(), Some(Kept::default()));
+        assert_eq!(
+            open.store.leave("today").unwrap(),
+            Some(KeptBudget::default())
+        );
         assert!(fs::read(open.path()).unwrap() == there, "{change}");
     }
 }
@@ -1419,7 +1424,7 @@ fn a_pair(happens: Happens, beside: Beside) {
     assert_eq!(left.is_err(), is_not_known, "{what}: {left:?}");
     let (whole, moved_to) = match left {
         Ok(None) => (None, None),
-        Ok(Some(Kept { whole, log })) => (whole, log),
+        Ok(Some(KeptBudget { whole, log })) => (whole, log),
         Err(StoreError::NotKept(_, log)) => (None, Some(log)),
         Err(_) => (None, None),
     };
@@ -1550,7 +1555,7 @@ fn the_log_is_kept_when_there_is_no_room_for_the_budget() {
         put(&open);
         let there = fs::read(&path).ok();
         let kept = match open.store.leave("today") {
-            Ok(Some(Kept {
+            Ok(Some(KeptBudget {
                 log: Some(kept), ..
             })) if found == Found::Written => kept,
             Err(StoreError::NotKept(_, kept)) if found != Found::Written => kept,

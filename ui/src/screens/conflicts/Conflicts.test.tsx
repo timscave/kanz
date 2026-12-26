@@ -217,18 +217,22 @@ test("the notice of a choice that cannot be taken back lets Ctrl Z do nothing", 
 
 test("a slow Keep mine says that it waits, and cannot be pressed twice", async () => {
   const { server, user } = await open(7, "/conflicts?open=16");
-  server.follows.takes = 1200;
-  const sent = vi.spyOn(server, "call");
+  const { call } = server;
+  let answers = () => {};
+  const isAnswered = new Promise<void>((done) => {
+    answers = done;
+  });
+  const sent = vi.spyOn(server, "call").mockImplementation(async (name, input) => {
+    if (name === "settle_conflict") await isAnswered;
+    return call(name, input);
+  });
   await press(user, await waitFor(() => button("Keep mine")));
   hasFocus(button("Keeping mine"));
   await user.keyboard("{Enter} ");
   await press(user, button("Keep theirs"));
-  await within(band()).findByText(
-    "Waiting for the main server. This can take a few seconds.",
-    {},
-    { timeout: 2000 },
-  );
-  await waitFor(() => expect(server.follows.conflicts).toHaveLength(6), { timeout: 3000 });
+  await within(band()).findByText("Waiting for the main server. This can take a few seconds.");
+  answers();
+  await waitFor(() => expect(server.follows.conflicts).toHaveLength(6));
   await waitFor(() => hasFocus(band()));
   expect(sent.mock.calls.filter(([name]) => name === "settle_conflict")).toHaveLength(1);
 });

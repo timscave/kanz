@@ -60,15 +60,15 @@ export async function renderOnSample(element: ReactNode) {
   return { ...sample, ...render(element, { wrapper: around }) };
 }
 
-const now = performance.now.bind(performance);
-let ahead = 0;
+let clock = 0;
 
 /**
- * Presses a button that somebody has looked at for a second. One that has just come takes no click of the
- * pointer: `useMeant`. The clock never goes back after it.
+ * Presses a button that somebody has looked at for a while. One that has just come takes no click of the
+ * pointer: `useMeant`. The page's clock stands still from then until the next `press`, so a `user.click`
+ * after it is made in the same moment, however long a busy computer takes to come to it.
  */
 export async function press(user: UserEvent, button: Element) {
-  ahead += 1000;
-  performance.now = () => now() + ahead;
+  clock = Math.max(clock, performance.now()) + 60_000;
+  performance.now = () => clock;
   await user.click(button);
 }

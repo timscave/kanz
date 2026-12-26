@@ -881,6 +881,18 @@ impl Commands {
         read: impl FnOnce(&Reading<'_>) -> Result<T, Problem>,
     ) -> Result<T, Problem> {
         self.needs_a_budget()?;
+        let answer = self.reading_the_file(read);
+        // Also when it could not even be opened. Whoever looks next goes by this.
+        if (answer.as_ref()).is_err_and(|problem| problem.code == Code::Internal) {
+            self.doubts_its_file();
+        }
+        answer
+    }
+
+    fn reading_the_file<T>(
+        &self,
+        read: impl FnOnce(&Reading<'_>) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
         let kept = held(&self.readers).pop();
         let sql = match kept {
             Some(sql) => sql,
@@ -892,9 +904,6 @@ impl Commands {
             if readers.len() < READERS_KEPT {
                 readers.push(sql);
             }
-        }
-        if (answer.as_ref()).is_err_and(|problem| problem.code == Code::Internal) {
-            self.doubts_its_file();
         }
         answer
     }

@@ -1002,6 +1002,27 @@ fn a_key_that_was_refused_is_free_again() {
     }
 }
 
+/// R12: the first read of a damaged `offline.db` fails as it opens the file. Whoever looks after that finds the
+/// damage, so the file is made again and nobody is told to look after the disk.
+#[test]
+fn a_file_that_cannot_be_opened_is_looked_at() {
+    let mut two = Two::new();
+    two.away();
+    two.makes("assign", json!({"category": "Groceries", "amount": 77}));
+    assert!(!two.here().has_to_be_made_again().unwrap());
+    let offline = two.path.with_file_name("offline.db");
+    let length = std::fs::metadata(&offline).unwrap().len();
+    for name in ["offline.db", "offline.db-wal"] {
+        let bytes = vec![0x55; usize::try_from(length).unwrap()];
+        std::fs::write(two.path.with_file_name(name), bytes).unwrap();
+    }
+    assert_eq!(
+        two.refuses("find_transactions", json!({})).code,
+        Code::Internal
+    );
+    assert!(two.here().has_to_be_made_again().unwrap());
+}
+
 /// R2: SQLite finds nothing wrong with a page where one letter went bad, and Kanz cannot start with it.
 /// So the budget is lost, whoever looks: a start, one that leaves the `offline.db`, and whoever asks while it is
 /// served. The last whole budget is kept each time.

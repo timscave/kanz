@@ -12,6 +12,8 @@ pub mod admin;
 mod backups;
 mod clock;
 mod commands;
+mod compare;
+pub mod conflicts;
 mod copy;
 mod damage;
 mod details;

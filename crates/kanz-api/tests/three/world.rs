@@ -629,6 +629,7 @@ impl World {
         }
         let did = answer.map(|one| one.body["did"].clone());
         self.net.note(format!("{}: {told:?} {did:?}", asked.key));
+        asked.sent[sent].until = Some(self.machines[asked.who].clock.now().today);
         asked.sent[sent].told = Some((at, told));
         asked.sent[sent].answer = answer.map(|one| one.body.clone());
     }
@@ -860,6 +861,7 @@ impl World {
             is_copy,
             was_replaced: !is_copy && knows.seen > knows.replaced,
             day,
+            until: None,
             now,
             told: None,
             answer: None,

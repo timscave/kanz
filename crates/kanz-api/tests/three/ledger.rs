@@ -100,8 +100,9 @@ pub struct Sent {
     pub is_copy: bool,
     /// Whether it was a main server that another one had taken the place of.
     pub was_replaced: bool,
-    /// The day it was there, and the time in seconds since 1970.
+    /// The day it was there, up to the one when it was answered, and the time in seconds since 1970.
     pub day: Date,
+    pub until: Option<Date>,
     pub now: i64,
     /// What was told, and when.
     pub told: Option<(u32, Told)>,
@@ -517,7 +518,10 @@ impl Asked {
             last > one.now && days(made_on, of_the_last.unwrap()) <= 1
         };
         // The day may have changed while it was on its way, and a retry may be the one that was made.
-        let may_be = |one: &Sent| made_on == one.day || made_on == one.day.plus_days(1).unwrap();
+        let may_be = |one: &Sent| {
+            let until = one.until.unwrap_or(one.day).max(one.day);
+            (one.day..=until).contains(&made_on)
+        };
         let is_fine = |one: &Sent| is_far(one) || is_behind(one) || may_be(one);
         if self.sent.iter().any(is_fine) {
             return Ok(());

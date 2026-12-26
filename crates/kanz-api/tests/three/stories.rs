@@ -3,7 +3,7 @@
 //! `docs/architecture/sync.md` is there for.
 
 use crate::steps::{
-    Brought, COPIES, Dice, Fate, Kind, MAIN, Step, Waits, Way, operations, rolls, usual,
+    Brought, COPIES, Dice, Fate, Kind, Loss, MAIN, Step, Waits, Way, operations, rolls, usual,
 };
 
 /// A write by one name. The first rolls are given, and the dice have the rest.
@@ -180,7 +180,7 @@ fn it_does_not_fit_any_more(dice: &mut Dice, on: usize) -> Vec<Step> {
     let last = dice.one_of(&[0, 1, 2]);
     // The same roll in both leaves nothing to do.
     let (mine, theirs) = (dice.one_of(&[0, 1]), dice.one_of(&[0, 1]));
-    let ((what, first), (other, second)) = match dice.below(4) {
+    let ((what, first), (other, second)) = match dice.below(6) {
         0 => {
             let assigns = |roll| vec![3, 0, roll, 0, last, 0];
             (("assign", assigns(mine)), ("assign", assigns(theirs)))
@@ -192,7 +192,12 @@ fn it_does_not_fit_any_more(dice: &mut Dice, on: usize) -> Vec<Step> {
                 ("set_category", is_in(theirs)),
             )
         }
-        2 => (
+        // Both only add to it, so this one is in nobody's way and still goes (R23).
+        2 | 3 => {
+            let adds = |roll| vec![0, 0, roll, 0, last, 0];
+            (("assign", adds(mine)), ("assign", adds(theirs)))
+        }
+        4 => (
             ("edit_transaction", vec![0, last]),
             ("delete_transaction", vec![0, last]),
         ),
@@ -206,6 +211,27 @@ fn it_does_not_fit_any_more(dice: &mut Dice, on: usize) -> Vec<Step> {
     all.push(write(dice, MAIN, other, &second, there));
     all.push(Step::Way { on, way: Way::Open });
     all.push(Step::Wait(dice.one_of(&[700, 6000])));
+    all
+}
+
+/// A change waits on a copy, and somebody connects it again with the same budget. What waits stays.
+fn it_joins_again_with_what_waits(dice: &mut Dice, on: usize) -> Vec<Step> {
+    let mut all = is_held_up(dice, on);
+    all.push(write(dice, on, "add_transaction", &[0], Waits::Until(30)));
+    if dice.rarely(2) {
+        // It needs the whole file then.
+        all.push(Step::LoseBudget {
+            on,
+            how: Loss::Gone,
+        });
+    }
+    all.push(Step::Way { on, way: Way::Open });
+    all.push(Step::Connect {
+        on,
+        to: MAIN,
+        replace: true,
+        beside: false,
+    });
     all
 }
 
@@ -235,7 +261,7 @@ fn another_takes_its_place(dice: &mut Dice, on: usize) -> Vec<Step> {
         joins(on),
         joins(MAIN),
     ];
-    all.push(some(dice, MAIN));
+    all.push(write(dice, MAIN, "add_transaction", &[0], Waits::ToTheEnd));
     let last = dice.one_of(&[MAIN, other]);
     all.push(some(dice, last));
     all
@@ -271,7 +297,7 @@ fn two_change_one_place(dice: &mut Dice, on: usize) -> Vec<Step> {
 /// One of them, now and then with something else in the middle.
 pub fn story(dice: &mut Dice) -> Vec<Step> {
     let on = dice.one_of(&COPIES);
-    let all = match dice.below(18) {
+    let all = match dice.below(20) {
         0 => a_change_is_missing(dice, on),
         1 => it_is_changed_while_it_joins(dice, on),
         2 => one_of_several_is_split(dice, on),
@@ -280,6 +306,7 @@ pub fn story(dice: &mut Dice) -> Vec<Step> {
         6 | 7 => two_change_one_place(dice, on),
         8..=13 => it_does_not_fit_any_more(dice, on),
         14 | 15 => another_takes_its_place(dice, on),
+        16 | 17 => it_joins_again_with_what_waits(dice, on),
         _ => a_number_is_given_again(dice, on),
     };
     let mut with_more = Vec::new();

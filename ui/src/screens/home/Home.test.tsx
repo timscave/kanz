@@ -1,10 +1,11 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
+import { SYNCS } from "../../mock/syncing";
 import { openApp } from "../../test/page";
 
 const EATING_OUT = "/?open=cover-18";
-const pane = (name: string) => screen.findByRole("region", { name });
+const pane = (name: string | RegExp) => screen.findByRole("region", { name });
 const toDo = () => within(screen.getByRole("region", { name: "To do" }));
 const current = () => {
   const row = document.querySelector('.home-list [aria-current="true"]');
@@ -133,4 +134,89 @@ test("with nothing to do it says so", async () => {
   const { store } = await openApp("/", "started");
   await act(() => store.run("reconcile", { account: "Current account", balance: "5000" }));
   await screen.findByText("Nothing waits for you.");
+});
+
+const hasFocus = (element: Element | null) => {
+  const { activeElement: is } = document;
+  if (!element || is !== element) {
+    throw new Error(`The focus is on ${is?.tagName} ${is?.textContent?.slice(0, 40)}`);
+  }
+};
+const TWICE = /^The same thing was changed twice\./;
+const NOT_THERE = /^The budget does not have this change\./;
+const settle = (name: string) => screen.getByRole("button", { name });
+
+async function withConflicts(conflicts: number, at = "/?open=conflict-14") {
+  const user = userEvent.setup();
+  const app = await openApp("/spending");
+  const { server, router } = app;
+  act(() => server.follows.is({ ...SYNCS.connected, conflicts }));
+  await act(() => router.navigate(at));
+  await screen.findByRole("heading", { level: 2, name: /^Conflicts/ });
+  const settledElsewhere = (number: number) =>
+    act(() =>
+      server.follows.lists(server.follows.conflicts.filter((one) => one.conflict !== number)),
+    );
+  return { ...app, user, settledElsewhere };
+}
+
+test("the conflicts are the first things to do, and are counted with them", async () => {
+  await withConflicts(2, "/");
+  await pane(TWICE);
+  expect(current()).toBe("Changed what is assigned to Groceries to 3 100.00");
+  toDo().getByText("2 to settle");
+  expect(document.querySelector(".header-figures")?.textContent).toContain("11 to do");
+  expect(toDo().getAllByRole("heading", { level: 2 })[0]?.textContent).toMatch(/^Conflicts/);
+});
+
+test("a conflict is settled on Home, and the next thing has the focus", async () => {
+  const { user, server } = await withConflicts(1);
+  await pane(TWICE);
+  await user.click(settle("Keep mine"));
+  await waitFor(() => expect(current()).toBe("Pharmacie Atlas"));
+  hasFocus(await pane("Pharmacie Atlas"));
+  expect(server.follows.conflicts).toHaveLength(0);
+  expect(document.querySelector(".notice")?.textContent).toContain("Undo");
+});
+
+test("one that was settled elsewhere stays on Home until somebody goes on", async () => {
+  const { user, settledElsewhere } = await withConflicts(7);
+  await pane(TWICE);
+  settle("Keep theirs").focus();
+  await settledElsewhere(14);
+  const gone = await pane(/^This conflict was settled elsewhere\./);
+  hasFocus(gone);
+  expect(within(gone).queryByRole("button", { name: /^Keep/ })).toBeNull();
+  expect(current()).toBeUndefined();
+  await user.click(settle("Next conflict"));
+  hasFocus(await pane(NOT_THERE));
+  settle("Keep mine").focus();
+  await settledElsewhere(12);
+  hasFocus(await pane(/^This conflict was settled elsewhere\./));
+  await user.click(settle("Close"));
+  await waitFor(() => expect(current()).toBe("Added the category Sports in Everyday"));
+  hasFocus(await pane(NOT_THERE));
+});
+
+test("a conflict that changed on Home says so, and has no button with the focus", async () => {
+  const { server } = await withConflicts(7, "/?open=conflict-16");
+  await pane(TWICE);
+  settle("Keep mine").focus();
+  await act(() =>
+    server.follows.lists(
+      server.follows.conflicts.map((one) => ({
+        ...one,
+        theirs_leaves: "Leaves 1.00 in Groceries.",
+      })),
+    ),
+  );
+  await screen.findByText("This conflict has changed. Look at it again.");
+  hasFocus(await pane(/^This conflict has changed\./));
+});
+
+test("of very many conflicts Home has the first ones, and leads to all of them", async () => {
+  const { user, router } = await withConflicts(2000, "/");
+  expect(toDo().getAllByRole("button", { name: /for|Added|Changed|Put/ }).length).toBeLessThan(20);
+  await user.click(toDo().getByRole("link", { name: "All of them" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/conflicts"));
 });

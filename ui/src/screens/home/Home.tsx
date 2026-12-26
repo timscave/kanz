@@ -1,15 +1,19 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
 import { useNavigate } from "react-router";
 import { homeAt } from "../../frame/addresses";
+import { useFrame } from "../../frame/FrameData";
 import { Page, PageHeader } from "../../frame/Page";
 import { EmptyState } from "../../parts/EmptyState";
-import { type Overview, useRead } from "../../store";
+import { type Overview, useConflicts, useRead } from "../../store";
 import { MonthStrip } from "../budget/MonthStrip";
+import { wordsOf } from "../conflicts/Choice";
+import { nextTo, useOpenConflict } from "../conflicts/useOpenConflict";
 import { LatestChanges } from "./LatestChanges";
 import { ThingsToDo } from "./ThingsToDo";
+import { ToChoose } from "./ToChoose";
 import { ToSettle } from "./ToSettle";
-import { type Thing, thingsOf, useChosen } from "./things";
+import { conflictKey, type Thing, thingsOf, useChosen } from "./things";
 import "./Home.css";
 
 /** Today: what the month has, what waits for a person, and the place to settle it. */
@@ -22,8 +26,18 @@ function Today({ view }: { readonly view: Overview }) {
   const { title, month, ready_to_assign, to_do } = view;
   const strip = useRead("get_month", { month }).data;
   const navigate = useNavigate();
-  const things = thingsOf(to_do);
-  const chosen = useChosen(things);
+  const { toDo } = useFrame();
+  const conflicts = useConflicts();
+  const { list, problem, wasSettledHere } = conflicts;
+  const things = thingsOf(to_do, list ?? []);
+  // They are the first ones, so what opens by itself waits for them.
+  const isWhole = list !== undefined || problem !== undefined || toDo <= to_do.count;
+  const { chosen, leave } = useChosen(
+    isWhole ? things : undefined,
+    (thing) => thing.kind === "conflict" && !wasSettledHere(thing.conflict.conflict),
+  );
+  const conflict = chosen?.kind === "conflict" ? chosen.conflict.conflict : undefined;
+  const open = useOpenConflict(conflict, conflicts);
   const pane = useRef<HTMLDivElement>(null);
   const onChoose = useCallback(({ key }: Thing) => navigate(homeAt(key)), [navigate]);
 
@@ -32,6 +46,17 @@ function Today({ view }: { readonly view: Overview }) {
     flushSync(write);
     if (document.activeElement === document.body) pane.current?.focus({ preventScroll: true });
   };
+
+  // What came of a choice, or of what somebody else did, comes later than the key that was pressed.
+  const shown = open && `${conflict} ${open.turn}`;
+  const before = useRef(shown);
+  useLayoutEffect(() => {
+    if (before.current !== undefined && before.current !== shown) {
+      if (document.activeElement === document.body) pane.current?.focus({ preventScroll: true });
+    }
+    before.current = shown;
+  }, [shown]);
+  const next = open && nextTo(open, list ?? []);
 
   return (
     <Page>
@@ -43,19 +68,32 @@ function Today({ view }: { readonly view: Overview }) {
             words: "ready to assign",
             tone: ready_to_assign.milli < 0 ? "need" : "ready",
           },
-          { value: String(to_do.count), words: "to do" },
+          { value: String(toDo), words: "to do" },
         ]}
       />
       {strip && <MonthStrip month={strip} />}
       <div className="home">
         <ThingsToDo things={things} chosen={chosen} view={view} onChoose={onChoose} />
         <div className="home-pane">
-          <section ref={pane} tabIndex={-1} aria-label={chosen?.name ?? "Nothing to do"}>
-            {chosen ? (
-              <ToSettle key={chosen.key} thing={chosen} month={month} settle={settle} />
-            ) : (
-              <EmptyState sentence="Nothing waits for you." />
+          <section
+            ref={pane}
+            tabIndex={-1}
+            aria-label={open ? wordsOf(open) : (chosen?.name ?? "Nothing to do")}
+          >
+            {open && (
+              <ToChoose
+                key={shown}
+                open={open}
+                settling={conflicts.settling}
+                onKeep={(keep) => conflicts.settle(open.conflict, keep)}
+                onNext={next && (() => navigate(homeAt(conflictKey(next.conflict))))}
+                onClose={leave}
+              />
             )}
+            {chosen && chosen.kind !== "conflict" && (
+              <ToSettle key={chosen.key} thing={chosen} month={month} settle={settle} />
+            )}
+            {!chosen && isWhole && <EmptyState sentence="Nothing waits for you." />}
           </section>
           <LatestChanges />
         </div>

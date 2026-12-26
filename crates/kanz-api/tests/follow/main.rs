@@ -7,6 +7,7 @@ mod asleep;
 mod conflicts;
 mod cuts;
 mod damaged;
+mod disk;
 mod formats;
 mod joining;
 mod lost;
@@ -14,6 +15,7 @@ mod lost;
 mod over;
 mod pc;
 mod trouble;
+mod waits;
 mod writing;
 
 use std::time::{Duration, Instant};

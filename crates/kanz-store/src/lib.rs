@@ -72,7 +72,7 @@ pub use step::{
 };
 pub use touches::{Does, Subject, Touch, guessed, in_the_numbers_of};
 pub use undo::{How, Outcome};
-pub use whole::{Logged, LoggedChange, LoggedRow, whole_after};
+pub use whole::{Accepted, Logged, LoggedChange, LoggedRow, whole_after};
 
 pub struct Store {
     connection: Connection,

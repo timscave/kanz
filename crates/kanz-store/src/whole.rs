@@ -259,6 +259,15 @@ fn write(sql: &Connection, logged: &Logged, changes: &[Change]) -> Result<()> {
     Ok(())
 }
 
+/// What was written of several applications that came together.
+#[derive(Debug)]
+pub struct Accepted {
+    /// Those that are in the file now, in their order. Each has the budget after the last of them.
+    pub applied: Vec<Applied>,
+    /// Why the next one is not in it.
+    pub stopped: Option<StoreError>,
+}
+
 impl Store {
     /// Writes the next application of the log of another machine, whole or not at all. It has to
     /// follow the last one here, to find each record as it says, and to leave a budget that adds up
@@ -293,6 +302,43 @@ impl Store {
             version: logged.version,
             changes,
             budget: self.budget(),
+        })
+    }
+
+    /// The same for several that came together, in one transaction: the disk is waited for once. Each has
+    /// a savepoint of its own, so one that does not fit leaves nothing of itself, and those before it stay.
+    ///
+    /// Without an answer none of them is in the file, and the budget is the one from before.
+    pub fn accept_all(&mut self, all: &[Logged]) -> Result<Accepted> {
+        let mut stopped = None;
+        // Each of them leaves a whole budget, and nobody ever sees one but the last.
+        let none = Arc::default();
+        let applied = self.attempt(true, |store| {
+            let mut applied = Vec::with_capacity(all.len());
+            for logged in all {
+                match store.accept(logged) {
+                    Ok(one) => applied.push(Applied {
+                        budget: Arc::clone(&none),
+                        ..one
+                    }),
+                    // SQLite went back by itself, as on a full disk, and took those before it along.
+                    Err(error) if store.connection.is_autocommit() => return Err(error),
+                    Err(error) => {
+                        stopped = Some(error);
+                        break;
+                    }
+                }
+            }
+            Ok(applied)
+        })??;
+        let budget = self.budget();
+        let applied = applied.into_iter().map(|one| Applied {
+            budget: Arc::clone(&budget),
+            ..one
+        });
+        Ok(Accepted {
+            applied: applied.collect(),
+            stopped,
         })
     }
 }

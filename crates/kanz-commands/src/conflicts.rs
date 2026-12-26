@@ -148,9 +148,12 @@ pub enum Chosen {
 }
 
 const EITHER: &str = "Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it.";
-const MAKE_IT_AGAIN: &str =
+pub(crate) const MAKE_IT_AGAIN: &str =
     "If you still want it, make it again yourself. Then keep theirs to take it off this list.";
-const NOT_BEFORE: &str = "This change could not be made before.";
+pub(crate) const TRY_AGAIN: &str = "Keep mine to try again, or keep theirs to go on without it.";
+pub(crate) const CANNOT_FIND: &str = "What this change was about cannot be found any more.";
+pub(crate) const CANNOT_READ: &str = "This version of Kanz cannot read this change.";
+pub(crate) const NOT_BEFORE: &str = "This change could not be made before.";
 const NOT_THERE: &str = "The budget does not have this change.";
 const THE_SAME: &str = "The same thing was changed twice.";
 const NOT_IN_THE_BUDGET: &str = "Not in the budget";
@@ -214,9 +217,9 @@ fn lost(row: &QueueRow) -> &'static str {
         "The budget does not have this change any more, and this computer did not keep what it needs to make \
          it again."
     } else if row.format != DATA_FORMAT {
-        "This version of Kanz cannot read this change."
+        CANNOT_READ
     } else {
-        "What this change was about cannot be found any more."
+        CANNOT_FIND
     }
 }
 
@@ -278,11 +281,9 @@ fn says(found: &Found, are_all_here: bool) -> Says {
                 choose(CHANGED_TWICE, &message, EITHER)
             }
             // What was in its way may be gone by now.
-            (Reason::Changed, true) | (Reason::Refused | Reason::Unreadable, _) => choose(
-                NOT_IN_THE_BUDGET,
-                NOT_BEFORE,
-                "Keep mine to try again, or keep theirs to go on without it.",
-            ),
+            (Reason::Changed, true) | (Reason::Refused | Reason::Unreadable, _) => {
+                choose(NOT_IN_THE_BUDGET, NOT_BEFORE, TRY_AGAIN)
+            }
         },
     }
 }

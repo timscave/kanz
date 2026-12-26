@@ -116,7 +116,7 @@ enum Slot {
     /// waits for it. It has the history that was served last.
     Nothing(String),
     /// The budget could not be opened again. It is tried once more now and then.
-    Unopened(Problem, Again, String),
+    Unopened(Box<Unopened>, String),
 }
 
 impl Slot {
@@ -124,7 +124,7 @@ impl Slot {
     fn history(&self) -> &str {
         match self {
             Self::File(file) => file.commands.history(),
-            Self::Nothing(history) | Self::Unopened(_, _, history) => history,
+            Self::Nothing(history) | Self::Unopened(_, history) => history,
         }
     }
 }
@@ -190,7 +190,11 @@ impl Drop for Pause<'_> {
             let Slot::Nothing(history) = slot else {
                 return false;
             };
-            *slot = Slot::Unopened(stopped(), self.1.clone(), std::mem::take(history));
+            let failed = Unopened {
+                problem: stopped(),
+                again: self.1.clone(),
+            };
+            *slot = Slot::Unopened(Box::new(failed), std::mem::take(history));
             true
         });
     }
@@ -248,7 +252,7 @@ impl Served {
         let there = slot.wait_for(|slot| !matches!(slot, Slot::Nothing(_)));
         match &*there.await.map_err(|_| stopped())? {
             Slot::File(file) => Ok(Arc::clone(file)),
-            Slot::Unopened(problem, ..) => Err(problem.clone()),
+            Slot::Unopened(failed, _) => Err(failed.problem.clone()),
             Slot::Nothing(_) => Err(stopped()),
         }
     }
@@ -422,13 +426,10 @@ impl Served {
     async fn put(&self, next: Result<Commands, Box<Unopened>>) -> Result<(), Problem> {
         match next {
             Ok(next) => self.serve(away(move || Ok(to_show(Arc::new(next)))).await?),
-            Err(failed) => {
-                let Unopened { problem, again } = *failed;
-                self.slot.send_modify(|slot| {
-                    let history = slot.history().to_owned();
-                    *slot = Slot::Unopened(problem, again, history);
-                });
-            }
+            Err(failed) => self.slot.send_modify(|slot| {
+                let history = slot.history().to_owned();
+                *slot = Slot::Unopened(failed, history);
+            }),
         }
         Ok(())
     }
@@ -441,7 +442,7 @@ impl Served {
         let _one = self.changes.lock().await;
         let _alone = self.turns.write().await;
         let again = match &*self.slot.borrow() {
-            Slot::Unopened(_, again, _) => again.clone(),
+            Slot::Unopened(failed, _) => failed.again.clone(),
             _ => return,
         };
         if let Ok(next) = away(move || Ok(again.open())).await {

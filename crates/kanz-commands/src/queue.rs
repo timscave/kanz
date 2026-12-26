@@ -17,6 +17,7 @@ use crate::commands::{
     Before, Caller, Role, Who, Worked, Write, first_answer, held, kept, request, to_value,
 };
 use crate::compare::{Compared, Tried, touches, uses};
+use crate::conflicts::{CANNOT_FIND, MAKE_IT_AGAIN};
 use crate::error::not_queued;
 use crate::registry::operation;
 use crate::{
@@ -137,10 +138,9 @@ fn is_gone() -> Problem {
     )
 }
 
-/// A row that this version of Kanz cannot send as it is.
+/// A row with a number that means nothing, or that this version of Kanz cannot read.
 pub(crate) fn unreadable() -> Problem {
-    Problem::refused("This change cannot be sent as it is.")
-        .next("Make it again on the budget as it is now.")
+    Problem::refused(CANNOT_FIND).next(MAKE_IT_AGAIN)
 }
 
 pub(crate) fn as_json(problem: &Problem) -> Result<String, Problem> {

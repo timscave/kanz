@@ -10,10 +10,11 @@ mod cut;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use common::session::Session;
 use common::{Kanz, Said, again, faults};
 use cut::{cut, journal};
 use rusqlite::Connection;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 /// All that a person can do first. Each of them reads the budget, or the machine, before it writes.
 const DOORS: [&[&str]; 14] = [
@@ -150,6 +151,65 @@ fn a_new_backup_gets_nothing_of_one_that_was_cut() {
 
 fn is_hot(journal: &Path) -> bool {
     std::fs::read(journal).is_ok_and(|content| content.first().is_some_and(|first| *first != 0))
+}
+
+/// The settings, and a small file that is written over an old one.
+#[test]
+fn a_small_file_is_the_old_one_or_the_new_one_whenever_the_power_goes() {
+    let connected = Kanz::with_the_sample();
+    connected.ask(&["connections", "assistant"]);
+    let (_folder, library) = faults();
+    let empty = Kanz::empty();
+    std::fs::create_dir(empty.data()).unwrap();
+    let all: [(&str, &Kanz, &[&str]); 2] = [
+        ("kanz.toml", &empty, &["init"]),
+        ("assistant.json", &connected, &["connections", "assistant"]),
+    ];
+    for (name, before, command) in all {
+        let old = std::fs::read_to_string(before.file(name)).ok();
+        let mut ends = Vec::new();
+        for at in 1.. {
+            assert!(at < 50, "it never ends");
+            let kanz = again(before);
+            let mut cut = kanz.command(command);
+            cut.env("LD_PRELOAD", &library)
+                .env("KANZ_FAULT_POWER", at.to_string())
+                .env("KANZ_FAULT_FILE", name);
+            let said: Said = cut.output().unwrap().into();
+            let new = std::fs::read_to_string(kanz.file(name)).ok();
+            if said.code == 0 {
+                break;
+            }
+            assert_eq!(said.code, 9, "{said:?}");
+            assert_ne!(new.as_deref(), Some(""), "{name} is lost at step {at}");
+            ends.push(new != old);
+            // The next one finds nothing in its way.
+            assert_eq!(kanz.run(command).code, 0, "{name}, after step {at}");
+            let new = std::fs::read_to_string(kanz.file(name)).unwrap();
+            assert!(new.ends_with(['}', '\n']), "{name}, after step {at}: {new}");
+        }
+        // Before and after it is written, on the disk, and in its place, also in the folder.
+        assert_eq!(ends[..5], [false, false, false, true, true], "{name}");
+    }
+}
+
+/// As the power left them before Kanz brought them to the disk. `server.json` still can be so.
+#[test]
+fn small_files_with_nothing_in_them_stop_nobody() {
+    let before = with_a_backup();
+    before.ask(&["connections", "assistant"]);
+    for name in ["server.json", "kanz.toml", "assistant.json", "service.json"] {
+        std::fs::write(before.file(name), "").unwrap();
+    }
+    for door in DOORS {
+        let kanz = again(&before);
+        if let Err(said) = goes(&kanz, door) {
+            panic!("{door:?}: {said:?}");
+        }
+    }
+    let kanz = again(&before);
+    let mut session = Session::start(&kanz);
+    session.call("get_overview", json!({})).unwrap();
 }
 
 /// The same made by Kanz itself: it is killed when the file is written and the `-journal` not yet gone,

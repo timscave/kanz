@@ -541,17 +541,21 @@ fn connect_assistant(_: Nothing, commands: &Commands, who: Who) -> Result<Done, 
     })
 }
 
-/// Writes a file that only the owner of the budget can read, whole or not at all.
+/// Writes a file that only the owner of the budget can read, whole or not at all: also when the power
+/// goes, the old one is there until the new one is on the disk.
 pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     let making = path.with_extension("making");
     let _ = std::fs::remove_file(&making);
-    std::fs::OpenOptions::new()
+    let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&making)?
-        .write_all(text.as_bytes())?;
-    std::fs::rename(making, path)
+        .open(&making)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(making, path)?;
+    path.parent()
+        .map_or(Ok(()), |folder| std::fs::File::open(folder)?.sync_all())
 }
 
 fn revoke_connection(

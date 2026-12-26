@@ -3,6 +3,7 @@
 
 use std::net::SocketAddr;
 
+use kanz_commands::admin::write_private;
 use kanz_commands::{Limit, Limits};
 use kanz_core::Format;
 use kanz_ops::{AmountInput, Problem};
@@ -124,7 +125,9 @@ fn understood(text: &str) -> Result<Settings, String> {
 pub(crate) fn read(place: &Place) -> Result<Settings, Problem> {
     let path = place.settings();
     if !path.exists() {
-        std::fs::write(&path, DEFAULT)
+        write_private(&path, DEFAULT)
+            // Another Kanz made it at the same moment.
+            .or_else(|error| path.exists().then_some(()).ok_or(error))
             .map_err(|error| failed(format!("{} cannot be written", path.display()), error))?;
     }
     let text = std::fs::read_to_string(&path)

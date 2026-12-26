@@ -32,6 +32,8 @@ Every release, newest first. The notes are for the person who uses the app.
   that was following your changes as they happen went on getting them. It gets no more of them now.
 - **A change that is too large is refused.** One of more than 2 MB, such as a very long text that was pasted,
   was sent again and again, and nothing after it was saved. Now the app says so and goes on.
+- **A power cut leaves your settings whole.** `kanz.toml` could be empty after the computer went off in the
+  seconds after Kanz had made it. It is brought to the disk now before it counts.
 - **The limits in `kanz.toml` are for scripts.** The assistant on your computer has none any more,
   since each of its changes can be undone. If you had set limits for it, write them under
   `[assistant]`.

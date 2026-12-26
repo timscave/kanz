@@ -379,8 +379,9 @@ fn a_change_is_saved_once_wherever_the_copy_is_killed() {
     const ASSIGN: &str = "/v1/assign";
     const LOG: &str = "/v1/copy/log";
     let mut steps = BTreeSet::from(STEPS_OF_A_CHANGE);
-    // The one of the main server.
+    // The one of the main server, and the one of a change that has to wait.
     steps.remove("the change of a device is saved");
+    steps.remove("the change is queued");
     let each = |late| steps.iter().map(move |step| (late, *step));
     let all: Vec<_> = each(LOG).chain(each(ASSIGN)).collect();
     let reached = Mutex::new(BTreeSet::new());

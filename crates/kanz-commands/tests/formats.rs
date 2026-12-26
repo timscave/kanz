@@ -388,6 +388,8 @@ fn queue_of_now() -> String {
     two.send(saved).unwrap();
     two.bring();
     assert_eq!(two.state(saved), (RowState::Saved, None));
+    // What is over is written a moment later, and the file is read here.
+    two.here.machine().catch_up().unwrap();
     let dropped = of("Dropped");
     let sql = queue_of(&two.path);
     sql.execute(

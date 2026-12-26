@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::future::pending;
 use std::time::Duration;
 
-use kanz_commands::queue::{Asked, Found, Main, Next, ThatDay, is_of_the_machine};
+use kanz_commands::queue::{Asked, Begun, Found, Main, Next, ThatDay, ToSend, is_of_the_machine};
 use kanz_commands::sync::Sending;
 use kanz_commands::{Clock, Commands};
 use kanz_core::{Date, Id};
@@ -321,18 +321,22 @@ impl<S: Server> Follower<S> {
         let asked = writer.asked.clone();
         let found = self
             .server
-            .run(move |commands| commands.queue(&asked, main.as_ref()));
+            .run(move |commands| commands.begin(&asked, main.as_ref()));
         match found.await {
             Ok(None) => {
                 // R54: it follows another one by now, or none. The change has its turn there.
                 self.writes.turn.push_front(writer);
                 self.begin_anew().await;
             }
-            Ok(Some(Found::Answered(_))) => drop(writer.answer.send(Ok(Wrote::Again))),
-            Ok(Some(Found::Queued(id))) => {
-                let mut callers = vec![writer.answer];
-                callers.extend(self.others_for(id).await);
-                self.writes.on_its_way = Some(OnItsWay::new(id, Some(writer.asked), callers));
+            Ok(Some(Begun::Found(Found::Answered(_)))) => {
+                drop(writer.answer.send(Ok(Wrote::Again)));
+            }
+            Ok(Some(Begun::Found(Found::Queued(id)))) => {
+                self.has_a_row(id, writer).await;
+            }
+            Ok(Some(Begun::Sends(id, change))) => {
+                self.has_a_row(id, writer).await;
+                self.goes(*change);
             }
             Err(problem) if is_of_the_machine(&problem) => {
                 let event = self.failed_here(&problem).await;
@@ -347,6 +351,13 @@ impl<S: Server> Follower<S> {
             }
             Err(problem) => drop(writer.answer.send(Err(problem))),
         }
+    }
+
+    /// A change with a caller has its turn, and this is its row.
+    async fn has_a_row(&mut self, id: Id, writer: Writer) {
+        let mut callers = vec![writer.answer];
+        callers.extend(self.others_for(id).await);
+        self.writes.on_its_way = Some(OnItsWay::new(id, Some(writer.asked), callers));
     }
 
     /// Those who wait for their turn with the change that has got this row. They asked before there was
@@ -393,21 +404,26 @@ impl<S: Server> Follower<S> {
         match next.await {
             Ok(Next::Over) => self.over(Wrote::Over),
             Ok(Next::Another) => self.begin_anew().await,
-            Ok(Next::Send(change)) => {
-                if one.sent.is_none() {
-                    one.was_heard();
-                }
-                one.sent = Some((change.key.clone(), change.based_on));
-                let (client, says) = (there.client.clone(), there.says());
-                one.step =
-                    Step::Reply(Box::pin(async move { client.change(&says, *change).await }));
-            }
+            Ok(Next::Send(change)) => self.goes(*change),
             Err(problem) if is_of_the_machine(&problem) => {
                 let event = self.failed_here(&problem).await;
                 self.raise(event).await;
             }
             Err(problem) => self.is_refused(problem).await,
         }
+    }
+
+    /// Sends the change on its way. It is `sent` on the disk (R12).
+    fn goes(&mut self, change: ToSend) {
+        let (Some(one), Some(there)) = (&mut self.writes.on_its_way, &self.there) else {
+            return;
+        };
+        if one.sent.is_none() {
+            one.was_heard();
+        }
+        one.sent = Some((change.key.clone(), change.based_on));
+        let (client, says) = (there.client.clone(), there.says());
+        one.step = Step::Reply(Box::pin(async move { client.change(&says, change).await }));
     }
 
     /// What was heard of the change on its way.

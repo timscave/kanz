@@ -156,6 +156,60 @@ fn a_row_is_over_when_the_budget_has_its_change() {
     );
 }
 
+/// R14: only a row that was sent and that nothing else needs is written later. Until then this machine says of
+/// it what the file will say.
+#[test]
+fn a_row_that_nothing_needs_is_over_before_the_file_has_it() {
+    let folder = Folder::new();
+    let (machine, store) = folder.open();
+    let add = |key| machine.queue(&change(key)).unwrap();
+    machine.mark_sent(add("m/first")).unwrap();
+    machine.queue_as_sent(&change("m/sent")).unwrap();
+    add("m/queued");
+    machine
+        .set_aside(add("m/aside"), Why::Changed, r#"{"code":"stale"}"#)
+        .unwrap();
+    machine.had_nothing_to_do(add("m/nothing"), 5).unwrap();
+    let in_the_file = |key: &str| {
+        let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+        let state = "SELECT state FROM queue WHERE key = ?1";
+        let state: String = queue.query_row(state, [key], |row| row.get(0)).unwrap();
+        state
+    };
+    let queued = || machine.how_many_wait().unwrap().queued;
+    assert_eq!(queued(), 3);
+    for key in ["m/queued", "m/aside", "m/nothing", "m/of somebody else"] {
+        assert!(!machine.is_over_soon(key, 852, 9).unwrap(), "{key}");
+    }
+    assert_eq!(queued(), 3);
+    for (key, version) in [("m/first", 850), ("m/sent", 851)] {
+        for _ in 0..2 {
+            assert!(machine.is_over_soon(key, version, 9).unwrap());
+        }
+        assert_eq!(
+            state(&machine, key),
+            (RowState::Saved, Some(version), false)
+        );
+        assert_eq!(in_the_file(key), "sent");
+    }
+    assert_eq!(queued(), 1);
+    // The one is written on its own, and the other one with what was put off.
+    assert!(
+        machine
+            .is_over(store.connection(), "m/first", 850, 9)
+            .unwrap()
+    );
+    assert_eq!((queued(), &*in_the_file("m/first")), (1, "saved"));
+    assert_eq!(in_the_file("m/sent"), "sent");
+    machine.catch_up().unwrap();
+    assert_eq!((queued(), &*in_the_file("m/sent")), (1, "saved"));
+    assert_eq!(
+        state(&machine, "m/sent"),
+        (RowState::Saved, Some(851), false)
+    );
+    machine.catch_up().unwrap();
+}
+
 /// R23, R24.
 #[test]
 fn a_row_knows_what_it_touches() {

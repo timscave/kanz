@@ -52,6 +52,13 @@ pub enum Found {
     Queued(Id),
 }
 
+/// What there is of a write that has its turn.
+pub enum Begun {
+    Found(Found),
+    /// It is new, and this goes to the main server now.
+    Sends(Id, Box<ToSend>),
+}
+
 /// A change on its way.
 #[derive(Clone)]
 pub struct ToSend {
@@ -208,19 +215,39 @@ impl Commands {
         }
     }
 
+    /// The same as [`Self::begin`] for one that is sent later. A copy that has no connection makes its changes
+    /// on an `offline.db`, and they are queued with their numbers there. So only tests come here.
+    pub fn queue(&self, asked: &Asked, main: Option<&Main>) -> Result<Option<Found>, Problem> {
+        let begun = self.begin_as(RowState::Queued, asked, main)?;
+        Ok(begun.map(|begun| match begun {
+            Begun::Found(found) => found,
+            Begun::Sends(id, _) => Found::Queued(id),
+        }))
+    }
+
     /// Checks a write on the budget of the copy, makes it exact and puts it into the queue. It has its
-    /// turn: every change before it is in the budget here or was refused (R47).
+    /// turn: every change before it is in the budget here or was refused (R47). So it goes to the main server
+    /// right away, and is on the disk as `sent` when this returns (R12).
     ///
     /// Nothing when this machine does not follow `main` any more, or not by that join (R54). It is
     /// compared while nobody can join or leave: what is made for one main server never goes to another.
-    pub fn queue(&self, asked: &Asked, main: Option<&Main>) -> Result<Option<Found>, Problem> {
+    pub fn begin(&self, asked: &Asked, main: Option<&Main>) -> Result<Option<Begun>, Problem> {
+        self.begin_as(RowState::Sent, asked, main)
+    }
+
+    fn begin_as(
+        &self,
+        state: RowState,
+        asked: &Asked,
+        main: Option<&Main>,
+    ) -> Result<Option<Begun>, Problem> {
         let mut input = asked.input.clone();
         let mut envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, asked.caller.who)?;
         let request = request(asked.operation.name(), &input);
         let store = self.store_for(asked.caller.who)?;
         if let Some(before) = self.before(&store, &envelope, &request, true)? {
-            return Ok(Some(before.into()));
+            return Ok(Some(Begun::Found(before.into())));
         }
         if asked.caller.who.is_a_device() {
             return Err(no_main_server());
@@ -248,9 +275,29 @@ impl Commands {
         };
         let worked = self.work_out(&store, version, &write, input)?;
         let row = self.row_of(&write, &worked, version)?;
-        let id = held(&self.machine).queue(&row).map_err(not_queued)?;
+        let machine = held(&self.machine);
+        let id = match state {
+            RowState::Sent => machine.queue_as_sent(&row),
+            _ => machine.queue(&row),
+        };
+        let id = id.map_err(not_queued)?;
         self.has_a_queue.store(true, Ordering::Release);
-        Ok(Some(Found::Queued(id)))
+        Ok(Some(Begun::Sends(
+            id,
+            Box::new(ToSend {
+                operation: asked.operation,
+                body: body(
+                    worked.exact,
+                    &row.key,
+                    row.reason.as_deref(),
+                    version,
+                    write.made,
+                ),
+                key: row.key,
+                door: row.door,
+                based_on: version,
+            }),
+        )))
     }
 
     /// What the queue keeps of a write. `based_on` is the version of `kanz.db` that others are compared

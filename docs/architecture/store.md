@@ -110,7 +110,8 @@ another machine because it cannot be read.
 `src/whole.rs` has one application with everything that is kept of it, as another machine gets it.
 `whole_after` reads them a page at a time, and `Store::accept` writes the next one with the numbers, the
 stamp and the texts it has. It refuses a version that is not the next, a record that is not as the
-application found it, and a budget that does not add up. **What is in `Logged` belongs to the data
+application found it, and a budget that does not add up. `Store::accept_all` writes several in one
+transaction, each in a savepoint of its own, and stops before the first that does not fit. **What is in `Logged` belongs to the data
 format,** as every record does: see [the operations](commands.md#the-data-format).
 
 `src/sending.rs` makes the file that another machine gets, and `src/room.rs` asks whether the disk has

@@ -4,7 +4,9 @@
 use std::sync::PoisonError;
 
 use kanz_ops::{Code, Problem};
-use kanz_store::{Accepted, Follows, Last, Logged, Standing, StoreError, Waiting, step, twice};
+use kanz_store::{
+    Accepted, Follows, Last, Logged, Standing, Store, StoreError, Waiting, step, twice,
+};
 
 use crate::admin::Moment;
 use crate::commands::{Role, held, said};
@@ -144,7 +146,7 @@ impl Commands {
             self.accept_together(joined, part)?;
         }
         if let Some(at) = synced.filter(|_| !all.is_empty()) {
-            held(&self.machine).set_synced_at(joined, at)?;
+            held(&self.machine).is_synced_at(joined, at);
         }
         Ok(())
     }
@@ -183,9 +185,7 @@ impl Commands {
         let mut over = Ok(());
         for logged in &all[..applied.len()] {
             if let Some(key) = logged.key.as_ref().filter(|key| waiting.contains(key)) {
-                let over_now =
-                    held(&self.machine).is_over(store.connection(), key, logged.version, at);
-                over = over.and(over_now.map(drop));
+                over = over.and(self.is_over(&store, key, logged.version, at));
             }
         }
         // They are in the budget, whatever became of the rows. Those are looked for again (R14).
@@ -193,6 +193,15 @@ impl Commands {
         self.publish_all(store.connection(), applied.into_iter().zip(said).collect());
         over?;
         stopped.map_or(Ok(()), Err)
+    }
+
+    /// `kanz.db` has a change of this machine. Its row says so soon, or at once where something may need it.
+    fn is_over(&self, store: &Store, key: &str, version: u64, at: i64) -> Result<(), StoreError> {
+        let machine = held(&self.machine);
+        if !machine.is_over_soon(key, version, at)? {
+            machine.is_over(store.connection(), key, version, at)?;
+        }
+        Ok(())
     }
 
     /// Makes this machine a copy, with the budget as it is: the main server has all of its history.

@@ -99,14 +99,16 @@ write at a time, and has the network.
 | Function | What it does |
 |---|---|
 | `find` | Looks for the key, in every state of the copy, also when it has no budget |
-| `queue` | Steps 1 to 7 on the budget of the copy, while it still follows the main server of that join (R54). The exact input goes into `queue.db` in the place of the commit. The limits of an assistant and of a script are looked at here, with what waits in the queue |
-| `next` | Looks whether the budget has the change by now, compares it, and marks it as sent. It gives what is sent |
+| `begin` | Steps 1 to 7 on the budget of the copy, while it still follows the main server of that join (R54). The exact input goes into `queue.db` in the place of the commit, as `sent`, and this gives what is sent. The limits of an assistant and of a script are looked at here, with what waits in the queue |
+| `next` | The same for a row that is there: looks whether the budget has the change by now, compares it, and marks it as sent |
 | `was_refused` | The row goes with its numbers when somebody waits, and is set aside when nobody does |
 | `answer`, `is_queued` | What the caller gets, from the log, from `offline.db` or from the row. A budget that cannot be read counts as one that does not have it (R12) |
 | `make_what_waits` | On a main server: makes what is left from when it was a copy |
 
-`Commands::accept` says that a row is over when the log brings its change. The rules are
-[R12 to R31](sync.md#the-rules).
+`Commands::accept` writes what the log brings, up to `TOGETHER` changes in one transaction, and says which
+rows are over with it. `Machine` keeps in memory what `queue.db` learns a moment later (R14), and answers as if
+the file had it: `Machine::catch_up` writes it. So nothing but `Machine` reads the rows of a queue that is open.
+The rules are [R12 to R31](sync.md#the-rules).
 
 **`src/offline.rs` is a copy without its main server.** `go_offline` makes `offline.db` of the budget and of all
 that waits, and gives `Commands` for it that have those of `kanz.db` in them. They do everything the

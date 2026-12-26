@@ -25,6 +25,7 @@ mod queue;
 mod readable;
 mod records;
 mod room;
+#[cfg(debug_assertions)]
 mod rules;
 mod schema;
 mod sending;
@@ -52,8 +53,7 @@ pub use readable::{Written, can_be_read, written};
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use room::has_room;
 #[cfg(debug_assertions)]
-pub use rules::leave_out;
-pub use rules::{Rule, holds};
+pub use rules::{Rule, is_left_out, leave_out};
 pub use schema::{
     FILE_VERSION, WITH_IDENTITY, copy_before_format, copy_before_migration, file_version,
     open_reader,

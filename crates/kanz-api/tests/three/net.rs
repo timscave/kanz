@@ -7,8 +7,10 @@ use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use kanz_api::ForDevices;
@@ -20,7 +22,10 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::broken::Without;
-use crate::steps::{Fate, Kind, MACHINES, Way};
+use crate::ledger::Failure;
+use crate::machine::Answer;
+use crate::runs::How;
+use crate::steps::{Dice, Fate, Kind, MACHINES, Way};
 
 pub const NAMES: [&str; MACHINES] = ["main", "one", "two", "other"];
 
@@ -103,6 +108,14 @@ pub type Move = (&'static str, &'static str, &'static str);
 /// The word for a machine that is no copy.
 pub const NONE: &str = "none";
 
+/// The files that a machine has served, and the last version of each history that anybody saw.
+#[derive(Clone, Default)]
+pub struct Shown {
+    /// `Kanz-Opened`, in the order that they were first heard.
+    files: Vec<String>,
+    versions: BTreeMap<String, u64>,
+}
+
 #[derive(Default)]
 struct Inner {
     here: BTreeMap<usize, (Arc<Life>, ForDevices)>,
@@ -123,6 +136,9 @@ struct Inner {
     trap: Option<(usize, &'static str)>,
     /// The folders of those that were killed, as they were then.
     killed: Vec<(usize, tempfile::TempDir)>,
+    /// What each machine has shown so far.
+    shown: BTreeMap<usize, Shown>,
+    wrong: Option<Failure>,
     /// When the last of the late requests arrives.
     late: Option<Instant>,
     connections: u32,
@@ -138,10 +154,14 @@ pub struct Net {
     /// How often a machine worked on its files or asked for something.
     works: AtomicU32,
     too_much: Notify,
+    /// Goes up with each thing that happens.
+    ticks: AtomicU32,
     /// Whether each note is printed at once.
     is_told: bool,
     /// The rule that is left out.
     without: Option<Without>,
+    /// The dice for what goes first, when that is random.
+    order: Option<Mutex<Dice>>,
 }
 
 /// What a run has reached.
@@ -186,7 +206,7 @@ fn state(state: Option<State>) -> &'static str {
 }
 
 impl Net {
-    pub fn new(without: Option<Without>) -> Arc<Self> {
+    pub fn new(how: How) -> Arc<Self> {
         let line = || Line {
             way: watch::Sender::new((Way::Open, 0)),
             faults: Vec::new(),
@@ -195,8 +215,10 @@ impl Net {
             began: Instant::now(),
             works: AtomicU32::new(0),
             too_much: Notify::new(),
+            ticks: AtomicU32::new(1),
             is_told: std::env::var_os("KANZ_SEED").is_some(),
-            without,
+            without: how.without,
+            order: how.order.map(|seed| Mutex::new(Dice::new(!seed))),
             inner: Mutex::new(Inner {
                 lines: (0..MACHINES).map(|_| line()).collect(),
                 ..Inner::default()
@@ -214,9 +236,107 @@ impl Net {
         }
     }
 
+    /// A number that is higher than all before.
+    pub fn tick(&self) -> u32 {
+        self.ticks.fetch_add(1, Ordering::Relaxed)
+    }
+
     /// Ends when the machines have done more than any run needs.
     pub async fn is_too_much(&self) {
         self.too_much.notified().await;
+    }
+
+    /// Leaves the rule out that a machine can break by itself.
+    pub fn breaks(&self, queue: &Path) {
+        if let Some(without) = self.without {
+            without.breaks(queue);
+        }
+    }
+
+    /// Whether something else goes first now.
+    fn waits_its_turn(&self) -> bool {
+        let order = self.order.as_ref();
+        order.is_some_and(|dice| dice.lock().unwrap().rarely(2))
+    }
+
+    pub fn is_in_any_order(&self) -> bool {
+        self.order.is_some()
+    }
+
+    /// What a machine has shown by now, for a request that begins.
+    pub fn has_shown(&self, who: usize) -> Shown {
+        let shown = &self.inner().shown;
+        shown.get(&who).cloned().unwrap_or_default()
+    }
+
+    /// R4 and R47: nobody goes on with a file that another one took the place of, and whoever looks after
+    /// a change was saved sees it. `before` is what was shown when it was asked.
+    pub fn shows(&self, who: usize, before: &Shown, answer: &Answer) {
+        let mut inner = self.inner();
+        let shown = inner.shown.entry(who).or_default();
+        let opened = &answer.opened;
+        if opened.is_empty() {
+            return;
+        }
+        let mut wrong = None;
+        match shown.files.iter().position(|one| one == opened) {
+            None => shown.files.push(opened.clone()),
+            Some(at) if at + 1 == shown.files.len() => {}
+            // A refusal is of none, and names the one that the request came to.
+            Some(_) if answer.status != 200 => {}
+            Some(at) => {
+                let more = shown.files.len() - 1 - at;
+                wrong = Some(format!(
+                    "{} answered with a file that {more} others took the place of",
+                    NAMES[who]
+                ));
+            }
+        }
+        let history = opened.split('-').next().unwrap().to_owned();
+        let looked = answer.body["snapshot"]["version"].as_u64();
+        let seen = before.versions.get(&history).copied().unwrap_or(0);
+        if let Some(version) = looked.filter(|version| *version < seen) {
+            wrong = Some(format!(
+                "{} shows version {version} to somebody who came after version {seen} was shown",
+                NAMES[who]
+            ));
+        }
+        let is_saved = answer.status == 200 && answer.body["queued"] != true;
+        let saved = answer.body["version"].as_u64().filter(|_| is_saved);
+        if let Some(version) = looked.or(saved) {
+            let last = shown.versions.entry(history).or_default();
+            *last = version.max(*last);
+        }
+        if let Some(what) = wrong {
+            let failure = Failure::of("no request goes on with a file that was replaced", what);
+            inner.wrong.get_or_insert(failure);
+        }
+    }
+
+    /// Somebody puts an older file there by hand.
+    pub fn may_go_back(&self, who: usize) {
+        if let Some(shown) = self.inner().shown.get_mut(&who) {
+            shown.versions.clear();
+        }
+    }
+
+    pub fn is_wrong(&self) -> Option<Failure> {
+        self.inner().wrong.take()
+    }
+
+    /// Waits as long as others go first, and now and then for a moment more.
+    pub async fn turn(&self) {
+        while self.waits_its_turn() {
+            tokio::task::yield_now().await;
+        }
+        let Some(order) = &self.order else { return };
+        let more = {
+            let mut dice = order.lock().unwrap();
+            dice.rarely(6).then(|| dice.one_of(&[1, 4, 11]))
+        };
+        if let Some(more) = more {
+            sleep(Duration::from_millis(more)).await;
+        }
     }
 
     pub fn elapsed(&self) -> Duration {
@@ -737,6 +857,33 @@ impl Connection {
     }
 }
 
+/// Something that goes on now and then, and lets others go first in between.
+pub struct ByTurns<F> {
+    net: Arc<Net>,
+    inner: Pin<Box<F>>,
+}
+
+impl<F: Future> ByTurns<F> {
+    pub fn new(net: &Arc<Net>, inner: F) -> Self {
+        Self {
+            net: Arc::clone(net),
+            inner: Box::pin(inner),
+        }
+    }
+}
+
+impl<F: Future> Future for ByTurns<F> {
+    type Output = F::Output;
+
+    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<F::Output> {
+        if self.net.waits_its_turn() {
+            context.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        self.inner.as_mut().poll(context)
+    }
+}
+
 /// One machine, for what Kanz asks of the computer.
 pub struct Computer {
     pub net: Arc<Net>,
@@ -781,10 +928,19 @@ impl Around for Computer {
         })
     }
 
-    fn works_here(&self, work: &mut dyn FnMut()) -> bool {
+    fn works(&self, work: Box<dyn FnOnce() + Send>) {
         self.net.works();
-        as_one(&self.life, work);
-        true
+        if !self.net.is_in_any_order() {
+            as_one(&self.life, work);
+            return;
+        }
+        // A thread for such work begins when it can.
+        let (net, life) = (Arc::clone(&self.net), Arc::clone(&self.life));
+        let works = tokio::spawn(async move {
+            net.turn().await;
+            as_one(&life, work);
+        });
+        self.life.tasks.lock().unwrap().push(works);
     }
 
     fn moved(&self, from: Option<State>, by: Event, to: Option<State>) {

@@ -22,7 +22,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::net::{Computer, Life, NAMES, Net, as_one, folder};
+use crate::net::{ByTurns, Computer, Life, NAMES, Net, as_one, folder};
 use crate::steps::{MAIN, OTHER};
 
 /// 15 December 2026, at 09:12 in London.
@@ -33,6 +33,8 @@ const TOKEN: &str = "the-token-of-this-launch";
 /// The answer to a request: the status, `Kanz-Opened` and the body.
 #[derive(Clone, Debug)]
 pub struct Answer {
+    /// When it came: see [`Net::tick`].
+    pub at: u32,
     pub status: u16,
     pub opened: String,
     pub body: Value,
@@ -88,6 +90,7 @@ async fn ask(
     let body = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
     let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
     (!life.is_over()).then_some(Answer {
+        at: 0,
         status,
         opened,
         body,
@@ -329,6 +332,7 @@ impl Machine {
             let commands = Commands::open(&self.path(), Arc::clone(&self.clock), Limits::default());
             let commands = commands.unwrap_or_else(|problem| panic!("{}: {problem}", self.name()));
             commands.make_what_waits().unwrap();
+            self.net.breaks(&self.path().with_file_name("queue.db"));
             commands
         });
         if life.is_over() {
@@ -405,10 +409,15 @@ impl Machine {
     ) -> impl Future<Output = Option<Answer>> + Send + use<> {
         let running = self.running.as_ref().filter(|one| !one.life.is_over());
         let running = running.map(|one| (Arc::clone(&one.life), one.router.clone()));
-        async move {
+        let (net, who) = (Arc::clone(&self.net), self.who);
+        let before = net.has_shown(who);
+        ByTurns::new(&self.net, async move {
             let (life, router) = running?;
-            ask(life, router, method, path, opened, body).await
-        }
+            let mut answer = ask(life, router, method, path, opened, body).await?;
+            answer.at = net.tick();
+            net.shows(who, &before, &answer);
+            Some(answer)
+        })
     }
 
     pub async fn ask(&self, method: Method, path: &str, body: Value) -> Option<Answer> {

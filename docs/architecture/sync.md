@@ -1534,21 +1534,38 @@ their queues.
   while both are updated, in either order. CI runs it with every pull request.
 - `crates/kanz/tests/journal.rs` leaves a file as a power cut does in the middle of a write, and goes
   through every command with it. It also kills the program at that moment as it joins.
-- Still to come, with [#118](https://github.com/timscave/kanz/issues/118): `kanz-sync` runs a main
-  server and two copies in one process, with random cuts, lost and late
-  answers, kills, lost files, restored backups, promotions, a budget that was brought as a file and
-  retries at any later time. At the end all have the same budget and the same stamps, `check` finds
-  nothing, and these hold:
+- `crates/kanz-api/tests/three` has a main server, two copies and the main server of another budget in
+  one process, with a connection that is cut, is slow, loses answers and brings a request twice or long
+  after. The test takes the place of `Around` in `kanz-sync`: the network, and the threads for files. A
+  run is made from a number: writes and retries on every machine, kills at each step of a write or of
+  a download, lost and damaged files, restored backups, a new main server from a backup or from a budget
+  that was brought, joining, leaving, revoked devices and wrong clocks. Then all is well again and
+  everybody connects. At the end all have the same budget and the same stamps, `check` finds nothing,
+  and these hold:
   - every change someone made is in History once, had nothing left to do, was taken away by a
     restored backup, or was dropped by a person. One that a person dropped was not made after that;
   - no change replaced what its maker had not seen, or left out a part of what it was made for,
-    unless a person chose it. This goes for the changes of its own machine too;
+    unless a person chose it. This goes for the changes of its own machine too. A part is what the
+    change had something to do for when it was made. It counts as left out only when that happened while
+    the change was in the queue: whoever waits for the answer reads it in the note there;
   - every change touched the record its maker meant, whatever its number is now;
   - a change that had nothing left to do left the budget as it would have;
-  - no machine undid a restored backup by itself;
-  - no change had to be given up while the one it needs was still in the queue.
-- A second one runs the requests, the swaps and the connection of one copy step by step in a random
-  order. Nothing waits for ever, two changes at once see each other, and a retry gets the first
-  answer.
-- Each rule that can be switched off is switched off once, to see that the tests notice.
-- It counts how often each move of the table was taken.
+  - a retry got the first answer;
+  - no machine undid a restored backup by itself, and none knows of a replacement that nobody made;
+  - no change had to be given up while the one it needs was still in the queue. This one comes with
+    [#122](https://github.com/timscave/kanz/issues/122).
+- A second kind of run has one copy. Its requests, retries, joins, the work on its files and the connection
+  go on step by step, and what goes first is random. Nothing waits for ever, two changes at once
+  see each other, a retry gets the first answer, and no answer is of a file that another one took the
+  place of. Swaps between `kanz.db` and `offline.db` come with
+  [#119](https://github.com/timscave/kanz/issues/119).
+- A run goes the same way each time. Names, stamps, tokens and histories are random in it, and no order
+  depends on them. A run that fails is made as short as it can be and printed, and one that found
+  something becomes a test in `kept.rs`. A number stands for other steps once the steps of a run are
+  made in another way.
+- `broken.rs` leaves out each rule that can be left out, and needs the run to fail: R4, R10, R12, R13,
+  R24, R43 and R44. Most are broken from the outside, by the connection or by a trigger in `queue.db`. For
+  R4 and R10 `kanz-store` has a switch that only a test can call. A release has none, and
+  does not compile with one (`crates/kanz-api/tests/timing.rs`).
+- The runs count how often each row of the table was taken, and fail when the table says that it cannot
+  happen. 10 000 runs have to come to every row. `moves.rs` names the rows that wait for an issue.

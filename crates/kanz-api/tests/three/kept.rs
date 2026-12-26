@@ -1,15 +1,13 @@
 //! The shortest runs that found something, each a test of its own.
 
-use crate::notes_the_panics;
-use crate::steps::Waits::ToTheEnd;
-use crate::steps::{MAIN, OTHER, Step};
+use crate::runs::{How, alone};
+use crate::steps::Waits::{Beside, ToTheEnd};
+use crate::steps::{Fate, Kind, MAIN, OTHER, Step, Way};
+use crate::world::LEFT_OUT_A_RETRY_BEFORE_ITS_FIRST_TRY_HAS_A_ROW;
 
 /// Goes through some steps and says what went wrong, with all that happened.
 fn holds(steps: Vec<Step>) {
-    notes_the_panics();
-    let one = std::thread::Builder::new().name("three".to_owned());
-    let ran = one.spawn(move || crate::run(&steps, None)).unwrap().join();
-    let ran = ran.unwrap();
+    let ran = alone(steps, How::default());
     if let Some(failure) = ran.failure {
         let trace = ran.trace.join("\n");
         panic!("{trace}\n{}: {}", failure.rule, failure.what);
@@ -60,4 +58,54 @@ fn connect(on: usize, to: usize) -> Step {
 fn a_machine_forgets_the_count_of_the_budget_that_it_leaves() {
     holds(vec![restore(MAIN), Step::Wait(2500), connect(2, OTHER)]);
     holds(vec![restore(OTHER), connect(2, OTHER), connect(2, MAIN)]);
+}
+
+/// Two changes of one copy, each long on its way, and a retry of the second one that comes while that one
+/// still waits for its turn.
+fn a_retry_before_its_first_try_has_its_turn() -> Vec<Step> {
+    let slow = Step::Fault {
+        on: 1,
+        kind: Kind::Change,
+        fate: Fate::Slow(200),
+    };
+    let beside = |mut step| {
+        if let Step::Write { waits, .. } = &mut step {
+            *waits = Beside;
+        }
+        step
+    };
+    vec![
+        slow.clone(),
+        slow,
+        beside(write(1, "add_transaction", &[], None)),
+        beside(write(1, "add_transaction", &[], None)),
+        Step::Again {
+            before: 0,
+            waits: Beside,
+        },
+        Step::Wait(300),
+    ]
+}
+
+/// R13: the retry gets what the first try gets, also when that one has its turn first.
+#[test]
+fn a_retry_is_told_that_its_first_try_waits() {
+    if LEFT_OUT_A_RETRY_BEFORE_ITS_FIRST_TRY_HAS_A_ROW {
+        return;
+    }
+    let ends = [
+        vec![
+            Step::Way {
+                on: 1,
+                way: Way::Down,
+            },
+            Step::Wait(12_000),
+        ],
+        vec![Step::Stop { who: 1, back: 0 }],
+    ];
+    for end in ends {
+        let mut steps = a_retry_before_its_first_try_has_its_turn();
+        steps.extend(end);
+        holds(steps);
+    }
 }

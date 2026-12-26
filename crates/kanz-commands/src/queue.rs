@@ -7,9 +7,7 @@ use std::sync::atomic::Ordering;
 
 use kanz_core::{Change, Date, Entity, Id};
 use kanz_ops::{Code, Door, Problem};
-use kanz_store::{
-    Did, Made, QueueRow, Queued, RowState, Rule, Store, StoreError, Touch, Why, holds, log,
-};
+use kanz_store::{Did, Made, QueueRow, Queued, RowState, Store, StoreError, Touch, Why, log};
 use serde_json::{Value, json};
 
 use crate::commands::{
@@ -516,8 +514,7 @@ impl Commands {
         };
         // R24: what it replaced when it was made, and what it would replace now.
         let now = touches(operation, &worked.exact, &worked.changes);
-        let then = holds(Rule::WhenItWasMade).then_some(&row.did.touches);
-        let rests_on: BTreeMap<_, _> = (then.into_iter().flatten().chain(&now))
+        let rests_on: BTreeMap<_, _> = (row.did.touches.iter().chain(&now))
             .filter(|touch| touch.replaces)
             .map(|touch| ((touch.entity, touch.record), ()))
             .collect();
@@ -709,8 +706,7 @@ impl Commands {
             self.add_all_interest(store, self.clock().now())?;
         }
         for row in waiting {
-            let is_left_out = row.state == RowState::Sent && !holds(Rule::WhatWasSent);
-            if self.is_here(store, &row)? || is_left_out {
+            if self.is_here(store, &row)? {
                 continue;
             }
             let Some((operation, input)) = asks(&row) else {

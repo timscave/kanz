@@ -14,9 +14,7 @@ use crate::log::{
     self, ApplicationKind, Area, number, read_made, read_version, write_act, write_entry,
     write_row, write_state,
 };
-use crate::{
-    Act, Applied, Asked, Entry, Keyed, Made, Pending, Result, Rule, Store, StoreError, holds,
-};
+use crate::{Act, Applied, Asked, Entry, Keyed, Made, Pending, Result, Store, StoreError};
 
 /// JSON exactly as the file has it, so that both files have the same bytes.
 type Json = Box<RawValue>;
@@ -267,7 +265,10 @@ impl Store {
     /// (R10).
     pub fn accept(&mut self, logged: &Logged) -> Result<Applied> {
         let mut budget = Budget::clone(&self.budget);
-        if logged.version != budget.version + 1 && holds(Rule::NextVersion) {
+        let is_next = logged.version == budget.version + 1;
+        #[cfg(debug_assertions)]
+        let is_next = is_next || crate::is_left_out(crate::Rule::NextVersion);
+        if !is_next {
             return Err(StoreError::NotNext {
                 after: budget.version,
                 came: logged.version,

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use kanz_core::{Entity, Id};
+use kanz_core::{Change, Counts, Entity, Id};
 use kanz_ops::Code;
 use kanz_store::{ApplicationKind, Logged, LoggedRow, Touch};
 use serde_json::Value;
@@ -96,6 +96,8 @@ pub struct Sent {
     pub had_it: bool,
     /// What was told, and when.
     pub told: Option<(u32, Told)>,
+    /// The whole answer.
+    pub answer: Option<Value>,
 }
 
 /// A change that somebody asked for.
@@ -212,12 +214,14 @@ fn record(row: &LoggedRow) -> Record {
     (row.entity, touch.record, which)
 }
 
-/// The records that an application replaced (R23).
-fn replaced(one: &Logged) -> BTreeSet<Record> {
+/// The records that an application replaced (R23). An undo puts an assigned amount back by its
+/// difference, and that replaces none. When its maker says what they saw, it is compared with all that
+/// it touches.
+fn replaced(one: &Logged, says_it: bool) -> BTreeSet<Record> {
     let input = input(one);
     let sets = one.change.operation == "assign"
         && (!input["amount"].is_null() || !input["like"].is_null());
-    let of_an_undo = one.kind != ApplicationKind::Do;
+    let of_an_undo = says_it && one.kind != ApplicationKind::Do;
     let is_replaced = |row: &&LoggedRow| match row.entity {
         Entity::Assignment => sets || of_an_undo,
         _ => row.before.is_some(),
@@ -281,6 +285,7 @@ impl Ledger {
             let row = machine.and_then(|machine| machine.queue.get(&asked.full));
             let one = by_key.get(&*asked.full).copied();
             self.is_as_told(asked, one, row, end)?;
+            self.is_told_the_same(asked, end)?;
             if let Some(one) = one {
                 asked.is_of_its_history(end)?;
                 asked.means_the_same(one, &made, end)?;
@@ -303,6 +308,25 @@ impl Ledger {
                 Err(Failure::of("once", what))
             }
         }
+    }
+
+    /// R13: a retry gets the first answer. When a budget lost the change in between, it is a new one.
+    fn is_told_the_same(&self, asked: &Asked, end: &Final<'_>) -> Result<(), Failure> {
+        let is_gone = |one: &Gone| one.key == asked.full && one.budget == end.budget;
+        if self.gone.iter().any(is_gone) {
+            return Ok(());
+        }
+        let is_saved = |one: &&Sent| {
+            let is_here = one.budget.as_ref() == Some(&end.budget);
+            is_here && matches!(one.told, Some((_, Told::Saved)))
+        };
+        let mut answers = asked.sent.iter().filter(is_saved).map(|one| &one.answer);
+        let first = answers.next();
+        if let Some(other) = answers.find(|one| Some(*one) != first) {
+            let what = format!("{asked} got {first:?} and then {other:?}");
+            return Err(Failure::of("a retry gets the first answer", what));
+        }
+        Ok(())
     }
 
     fn is_as_told(
@@ -445,7 +469,9 @@ impl Asked {
         };
         let whole = whole(log, made);
         let first = whole.first().map_or(made.version, |first| first.version);
-        let replaces: BTreeSet<_> = whole.iter().flat_map(replaced).collect();
+        let replaces: BTreeSet<_> = (whole.iter())
+            .flat_map(|one| replaced(one, self.says_it))
+            .collect();
         let own: Option<Id> = self.body["change"].as_i64();
         for between in log {
             let is_between = between.version > seen && between.version < first;
@@ -469,6 +495,25 @@ impl Asked {
     fn waited(&self) -> bool {
         let first = self.sent.first().and_then(|one| one.told.as_ref());
         matches!(first, Some((_, Told::Saved)))
+    }
+
+    /// Whether the change had something to do for a transaction when it was made. It leaves one alone
+    /// that has the category already, that is split or that is deleted.
+    fn was_for(&self, id: Id, version: u64, log: &[Logged]) -> bool {
+        let there = log.iter().filter(|one| one.version <= version);
+        let changes = there.flat_map(|one| &one.rows).map(LoggedRow::change);
+        let mut last = changes.filter_map(|change| match change.unwrap() {
+            Change::Transaction(delta) => delta.after.filter(|one| one.id == id),
+            _ => None,
+        });
+        let asked = self.number_in("/category");
+        let has_it = |category: &Counts<Id>| match *category {
+            Counts::ReadyToAssign => self.body["category"] == "Ready to assign",
+            Counts::Category(category) => Some(category) == asked,
+            Counts::Uncategorised => false,
+        };
+        let last = last.next_back().filter(|one| one.deleted.is_none());
+        last.is_some_and(|one| matches!(&one.lines[..], [line] if !has_it(&line.category)))
     }
 
     /// R24: it was for several transactions, and while it waited somebody made one of them something
@@ -496,6 +541,9 @@ impl Asked {
         for means in &self.means {
             let id = means.number;
             if !means.place.starts_with("/transactions") || touched.contains(&id) {
+                continue;
+            }
+            if !self.was_for(id, seen, log) {
                 continue;
             }
             let is_it = |one: &&Logged| {

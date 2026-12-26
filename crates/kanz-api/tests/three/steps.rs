@@ -212,6 +212,11 @@ pub enum Step {
     Disconnect {
         on: usize,
         even_if_queued: bool,
+        beside: bool,
+    },
+    /// Somebody opens the budget, while the next steps go on.
+    Look {
+        on: usize,
     },
     Connect {
         on: usize,
@@ -326,8 +331,8 @@ impl Step {
                     }
                 });
             }
-            Self::Connect { .. } => with(&|one| {
-                if let Self::Connect { beside, .. } = one {
+            Self::Connect { .. } | Self::Disconnect { .. } => with(&|one| {
+                if let Self::Connect { beside, .. } | Self::Disconnect { beside, .. } = one {
                     *beside = false;
                 }
             }),
@@ -484,6 +489,7 @@ fn seldom(dice: &mut Dice) -> Step {
         16 | 17 => Step::Disconnect {
             on: copy(dice),
             even_if_queued: !dice.rarely(3),
+            beside: dice.rarely(4),
         },
         18..=20 => Step::Connect {
             on: copy(dice),
@@ -543,6 +549,72 @@ pub fn steps(seed: u64) -> Vec<Step> {
         all.splice(at..at, story(&mut dice));
     }
     all
+}
+
+/// The steps of a seed for one copy, where nobody waits for anything.
+pub fn at_once(seed: u64) -> Vec<Step> {
+    let mut dice = Dice::new(seed);
+    let many = 8 + dice.below(32);
+    (0..many).map(|_| one_at_once(&mut dice)).collect()
+}
+
+fn one_at_once(dice: &mut Dice) -> Step {
+    let on = COPIES[0];
+    let waits = |dice: &mut Dice| match dice.rarely(6) {
+        true => Waits::Until(dice.one_of(&[1, 5, 12, 30, 4000])),
+        false => Waits::Beside,
+    };
+    match dice.below(48) {
+        0..=15 => Step::Write {
+            on: dice.one_of(&[on, on, on, MAIN]),
+            what: dice.one_of(&operations()).name(),
+            rolls: rolls(dice),
+            waits: waits(dice),
+            based_on: dice.rarely(2).then_some(0),
+        },
+        16..=22 => Step::Again {
+            before: dice.one_of(&[0, 0, 0, 1, 2]),
+            waits: waits(dice),
+        },
+        23..=28 => Step::Look { on },
+        29..=31 => Step::Fault {
+            on,
+            kind: dice.one_of(&[Kind::Change, Kind::Change, Kind::Log, Kind::Hello]),
+            fate: fate(dice),
+        },
+        32..=34 => Step::Fault {
+            on,
+            kind: Kind::Log,
+            fate: Fate::Skips,
+        },
+        35 | 36 => Step::Way {
+            on,
+            way: dice.one_of(&[Way::Open, Way::Open, Way::Down, Way::Silent]),
+        },
+        37 | 38 => Step::Cut { on },
+        39 | 40 => Step::Wait(dice.one_of(&[3, 40, 700, 2500, 12_000])),
+        41 => Step::Disconnect {
+            on,
+            even_if_queued: !dice.rarely(3),
+            beside: true,
+        },
+        42..=44 => Step::Connect {
+            on,
+            to: MAIN,
+            replace: dice.rarely(2),
+            beside: true,
+        },
+        45 => Step::SyncNow { on },
+        46 => Step::Restore {
+            who: MAIN,
+            which: 0,
+            is_spoilt: false,
+        },
+        _ => match dice.rarely(2) {
+            true => Step::Kill { who: on, back: 0 },
+            false => Step::Stop { who: on, back: 0 },
+        },
+    }
 }
 
 /// Whether the other main server has anything to do in a run.

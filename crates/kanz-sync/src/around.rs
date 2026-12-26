@@ -7,6 +7,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::oneshot;
 
 use crate::address::Address;
 use crate::states::{Event, State};
@@ -23,9 +24,9 @@ pub trait Around: Send + Sync + 'static {
     /// Connects to a main server, at an address that was checked.
     fn connect(&self, address: &Address) -> Connects;
 
-    /// Does the work before it returns, and says so. When it does not, a thread for such work has it.
-    fn works_here(&self, _work: &mut dyn FnMut()) -> bool {
-        false
+    /// Has work done that may touch a file. Nothing waits for it here, and it goes on to its end.
+    fn works(&self, work: Box<dyn FnOnce() + Send>) {
+        tokio::task::spawn_blocking(work);
     }
 
     /// An event took the copy from one state to another, or left it as it is. Nothing is a machine that
@@ -55,9 +56,10 @@ pub async fn away<T: Send + 'static>(
     around: &dyn Around,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
-    let (mut work, mut done) = (Some(work), None);
-    if around.works_here(&mut || done = work.take().map(|work| work())) {
-        return done;
-    }
-    tokio::task::spawn_blocking(work?).await.ok()
+    let (tell, told) = oneshot::channel();
+    around.works(Box::new(move || {
+        // Whoever asked may be gone.
+        let _ = tell.send(work());
+    }));
+    told.await.ok()
 }

@@ -64,6 +64,7 @@ fn it_is_changed_while_it_joins(dice: &mut Dice, on: usize) -> Vec<Step> {
     let mut all = vec![Step::Disconnect {
         on,
         even_if_queued: true,
+        beside: false,
     }];
     if dice.rarely(2) {
         all.push(some(dice, MAIN));
@@ -116,6 +117,7 @@ fn it_goes_on_alone_with_what_was_sent(dice: &mut Dice, on: usize) -> Vec<Step> 
         false => Step::Disconnect {
             on,
             even_if_queued: true,
+            beside: false,
         },
     });
     all
@@ -156,14 +158,31 @@ fn a_number_is_given_again(dice: &mut Dice, on: usize) -> Vec<Step> {
     all
 }
 
+/// The main server has no room on its disk, and has none half a minute later.
+fn its_disk_is_full(dice: &mut Dice, on: usize) -> Vec<Step> {
+    let full = Step::Fault {
+        on,
+        kind: Kind::Hello,
+        fate: Fate::Says(507),
+    };
+    vec![
+        full.clone(),
+        full,
+        Step::Cut { on },
+        some(dice, on),
+        Step::Wait(40_000),
+    ]
+}
+
 /// One of them, now and then with something else in the middle.
 pub fn story(dice: &mut Dice) -> Vec<Step> {
     let on = dice.one_of(&COPIES);
-    let all = match dice.below(6) {
+    let all = match dice.below(8) {
         0 => a_change_is_missing(dice, on),
         1 => it_is_changed_while_it_joins(dice, on),
         2 => one_of_several_is_split(dice, on),
-        3 => it_goes_on_alone_with_what_was_sent(dice, on),
+        3 | 4 => it_goes_on_alone_with_what_was_sent(dice, on),
+        5 => its_disk_is_full(dice, on),
         _ => a_number_is_given_again(dice, on),
     };
     let mut with_more = Vec::new();

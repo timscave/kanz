@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::log::{number, read_version};
 use crate::step::step;
-use crate::{Machine, Result, Rule, StoreError, holds};
+use crate::{Machine, Result, StoreError};
 
 /// A record that a change touches, and how (R23).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -479,9 +479,6 @@ impl Machine {
 /// The history here is replaced by another one of the same budget, where a number may stand for another
 /// record (R44). So what still has its input means nothing any more, and is never sent.
 pub(crate) fn lose_the_numbers(sql: &Connection) -> Result<()> {
-    if !holds(Rule::LostNumbers) {
-        return Ok(());
-    }
     sql.execute(
         "UPDATE queue SET state = iif(state = 'dropped', state, 'conflict'), why = 'unreadable',
              problem = NULL WHERE input IS NOT NULL",

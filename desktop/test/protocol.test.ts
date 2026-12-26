@@ -10,6 +10,7 @@ import { ensureServer, type Server } from "../src/server.ts";
 let root: string;
 let server: Server;
 const unreachable = vi.fn();
+const chooseFile = vi.fn(async (): Promise<string | null> => null);
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "kanz-protocol-"));
@@ -40,6 +41,7 @@ const ask = (address: string, init?: RequestInit, info = async () => server.info
     root: join(root, "ui"),
     server: info,
     unreachable,
+    chooseFile,
   });
 
 describe("the page's files", () => {
@@ -79,6 +81,22 @@ describe("the page's files", () => {
 
   it("are read and never written", async () => {
     expect((await ask("/index.html", { method: "POST", body: "x" })).status).toBe(405);
+  });
+});
+
+describe("the file dialog", () => {
+  it("gives the page the path of what was chosen, and nothing when it was closed", async () => {
+    const choose = () => ask("/shell/choose-file", { method: "POST" });
+    expect(await (await choose()).json()).toEqual({ file: null });
+    chooseFile.mockResolvedValueOnce("/media/usb/laptop.kanz");
+    expect(await (await choose()).json()).toEqual({ file: "/media/usb/laptop.kanz" });
+  });
+
+  it("opens for nothing else", async () => {
+    chooseFile.mockClear();
+    expect((await ask("/shell/choose-file")).status).toBe(405);
+    expect((await ask("/shell/other", { method: "POST" })).status).toBe(404);
+    expect(chooseFile).not.toHaveBeenCalled();
   });
 });
 

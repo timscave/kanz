@@ -1,0 +1,11 @@
+.command {
+  font: inherit;
+  font-weight: 600;
+  font-variant-ligatures: none;
+  letter-spacing: 0.035em;
+  color: var(--ink);
+}
+/* On the dark notice. */
+.notice .command {
+  color: inherit;
+}

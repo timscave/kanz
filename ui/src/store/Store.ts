@@ -3,6 +3,8 @@ import type {
   Amount,
   Problem,
   Reads,
+  Syncs,
+  SyncView,
   UndoInput,
   WriteResult,
   Writes,
@@ -10,6 +12,7 @@ import type {
 import { Answers } from "./Answers";
 import { type Look, Looks, type Shown } from "./Looks";
 import type { Rules, RulesAnswer, Status } from "./rules";
+import { type Joining, Syncing } from "./Syncing";
 import {
   historyOf,
   type Input,
@@ -148,7 +151,9 @@ const NOT_SAVED: Problem = {
 /** Told each time another budget takes the place of the one that is shown. */
 const REPLACED = "The budget was replaced by another one.";
 /** The same, when a write was refused for it or something was typed and not saved. */
-const LOST = `${REPLACED} What you were changing is not in it, so make the change again if you still want it.`;
+const NOT_IN_IT =
+  "What you were changing is not in it, so make the change again if you still want it.";
+const LOST = `${REPLACED} ${NOT_IN_IT}`;
 
 function newKey(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -156,6 +161,13 @@ function newKey(): string {
 }
 
 const lookKey = (name: Operation, input: Input) => `${name} ${JSON.stringify(input)}`;
+const NO_ANSWER: Problem = {
+  code: "internal",
+  message: "Kanz did not answer.",
+  next: "Try again.",
+};
+/** What the page says itself. The words of the server have the address, which nobody needs here. */
+const CONNECTED = "Connected. This computer has a copy of the budget now.";
 const told = ({ message, next }: Problem): string => (next ? `${message} ${next}` : message);
 
 /**
@@ -191,6 +203,18 @@ export class Store {
   #lost = false;
   /** How often it was told that the budget is another one. */
   #replaced = 0;
+  readonly #syncing = new Syncing(() => this.#tell());
+  /** Something on the screen asks how this machine follows its main server. */
+  #asksSync = false;
+  #askingSync = false;
+  #joining: Joining | undefined;
+  /** How many forms show what becomes of a connect. Without one the notice does. */
+  #watching = 0;
+  /**
+   * A connect of this page is under way, or its budget is not loaded yet. Then another budget is no
+   * surprise. `lost` when something was not saved in the one before.
+   */
+  #expects: { lost: boolean; loaded: boolean } | undefined;
   /** What waits for its next try. */
   readonly #pauses = new Set<() => void>();
 
@@ -210,6 +234,7 @@ export class Store {
   close() {
     this.#closed = true;
     this.#unfollow?.();
+    this.#syncing.close();
     this.#wake();
   }
 
@@ -351,23 +376,135 @@ export class Store {
     name: Name,
     input: Admin[Name]["input"],
   ): Promise<Admin[Name]["result"] | undefined> => {
-    this.#writes += 1;
-    const id = this.#writes;
-    let reply: Reply;
-    try {
-      reply = await this.#server.call(name, input as Input);
-    } catch {
-      reply = {
-        problem: { code: "internal", message: "Kanz did not answer.", next: "Try again." },
-      };
-    }
-    if (reply.problem) {
-      this.#notice = { id, text: told(reply.problem), refused: true, undo: undefined };
-      this.#tell();
-    }
+    const reply = await this.#ask(name, input as Input);
+    if (reply.problem) this.#inform(told(reply.problem), true);
     this.#heard(reply.opened);
     this.#looks.again(lookKey("get_status", {}));
     return reply.result as Admin[Name]["result"] | undefined;
+  };
+
+  /** What the server answers to something that is no write of the budget. */
+  async #ask(name: Operation, input: Input): Promise<Reply> {
+    this.#writes += 1;
+    try {
+      return await this.#server.call(name, input);
+    } catch {
+      return { problem: NO_ANSWER };
+    }
+  }
+
+  /** A notice about something that Undo does not take back. */
+  #inform(text: string, refused: boolean) {
+    this.#writes += 1;
+    this.#notice = { id: this.#writes, text, refused, undo: undefined };
+    this.#tell();
+  }
+
+  // ---- The main server ----
+
+  /** How this machine follows its main server. Nothing before the server said so. */
+  readonly sync = (): SyncView | undefined => this.#syncing.shown;
+  /** The connect that is under way or was refused. */
+  readonly joining = (): Joining | undefined => this.#joining;
+  /** Has a person choose a file, where the page is in a window that can tell its path. */
+  get chooseFile(): Server["chooseFile"] {
+    return this.#server.chooseFile;
+  }
+
+  /** Something shows it. A main server says nothing by itself, so it is asked once. */
+  readonly openSync = () => {
+    this.#asksSync = true;
+    if (!this.#syncing.shown && !this.#askingSync) void this.#askSync();
+  };
+
+  /** Asks how it is. What the stream says meanwhile is newer than the answer. */
+  async #askSync() {
+    const { turn } = this.#syncing;
+    this.#askingSync = true;
+    try {
+      const { result } = await this.#server.call("get_sync", {});
+      if (result && turn === this.#syncing.turn) this.#syncing.heard(result as SyncView);
+    } catch {
+      // It is asked again once the connection is back.
+    } finally {
+      this.#askingSync = false;
+    }
+  }
+
+  /** Has the main server asked now. Gives how it is after that. */
+  readonly syncNow = async (): Promise<SyncView | undefined> => {
+    const { result, problem } = await this.#ask("sync_now", {});
+    if (problem) this.#inform(told(problem), true);
+    if (!result) return undefined;
+    const view = result as Syncs["sync_now"]["result"];
+    this.#syncing.heard(view);
+    this.#syncing.settle();
+    return view;
+  };
+
+  /**
+   * Makes this machine a copy, with the file at a path. `replace` puts the budget of the main server
+   * in the place of another one that is here, after the person was asked.
+   */
+  readonly connectMain = async (file: string, replace = false): Promise<void> => {
+    if (this.#joining?.waiting) return;
+    this.#joining = { file, waiting: true, choice: replace ? this.#joining?.choice : undefined };
+    const expects = { lost: false, loaded: false };
+    this.#expects = expects;
+    this.#tell();
+    const { result, problem, opened } = await this.#ask("connect_main", { file, replace });
+    if (problem) {
+      this.#expects = undefined;
+      const isChoice = problem.code === "needs_choice";
+      const refusal = isChoice ? { choice: problem } : { problem };
+      this.#joining = { file, waiting: false, ...refusal };
+      if (expects.loaded) this.#sayReplaced(expects.lost);
+      else if (this.#watching === 0) {
+        const next = "Connect again in Settings to choose which one to keep.";
+        this.#inform(told(isChoice ? { ...problem, next } : problem), true);
+      }
+      this.#tell();
+    } else {
+      const { kept, sync } = result as Syncs["connect_main"]["result"];
+      this.#joining = undefined;
+      this.#syncing.heard(sync);
+      const before = kept ? ` The one that was here is kept in ${kept}.` : "";
+      this.#inform(CONNECTED + before + (expects.lost ? ` ${NOT_IN_IT}` : ""), false);
+      // The answer may be here before its budget is.
+      if (expects.loaded || !opened || historyOf(opened) === this.#status.history) {
+        this.#expects = undefined;
+      }
+    }
+    this.#heard(opened);
+    this.#looks.again(lookKey("get_status", {}));
+  };
+
+  /** The form is closed: what was refused is over. What is under way goes on. */
+  readonly forgetJoining = () => {
+    if (!this.#joining || this.#joining.waiting) return;
+    this.#joining = undefined;
+    this.#tell();
+  };
+
+  /** A form tells what becomes of a connect, until the function it gives back is called. */
+  readonly watchJoining = (): (() => void) => {
+    this.#watching += 1;
+    return () => {
+      this.#watching -= 1;
+    };
+  };
+
+  /** Lets this machine go on by itself. Gives why not, for the form to tell. */
+  readonly disconnectMain = async (even_if_queued: boolean): Promise<Problem | undefined> => {
+    const { result, problem, opened } = await this.#ask("disconnect_main", { even_if_queued });
+    if (result) {
+      const { did, sync } = result as Syncs["disconnect_main"]["result"];
+      this.#syncing.heard(sync);
+      this.#inform(did, false);
+    }
+    this.#heard(opened);
+    this.#looks.again(lookKey("get_status", {}));
+    return problem;
   };
 
   /** Undoes a change, or the latest one. It is refused when what it touches is not as it was seen. */
@@ -427,6 +564,15 @@ export class Store {
     this.#replaced += 1;
     // Below zero, where no number of a write is.
     this.#notice = { id: -this.#replaced, text: now, refused: true, undo: undefined };
+  }
+
+  /** The budget of a connect is here. The notice of the connect tells it, now or with its answer. */
+  #sayExpected(expects: { lost: boolean; loaded: boolean }, lost: boolean) {
+    expects.lost = lost;
+    expects.loaded = true;
+    if (this.#joining?.waiting) return;
+    this.#expects = undefined;
+    if (lost) this.#sayReplaced(true);
   }
 
   /**
@@ -547,6 +693,8 @@ export class Store {
         if (is) {
           this.#wake();
           this.#looks.retry();
+          // What was said while it was away is not said again on a main server.
+          if (this.#asksSync || this.#syncing.shown) void this.#askSync();
         }
         this.#tell();
       },
@@ -556,8 +704,11 @@ export class Store {
       },
       day: (today) => {
         this.#status = this.#rules.must({ day: { today } });
+        // "Last synced today" is of yesterday by now.
+        if (this.#syncing.shown) void this.#askSync();
         this.#moved();
       },
+      sync: (view) => this.#syncing.heard(view),
       restart: () => this.#reload(),
     });
   }
@@ -591,7 +742,9 @@ export class Store {
         this.#status = this.#load(loaded);
         if (this.#status.history !== history) {
           // A write that still waits was made for the budget before, so it is not in this one.
-          this.#sayReplaced(this.#lost || this.#queue.length > 0 || this.#unsaved.size > 0);
+          const lost = this.#lost || this.#queue.length > 0 || this.#unsaved.size > 0;
+          if (this.#expects) this.#sayExpected(this.#expects, lost);
+          else this.#sayReplaced(lost);
           this.#lost = false;
           this.#unsaved.clear();
         }

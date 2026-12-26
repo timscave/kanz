@@ -217,6 +217,8 @@ be typed too, so connecting never depends on the window of the desktop app.
 
 - "Connect" opens the form in the band. The file is the only field: no address and no token is typed
   or shown.
+- The field takes a whole path, as the server needs it: `/media/usb/laptop.kanz`. In a browser, which
+  cannot tell a path, Choose the file is not there and the line under the field says to type it.
 - "Connect again" is there when a new file is what helps: `other_budget`, `replaced` and `revoked`.
   With the other reasons it is Sync now, which tries again.
 - Backups on a copy are "Made on the main server". There is no Open the folder, since they are in the

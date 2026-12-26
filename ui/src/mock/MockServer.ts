@@ -5,10 +5,12 @@ import {
   type Found,
   type LaterChange,
   ROUTES,
+  type Syncs,
   type WriteResult,
 } from "../api/generated";
 import type { Rules } from "../store/rules";
 import type { Follower, Input, Loaded, Operation, Reply, Server } from "../store/server";
+import { Follows } from "./Follows";
 import { type OfTheFile, Owner } from "./Owner";
 
 /** A read of the file as `crates/kanz-wasm/tests/recorded.rs` recorded it. */
@@ -25,6 +27,9 @@ export interface Sample {
 }
 
 const isAdmin = (name: Operation): name is OfTheFile => ROUTES[name].path.startsWith("/v1/admin/");
+
+const isSync = (name: Operation): name is keyof Syncs =>
+  /^\/v1\/sync(\/|$)/.test(ROUTES[name].path);
 
 /** It never changes to another file. */
 const OPENED = "sample-1";
@@ -54,6 +59,10 @@ export class MockServer implements Server {
   readonly #rules: Rules;
   readonly #recorded: ReadonlyMap<string, unknown>;
   readonly #owner = new Owner();
+  /** How it follows a main server. Alone at first: a test or `?sync=` says otherwise. */
+  readonly follows = new Follows(() => this.#tellSync());
+  /** In place of the dialog of the desktop window. Taken away, the page is in a browser. */
+  chooseFile: Server["chooseFile"] = async () => "/media/usb/laptop.kanz";
   /** The changes of History that were undone or redone since. */
   readonly #undone = new Map<number, boolean>();
   readonly #followers = new Set<{ after: number; readonly follower: Follower }>();
@@ -75,18 +84,25 @@ export class MockServer implements Server {
     queueMicrotask(() => {
       if (!this.#followers.has(one)) return;
       follower.connected(true);
+      // Of a main server that nobody took the place of the stream says nothing.
+      const { view } = this.follows;
+      if (view.role === "copy" || view.reason) follower.sync(view);
       this.#publish();
     });
     return () => this.#followers.delete(one);
   };
 
-  readonly call = async (name: Operation, input: Input): Promise<Reply> => ({
-    ...this.#answer(name, input),
-    opened: OPENED,
-  });
+  readonly call = async (name: Operation, input: Input): Promise<Reply> => {
+    // One file is of a main server far away, to see the wait.
+    if (name === "connect_main" && String(input.file).endsWith("/slow.kanz")) {
+      await new Promise((done) => setTimeout(done, 20_000));
+    }
+    return { ...this.#answer(name, input), opened: OPENED };
+  };
 
   #answer(name: Operation, input: Input): Reply {
     if (isAdmin(name)) return this.#owner.answer(name, input);
+    if (isSync(name)) return this.follows.answer(name, input);
     const key = asked(name, input);
     if (name in LISTS || name === "get_change" || name === "explain") {
       if (input.transaction) {
@@ -169,6 +185,10 @@ export class MockServer implements Server {
         return { ...answer, count: 1, next: null, transactions: [{ ...one, balance: null }] };
     }
     return undefined;
+  }
+
+  #tellSync() {
+    for (const { follower } of this.#followers) follower.sync(this.follows.view);
   }
 
   #publish() {

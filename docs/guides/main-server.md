@@ -196,6 +196,8 @@ Main server  http://100.64.0.10:4765
 Last synced  today at 09:12
 ```
 
+In the app it is Settings, "Where the budget lives", Connect to a main server.
+
 Kanz is now the same budget on both computers. What you change on the main server is on the first
 computer within a second. Delete the file on both computers:
 

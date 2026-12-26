@@ -4,11 +4,12 @@ import { Icon, type IconName } from "../parts/Icon";
 import { Mark } from "../parts/Mark";
 import { accountAt, isAt, SCREENS, settingsAt } from "./addresses";
 import { useFrame } from "./FrameData";
+import { SyncStatus } from "./SyncStatus";
 import "./Sidebar.css";
 
 /** `path` is the address of what the page shows. */
 export function Sidebar({ path }: { readonly path: string }) {
-  const { accounts, toDo, onSearch, onAddAccount } = useFrame();
+  const { accounts, toDo, sync, conflicts, onSearch, onAddAccount } = useFrame();
   return (
     <div className="sidebar">
       <div className="brand">
@@ -53,6 +54,7 @@ export function Sidebar({ path }: { readonly path: string }) {
         </button>
       </nav>
       <nav aria-label="Settings" className="settings-place">
+        <SyncStatus sync={sync} conflicts={conflicts} />
         <Place at={settingsAt()} icon="settings" path={path}>
           Settings
         </Place>

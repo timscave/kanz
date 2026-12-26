@@ -95,6 +95,21 @@ very write, and would show twice.
 A record made in the page has a number below zero until the server gives it one. The store changes
 the number in what is sent later and in what is asked, so a screen can use it at once.
 
+### Following a main server
+
+`store/Syncing.ts` holds what the server says of it, a `SyncView`. Its `text` and `next` are the words
+on the screen, and the page adds only those of Settings, which are in
+[the plan](../plan.md#the-words-of-syncing).
+
+- The stream brings it as `event: sync`. A main server says nothing there, so `get_sync` is asked once
+  when Settings shows it. It is asked again when the page has its server back, and on a new day.
+- Another state is shown once it has lasted a second. The words of the same state, another role and
+  the answer to Sync now are shown at once.
+- A connect goes on when its form is closed, and is in the store until it ends: `Joining`. The form
+  tells a refusal while it is open, and the notice does when it is not.
+- A connect may bring another history. The notice then says that this computer is connected and where
+  the budget before is kept, in the place of "The budget was replaced by another one."
+
 ### The hooks
 
 A read is typed by the name of the operation. So is a write, and its input.
@@ -136,6 +151,8 @@ const save = async () => {
 | `useToday()`, `useSettings()` | today by the server's clock; the currency and the formats |
 | `useStatus()` | the file, the connected apps, the limits, the last check and the backups. Asked each time it is shown |
 | `useAdmin()` | `run(name, input)` for what is about the file and the connected apps, under `/v1/admin`. It is not in History. A refusal is in the notice |
+| `useSync()` | how this computer follows its main server. Nothing until the server said so |
+| `useMainServer()` | `syncNow`, `connectMain(file, replace)`, `disconnectMain(evenIfQueued)`, and `joining`: the connect that is under way or was refused. `chooseFile` is there only in the desktop window |
 | `useConnection()` | whether the server is there, and how many writes wait for it |
 
 A `result` has two sentences for a person: `did`, for the notice, and `leaves`, for a form: "Leaves
@@ -151,14 +168,14 @@ of its own for it. `get_category` and `get_loan` have no `transactions` in the p
 ### The types
 
 `npm run types` writes `src/api/generated.ts` from `docs/openapi.json`, and the lint fails when it is
-out of date. `Reads`, `Writes` and `Admin` map the name of an operation to its input and result.
+out of date. `Reads`, `Writes`, `Admin` and `Syncs` map the name of an operation to its input and result.
 
 ## Running it
 
 | Command in `ui/` | Shows |
 |---|---|
 | `npm run dev` | the budget of the `kanz serve` that runs. `/v1` is passed on to it with the token of its `server.json`, looked for in `KANZ_DATA_DIR` or the usual place |
-| `npm run dev:mock` | the sample budget, without a server. At `/?new`, a budget that was not started |
+| `npm run dev:mock` | the sample budget, without a server. At `/?new`, a budget that was not started. At `/?sync=offline`, one that follows a main server |
 
 Every script builds the rules first when they are missing or older than their sources. It needs cargo;
 `rust-toolchain.toml` brings the target. The module is a file of its own, so it compiles while it
@@ -172,6 +189,12 @@ rules, so they are real, and are gone when the page is loaded again. The answers
 are recorded from the real operations on the sample budget, on 2026-12-15. A write changes one thing
 in them: a change of History that is undone or redone says so. One transaction, asked by its number,
 is found in any recorded list.
+
+`mock/syncing.ts` has every state and every reason of following a main server, with a name each. A test
+holds their words to the table in the plan. `?sync=revoked&queued=3&conflicts=2` opens the sample in
+one. In the form, the name of the file says what comes of a connect: `/media/usb/laptop.kanz` works,
+`other.kanz` is of another budget, `slow.kanz` takes 20 seconds, and `no-answer.kanz`, `revoked.kanz`
+and the other names in `REFUSALS` are refused.
 
 To record one more, add the call to a file of your screen in `mock/calls/`, then write the answers:
 
@@ -321,6 +344,20 @@ letter by letter.
   and the band has the choice.
 - Undo in a line is out of the tab order, which would stop at thousands of them. From the keyboard,
   Enter opens the change, where the same button is.
+
+### Settings
+
+`/settings/:section?`. General has "Where the budget lives" (`MainServer.tsx`). `#main-server` in the
+address takes the focus there, as the status in the sidebar does.
+
+- `?open=connect` is the form in the band (`Connect.tsx`), and what is asked before another budget is
+  replaced. `?open=disconnect` is the other one (`Disconnect.tsx`).
+- The page sends the path of the file and never reads it. "Choose the file" is there only in the desktop
+  window, which can tell a path: see [Desktop](desktop.md#kanzapp). In a browser a line under the
+  field asks for the whole path.
+- `file_version` of `get_status` is 0 while a copy has no budget. Settings then promises nothing about
+  changes that are kept.
+- Below 1060 pixels the three parts of these bands are under each other.
 
 ### Transactions
 

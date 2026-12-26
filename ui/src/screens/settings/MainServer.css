@@ -1,0 +1,98 @@
+.main-server {
+  /* The heading is in view when the status in the sidebar brings somebody here. */
+  scroll-margin-top: 12px;
+}
+.main-server:focus-visible {
+  outline: 0;
+}
+.main-server > .group-heading {
+  padding-top: 22px;
+}
+/* What the server says is read whole, however long it is. */
+.main-server .setting-words {
+  padding-block: 3px;
+  white-space: normal;
+}
+.main-server .setting-words.need {
+  font-weight: 600;
+}
+.setting.tall {
+  row-gap: 3px;
+  padding: 9px 0;
+}
+.setting.tall > * {
+  padding-block: 0;
+}
+.setting-more {
+  grid-column: 2 / -1;
+  white-space: normal;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--slate);
+}
+.band:has(> .about-server) {
+  grid-template-columns:
+    clamp(210px, 20vw, 256px) minmax(0, 1fr)
+    clamp(240px, 23vw, 296px);
+}
+.about-server .band-title .band-name {
+  white-space: normal;
+}
+.about-server ~ div .token {
+  padding: 6px 9px;
+  font-family: inherit;
+  font-variant-ligatures: none;
+  letter-spacing: 0.035em;
+  color: var(--slate);
+}
+.about-server ~ div .hint {
+  line-height: 1.35;
+}
+.file-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.field.file {
+  flex: 1 1 200px;
+  font-size: 16px;
+}
+.field.file input:not(:placeholder-shown) {
+  font-weight: 600;
+  color: var(--ink);
+}
+.here-now {
+  font-size: 16px;
+  line-height: 1.35;
+}
+.button[aria-disabled="true"] {
+  border-color: var(--off);
+  color: var(--off);
+  cursor: default;
+}
+/* Beside each other they would leave the words no room. */
+@media (max-width: 1060px) {
+  .band:has(> .about-server) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+    max-height: 70vh;
+    overflow-y: auto;
+  }
+}
+@media (max-width: 900px) {
+  .main-server .setting {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    padding: 9px 0;
+  }
+  .main-server .setting-value {
+    flex-wrap: wrap;
+  }
+  .main-server .setting-value:empty {
+    display: none;
+  }
+  .setting-more {
+    grid-column: 1;
+  }
+}

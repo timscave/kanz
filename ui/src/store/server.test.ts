@@ -28,7 +28,13 @@ class Stream extends EventTarget {
 
 const latest = () => Stream.opened.at(-1) as Stream;
 const follower = () =>
-  ({ connected: vi.fn(), change: vi.fn(), day: vi.fn(), restart: vi.fn() }) satisfies Follower;
+  ({
+    connected: vi.fn(),
+    change: vi.fn(),
+    sync: vi.fn(),
+    day: vi.fn(),
+    restart: vi.fn(),
+  }) satisfies Follower;
 
 beforeEach(() => {
   Stream.opened = [];
@@ -66,11 +72,13 @@ test("a lost stream is opened again after the last change that came, later each 
   expect(Stream.opened).toHaveLength(3);
 });
 
-test("a new day is told, and a restart ends the stream", () => {
+test("a new day and the state of a copy are told, and a restart ends the stream", () => {
   const heard = follower();
   httpServer.follow(7, "", heard);
   latest().send("day", '{"today":"2026-12-16"}');
   expect(heard.day).toHaveBeenCalledWith("2026-12-16");
+  latest().send("sync", '{"role":"copy","state":"offline","text":"Offline"}');
+  expect(heard.sync).toHaveBeenCalledWith({ role: "copy", state: "offline", text: "Offline" });
   latest().send("restart", "{}");
   expect(heard.restart).toHaveBeenCalledOnce();
   expect(latest().readyState).toBe(Stream.CLOSED);

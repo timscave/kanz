@@ -1365,7 +1365,6 @@ export interface Reads {
   get_overview: { input: GetOverviewInput; result: Overview };
   get_settings: { input: GetSettingsInput; result: SettingsView };
   get_setup: { input: GetSetupInput; result: Setup };
-  get_sync: { input: GetSyncInput; result: SyncView };
   income_report: { input: IncomeReportInput; result: IncomeReport };
   list_changes: { input: ListChangesInput; result: ChangeList };
   list_goals: { input: ListGoalsInput; result: Goals };
@@ -1378,10 +1377,8 @@ export interface Reads {
 export interface Writes {
   add_transaction: AddTransactionInput;
   assign: AssignInput;
-  connect_main: ConnectMainInput;
   cover_overspending: CoverOverspendingInput;
   delete_transaction: DeleteTransactionInput;
-  disconnect_main: DisconnectMainInput;
   edit_transaction: EditTransactionInput;
   fund_targets: FundTargetsInput;
   manage_setup: ManageSetupInput;
@@ -1396,7 +1393,6 @@ export interface Writes {
   set_loan: SetLoanInput;
   set_note: SetNoteInput;
   start_budget: StartBudgetInput;
-  sync_now: SyncNowInput;
   transfer: TransferInput;
   undo: UndoInput;
   update_settings: UpdateSettingsInput;
@@ -1418,10 +1414,18 @@ export interface Admin {
   revoke_device: { input: RevokeDeviceInput; result: Done };
 }
 
+/** What is about the main server that this machine follows. None of it is in History. */
+export interface Syncs {
+  connect_main: { input: ConnectMainInput; result: Connected };
+  disconnect_main: { input: DisconnectMainInput; result: Connected };
+  get_sync: { input: GetSyncInput; result: SyncView };
+  sync_now: { input: SyncNowInput; result: SyncView };
+}
+
 /** Where each operation is. A part in braces is a field of its input. */
 export const ROUTES: Readonly<
   Record<
-    keyof Reads | keyof Writes | keyof Admin,
+    keyof Reads | keyof Writes | keyof Admin | keyof Syncs,
     { readonly method: string; readonly path: string }
   >
 > = {

@@ -365,50 +365,42 @@
   },
   {
     "doors": [
+      "app",
       "mcp",
       "cli"
     ],
     "kind": "read",
     "name": "get_sync",
-    "not_at": {
-      "app": "The app has no screen for it yet."
-    },
     "route": "GET /v1/sync"
   },
   {
     "doors": [
+      "app",
       "mcp",
       "cli"
     ],
     "kind": "write",
     "name": "sync_now",
-    "not_at": {
-      "app": "The app has no screen for it yet."
-    },
     "route": "POST /v1/sync/now"
   },
   {
     "doors": [
+      "app",
       "mcp",
       "cli"
     ],
     "kind": "destructive",
     "name": "connect_main",
-    "not_at": {
-      "app": "The app has no screen for it yet."
-    },
     "route": "PUT /v1/sync/main"
   },
   {
     "doors": [
+      "app",
       "mcp",
       "cli"
     ],
     "kind": "destructive",
     "name": "disconnect_main",
-    "not_at": {
-      "app": "The app has no screen for it yet."
-    },
     "route": "DELETE /v1/sync/main"
   },
   {

@@ -1,4 +1,4 @@
-import { type Problem, ROUTES } from "../api/generated";
+import { type Problem, ROUTES, type SyncView } from "../api/generated";
 
 export type Operation = keyof typeof ROUTES;
 export type Input = Readonly<Record<string, unknown>>;
@@ -32,6 +32,8 @@ export interface Follower {
   /** The data of a change, as it came. */
   readonly change: (data: string) => void;
   readonly day: (today: string) => void;
+  /** How this machine follows its main server, as `get_sync` says it. */
+  readonly sync: (view: SyncView) => void;
   /** The version is too old, or of another file: load the snapshot again. The stream has ended. */
   readonly restart: () => void;
 }
@@ -43,6 +45,11 @@ export interface Server {
   readonly follow: (after: number, opened: string, follower: Follower) => () => void;
   /** `opened` is the file that the numbers of a write are of. */
   readonly call: (name: Operation, input: Input, opened?: string) => Promise<Reply>;
+  /**
+   * Has a person choose a file, and gives its path. Only a window that can tell a path has it: a
+   * browser never does.
+   */
+  readonly chooseFile?: (() => Promise<string | undefined>) | undefined;
 }
 
 const isProblem = (body: unknown): body is Problem =>
@@ -79,8 +86,18 @@ export const waitBefore = (tries: number): number =>
 
 const OPENED = "kanz-opened";
 
+/** Asks the desktop window, which answers at an address of its own (`desktop/src/protocol.ts`). */
+async function chooseFile(): Promise<string | undefined> {
+  const response = await fetch("/shell/choose-file", { method: "POST" });
+  if (!response.ok) return undefined;
+  const { file } = (await response.json()) as { readonly file: string | null };
+  return file ?? undefined;
+}
+
 /** `kanz serve`, at the address the page came from. Whoever hosts the page adds the token (D4). */
 export const httpServer: Server = {
+  chooseFile: globalThis.location?.protocol === "kanz:" ? chooseFile : undefined,
+
   async snapshot() {
     const response = await fetch("/v1/snapshot");
     if (!response.ok) throw new Error(`The budget cannot be loaded: ${response.status}`);
@@ -124,6 +141,7 @@ export const httpServer: Server = {
         follower.change(event.data);
       });
       source.addEventListener("day", (event) => follower.day(JSON.parse(event.data).today));
+      source.addEventListener("sync", (event) => follower.sync(JSON.parse(event.data)));
       source.addEventListener("restart", () => {
         source.close();
         follower.restart();

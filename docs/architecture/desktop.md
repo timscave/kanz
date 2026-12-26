@@ -41,6 +41,7 @@ Requests made in the meantime wait. One that was under way fails with the code `
 | Address | Answer |
 |---|---|
 | `/v1/…` | The server's answer. The token is added in the main process. |
+| `POST /shell/choose-file` | `{"file": "/media/usb/laptop.kanz"}`, or `null` when nothing was chosen. The window opens the dialog for a file. It reads nothing, and the server never hears of it |
 | a file of the page | The file, with the content policy |
 | any other path without an extension | `index.html`: it is one of the page's routes |
 
@@ -54,7 +55,9 @@ Requests made in the meantime wait. One that was under way fails with the code `
   every permission but writing to the clipboard.
 
 The page has no Node, no preload and no Electron. To save an export it makes a link with `download`
-to an address under `/v1` or to a blob, and Electron asks where to keep the file.
+to an address under `/v1` or to a blob, and Electron asks where to keep the file. The path of a file is
+the one thing the page asks of the window. `connect_main` needs it, and a browser never tells a page a
+path. It can be typed too, so nothing depends on the window.
 
 ## The window
 
@@ -88,7 +91,7 @@ A package reads only the last one.
 - `desktop/test`: the life of the connection as a state machine, finding and stopping real processes,
   the protocol, the token across any split of a stream, the window's place.
 - `npm run smoke`: the app from the source tree, or a package. With `--fake` it also covers the
-  restart, a server of another version, the Try again page, the second launch, streams and downloads, against `desktop/fake`.
+  restart, a server of another version, the Try again page, the second launch, streams, downloads and the dialog for a file, against `desktop/fake`.
 - `npm run e2e`: the app with the real server, used as a person does. Its parts can be asked for by
   name, as in `node desktop/scripts/e2e.mjs month`.
   - `keyboard.mjs` goes over every screen with the keys alone: Tab and the arrows reach all that can

@@ -315,7 +315,8 @@ const SCREENS = [
   ["A loan", "/accounts/", "Escape", "Tab to Car loan", "Enter"],
   ["A payment", "/accounts/", "Tab to Record a payment", "Enter"],
   ["Settings", "/settings", "Escape", "Tab to Settings", "Enter"],
-  ["Settings, accounts", "/settings/accounts", "Tab to Accounts", "Enter"],
+  ["Connecting", "/settings?open=", "Tab to Connect to a main server", "Enter"],
+  ["Settings, accounts", "/settings/accounts", "Escape", "Tab to Accounts", "Enter"],
   ["Settings, categories", "/settings/categories", "Tab to Groups and categories", "Enter"],
   ["Settings, connected apps", "/settings/apps", "Tab to Connected apps", "Enter"],
 ];

@@ -66,6 +66,8 @@ const operations = Object.entries(paths)
         path,
         // `/v1/admin` is about the file and who may connect: the export, the checks, the backups.
         owner: path.startsWith("/v1/admin/"),
+        // `/v1/sync` is about the main server that this machine follows.
+        syncs: path === "/v1/sync" || path.startsWith("/v1/sync/"),
         reads: one["x-kind"] === "read",
         input: typeOf(one["x-input"]),
         result: typeOf(answer),
@@ -74,7 +76,7 @@ const operations = Object.entries(paths)
   )
   .sort((a, b) => (a.name < b.name ? -1 : 1));
 
-const ofBudget = operations.filter((one) => !one.owner);
+const ofBudget = operations.filter((one) => !one.owner && !one.syncs);
 const written = new Set(ofBudget.filter((one) => !one.reads).map((one) => one.input));
 
 function declare([name, schema]) {
@@ -121,10 +123,18 @@ ${operations
   .join("\n")}
 }
 
+/** What is about the main server that this machine follows. None of it is in History. */
+export interface Syncs {
+${operations
+  .filter((one) => one.syncs)
+  .map((one) => `  ${one.name}: { input: ${one.input}; result: ${one.result} };`)
+  .join("\n")}
+}
+
 /** Where each operation is. A part in braces is a field of its input. */
 export const ROUTES: Readonly<
   Record<
-    keyof Reads | keyof Writes | keyof Admin,
+    keyof Reads | keyof Writes | keyof Admin | keyof Syncs,
     { readonly method: string; readonly path: string }
   >
 > = {

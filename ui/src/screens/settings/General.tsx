@@ -1,15 +1,31 @@
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
+import { useSearchParams } from "react-router";
 import { Button } from "../../parts/Button";
 import { currencies } from "../../parts/currencies";
 import { DATES, NUMBERS, WEEKDAYS } from "../../parts/formats";
 import { GroupHeading } from "../../parts/GroupHeading";
 import { Select, type SelectOption } from "../../parts/Select";
-import { type UpdateSettingsInput, useAdmin, useSettings, useStatus, useWrite } from "../../store";
+import {
+  type UpdateSettingsInput,
+  useAdmin,
+  useSettings,
+  useStatus,
+  useSync,
+  useWrite,
+} from "../../store";
+import { Connect } from "./Connect";
+import { Disconnect } from "./Disconnect";
+import { MainServer, type Open } from "./MainServer";
 import { Section, Setting } from "./Section";
 
 export function General() {
   const settings = useSettings();
   const { data: status } = useStatus();
+  const sync = useSync();
+  const [address, setAddress] = useSearchParams();
+  const open = address.get("open");
+  const onOpen = (form: Open) => setAddress({ open: form }, { replace: open !== null });
+  const onClose = useCallback(() => setAddress({}, { replace: true }), [setAddress]);
   const run = useWrite();
   const admin = useAdmin();
   const known = useMemo(currencies, []);
@@ -33,9 +49,19 @@ export function General() {
     </Setting>
   );
   const checked = status?.checked;
+  const isCopy = sync?.role === "copy";
 
   return (
-    <Section id="general">
+    <Section
+      id="general"
+      band={
+        open === "connect" ? (
+          <Connect sync={sync} folder={status?.backups.folder} onClose={onClose} />
+        ) : (
+          open === "disconnect" && <Disconnect sync={sync} onClose={onClose} />
+        )
+      }
+    >
       <div className="settings">
         <GroupHeading name="Formats" />
         <ul>
@@ -45,10 +71,7 @@ export function General() {
           {pick("Week starts on", "week_starts", WEEKDAYS)}
           <Setting name="Language">English</Setting>
         </ul>
-        <GroupHeading name="Where the budget lives" />
-        <ul>
-          <Setting name="This computer" words={status && `Running, version ${status.version}`} />
-        </ul>
+        <MainServer sync={sync} status={status} open={open !== null} onOpen={onOpen} />
         <GroupHeading name="Your data" />
         <ul>
           <Setting name="Export" words="Everything, in one file">
@@ -68,9 +91,15 @@ export function General() {
           </Setting>
           <Setting
             name="Backups"
-            words={status && `One a day, the last ${status.backups.kept} are kept`}
+            words={
+              isCopy
+                ? "Made on the main server"
+                : status && sync && `One a day, the last ${status.backups.kept} are kept`
+            }
           >
-            <Button onClick={() => admin("open_backups", {})}>Open the folder</Button>
+            {sync && !isCopy && (
+              <Button onClick={() => admin("open_backups", {})}>Open the folder</Button>
+            )}
           </Setting>
         </ul>
       </div>

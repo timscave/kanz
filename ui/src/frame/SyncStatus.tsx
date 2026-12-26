@@ -1,0 +1,64 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+import { Icon } from "../parts/Icon";
+import { mainServerAt } from "./addresses";
+import type { FrameData, FrameSync } from "./FrameData";
+import "./SyncStatus.css";
+
+type SyncStatusProps = Pick<FrameData, "sync" | "conflicts">;
+
+const conflictsIn = (count: number) => `${count} ${count === 1 ? "conflict" : "conflicts"}`;
+
+/** The lines above Settings: the conflicts, and how the budget here follows its main server. */
+export function SyncStatus({ sync, conflicts }: SyncStatusProps) {
+  return (
+    <>
+      {conflicts > 0 && (
+        // It opens the list of them with https://github.com/timscave/kanz/issues/124.
+        <p className="place">
+          <Icon name="split" />
+          {conflictsIn(conflicts)}
+        </p>
+      )}
+      {sync && (
+        <Link to={mainServerAt()} className={`sync-status ${sync.state}`}>
+          <i />
+          <span>
+            {sync.state === "needs_attention" && <b>Needs attention</b>} {sync.text}
+          </span>
+        </Link>
+      )}
+      <span className="unseen" aria-live="polite">
+        {useTold({ sync, conflicts })}
+      </span>
+    </>
+  );
+}
+
+const wordsOf = ({ state, text }: FrameSync) =>
+  state === "needs_attention" ? `Needs attention. ${text}` : text;
+
+/**
+ * What a screen reader is told: offline, needs attention, a conflict, and up to date after one of
+ * these. It is not told of syncing, nor of each change that is queued.
+ */
+function useTold({ sync, conflicts }: SyncStatusProps): string {
+  const [told, setTold] = useState("");
+  const before = useRef<{ was?: string; conflicts: number }>({ conflicts: 0 });
+  useEffect(() => {
+    const { was, conflicts: had } = before.current;
+    before.current.conflicts = conflicts;
+    const news: string[] = [];
+    if (conflicts > had) news.push(conflictsIn(conflicts));
+    if (sync && sync.state !== "syncing") {
+      const isOver = sync.state === "connected";
+      // Another reason is news. Another count of what is queued is not.
+      const now = sync.state === "needs_attention" ? wordsOf(sync) : sync.state;
+      if (now !== was && (!isOver || was !== undefined)) news.push(wordsOf(sync));
+      before.current.was = isOver ? undefined : now;
+    }
+    if (conflicts > had && before.current.was === undefined) before.current.was = "conflict";
+    if (news.length > 0) setTold(news.join(". "));
+  }, [sync, conflicts]);
+  return told;
+}

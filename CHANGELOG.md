@@ -20,6 +20,9 @@ Every release, newest first. The notes are for the person who uses the app.
   reading: you change the budget on the main server. `kanz sync status` says how it is, `kanz sync now`
   tries at once, and `kanz disconnect` ends it. A budget that is on the computer already is never
   replaced without `--replace`, and is kept in `backups/`. An assistant can do all of this too.
+- **The same in the app.** On a copy, a line above Settings says whether it is up to date, and what to do
+  when something is asked. Settings has "Where the budget lives": there you connect with the file, sync
+  now and disconnect.
 - **Revoking an app stops what it had asked already.** A change that was still waiting when you revoked
   a script or the assistant could be made after it. Now nothing of it is written any more. And an app
   that was following your changes as they happen went on getting them. It gets no more of them now.

@@ -148,3 +148,11 @@ fn what_is_held_comes_later() {
     stream.read_exact(&mut answer).unwrap();
     assert_eq!(answer, ANSWER);
 }
+
+#[test]
+fn it_says_something_else() {
+    let relay = Relay::start(server()).unwrap();
+    relay.set([Rule::always("/hello", Does::Says("234", "ABC"))]);
+    assert_eq!(ask(&relay, "/hello"), (b"01ABC56789".to_vec(), false));
+    assert_eq!(ask(&relay, "/log"), (ANSWER.to_vec(), false));
+}

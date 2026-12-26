@@ -775,7 +775,14 @@ impl Machine {
         let folder = path.with_file_name("backups");
         fs::create_dir_all(&folder)?;
         let place = free(&folder, when)?.with_extension("queue.db");
-        let making = beside(&place, MAKING);
+        self.copy_without(&place, "")?;
+        Ok(place)
+    }
+
+    /// Copies this file to `place` whole, for its owner alone, without the tokens for other main servers.
+    /// `more` is SQL that takes out something else. One that is there is written over.
+    pub(crate) fn copy_without(&self, place: &Path, more: &str) -> Result<()> {
+        let making = beside(place, MAKING);
         remove_whole(&making)?;
         // Twice, since SQLite leaves parts of what it deletes in the pages of a file.
         let copied = self
@@ -789,13 +796,14 @@ impl Machine {
                      old_address = NULL, old_token = NULL",
                     [],
                 )?;
-                remove_whole(&place)?;
-                schema::copy_whole(&copy, &place)
+                copy.execute_batch(more)?;
+                remove_whole(place)?;
+                schema::copy_whole(&copy, place)
             });
         let removed = remove_whole(&making);
         copied.and(removed)?;
         step("the queue is kept");
-        Ok(place)
+        Ok(())
     }
 
     /// The temporary numbers that nothing on this machine ever had.

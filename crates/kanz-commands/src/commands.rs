@@ -350,6 +350,7 @@ impl Commands {
     ) -> Result<Self, Problem> {
         let clock = clock.into();
         let (machine, store) = open_here(path, &clock.now().name()).map_err(problem)?;
+        crate::formats::bring_the_queue(&machine)?;
         let standing = machine.standing().map_err(problem)?;
         let read = |store: Store| {
             let read = twice(|| {

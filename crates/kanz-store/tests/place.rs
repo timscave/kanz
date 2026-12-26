@@ -511,6 +511,22 @@ fn touched(path: &Path) {
     file.set_modified(later).unwrap();
 }
 
+/// Somebody goes on writing to the file: it is written between each two looks of the store on this thread.
+/// A thread that writes every few milliseconds can stand still for longer than the store waits.
+fn is_written_at_each_look(path: Option<&Path>) {
+    let path = path.map(Path::to_owned);
+    #[cfg(debug_assertions)]
+    kanz_store::at_each_step(path.map(|path| -> kanz_store::Hears {
+        Box::new(move |step| {
+            if kanz_store::STEPS_OF_A_LOOK.contains(&step) {
+                touched(&path);
+            }
+        })
+    }));
+    #[cfg(not(debug_assertions))]
+    assert!(path.is_none(), "A release has no steps.");
+}
+
 /// The log of the budget that was open, which nobody may lose.
 fn is_a_log(path: &Path) -> bool {
     path.to_str().unwrap().ends_with(".db-wal") && fs::metadata(path).unwrap().len() > 0
@@ -605,26 +621,16 @@ fn a_file_is_not_judged_while_somebody_writes_to_it() {
 }
 
 /// Somebody who never stops is not waited for.
+#[cfg(debug_assertions)]
 #[test]
 fn nothing_is_given_up_while_somebody_goes_on_writing() {
     let mut open = Open::new();
-    let (path, is_over) = (open.path(), Arc::<AtomicBool>::default());
-    let writes = thread::spawn({
-        let (path, is_over) = (path.clone(), Arc::clone(&is_over));
-        move || {
-            while !is_over.load(Ordering::Relaxed) {
-                touched(&path);
-                thread::sleep(Duration::from_millis(20));
-            }
-        }
-    });
-    while open.store.place().look() == Found::AsLeft {
-        thread::yield_now();
-    }
+    let path = open.path();
+    touched(&path);
+    is_written_at_each_look(Some(&path));
     let why = open.store.leave("today").unwrap_err().to_string();
     assert!(why.contains("something still uses it"), "{why}");
-    is_over.store(true, Ordering::Relaxed);
-    writes.join().unwrap();
+    is_written_at_each_look(None);
     assert_eq!(open.store.leave("today").unwrap(), None);
     drop(open.store);
     assert_eq!(Store::open(&path).unwrap().budget().version, 3);
@@ -1619,22 +1625,14 @@ fn a_pair(happens: Happens, beside: Beside) {
     if let Happens::Moved { is_kept: false } | Happens::Removed { is_kept: false } = happens {
         fs::write(path.with_file_name("backups"), "Something is in the way.").unwrap();
     }
-    let is_over = Arc::<AtomicBool>::default();
-    let mut goes_on = None;
     match happens {
         Happens::Moved { .. } | Happens::LinkMoved => moved(&open),
         Happens::Removed { .. } | Happens::LinkRemoved => removed(&open),
         Happens::Touched => touched(&path),
         Happens::Copied => copied(&open),
         Happens::GoesOn => {
-            let (path, is_over) = (path.clone(), Arc::clone(&is_over));
             touched(&path);
-            goes_on = Some(thread::spawn(move || {
-                while !is_over.load(Ordering::Relaxed) {
-                    touched(&path);
-                    thread::sleep(Duration::from_millis(20));
-                }
-            }));
+            is_written_at_each_look(Some(&path));
         }
     }
     if let Some((theirs, _)) = &brings {
@@ -1662,10 +1660,7 @@ fn a_pair(happens: Happens, beside: Beside) {
     };
     let Open { store, folder } = open;
     drop(store);
-    is_over.store(true, Ordering::Relaxed);
-    if let Some(goes_on) = goes_on {
-        goes_on.join().unwrap();
-    }
+    is_written_at_each_look(None);
 
     assert!(fs::read(&path).ok() == there || goes_on_here, "{what}");
     let is_not_known = match happens {
@@ -1787,6 +1782,7 @@ fn what_becomes_of_the_log_of_a_file_that_was_touched() {
 }
 
 /// One of each kind: this waits for as long as the store does.
+#[cfg(debug_assertions)]
 #[test]
 fn what_becomes_of_the_log_while_nobody_knows_what_the_file_is() {
     use Beside::{NoLog, Nothing, Saved, Theirs};

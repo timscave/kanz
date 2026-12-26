@@ -74,8 +74,8 @@ pub use sending::{ToSend, sending_file, to_send};
 #[cfg(debug_assertions)]
 pub use step::at_each_step;
 pub use step::{
-    Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_CHOICE, STEPS_OF_A_COPY, STEPS_OF_A_LOSS,
-    STEPS_OF_A_PROMOTION, STEPS_OF_AN_END, STEPS_OFFLINE, step,
+    Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_CHOICE, STEPS_OF_A_COPY, STEPS_OF_A_LOOK,
+    STEPS_OF_A_LOSS, STEPS_OF_A_PROMOTION, STEPS_OF_AN_END, STEPS_OFFLINE, step,
 };
 pub use touches::{Does, Subject, Touch, guessed, in_the_numbers_of};
 pub use undo::{How, Outcome};

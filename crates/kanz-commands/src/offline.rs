@@ -276,8 +276,12 @@ impl Commands {
     }
 
     /// Whether something waits for the main server, so that the budget to be shown is an `offline.db`.
+    /// That is so as well when the budget here is lost, and whoever tries to make one of it hears of that. A copy
+    /// that never had a budget has nothing to show.
     pub fn has_what_waits(&self) -> Result<bool, Problem> {
-        if !self.is_copy() || !self.confirmed().has_a_budget() {
+        let confirmed = self.confirmed();
+        let had_a_budget = confirmed.has_a_budget() || confirmed.is_known_to_be_damaged();
+        if !self.is_copy() || !had_a_budget {
             return Ok(false);
         }
         let waiting = held(&self.machine).how_many_wait().map_err(problem)?;

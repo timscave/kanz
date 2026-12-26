@@ -17,7 +17,7 @@ use rusqlite::wal::CheckpointMode;
 
 use crate::machine::{beside, free_for_a_log, remove};
 use crate::schema::{on_the_disk, open_alone, open_to_compare, put_the_log_in};
-use crate::{Last, Result, StoreError, log};
+use crate::{Last, Result, StoreError, log, step};
 
 /// Which file is at a path, when it was last written, and how long it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -586,6 +586,7 @@ impl Place {
         let look = || Ok::<_, StoreError>((noted(&self.path)?, written(&self.log())?));
         loop {
             let before = look()?;
+            step("the file was looked at");
             thread::sleep(AT_REST);
             if look()? == before {
                 let answer = ask();

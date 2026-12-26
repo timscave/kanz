@@ -800,6 +800,24 @@ fn a_copy_with_a_change() -> Machine {
     machine
 }
 
+/// No `offline.db` can be made of a budget that is not there any more. Whoever tries hears so, and is not told
+/// that nothing waits.
+#[test]
+#[cfg(debug_assertions)]
+fn a_change_still_waits_when_the_budget_is_lost() {
+    for way in WAYS {
+        let machine = a_copy_with_a_change();
+        let here = &machine.commands;
+        assert!(here.has_what_waits().unwrap(), "{way:?}");
+        put(way, &machine.older(), machine.path());
+        assert_eq!(here.needs_a_budget().unwrap_err().code, Code::NoBudget);
+        assert!(here.has_what_waits().unwrap(), "{way:?}");
+        assert!(here.has_lost_its_file(), "{way:?}");
+        let made = here.go_offline().map(|_| ());
+        assert_eq!(made.unwrap_err().code, Code::NoBudget, "{way:?}");
+    }
+}
+
 /// `kanz promote` with another file in the place of the budget. Until `queue.db` has it the machine stays a copy.
 /// After that it is the main server, and the change waits on. The file is left alone either way.
 #[test]

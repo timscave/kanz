@@ -456,9 +456,6 @@ impl Commands {
 mod tests {
     use std::cell::Cell;
     use std::fs;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::thread;
-    use std::time::{Duration, SystemTime};
 
     use jiff::tz::TimeZone;
 
@@ -552,33 +549,36 @@ mod tests {
 
     /// A program begins to write to the file before the commit, and goes on for longer than anybody waits.
     /// Nothing is saved, and nobody is told that it may be.
+    #[cfg(debug_assertions)]
     #[test]
     fn what_is_not_committed_is_refused() {
+        use std::time::{Duration, SystemTime};
+
         let folder = tempfile::tempdir().unwrap();
         let commands = sample::seed(&folder.path().join("kanz.db"), TimeZone::UTC).unwrap();
-        let (is_over, mut times) = (AtomicBool::new(false), 0);
-        let touch = || {
-            let file = fs::File::options().write(true).open(commands.path());
-            file.unwrap().set_modified(SystemTime::now()).unwrap();
+        let (path, mut times) = (commands.path().to_owned(), 0);
+        let touch = move || {
+            let file = fs::File::options().write(true).open(&path);
+            let later = SystemTime::now() + Duration::from_secs(5);
+            file.unwrap().set_modified(later).unwrap();
         };
-        let refused = thread::scope(|scope| {
-            let refused = commands.saves(&mut held(&commands.store), |store| {
-                times += 1;
-                let sql = store.connection();
-                sql.execute("UPDATE budget SET replaced = replaced", [])
-                    .unwrap();
-                touch();
-                scope.spawn(|| {
-                    while !is_over.load(Ordering::SeqCst) {
-                        touch();
-                        thread::sleep(Duration::from_millis(20));
-                    }
-                });
-                Ok(())
-            });
-            is_over.store(true, Ordering::SeqCst);
-            refused.unwrap_err()
+        let refused = commands.saves(&mut held(&commands.store), |store| {
+            times += 1;
+            let sql = store.connection();
+            sql.execute("UPDATE budget SET replaced = replaced", [])
+                .unwrap();
+            touch();
+            // It is written between each two looks, however busy the computer is.
+            let touch = touch.clone();
+            kanz_store::at_each_step(Some(Box::new(move |step| {
+                if kanz_store::STEPS_OF_A_LOOK.contains(&step) {
+                    touch();
+                }
+            })));
+            Ok(())
         });
+        kanz_store::at_each_step(None);
+        let refused = refused.unwrap_err();
         assert_eq!((times, refused.code), (1, Code::NoBudget));
         assert!(
             refused.message.contains("cannot go on"),

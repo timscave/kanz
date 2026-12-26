@@ -37,21 +37,15 @@ the_case() {
   is "how often it is there and here" "$(times gone)" "0 1"
   change waits "" add_transaction
   is "what a change was told" "$(told)" queued
-  # It is asked before what only this computer has goes.
+  # Nobody is asked: what only this computer has comes into the list, and what waited is sent (R44).
   let_in new >/dev/null
-  if connect >"$work/connected" 2>&1; then fail "nobody was asked: $(cat "$work/connected")"; fi
-  is "how often it is there and here" "$(times gone)" "0 1"
-  connect --replace >"$work/connected"
+  connect >"$work/connected"
   [ "$(jq -r '.kept // ""' "$work/connected")" != "" ] || fail "the budget that was here is not kept"
   until_it_says 30 yes is_level
   is "how often it is there and here" "$(times gone)" "0 0"
-  # R44: what was queued stays queued, and comes after the backup. Until #126 it is set aside in place of that,
-  # since a number in it may be another record's by now. It is never lost without a word.
-  case "$(times waits) $(on copy all_rows | jq -c .waits)" in
-    "1 1 "*) note "what was queued before the backup came is on both" ;;
-    '0 0 ["conflict",null,"unreadable"]') note "what was queued before the backup came is set aside as unreadable" ;;
-    *) fail "what was queued is $(times waits), and its row is $(on copy all_rows | jq -c .waits)" ;;
-  esac
+  is "why it is in the list" "$(on copy all_rows | jq -c .gone)" '["conflict",null,"only_here"]'
+  is_once waits
+  note "what was queued before the backup came is on both"
   change after
   is "what a change was told after it" "$(told)" saved
   is_once after

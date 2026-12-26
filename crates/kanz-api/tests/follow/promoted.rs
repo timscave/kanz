@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::pc::{Pc, agent, until};
 use crate::trouble::revoke_all;
+use crate::writing::{lose, times, with_key};
 
 /// Where the old main server is, as far as this one still has to tell it.
 fn old_of(pc: &Pc) -> Option<String> {
@@ -86,19 +87,11 @@ fn an_old_main_server_that_comes_back_stops() {
 fn what_only_the_old_main_server_had_is_in_its_list() {
     let (mut main, mut copy) = (Pc::with_another(), Pc::empty());
     let relay = copy.follow(&main);
-    let assign =
-        |add: i64| json!({"category": "Groceries", "add": add, "reason": format!("R{add}")});
     // It is saved there, and nobody here hears of it.
-    relay.set([
-        Rule::always("/v1/assign", Does::LosesTheAnswer),
-        Rule::always("/v1/copy/log", Does::Cuts(0)),
-    ]);
-    let before = main.version();
-    let (status, answer) = copy.ask("POST", "/v1/assign", &assign(2));
-    assert_eq!((status, &answer["queued"]), (200, &json!(true)), "{answer}");
-    until("it is there", || main.version() == before + 1);
+    let key = "of the copy";
+    lose(&main, &copy, &relay, &with_key(30, key), true);
     main.assign(3);
-    let own = json!({"action": "add", "what": "category", "name": "Sports", "group": "Everyday"});
+    let own = json!({"action": "add", "what": "category", "name": "Sports", "group": "Daily"});
     let (status, answer) = main.ask("POST", "/v1/setup", &own);
     assert_eq!(status, 200, "{answer}");
     let (status, answer) = main.ask(
@@ -141,8 +134,7 @@ fn what_only_the_old_main_server_had_is_in_its_list() {
     assert_eq!(copy.version(), promoted + 2);
     main.gets_all_of(&copy);
     main.is_like(&copy);
-    let once = copy.get("/v1/changes?limit=20&text=R2");
-    assert_eq!(once["changes"].as_array().unwrap().len(), 1, "{once}");
+    assert_eq!((times(&main, key), times(&copy, key)), (1, 1));
 }
 
 /// R40: it went back to a backup before it was lost, so both count the same. It is the very machine whose

@@ -6,14 +6,14 @@ use std::path::Path;
 
 use jiff::tz::TimeZone;
 use kanz_commands::{Caller, Clock, Commands, Limits};
-use kanz_core::{Date, Entity};
+use kanz_core::{Change, Date, Entity};
 use kanz_ops::Code;
 use kanz_store::{LoggedRow, open_reader};
 use serde_json::{Value, json};
 
 use crate::already::instead;
 use crate::ledger::{Asked, record};
-use crate::machine::log_of;
+use crate::machine::{Knows, log_of};
 use crate::net::folder;
 
 /// Why a change was not made.
@@ -76,18 +76,28 @@ pub fn without_numbers(folder: &Path, known: &mut BTreeSet<End>) -> Vec<String> 
     new.map(|(key, ..)| key).collect()
 }
 
-/// What is on a machine: the keys of the changes in its budget, and of those in its queue.
-pub fn keys_on(folder: &Path) -> (BTreeSet<String>, BTreeSet<String>) {
+/// What a machine had when another budget took the place of the one there.
+#[derive(Default)]
+pub struct Had {
+    pub is_copy: bool,
+    /// The keys of the changes in its budget, and of those in its queue.
+    pub made: BTreeSet<String>,
+    pub queued: BTreeSet<String>,
+}
+
+pub fn what_is_on(folder: &Path) -> Had {
     let budget = folder.join("kanz.db");
     let made = "SELECT idempotency_key FROM applications WHERE idempotency_key IS NOT NULL";
     let made = match budget.exists() {
         true => keys(&budget, made),
         false => BTreeSet::new(),
     };
-    (
+    let queue = folder.join("queue.db");
+    Had {
+        is_copy: Knows::read(&queue).is_some_and(|knows| knows.is_copy()),
         made,
-        keys(&folder.join("queue.db"), "SELECT key FROM queue"),
-    )
+        queued: keys(&queue, "SELECT key FROM queue"),
+    }
 }
 
 /// Nothing when the file cannot be read.
@@ -218,10 +228,48 @@ impl Ended {
             return false;
         };
         let sql = open_reader(&self.budget.path().join("kanz.db")).unwrap();
-        let began = "SELECT date(min(at), 'unixepoch') FROM applications";
+        let began = "SELECT date(at, 'unixepoch') FROM applications ORDER BY version LIMIT 1";
         let began: String = sql.query_row(began, [], |row| row.get(0)).unwrap();
         let began: Date = began.parse().unwrap();
         made_on > there.plus_days(2).unwrap() || began > made_on.plus_days(2).unwrap()
+    }
+
+    /// What the change would do to that budget. Nothing when it cannot be done.
+    fn would(&self, asked: &Asked) -> Option<Value> {
+        let clock = Clock::fixed(TimeZone::UTC, self.made_at);
+        let path = self.budget.path().join("kanz.db");
+        let commands = Commands::open(&path, clock, Limits::default()).unwrap();
+        let mut input = self.input.clone();
+        let fields = input.as_object_mut()?;
+        for of_the_way in [
+            "idempotency_key",
+            "reason",
+            "based_on",
+            "made_at",
+            "made_on",
+        ] {
+            fields.remove(of_the_way);
+        }
+        fields.insert("dry_run".to_owned(), json!(true));
+        fields.insert("patch".to_owned(), json!(true));
+        commands.call(asked.name, input, Caller::OWNER).ok()
+    }
+
+    /// The records that it would touch.
+    fn would_touch(&self, asked: &Asked) -> Option<BTreeSet<String>> {
+        let done = self.would(asked)?;
+        let patch: Vec<Change> = serde_json::from_value(done["patch"].clone()).unwrap();
+        let name = |change: &Change| {
+            let word = json!(change.entity());
+            match change {
+                Change::Assignment(delta) => {
+                    let one = delta.after.as_ref().or(delta.before.as_ref()).unwrap();
+                    format!("{word} {} {}", json!(one.category), json!(one.month))
+                }
+                _ => format!("{word} {}", change.id()),
+            }
+        };
+        Some(patch.iter().map(name).collect())
     }
 
     /// What is wrong about it.
@@ -242,10 +290,13 @@ impl Ended {
                     .iter()
                     .filter(|one| is_later(one.key.as_ref(), one.version));
                 let mut rows = later.flat_map(|one| &one.rows);
-                // One is worked out from all that is in the account, and the other takes all that came later
-                // along, so anything is in their way.
-                let takes_all = asked.name == "reconcile" || asked.body["choice"] == "undo_later";
-                let is_it = |row: &LoggedRow| takes_all || self.touches.contains(&name_of(row));
+                // What it touched when it was made, and what it would touch now (R24). One is worked out from
+                // all that is in the account, and one that could not be done now has everything in its way.
+                let now = self.would_touch(asked);
+                let takes_all = asked.name == "reconcile" || now.is_none();
+                let touches = self.touches.iter().chain(now.iter().flatten());
+                let touches: BTreeSet<_> = touches.collect();
+                let is_it = |row: &LoggedRow| takes_all || touches.contains(&name_of(row));
                 let is_true = rows.any(is_it);
                 (!is_true).then(|| {
                     format!("was set aside as changed, and since version {} nobody else did anything to {:?}",
@@ -254,23 +305,8 @@ impl Ended {
             }
             Why::Refused if self.is_of_a_wrong_day() => None,
             Why::Refused => {
-                let clock = Clock::fixed(TimeZone::UTC, self.made_at);
-                let commands = Commands::open(&path, clock, Limits::default()).unwrap();
-                let mut input = self.input.clone();
-                let fields = input.as_object_mut()?;
-                for of_the_way in [
-                    "idempotency_key",
-                    "reason",
-                    "based_on",
-                    "made_at",
-                    "made_on",
-                ] {
-                    fields.remove(of_the_way);
-                }
-                fields.insert("dry_run".to_owned(), json!(true));
-                let done = commands.call(asked.name, input, Caller::OWNER);
-                done.ok()
-                    .map(|done| format!("was refused, and could be done: {}", done["did"]))
+                let done = self.would(asked)?;
+                Some(format!("was refused, and could be done: {}", done["did"]))
             }
             Why::Unreadable => Some("cannot be read".to_owned()),
         }

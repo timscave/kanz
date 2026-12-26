@@ -470,8 +470,9 @@ impl World {
         // What waits stays when a machine gets the same budget again. It goes with a budget that somebody
         // left, and with a computer that is gone.
         let is_left = after.budget.as_ref() != Some(&budget) || after.name != before.knows.name;
+        // The queue of another budget can have the same key for another change.
+        let waits = |key: &String| !is_left && after.queue.contains_key(key);
         let rows = before.knows.queue.keys().filter(|_| is_left);
-        let rows = rows.filter(|key| !after.queue.contains_key(*key));
         self.ledger.is_gone(rows.map(|key| gone(key, false)));
         if is_restored {
             // It was in the file that was put back.
@@ -494,14 +495,12 @@ impl World {
         }
         if before.by == By::Choice {
             // So may what came while it joined: it is in the files that are kept.
-            let (mut made, queued) = self.net.went(who);
-            if before.knows.is_copy() {
-                // What a copy had is on its main server.
-                made.clear();
-            }
-            let queued = queued.into_iter().filter(|_| is_left);
-            let is_there = |key: &String| keys.contains(key) || after.queue.contains_key(key);
-            let lost = made.into_iter().chain(queued).filter(|key| !is_there(key));
+            let had = self.net.went(who);
+            // What a copy had is on its main server.
+            let made = had.made.into_iter().filter(|_| !had.is_copy);
+            let queued = had.queued.into_iter().filter(|_| is_left);
+            let is_there = |key: &String| keys.contains(key) || waits(key);
+            let lost = made.chain(queued).filter(|key| !is_there(key));
             let lost: Vec<_> = lost.map(|key| gone(&key, false)).collect();
             self.ledger.is_gone(lost);
         }
@@ -590,6 +589,14 @@ impl World {
                 told => format!("{told:?}"),
             };
             self.net.is_told(format!("{who} says: {word}"));
+        }
+        let is_copy = self.machines[asked.who]
+            .knows()
+            .is_some_and(|knows| knows.is_copy());
+        let is_of_here = |why: &str| why.contains("the budget that is here now does not have it");
+        if !is_copy && matches!(&told, Told::Refused(_, why) if is_of_here(why)) {
+            // It says so of the file that it has alone, and nothing of any other one.
+            told = Told::Nothing;
         }
         let was_asked_before = sent > 0;
         if LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER

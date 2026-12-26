@@ -436,8 +436,15 @@ impl Machine {
         self.net.is_gone(self.who);
         let _ = running.stop.send(());
         running.served.await.unwrap();
-        for task in running.life.tasks() {
-            task.await.unwrap();
+        // One piece of work can bring the next one, such as the budget that takes the place of this one.
+        let mut idle = 0;
+        while idle < 100 {
+            let tasks = running.life.tasks();
+            idle = if tasks.is_empty() { idle + 1 } else { 0 };
+            for task in tasks {
+                task.await.unwrap();
+            }
+            tokio::task::yield_now().await;
         }
         running.life.ends();
     }

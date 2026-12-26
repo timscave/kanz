@@ -587,8 +587,10 @@ impl Asked {
         };
         let whole = whole(log, made);
         let first = whole.first().map_or(made.version, |first| first.version);
+        // One that waited in the queue is held to what it replaces, and to nothing that it only adds to.
+        let is_strict = self.says_it && self.waited();
         let replaces: BTreeSet<_> = (whole.iter())
-            .flat_map(|one| replaced(one, self.says_it))
+            .flat_map(|one| replaced(one, is_strict))
             .collect();
         let own: Option<Id> = self.body["change"].as_i64();
         for between in log {

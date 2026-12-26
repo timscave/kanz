@@ -25,7 +25,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::broken::Without;
-use crate::judge::{End, Ended, Why, is_another_history, keys_on, without_numbers};
+use crate::judge::{End, Ended, Had, Why, is_another_history, what_is_on, without_numbers};
 use crate::ledger::Failure;
 use crate::machine::{Answer, Knows};
 use crate::runs::How;
@@ -195,8 +195,8 @@ struct Inner {
     /// Whether the budget that a machine is about to get has another history than the one it had.
     takes_another: [bool; MACHINES],
     /// What a machine had when another budget was ready, and what it had when that one took the place.
-    has: BTreeMap<usize, Keys>,
-    went: BTreeMap<usize, Keys>,
+    has: BTreeMap<usize, Had>,
+    went: BTreeMap<usize, Had>,
     /// Each time that somebody was told to look after the main server.
     alarms: Vec<Alarm>,
     /// Who looks while a machine does something by itself, and how often still.
@@ -267,9 +267,6 @@ pub enum What {
 
 /// Asks a machine for its budget.
 pub type Looker = Box<dyn Fn() -> ByTurns<Option<Answer>> + Send>;
-
-/// The keys of the changes in a budget, and of those in the queue.
-type Keys = (BTreeSet<String>, BTreeSet<String>);
 
 /// A copy says that a person has to look, for a reason that lies with the main server.
 #[derive(Clone, Debug)]
@@ -584,7 +581,7 @@ impl Net {
     }
 
     /// What a machine had when another budget last took the place of the one there.
-    pub fn went(&self, who: usize) -> (BTreeSet<String>, BTreeSet<String>) {
+    pub fn went(&self, who: usize) -> Had {
         self.inner().went.remove(&who).unwrap_or_default()
     }
 
@@ -721,7 +718,7 @@ impl Net {
         }
         if step == "kanz.new.db is ready" {
             let is_another = nobodys(|| is_another_history(&life.folder));
-            let has = nobodys(|| keys_on(&life.folder));
+            let has = nobodys(|| what_is_on(&life.folder));
             let mut inner = self.inner();
             inner.takes_another[life.who] = is_another;
             inner.has.insert(life.who, has);

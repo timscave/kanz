@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::log::{self, Act, ApplicationKind};
+use crate::numbers::Kept;
 use crate::{Applied, ChangeHead, Pending, Result, Store, StoreError, records, write_all};
 
 /// How to undo a change that later ones depend on.
@@ -51,6 +52,9 @@ pub struct Outcome {
     /// The changes it takes back or puts back, in order. The one that was named is the last.
     pub heads: Vec<ChangeHead>,
     pub changes: Vec<Change>,
+    /// How many versions it takes: one for each change that it takes back or puts back, and for each
+    /// balance that it lifts.
+    pub versions: u64,
 }
 
 /// The records that stand in the way of taking a change back.
@@ -428,8 +432,10 @@ impl Store {
         let mut budget = Budget::clone(&self.budget);
         let mut heads = Vec::new();
         let mut changes = Vec::new();
+        let mut versions = 0;
         let kind = steps.last().map(|step| step.kind);
         for step in steps {
+            versions += 1;
             budget.apply(&step.changes)?;
             // Lifting a balance is a part of undoing its change, which is told once.
             if Some(step.kind) == kind {
@@ -441,6 +447,7 @@ impl Store {
             budget,
             heads,
             changes,
+            versions,
         })
     }
 
@@ -646,7 +653,6 @@ impl Store {
         date: Date,
     ) -> Result<Vec<Change>> {
         let mut changes = Vec::new();
-        let mut next = self.next_id;
         // The new transaction for each old one, to link the two sides of a transfer.
         let mut made: BTreeMap<Id, Transaction> = BTreeMap::new();
         for row in log::rows(&self.connection, self.did_at(head)?)? {
@@ -667,7 +673,8 @@ impl Store {
                         continue;
                     }
                     let one = Transaction {
-                        id: next,
+                        // It gets one of its own below.
+                        id: 0,
                         date,
                         amount,
                         title: "Balancing change".to_owned(),
@@ -681,7 +688,6 @@ impl Store {
                         return Err(StoreError::NoBalance);
                     }
                     made.insert(model.id, one);
-                    next += 1;
                 }
                 Change::Assignment(_) => {
                     if let Ok(Some(change)) = working.back_one(row) {
@@ -693,6 +699,12 @@ impl Store {
         }
         if made.is_empty() {
             return Err(StoreError::NoBalance);
+        }
+        // In the order they are written, which is the one they are found in again (R21). Those that they
+        // had when this was made before come first (R20).
+        let kept = self.kept.transactions.iter().copied();
+        for (transaction, number) in made.values_mut().zip(kept.chain(self.next_id..)) {
+            transaction.id = number;
         }
         for transaction in made.values() {
             let mut transaction = transaction.clone();
@@ -755,6 +767,7 @@ impl Store {
         for one in &applied {
             self.take(Arc::clone(&one.budget), &one.changes);
         }
+        self.kept = Kept::default();
         Ok(applied)
     }
 }

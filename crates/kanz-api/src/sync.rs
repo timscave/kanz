@@ -52,7 +52,9 @@ impl kanz_sync::Server for Host {
         let run = async move {
             // A budget that was put in its place and could not be opened is opened as soon as it can be.
             file.try_again().await;
-            file.to_read().await?.run(work).await
+            let file = file.to_read().await?;
+            // An `offline.db` is made of the budget here, and has nothing to do with the main server.
+            file.run(move |commands| work(commands.confirmed())).await
         };
         tokio::spawn(run)
             .await
@@ -64,6 +66,22 @@ impl kanz_sync::Server for Host {
         work: impl FnOnce(Commands) -> (T, Result<Commands, Box<Unopened>>) + Send + 'static,
     ) -> Result<T, Problem> {
         self.file.replace(work).await
+    }
+
+    async fn go_offline(&self) -> Result<bool, Problem> {
+        self.file.go_offline().await
+    }
+
+    async fn show_what_waits(&self) -> Result<bool, Problem> {
+        self.file.show_what_waits().await
+    }
+
+    async fn come_back(&self) -> Result<(), Problem> {
+        self.file.come_back().await
+    }
+
+    fn is_offline(&self) -> bool {
+        self.file.is_offline()
     }
 
     fn clock(&self) -> &Clock {

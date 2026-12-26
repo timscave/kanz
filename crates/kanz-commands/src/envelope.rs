@@ -98,7 +98,7 @@ pub struct WriteEffect {
 /// A category's Available or an account's balance that changed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WriteMoved {
-    /// Nothing for one that a queued change adds: the main server gives it its number.
+    /// Nothing for one that a queued change adds and that is in no budget here yet.
     pub id: Option<Id>,
     pub name: String,
     pub before: Amount,
@@ -138,13 +138,15 @@ pub struct WriteResult {
     pub effect: WriteEffect,
     /// How to take it back. Nothing for a dry run, or when interest is put back.
     pub undo: Option<NextStep>,
-    /// The number of the change in History. Nothing for a dry run.
+    /// The number of the change in History. Nothing for a dry run, and for a queued one that is in no budget
+    /// here yet.
     pub change: Option<Id>,
     /// The version of the budget after it.
     pub version: u64,
     pub dry_run: bool,
-    /// Whether it is kept here and not on the main server yet. Then it has no number, and its figures
-    /// are not in the budget here before it is.
+    /// Whether it is kept here and goes to the main server later, by itself. It is in the budget here
+    /// already, with numbers that become other ones then. When it has no number in `change`, it could not
+    /// be made here yet, and its figures are not in the budget.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub queued: bool,
     /// The record it made or changed.

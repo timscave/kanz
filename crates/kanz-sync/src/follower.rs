@@ -29,6 +29,8 @@ use crate::{Server, device};
 
 /// How long after a short cut it says hello, and says it again when nobody answered.
 pub(crate) const SOON: Duration = Duration::from_millis(250);
+/// How long after the start a change waits for the first try, on a server that stays.
+const A_MOMENT: Duration = Duration::from_millis(500);
 /// How often it looks whether the computer slept.
 const LOOK: Duration = Duration::from_secs(2);
 /// A budget that is changed all the time while it joins.
@@ -53,6 +55,12 @@ pub(crate) enum Order {
     Now(oneshot::Sender<()>),
     /// Something changed about this machine that the task did not do.
     Look,
+    /// A change was made here, on an `offline.db`.
+    Made,
+    /// One is in the queue, and not in the `offline.db`.
+    Lacks,
+    /// A request found something wrong with this machine.
+    Failed(Event),
     Connect(ConnectMainInput, oneshot::Sender<Result<Did, Problem>>),
     Disconnect(DisconnectMainInput, oneshot::Sender<Result<Did, Problem>>),
     /// A change of a copy.
@@ -150,6 +158,8 @@ enum Stop {
 
 pub(crate) struct Follower<S> {
     pub(crate) server: S,
+    /// Whether the server goes on after what it was asked.
+    stays: bool,
     /// The join by which this machine follows, as `queue.db` had it when that was looked at last.
     joined: Option<String>,
     /// Whether nobody could look there since somebody connected or disconnected, or since the start.
@@ -175,7 +185,10 @@ pub(crate) struct Follower<S> {
     /// Whether the main server was asked at all.
     was_tried: bool,
     /// Whether the first try is over. Until then nobody knows how it is.
-    is_known: bool,
+    pub(crate) is_known: bool,
+    /// Whether something may wait that is not shown, as when there was no room for an `offline.db`. It is
+    /// looked at after each try.
+    pub(crate) may_lack: bool,
     /// Whether nothing of the log was written since the file was downloaded.
     is_fresh: bool,
     /// The version and the count of the main server when what came from it did not add up.
@@ -294,6 +307,7 @@ fn client(around: Arc<dyn Around>, main: &MainServer) -> Result<Client, Trouble>
 impl<S: Server> Follower<S> {
     pub(crate) fn new(
         server: S,
+        stays: bool,
         seen: watch::Sender<Seen>,
         stopped: watch::Receiver<bool>,
     ) -> Self {
@@ -301,6 +315,7 @@ impl<S: Server> Follower<S> {
         let slept = server.clock().slept();
         Self {
             server,
+            stays,
             joined: None,
             is_unknown: true,
             machine: Machine::main(),
@@ -315,6 +330,7 @@ impl<S: Server> Follower<S> {
             was_asked: false,
             was_tried: false,
             is_known: false,
+            may_lack: false,
             is_fresh: false,
             broken: None,
             is_lost: false,
@@ -357,6 +373,8 @@ impl<S: Server> Follower<S> {
                     None => break,
                 },
                 _ = look.tick(), if looks => self.look().await,
+                // What has its turn goes on alone then.
+                () = sleep_until(self.began + A_MOMENT), if self.stays && self.is_held_back() => {}
                 heard = sending::heard(&mut self.writes) => self.heard_of(heard).await,
                 came = came(&mut self.doing, self.machine.next_try().map(|at| self.began + at)) => {
                     self.on(came).await;
@@ -374,6 +392,13 @@ impl<S: Server> Follower<S> {
         let is_copy = self.machine.state().is_some();
         let tries = self.machine.is_trying() || self.cut.is_some() || !self.was_tried;
         self.is_unknown || (is_copy && tries)
+    }
+
+    /// Whether a change that comes right after the start waits for the first try, since the main server may be
+    /// there. One that would be queued by a server that stays is sent later, so nobody waits there for long.
+    pub(crate) fn is_held_back(&self) -> bool {
+        let is_first = self.is_trying() && !self.is_known;
+        is_first && (!self.stays || self.began.elapsed() < A_MOMENT)
     }
 
     /// Whether something is waited for, on a copy that nobody has to give a new token.
@@ -573,6 +598,14 @@ impl<S: Server> Follower<S> {
                 self.waiting.push(answer);
             }
             Order::Look => self.told = None,
+            Order::Made => {
+                self.told = None;
+                self.raise(Event::Write).await;
+                self.raise(Event::Able).await;
+            }
+            Order::Lacks => (self.told, self.may_lack) = (None, true),
+            // When it is the `offline.db`, that is made again before anybody hears of this.
+            Order::Failed(event) => self.raise(event).await,
             Order::Connect(input, answer) => {
                 let mut stopped = self.stopped.clone();
                 let answered = tokio::select! {
@@ -646,6 +679,7 @@ impl<S: Server> Follower<S> {
                     Do::Close => {
                         self.doing = Doing::Nothing;
                         self.cut = None;
+                        self.may_lack = true;
                         self.writes.give_up();
                     }
                     Do::Hello => self.greet_now(),
@@ -691,6 +725,9 @@ impl<S: Server> Follower<S> {
         if was_full && !greeted.has_room {
             self.raise(Event::Full(Side::Here)).await;
             return;
+        }
+        if was_full {
+            self.raise(Event::Able).await;
         }
         let hello = match greeted.hello {
             Ok(hello) => hello,
@@ -992,33 +1029,19 @@ impl<S: Server> Follower<S> {
     }
 
     async fn disconnect(&mut self, input: DisconnectMainInput) -> Result<Did, Problem> {
+        let DisconnectMainInput { even_if_queued } = input;
         self.server
-            .run(move |commands| {
-                let holds = commands.holds()?;
-                if holds.follows.is_none() {
-                    return Err(Problem::refused(
-                        "This computer follows no main server, so there is nothing to disconnect.",
-                    ));
-                }
-                if !holds.is_here {
-                    return Err(Problem::new(
-                        Code::NoBudget,
-                        "The budget is not on this computer yet, so it cannot go on by itself.",
-                    )
-                    .next("Disconnect once the budget is here."));
-                }
-                let waiting = commands.waiting()?.len();
-                if waiting > 0 && !input.even_if_queued {
-                    return Err(join::still_queued(waiting));
-                }
-                let did = "Disconnected from the main server";
-                commands.leave_main(did)?;
-                Ok(Did {
-                    did: format!("{did}. This computer goes on by itself."),
-                    kept: Kept::default(),
-                })
-            })
-            .await
+            .run(move |commands| may_leave(commands, even_if_queued))
+            .await?;
+        if !self.server.is_offline() {
+            let leave = move |commands: &Commands| leave(commands, even_if_queued);
+            return self.server.run(leave).await;
+        }
+        // What waits is made on `kanz.db`, and that is served then. Nobody may change the `offline.db`
+        // meanwhile.
+        self.server
+            .replace(move |commands| (leave(&commands, even_if_queued), Ok(commands)))
+            .await?
     }
 
     /// Makes this machine a copy of a main server. Nothing is changed when it is refused.
@@ -1093,6 +1116,39 @@ impl<S: Server> Follower<S> {
         }
         Err(changed())
     }
+}
+
+/// Refuses to leave the main server where that is of no use, or would surprise somebody.
+fn may_leave(commands: &Commands, even_if_queued: bool) -> Result<(), Problem> {
+    let holds = commands.holds()?;
+    if holds.follows.is_none() {
+        return Err(Problem::refused(
+            "This computer follows no main server, so there is nothing to disconnect.",
+        ));
+    }
+    if !holds.is_here {
+        return Err(Problem::new(
+            Code::NoBudget,
+            "The budget is not on this computer yet, so it cannot go on by itself.",
+        )
+        .next("Disconnect once the budget is here."));
+    }
+    let waiting = commands.waiting()?.len();
+    if waiting > 0 && !even_if_queued {
+        return Err(join::still_queued(waiting));
+    }
+    Ok(())
+}
+
+/// Leaves the main server. What waits is made here.
+fn leave(commands: &Commands, even_if_queued: bool) -> Result<Did, Problem> {
+    may_leave(commands, even_if_queued)?;
+    let did = "Disconnected from the main server";
+    commands.leave_main(did)?;
+    Ok(Did {
+        did: format!("{did}. This computer goes on by itself."),
+        kept: Kept::default(),
+    })
 }
 
 /// What a machine has that is about to join, with room for a little more or without.
@@ -1245,6 +1301,22 @@ mod tests {
             unreachable!()
         }
 
+        async fn go_offline(&self) -> Result<bool, Problem> {
+            unreachable!()
+        }
+
+        async fn show_what_waits(&self) -> Result<bool, Problem> {
+            unreachable!()
+        }
+
+        async fn come_back(&self) -> Result<(), Problem> {
+            unreachable!()
+        }
+
+        fn is_offline(&self) -> bool {
+            false
+        }
+
         fn clock(&self) -> &kanz_commands::Clock {
             &self.0
         }
@@ -1263,7 +1335,7 @@ mod tests {
         let clock = kanz_commands::Clock::fixed(jiff::tz::TimeZone::UTC, 1_797_325_920);
         let (seen, _) = watch::channel(Seen::default());
         let (_, stopped) = watch::channel(false);
-        let mut follower = Follower::new(Nobody(clock.into()), seen, stopped);
+        let mut follower = Follower::new(Nobody(clock.into()), true, seen, stopped);
         let main = MainServer {
             address: "http://127.0.0.1:1".into(),
             token: "token".into(),

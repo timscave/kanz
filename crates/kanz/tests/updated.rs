@@ -47,7 +47,7 @@ impl Pc {
     /// Stops it and starts this version on what it left.
     fn update(&mut self) {
         self.serving = None;
-        self.kanz.program = Kanz::empty().program;
+        self.kanz.program = Kanz::empty().program.clone();
         self.serve();
     }
 
@@ -71,7 +71,7 @@ impl Pc {
 }
 
 fn older() -> PathBuf {
-    std::env::var_os("KANZ_OLDER").map_or_else(|| Kanz::empty().program, PathBuf::from)
+    std::env::var_os("KANZ_OLDER").map_or_else(|| Kanz::empty().program.clone(), PathBuf::from)
 }
 
 fn assign(key: &str) -> [&str; 7] {

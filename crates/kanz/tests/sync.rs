@@ -5,67 +5,18 @@
 mod common;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use common::copying::{Main, beside, came_to_it, cut, history, serve_until, times};
 use common::session::Session;
-use common::{Kanz, Said, Serving, again, ask_to_stop, ended, wait};
+use common::{Kanz, again, ended, wait};
 use kanz_api::client::Client;
 use kanz_commands::sync::{SYNC, syncing};
-use kanz_relay::{Does, Relay, Rule};
+use kanz_relay::{Does, Rule};
 use kanz_store::{STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, open_reader};
 use serde_json::{Map, Value, json};
-
-/// The main server, for as long as the test.
-struct Main {
-    kanz: Kanz,
-    serving: Option<Serving>,
-    /// What `kanz devices add` made.
-    file: PathBuf,
-}
-
-impl Main {
-    fn new() -> Self {
-        let kanz = Kanz::with_the_sample();
-        let port = common::port().to_string();
-        let on = ["--host", "127.0.0.1", "--allow-remote", "--port", &port];
-        let serving = kanz.serve_with(&on);
-        let added = kanz.ask(&["devices", "add", "Laptop", "--to", "laptop.kanz"]);
-        assert_eq!(added["address_open"], true, "{added}");
-        Self {
-            file: PathBuf::from(added["file"].as_str().unwrap()),
-            kanz,
-            serving: Some(serving),
-        }
-    }
-
-    fn stop(&mut self) {
-        self.serving = None;
-    }
-
-    fn file(&self) -> &str {
-        self.file.to_str().unwrap()
-    }
-
-    /// A network between the main server and a copy, and the file for a copy that goes that way.
-    fn by_a_relay(&self) -> (Relay, String) {
-        let at = self.kanz.address()["network"]["url"].clone();
-        let at = at.as_str().unwrap().strip_prefix("http://").unwrap();
-        let relay = Relay::start(at.parse().unwrap()).unwrap();
-        let mut says: Value = serde_json::from_slice(&std::fs::read(&self.file).unwrap()).unwrap();
-        says["address"] = json!(format!("http://{}", relay.address()));
-        let file = self.file.with_extension("relay.kanz");
-        std::fs::write(&file, says.to_string()).unwrap();
-        (relay, file.to_str().unwrap().to_owned())
-    }
-
-    fn assign(&self) {
-        let assign = ["assign", "--category", "Groceries", "--add", "1"];
-        self.kanz.ask(&assign);
-    }
-}
 
 /// A budget of its own.
 fn with_another() -> Kanz {
@@ -73,11 +24,6 @@ fn with_another() -> Kanz {
     kanz.ask(&["init"]);
     kanz.ask(&["start-budget", "--currency", "MAD"]);
     kanz
-}
-
-/// The history as `kanz log` has it.
-fn history(kanz: &Kanz) -> Value {
-    kanz.ask(&["log", "--limit", "10"])["changes"].take()
 }
 
 fn role(kanz: &Kanz) -> String {
@@ -191,54 +137,6 @@ fn every_operation_of_syncing_has_a_command() {
         refused.err,
         "This is not a file that `kanz devices add` made.\nChoose the one it made on the main server.\n"
     );
-}
-
-/// Runs a command that ends at a step. Answers whether it came to it.
-fn cut(kanz: &Kanz, args: &[&str], step: &str) -> bool {
-    let mut command = kanz.command(args);
-    let said: Said = command.env("KANZ_END_AT", step).output().unwrap().into();
-    assert!(said.code == 9 || said.code == 0, "{step}: {said:?}");
-    said.code == 9
-}
-
-/// A server that ends when it comes to a step.
-fn serve_until(kanz: &Kanz, step: &str) -> Child {
-    let mut command = kanz.command(&["serve"]);
-    command.env("KANZ_END_AT", step);
-    let command = command.stdout(Stdio::null()).stderr(Stdio::null());
-    command.spawn().unwrap()
-}
-
-/// Whether a server ended at its step before something else was so.
-fn came_to_it(serving: &mut Child, or: impl Fn() -> bool) -> bool {
-    let mut code = None;
-    wait(|| {
-        code = serving.try_wait().unwrap().map(|status| status.code());
-        code.is_some() || or()
-    });
-    if code.is_none() {
-        ask_to_stop(&serving.id().to_string());
-        // It may come to the step before it hears of that.
-        code = Some(ended(serving).code());
-        assert!(matches!(code, Some(Some(0 | 9))), "{code:?}");
-    }
-    code == Some(Some(9))
-}
-
-fn beside<T: Sync>(all: &[T], run: impl Fn(&T) + Sync) {
-    let next = Mutex::new(all.iter());
-    std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                loop {
-                    let Some(one) = next.lock().unwrap().next() else {
-                        break;
-                    };
-                    run(one);
-                }
-            });
-        }
-    });
 }
 
 fn steps() -> Vec<&'static str> {
@@ -471,13 +369,6 @@ fn last_door(kanz: &Kanz) -> String {
     let sql = open_reader(&kanz.file("kanz.db")).unwrap();
     let says = "SELECT door FROM changes ORDER BY id DESC LIMIT 1";
     sql.query_row(says, [], |row| row.get(0)).unwrap()
-}
-
-/// How often a change with this key is in the log of a budget, whatever machine made it.
-fn times(kanz: &Kanz, key: &str) -> i64 {
-    let sql = open_reader(&kanz.file("kanz.db")).unwrap();
-    let says = "SELECT count(*) FROM applications WHERE idempotency_key LIKE '%/' || ?1";
-    sql.query_row(says, [key], |row| row.get(0)).unwrap()
 }
 
 /// R12 to R15: a change on a copy that ends at any step is saved once, whether somebody asks for it

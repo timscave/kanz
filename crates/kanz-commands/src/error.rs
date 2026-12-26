@@ -13,6 +13,23 @@ fn later(changes: Vec<ChangeHead>) -> Vec<LaterChange> {
         .collect()
 }
 
+/// A change of a copy that is not in the queue is not made anywhere.
+pub(crate) fn not_queued(error: StoreError) -> Problem {
+    not_changed(problem(error))
+}
+
+/// The same for what a change needs before it can be queued.
+pub(crate) fn not_changed(problem: Problem) -> Problem {
+    if problem.code != Code::DiskFull {
+        return problem;
+    }
+    Problem::new(
+        Code::DiskFull,
+        "The disk of this computer is full, so nothing was changed.",
+    )
+    .next("Make room on it, then try again.")
+}
+
 /// There is no room on the disk of this machine.
 pub(crate) fn full() -> Problem {
     Problem::new(
@@ -74,11 +91,14 @@ pub fn problem(error: StoreError) -> Problem {
         StoreError::Decided(error) => Problem::new(
             Code::Internal,
             format!(
-                "Another file is to take the place of the budget here. That is decided, and the \
-                 next start of Kanz finishes it. It could not be finished now: {error}."
+                "Another file is to take the place of the budget here. That is decided, and it could \
+                 not be finished now: {error}."
             ),
         )
-        .next("Look that the disk has room and that Kanz may write in its data directory."),
+        .next(
+            "Look that the disk has room and that Kanz may write in its data directory. Kanz goes on \
+             with it by itself, as soon as it can.",
+        ),
         other => Problem::new(Code::Internal, format!("Kanz could not do it: {other}.")),
     }
 }

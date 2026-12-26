@@ -9,19 +9,14 @@ use crate::net::{Move, NONE};
 
 const DESIGN: &str = include_str!("../../../../docs/architecture/sync.md");
 
+/// The table says this in words, in the row of `able` and `needs_attention`: the reason stays when it is not the
+/// disk here.
+const IN_WORDS: Move = ("needs_attention", "able", "needs_attention");
+
 /// What nothing brings about yet, and the issue that it comes with.
-fn later(place: Option<Place>, kind: Kind) -> Option<&'static str> {
-    match (kind, place) {
-        (Kind::Empty, _) => Some("#119, with `offline.db`"),
-        // Until then a new change is refused while the main server is away.
-        (Kind::Write, Some(Place::Syncing | Place::Offline | Place::NeedsAttention)) => {
-            Some("#119, with `offline.db`")
-        }
-        // Only a new change finds out there that the budget file is gone.
-        (Kind::Gap, Some(Place::Offline | Place::NeedsAttention)) => {
-            Some("#119, with `offline.db`")
-        }
-        (Kind::Mine | Kind::Theirs, _) => Some("#122, with the conflicts"),
+fn later(kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Mine | Kind::Theirs => Some("#122, with the conflicts"),
         _ => None,
     }
 }
@@ -51,8 +46,7 @@ pub fn table() -> Vec<(Move, Says)> {
             let mut word = || cells.next().unwrap().trim_matches('`');
             let (from, by, to) = (word(), word(), word());
             let kind = Kind::ALL.iter().find(|kind| kind.word() == by).unwrap();
-            let state = Place::ALL.iter().find(|place| place.word() == from);
-            let says = match later(state.copied(), *kind) {
+            let says = match later(*kind) {
                 Some(issue) => Says::Later(issue),
                 None if word().contains("Cannot happen") => Says::Never,
                 None => Says::Happens,
@@ -102,6 +96,8 @@ pub fn count(reached: &BTreeMap<Move, u32>) -> Count {
         let (from, by, to) = one;
         if *from == NONE {
             count.text += &format!("{many:>8} {from} by {by}: {to}\n");
+        } else if *one == IN_WORDS {
+            count.text += &format!("{many:>8} {from} by {by}: {to}, for another reason\n");
         } else if !rows.contains(one) {
             count.wrong.push(*one);
         }

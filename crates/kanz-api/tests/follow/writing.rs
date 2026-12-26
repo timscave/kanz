@@ -10,12 +10,13 @@ use std::time::{Duration, Instant};
 
 use kanz_core::Date;
 use kanz_relay::{Does, Relay, Rule};
+use kanz_store::{Numbers, REAL_NUMBERS_END};
 use serde_json::{Value, json};
 
 use crate::joining::refusal;
 use crate::pc::{Pc, TOKEN, agent, hear, until};
 
-const ASSIGN: &str = "/v1/assign";
+pub const ASSIGN: &str = "/v1/assign";
 const SETUP: &str = "/v1/setup";
 const LOG: &str = "/v1/copy/log";
 
@@ -43,11 +44,16 @@ fn log(pc: &Pc) -> Vec<Value> {
         .collect()
 }
 
+/// The keys in the log of a machine, as their callers gave them.
+pub fn keys(pc: &Pc) -> Vec<String> {
+    let all = log(pc);
+    let given = |one: &Value| Some(one["key"].as_str()?.split_once('/')?.1.to_owned());
+    all.iter().filter_map(given).collect()
+}
+
 /// How often a key is in the log of a machine.
 pub fn times(pc: &Pc, key: &str) -> usize {
-    let ends = format!("/{key}");
-    let is_it = |one: &&Value| one["key"].as_str().is_some_and(|key| key.ends_with(&ends));
-    log(pc).iter().filter(is_it).count()
+    keys(pc).iter().filter(|one| *one == key).count()
 }
 
 /// The states of the queue, in its order, and that no row that is over keeps its input.
@@ -222,17 +228,22 @@ fn an_answer_that_is_cut_anywhere_is_no_matter() {
     assert!(rows(&copy).iter().all(|state| state == "saved"));
 }
 
+/// From now on the log is two seconds behind. The one that was open is not.
+pub fn has_a_late_log(copy: &Pc, relay: &Relay) {
+    let logs = asked_for(relay, LOG);
+    relay.set([Rule::always(LOG, Does::Waits(Duration::from_secs(2)))]);
+    relay.cut();
+    until("the log is open again", || asked_for(relay, LOG) > logs);
+    until("it is connected", || copy.state() == "connected");
+}
+
 /// Has a change on its way when the network goes, before or after the main server has it. Two ask for it
-/// and are told that it is queued, at the same time (R13).
+/// and are told that it is queued, at the same time (R13). It is in the budget of the copy by then.
 pub fn lose(main: &Pc, copy: &Pc, relay: &Relay, add: &Value, arrives: bool) {
     let key = add["idempotency_key"].as_str().unwrap();
     if arrives {
-        // The log is two seconds behind, so that nothing of it is here when the network goes.
-        let logs = asked_for(relay, LOG);
-        relay.set([Rule::always(LOG, Does::Waits(Duration::from_secs(2)))]);
-        relay.cut();
-        until("the log is open again", || asked_for(relay, LOG) > logs);
-        until("it is connected", || copy.state() == "connected");
+        // Nothing of it is here when the network goes.
+        has_a_late_log(copy, relay);
     } else {
         relay.set([Rule::once(ASSIGN, Does::Loses)]);
     }
@@ -254,12 +265,15 @@ pub fn lose(main: &Pc, copy: &Pc, relay: &Relay, add: &Value, arrives: bool) {
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["queued"], true, "{answer}");
     assert_eq!(answer["did"], "Assigned 30.00 to Groceries");
-    assert!(answer["change"].is_null(), "{answer}");
+    let change = Numbers::TEMPORARY.change;
+    assert_eq!(answer["undo"]["change"], change, "{answer}");
+    assert_eq!(copy.get("/v1/changes")["changes"][0]["id"], change);
     assert_eq!(rows(copy), ["sent"]);
 }
 
 /// The answer and the log are lost: its caller is told that it is queued, and it goes on alone. A retry
-/// an hour and a restart later gets the first answer (R13).
+/// an hour and a restart later gets the first answer (R13). The changes that are made meanwhile are sent
+/// after it (R16).
 #[test]
 fn a_change_whose_answer_never_comes_is_queued_and_saved_once() {
     for arrives in [true, false] {
@@ -269,12 +283,9 @@ fn a_change_whose_answer_never_comes_is_queued_and_saved_once() {
         let sync = copy.sync();
         assert_eq!(sync["text"], "Offline, 1 change queued", "{sync}");
         assert_eq!(sync["queued"], 1);
-        // Nothing new is taken meanwhile, and nothing of it is kept.
-        let refused = copy.ask("POST", ASSIGN, &with_key(1, "later"));
-        assert_eq!(
-            refusal(&refused).1,
-            "The main server does not answer, so nothing was changed."
-        );
+        let later = copy.ask("POST", ASSIGN, &with_key(1, "later")).1;
+        assert_eq!(later["queued"], true, "{later}");
+        assert_eq!(rows(&copy), ["sent", "queued"]);
         assert_eq!(copy.ask("POST", ASSIGN, &add).1["queued"], true);
         copy.stop();
         for pc in [&copy, &main] {
@@ -283,25 +294,30 @@ fn a_change_whose_answer_never_comes_is_queued_and_saved_once() {
         copy.start();
         assert_eq!(copy.ask("POST", ASSIGN, &add).1["queued"], true);
         relay.open();
-        assert_eq!(copy.sync_now()["text"], "Up to date");
-        until("it is saved", || rows(&copy) == ["saved"]);
-        assert_eq!(times(&main, "lost"), 1);
+        copy.sync_now();
+        until("it is up to date", || copy.sync()["text"] == "Up to date");
+        assert_eq!(rows(&copy), ["saved", "saved"]);
+        assert_eq!((times(&main, "lost"), times(&main, "later")), (1, 1));
         let (status, answer) = copy.ask("POST", ASSIGN, &add);
         assert_eq!(status, 200, "{answer}");
         assert!(answer.get("queued").is_none(), "{answer}");
         assert_eq!(answer["did"], "Assigned 30.00 to Groceries");
-        let last = log(&main).pop().unwrap();
-        assert_eq!(answer["change"], last["change"]["id"]);
-        // It was made an hour ago.
-        assert_eq!(last["made_at"], 1_797_325_920);
+        let all = log(&main);
+        let [first, second] = all.last_chunk().unwrap();
+        assert!(first["key"].as_str().unwrap().ends_with("/lost"));
+        assert_eq!(answer["change"], first["change"]["id"]);
+        for one in [first, second] {
+            // They were made an hour ago.
+            assert_eq!(one["made_at"], 1_797_325_920);
+        }
         copy.is_like(&main);
     }
 }
 
-/// R14: the numbers of what a queued change adds come from the main server. The number that the copy
-/// guessed is another account's by the time the change is saved, so the first answer does not tell it.
+/// R14, R20: the number that the copy would have guessed is another account's by the time the change is saved.
+/// So what a queued change adds has a temporary one, and the one of the main server later.
 #[test]
-fn a_queued_answer_has_no_number_that_is_a_guess() {
+fn a_queued_answer_has_a_number_that_nothing_else_gets() {
     let (main, copy, relay) = two();
     let named = |answer: &Value, name: &str| {
         let all = answer["effect"]["accounts"].as_array().unwrap();
@@ -313,7 +329,7 @@ fn a_queued_answer_has_no_number_that_is_a_guess() {
     let mut guess = asks.clone();
     guess["dry_run"] = json!(true);
     let guess = named(&copy.ask("POST", SETUP, &guess).1, "Holiday cash");
-    assert!(guess["id"].is_i64(), "{guess}");
+    assert!(guess["id"].as_i64() <= Some(REAL_NUMBERS_END), "{guess}");
 
     asks["idempotency_key"] = json!("waits");
     relay.set([Rule::once(SETUP, Does::Loses)]);
@@ -325,11 +341,11 @@ fn a_queued_answer_has_no_number_that_is_a_guess() {
     });
     relay.close();
     assert_eq!((status, &first["queued"]), (200, &json!(true)), "{first}");
-    assert!(first["record"].is_null() && first["change"].is_null());
+    assert_eq!(first["record"], Numbers::TEMPORARY.record);
     // Its name and its figures are there.
-    let mut unnumbered = guess.clone();
-    unnumbered["id"] = Value::Null;
-    assert_eq!(named(&first, "Holiday cash"), unnumbered);
+    let mut numbered = guess.clone();
+    numbered["id"] = first["record"].clone();
+    assert_eq!(named(&first, "Holiday cash"), numbered);
 
     let (status, other) = main.ask("POST", SETUP, &add("Other bank"));
     assert_eq!(status, 200, "{other}");
@@ -343,8 +359,9 @@ fn a_queued_answer_has_no_number_that_is_a_guess() {
     let made = named(&answer, "Holiday cash");
     assert_eq!(made["id"], answer["record"]);
     assert!(made["id"].as_i64() > guess["id"].as_i64(), "{made}");
+    assert!(made["id"].as_i64() <= Some(REAL_NUMBERS_END), "{made}");
     assert_eq!(times(&main, "waits"), 1);
-
+    until("it is up to date", || copy.state() == "connected");
     copy.is_like(&main);
 }
 

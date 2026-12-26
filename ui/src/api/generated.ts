@@ -1356,13 +1356,13 @@ export interface WriteEffect {
 export interface WriteMoved {
   readonly after: Amount;
   readonly before: Amount;
-  /** Nothing for one that a queued change adds: the main server gives it its number. */
+  /** Nothing for one that a queued change adds and that is in no budget here yet. */
   readonly id?: number | null;
   readonly name: string;
 }
 
 export interface WriteResult {
-  /** The number of the change in History. Nothing for a dry run. */
+  /** The number of the change in History. Nothing for a dry run, and for a queued one that is in no budget here yet. */
   readonly change?: number | null;
   /** What it did, in a sentence. History says the same. */
   readonly did: string;
@@ -1372,7 +1372,7 @@ export interface WriteResult {
   readonly leaves?: string | null;
   /** What it did to each record, when it was asked for. */
   readonly patch?: readonly unknown[] | null;
-  /** Whether it is kept here and not on the main server yet. Then it has no number, and its figures are not in the budget here before it is. */
+  /** Whether it is kept here and goes to the main server later, by itself. It is in the budget here already, with numbers that become other ones then. When it has no number in `change`, it could not be made here yet, and its figures are not in the budget. */
   readonly queued?: boolean;
   /** The record it made or changed. */
   readonly record?: number | null;

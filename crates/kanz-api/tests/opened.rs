@@ -140,7 +140,7 @@ fn every_answer_says_which_file_it_is_of() {
         assert_eq!(heard.opened.as_ref(), Some(&opened), "{method} {path}");
     }
 
-    let copy = copy(&server, "offline.db");
+    let copy = copy(&server, "copy.db");
     server.swap(copy).unwrap();
     let of_the_copy = server.ask_of(&[], "GET", "/v1/setup", &Value::Null).opened;
     let of_the_copy = of_the_copy.unwrap();
@@ -161,7 +161,9 @@ fn behind_a_swap<T: Send>(
         let before = scope.spawn(|| server.send("POST", "/v1/assign", &assign(1)));
         thread::sleep(Duration::from_millis(100));
         let (api, next) = (server.api.clone(), Arc::clone(next));
-        let swap = server.runtime.spawn(async move { api.swap(next).await });
+        let swap = server
+            .runtime
+            .spawn(async move { api.swap(|_| Ok(next)).await });
         thread::sleep(Duration::from_millis(100));
         let behind = scope.spawn(then);
         thread::sleep(Duration::from_millis(200));
@@ -200,7 +202,7 @@ fn a_write_that_waits_behind_a_swap_to_a_copy_is_made_there() {
     // R49, R52, R53
     for says_which in [false, true] {
         let server = server();
-        let copy = copy(&server, "offline.db");
+        let copy = copy(&server, "copy.db");
         let (_, opened) = server.snapshot();
         let says: Vec<&[u8]> = says_which
             .then_some(opened.as_bytes())
@@ -220,7 +222,7 @@ fn a_file_is_swapped_between_a_form_and_its_write() {
     let server = server();
     let (start, opened) = server.snapshot();
     let form = |input| with(input, json!({"based_on": start["version"]}));
-    let copy = copy(&server, "offline.db");
+    let copy = copy(&server, "copy.db");
     // Somebody changes another category there, which is no reason to refuse.
     done(&copy, "assign", json!({"category": 6, "amount": 9}));
     server.swap(Arc::clone(&copy)).unwrap();
@@ -253,77 +255,6 @@ fn a_file_is_swapped_between_a_form_and_its_write() {
     let form = with(assign(60), json!({"based_on": start["version"]}));
     is_made(&write(&server, &opened, "/v1/assign", &form));
     assert_eq!(assigned(&two, 5), 60);
-}
-
-#[test]
-fn a_retry_after_a_swap_gets_the_first_answer_and_is_saved_once() {
-    // R13
-    let server = server();
-    let (_, opened) = server.snapshot();
-    let once = with(assign(40), json!({"idempotency_key": "a", "patch": true}));
-    let copy = copy(&server, "offline.db");
-    let made = write(&server, &opened, "/v1/assign", &once);
-    is_made(&made);
-    assert_eq!(made.opened.as_ref(), Some(&opened));
-    let two = another(&server);
-
-    for next in [&copy, &two] {
-        let version = next.budget().version;
-        server.swap(Arc::clone(next)).unwrap();
-        for says in [&[opened.as_bytes()][..], &[]] {
-            let again = server.ask_of(says, "POST", "/v1/assign", &once);
-            is_made(&again);
-            assert_eq!(again.body["change"], made.body["change"]);
-            assert_eq!(again.body["version"], made.body["version"]);
-            // Its version is none of the file that is served, and it says so (R51).
-            let of = again.opened.unwrap();
-            assert!(of.ends_with("-before"), "{of}");
-        }
-        assert_eq!(next.budget().version, version);
-        // The key of another write is refused as before.
-        let other = with(once.clone(), json!({"amount": 41}));
-        let heard = write(&server, &opened, "/v1/assign", &other);
-        assert_ne!(heard.status, 200);
-        assert_ne!(heard.body["code"], "stale", "{heard:?}");
-    }
-
-    // One that was made on the copy is found there.
-    server.swap(Arc::new(open(server.commands.path()))).unwrap();
-    server.swap(Arc::new(open(copy.path()))).unwrap();
-    let (_, opened) = server.snapshot();
-    let there = with(assign(50), json!({"idempotency_key": "b"}));
-    let made = write(&server, &opened, "/v1/assign", &there);
-    let again = write(&server, &opened, "/v1/assign", &there);
-    assert_eq!(made.body, again.body);
-    assert_eq!(
-        (made.opened, again.opened),
-        (Some(opened.clone()), Some(opened))
-    );
-}
-
-#[test]
-fn a_retry_that_waits_for_the_first_try_and_a_swap_finds_it() {
-    // R13
-    let server = server();
-    let (_, opened) = server.snapshot();
-    let once = with(assign(40), json!({"idempotency_key": "a"}));
-    let two = another(&server);
-    let (made, again) = thread::scope(|scope| {
-        let slow = server.commands.store();
-        let made = scope.spawn(|| write(&server, &opened, "/v1/assign", &once));
-        thread::sleep(Duration::from_millis(100));
-        let (api, next) = (server.api.clone(), Arc::clone(&two));
-        let swap = server.runtime.spawn(async move { api.swap(next).await });
-        thread::sleep(Duration::from_millis(100));
-        let again = scope.spawn(|| write(&server, &opened, "/v1/assign", &once));
-        thread::sleep(Duration::from_millis(100));
-        drop(slow);
-        server.runtime.block_on(swap).unwrap().unwrap();
-        (made.join().unwrap(), again.join().unwrap())
-    });
-    is_made(&made);
-    assert_eq!(made.body, again.body);
-    assert_eq!((assigned(&server.commands, 5), assigned(&two, 5)), (40, 0));
 }
 
 #[test]

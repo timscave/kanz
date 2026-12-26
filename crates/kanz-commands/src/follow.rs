@@ -166,7 +166,8 @@ impl Commands {
             let own = logged.key.as_ref().filter(|key| waiting.contains(key));
             let over = own.map_or(Ok(false), |key| {
                 let at = self.clock().now().at;
-                held(&self.machine).is_over(key, logged.version, at)
+                let budget = store.connection();
+                held(&self.machine).is_over(budget, key, logged.version, at)
             });
             // It is in the budget, whatever became of the row. That is looked for again (R14).
             let did = said(logged.kind, &logged.change.did);

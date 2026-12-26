@@ -61,6 +61,10 @@ pub(crate) enum Order {
     Lacks,
     /// A request found something wrong with this machine, while the file with this name was served.
     Failed(Event, String),
+    /// Somebody kept a change that was set aside. It is answered once it is known what comes of it now.
+    Kept(oneshot::Sender<()>),
+    /// The same, and they go on without it.
+    LeftOut,
     Connect(ConnectMainInput, oneshot::Sender<Result<Did, Problem>>),
     Disconnect(DisconnectMainInput, oneshot::Sender<Result<Did, Problem>>),
     /// A change of a copy.
@@ -203,6 +207,8 @@ pub(crate) struct Follower<S> {
     alone: Alone,
     seen: watch::Sender<Seen>,
     waiting: Vec<oneshot::Sender<()>>,
+    /// Those who kept a change that was set aside.
+    choosing: Vec<oneshot::Sender<()>>,
     /// What was told last.
     pub(crate) told: Option<SyncView>,
     /// How long the computer has slept since it was started.
@@ -339,6 +345,7 @@ impl<S: Server> Follower<S> {
             alone: Alone::default(),
             seen,
             waiting: Vec::new(),
+            choosing: Vec::new(),
             told: None,
             slept,
             stopped,
@@ -358,6 +365,7 @@ impl<S: Server> Follower<S> {
         loop {
             self.send_next().await;
             self.show().await;
+            self.answer_the_choices();
             let looks = self.is_unknown || self.machine.state().is_some();
             // A server that was stopped in the middle of joining has nothing to wait for.
             debug_assert!(
@@ -604,6 +612,11 @@ impl<S: Server> Follower<S> {
                 self.raise(Event::Able).await;
             }
             Order::Lacks => (self.told, self.may_lack) = (None, true),
+            Order::Kept(answer) => {
+                self.was_settled(Event::Mine).await;
+                self.choosing.push(answer);
+            }
+            Order::LeftOut => self.was_settled(Event::Theirs).await,
             // Several can find at once that the file is damaged. It is made again for the first one, and what the
             // others say is of a file that is gone.
             Order::Failed(_, opened) if !self.server.serves(&opened) => {}
@@ -626,6 +639,36 @@ impl<S: Server> Follower<S> {
                 self.begin_anew().await;
                 self.show().await;
                 let _ = answer.send(answered);
+            }
+        }
+    }
+
+    /// Something that was set aside is queued again, or left out. What is served shows that, also while the
+    /// queue is being sent.
+    async fn was_settled(&mut self, event: Event) {
+        (self.told, self.may_lack) = (None, true);
+        self.raise(event).await;
+        let is_sending = matches!(
+            self.machine.state(),
+            Some(State::Connected | State::Syncing)
+        );
+        if is_sending && self.server.is_offline() {
+            let made = self.server.show_what_waits().await;
+            self.could_be_made(made.map(|_| ())).await;
+        }
+    }
+
+    /// Tells those who kept a change once nothing more comes of it now: it is on the main server, or a
+    /// conflict again, or it waits with the rest of the queue.
+    fn answer_the_choices(&mut self) {
+        let goes_on = match self.machine.state() {
+            Some(State::Syncing) => true,
+            Some(State::Offline | State::NeedsAttention(_)) => self.is_held_back(),
+            Some(State::Connected) | None => false,
+        };
+        if !goes_on {
+            for one in self.choosing.drain(..) {
+                let _ = one.send(());
             }
         }
     }
@@ -946,8 +989,8 @@ impl<S: Server> Follower<S> {
             let at = commands.clock().now().at;
             Ok(commands.accept(&joined, &changes, is_synced.then_some(at)))
         });
-        match written.await {
-            Ok(Ok(())) => {}
+        let has_let_go = match written.await {
+            Ok(Ok(has_let_go)) => has_let_go,
             Ok(Err(StoreError::NotFollowed)) => return Err(Stop::Another),
             Ok(Err(error)) if error.is_full() => {
                 return Err(Stop::Event(Event::Full(Side::Here)));
@@ -964,13 +1007,17 @@ impl<S: Server> Follower<S> {
                 }));
             }
             Ok(Err(_)) | Err(_) => return Err(Stop::Event(Event::Unable)),
-        }
+        };
         self.is_fresh = false;
         if let Some(there) = &mut self.there {
             there.last = last;
         }
         self.brought(&keys);
         self.raise(Event::Record).await;
+        if has_let_go {
+            // What waited for a change that came is in the queue again (R29).
+            self.was_settled(Event::Mine).await;
+        }
         if is_synced {
             // The version in it is another one.
             self.told = None;
@@ -1289,6 +1336,13 @@ mod tests {
 
     impl Server for Nobody {
         async fn run<T: Send + 'static>(
+            &self,
+            _: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
+        ) -> Result<T, Problem> {
+            unreachable!()
+        }
+
+        async fn run_as_served<T: Send + 'static>(
             &self,
             _: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
         ) -> Result<T, Problem> {

@@ -4,6 +4,7 @@
 mod alone;
 mod another;
 mod asleep;
+mod conflicts;
 mod cuts;
 mod damaged;
 mod formats;

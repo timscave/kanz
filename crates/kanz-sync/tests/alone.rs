@@ -8,10 +8,10 @@ use std::sync::{Arc, Mutex};
 use jiff::tz::TimeZone;
 use kanz_commands::queue::{Asked, Found};
 use kanz_commands::sync::{Ask, SyncView};
-use kanz_commands::{Caller, Clock, Commands, Limits, Unopened, operation, sample};
+use kanz_commands::{Caller, Clock, Commands, Limits, Unopened, Who, operation, sample};
 use kanz_ops::{Code, Problem};
 use kanz_store::{Follows, MainServer};
-use kanz_sync::{Around, Following, Server, Wrote, computer};
+use kanz_sync::{Around, Asker, Following, Server, Wrote, computer};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -85,6 +85,13 @@ impl Server for Here {
         work(&self.commands)
     }
 
+    async fn run_as_served<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
+    ) -> Result<T, Problem> {
+        self.run(work).await
+    }
+
     async fn replace<T: Send + 'static>(
         &self,
         _: impl FnOnce(Commands) -> (T, Result<Commands, Box<Unopened>>) + Send + 'static,
@@ -147,6 +154,13 @@ impl Server for Here {
     fn changed_its_role(&self) {}
 }
 
+fn by() -> Asker {
+    Asker {
+        who: Who::Owner,
+        history: String::new(),
+    }
+}
+
 /// `able` is said once this machine could write what it has to. A little room on a disk that is too full for the
 /// file is not that, and nobody sees the state jump with each try.
 #[tokio::test(flavor = "multi_thread")]
@@ -158,7 +172,12 @@ async fn a_disk_that_is_full_is_so_until_the_file_could_be_made() {
     };
     let (_stop, stopped) = watch::channel(false);
     let following = Following::start(here.clone(), true, stopped);
-    let try_now = async || following.call(Ask::SyncNow, Value::Null).await.unwrap();
+    let try_now = async || {
+        following
+            .call(Ask::SyncNow, Value::Null, by())
+            .await
+            .unwrap()
+    };
     for tries in 1..=4 {
         let sync = try_now().await;
         assert_eq!(sync["reason"], "disk_full", "{sync}");
@@ -201,7 +220,12 @@ async fn a_change_that_was_made_ends_what_kept_this_computer_from_it() {
     let following = Following::start(here.clone(), true, stopped);
     let new = following.write(here.asks("new"), None).await.unwrap_err();
     assert_eq!(new.code, Code::DiskFull);
-    let how = async || following.call(Ask::GetSync, Value::Null).await.unwrap();
+    let how = async || {
+        following
+            .call(Ask::GetSync, Value::Null, by())
+            .await
+            .unwrap()
+    };
     assert_eq!(how().await["reason"], "disk_full");
     following.made();
     let begun = std::time::Instant::now();
@@ -221,7 +245,10 @@ async fn a_file_that_is_gone_calls_for_nobody() {
     let (_stop, stopped) = watch::channel(false);
     let following = Following::start(here.clone(), true, stopped);
     // Whatever was said before it is heard before it.
-    let try_now = async || following.call(Ask::SyncNow, Value::Null).await.unwrap();
+    let try_now = async || {
+        let now = following.call(Ask::SyncNow, Value::Null, by());
+        now.await.unwrap()
+    };
     assert_eq!(try_now().await["state"], "offline");
     here.is_damaged.store(true, Ordering::SeqCst);
     let damaged = Problem::new(Code::Internal, "The budget file is damaged.");

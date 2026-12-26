@@ -28,7 +28,8 @@ use crate::refusal::Refusal;
 pub(crate) struct Told {
     /// Written once, however many follow.
     pub(crate) view: Option<Arc<str>>,
-    /// Whether a stream begins with it. A main server that nobody took the place of has nothing to say.
+    /// Whether a stream begins with it. A main server has nothing to say, unless another one took its place
+    /// or a person has to choose about something from when it was a copy.
     pub(crate) is_first: bool,
 }
 
@@ -103,7 +104,7 @@ impl kanz_sync::Server for Host {
     }
 
     fn tell(&self, view: &SyncView) {
-        let is_first = view.role == Role::Copy || view.reason.is_some();
+        let is_first = view.role == Role::Copy || view.reason.is_some() || view.conflicts > 0;
         let view = serde_json::to_string(view).unwrap_or_default().into();
         self.told.send_if_modified(|told| {
             // Nothing was ever said, and there is nothing to say.

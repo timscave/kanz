@@ -178,7 +178,12 @@ async fn make(state: &State, mut file: Taken, asked: Asked) -> Result<Response, 
             state.following().failed(problem);
         }
         let found = match here? {
-            Here::Done(answer) => return Ok(of(&file.opened, answer)),
+            Here::Done(answer) => {
+                if file.commands.may_have_ended_a_row(asked.caller.who) {
+                    state.following().look();
+                }
+                return Ok(of(&file.opened, answer));
+            }
             Here::Kept(answer) => {
                 match file.commands.is_behind() {
                     true => state.following().lacks(),

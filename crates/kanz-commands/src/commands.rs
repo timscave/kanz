@@ -938,6 +938,12 @@ impl Commands {
         self.has_a_queue.load(Ordering::Acquire)
     }
 
+    /// Whether a write of somebody can be one that is in the queue here, or in the list of conflicts. Another
+    /// machine may have it too, and send it first (R14).
+    pub fn may_have_ended_a_row(&self, who: Who) -> bool {
+        who.is_a_device() && self.has_a_queue()
+    }
+
     /// The key of a change that is made on this machine (R7).
     pub(crate) fn key_here(&self, given: &str) -> String {
         format!("{}/{given}", self.name)

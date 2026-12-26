@@ -5,7 +5,7 @@ use std::thread;
 
 use kanz_commands::restore;
 use kanz_relay::{Does, Relay, Rule};
-use kanz_store::{Numbers, REAL_NUMBERS_END, copy_file};
+use kanz_store::{Numbers, REAL_NUMBERS_END, copy_file, open_reader};
 use serde_json::{Value, json};
 
 use crate::alone::{assigned, goes_away, is_in_sync, queues};
@@ -273,6 +273,70 @@ fn a_queue_that_is_cut_off_goes_on_in_its_order() {
     assert_eq!(answer["changes"].as_array().unwrap().len(), 2, "{answer}");
     assert_eq!(cost(&main), 47);
     is_in_sync(&main, &copy, &relay);
+}
+
+/// The next that is said of conflicts, by those who are told what becomes of them.
+fn hears(events: &mut impl Iterator<Item = (String, Value)>) -> Value {
+    let (_, view) = events.find(|(name, _)| name == "sync").unwrap();
+    view["conflicts"].clone()
+}
+
+/// R43: a main server that was a copy before has its conflicts from then. A page hears of them when it opens,
+/// and of each that is settled, whoever does that.
+#[test]
+fn a_main_server_tells_of_its_conflicts_too() {
+    let (_main, mut copy, _relay, conflict) = changed_twice();
+    let left = copy.ask("DELETE", "/v1/sync/main", &Value::Null);
+    assert_eq!((left.0, &left.1["sync"]["conflicts"]), (200, &json!(1)));
+    // Nobody was told anything since this start.
+    copy.stop();
+    copy.start();
+    until("it looked", || copy.sync()["conflicts"] == 1);
+    let mut events = copy.events();
+    assert_eq!(hears(&mut events), 1);
+
+    let (status, answer) = settles(&copy, &conflict, &json!({"keep": "mine"}));
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["queued"], false, "it is made here");
+    assert_eq!(hears(&mut events), 0);
+    assert_eq!(cost(&copy), 48);
+    // There is nothing to say any more to one that opens now.
+    let mut events = copy.events();
+    copy.assign(1);
+    assert_eq!(events.next().unwrap().0, "change");
+}
+
+/// R14: another machine had the same change, as when it was a copy of the main server from before. What it
+/// sends is over in the list here.
+#[test]
+fn what_another_machine_sends_leaves_the_list_of_the_main_server() {
+    let (_main, copy, _relay, _) = changed_twice();
+    assert_eq!(copy.ask("DELETE", "/v1/sync/main", &Value::Null).0, 200);
+    let mut events = copy.events();
+    assert_eq!(hears(&mut events), 1);
+    let queue = open_reader(&copy.file("queue.db")).unwrap();
+    let key = "SELECT key FROM queue WHERE state = 'conflict'";
+    let key: String = queue.query_row(key, [], |row| row.get(0)).unwrap();
+
+    let laptop = std::fs::read(copy.device_for(copy.network())).unwrap();
+    let laptop: Value = serde_json::from_slice(&laptop).unwrap();
+    let token = laptop["token"].as_str().unwrap();
+    // A copy says when a change was made. By that its key is one of that machine.
+    let now = copy.clock.now();
+    let edit = json!({
+        "amount": 48, "idempotency_key": key, "based_on": copy.version(), "made_at": now.at,
+        "made_on": now.today,
+    });
+    let mut sent = agent()
+        .patch(format!("http://{}{}", copy.network(), taxi(&copy)))
+        .header("authorization", format!("Bearer {token}"))
+        .send(edit.to_string())
+        .unwrap();
+    let answer = sent.body_mut().read_to_string().unwrap();
+    assert_eq!(sent.status(), 200, "{answer}");
+    assert_eq!(hears(&mut events), 0);
+    assert_eq!(conflicts(&copy).1, Vec::<Value>::new());
+    assert_eq!(cost(&copy), 48);
 }
 
 /// R44: the main server went back to a day before, so a number may stand for something else there. Whoever

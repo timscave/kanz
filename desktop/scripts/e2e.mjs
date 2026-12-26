@@ -5,13 +5,15 @@
  *
  *   keyboard   every screen with the keys alone
  *   month      a month of budgeting, in the app and through MCP
+ *   conflicts  two servers that changed the same, and what a person and an assistant choose
  *   times      the time budgets
  */
+import { conflicts } from "./conflicts.mjs";
 import { keyboard } from "./keyboard.mjs";
 import { month } from "./month.mjs";
 import { times } from "./times.mjs";
 
-const PARTS = { keyboard, month, times };
+const PARTS = { keyboard, month, conflicts, times };
 const asked = process.argv.slice(2);
 const parts = asked.length > 0 ? asked : Object.keys(PARTS);
 

@@ -321,7 +321,7 @@ const SCREENS = [
   ["Settings, connected apps", "/settings/apps", "Tab to Connected apps", "Enter"],
 ];
 
-async function press(page, what) {
+export async function press(page, what) {
   const typed = what.match(/^Type (.+)$/)?.[1];
   if (typed) return page.keyboard.type(typed);
   const wanted = what.match(/^Tab to (.+)$/)?.[1];
@@ -377,8 +377,7 @@ async function onAnApp(prepare, walk) {
   try {
     prepare(here.data);
     const { app, page, complaints } = await here.open(() => document.querySelector("h1"));
-    await page.evaluate(helpers);
-    await settle(page);
+    await getReady(page);
     assert.deepEqual(await walk(page), []);
     assert.deepEqual(complaints, []);
     await quit(app);
@@ -390,8 +389,14 @@ async function onAnApp(prepare, walk) {
   }
 }
 
+/** Has the page answer what a walk asks of it. */
+export async function getReady(page) {
+  await page.evaluate(helpers);
+  await settle(page);
+}
+
 /** Goes through screens of the sample budget, one after the other. */
-async function goThroughAll(page, screens) {
+export async function goThroughAll(page, screens) {
   const wrong = [];
   for (const [name, address, ...keys] of screens) {
     for (const key of keys) {

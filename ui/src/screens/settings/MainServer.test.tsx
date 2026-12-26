@@ -474,7 +474,9 @@ test("nothing is asked about the same budget, and what only this computer has is
   await waitFor(() => expect(server.follows.view.state).toBe("connected"));
   expect(screen.queryByRole("region", { name: QUESTION })).toBeNull();
   expect(server.follows.view.conflicts).toBe(2);
-  const notice = await screen.findByText(/1 change that only this computer had is under Conflicts\./);
+  const notice = await screen.findByText(
+    /1 change that only this computer had is under Conflicts\./,
+  );
   expect(notice.textContent).toContain("This computer has a copy of the budget now.");
 });
 

@@ -15,7 +15,7 @@ use jiff::tz::TimeZone;
 use kanz_commands::{ALL, Clock, Commands, Limits, sample};
 use kanz_ops::Method;
 use kanz_relay::{Does, Rule};
-use pc::Pc;
+use pc::{Pc, until};
 use serde_json::{Value, json};
 
 const READ: Duration = Duration::from_millis(5);
@@ -27,6 +27,7 @@ const SWAP: Duration = Duration::from_millis(50);
 const ON_A_COPY: Duration = Duration::from_millis(80);
 /// How much later each part of an answer comes over a network at home.
 const NETWORK: Duration = Duration::from_millis(3);
+const LOG: &str = "/v1/copy/log";
 
 struct Large {
     _folder: tempfile::TempDir,
@@ -184,12 +185,23 @@ fn a_write_on_a_copy_is_confirmed_at_once() {
     kanz_store::copy_file(&LARGE.budget, &folder.path().join("kanz.db")).unwrap();
     let (main, copy) = (Pc::on(folder), Pc::empty());
     let relay = copy.follow(&main);
+    // A rule is for connections that are opened later, and the log is what a write waits for.
+    let logs = || {
+        let all = relay.passed();
+        all.iter().filter(|one| one.line.contains(LOG)).count()
+    };
+    let before = logs();
     relay.set([Rule::always("", Does::Waits(NETWORK))]);
+    relay.cut();
+    until("the log is open again", || logs() > before);
+    until("it is connected", || copy.state() == "connected");
     let version = copy.version();
     let mut writes = 0;
     measured("a write on a copy", ON_A_COPY, || {
         let assign = json!({"category": "Food, every day", "add": 1});
+        let start = Instant::now();
         let (status, answer) = copy.ask("POST", "/v1/assign", &assign);
+        assert!(start.elapsed() > NETWORK, "it did not come by the network");
         assert_eq!(status, 200, "{answer}");
         writes += 1;
         assert_eq!(answer["version"], version + writes, "{answer}");

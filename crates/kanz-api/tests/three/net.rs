@@ -3,7 +3,7 @@
 //! the runtime, which stands still while anybody has something to do.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
@@ -139,6 +139,10 @@ struct Inner {
     /// What each machine has shown so far.
     shown: BTreeMap<usize, Shown>,
     wrong: Option<Failure>,
+    /// What somebody asks for just now and has no answer to: which machine, and the key of a write.
+    asks: BTreeMap<u32, (usize, Option<String>)>,
+    /// What went on at the same time.
+    meets: BTreeMap<&'static str, u32>,
     /// When the last of the late requests arrives.
     late: Option<Instant>,
     connections: u32,
@@ -164,6 +168,33 @@ pub struct Net {
     order: Option<Mutex<Dice>>,
 }
 
+/// Two things that go on at the same time. The runs in any order are there for these.
+pub const MEETS: [&str; 5] = [
+    TWO_HERE,
+    TWO_THERE,
+    A_RETRY,
+    A_FILE_AND_A_READ,
+    A_FILE_AND_A_WRITE,
+];
+const TWO_HERE: &str = "two changes of one machine";
+const TWO_THERE: &str = "a change of the main server and one of a copy";
+const A_RETRY: &str = "a retry and its first try";
+const A_FILE_AND_A_READ: &str =
+    "a file that takes the place of another one, and somebody who looks";
+const A_FILE_AND_A_WRITE: &str = "a file that takes the place of another one, and a change";
+
+/// Somebody waits for an answer.
+pub struct Asks {
+    net: Arc<Net>,
+    which: u32,
+}
+
+impl Drop for Asks {
+    fn drop(&mut self) {
+        self.net.inner().asks.remove(&self.which);
+    }
+}
+
 /// What a run has reached.
 #[derive(Debug, Default)]
 pub struct Reached {
@@ -171,6 +202,7 @@ pub struct Reached {
     pub faults: BTreeMap<String, u32>,
     pub cut_at: BTreeMap<String, u32>,
     pub reasons: BTreeMap<String, u32>,
+    pub meets: BTreeMap<&'static str, u32>,
     pub connections: u32,
 }
 
@@ -257,6 +289,28 @@ impl Net {
     fn waits_its_turn(&self) -> bool {
         let order = self.order.as_ref();
         order.is_some_and(|dice| dice.lock().unwrap().rarely(2))
+    }
+
+    /// Somebody asks a machine for something, until they let go of what this gives.
+    pub fn is_asked(self: &Arc<Self>, who: usize, key: Option<String>) -> Asks {
+        let which = self.tick();
+        let mut inner = self.inner();
+        if key.is_some() {
+            let writes = inner.asks.values().filter(|(_, key)| key.is_some());
+            let meets = writes.map(|(other, first)| match (*other == who, *first == key) {
+                (true, true) => A_RETRY,
+                (true, false) => TWO_HERE,
+                (false, _) => TWO_THERE,
+            });
+            let meets: BTreeSet<_> = meets.collect();
+            for one in meets {
+                *inner.meets.entry(one).or_default() += 1;
+            }
+        }
+        inner.asks.insert(which, (who, key));
+        drop(inner);
+        let net = Arc::clone(self);
+        Asks { net, which }
     }
 
     pub fn is_in_any_order(&self) -> bool {
@@ -364,6 +418,7 @@ impl Net {
             faults: inner.faults.clone(),
             cut_at: inner.cut_at.clone(),
             reasons: inner.reasons.clone(),
+            meets: inner.meets.clone(),
             connections: inner.connections,
         }
     }
@@ -411,6 +466,10 @@ impl Net {
             line.faults.clear();
             line.way.send_modify(|now| now.0 = Way::Open);
         }
+    }
+
+    fn something_is_late(&self) -> bool {
+        self.inner().late.is_some_and(|late| late > Instant::now())
     }
 
     /// Waits until no request is on its way any more that was sent long ago.
@@ -479,6 +538,19 @@ impl Net {
             let damaged = damage(&life.folder.join("kanz.db"));
             let mut inner = self.inner();
             (inner.damages, inner.damaged) = (None, Some(damaged));
+        }
+        if step == "the new file is in its place" {
+            let mut inner = self.inner();
+            let asks = inner.asks.values().filter(|(who, _)| *who == life.who);
+            let meets: BTreeSet<_> = asks
+                .map(|(_, key)| match key {
+                    Some(_) => A_FILE_AND_A_WRITE,
+                    None => A_FILE_AND_A_READ,
+                })
+                .collect();
+            for one in meets {
+                *inner.meets.entry(one).or_default() += 1;
+            }
         }
         let is_it = self.inner().trap == Some((life.who, step_of(step)));
         if is_it {
@@ -793,6 +865,11 @@ impl Connection {
             }
             Some(Fate::Says(status)) => {
                 self.passes(takes).await?;
+                // It never refuses what it is going to make when it arrives later.
+                let status = match status {
+                    409 if self.net.something_is_late() => 503,
+                    status => status,
+                };
                 let _ = near.write_all(&refusal(status)).await;
                 return Ok(());
             }

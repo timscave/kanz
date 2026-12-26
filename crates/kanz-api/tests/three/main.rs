@@ -54,7 +54,12 @@ fn three_servers_have_the_same_in_the_end() {
 /// connection go on step by step, and what goes first is random.
 #[test]
 fn one_copy_goes_on_in_any_order() {
-    many(&|seed| (at_once(seed), How::in_any_order(seed)));
+    let Some(all) = many(&|seed| (at_once(seed), How::in_any_order(seed))) else {
+        return;
+    };
+    let never = |one: &&str| !all.reached.meets.contains_key(*one);
+    let never: Vec<_> = net::MEETS.into_iter().filter(|one| never(&one)).collect();
+    assert!(all.runs < 200 || never.is_empty(), "never: {never:?}");
 }
 
 /// Without this a seed would say nothing.

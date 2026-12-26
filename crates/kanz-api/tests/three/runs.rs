@@ -245,6 +245,7 @@ pub fn many(makes: Makes<'_>) -> Option<All> {
         adds(&mut all.reached.faults, &ran.reached.faults);
         adds(&mut all.reached.cut_at, &ran.reached.cut_at);
         adds(&mut all.reached.reasons, &ran.reached.reasons);
+        adds(&mut all.reached.meets, &ran.reached.meets);
         all.reached.connections += ran.reached.connections;
         all.failures.extend(failed);
     });
@@ -262,6 +263,9 @@ pub fn many(makes: Makes<'_>) -> Option<All> {
     let more = reached.faults.iter().chain(&reached.cut_at);
     for (what, many) in more.chain(&reached.reasons) {
         println!("{many:>8} {what}");
+    }
+    for (what, many) in &reached.meets {
+        println!("{many:>8} at the same time: {what}");
     }
     assert!(all.failures.is_empty(), "\n{}", all.failures.join("\n"));
     Some(all)

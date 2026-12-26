@@ -273,7 +273,9 @@ impl Machine {
             let name = path.file_name().unwrap().to_string_lossy();
             name.ends_with(".db") && !name.ends_with(".queue.db")
         };
-        let mut all: Vec<_> = all.filter(is_one).collect();
+        // One that has what cannot be read is of no use to anybody.
+        let can_be_read = |path: &PathBuf| log_of(path).is_some();
+        let mut all: Vec<_> = all.filter(is_one).filter(can_be_read).collect();
         all.sort();
         all.reverse();
         all
@@ -411,8 +413,10 @@ impl Machine {
         let running = running.map(|one| (Arc::clone(&one.life), one.router.clone()));
         let (net, who) = (Arc::clone(&self.net), self.who);
         let before = net.has_shown(who);
+        let key = body["idempotency_key"].as_str().map(str::to_owned);
         ByTurns::new(&self.net, async move {
             let (life, router) = running?;
+            let _asks = net.is_asked(who, key);
             let mut answer = ask(life, router, method, path, opened, body).await?;
             answer.at = net.tick();
             net.shows(who, &before, &answer);
@@ -459,18 +463,23 @@ impl Machine {
 
     /// Everything its log has, as it is in the file.
     pub fn log(&self) -> Vec<Logged> {
-        let mut all: Vec<Logged> = Vec::new();
-        if !self.path().exists() {
-            return all;
+        match self.path().exists() {
+            true => log_of(&self.path()).unwrap(),
+            false => Vec::new(),
         }
-        let sql = open_reader(&self.path()).unwrap();
-        loop {
-            let after = all.last().map_or(0, |last| last.version);
-            let page = whole_after(&sql, after).unwrap();
-            if page.is_empty() {
-                return all;
-            }
-            all.extend(page);
+    }
+}
+
+/// Nothing when something in it cannot be read.
+fn log_of(path: &Path) -> Option<Vec<Logged>> {
+    let mut all: Vec<Logged> = Vec::new();
+    let sql = open_reader(path).ok()?;
+    loop {
+        let after = all.last().map_or(0, |last| last.version);
+        let page = whole_after(&sql, after).ok()?;
+        if page.is_empty() {
+            return Some(all);
         }
+        all.extend(page);
     }
 }

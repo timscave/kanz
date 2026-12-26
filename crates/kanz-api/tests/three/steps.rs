@@ -554,8 +554,64 @@ pub fn steps(seed: u64) -> Vec<Step> {
 /// The steps of a seed for one copy, where nobody waits for anything.
 pub fn at_once(seed: u64) -> Vec<Step> {
     let mut dice = Dice::new(seed);
-    let many = 8 + dice.below(32);
-    (0..many).map(|_| one_at_once(&mut dice)).collect()
+    let many = 6 + dice.below(24);
+    let some = |_| match dice.rarely(6) {
+        true => some_that_meet(&mut dice),
+        false => vec![one_at_once(&mut dice)],
+    };
+    (0..many).flat_map(some).collect()
+}
+
+/// Things that happen at the same time by chance only now and then.
+fn some_that_meet(dice: &mut Dice) -> Vec<Step> {
+    let on = COPIES[0];
+    let what = match dice.rarely(3) {
+        true => dice.one_of(&operations()).name(),
+        // One takes the place of what the other one did.
+        false => dice.one_of(&["assign", "assign", "set_category", "set_note"]),
+    };
+    let rolls = rolls(dice);
+    let write = |dice: &mut Dice, on| Step::Write {
+        on,
+        what,
+        rolls,
+        waits: Waits::Beside,
+        based_on: (!dice.rarely(3)).then_some(0),
+    };
+    let look = Step::Look { on };
+    match dice.below(3) {
+        0 => vec![look, write(dice, on), write(dice, on)],
+        1 => {
+            let first = dice.one_of(&[on, MAIN]);
+            let looks = Step::Look { on: MAIN };
+            vec![
+                look,
+                looks,
+                write(dice, first),
+                write(dice, on + MAIN - first),
+            ]
+        }
+        _ => {
+            let some = |dice: &mut Dice| -> Vec<_> {
+                let one = |_| match dice.below(4) {
+                    0 | 1 => Step::Look { on },
+                    2 => write(dice, on),
+                    _ => Step::Again {
+                        before: dice.one_of(&[0, 0, 1]),
+                        waits: Waits::Beside,
+                    },
+                };
+                (0..3).map(one).collect()
+            };
+            let joins = Step::Connect {
+                on,
+                to: dice.one_of(&[MAIN, OTHER, OTHER]),
+                replace: true,
+                beside: true,
+            };
+            [some(dice), vec![joins], some(dice)].concat()
+        }
+    }
 }
 
 fn one_at_once(dice: &mut Dice) -> Step {

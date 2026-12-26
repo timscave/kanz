@@ -109,6 +109,8 @@ pub struct World {
     /// The same for the one that is killed at a step.
     back_at_the_trap: u8,
     looks: Vec<Vec<Look>>,
+    /// What each person had in front of them last.
+    screens: [Option<Arc<Screen>>; MACHINES],
     ledger: Ledger,
     waiting: Vec<Waiting>,
     joining: Vec<Joins>,
@@ -181,6 +183,7 @@ impl World {
             back: [None; MACHINES],
             back_at_the_trap: 0,
             looks: vec![Vec::new(); MACHINES],
+            screens: Default::default(),
             ledger: Ledger::default(),
             waiting: Vec::new(),
             joining: Vec::new(),
@@ -334,11 +337,16 @@ impl World {
         let Some(before) = self.before[who].take() else {
             return;
         };
-        let (Some(after), keys) = (machine.knows(), machine.keys()) else {
+        let Some(after) = machine.knows() else {
             return;
         };
         let Some(budget) = before.knows.budget.clone() else {
             return;
+        };
+        // One change can be asked for in two budgets, with one key.
+        let keys = match after.budget.as_ref() == Some(&budget) {
+            true => machine.keys(),
+            false => BTreeSet::new(),
         };
         let at = self.tick();
         if after.budget.as_ref() != Some(&budget) {
@@ -362,7 +370,7 @@ impl World {
         };
         let rows = before.knows.queue.keys();
         let rows = rows.filter(|key| !after.queue.contains_key(*key));
-        self.ledger.gone.extend(rows.map(|key| gone(key, false)));
+        self.ledger.is_gone(rows.map(|key| gone(key, false)));
         if is_restored {
             // It was in the file that was put back.
             (self.ledger.gone).retain(|one| one.who != who || !keys.contains(&one.key));
@@ -379,7 +387,7 @@ impl World {
         if is_restored || !before.knows.is_copy() {
             let lost = before.keys.difference(&keys);
             let lost = lost.map(|key| gone(key, is_restored));
-            self.ledger.gone.extend(lost);
+            self.ledger.is_gone(lost);
         }
         if before.by == By::Choice {
             // So may what was written while it joined: it is in the file that is kept.
@@ -394,7 +402,8 @@ impl World {
             let is_there = |key: &String| keys.contains(key) || after.queue.contains_key(key);
             let lost = meanwhile.map(|asked| &asked.full);
             let lost = lost.filter(|key| !is_there(key));
-            self.ledger.gone.extend(lost.map(|key| gone(key, false)));
+            let lost: Vec<_> = lost.map(|key| gone(key, false)).collect();
+            self.ledger.is_gone(lost);
         }
     }
 
@@ -552,7 +561,7 @@ impl World {
     }
 
     /// What is on the screen of a machine.
-    async fn looks(&mut self, on: usize) -> Option<Screen> {
+    async fn looks(&mut self, on: usize) -> Option<Arc<Screen>> {
         let machine = &self.machines[on];
         let answer = machine.get("/v1/snapshot").await?;
         if answer.status != 200 {
@@ -582,11 +591,13 @@ impl World {
             opened: answer.opened,
             stamps: stamps.into(),
         });
-        Some(Screen {
+        let screen = Arc::new(Screen {
             budget: Arc::new(Budget::from(snapshot)),
             today: answer.body["today"].as_str().unwrap().parse().unwrap(),
             numbers: numbers.into(),
-        })
+        });
+        self.screens[on] = Some(Arc::clone(&screen));
+        Some(screen)
     }
 
     async fn writes(
@@ -597,13 +608,20 @@ impl World {
         waits: Waits,
         based_on: Option<u8>,
     ) -> Result<(), Failure> {
-        let (Some(screen), Some(knows)) = (self.looks(on).await, self.machines[on].knows()) else {
+        // Nobody waits for a new look before they click on what they see.
+        let sees = self.screens[on].clone();
+        let sees = sees.filter(|_| based_on.is_some() && self.net.is_in_any_order());
+        let screen = match sees {
+            Some(screen) => Some(screen),
+            None => self.looks(on).await,
+        };
+        let (Some(screen), Some(knows)) = (screen, self.machines[on].knows()) else {
             self.net.note("nothing to write on");
             return Ok(());
         };
         let all = operations();
         let operation = all.into_iter().find(|one| one.name() == what).unwrap();
-        let mut input = Inputs::new(&screen, rolls).of(operation.name());
+        let mut input = Inputs::new(&*screen, rolls).of(operation.name());
         let means = named(&input);
         let path = address_of(operation, &mut input);
         let key = format!("w{}", self.ledger.asked.len());

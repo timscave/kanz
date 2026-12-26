@@ -202,6 +202,8 @@ pub struct Ledger {
     pub asked: Vec<Asked>,
     pub gone: Vec<Gone>,
     pub back: Vec<Back>,
+    /// The budgets and the keys of all that was ever gone from one, also when it came back.
+    pub was_gone: BTreeSet<(String, String)>,
     /// Which version each change was made on that went to a queue, by its key.
     pub made_on: BTreeMap<String, u64>,
 }
@@ -282,6 +284,13 @@ impl Made {
 }
 
 impl Ledger {
+    pub fn is_gone(&mut self, all: impl IntoIterator<Item = Gone>) {
+        for one in all {
+            self.was_gone.insert((one.budget.clone(), one.key.clone()));
+            self.gone.push(one);
+        }
+    }
+
     /// Holds what everyone was told against a budget in the end.
     pub fn holds(&self, end: &Final<'_>, machines: &[Option<Knows>]) -> Result<(), Failure> {
         let by_key: BTreeMap<_, _> = (end.log.iter())
@@ -322,8 +331,8 @@ impl Ledger {
 
     /// R13: a retry gets the first answer. When a budget lost the change in between, it is a new one.
     fn is_told_the_same(&self, asked: &Asked, end: &Final<'_>) -> Result<(), Failure> {
-        let is_gone = |one: &Gone| one.key == asked.full && one.budget == end.budget;
-        if self.gone.iter().any(is_gone) {
+        let which = (end.budget.clone(), asked.full.clone());
+        if self.was_gone.contains(&which) {
             return Ok(());
         }
         let is_saved = |one: &&Sent| {

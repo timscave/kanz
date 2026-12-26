@@ -25,6 +25,8 @@ use crate::reach::{age, compare, end, newer};
 use crate::stop::{Stop, failed};
 use crate::{program, settings};
 
+/// Where systemd has a link to what starts with the computer, for the `WantedBy` of the unit.
+const STARTS_WITH: &str = "default.target.wants";
 /// The name of the unit. A test sets another one, so that it never touches the one of a person.
 const UNIT: &str = "kanz.service";
 const UNIT_OF_A_TEST: &str = "KANZ_SERVICE_NAME";
@@ -794,9 +796,10 @@ fn remove(place: &Place) -> Result<Value, Problem> {
     if unit.is_on() {
         systemctl(&["stop".as_ref(), kept.unit.as_ref()])?;
     }
-    // Takes the links away, also those to a file that is gone. It may be refused when there are none.
+    // Takes the link away that starts it. systemd 255 refuses that for a unit whose file is gone, and
+    // leaves the link.
     let disabled = systemctl(&["disable".as_ref(), kept.unit.as_ref()]);
-    if unit.loaded {
+    if unit.loaded && kept.file.exists() {
         disabled?;
     }
     let gone = |path: &Path| match std::fs::remove_file(path) {
@@ -806,6 +809,9 @@ fn remove(place: &Place) -> Result<Value, Problem> {
         )),
         _ => Ok(()),
     };
+    if let Some(units) = kept.file.parent() {
+        gone(&units.join(STARTS_WITH).join(&kept.unit))?;
+    }
     gone(&kept.file)?;
     systemctl(&["daemon-reload".as_ref()])?;
     // It is refused when the unit did not fail, which is as good.

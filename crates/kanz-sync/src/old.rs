@@ -87,7 +87,7 @@ pub(crate) fn of_none(trouble: Trouble) -> Heard {
     match trouble {
         Trouble::Unauthorized => Heard::Refuses,
         // It hears of the count before it looks at its disk, and says so once there is room.
-        Trouble::Full | Trouble::Silent => Heard::NotYet,
+        Trouble::Full | Trouble::Replaced | Trouble::Silent => Heard::NotYet,
     }
 }
 
@@ -97,5 +97,7 @@ pub(crate) async fn asks(around: Arc<dyn Around>, told: &ToTell) -> Result<Hello
         budget: Some((told.budget.clone(), told.count)),
         ..Says::default()
     };
-    client(around, &told.old.main)?.hello(&says, None).await
+    client(around, &told.old.main)?
+        .hello(&says, None, None)
+        .await
 }

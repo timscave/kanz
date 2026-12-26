@@ -113,10 +113,11 @@ pub async fn promote(
     }
     let (hello, answers) = match &holds.follows {
         Some(follows) => match client(Arc::clone(&around), &follows.main) {
-            // The version that the machine had last (R42).
+            // Both versions that the machine had (R42).
             Ok(client) => {
-                let last = holds.last_known();
-                client.hello_of_anything(&says(&holds), last.as_ref()).await
+                let (last, known) = (holds.last.as_ref(), holds.last_known());
+                let says = says(&holds);
+                client.hello_of_anything(&says, last, known.as_ref()).await
             }
             Err(trouble) => (Err(trouble), false),
         },
@@ -233,6 +234,9 @@ fn not_here(commands: &Commands, holds: &Holds) -> Result<Problem, Problem> {
     )))
 }
 
+const NO_MAIN_SERVER: &str = "answers, and is not the main server any more. If another computer is, connect to \
+     that one instead";
+
 fn how_it_is(holds: &Holds, hello: &Result<Hello, Trouble>, answers: bool) -> There {
     let hello = match hello {
         Ok(hello) => hello,
@@ -250,6 +254,7 @@ fn how_it_is(holds: &Holds, hello: &Result<Hello, Trouble>, answers: bool) -> Th
                  or turn it off",
             );
         }
+        Err(Trouble::Replaced) => return There::Other(NO_MAIN_SERVER),
         Err(Trouble::Full) => {
             return There::Other(
                 "answers that its disk is full, so nobody knows what it has that is not here",
@@ -260,10 +265,7 @@ fn how_it_is(holds: &Holds, hello: &Result<Hello, Trouble>, answers: bool) -> Th
         return There::Other("answers, and has another budget");
     }
     if !hello.current || hello.replaced < count(holds) {
-        return There::Other(
-            "answers, and is not the main server any more. If another computer is, connect to that one \
-             instead",
-        );
+        return There::Other(NO_MAIN_SERVER);
     }
     if !hello.known || hello.format != DATA_FORMAT {
         return There::Other("answers, and has changes that this computer cannot get from it");

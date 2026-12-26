@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use kanz_commands::{restore, token_hash};
-use kanz_relay::Relay;
+use kanz_relay::{Does, Relay, Rule};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -79,6 +79,107 @@ fn a_main_server_with_another_history_needs_a_person() {
     let (_, answer) = copy.connect_with(&file, false);
     assert_eq!(answer["code"], "needs_choice", "{answer}");
     assert_eq!(copy.connect_with(&file, true).0, 200);
+    copy.is_like(&main);
+}
+
+/// R42: somebody puts back the `kanz.db` that this copy had before it joined again. It is of the history before,
+/// and earlier than the version that `queue.db` has of the one that came. The main server knows that one, and
+/// that is not enough.
+#[test]
+fn an_older_file_of_the_history_before_needs_a_person() {
+    let (mut main, mut copy) = (Pc::with_another(), Pc::empty());
+    let relay = copy.follow(&main);
+    let backup = main.file("before.db");
+    kanz_store::copy_file(&main.budget(), &backup).unwrap();
+    main.assign(5);
+    copy.gets_all_of(&main);
+    let older = copy.file("older.db");
+    kanz_store::copy_file(&copy.budget(), &older).unwrap();
+    main.stop();
+    restore(&main.budget(), &backup, main.clock.now()).unwrap();
+    main.start();
+    relay.leads_to(main.network());
+    for add in [7, 8, 9] {
+        main.assign(add);
+    }
+    let file = main.device_for(relay.address());
+    assert_eq!(copy.connect_with(&file, true).0, 200);
+    copy.is_like(&main);
+
+    copy.stop();
+    kanz_store::remove_whole(&copy.budget()).unwrap();
+    std::fs::rename(&older, copy.budget()).unwrap();
+    copy.start();
+    until("it is replaced", || {
+        copy.state() == "needs_attention replaced"
+    });
+    let (status, asked) = copy.connect_with(&file, false);
+    assert_eq!((status, &asked["code"]), (409, &json!("needs_choice")));
+    let (status, answer) = copy.connect_with(&file, true);
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(copy.sync_now()["state"], "connected");
+    copy.is_like(&main);
+    main.assign(1);
+    copy.gets_all_of(&main);
+}
+
+/// Hello says that all is well, and the log is refused. Whatever made the two differ, nobody may take it for
+/// silence: a person hears of it, and it goes on once both say the same.
+#[test]
+fn a_log_that_is_refused_as_replaced_is_no_silence() {
+    let (mut main, copy) = (Pc::with_another(), Pc::empty());
+    let relay = copy.follow(&main);
+    let backup = main.file("before.db");
+    kanz_store::copy_file(&main.budget(), &backup).unwrap();
+    main.assign(5);
+    copy.gets_all_of(&main);
+    relay.close();
+    main.stop();
+    let after = main.file("after.db");
+    kanz_store::copy_file(&main.budget(), &after).unwrap();
+    restore(&main.budget(), &backup, main.clock.now()).unwrap();
+    main.start();
+    let says_yes = Does::Says("\"known\":false", "\"known\":true ");
+    relay.set([Rule::always("/v1/copy/hello", says_yes)]);
+    relay.leads_to(main.network());
+    relay.open();
+    until("it is replaced", || {
+        copy.state() == "needs_attention replaced"
+    });
+    let logs = |relay: &Relay| asked_for(relay, "/v1/copy/log");
+    let before = logs(&relay);
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(logs(&relay), before, "it does not ask again and again");
+    assert_eq!(copy.sync_now()["reason"], "replaced");
+
+    main.stop();
+    restore(&main.budget(), &after, main.clock.now()).unwrap();
+    main.start();
+    relay.leads_to(main.network());
+    assert_eq!(copy.sync_now()["state"], "connected");
+    copy.is_like(&main);
+}
+
+/// The main server restored a backup after its hello and before it was asked for the file, so it refuses that.
+/// The next hello says the count of now, and nobody has to do anything.
+#[test]
+fn a_file_that_is_refused_once_is_asked_for_again() {
+    let (mut main, mut copy) = (Pc::with_another(), Pc::empty());
+    let relay = copy.follow(&main);
+    copy.is_like(&main);
+    copy.stop();
+    kanz_store::remove_whole(&copy.budget()).unwrap();
+    main.restores_itself();
+    let as_before = Does::Says("\"replaced\":1", "\"replaced\":0");
+    relay.set([Rule::once("/v1/copy/hello", as_before)]);
+    relay.leads_to(main.network());
+    copy.start();
+    until("it has the budget again", || {
+        let state = copy.state();
+        assert!(!state.starts_with("needs_attention"), "{state}");
+        state == "connected"
+    });
+    assert!(asked_for(&relay, "/v1/copy/file") >= 2);
     copy.is_like(&main);
 }
 

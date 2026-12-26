@@ -88,6 +88,9 @@ pub(crate) fn no_hello(trouble: Trouble) -> Problem {
             .next("Make a new one on the main server with `kanz devices add`."),
         Trouble::Full => Problem::new(Code::DiskFull, "The disk of the main server is full.")
             .next("Make room on the main server, then connect again."),
+        Trouble::Replaced => {
+            Problem::new(Code::Replaced, "The main server has just changed.").next("Connect again.")
+        }
     }
 }
 

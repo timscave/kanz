@@ -217,6 +217,8 @@ pub(crate) struct Follower<S> {
     /// Whether the budget came for nothing, for something on this machine. The main server makes the
     /// whole file for each one that asks, so it is asked again when somebody here says so.
     was_unable: bool,
+    /// Whether the log or the file was refused, though hello said that it fits.
+    was_refused: bool,
     alone: Alone,
     seen: watch::Sender<Seen>,
     waiting: Vec<oneshot::Sender<()>>,
@@ -273,6 +275,7 @@ pub(crate) const fn event_of(trouble: Trouble) -> Event {
     match trouble {
         Trouble::Unauthorized => Event::Unauthorized,
         Trouble::Full => Event::Full(Side::There),
+        Trouble::Replaced => Event::Unfit(Unfit::Replaced),
         Trouble::Silent => Event::Silent,
     }
 }
@@ -305,7 +308,11 @@ async fn greet<S: Server>(
     let hello = async {
         let main = &holds.follows.as_ref().ok_or(Trouble::Silent)?.main;
         client(around, main)?
-            .hello(&says(&holds), holds.last_known().as_ref())
+            .hello(
+                &says(&holds),
+                holds.last.as_ref(),
+                holds.last_known().as_ref(),
+            )
             .await
     };
     let hello = timeout(patience, hello)
@@ -358,6 +365,7 @@ impl<S: Server> Follower<S> {
             is_lost: false,
             came_again: None,
             was_unable: false,
+            was_refused: false,
             alone: Alone::default(),
             seen,
             waiting: Vec::new(),
@@ -515,6 +523,7 @@ impl<S: Server> Follower<S> {
         self.joined = joined;
         (self.kanz, self.broken, self.told) = (None, None, None);
         (self.empty, self.was_unable, self.came_again) = (0, false, None);
+        self.was_refused = false;
         // Nobody looked while this was a main server.
         self.slept = self.server.clock().slept();
         self.server.changed_its_role();
@@ -716,10 +725,17 @@ impl<S: Server> Follower<S> {
             Came::Greeted(greeted) => self.greeted(greeted).await,
             Came::Opened(Ok(log)) => {
                 self.hears();
-                self.cut = None;
+                (self.cut, self.was_refused) = (None, false);
                 self.doing = Doing::Log(Box::new(log));
                 self.empty += 1;
                 self.look_whether_done().await;
+            }
+            // It may have changed since hello, and then hello says how. When it says that all is well, and the log
+            // is refused again, only a person can help. Nobody may take that for silence.
+            Came::Opened(Err(Trouble::Replaced)) if !self.was_refused => {
+                self.was_refused = true;
+                self.hears();
+                self.greet_after_a_cut(Duration::ZERO);
             }
             Came::Opened(Err(trouble)) => self.raise(event_of(trouble)).await,
             Came::Downloaded(Ok(coming)) => self.replace(coming).await,
@@ -905,7 +921,7 @@ impl<S: Server> Follower<S> {
             Expected {
                 budget: there.hello.budget.clone(),
                 count: there.hello.replaced,
-                last: there.known.clone(),
+                had: there.last.iter().chain(&there.known).cloned().collect(),
             },
             self.alone.clone(),
         )));
@@ -914,6 +930,11 @@ impl<S: Server> Follower<S> {
 
     fn did_not_come(&mut self, failed: Failed) -> Event {
         match failed {
+            // It was another history or no main server since hello. The next hello says how it is now.
+            Failed::Trouble(Trouble::Replaced) if !self.was_refused => {
+                self.was_refused = true;
+                Event::Silent
+            }
             Failed::Trouble(trouble) => event_of(trouble),
             Failed::Damaged => self.broke(),
             Failed::Full => Event::Full(Side::Here),
@@ -1168,13 +1189,13 @@ impl<S: Server> Follower<S> {
             if !has_room {
                 return Err(join::full_here());
             }
-            let last = holds.last_known();
+            let (last, known) = (holds.last.as_ref(), holds.last_known());
             let mut asks = says(&holds);
             if join::is_a_main_server(&holds) {
                 // A higher count would stop the other one, before anybody chose between the two.
                 asks.budget = None;
             }
-            let hello = client.hello(&asks, last.as_ref()).await;
+            let hello = client.hello(&asks, last, known.as_ref()).await;
             let mut hello = hello.map_err(join::no_hello)?;
             let mut way = compare(&hello, &holds, &contents, input.replace)?;
             let is_the_same = holds.standing.budget.as_deref() == Some(&*hello.budget);
@@ -1184,7 +1205,7 @@ impl<S: Server> Follower<S> {
                     joins: true,
                     ..says(&holds)
                 };
-                let above = client.hello(&asks, last.as_ref()).await;
+                let above = client.hello(&asks, last, known.as_ref()).await;
                 hello = above.map_err(join::no_hello)?;
                 way = compare(&hello, &holds, &contents, input.replace)?;
             }
@@ -1210,10 +1231,11 @@ impl<S: Server> Follower<S> {
                 name: None,
                 joins: false,
             };
+            let had = holds.last.iter().chain(&known).cloned();
             let expected = Expected {
                 budget: hello.budget,
                 count: hello.replaced,
-                last: last.filter(|_| !of_another),
+                had: had.filter(|_| !of_another).collect(),
             };
             let coming = download(client, asks, path, expected, self.alone.clone()).await;
             let coming = coming.map_err(join::not_come)?;

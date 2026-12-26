@@ -358,6 +358,38 @@ fn goes_on_alone(goes: impl Fn(&Commands)) {
     assert_eq!((two.waits().queued, two.waits().conflicts), (0, 3));
 }
 
+/// R31, R44: a form was opened on an `offline.db` whose budget had more than the older file has. Its version stands
+/// for one that means nothing here, so it is compared with all that was done here.
+#[test]
+fn a_form_from_before_an_older_file_is_compared_from_the_beginning() {
+    let mut two = Two::new();
+    let older = two.path.with_file_name("older.db");
+    kanz_store::copy_file(&two.path, &older).unwrap();
+    let parking = two.transaction("Parking");
+    for amount in [21, 22, 23] {
+        two.there("assign", json!({"category": "Fun", "amount": amount}));
+    }
+    two.bring();
+    two.away();
+    let spent = json!({"amount": 3, "title": "Tea", "category": "Fun", "account": "Cash"});
+    let seen = two.makes("add_transaction", spent)["version"].clone();
+    two.here = None;
+    kanz_store::remove_whole(&two.path).unwrap();
+    std::fs::rename(&older, &two.path).unwrap();
+    two.start_again();
+    two.here().leave_main("Disconnected").unwrap();
+    two.makes(
+        "edit_transaction",
+        json!({"transaction": parking, "amount": 40}),
+    );
+    // Without the repair the form is good again now: this budget has a version with that number.
+    for amount in [31, 32, 33] {
+        two.makes("assign", json!({"category": "Fun", "amount": amount}));
+    }
+    let form = json!({"transaction": parking, "amount": 41, "based_on": seen});
+    assert_eq!(two.refuses("edit_transaction", form).code, Code::Stale);
+}
+
 /// R22, R49: somebody still has the temporary numbers after the main server gave the real ones.
 #[test]
 fn a_temporary_number_stands_for_the_same_record_later() {

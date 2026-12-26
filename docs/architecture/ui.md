@@ -28,7 +28,7 @@ opened.
 |---|---|
 | `/` | Home |
 | `/budget/:month?` | Budget, in a month written `2026-12` |
-| `/spending`, `/goals`, `/reports`, `/history` | the screens of those names |
+| `/spending`, `/goals`, `/reports`, `/history`, `/conflicts` | the screens of those names |
 | `/accounts/:id` | an account, or a loan |
 | `/settings/:section?` | Settings |
 
@@ -106,6 +106,13 @@ on the screen, and the page adds only those of Settings, which are in
   day.
 - Another state is shown once it has lasted a second. The words of the same state, another role and
   the answer to Sync now are shown at once.
+- The number of conflicts is shown at once. `list_conflicts` is an answer of the server: it is asked again
+  with each change, and with each `event: sync`, since a conflict can leave the list without a change.
+- `settle()` of the store keeps one side of a conflict. It sends the `version` of the list and the file that
+  were seen, one choice at a time, and is over once the new list is shown. So no button is pressed on a
+  list that is not true any more. The notice of it has `settles`. While that is there, Undo and Ctrl Z do what
+  its button does: Undo of all the `changes`, the last one first, or "Keep mine after all". Without a button
+  they do nothing.
 - A connect goes on when its form is closed, and is in the store until it ends: `Joining`. The form
   tells a refusal while it is open, and the notice does when it is not. What was asked goes with the
   form. A refused disconnect is told the same way.
@@ -167,6 +174,7 @@ const save = async () => {
 | `useStatus()` | the file, the connected apps, the limits, the last check and the backups. Asked each time it is shown |
 | `useAdmin()` | `run(name, input)` for what is about the file and the connected apps, under `/v1/admin`. It is not in History. A refusal is in the notice |
 | `useSync()` | how this computer follows its main server. Nothing until the server said so |
+| `useConflicts()` | the `list` of what was set aside, `settle(conflict, keep)`, `settling` while a choice is on its way, and `wasSettledHere(id)`, which tells a choice of this page from one that somebody else made |
 | `useMainServer()` | `syncNow`, `connectMain(file, replace)`, `disconnectMain(evenIfQueued)`, and `joining`: the connect that is under way or was refused. `chooseFile` is there only in the desktop window |
 | `useConnection()` | whether the server is there, and how many writes wait for it |
 
@@ -211,6 +219,11 @@ holds their words to the table in the plan. `?sync=revoked&queued=3&conflicts=2`
 one, and `&missing` leaves out the file of its budget. In the form, the name of the file says what comes of a connect: `/media/usb/laptop.kanz` works,
 `other.kanz` is of another budget, `changed.kanz` of the same one without what was changed here, `slow.kanz` takes 20 seconds, and `no-answer.kanz`, `revoked.kanz`
 and the other names in `REFUSALS` are refused.
+
+`mock/conflicts.ts` has the seven conflicts of the mocks. `?sync=connected&conflicts=7` lists them, and a
+larger number makes a long list. Keep mine makes the change with the rules, so its figures and its Undo
+are real. With `&takes=9000` it takes nine seconds, and with `&elsewhere=14` somebody else settles that one
+after a moment.
 
 To record one more, add the call to a file of your screen in `mock/calls/`, then write the answers:
 
@@ -282,13 +295,18 @@ typed is not.
 ### Home
 
 `/?open=cover-18` is what there is to do, with one thing open: `sort-` and a transaction, `cover-` or
-`fund-` and a category, `reconcile-` and an account.
+`fund-` and a category, `reconcile-` and an account, `conflict-` and a conflict.
 
 - `things.ts` puts the lists of `get_overview` in one, and remembers the place of what is open. When it
   is settled, by a person or by another writer, what comes next takes its place.
 - `ToSettle.tsx` has the forms, which are those of the other screens: Cover, Fund and Move money are
   Budget's, and the real balance is the one of an account.
 - The focus goes to the part beside the list when the button that was pressed goes away.
+- The conflicts come first. They are no part of the budget in the page, so `conflicts` of `to_do` is 0 there,
+  and the page counts them by `get_sync`. The part beside the list waits for them before it opens the first
+  thing. Ten are in the list, and "All of them" leads to their own screen.
+- A conflict that somebody else settled stays open and says so, as in the band of its screen. `ToChoose.tsx`
+  draws both states with the parts of that screen.
 
 ### Budget
 
@@ -367,6 +385,20 @@ letter by letter.
 - Undo in a line is out of the tab order, which would stop at thousands of them. From the keyboard,
   Enter opens the change, where the same button is.
 
+### Conflicts
+
+`?open=` is the conflict in the band. [DESIGN.md](../design/DESIGN.md#a-conflict) says what it shows.
+
+- `useOpenConflict.ts` holds what the person has in front of them. It compares what they read: another
+  sentence, figure or choice is a change, and "yesterday" in the place of "today" is none.
+- The band has a `key` of the conflict and of each time it was not what it had been. It is drawn anew
+  then, so the focus is on the band and never on a button that says something else by now.
+- One that was settled in this page gives its place to the next one. One that left by itself stays.
+- `Choice.tsx` has the two sides, for the band and for Home. A button that waits is `aria-disabled` and not
+  `disabled`: it keeps the focus.
+- The third column is for later changes. Below 1060 pixels they are under the two sides, and below 820 the
+  sides are under each other. The part beside the list of Home is narrower, and does so below 1160.
+
 ### Settings
 
 `/settings/:section?`. General has "Where the budget lives" (`MainServer.tsx`). `#main-server` in the
@@ -421,7 +453,8 @@ that compares it with the bank. The operations say the difference and what to do
 - `*.timing.test.tsx`: a keystroke in a select list, in a list of 30 000 lines, in the search of
   History, in the transaction form and in a form with a preview takes less than 16 ms. So does a step
   of the scroll of 30 000 transactions, and showing a write on a budget of five years, on Budget too.
-  Going to another screen and opening the band take less than 100 ms on the same budget. A read of
+  Going to another screen and opening the band take less than 100 ms on the same budget. Of 2 000 conflicts
+  only the lines in view are drawn, and one opens in less than 50 ms. A read of
   the page takes less than 5 ms. They run one at a time, with the loose bound unless
   `KANZ_REQUIRE_TIME_BUDGETS=1`.
 - `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and

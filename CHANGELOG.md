@@ -28,6 +28,8 @@ Every release, newest first. The notes are for the person who uses the app.
 - **The same in the app.** On a copy, a line above Settings says whether it is up to date, and what to do
   when something is asked. Settings has "Where the budget lives": there you connect with the file, sync
   now and disconnect. In History, "Queued" is beside each change that the main server does not have yet.
+  When both computers changed the same thing, "2 conflicts" is above Settings, and Home has them as the first
+  things to do. Each shows both sides, what each one leaves, and a button that keeps it.
 - **Your computers need not be updated at the same time.** Two versions of Kanz that do not understand
   each other send nothing, and `kanz sync status` says on which computer to update it. What waits is
   sent by itself once both are updated.

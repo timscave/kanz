@@ -155,6 +155,9 @@ of the parts above and add none.
 - Where the other side did nothing, "The budget as it is, without this change." is in its place.
 - "Later changes that need it" names each one, with its `then` under it: what becomes of it after
   each choice.
+- Keep mine asks the main server and can take 10 seconds. The button says "Keeping mine" meanwhile, and no
+  button takes a second press. After a moment the line under the title says "Waiting for the main server.
+  This can take a few seconds."
 - When `choices` has no `mine`, `cannot_keep` is in the place of the button, and the title and the
   line under it say why and what to do. The page never leaves a button out without that sentence.
 - After a choice the conflict that takes its place in the list opens, as on Home. When it was the
@@ -184,7 +187,7 @@ of the parts above and add none.
 | After a choice | The band of the next conflict has the focus, and none of its buttons, so a second Enter settles nothing. After the last one the focus is on the title of the page |
 | It was settled elsewhere, or has changed | The band has the focus, and the sentence is read out. The focus never stays on a button, so Enter settles nothing that was not read |
 | The notice | Tab from the end of the page reaches Undo or "Keep mine after all". Ctrl Z does the same |
-| On Home | Up and Down in the list, Enter, then Tab: Keep mine, Keep theirs. After a choice the focus is on the next thing to do |
+| On Home | Up and Down in the list, Enter, then Tab: Keep mine, Keep theirs. After a choice the focus is on the next thing to do. Home has the first ten conflicts, and "All of them" |
 | Connect | The field has the focus. Tab: Choose the file, Connect, Cancel, Close. Enter in the field connects. After a refusal the focus is in the field again, and the line under it is read out |
 | Replace the budget here | The band has the focus, and no button. Tab: Keep this one, Replace the budget here, Close |
 | Disconnect | The same: Tab: Disconnect, Cancel, Close |

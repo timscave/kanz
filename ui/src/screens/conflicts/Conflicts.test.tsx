@@ -255,6 +255,27 @@ test("a refused Keep mine leaves the conflict, with the refusal in the notice", 
   expect(list().getAllByRole("button")).toHaveLength(7);
 });
 
+test("one that comes back after Keep mine is settled anew, or says that somebody else did", async () => {
+  const { server, user, settledElsewhere } = await open(7, "/conflicts?open=16");
+  const [groceries] = server.follows.conflicts.filter((one) => one.conflict === 16);
+  if (!groceries) throw new Error("There is no conflict 16.");
+  const comesBack = async () => {
+    await act(() => server.follows.lists([groceries, ...server.follows.conflicts]));
+    await user.click(await waitFor(() => line(/^Changed what is assigned to Groceries/)));
+    await waitFor(() => expect(band().textContent).toContain(groceries.mine.did));
+  };
+  await user.click(await waitFor(() => button("Keep mine")));
+  await waitFor(() => expect(server.follows.conflicts).toHaveLength(6));
+  await comesBack();
+  const sent = vi.spyOn(server, "call");
+  await user.click(button("Keep theirs"));
+  await screen.findByText("Kept theirs. 1 change was left out.");
+  expect(sent.mock.calls.filter(([name]) => name === "settle_conflict")).toHaveLength(1);
+  await comesBack();
+  await settledElsewhere(16);
+  await titled("This conflict was settled elsewhere.");
+});
+
 test("closing it goes back to its line", async () => {
   const { user, router } = await open();
   await user.click(await waitFor(() => line(/^Changed −84\.00/)));

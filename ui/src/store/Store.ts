@@ -2,6 +2,7 @@ import type {
   Admin,
   Amount,
   Conflict,
+  ConflictList,
   Keep,
   Problem,
   Reads,
@@ -271,7 +272,10 @@ export class Store {
     this.#answers = new Answers(rules);
     this.#server = server;
     this.#looks = new Looks(
-      () => this.#tell(),
+      () => {
+        this.#cameBack();
+        this.#tell();
+      },
       (opened) => this.#heard(opened),
     );
     this.#status = this.#load(loaded);
@@ -658,6 +662,17 @@ export class Store {
   readonly settling = (): Settling | undefined => this.#settling;
   readonly wasSettledHere = (conflict: number): boolean => this.#settled.has(conflict);
 
+  /**
+   * One that was kept while the main server was away comes back under its number when somebody else
+   * changed the same thing there (R25, R31). It is to be settled anew then. A list that was asked for
+   * before the choice says nothing about it.
+   */
+  #cameBack() {
+    const { data, waiting } = this.#looks.get(CONFLICTS);
+    if (this.#settled.size === 0 || this.#settling || waiting || !data) return;
+    for (const { conflict } of (data as ConflictList).conflicts) this.#settled.delete(conflict);
+  }
+
   /** The stream says it when the number of conflicts changes, and what they are is asked then. */
   #hears(view: SyncView) {
     this.#syncing.heard(view);
@@ -706,6 +721,7 @@ export class Store {
     this.#heard(opened);
     await this.#looks.again(CONFLICTS);
     this.#settling = undefined;
+    this.#cameBack();
     this.#tell();
   };
 

@@ -468,7 +468,16 @@ fn open_queue(dump: &str) -> (BTreeSet<String>, Vec<String>) {
     for row in read.unwrap() {
         let (id, state): (Id, String) = row.unwrap();
         states.insert(state);
-        rows.push(here.machine().queued(id).unwrap().unwrap());
+        let row = here.machine().queued(id).unwrap().unwrap();
+        // One of a kind that this version does not know is left out without a word.
+        let touches: Vec<Value> =
+            serde_json::from_str(&field(&sql, id, "touches").unwrap()).unwrap();
+        assert_eq!(
+            row.did.touches.len(),
+            touches.len(),
+            "a kind of record is not known any more: {touches:?}"
+        );
+        rows.push(row);
     }
     let every = ["conflict", "dropped", "queued", "saved", "sent"];
     assert_eq!(states, every.map(str::to_owned).into());

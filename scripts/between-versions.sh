@@ -36,6 +36,10 @@ older() {
   base=${KANZ_BASE:-$(git merge-base HEAD origin/develop)}
   # The first push of a branch has no commit before it.
   [[ $base =~ ^0+$ ]] && base=HEAD^
+  if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+    echo "The older version $base is not in this clone. Fetch it, or give another one in KANZ_BASE." >&2
+    return 1
+  fi
   if has_a_queue "$base"; then
     git rev-parse "$base^{commit}"
   fi

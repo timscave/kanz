@@ -332,7 +332,7 @@ fn insert(sql: &Connection, change: &Queued, state: RowState) -> Result<Id> {
 /// comes into it now, and this is its place.
 fn end(sql: &Connection, key: &str, version: u64, at: i64) -> Result<Option<Id>> {
     let update = format!(
-        "UPDATE queue SET state = iif(state IN ('sent', 'saved'), 'saved', 'dropped'),
+        "UPDATE queue SET state = iif(state IN ('sent', 'saved') OR was_sent, 'saved', 'dropped'),
              position = iif(state IN ('queued', 'sent'), position, {NEXT}),
              version = ?2, input = NULL, why = NULL, problem = NULL, waits_for = '[]', ended = ?3
          WHERE {IS_NEW} RETURNING id"
@@ -686,7 +686,8 @@ impl Machine {
 pub(crate) fn lose_the_numbers(sql: &Connection) -> Result<()> {
     sql.execute(
         "UPDATE queue SET state = iif(state = 'dropped', state, 'conflict'), why = 'unreadable',
-             problem = NULL, until = coalesce(until, (SELECT max(position) FROM queue))
+             problem = NULL, for_its_format = 0,
+             until = coalesce(until, (SELECT max(position) FROM queue))
          WHERE input IS NOT NULL",
         [],
     )?;

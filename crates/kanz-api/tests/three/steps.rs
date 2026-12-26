@@ -97,6 +97,8 @@ pub enum Block {
     Writing,
     /// Read who it is from `queue.db`.
     Reading,
+    /// Make an `offline.db`.
+    Offline,
 }
 
 /// Which change a main server cannot read any more.
@@ -418,6 +420,8 @@ fn steps_of_a_file() -> Vec<&'static str> {
         &kanz_store::STEPS_OF_A_CHANGE[..],
         &kanz_store::STEPS_OF_A_CHANGE[..],
         &kanz_store::STEPS_OF_A_COPY[..],
+        &kanz_store::STEPS_OFFLINE[..],
+        &kanz_store::STEPS_OFFLINE[..],
         &kanz_store::STEPS[..],
     ]
     .concat()
@@ -591,6 +595,7 @@ fn seldom(dice: &mut Dice) -> Step {
                 Some(Block::Coming),
                 Some(Block::Writing),
                 Some(Block::Reading),
+                Some(Block::Offline),
                 None,
             ]),
         },

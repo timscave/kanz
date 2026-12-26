@@ -112,7 +112,11 @@ on the screen, and the page adds only those of Settings, which are in
   were seen, one choice at a time, and is over once the new list is shown. So no button is pressed on a
   list that is not true any more. The notice of it has `settles`. While that is there, Undo and Ctrl Z do what
   its button does: Undo of all the `changes`, the last one first, or "Keep mine after all". Without a button
-  they do nothing.
+  they do nothing. The notice comes with the end of the choice, so its button works at once.
+- An answer that is lost may be of a choice that was made. The list is read again: when the conflict has left
+  it, the notice says that the choice may have been made, and "Keep mine after all" is there after theirs.
+- What was settled in this page is remembered until the list has it again. One that was kept while the main
+  server was away can come back under its number (R25, R31), and is a conflict like any other then.
 - A connect goes on when its form is closed, and is in the store until it ends: `Joining`. The form
   tells a refusal while it is open, and the notice does when it is not. What was asked goes with the
   form. A refused disconnect is told the same way.
@@ -304,8 +308,8 @@ typed is not.
   Budget's, and the real balance is the one of an account.
 - The focus goes to the part beside the list when the button that was pressed goes away.
 - The conflicts come first. They are no part of the budget in the page, so `conflicts` of `to_do` is 0 there,
-  and the page counts them by `get_sync`. The part beside the list waits for them before it opens the first
-  thing. Ten are in the list, and "All of them" leads to their own screen.
+  and the page counts them by `get_sync`. The part beside the list waits for `list_conflicts` before it opens
+  the first thing, on a main server too. Ten are in the list, and "All of them" leads to their own screen.
 - A conflict that somebody else settled stays open and says so, as in the band of its screen. `ToChoose.tsx`
   draws both states with the parts of that screen.
 
@@ -395,6 +399,10 @@ letter by letter.
 - The band has a `key` of the conflict and of each time it was not what it had been. It is drawn anew
   then, so the focus is on the band and never on a button that says something else by now.
 - One that was settled in this page gives its place to the next one. One that left by itself stays.
+- The next conflict has its buttons where those of the one before were. So a click of the pointer counts only
+  when it began once the button had been there for half a second: `parts/useMeant.ts`. On Home that holds for
+  the thing that comes after the last conflict too. The keyboard has no such wait, as the focus is on no
+  button then.
 - `Choice.tsx` has the two sides, for the band and for Home. A button that waits is `aria-disabled` and not
   `disabled`: it keeps the focus.
 - The third column is for later changes. Below 1060 pixels they are under the two sides, and below 820 the

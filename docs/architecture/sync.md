@@ -145,7 +145,7 @@ main server, also one that never heard of syncing.
     has the same budget, keeps its log.
   - *A copy* counts the file as missing and gets the budget again with no new start, also when the main
     server has nothing new. What somebody put there is kept in `backups/`, as in step 5. `get_sync` answers
-    the whole time.
+    the whole time. A change that meets it waits, as with a damaged file below.
   - *A main server* has nobody to ask, and nobody can know whether the file was meant. So it does not open
     it. Whatever needs the budget gets 503 with the code `no_budget`, what happened and what to do, until
     Kanz starts again. A copy of it is `offline` meanwhile. `kanz backups restore` is the way that also

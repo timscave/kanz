@@ -270,25 +270,30 @@ mod tests {
     }
 
     /// A commit takes as long as the disk does, and is in the log alone. So whoever writes to the file
-    /// then is somebody else.
+    /// then is somebody else. A long log is not put into the file after that.
     #[test]
     fn a_file_that_is_copied_there_within_a_commit_is_noticed() {
-        let folder = tempfile::tempdir().unwrap();
-        let [path, other] = ["kanz.db", "other.db"].map(|name| folder.path().join(name));
-        let mut store = Store::open(&path).unwrap();
-        copy_file(&path, &other).unwrap();
-        store.set_replaced(1).unwrap();
-        let there = fs::read(&other).unwrap();
-        let to = path.clone();
-        within_the_commit(&mut store, move || {
-            fs::copy(&other, &to).unwrap();
-        });
-        store.set_replaced(2).unwrap();
-        assert_eq!(store.place().look(), Found::Written);
-        assert!(store.set_replaced(3).is_err());
-        drop(store);
-        assert!(fs::read(&path).unwrap() == there);
-        assert_eq!(Store::open(&path).unwrap().replaced(), 0);
+        for pages in [1, LONG] {
+            let folder = tempfile::tempdir().unwrap();
+            let [path, other] = ["kanz.db", "other.db"].map(|name| folder.path().join(name));
+            let mut store = Store::open(&path).unwrap();
+            copy_file(&path, &other).unwrap();
+            store.set_replaced(1).unwrap();
+            let there = fs::read(&other).unwrap();
+            let to = path.clone();
+            within_the_commit(&mut store, move || {
+                fs::copy(&other, &to).unwrap();
+            });
+            let length = pages * 4096;
+            let writes = format!("CREATE TABLE more AS SELECT randomblob({length})");
+            store.connection.execute_batch(&writes).unwrap();
+            assert_eq!(store.place().look(), Found::Written, "{pages}");
+            assert!(fs::read(&path).unwrap() == there, "{pages}");
+            assert!(store.set_replaced(3).is_err());
+            drop(store);
+            assert!(fs::read(&path).unwrap() == there, "{pages}");
+            assert_eq!(Store::open(&path).unwrap().replaced(), 0);
+        }
     }
 
     /// The commit was let through, and is in the log when the file goes. Somebody reads for longer than

@@ -138,7 +138,8 @@ fn last(version: Option<&str>, stamp: Option<&str>) -> Result<Option<Last>, Prob
     }
 }
 
-/// `GET /v1/copy/hello?version=849&stamp=9d41…`
+/// `GET /v1/copy/hello?version=849&stamp=9d41…`, and `&known=851&known_stamp=77b0…` from a copy whose budget file
+/// is older than what it had.
 pub(crate) async fn hello(
     Extract(state): Extract<State>,
     Extension(file): Extension<Taken>,
@@ -146,11 +147,15 @@ pub(crate) async fn hello(
     RawQuery(query): RawQuery,
 ) -> Result<Response, Refusal> {
     let query = query.as_deref();
+    let known = last(field(query, "known"), field(query, "known_stamp"))?;
     let last = last(field(query, "version"), field(query, "stamp"))?;
     let says = says_at_least(&headers);
     let network = Arc::clone(&state.host.network);
     let hello = file
-        .run(move |commands| commands.hello(&says, last.as_ref(), || network.is_replaced()))
+        .run(move |commands| {
+            let had = last.as_ref().into_iter().chain(&known);
+            commands.hello(&says, had, || network.is_replaced())
+        })
         .await?;
     Ok(json(&hello)?)
 }
@@ -320,8 +325,7 @@ impl Follows {
     }
 }
 
-/// `GET /v1/copy/log?after=849&stamp=9d41…`, and `&known=851&known_stamp=77b0…` from a copy whose budget file
-/// is older than what it had.
+/// `GET /v1/copy/log?after=849&stamp=9d41…`, with `known` and `known_stamp` as for hello.
 pub(crate) async fn log(
     Extract(state): Extract<State>,
     Extension(taken): Extension<Taken>,
@@ -348,7 +352,7 @@ pub(crate) async fn log(
         },
     };
     taken
-        .run(move |commands| commands.may_follow(last.as_ref(), known.as_ref()))
+        .run(move |commands| commands.may_follow(last.as_ref().into_iter().chain(&known)))
         .await?;
     let events = futures_util::stream::unfold(follows, Follows::next);
     Ok(Sse::new(events)

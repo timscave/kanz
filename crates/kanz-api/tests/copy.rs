@@ -17,7 +17,9 @@ use common::{Server, TOKEN, device, request};
 use flate2::read::GzDecoder;
 use jiff::tz::TimeZone;
 use kanz_commands::admin::admin;
-use kanz_commands::{Caller, Clock, Commands, DATA_FORMAT, Hello, Limits, Who, restore, sample};
+use kanz_commands::{
+    Caller, Clock, Commands, DATA_FORMAT, Hello, Limits, LogPart, Who, restore, sample,
+};
 use kanz_core::Id;
 use kanz_store::{FILE_VERSION, Logged, Store, open_reader, sending_file, whole_after};
 use rusqlite::Connection;
@@ -318,6 +320,21 @@ fn hello_says_who_this_is() {
     assert!(!known(&format!("?version={version}&stamp=another")));
     assert!(!known(&format!("?version={}&stamp={stamp}", version - 1)));
     assert!(!known(&format!("?version={}&stamp={stamp}", version + 1)));
+    // Of one whose budget file is older than what it had, both count.
+    let early = server.commands.log_after(1).unwrap();
+    let LogPart::Next(early) = early else {
+        panic!("{early:?}")
+    };
+    let early = &early[0];
+    let had = |stamp_there: &str, known_stamp: &str| {
+        let version_there = early.version;
+        known(&format!(
+            "?version={version_there}&stamp={stamp_there}&known={version}&known_stamp={known_stamp}"
+        ))
+    };
+    assert!(had(&early.stamp, &stamp));
+    assert!(!had(&early.stamp, "another"));
+    assert!(!had("another", &stamp));
     for odd in [
         "?version=5",
         "?stamp=x",

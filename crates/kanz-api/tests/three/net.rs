@@ -1173,11 +1173,9 @@ impl Greeted {
     /// As the files of the main server have it, for a copy that says whose budget it has and up to where.
     fn now(folder: &Path, request: &[u8]) -> Self {
         let text = String::from_utf8_lossy(request);
-        let stamp = text
-            .lines()
-            .next()
-            .and_then(|line| line.split("stamp=").nth(1));
-        let stamp = stamp.map(|stamp| stamp.split(['&', ' ']).next().unwrap().to_owned());
+        // One of its file, and one of the last version that it ever had when that is later (R42).
+        let asked = text.lines().next().unwrap_or_default();
+        let mut stamps = asked.split("stamp=").skip(1);
         let budget = text.lines().find_map(|line| {
             let (name, value) = line.split_once(':')?;
             name.eq_ignore_ascii_case("kanz-budget")
@@ -1189,7 +1187,10 @@ impl Greeted {
         Self {
             has_another: budget.is_some() && knows.budget != budget,
             is_over: knows.is_copy() || knows.seen > knows.replaced,
-            lacks_the_last: stamp.is_some_and(|stamp| !has_the_stamp(folder, &stamp)),
+            lacks_the_last: stamps.any(|stamp| {
+                let stamp = stamp.split(['&', ' ']).next().unwrap();
+                !has_the_stamp(folder, stamp)
+            }),
         }
     }
 }

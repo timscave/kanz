@@ -45,6 +45,12 @@ as_user() {
 }
 running() { as_user kanz service status --json | grep -q '"running": true'; }
 process() { as_user systemctl --user show kanz.service --property MainPID,ActiveEnterTimestampMonotonic; }
+# Says what was found when it is not what it has to be.
+is() {
+  [ "$2" = "$3" ] && return
+  printf '%s: found this\n%s\nand not this\n%s\n' "$1" "$2" "$3" >&2
+  return 1
+}
 
 until_true docker exec "$name" loginctl enable-linger tester
 until_true as_user systemctl --user show-environment
@@ -76,8 +82,11 @@ as_user rm /home/tester/.config/systemd/user/kanz.service
 as_user systemctl --user daemon-reload
 running
 as_user kanz service remove
-[ -z "$(as_user find /home/tester/.config/systemd -name 'kanz*')" ]
-process | grep -qx 'MainPID=0'
-[ "$(as_user kanz log --json)" = "$before" ]
-as_user test -f /home/tester/.local/share/kanz/kanz.toml
+echo "systemd says right after it: $(process | paste -sd' ')"
+is "what is left of the service" "$(as_user find /home/tester/.config/systemd -name 'kanz*' -ls)" ""
+no_process() { process | grep -x 'MainPID=0'; }
+until_true no_process
+is "the log" "$(as_user kanz log --json)" "$before"
+is "the settings" "$(as_user find /home/tester/.local/share/kanz -name kanz.toml)" \
+  /home/tester/.local/share/kanz/kanz.toml
 echo "service: started, answered, came back with the computer, and left the budget where it was"

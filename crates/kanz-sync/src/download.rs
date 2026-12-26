@@ -163,8 +163,9 @@ pub(crate) struct Expected {
     pub(crate) budget: String,
     /// The replacement count that it named.
     pub(crate) count: i64,
-    /// The last version that this machine had, of the same budget.
-    pub(crate) last: Option<Last>,
+    /// The versions that this machine had, of the same budget: the last one of its file, and a later one that it
+    /// knows of. The history is another one when the file that comes lacks one of them.
+    pub(crate) had: Vec<Last>,
 }
 
 /// Looks at a file that came whole: whose it is, and whether it adds up.
@@ -177,10 +178,10 @@ fn look(beside: Beside, expected: &Expected) -> Result<Coming, Failed> {
     if !store.check()?.problems.is_empty() || store.has_temporary_numbers()? {
         return Err(Failed::Damaged);
     }
-    let same_history = match &expected.last {
-        Some(last) => store.has(last)?,
-        None => false,
-    };
+    let mut same_history = !expected.had.is_empty();
+    for one in &expected.had {
+        same_history = same_history && store.has(one)?;
+    }
     let last = store.last()?;
     let identity = store.identity().to_owned();
     store.close()?;
@@ -430,7 +431,7 @@ mod tests {
         let expected = Expected {
             budget: "one".into(),
             count: 0,
-            last: None,
+            had: Vec::new(),
         };
         let budget = folder.path().join("kanz.db");
         let client = Client::new(crate::computer(), nobody, "token".into());
@@ -461,7 +462,7 @@ mod tests {
         let mut as_expected = Expected {
             budget: store.identity().to_owned(),
             count: 0,
-            last: store.last().unwrap(),
+            had: store.last().unwrap().into_iter().collect(),
         };
         store.close().unwrap();
         expected(&mut as_expected);
@@ -473,13 +474,20 @@ mod tests {
         let last = |came: &Coming| came.last.as_ref().unwrap().version;
         let all = came("", |_| {}).unwrap();
         assert!(all.same_history && last(&all) > 100);
-        let new = came("", |expected| expected.last = None).unwrap();
+        let new = came("", |expected| expected.had.clear()).unwrap();
         assert!(!new.same_history);
         // The version that this machine had is there, and is another one.
         let other = came("", |expected| {
-            expected.last.as_mut().unwrap().stamp = "another".into();
+            expected.had[0].stamp = "another".into();
         });
         assert!(!other.unwrap().same_history);
+        // One of the two is not enough.
+        let one = came("", |expected| {
+            let mut other = expected.had[0].clone();
+            other.stamp = "another".into();
+            expected.had.insert(0, other);
+        });
+        assert!(!one.unwrap().same_history);
         // It was replaced since that file was made, and nobody here has to know.
         assert!(came("", |expected| expected.count = 1).is_ok());
     }

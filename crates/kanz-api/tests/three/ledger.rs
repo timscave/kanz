@@ -3,11 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use kanz_core::{Change, Counts, Entity, Id};
+use kanz_core::{Change, Counts, Date, Entity, Id};
 use kanz_ops::Code;
 use kanz_store::{ApplicationKind, Logged, LoggedRow, Touch};
 use serde_json::Value;
 
+use crate::judge::Why;
 use crate::machine::{Answer, Knows, Row, Says};
 use crate::net::NAMES;
 
@@ -96,10 +97,27 @@ pub struct Sent {
     pub replaced: i64,
     /// Whether the budget on that machine had the change by then.
     pub had_it: bool,
+    pub is_copy: bool,
+    /// Whether it was a main server that another one had taken the place of.
+    pub was_replaced: bool,
+    /// The day it was there, and the day it was at the main server. Nothing when that one was off.
+    pub day: Date,
+    pub there: Option<Date>,
     /// What was told, and when.
     pub told: Option<(u32, Told)>,
     /// The whole answer.
     pub answer: Option<Value>,
+}
+
+impl Sent {
+    fn is_said(&self, what: &Told) -> bool {
+        self.told.as_ref().is_some_and(|(_, told)| told == what)
+    }
+}
+
+/// How many days are between two.
+fn days(one: Date, other: Date) -> i32 {
+    (one.days_since_epoch() - other.days_since_epoch()).abs()
 }
 
 /// A change that somebody asked for.
@@ -209,9 +227,7 @@ pub struct Ledger {
     /// The budgets and the keys of all that was ever gone from one, also when it came back.
     pub was_gone: BTreeSet<(String, String)>,
     /// The changes that were not made, and rightly.
-    pub judged: BTreeSet<String>,
-    /// Which budget was replaced by an older one, and when.
-    pub replaced: Vec<(String, u32)>,
+    pub judged: BTreeSet<(String, Why)>,
     /// Which version each change was made on that went to a queue, by its key.
     pub made_on: BTreeMap<String, u64>,
 }
@@ -313,7 +329,9 @@ impl Ledger {
             let one = by_key.get(&*asked.full).copied();
             self.is_as_told(asked, one, row, end)?;
             self.is_told_the_same(asked, end)?;
+            asked.is_made_by_no_other()?;
             if let Some(one) = one {
+                asked.keeps_its_day(one)?;
                 asked.is_of_its_history(end)?;
                 asked.means_the_same(one, &made, end)?;
                 asked.replaced_nothing_unseen(one, row, end)?;
@@ -417,16 +435,9 @@ impl Ledger {
         }
         if was_told(&Told::Queued) {
             let which = (end.budget.clone(), asked.full.clone());
-            let first = sent.iter().map(|one| one.at).min();
             let is_so = match row.map(Row::says) {
-                // Whoever says so was not believed.
-                Some(Says::Compared) => self.judged.contains(&asked.full),
+                Some(Says::NotMade(why)) => self.judged.contains(&(asked.full.clone(), why)),
                 Some(Says::WasThere) => self.was_gone.contains(&which),
-                Some(Says::OfAnotherHistory) => {
-                    let is_it =
-                        |(budget, at): &(String, u32)| *budget == end.budget && Some(*at) > first;
-                    self.replaced.iter().any(is_it)
-                }
                 Some(Says::Waits) | None => false,
             };
             if !is_so {
@@ -455,6 +466,33 @@ impl Asked {
     pub fn number_in(&self, place: &str) -> Option<Id> {
         let one = self.means.iter().find(|one| one.place == place);
         one.map(|one| one.number)
+    }
+
+    /// R41: a main server that was told of a higher count makes no change any more.
+    fn is_made_by_no_other(&self) -> Result<(), Failure> {
+        let is_it = |one: &&Sent| one.was_replaced && !one.had_it && one.is_said(&Told::Saved);
+        if self.sent.iter().any(|one| is_it(&one)) {
+            let what = format!("{self} was saved by a main server that was replaced");
+            return Err(Failure::of("one that was replaced makes nothing", what));
+        }
+        Ok(())
+    }
+
+    /// R19: a change keeps the day it was made on. One that would be wrong at the main server gets the
+    /// day of that one.
+    fn keeps_its_day(&self, one: &Logged) -> Result<(), Failure> {
+        let Some(made_on) = one.made_on else {
+            return Ok(());
+        };
+        let is_far = |one: &Sent| one.there.is_none_or(|there| days(one.day, there) > 2);
+        // The day may have changed while it was on its way, and a retry may be the one that was made.
+        let may_be = |one: &Sent| made_on == one.day || made_on == one.day.plus_days(1).unwrap();
+        if self.sent.iter().any(|one| is_far(one) || may_be(one)) {
+            return Ok(());
+        }
+        let on: Vec<_> = self.sent.iter().map(|one| one.day).collect();
+        let what = format!("{self} was made on {on:?}, and the budget says on {made_on}");
+        Err(Failure::of("a change keeps its day", what))
     }
 
     /// R49: a form of another history makes nothing, not even what only adds.

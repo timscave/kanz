@@ -621,7 +621,7 @@ fn some_that_meet(dice: &mut Dice) -> Vec<Step> {
                 };
                 (0..3).map(one).collect()
             };
-            let looks = Step::LookAlong { on, times: 8 };
+            let looks = Step::LookAlong { on, times: 24 };
             let joins = Step::Connect {
                 on,
                 to: dice.one_of(&[MAIN, OTHER, OTHER]),

@@ -10,6 +10,7 @@
 //! | `KANZ_LONG=1` | 10 000 runs |
 //! | `KANZ_SEED=17` | Only this one, with all that happened in it |
 //! | `KANZ_FIRST=5000` | Begins with this one |
+//! | `KANZ_GOES=60` | How often a run is held against the first one with its number, in place of once |
 //! | `KANZ_WITHOUT=Key` | Leaves a rule out, one of `broken::Without`, and so has to fail |
 
 #![cfg(debug_assertions)]
@@ -30,8 +31,16 @@ mod steps;
 mod stories;
 mod world;
 
-use runs::{How, LONG, apart, many, number};
+use runs::{All, How, LONG, apart, many, number};
 use steps::{at_once, steps};
+
+/// Holds the moves between the states against the table in `sync.md`, and says how often each was taken.
+fn is_the_table(all: &All) -> moves::Count {
+    let count = moves::count(&all.reached.moves);
+    print!("{}", count.text);
+    assert!(count.wrong.is_empty(), "no such move: {:?}", count.wrong);
+    count
+}
 
 #[test]
 fn three_servers_have_the_same_in_the_end() {
@@ -42,9 +51,7 @@ fn three_servers_have_the_same_in_the_end() {
     let Some(all) = many(200, &|seed| (steps(seed), how(seed))) else {
         return;
     };
-    let count = moves::count(&all.reached.moves);
-    print!("{}", count.text);
-    assert!(count.wrong.is_empty(), "no such move: {:?}", count.wrong);
+    let count = is_the_table(&all);
     // Some are rare, so only many runs come to all of them.
     if all.runs >= LONG {
         assert!(count.missing.is_empty(), "never: {:?}", count.missing);
@@ -58,6 +65,7 @@ fn one_copy_goes_on_in_any_order() {
     let Some(all) = many(100, &|seed| (at_once(seed), How::in_any_order(seed))) else {
         return;
     };
+    is_the_table(&all);
     let mut never = net::MEETS.to_vec();
     never.retain(|one| !all.reached.meets.contains_key(one));
     assert!(all.runs < 100 || never.is_empty(), "never: {never:?}");
@@ -67,9 +75,11 @@ fn one_copy_goes_on_in_any_order() {
 #[test]
 fn a_run_goes_the_same_way_each_time() {
     let runs = number("KANZ_RUNS").unwrap_or(10);
+    let first = number("KANZ_FIRST").unwrap_or(0);
+    let seeds = first..first + runs;
     let all = [
-        apart(0..runs, &|seed| (steps(seed), How::default())),
-        apart(0..runs, &|seed| (at_once(seed), How::in_any_order(seed))),
+        apart(seeds.clone(), &|seed| (steps(seed), How::default())),
+        apart(seeds, &|seed| (at_once(seed), How::in_any_order(seed))),
     ]
     .concat();
     assert!(

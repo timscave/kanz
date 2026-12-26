@@ -119,6 +119,12 @@ pub struct World {
     joining: Vec<Joins>,
     /// What gives a copy a reason to call for a person, and when it was so.
     causes: Vec<(Cause, u32)>,
+    /// Whether the last backup that somebody wanted to restore was taken.
+    did_restore: [bool; MACHINES],
+    /// How often each copy lost its budget.
+    lost: [u32; MACHINES],
+    /// A person had to look, and nothing was wrong. It is said in the end, when nothing worse came of it.
+    false_alarm: Option<Failure>,
     /// When each machine got the token that it has.
     joined: [u32; MACHINES],
     /// The files with which a machine joins, and the backups that are brought somewhere.
@@ -194,6 +200,9 @@ impl World {
             joining: Vec::new(),
             causes: Vec::new(),
             joined: [0; MACHINES],
+            did_restore: [false; MACHINES],
+            lost: [0; MACHINES],
+            false_alarm: None,
             files: folder(),
             restoring: Default::default(),
             had_a_block: [false; MACHINES],
@@ -265,8 +274,11 @@ impl World {
     /// Looks at what the machines said by themselves since the last step: that a change is not to be made,
     /// and that a person has to do something.
     fn judges(&mut self) -> Result<(), Failure> {
-        let (ended, by_main) = self.net.ended();
-        self.ledger.judged.extend(by_main);
+        let (ended, settled) = self.net.ended();
+        for (key, why) in settled {
+            self.net.is_true(format!("a change is not made, {why:?}"));
+            self.ledger.judged.insert((key, why));
+        }
         for one in ended {
             let asked = self.ledger.asked.iter().find(|asked| asked.full == one.key);
             let asked = asked.unwrap_or_else(|| panic!("nobody asked for {}", one.key));
@@ -274,7 +286,9 @@ impl World {
                 let what = format!("{asked} {wrong}, as {} has it", NAMES[one.who]);
                 return Err(Failure::of("what is not made is not to be made", what));
             }
-            self.ledger.judged.insert(one.key);
+            self.net
+                .is_true(format!("a change is not made, {:?}", one.why));
+            self.ledger.judged.insert((one.key, one.why));
         }
         for alarm in self.net.alarms() {
             let main = (0..MACHINES).find(|who| alarm.main == Some(address(*who)));
@@ -292,7 +306,11 @@ impl World {
                 Reason::Revoked => {
                     was(&|cause| cause == Cause::Revoked(alarm.who) || is_new(cause))
                 }
-                Reason::Replaced => was(&|cause| is_restored(cause) || is_new(cause)),
+                Reason::Replaced => {
+                    let knows = main.and_then(|main| self.machines[main].knows());
+                    let is_over = knows.is_some_and(|knows| knows.seen > knows.replaced);
+                    is_over || was(&|cause| is_restored(cause) || is_new(cause))
+                }
                 // No main server here ever gets another budget.
                 Reason::OtherBudget | Reason::OtherFormat(_) => false,
                 _ => true,
@@ -300,8 +318,12 @@ impl World {
             if !is_true {
                 let who = NAMES[alarm.who];
                 let what = format!("{who} says {:?}, and nothing of it is so", alarm.reason);
-                return Err(Failure::of("nobody is called for nothing", what));
+                let failure = Failure::of("nobody is called for nothing", what);
+                self.false_alarm.get_or_insert(failure);
+                continue;
             }
+            self.net
+                .is_true(format!("a person has to look, {:?}", alarm.reason));
         }
         Ok(())
     }
@@ -346,6 +368,10 @@ impl World {
                     if let (Err(_), Some(bytes)) = (&restored, self.spoilt[who].take()) {
                         // Nobody is left without a budget for good.
                         std::fs::write(self.machines[who].path(), bytes).unwrap();
+                    }
+                    self.did_restore[who] = restored.is_ok();
+                    if restored.is_ok() {
+                        self.net.is_done("a backup is restored");
                     }
                     let told = restored.map_err(|problem| problem.message);
                     self.net
@@ -404,6 +430,17 @@ impl World {
             self.left.push((who, budget.clone(), at));
         }
         let is_restored = before.by == By::Backup;
+        // R40: a restored backup is one more budget than all that the machine knew of.
+        let most = before.knows.replaced.max(before.knows.seen);
+        let is_the_same = after.name == before.knows.name && after.budget.as_ref() == Some(&budget);
+        if is_restored && self.did_restore[who] && is_the_same && after.replaced <= most {
+            let what = format!(
+                "{} knew of {most}, and has {} after a backup was restored",
+                NAMES[who], after.replaced
+            );
+            self.net
+                .fails(Failure::of("a restored backup is one more", what));
+        }
         if is_restored {
             let given = self.counts.entry(budget.clone()).or_default();
             *given = after.replaced.max(*given);
@@ -419,7 +456,10 @@ impl World {
             was_waiting: before.waiting.contains(key),
             is_restored,
         };
-        let rows = before.knows.queue.keys();
+        // What waits stays when a machine gets the same budget again. It goes with a budget that somebody
+        // left, and with a computer that is gone.
+        let is_left = after.budget.as_ref() != Some(&budget) || after.name != before.knows.name;
+        let rows = before.knows.queue.keys().filter(|_| is_left);
         let rows = rows.filter(|key| !after.queue.contains_key(*key));
         self.ledger.is_gone(rows.map(|key| gone(key, false)));
         if is_restored {
@@ -433,7 +473,6 @@ impl World {
                 at,
                 replaced: after.replaced,
             });
-            self.ledger.replaced.push((budget.clone(), at));
             self.ledger.back.extend(back);
         }
         // What a copy had is on its main server.
@@ -448,7 +487,9 @@ impl World {
                 let is_it = |one: &Sent| {
                     let was_answered = |(at, _): &(u32, Told)| *at < before.at;
                     let is_before = one.told.as_ref().is_some_and(was_answered);
-                    !is_before && one.budget == before.knows.budget
+                    let waits = matches!(one.told, Some((_, Told::Queued)));
+                    let stays = is_before || (waits && !is_left);
+                    !stays && one.budget == before.knows.budget
                 };
                 asked.who == who && asked.sent.iter().any(is_it)
             });
@@ -513,6 +554,7 @@ impl World {
         let asked = &mut self.ledger.asked[which];
         let budget = self.machines[asked.who].knows().map(|knows| knows.budget);
         let one = &asked.sent[sent];
+        let one_is_copy = one.is_copy;
         // It may have come back since.
         let was_left = |(who, budget, at): &(usize, String, u32)| {
             *who == asked.who && Some(budget) == one.budget.as_ref() && *at > one.at
@@ -522,6 +564,17 @@ impl World {
         if is_another && matches!(told, Told::Refused(Code::Stale, _)) {
             // It was on its way to a main server that this machine has left, and nobody can know.
             told = Told::Nothing;
+        }
+        if sent == 0 {
+            let who = match one_is_copy {
+                true => "a copy",
+                false => "a main server",
+            };
+            let word = match &told {
+                Told::Refused(code, _) => format!("refused, {code:?}"),
+                told => format!("{told:?}"),
+            };
+            self.net.is_told(format!("{who} says: {word}"));
         }
         let did = answer.map(|one| one.body["did"].clone());
         self.net.note(format!("{}: {told:?} {did:?}", asked.key));
@@ -617,7 +670,10 @@ impl World {
             } => self.restores(who, which, is_spoilt).await,
             Step::NewMain { from } => self.has_a_new_main(from).await,
             Step::Revoke { on } => self.revokes(on).await,
-            Step::Clock { who, days } => self.machines[who].is_wrong_by(days),
+            Step::Clock { who, days } => {
+                self.machines[who].is_wrong_by(days);
+                self.net.is_done("a clock is wrong");
+            }
         }
         Ok(())
     }
@@ -726,6 +782,12 @@ impl World {
             return Ok(());
         }
         self.writes += 1;
+        let day = machine.clock.now().today;
+        let main = (0..MACHINES).find(|who| knows.main == Some(address(*who)));
+        let there = main.map_or(Some(day), |who| {
+            let main = &self.machines[who];
+            main.runs().then(|| main.clock.now().today)
+        });
         let had_it = !asked.sent.is_empty() && machine.keys().contains(&asked.full);
         let opened = asked.says_it.then(|| asked.look.opened.clone());
         let answer = machine.asks(
@@ -744,6 +806,10 @@ impl World {
             history: knows.history,
             replaced: knows.replaced,
             had_it,
+            is_copy: knows.main.is_some(),
+            was_replaced: knows.main.is_none() && knows.seen > knows.replaced,
+            day,
+            there,
             told: None,
             answer: None,
         });
@@ -875,6 +941,7 @@ impl World {
                 if device["name"] == NAMES[on] && device["revoked"].is_null() {
                     let path = format!("/v1/admin/devices/{}", device["id"]);
                     machine.ask(Method::DELETE, &path, Value::Null).await;
+                    self.net.is_done("a device is revoked");
                 }
             }
         }
@@ -895,6 +962,8 @@ impl World {
             self.machines[on].stop().await;
         }
         self.net.note(format!("{} loses kanz.db", NAMES[on]));
+        self.net.is_done("a copy loses its budget");
+        self.lost[on] += 1;
         match how {
             Loss::Gone => kanz_store::remove_whole(&path).unwrap(),
             Loss::Spoilt { .. } => spoil(&path),
@@ -934,6 +1003,9 @@ impl World {
             return;
         }
         self.had_a_block[on] |= what.is_some();
+        if what.is_some() {
+            self.net.is_done("something is in the way of a machine");
+        }
         match what {
             None => {}
             Some(Block::Coming) if coming.exists() => {}
@@ -959,6 +1031,7 @@ impl World {
         let version = damage(&self.machines[who].path());
         self.net
             .note(format!("{} cannot read version {}", NAMES[who], version.0));
+        self.net.is_done("a main server cannot read a change");
         self.net.is_damaged(version);
     }
 
@@ -1031,6 +1104,7 @@ impl World {
         self.causes.push((Cause::IsNew(MAIN), self.tick()));
         self.is_about_to(MAIN, By::Backup);
         self.net.note("the main server is lost for good");
+        self.net.is_done("there is a new main server");
         self.machines[MAIN].kill();
         self.takes_the_killed();
         self.back[MAIN] = None;
@@ -1134,7 +1208,7 @@ impl World {
                 self.ledger.holds(&Final { budget, who, log }, &knows)?;
             }
         }
-        Ok(())
+        self.false_alarm.take().map_or(Ok(()), Err)
     }
 
     /// R40 to R42: a machine knows of no count for its budget that nobody ever gave. A main server that
@@ -1208,6 +1282,7 @@ impl World {
     async fn has_it_all(&mut self, on: usize, main: usize) -> Result<(), Failure> {
         let mut begun = Instant::now();
         let mut joins = 0;
+        let mut needs = None;
         loop {
             let sync = self.machines[on].get("/v1/sync").await.unwrap().body;
             self.judges()?;
@@ -1236,8 +1311,21 @@ impl World {
                 return Err(Failure::of("it ends", what));
             }
             if sync["state"] == "needs_attention" {
-                // What was wrong is repaired, and it says that somebody has to tell it.
-                self.syncs_now(on).await;
+                // What was wrong is repaired. It tries again every 30 seconds.
+                let since: &mut Instant = needs.get_or_insert_with(Instant::now);
+                if since.elapsed() > Duration::from_secs(40) {
+                    let reason = &sync["reason"];
+                    // A budget that was lost twice in a day is not asked for again, and neither is one that
+                    // was damaged there.
+                    let was_lost_again = reason == "unable" && self.lost[on] > 1;
+                    if !was_lost_again && reason != "damaged" {
+                        let what = format!("{} waits for somebody: {sync}", NAMES[on]);
+                        return Err(Failure::of("it tries again by itself", what));
+                    }
+                    self.syncs_now(on).await;
+                }
+            } else {
+                needs = None;
             }
             sleep(Duration::from_millis(300)).await;
         }

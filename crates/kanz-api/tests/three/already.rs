@@ -20,6 +20,13 @@ pub fn instead(asked: &Asked, sql: &Connection, this_month: &str) -> Option<Stri
         Counts::Uncategorised => false,
     };
     match asked.name {
+        // These add something each time.
+        "add_transaction" | "transfer" | "record_loan_payment" => Some("nothing new".to_owned()),
+        "assign" if !body["add"].is_null() => {
+            // Whatever is no number here is worked out to one, and never to nothing.
+            let is_nothing = body["add"].as_f64().is_some_and(|add| milli(add) == 0);
+            (!is_nothing).then(|| "nothing more".to_owned())
+        }
         "assign" => {
             let (category, amount) = (number("/category")?, body["amount"].as_f64()?);
             let month = body["month"].as_str().unwrap_or(this_month);

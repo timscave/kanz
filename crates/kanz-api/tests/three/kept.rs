@@ -6,7 +6,16 @@ use crate::steps::{Fate, Kind, Loss, MAIN, OTHER, Step, Way};
 
 /// Goes through some steps and says what went wrong, with all that happened. Gives what happened.
 fn holds(steps: Vec<Step>) -> String {
-    let ran = alone(steps, How::default());
+    goes_well(steps, How::default())
+}
+
+/// The same for steps of the second kind, in the order that was printed with them.
+fn holds_in_any_order(order: u64, steps: Vec<Step>) {
+    goes_well(steps, How::in_any_order(order));
+}
+
+fn goes_well(steps: Vec<Step>, how: How) -> String {
+    let ran = alone(steps, how);
     let trace = ran.trace.join("\n");
     if let Some(failure) = ran.failure {
         panic!("{trace}\n{}: {}", failure.rule, failure.what);
@@ -150,4 +159,26 @@ fn a_retry_is_told_that_its_first_try_waits() {
         steps.extend(end);
         holds(steps);
     }
+}
+
+/// A change is refused by the file that it came to, while another one is there already. It says nothing of
+/// which of the two is the newest.
+#[test]
+fn a_refusal_is_of_the_file_that_it_came_to() {
+    let joins = |to, beside| Step::Connect {
+        on: 1,
+        to,
+        replace: true,
+        beside,
+    };
+    holds_in_any_order(
+        187,
+        vec![
+            joins(OTHER, false),
+            write(1, "redo", &[], None),
+            Step::Stop { who: 1, back: 0 },
+            joins(MAIN, true),
+            write(1, "set_note", &[], Some(0)),
+        ],
+    );
 }

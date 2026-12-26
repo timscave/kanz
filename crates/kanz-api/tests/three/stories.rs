@@ -61,14 +61,11 @@ fn a_change_is_missing(dice: &mut Dice, on: usize) -> Vec<Step> {
 fn it_is_changed_while_it_joins(dice: &mut Dice, on: usize) -> Vec<Step> {
     let slow = Fate::Slow(dice.one_of(&[1, 10, 200]));
     let kind = dice.one_of(&[Kind::Hello, Kind::File]);
-    let mut all = vec![
-        Step::Disconnect {
-            on,
-            even_if_queued: true,
-            beside: false,
-        },
-        Step::LookAlong { on, times: 8 },
-    ];
+    let mut all = vec![Step::Disconnect {
+        on,
+        even_if_queued: true,
+        beside: false,
+    }];
     if dice.rarely(2) {
         all.push(some(dice, MAIN));
     }
@@ -168,13 +165,79 @@ fn its_disk_is_full(dice: &mut Dice, on: usize) -> Vec<Step> {
         kind: Kind::Hello,
         fate: Fate::Says(507),
     };
-    vec![
-        full.clone(),
-        full,
-        Step::Cut { on },
-        some(dice, on),
-        Step::Wait(40_000),
-    ]
+    let mut all = vec![full.clone(), full, Step::Cut { on }, some(dice, on)];
+    if dice.rarely(2) {
+        all.push(Step::Wait(40_000));
+    }
+    all
+}
+
+/// A change waits on a copy, and by the time it can go it does not fit any more: somebody else did the same,
+/// or something else in the same place (R24, R27).
+fn it_does_not_fit_any_more(dice: &mut Dice, on: usize) -> Vec<Step> {
+    let there = Waits::ToTheEnd;
+    let waits = dice.one_of(&[Waits::ToTheEnd, Waits::Until(30)]);
+    let last = dice.one_of(&[0, 1, 2]);
+    // The same roll in both leaves nothing to do.
+    let (mine, theirs) = (dice.one_of(&[0, 1]), dice.one_of(&[0, 1]));
+    let ((what, first), (other, second)) = match dice.below(4) {
+        0 => {
+            let assigns = |roll| vec![3, 0, roll, 0, last, 0];
+            (("assign", assigns(mine)), ("assign", assigns(theirs)))
+        }
+        1 => {
+            let is_in = |roll| vec![0, last, 0, last, 0, 0, roll];
+            (
+                ("set_category", is_in(mine)),
+                ("set_category", is_in(theirs)),
+            )
+        }
+        2 => (
+            ("edit_transaction", vec![0, last]),
+            ("delete_transaction", vec![0, last]),
+        ),
+        _ => (
+            ("delete_transaction", vec![0, last]),
+            ("delete_transaction", vec![0, last]),
+        ),
+    };
+    let mut all = is_held_up(dice, on);
+    all.push(write(dice, on, what, &first, waits));
+    all.push(write(dice, MAIN, other, &second, there));
+    all.push(Step::Way { on, way: Way::Open });
+    all.push(Step::Wait(dice.one_of(&[700, 6000])));
+    all
+}
+
+/// Two machines are the main server of one budget. A copy goes on alone and gets an older budget back, and
+/// the other copy tells the first main server of it (R41).
+fn another_takes_its_place(dice: &mut Dice, on: usize) -> Vec<Step> {
+    let other = COPIES[0] + COPIES[1] - on;
+    let joins = |to| Step::Connect {
+        on: other,
+        to,
+        replace: true,
+        beside: false,
+    };
+    let mut all = vec![
+        Step::BackUp { who: on },
+        Step::Disconnect {
+            on,
+            even_if_queued: true,
+            beside: false,
+        },
+        Step::Restore {
+            who: on,
+            which: 0,
+            is_spoilt: false,
+        },
+        joins(on),
+        joins(MAIN),
+    ];
+    all.push(some(dice, MAIN));
+    let last = dice.one_of(&[MAIN, other]);
+    all.push(some(dice, last));
+    all
 }
 
 /// Two machines put another amount in one place, and neither has seen what the other one did (R26).
@@ -207,13 +270,15 @@ fn two_change_one_place(dice: &mut Dice, on: usize) -> Vec<Step> {
 /// One of them, now and then with something else in the middle.
 pub fn story(dice: &mut Dice) -> Vec<Step> {
     let on = dice.one_of(&COPIES);
-    let all = match dice.below(10) {
+    let all = match dice.below(15) {
         0 => a_change_is_missing(dice, on),
         1 => it_is_changed_while_it_joins(dice, on),
         2 => one_of_several_is_split(dice, on),
         3 | 4 => it_goes_on_alone_with_what_was_sent(dice, on),
         5 => its_disk_is_full(dice, on),
         6 | 7 => two_change_one_place(dice, on),
+        8..=10 => it_does_not_fit_any_more(dice, on),
+        11 | 12 => another_takes_its_place(dice, on),
         _ => a_number_is_given_again(dice, on),
     };
     let mut with_more = Vec::new();

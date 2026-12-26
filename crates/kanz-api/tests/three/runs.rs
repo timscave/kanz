@@ -269,6 +269,9 @@ pub fn many(usual: u64, makes: Makes<'_>) -> Option<All> {
         adds(&mut all.reached.cut_at, &ran.reached.cut_at);
         adds(&mut all.reached.reasons, &ran.reached.reasons);
         adds(&mut all.reached.meets, &ran.reached.meets);
+        adds(&mut all.reached.judged, &ran.reached.judged);
+        adds(&mut all.reached.done, &ran.reached.done);
+        adds(&mut all.reached.told, &ran.reached.told);
         all.reached.connections += ran.reached.connections;
         all.failures.extend(failed);
     });
@@ -287,30 +290,48 @@ pub fn many(usual: u64, makes: Makes<'_>) -> Option<All> {
     for (what, many) in more.chain(&reached.reasons) {
         println!("{many:>8} {what}");
     }
+    for (what, many) in &reached.done {
+        println!("{many:>8} {what}");
+    }
+    for (what, many) in &reached.told {
+        println!("{many:>8} {what}");
+    }
     for (what, many) in &reached.meets {
         println!("{many:>8} at the same time: {what}");
+    }
+    for (what, many) in &reached.judged {
+        println!("{many:>8} looked at, and so: {what}");
     }
     assert!(all.failures.is_empty(), "\n{}", all.failures.join("\n"));
     Some(all)
 }
 
-/// Where two runs of the same steps go apart, for each seed where they do.
+/// Where the runs of the same steps go apart, for each seed where they do. Each goes twice, or once more
+/// than `KANZ_GOES` says.
 pub fn apart(seeds: Range<u64>, makes: Makes<'_>) -> Vec<String> {
     notes_the_panics();
     let all = Mutex::new(Vec::new());
     beside(seeds, |seed| {
         let (steps, how) = makes(seed);
-        let (first, second) = (run(&steps, how).trace, run(&steps, how).trace);
-        let longest = first.len().max(second.len());
-        let Some(at) = (0..longest).find(|at| first.get(*at) != second.get(*at)) else {
+        let goes = number("KANZ_GOES").unwrap_or(1);
+        let first = run(&steps, how).trace;
+        let others = (0..goes).map(|_| run(&steps, how).trace);
+        let others: Vec<_> = others.filter(|other| *other != first).collect();
+        let Some(second) = others.first() else {
             return;
         };
+        let longest = first.len().max(second.len());
+        let at = (0..longest).find(|at| first.get(*at) != second.get(*at));
+        let at = at.unwrap_or(longest);
         let around = |all: &[String]| {
             let end = (at + 3).min(all.len());
             all[at.saturating_sub(4).min(end)..end].join("\n")
         };
-        let (first, second) = (around(&first), around(&second));
-        let what = format!("seed {seed}, line {at}:\n{first}\nand then\n{second}\n");
+        let (first, second) = (around(&first), around(second));
+        let many = others.len();
+        let what = format!(
+            "seed {seed}, line {at}, {many} of {goes} times:\n{first}\nand then\n{second}\n"
+        );
         all.lock().unwrap().push(what);
     });
     all.into_inner().unwrap()

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use jiff::tz::TimeZone;
 use kanz_commands::{Caller, Clock, Commands, Limits};
-use kanz_core::Entity;
+use kanz_core::{Date, Entity};
 use kanz_ops::Code;
 use kanz_store::{LoggedRow, open_reader};
 use serde_json::{Value, json};
@@ -17,14 +17,63 @@ use crate::machine::log_of;
 use crate::net::folder;
 
 /// Why a change was not made.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Why {
     /// The budget was already as it would have left it (R27).
     NothingToDo,
     /// Somebody else changed what it replaces (R24).
     Changed,
     Refused,
+    /// The history that it was made for was replaced, so its numbers mean nothing any more (R44).
     Unreadable,
+}
+
+impl Why {
+    /// As a row has it.
+    pub fn of(why: Option<&str>) -> Self {
+        match why {
+            None => Self::NothingToDo,
+            Some("changed") => Self::Changed,
+            Some("refused") => Self::Refused,
+            Some(_) => Self::Unreadable,
+        }
+    }
+}
+
+/// Whether the budget that is about to take the place of the one of a machine has another history: it does
+/// not have the last version that the machine had.
+pub fn is_another_history(folder: &Path) -> bool {
+    let budget = folder.join("kanz.db");
+    let last = |path: &Path, says: &str| -> Option<String> {
+        let sql = open_reader(path).ok()?;
+        sql.query_row(says, [], |row| row.get(0)).ok()?
+    };
+    let stamp = match budget.exists() {
+        true => last(
+            &budget,
+            "SELECT stamp FROM applications ORDER BY version DESC LIMIT 1",
+        ),
+        false => None,
+    };
+    // Its file may be lost.
+    let stamp = stamp.or_else(|| last(&folder.join("queue.db"), "SELECT stamp FROM machine"));
+    let Some(stamp) = stamp else { return true };
+    let sql = open_reader(&kanz_store::new_file(&budget)).unwrap();
+    let has = "SELECT count(*) FROM applications WHERE stamp = ?1";
+    sql.query_row(has, [stamp], |row| row.get::<_, i64>(0))
+        .unwrap()
+        == 0
+}
+
+/// The changes that lost their numbers on a machine since somebody looked.
+pub fn without_numbers(folder: &Path, known: &mut BTreeSet<RowId>) -> Vec<String> {
+    let sql = open_reader(&folder.join("queue.db")).unwrap();
+    let says = "SELECT key, id FROM queue WHERE state = 'conflict' AND why = 'unreadable'";
+    let mut rows = sql.prepare(says).unwrap();
+    let rows = rows.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+    let rows = rows.unwrap().map(Result::unwrap);
+    let new = rows.filter(|one: &RowId| known.insert(one.clone()));
+    new.map(|(key, _)| key).collect()
 }
 
 /// A change that was not made, and the budget that it was compared with.
@@ -42,6 +91,8 @@ pub struct Ended {
     /// The changes that the same machine sent itself.
     own: BTreeSet<String>,
     made_at: i64,
+    /// The day it was at the main server that said so.
+    there: Option<Date>,
     budget: tempfile::TempDir,
 }
 
@@ -68,12 +119,7 @@ impl Ended {
         let rows = rows.query_map([], |row| {
             let (why, input): (Option<String>, Option<String>) = (row.get(2)?, row.get(5)?);
             let (based_on, touches): (i64, String) = (row.get(3)?, row.get(6)?);
-            let why = match why.as_deref() {
-                None => Why::NothingToDo,
-                Some("changed") => Why::Changed,
-                Some("refused") => Why::Refused,
-                Some(_) => Why::Unreadable,
-            };
+            let why = Why::of(why.as_deref());
             let input = input.map_or(Value::Null, |text| serde_json::from_str(&text).unwrap());
             let touches: Vec<Vec<Value>> = serde_json::from_str(&touches).unwrap();
             let id: i64 = row.get(0)?;
@@ -89,14 +135,14 @@ impl Ended {
                     touches: touches.iter().map(|one| named(one)).collect(),
                     own: own.clone(),
                     made_at: row.get(7)?,
+                    there: None,
                     budget: folder(),
                 },
             ))
         });
         let mut new = Vec::new();
         for (id, one) in rows.unwrap().map(Result::unwrap) {
-            // Those of a replaced history end all together, and no budget says anything of them.
-            if one.why != Why::Unreadable && known.insert((one.key.clone(), id)) {
+            if known.insert((one.key.clone(), id)) {
                 let budget = copied(&from.join("kanz.db"));
                 new.push(Self { budget, ..one });
             }
@@ -106,7 +152,13 @@ impl Ended {
 
     /// What a main server said of a change that came to it. Nothing when its budget is another one by
     /// now than the one that the change was compared with.
-    pub fn by_a_main_server(from: &Path, who: usize, body: &Value, code: Code) -> Option<Self> {
+    pub fn by_a_main_server(
+        from: &Path,
+        who: usize,
+        today: Date,
+        body: &Value,
+        code: Code,
+    ) -> Option<Self> {
         let (based_on, made_at) = (body["based_on"].as_u64()?, body["made_at"].as_i64()?);
         let budget = copied(&from.join("kanz.db"));
         let log = log_of(&budget.path().join("kanz.db"))?;
@@ -127,8 +179,23 @@ impl Ended {
             touches: BTreeSet::new(),
             own: BTreeSet::new(),
             made_at,
+            there: Some(today),
             budget,
         })
+    }
+
+    /// Whether it was made on a day that has not come yet at the main server, or before the budget began. Two
+    /// days apart are no wonder.
+    fn is_of_a_wrong_day(&self) -> bool {
+        let made_on: Option<Date> = self.made_on.parse().ok();
+        let (Some(there), Some(made_on)) = (self.there, made_on) else {
+            return false;
+        };
+        let sql = open_reader(&self.budget.path().join("kanz.db")).unwrap();
+        let began = "SELECT date(min(at), 'unixepoch') FROM applications";
+        let began: String = sql.query_row(began, [], |row| row.get(0)).unwrap();
+        let began: Date = began.parse().unwrap();
+        made_on > there.plus_days(2).unwrap() || began > made_on.plus_days(2).unwrap()
     }
 
     /// What is wrong about it.
@@ -159,6 +226,7 @@ impl Ended {
                         self.based_on, self.touches)
                 })
             }
+            Why::Refused if self.is_of_a_wrong_day() => None,
             Why::Refused => {
                 let clock = Clock::fixed(TimeZone::UTC, self.made_at);
                 let commands = Commands::open(&path, clock, Limits::default()).unwrap();

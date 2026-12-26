@@ -14,6 +14,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use kanz_api::ForDevices;
+use kanz_commands::Clock;
 use kanz_ops::Code;
 use kanz_sync::states::{Event, Reason, State};
 use kanz_sync::{Address, Around, Connects, Stream};
@@ -23,7 +24,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::broken::Without;
-use crate::judge::{Ended, RowId};
+use crate::judge::{Ended, RowId, Why, is_another_history, without_numbers};
 use crate::ledger::Failure;
 use crate::machine::{Answer, Knows};
 use crate::runs::How;
@@ -48,6 +49,7 @@ pub fn address(who: usize) -> String {
 pub struct Life {
     pub who: usize,
     folder: PathBuf,
+    clock: Arc<Clock>,
     is_over: AtomicBool,
     over: watch::Sender<bool>,
     /// Its connections, which have its budget open.
@@ -55,10 +57,11 @@ pub struct Life {
 }
 
 impl Life {
-    pub fn new(who: usize, folder: &Path) -> Arc<Self> {
+    pub fn new(who: usize, folder: &Path, clock: &Arc<Clock>) -> Arc<Self> {
         Arc::new(Self {
             who,
             folder: folder.to_owned(),
+            clock: Arc::clone(clock),
             is_over: AtomicBool::new(false),
             over: watch::Sender::new(false),
             tasks: Mutex::default(),
@@ -187,7 +190,9 @@ struct Inner {
     known: BTreeSet<RowId>,
     /// The changes that a main server refused, as their copy was told, and nobody has to look at again.
     by_main: BTreeSet<String>,
-    settled: BTreeSet<String>,
+    settled: BTreeSet<(String, Why)>,
+    /// Whether the budget that a machine is about to get has another history than the one it had.
+    takes_another: [bool; MACHINES],
     /// Each time that somebody was told to look after the main server.
     alarms: Vec<Alarm>,
     /// Who looks while a machine does something by itself, and how often still.
@@ -196,6 +201,12 @@ struct Inner {
     looking: Vec<JoinHandle<Option<Answer>>>,
     /// What went on at the same time.
     meets: BTreeMap<&'static str, u32>,
+    /// What the machines said by themselves and was found to be true.
+    judged: BTreeMap<String, u32>,
+    /// How often a step did what it says.
+    done: BTreeMap<&'static str, u32>,
+    /// The first answers.
+    told: BTreeMap<String, u32>,
     /// When the last of the late requests arrives.
     late: Option<Instant>,
     connections: u32,
@@ -280,6 +291,9 @@ pub struct Reached {
     pub cut_at: BTreeMap<String, u32>,
     pub reasons: BTreeMap<String, u32>,
     pub meets: BTreeMap<&'static str, u32>,
+    pub judged: BTreeMap<String, u32>,
+    pub done: BTreeMap<&'static str, u32>,
+    pub told: BTreeMap<String, u32>,
     pub connections: u32,
 }
 
@@ -503,6 +517,9 @@ impl Net {
             cut_at: inner.cut_at.clone(),
             reasons: inner.reasons.clone(),
             meets: inner.meets.clone(),
+            judged: inner.judged.clone(),
+            done: inner.done.clone(),
+            told: inner.told.clone(),
             connections: inner.connections,
         }
     }
@@ -546,11 +563,25 @@ impl Net {
 
     /// The changes that were not made since somebody asked, and the keys of those that a main server
     /// refused.
-    pub fn ended(&self) -> (Vec<Ended>, BTreeSet<String>) {
+    pub fn ended(&self) -> (Vec<Ended>, BTreeSet<(String, Why)>) {
         let mut inner = self.inner();
         let (ended, settled) = (&mut inner.ended, BTreeSet::new());
         let ended = std::mem::take(ended);
         (ended, std::mem::replace(&mut inner.settled, settled))
+    }
+
+    /// A step did what it says.
+    pub fn is_done(&self, what: &'static str) {
+        *self.inner().done.entry(what).or_default() += 1;
+    }
+
+    /// What somebody heard of a change that they asked for the first time.
+    pub fn is_told(&self, what: String) {
+        *self.inner().told.entry(what).or_default() += 1;
+    }
+
+    pub fn is_true(&self, what: String) {
+        *self.inner().judged.entry(what).or_default() += 1;
     }
 
     pub fn alarms(&self) -> Vec<Alarm> {
@@ -661,13 +692,32 @@ impl Net {
             inner.known = known;
             for one in ended {
                 match inner.by_main.remove(&one.key) {
-                    true => drop(inner.settled.insert(one.key)),
+                    true => drop(inner.settled.insert((one.key, one.why))),
                     false => inner.ended.push(one),
                 }
             }
         }
+        if step == "kanz.new.db is ready" {
+            let is_another = nobodys(|| is_another_history(&life.folder));
+            self.inner().takes_another[life.who] = is_another;
+        }
+        if step == "the replacement is decided" {
+            let mut inner = self.inner();
+            let without = without_numbers(&life.folder, &mut inner.known);
+            let is_right = inner.takes_another[life.who];
+            if let Some(key) = without.first().filter(|_| !is_right) {
+                let what =
+                    format!("{key} lost its numbers, and the budget that came has all of it");
+                inner
+                    .wrong
+                    .get_or_insert(Failure::of("what is not made is not to be made", what));
+            }
+            let settled = without.into_iter().map(|key| (key, Why::Unreadable));
+            inner.settled.extend(settled);
+        }
         if step == "the change of a device is saved" && self.inner().damages == Some(life.who) {
             self.note(format!("{} cannot read what it saved", NAMES[life.who]));
+            self.is_done("a main server cannot read a change");
             let damaged = damage(&life.folder.join("kanz.db"));
             let mut inner = self.inner();
             (inner.damages, inner.damaged) = (None, Some(damaged));
@@ -711,9 +761,10 @@ impl Net {
         let faults = &mut inner.lines[who].faults;
         let at = faults.iter().position(|(of, _)| *of == kind)?;
         let (_, fate) = faults.remove(at);
-        let name = format!("{fate:?}");
-        let name = name.split('(').next().unwrap();
-        *inner.faults.entry(format!("{kind:?} {name}")).or_default() += 1;
+        // An answer can be shorter than what these leave of it.
+        if !matches!(fate, Fate::CutAt(_) | Fate::SilentAt(_)) {
+            *inner.faults.entry(named(kind, fate)).or_default() += 1;
+        }
         Some(fate)
     }
 
@@ -747,7 +798,15 @@ impl Net {
             return None;
         }
         let body = body_of(request);
-        let ended = nobodys(|| Ended::by_a_main_server(&there.folder, there.who, &body, code));
+        let ended = nobodys(|| {
+            Ended::by_a_main_server(
+                &there.folder,
+                there.who,
+                there.clock.now().today,
+                &body,
+                code,
+            )
+        });
         self.inner().ended.extend(ended);
         body["idempotency_key"].as_str().map(str::to_owned)
     }
@@ -847,6 +906,12 @@ fn forget_what_waits(queue: &Path) {
     let sql = rusqlite::Connection::open(queue).unwrap();
     sql.execute("DELETE FROM queue WHERE state IN ('queued', 'sent')", [])
         .unwrap();
+}
+
+/// What happened to what.
+fn named(kind: Kind, fate: Fate) -> String {
+    let fate = format!("{fate:?}");
+    format!("{kind:?} {}", fate.split('(').next().unwrap())
 }
 
 /// What is in a request or in an answer. Nothing before it is whole.
@@ -1102,7 +1167,11 @@ impl Connection {
             if sent == read {
                 self.net.inner().by_main.extend(refused);
             } else {
-                if matches!(fate, Some(Fate::SilentAt(_))) {
+                let fate = fate.unwrap();
+                *(self.net.inner().faults)
+                    .entry(named(kind, fate))
+                    .or_default() += 1;
+                if matches!(fate, Fate::SilentAt(_)) {
                     // The main server does not know either.
                     self.is_silent(&mut asks).await;
                 }

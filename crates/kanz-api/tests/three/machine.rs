@@ -22,6 +22,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::judge::Why;
 use crate::net::{ByTurns, Computer, Life, Looker, NAMES, Net, What, as_one, folder};
 use crate::steps::{MAIN, OTHER};
 
@@ -190,22 +191,19 @@ pub struct Row {
 /// What a row says of a change that is not in the budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Says {
-    /// It was compared with the budget and not made.
-    Compared,
+    /// It was not made, and why.
+    NotMade(Why),
     /// It was in the budget once.
     WasThere,
-    /// The history that it was made for was replaced.
-    OfAnotherHistory,
     /// It is not over.
     Waits,
 }
 
 impl Row {
     pub fn says(&self) -> Says {
-        match (&*self.state, self.version, self.why.as_deref()) {
-            ("saved", None, _) | ("conflict", _, Some("changed" | "refused")) => Says::Compared,
-            ("saved", Some(_), _) | ("dropped", ..) => Says::WasThere,
-            ("conflict", _, Some("unreadable")) => Says::OfAnotherHistory,
+        match (&*self.state, self.version) {
+            ("saved", None) | ("conflict", _) => Says::NotMade(Why::of(self.why.as_deref())),
+            ("saved", Some(_)) | ("dropped", _) => Says::WasThere,
             _ => Says::Waits,
         }
     }
@@ -356,7 +354,7 @@ impl Machine {
     pub fn restores(&self, backup: &Path) -> Option<Result<(), Problem>> {
         assert!(self.running.is_none());
         self.looks_at_the_clock();
-        let life = Life::new(self.who, self.folder.path());
+        let life = Life::new(self.who, self.folder.path(), &self.clock);
         let now = self.clock.now();
         let restored = as_one(&life, || kanz_commands::restore(&self.path(), backup, now));
         (!life.is_over()).then(|| restored.map(drop))
@@ -398,7 +396,7 @@ impl Machine {
     pub async fn start(&mut self) {
         assert!(self.running.is_none());
         self.looks_at_the_clock();
-        let life = Life::new(self.who, self.folder.path());
+        let life = Life::new(self.who, self.folder.path(), &self.clock);
         self.net.note(format!("{} starts", self.name()));
         let commands = as_one(&life, || {
             let commands = Commands::open(&self.path(), Arc::clone(&self.clock), Limits::default());

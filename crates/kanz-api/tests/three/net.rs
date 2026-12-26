@@ -311,6 +311,8 @@ struct Inner {
     /// Which copy heard which day at its main server, each time that one said hello, and when. No time goes
     /// by in a run while the days do, so a copy cannot know better.
     heard_days: Vec<(usize, u32, Date)>,
+    /// The highest count that a main server gave each budget.
+    given: BTreeMap<String, i64>,
     /// How often a step did what it says.
     done: BTreeMap<&'static str, u32>,
     /// The first answers.
@@ -732,6 +734,11 @@ impl Net {
         self.inner().heard_days.clone()
     }
 
+    /// The highest count that a main server gave each budget so far (R40).
+    pub fn given(&self) -> BTreeMap<String, i64> {
+        self.inner().given.clone()
+    }
+
     /// A step did what it says.
     pub fn is_done(&self, what: &'static str) {
         *self.inner().done.entry(what).or_default() += 1;
@@ -891,6 +898,14 @@ impl Net {
             let mut inner = self.inner();
             inner.noted = noted;
             inner.known.retain(|(key, ..)| !anew.contains(key));
+        }
+        if step == "the count is in queue.db"
+            && let Some(knows) = Knows::read(&life.folder.join("queue.db"))
+            && let Some(budget) = knows.budget
+        {
+            let mut inner = self.inner();
+            let given = inner.given.entry(budget).or_default();
+            *given = knows.replaced.max(*given);
         }
         if step == "offline.db is copied" {
             life.makes_another.store(true, Ordering::Relaxed);
@@ -1093,13 +1108,15 @@ impl Net {
 
 /// The effect of the last change that has one cannot be read any more. Gives the version, and what was
 /// there.
+const SPOILT: &str = "{\"month";
+
 pub fn damage(path: &Path) -> (i64, String) {
     let sql = rusqlite::Connection::open(path).unwrap();
     let last = "SELECT version, effect FROM applications WHERE effect IS NOT NULL
          ORDER BY version DESC LIMIT 1";
     let last = sql.query_row(last, [], |row| Ok((row.get(0)?, row.get(1)?)));
     let last: (i64, String) = last.unwrap();
-    write_effect(&sql, last.0, "{\"month");
+    write_effect(&sql, last.0, SPOILT);
     last
 }
 
@@ -1107,6 +1124,16 @@ pub fn write_effect(sql: &rusqlite::Connection, version: i64, effect: &str) {
     let update = "UPDATE applications SET effect = ?1 WHERE version = ?2";
     let all = sql.execute(update, rusqlite::params![effect, version]);
     assert_eq!(all.unwrap(), 1);
+}
+
+/// Puts back what was there. The machine may have the budget of another one by now, where the version is something
+/// else and nothing is wrong with it.
+pub fn mend(sql: &rusqlite::Connection, version: i64, effect: &str) {
+    let is_it = "SELECT effect = ?2 FROM applications WHERE version = ?1";
+    let is_it = sql.query_row(is_it, rusqlite::params![version, SPOILT], |row| row.get(0));
+    if is_it.unwrap_or(false) {
+        write_effect(sql, version, effect);
+    }
 }
 
 /// The steps are known by their own text.

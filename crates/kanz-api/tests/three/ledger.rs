@@ -335,6 +335,8 @@ pub struct Ledger {
     pub was_gone: BTreeSet<(String, String)>,
     /// The changes that were not made, and rightly.
     pub judged: BTreeSet<(String, Why)>,
+    /// Who became a copy of a main server, and when.
+    pub joined: Vec<(usize, u32)>,
     /// See [`crate::net::Net::heard_days`].
     pub heard_days: Vec<(usize, u32, Date)>,
     /// Which version each change was made on that went to a queue, by its key.
@@ -594,6 +596,14 @@ impl Ledger {
             }
             let is_taken = |one: &&&Gone| one.is_restored && one.who == end.who;
             if let Some(taken) = gone.iter().filter(is_taken).max_by_key(|one| one.at) {
+                // The machine got the history of another one since, which had the change all the time.
+                let has_joined = |(who, at): &(usize, u32)| *who == end.who && *at > taken.at;
+                if self.joined.iter().any(has_joined) {
+                    holds_nothing(
+                        "what a backup took away, since the machine joined another one after it",
+                    );
+                    return Ok(());
+                }
                 let was_asked_again = sent.iter().any(|one| one.at > taken.at);
                 if !was_asked_again && !taken.was_waiting {
                     let what = format!("{asked} was taken away by a backup, and is there again");
@@ -880,7 +890,10 @@ impl Asked {
     /// Whether it was only ever asked for at a main server. That one makes it at once, and it is in no
     /// queue. The machine may be a copy when somebody asks again, and its budget has the change by then.
     fn was_in_no_queue(&self) -> bool {
-        self.sent.iter().all(|one| !one.is_copy || one.had_it)
+        // Somebody gave up before a copy had it in its queue, and asked again once that was the main server.
+        let is_made_at_once = |one: &Sent| !one.is_copy && !one.had_it && one.is_said(&Told::Saved);
+        let mut all = self.sent.iter();
+        all.clone().any(is_made_at_once) || all.all(|one| !one.is_copy || one.had_it)
     }
 
     /// The test itself knows which version a change was made on that went to a queue, and what was in front of
@@ -902,10 +915,6 @@ impl Asked {
         Err(Failure::of("the test knows what it was made on", what))
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "all of it is known of one change"
-    )]
     /// What its maker had not seen, whoever did it. Its row comes with whether that went with a budget that
     /// its machine left, or with the machine. `is_own` says of a change whether this machine sent it.
     fn replaced_nothing_unseen(

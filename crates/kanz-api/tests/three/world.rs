@@ -20,7 +20,7 @@ use crate::inputs::{Inputs, Seen};
 use crate::judge::{Ended, Why, shown_by, version_of};
 use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, days, named};
 use crate::machine::{Answer, Knows, Machine, has};
-use crate::net::{MADE_UP, NAMES, Net, address, damage, folder, write_effect};
+use crate::net::{MADE_UP, NAMES, Net, address, damage, folder, mend};
 use crate::runs::How;
 use crate::settles::Settlers;
 use crate::shown::{Lacks, lacks_nothing};
@@ -582,6 +582,7 @@ impl World {
         if let Some(answer) = answer.as_ref().filter(|answer| answer.status == 200) {
             if let Some(since) = one.since {
                 self.joined.push((one.on, since, answer.at));
+                self.ledger.joined.push((one.on, answer.at));
             }
             let lists = self.machines[one.on].lists();
             let new = lists.difference(&one.lists);
@@ -1266,7 +1267,7 @@ impl World {
     fn mends(&mut self, who: usize) {
         if let Some((version, effect)) = self.net.is_mended() {
             let sql = Connection::open(self.machines[who].path()).unwrap();
-            write_effect(&sql, version, &effect);
+            mend(&sql, version, &effect);
         }
     }
 
@@ -1525,11 +1526,9 @@ impl World {
     /// A main server gives its budget a higher count when a person makes it that, and when it stays that beside
     /// another one (R40).
     fn notes_the_counts(&mut self) {
-        for knows in self.machines.iter().filter_map(Machine::knows) {
-            if let Some(budget) = knows.budget.as_ref().filter(|_| !knows.is_copy()) {
-                let given = self.counts.entry(budget.clone()).or_default();
-                *given = knows.replaced.max(*given);
-            }
+        for (budget, count) in self.net.given() {
+            let given = self.counts.entry(budget).or_default();
+            *given = count.max(*given);
         }
     }
 
@@ -1563,16 +1562,17 @@ impl World {
             let machine = &self.machines[*who];
             let knows = machine.knows()?;
             let is_it = knows.budget.as_ref() == Some(&self.budget) && !machine.stamps().is_empty();
-            // One that was told of a higher count makes no change any more.
+            // One that was told of a higher count makes no change any more. When the machine that told it is gone, no
+            // other one has a count that it would follow (#253), so that one is made the main server again.
             let is_current = knows.is_copy() || knows.seen <= knows.replaced;
-            is_it.then_some((is_current, knows.seen, !knows.is_copy(), MACHINES - who))
+            is_it.then_some((knows.seen, is_current, !knows.is_copy(), MACHINES - who))
         };
         let best = self.all().filter(|who| count(who).is_some());
         let Some(main) = best.max_by_key(count) else {
             self.has_a_new_main(Brought::Budget).await;
             return MAIN;
         };
-        let (is_current, _, is_a_main, _) = count(&main).unwrap();
+        let (_, is_current, is_a_main, _) = count(&main).unwrap();
         if !(is_current && is_a_main) {
             self.net.is_done("a machine is promoted");
             self.machines[main].stop().await;

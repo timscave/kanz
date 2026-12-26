@@ -174,15 +174,43 @@ fn its_disk_is_full(dice: &mut Dice, on: usize) -> Vec<Step> {
     ]
 }
 
+/// Two machines put another amount in one place, and neither has seen what the other one did (R26).
+fn two_change_one_place(dice: &mut Dice, on: usize) -> Vec<Step> {
+    let other = dice.one_of(&[MAIN, COPIES[0] + COPIES[1] - on]);
+    let slow = |on, fate| Step::Fault {
+        on,
+        kind: Kind::Change,
+        fate,
+    };
+    let mut rolls = rolls(dice);
+    rolls[..2].copy_from_slice(&[3, 0]);
+    let mut assigns = |dice: &mut Dice, on, waits| {
+        rolls[2] = rolls[2].wrapping_add(1);
+        Step::Write {
+            on,
+            what: "assign",
+            rolls,
+            waits,
+            based_on: dice.rarely(2).then_some(0),
+        }
+    };
+    vec![
+        slow(on, Fate::Slow(dice.one_of(&[10, 200]))),
+        assigns(dice, on, Waits::Beside),
+        assigns(dice, other, Waits::ToTheEnd),
+    ]
+}
+
 /// One of them, now and then with something else in the middle.
 pub fn story(dice: &mut Dice) -> Vec<Step> {
     let on = dice.one_of(&COPIES);
-    let all = match dice.below(8) {
+    let all = match dice.below(10) {
         0 => a_change_is_missing(dice, on),
         1 => it_is_changed_while_it_joins(dice, on),
         2 => one_of_several_is_split(dice, on),
         3 | 4 => it_goes_on_alone_with_what_was_sent(dice, on),
         5 => its_disk_is_full(dice, on),
+        6 | 7 => two_change_one_place(dice, on),
         _ => a_number_is_given_again(dice, on),
     };
     let mut with_more = Vec::new();

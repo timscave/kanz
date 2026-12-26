@@ -565,18 +565,30 @@ pub fn at_once(seed: u64) -> Vec<Step> {
 /// Things that happen at the same time by chance only now and then.
 fn some_that_meet(dice: &mut Dice) -> Vec<Step> {
     let on = COPIES[0];
-    let what = match dice.rarely(3) {
-        true => dice.one_of(&operations()).name(),
-        // One takes the place of what the other one did.
-        false => dice.one_of(&["assign", "assign", "set_category", "set_note"]),
+    // Two of these touch one place. The roll that is named is for what they leave there.
+    let (what, left) = match dice.rarely(3) {
+        true => (dice.one_of(&operations()).name(), 2),
+        false => dice.one_of(&[
+            ("assign", 2),
+            ("assign", 2),
+            ("set_category", 6),
+            ("set_note", 0),
+        ]),
     };
-    let rolls = rolls(dice);
-    let write = |dice: &mut Dice, on| Step::Write {
-        on,
-        what,
-        rolls,
-        waits: Waits::Beside,
-        based_on: (!dice.rarely(3)).then_some(0),
+    let mut rolls = rolls(dice);
+    if what == "assign" {
+        // An amount that takes the place of the one before.
+        rolls[0] = 3;
+    }
+    let mut write = |dice: &mut Dice, on| {
+        rolls[left] = rolls[left].wrapping_add(1);
+        Step::Write {
+            on,
+            what,
+            rolls,
+            waits: Waits::Beside,
+            based_on: (!dice.rarely(3)).then_some(0),
+        }
     };
     let look = Step::Look { on };
     match dice.below(3) {
@@ -592,7 +604,7 @@ fn some_that_meet(dice: &mut Dice) -> Vec<Step> {
             ]
         }
         _ => {
-            let some = |dice: &mut Dice| -> Vec<_> {
+            let mut some = |dice: &mut Dice| -> Vec<_> {
                 let one = |_| match dice.below(4) {
                     0 | 1 => Step::Look { on },
                     2 => write(dice, on),

@@ -1557,7 +1557,8 @@ their queues.
 - A second kind of run has one copy. Its requests, retries, joins, the work on its files and the connection
   go on step by step, and what goes first is random. Nothing waits for ever, two changes at once
   see each other, a retry gets the first answer, and no answer is of a file that another one took the
-  place of. Swaps between `kanz.db` and `offline.db` come with
+  place of. It counts how often two changes, a retry and its first try, or a new file and somebody who
+  asks came at the same time, and 200 runs have to come to each of these. Swaps between `kanz.db` and `offline.db` come with
   [#119](https://github.com/timscave/kanz/issues/119).
 - A run goes the same way each time. Names, stamps, tokens and histories are random in it, and no order
   depends on them. A run that fails is made as short as it can be and printed, and one that found

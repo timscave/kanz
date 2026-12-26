@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::Path;
@@ -761,6 +761,51 @@ fn a_write_that_waits_is_not_made_once_its_sender_is_revoked() {
     }
 }
 
+/// A connection whose request was let in, and whose body is still to come: the server asks for the
+/// body only after it has looked at the token.
+fn let_in(server: &Server, from: Ipv4Addr, to: SocketAddr, head: &str) -> TcpStream {
+    let mut stream = server.connect(from, to);
+    let head = head.replacen("\r\n", "\r\nexpect: 100-continue\r\n", 1);
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut said = [0; 25];
+    stream.read_exact(&mut said).unwrap();
+    assert_eq!(&said, b"HTTP/1.1 100 Continue\r\n\r\n");
+    stream
+}
+
+/// Takes every place a device may have, with writes that wait for the budget. There are 8 and nine
+/// ask at once, so when one is refused the others have theirs. Nobody else may ask meanwhile: who
+/// has a place for a moment would leave it empty.
+fn take_every_place(
+    server: &Server,
+    from: Ipv4Addr,
+    to: SocketAddr,
+    (head, body): (&str, &str),
+) -> Vec<TcpStream> {
+    let mut open: Vec<_> = (0..9).map(|_| let_in(server, from, to, head)).collect();
+    for stream in &mut open {
+        stream.write_all(body.as_bytes()).unwrap();
+        stream.set_nonblocking(true).unwrap();
+    }
+    let start = Instant::now();
+    let refused = loop {
+        let has_its_answer = |stream: &TcpStream| stream.peek(&mut [0]).is_ok();
+        if let Some(refused) = open.iter().position(has_its_answer) {
+            break refused;
+        }
+        assert!(start.elapsed() < SECOND * 20, "none is refused");
+        thread::sleep(SECOND / 100);
+    };
+    let mut refused = open.remove(refused);
+    refused.set_nonblocking(false).unwrap();
+    let mut said = [0; 12];
+    refused.read_exact(&mut said).unwrap();
+    assert_eq!(&said, b"HTTP/1.1 503");
+    open
+}
+
+/// The file is busy from the first write to the last look, so whoever waits for it gets no answer at
+/// all. That is what tells them from the others, and no clock.
 #[test]
 fn work_from_the_network_leaves_room_for_this_computer() {
     let server = Server::with_the_sample();
@@ -769,83 +814,62 @@ fn work_from_the_network_leaves_room_for_this_computer() {
     let from = another();
     let get = request("GET", "/v1/overview", Some(&bearer(&token)), "");
     let body = json!({"category": "Fuel", "add": 1}).to_string();
-    let write = request("POST", "/v1/assign", Some(&bearer(&token)), &body);
+    let write_of = |token: &str| request("POST", "/v1/assign", Some(&bearer(token)), &body);
+    let write = write_of(&token);
     let ask = |what: &str| last_answer(server.connect(from, network), what);
     let asks_as = |token: &str| ask(&request("GET", "/v1/overview", Some(&bearer(token)), "")).0;
     let [desk, third] = ["Desk", "Third"].map(|name| device(&server.commands, name).1);
     assert_eq!(ask(&get).0, 200);
     // It was let in, and what it sends comes when there is no place left.
-    let mut late = Open(server.connect(from, network));
-    assert_eq!(late.ask(&get), Some(200));
-    let (head, rest) = write.split_at(write.len() - body.len());
-    late.0.write_all(head.as_bytes()).unwrap();
-    thread::sleep(SECOND / 5);
+    let (head, _) = write.split_at(write.len() - body.len());
+    let mut late = Open(let_in(&server, from, network, head));
     let before = server.commands.budget().version;
 
     let busy = server.commands.store();
-    // Each sends a write and leaves a moment later. The limit on connections holds none of them.
-    let mut open = VecDeque::new();
+    // They leave, and what they asked for goes on and keeps its place.
+    drop(take_every_place(&server, from, network, (head, &body)));
+    // What does not fit is told so, and to come back. None of it waits here, however much comes.
     for _ in 0..600 {
-        let mut stream = server.connect(from, network);
-        stream.write_all(write.as_bytes()).unwrap();
-        open.push_back(stream);
-        if open.len() > 40 {
-            open.pop_front();
-        }
+        let (status, said) = ask(&write);
+        assert_eq!(status, 503, "{said}");
+        assert!(said.contains(r#""code":"busy""#), "{said}");
+        assert!(said.contains("Try again"), "{said}");
     }
-    let quick = |ask: &dyn Fn() -> (u16, String)| {
-        let start = Instant::now();
-        let answer = ask();
-        // The file is busy until the end of this, so whoever waits for it waits longer.
-        assert!(start.elapsed() < SECOND * 5, "{:?}", start.elapsed());
-        answer
-    };
     let owners = request("GET", "/v1/overview", Some(&bearer(TOKEN)), "");
-    let here = || last_answer(server.connect(from, server.here()), &owners);
-    assert_eq!(quick(&here).0, 200);
-    // What does not fit is told so, and to come back.
-    let (status, said) = quick(&|| ask(&write));
-    assert_eq!(status, 503, "{said}");
-    assert!(said.contains(r#""code":"busy""#), "{said}");
-    assert!(said.contains("Try again"), "{said}");
-    assert_eq!(late.ask(rest), Some(503));
+    assert_eq!(
+        last_answer(server.connect(from, server.here()), &owners).0,
+        200
+    );
+    assert_eq!(late.ask(&body), Some(503));
     // Its connection ends, as when there is no place for the look at its token.
-    assert!(late.closes_in() < SECOND);
+    late.closes_in();
     // Another device is answered all the same.
     for _ in 0..50 {
         assert_eq!(asks_as(&desk), 200);
     }
     // Two of them can have all there is.
-    let writes_too = request("POST", "/v1/assign", Some(&bearer(&desk)), &body);
-    for _ in 0..20 {
-        let mut stream = server.connect(from, network);
-        stream.write_all(writes_too.as_bytes()).unwrap();
-        open.push_back(stream);
-    }
-    let start = Instant::now();
-    while asks_as(&third) != 503 {
-        assert!(start.elapsed() < SECOND * 10, "there is no end to it");
-    }
+    let desks = write_of(&desk);
+    let desks = desks.split_at(desks.len() - body.len());
+    let open = take_every_place(&server, from, network, desks);
+    assert_eq!(asks_as(&third), 503);
     // Somebody without a token is refused before any of it, and takes no place.
-    let wrong = request(
-        "GET",
-        "/v1/overview",
-        Some(&bearer(&new_device_token())),
-        "",
-    );
-    assert_eq!(quick(&|| ask(&wrong)).0, 401);
+    assert_eq!(asks_as(&new_device_token()), 401);
     drop(busy);
 
-    drop(open);
-    // Only the few that had a place are made, and each gives it back.
+    // Only those that had a place are made, and each gives it back.
     let start = Instant::now();
     while asks_as(&third) != 200 || ask(&write).0 != 200 {
-        assert!(start.elapsed() < SECOND * 10, "no place was given back");
+        assert!(start.elapsed() < SECOND * 20, "no place was given back");
+        thread::sleep(SECOND / 20);
+    }
+    let made = || server.commands.budget().version - before;
+    while made() < 17 {
+        assert!(start.elapsed() < SECOND * 20, "only {} are made", made());
         thread::sleep(SECOND / 20);
     }
     thread::sleep(SECOND / 2);
-    let made = server.commands.budget().version - before;
-    assert!((1..=17).contains(&made), "{made}");
+    assert_eq!(made(), 17, "both have 8 places, and one came after them");
+    drop(open);
 
     // One that only listens has no work, however long it stays.
     let follow = request("GET", "/v1/events", Some(&bearer(&token)), "");

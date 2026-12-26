@@ -241,12 +241,14 @@ fn a_machine_that_is_killed_while_it_joins_is_what_it_was_or_a_copy() {
         ("another", &another),
         ("the same", &the_same),
     ];
+    // Read before they are copied: a command has files of its own beside the budget while it runs.
+    let all = all.map(|(name, kanz)| (name, kanz, history(kanz)));
     let all: Vec<_> = all
         .iter()
-        .flat_map(|(name, kanz)| steps().into_iter().map(move |step| (*name, *kanz, step)))
+        .flat_map(|before| steps().into_iter().map(move |step| (before, step)))
         .collect();
     let reached = Mutex::new(BTreeSet::new());
-    beside(&all, |(name, before, step)| {
+    beside(&all, |((name, before, own), step)| {
         let kanz = again(before);
         let connect = ["connect", main.file(), "--replace"];
         if !cut(&kanz, &connect, step) {
@@ -270,7 +272,7 @@ fn a_machine_that_is_killed_while_it_joins_is_what_it_was_or_a_copy() {
             if next != connect {
                 is_copy.insert(is_one);
             }
-            let expected = if is_one { &whole } else { &history(before) };
+            let expected = if is_one { &whole } else { own };
             assert_eq!(history(&kanz), *expected, "{about}, then {next:?}");
             assert_eq!(kanz.ask(&["check"])["fine"], true, "{about}");
             if next[0] == "export" {

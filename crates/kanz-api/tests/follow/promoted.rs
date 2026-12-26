@@ -20,11 +20,20 @@ fn old_of(pc: &Pc) -> Option<String> {
     queue.query_row(says, [], |row| row.get(0)).unwrap()
 }
 
+/// Stops it. Its port is free then, and the server of another test may get it, so its relays lead to one
+/// that none of them can have.
+fn stops(main: &mut Pc, relays: &[&Relay]) {
+    for relay in relays {
+        relay.leads_to(([127, 0, 0, 1], 1).into());
+    }
+    main.stop();
+}
+
 /// A main server that was lost, and its copy, which is the main server now.
 fn lost() -> (Pc, Pc, Relay) {
     let (mut main, mut copy) = (Pc::with_another(), Pc::empty());
     let relay = copy.follow(&main);
-    main.stop();
+    stops(&mut main, &[&relay]);
     let promoted = copy.is_promoted();
     assert_eq!(promoted.old, Some(Old::NotToldYet));
     assert_eq!(copy.counts(), (1, 1));
@@ -181,8 +190,8 @@ fn another_machine_that_is_a_main_server_is_left_alone_until_a_person_chooses() 
         let about = format!("{chooses:?} {restores}");
         let (mut main, mut first, mut second) = (Pc::with_another(), Pc::empty(), Pc::empty());
         let relay = first.follow(&main);
-        let _other = second.follow(&main);
-        main.stop();
+        let other = second.follow(&main);
+        stops(&mut main, &[&relay, &other]);
         first.is_promoted();
         second.is_promoted();
         for _ in 0..restores {
@@ -281,7 +290,7 @@ fn an_old_main_server_that_refuses_the_token_is_told_of() {
     assert!(next.contains(&relay.address().to_string()), "{next}");
     assert!(takes_changes(&main) && takes_changes(&copy));
     // Off, and on again.
-    main.stop();
+    stops(&mut main, &[&relay]);
     until("nothing is to be done now", || !refuses(&copy));
     comes_back(&mut main, &relay);
     until("the person hears of it again", || refuses(&copy));

@@ -22,6 +22,7 @@ mod error;
 pub mod export;
 mod follow;
 pub mod formats;
+mod gone;
 mod ledger;
 mod limits;
 mod log;

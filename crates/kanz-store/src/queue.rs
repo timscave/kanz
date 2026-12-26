@@ -375,6 +375,13 @@ impl Machine {
         self.one_row("WHERE key = ?1", params![key])
     }
 
+    /// The one whose change has this temporary number.
+    pub fn queued_with(&self, change: Id) -> Result<Option<QueueRow>> {
+        let which =
+            "WHERE key = (SELECT key FROM numbers WHERE temporary = ?1 AND kind = 'change')";
+        self.one_row(which, params![change])
+    }
+
     pub fn queued(&self, id: Id) -> Result<Option<QueueRow>> {
         self.one_row("WHERE id = ?1", params![id])
     }
@@ -487,9 +494,10 @@ impl Machine {
         Ok(())
     }
 
-    /// Those of which nothing was left to do, though somebody kept them after a version of `kanz.db`.
-    pub fn kept_for_nothing(&self, after: u64) -> Result<Vec<QueueRow>> {
-        let which = "WHERE state = 'saved' AND version IS NULL AND based_on > ?1";
+    /// Those that somebody kept after a version of `kanz.db`, and that have no version there.
+    pub fn kept_without_a_version(&self, after: u64) -> Result<Vec<QueueRow>> {
+        let which =
+            "WHERE state IN ('queued', 'sent', 'saved') AND version IS NULL AND based_on > ?1";
         self.with(|sql| read_rows(sql, which, &[&number(after)]))
     }
 

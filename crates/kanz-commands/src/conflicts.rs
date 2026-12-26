@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kanz_core::{Id, Month, made};
+use kanz_core::{Id, Month, made, month_and_year};
 use kanz_ops::{Code, Problem, effect};
 use kanz_store::log::{self, Later};
 use kanz_store::{Made, Numbered, QueueRow, Real, RowState, Store, StoreError, Why};
@@ -18,7 +18,7 @@ use serde_json::{Map, Value};
 use crate::admin::Moment;
 use crate::commands::{Role, Way, Write, held, said};
 use crate::compare::{Compared, Tried, named_by, newest_first};
-use crate::queue::ThatDay;
+use crate::queue::{TakesBack, ThatDay, asks};
 use crate::{Commands, DATA_FORMAT, Who, offline, problem};
 
 /// Why a change waits for somebody to choose.
@@ -383,7 +383,13 @@ impl Commands {
         tried: &Tried,
         row: &QueueRow,
     ) -> Result<Option<(Write<'static>, Compared)>, Problem> {
-        let Some((operation, input)) = self.asks_there(row, tried)? else {
+        let known = match self.asks_there(row, tried)? {
+            None if self.takes_back(store, row, tried)? == TakesBack::Nothing => {
+                asks(row).map(|(operation, input)| (operation, input, true))
+            }
+            known => known.map(|(operation, input)| (operation, input, false)),
+        };
+        let Some((operation, input, has_nothing_to_do)) = known else {
             return Ok(None);
         };
         let now = self.clock().now();
@@ -401,7 +407,10 @@ impl Commands {
             had: held(&self.machine).given(&row.key).map_err(problem)?,
             ..self.write_of(row, operation, made)
         };
-        let compared = self.compare(store, row, &write, input, tried)?;
+        let compared = match has_nothing_to_do {
+            true => Compared::NothingToDo,
+            false => self.compare(store, row, &write, input, tried)?,
+        };
         Ok(Some((write, compared)))
     }
 
@@ -643,10 +652,20 @@ impl Commands {
         };
         let month = month.unwrap_or_else(|| self.clock().now().today.month());
         let with = self.those_with_it(store, &mut tried, one, aside)?;
-        let [leaves, theirs_leaves] = match can_be {
+        let is_this_month = month == self.clock().now().today.month();
+        let sides = match can_be {
             true => effect(&before, &store.budget(), month, Vec::new()).sides(),
             false => [None, None],
         };
+        // The month on the screen has other figures.
+        let [leaves, theirs_leaves] = sides.map(|side| match side {
+            Some(says) if !is_this_month => Some(format!(
+                "{}, in {}.",
+                says.trim_end_matches('.'),
+                month_and_year(month)
+            )),
+            side => side,
+        });
         let says = says(one, theirs.iter().all(|one| one.here));
         let row = &one.row;
         Ok(Conflict {
@@ -994,10 +1013,14 @@ impl Commands {
                     Some(offline) => offline.made_from(),
                     None => store.budget().version,
                 };
+                let before = held(&self.machine).not_over().map_err(problem)?;
                 let kept = held(&self.machine).keep(row.id, from).map_err(problem)?;
                 self.let_go(&kept);
-                if self.role() == Role::Main {
-                    self.make_all(store)?;
+                if self.role() == Role::Main
+                    && let Err(failed) = self.make_all(store)
+                    && self.is_put_back(store, &row, &before)
+                {
+                    return Err(failed);
                 }
                 return Ok(kept);
             }
@@ -1008,6 +1031,18 @@ impl Commands {
             self.set_aside(row.id, why.unwrap_or(Why::Changed), &refused)?;
         }
         Err(refused)
+    }
+
+    /// Puts a change back into the list that a main server could not make, as on a full disk, so that nobody
+    /// has to know that it would be made later. False when the budget has it after all, and when it cannot be put
+    /// back either: then it still waits, and the answer says so.
+    fn is_put_back(&self, store: &Store, row: &QueueRow, before: &[QueueRow]) -> bool {
+        let done = log::by_key(store.connection(), &row.key);
+        let is_not_there = done.is_ok_and(|done| done.is_none());
+        is_not_there
+            && held(&self.machine)
+                .put_back(row.id, before)
+                .unwrap_or(false)
     }
 
     /// What came of a change that was kept, with those that were queued with it, as far as it is known now.

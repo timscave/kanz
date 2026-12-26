@@ -17,6 +17,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::commands::{Worked, Write, held};
+use crate::gone::{Gone, gone};
 use crate::queue::{asks, is_of_the_machine};
 use crate::{Commands, Operation, problem, temporary_numbers};
 
@@ -206,7 +207,10 @@ impl Commands {
             Some(same) if self.is_the_same_one(store, row, same, tried)? => {
                 Compared::CountsAs(same)
             }
-            _ => Compared::Refused(refused),
+            _ => match gone(store.connection(), operation, input, refused)? {
+                Gone::AsAsked => Compared::NothingToDo,
+                Gone::Refused(refused) => Compared::Refused(refused),
+            },
         })
     }
 
@@ -227,7 +231,7 @@ impl Commands {
                 Knew::AsNew(_) | Knew::Nothing => 0,
             };
             let later = log::done_to(store.connection(), on, since).map_err(problem)?;
-            found.extend(self.not_known(row, on, knew, later, tried)?);
+            found.extend(self.not_known(store, row, (on, knew), later, tried)?);
         }
         // An undo takes later changes with it. Those that its maker had not in front of them are somebody else's
         // work, whatever they did.
@@ -331,9 +335,9 @@ impl Commands {
     /// that a person has to choose about shows everything.
     fn not_known(
         &self,
+        store: &Store,
         row: &QueueRow,
-        on: Subject,
-        knew: Knew,
+        (on, knew): (Subject, Knew),
         later: Vec<Later>,
         tried: &Tried,
     ) -> Result<Vec<Later>, Problem> {
@@ -360,7 +364,7 @@ impl Commands {
         }
         if !is_asked_about && knew == Knew::It && !others.is_empty() {
             // The log has nothing of one that was kept when the budget had it already.
-            for own in self.kept_for_nothing(row.did.based_on, tried)? {
+            for own in self.kept_for_nothing(store, row.did.based_on, tried)? {
                 if row.was_made_with(&own)
                     && self.does_to(&own, on, knew, tried)? == Some(Does::Replaces)
                 {
@@ -372,10 +376,23 @@ impl Commands {
         Ok(others)
     }
 
-    fn kept_for_nothing(&self, after: u64, tried: &Tried) -> Result<Vec<QueueRow>, Problem> {
-        let mut kept = held(&self.machine)
-            .kept_for_nothing(after)
-            .map_err(problem)?;
+    /// Those that had nothing to do. An `offline.db` is made with all that waits, so there it is what waits and is
+    /// not in the file too.
+    fn kept_for_nothing(
+        &self,
+        store: &Store,
+        after: u64,
+        tried: &Tried,
+    ) -> Result<Vec<QueueRow>, Problem> {
+        let mut kept = Vec::new();
+        let rows = held(&self.machine).kept_without_a_version(after);
+        for row in rows.map_err(problem)? {
+            let is_there = log::by_key(store.connection(), &row.key).map_err(problem)?;
+            let had_nothing = row.state == RowState::Saved || self.is_offline();
+            if is_there.is_none() && had_nothing {
+                kept.push(row);
+            }
+        }
         let of_the_try = tried.rows.values();
         let of_the_try = of_the_try.filter(|row| row.state == RowState::Saved);
         kept.extend(of_the_try.filter(|row| row.did.based_on > after).cloned());

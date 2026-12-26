@@ -176,6 +176,7 @@ What is said of a change on a copy:
 | When | In the list | `message` | `next` | `cannot_keep` |
 |---|---|---|---|---|
 | It is refused, and something else has to be done first | Not possible now | The refusal: This transaction is deleted. | What to do, and the choice: Restore it first. Then keep mine, or keep theirs to go on without it. | It cannot be kept as the budget is now. When that changes, the choice is there again. |
+| It needs something that is not in the budget any more | Not possible now | There is no category Outings any more. For a transaction without a title: The transaction is not in the budget any more. `theirs` has what took it away | Make it again the way you want it. Then keep theirs to take this one off the list. | The same |
 | The name is taken | Not possible now | There is one called Travel card already. | Rename that one first. Then keep mine, or keep theirs to go on without it. | The same |
 | It is refused, and its `next` asks for something else to be typed | Not possible now | The refusal | Make it again the way you want it. Then keep theirs to take this one off the list. | The same |
 | This main server was replaced | Not possible now | This computer is not the main server any more. | Connect it with the new main server, then choose. Or keep theirs to go on without it. | It can be kept again once this computer is connected. |

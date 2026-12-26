@@ -16,12 +16,12 @@ use crate::{Two, log};
 const TODAY: &str = "today at 09:12";
 
 impl Two {
-    fn list(&self) -> Vec<Conflict> {
+    pub(crate) fn list(&self) -> Vec<Conflict> {
         self.here().list_conflicts().unwrap().conflicts
     }
 
     /// The only conflict there is. It is the same on both files.
-    fn only(&mut self) -> Conflict {
+    pub(crate) fn only(&mut self) -> Conflict {
         let first = self.list();
         self.back();
         assert_eq!(self.list(), first, "on the budget of the main server");
@@ -32,7 +32,12 @@ impl Two {
     }
 
     /// A choice, and what comes of it once all that waits is on the main server.
-    fn settles(&self, conflict: Id, keep: Keep, based_on: Option<u64>) -> Result<Settled, Problem> {
+    pub(crate) fn settles(
+        &self,
+        conflict: Id,
+        keep: Keep,
+        based_on: Option<u64>,
+    ) -> Result<Settled, Problem> {
         let input = SettleConflictInput {
             conflict,
             keep,
@@ -55,12 +60,12 @@ impl Two {
         Connection::open(self.path.with_file_name("queue.db")).unwrap()
     }
 
-    fn keeps_mine(&self, conflict: Id) -> Settled {
+    pub(crate) fn keeps_mine(&self, conflict: Id) -> Settled {
         let version = self.here().list_conflicts().unwrap().version;
         self.settles(conflict, Keep::Mine, Some(version)).unwrap()
     }
 
-    fn keeps_theirs(&self, conflict: Id) -> Settled {
+    pub(crate) fn keeps_theirs(&self, conflict: Id) -> Settled {
         self.settles(conflict, Keep::Theirs, None).unwrap()
     }
 
@@ -72,7 +77,7 @@ impl Two {
     }
 }
 
-fn did(theirs: &[Theirs]) -> Vec<&str> {
+pub(crate) fn did(theirs: &[Theirs]) -> Vec<&str> {
     theirs.iter().map(|one| &*one.did).collect()
 }
 
@@ -839,4 +844,23 @@ fn a_main_server_settles_what_it_has_from_before() {
         (Code::Replaced, &list[0].message)
     );
     assert_eq!(two.keeps_theirs(edits[0]).conflicts, 0);
+}
+
+/// The figures of a month that is not on the screen say which one it is.
+#[test]
+fn what_a_choice_leaves_in_another_month_names_it() {
+    let mut two = Two::new();
+    let set = |amount: i64| json!({"category": "Outings", "amount": amount, "month": "2027-01"});
+    two.away();
+    two.adds("assign", set(48));
+    two.there("assign", set(40));
+    two.sends_all();
+    let only = two.only();
+    let [mine, theirs] = [only.mine.leaves, only.theirs_leaves].map(Option::unwrap);
+    for says in [mine, theirs] {
+        assert!(
+            says.starts_with("Leaves ") && says.ends_with(" in Outings, in January 2027."),
+            "{says}"
+        );
+    }
 }

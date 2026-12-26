@@ -74,6 +74,8 @@ pub struct Clue {
     pub first: Option<String>,
     /// What has the name that is taken.
     pub has_the_name: Option<(Entity, Id)>,
+    /// What is not there any more, or is closed.
+    pub about: Option<(Entity, Id)>,
 }
 
 /// Something a name may have meant.
@@ -137,6 +139,13 @@ impl Problem {
     #[must_use]
     pub fn taken_by(mut self, entity: Entity, id: Id) -> Self {
         self.clue.get_or_insert_default().has_the_name = Some((entity, id));
+        self
+    }
+
+    /// This one is not there, or it is closed.
+    #[must_use]
+    pub fn about(mut self, entity: Entity, id: Id) -> Self {
+        self.clue.get_or_insert_default().about = Some((entity, id));
         self
     }
 }

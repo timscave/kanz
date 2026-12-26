@@ -14,7 +14,7 @@ use kanz_core::{Change, Entity, Id, made};
 use kanz_ops::{Code, Plan, Problem, is_a_version, number_by_kind};
 use kanz_store::{
     Given, Kept, Made, MadeOn, Numbered, Numbers, QueueRow, REAL_NUMBERS_END, Real, Store,
-    StoreError, Why, log, step,
+    StoreError, log, step,
 };
 use rusqlite::Connection;
 use serde_json::Value;
@@ -23,7 +23,7 @@ use crate::commands::{Caller, Way, Worked, Write, held, to_value};
 use crate::compare::{Compared, Tried, newest_first, uses};
 use crate::error::{not_changed, not_queued};
 use crate::numbers::{renumber, temporary_numbers};
-use crate::queue::{Asked, no_main_server, unreadable};
+use crate::queue::{Asked, no_main_server};
 use crate::{Answered, Commands, Envelope, Now, Operation, WriteResult, problem};
 
 /// What there is more of an `offline.db` than of the budget of this machine.
@@ -344,7 +344,7 @@ impl Commands {
         row: &QueueRow,
     ) -> Result<(), Problem> {
         let Some((operation, input)) = self.asks(row)? else {
-            return self.set_aside(row.id, Why::Unreadable, &unreadable());
+            return self.cannot_be_read(store, row);
         };
         let now = Now {
             at: row.made_at,

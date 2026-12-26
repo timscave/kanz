@@ -300,6 +300,32 @@ impl Machine {
         Ok(queued)
     }
 
+    /// Every change that can still be made, whatever became of it, for [`Self::put_back`].
+    pub fn not_over(&self) -> Result<Vec<QueueRow>> {
+        self.with(|sql| read_rows(sql, NOT_OVER, &[]))
+    }
+
+    /// A change that was kept could not be made, for something that is wrong with this machine. It is in the
+    /// list again as it was `before`, with all that went into the queue with it. Answers whether it still
+    /// waited: one that is over, or was set aside since, stays as it is.
+    pub fn put_back(&self, id: Id, before: &[QueueRow]) -> Result<bool> {
+        self.at_once(|all| {
+            let now = read_one(all, "WHERE id = ?1", params![id])?;
+            if !now.is_some_and(|now| now.state.waits()) {
+                return Ok(false);
+            }
+            let mut back = BTreeSet::from([id]);
+            for row in before {
+                let went_with_it = row.waits_for.iter().any(|one| back.contains(one));
+                if row.id == id || went_with_it || row.dropped_with.contains(&id) {
+                    back.insert(row.id);
+                    write(all, row)?;
+                }
+            }
+            Ok(true)
+        })
+    }
+
     /// A person goes on without a change that was set aside, and so without all that waits for it. Answers
     /// with how many changes that are. None for one that they dropped before: nothing is done then.
     pub fn leave_out(&self, id: Id, at: i64) -> Result<usize> {

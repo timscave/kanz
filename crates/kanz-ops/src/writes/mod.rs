@@ -1,6 +1,6 @@
 //! Every write: what it asks for, what it checks, what it changes and what it says.
 
-use kanz_core::{Budget, Change, Id, LoanKind, Money, Month, Unfit};
+use kanz_core::{Budget, Change, Entity, Id, LoanKind, Money, Month, Unfit};
 
 use serde::Serialize;
 
@@ -141,7 +141,9 @@ pub fn fits(before: &Budget, after: &Budget, changes: &[Change]) -> Result<(), P
     };
     let name = after.account(account).map_or("", |account| &account.name);
     Err(match unfit {
-        Unfit::Closed => Problem::refused(format!("{name} is closed.")).first("Reopen it first."),
+        Unfit::Closed => Problem::refused(format!("{name} is closed."))
+            .first("Reopen it first.")
+            .about(Entity::Account, account),
         Unfit::Overpaid => {
             let lent = |loan: &kanz_core::Loan| loan.kind == LoanKind::Lent;
             let whose = if after.loan(account).is_some_and(lent) {

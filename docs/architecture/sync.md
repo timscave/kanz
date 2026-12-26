@@ -727,7 +727,8 @@ does not fit any more.
 
 **`theirs` is worked out in one way for every `why`:** the changes after the `based_on` of the row
 that touched something it rests on, without those that were in front of its maker (R24, R25). For a
-refusal there are also those that it names, and for a name that is taken the one that gave it, or that
+refusal there are also those that it names, such as the one that took away what the change needs (R24), and for
+a name that is taken the one that gave it, or that
 put the category into the group. The oldest is first. A change is there once, with what was done with it
 last: "Undone: …". `theirs` is empty when there are none, and always for `unreadable`.
 
@@ -755,7 +756,8 @@ three cases:
 `cannot_keep` is the sentence for the place of the button, and null when `mine` is there. The
 choice comes back by itself once the plan is not refused any more.
 
-**The figures.** `mine.leaves` is what keeping it would leave now, with those under `with` that
+**The figures.** They are of the month that the change is about, and name it when it is another one than this
+month: "Leaves −48.00 in Outings, in November 2026." `mine.leaves` is what keeping it would leave now, with those under `with` that
 would be made at once. `theirs_leaves` has the same figures as they are without it. Both name the
 categories that change and Ready to assign. When no category changes they name the account: a
 transaction without a category leaves another balance. With more than two categories they name
@@ -811,7 +813,8 @@ A choice for another history is refused like any other write (R49).
 
 **On a copy that reaches its main server the answer waits for it,** 10 seconds at most, and has the numbers of
 that one. After that, and without a connection, `queued` is true. `changes` then has the numbers that the
-changes have here, which `undo` takes. A main server has made them before it answers.
+changes have here, which `undo` takes. A main server has made them before it answers. When it cannot save them it
+refuses, and the conflict is in the list as it was (R43).
 
 When there is nothing left to do (R27), `mine` is saved without a version, and `did` says that the budget
 has it already. What waited for it is made all the same. When `changes` is empty the notice has no Undo.
@@ -992,6 +995,15 @@ finds what only it has.
   and gives the money back with a balancing change: somebody may have given it back already. Only its
   assigned amounts are not in it, since they go back by their difference. When an undo takes later changes
   with it, each that its maker had not in front of them is a conflict, whatever that one did.
+
+  **What a change only reads is as it is there.** `assign` with `like` gives what the other month has on the
+  main server by then, and `record_loan_payment` uses the category that the loan has. Nothing of somebody else
+  is replaced by that, so nobody is asked. History says what was done.
+
+  A change can also need a record that is not in the budget any more: it was deleted, merged into another one, or
+  its making was undone. The change is refused then, and a number would say nothing to a person. So the refusal
+  has the name that the record had, by the log, and names the change that took it away. For a closed account it
+  names the one that closed it.
 - **R25. The comparison.** Before a queued change is sent it is planned on `kanz.db` as it is now.
   It is in conflict when a change after its `based_on` touched something it rests on. What the budget does
   by itself is left out. So is what **was in front of whoever made it**, which is all that this machine had
@@ -1023,7 +1035,9 @@ finds what only it has.
   than what it was made for, the refusal says both, and nothing is done.
 - **R27. Nothing left to do is no conflict.** When every record is already as the change would leave
   it, the refusal has the code `nothing_to_do`, the row is `saved` without a version, and nobody is
-  asked. This comes before R25. An undo of what is undone is one of these, and a redo of what stands. A
+  asked. This comes before R25. An undo of what is undone is one of these, and a redo of what stands. So is
+  taking a record out of the budget that is gone, when what it held went where this change would have put it, and
+  an undo of a change that had nothing to do itself: what somebody else did stands. A
   change that cannot do something is a plain refusal: a loan that is paid off already, because money was paid, or
   `set_category` when the transactions that are left are split.
 - **R28.** A new group or category made with `manage_setup` counts as the one to which someone else
@@ -1161,6 +1175,10 @@ finds what only it has.
     (R7), and nobody is asked about it when that machine joins.
   - The mark is for a crash after the change is saved. Without it R14 would take the change for one
     of another machine, and the next change to that record would be a conflict with it.
+  - **What cannot be made, as on a full disk,** still waits. It is tried again before the next write, so that it
+    comes before that one, and at the next start.
+  - One that a person just kept does not wait. It is in the list again as it was, with what waited for it, and
+    they get the refusal. So it is never made later without a word.
 - **R44. A history that is replaced takes its numbers with it.** When a backup is restored, and when
   a machine joins, the records and changes made after the last version with the same stamp lose
   their numbers: the main server will give the same ones to others. In every row that still has its

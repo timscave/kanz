@@ -1,7 +1,7 @@
 //! What was spent, what came in, and what moved between accounts.
 
 use kanz_core::{
-    Account, Change, Counts, Date, Id, Line, LoanKind, Money, READY_TO_ASSIGN, Transaction,
+    Account, Change, Counts, Date, Entity, Id, Line, LoanKind, Money, READY_TO_ASSIGN, Transaction,
     TransactionKind, Transfer, from_number,
 };
 use schemars::JsonSchema;
@@ -252,9 +252,9 @@ fn the_account<'a>(named: Option<&Named>, context: &Context<'a>) -> Result<&'a A
         }
     };
     if found.closed {
-        return Err(
-            Problem::refused(format!("{} is closed.", found.name)).first("Reopen it first.")
-        );
+        return Err(Problem::refused(format!("{} is closed.", found.name))
+            .first("Reopen it first.")
+            .about(Entity::Account, found.id));
     }
     Ok(found)
 }
@@ -424,7 +424,10 @@ define_write!(
 
 /// A transaction that is there and not deleted, with the other side of a transfer.
 fn sides(id: Id, context: &Context<'_>) -> Result<(Transaction, Option<Transaction>), Problem> {
-    let missing = || Problem::new(Code::NotFound, format!("There is no transaction {id}."));
+    let missing = || {
+        let missing = format!("There is no transaction {id}.");
+        Problem::new(Code::NotFound, missing).about(Entity::Transaction, id)
+    };
     let transaction = context.ledger.transaction(id)?.ok_or_else(missing)?;
     let other = match transaction.transfer {
         Some(transfer) => context.ledger.transaction(transfer.transaction)?,

@@ -65,6 +65,16 @@ pub struct ToSend {
     pub based_on: u64,
 }
 
+/// What an undo or a redo is about, when that has no number in the budget.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TakesBack {
+    /// A change that had nothing to do.
+    Nothing,
+    /// The same as far as it is known now: that one still waits.
+    NothingYet,
+    Something,
+}
+
 /// What is to be done with a change of the queue.
 pub enum Next {
     Send(Box<ToSend>),
@@ -339,7 +349,7 @@ impl Commands {
         let version = store.budget().version;
         // R21: what was made on an `offline.db` is sent with the numbers that it has by now.
         let Some((operation, input)) = self.asks(&row)? else {
-            self.set_aside(id, Why::Unreadable, &unreadable())?;
+            self.cannot_be_read(&store, &row)?;
             return Ok(Next::Over);
         };
         let made = Made {
@@ -522,6 +532,51 @@ impl Commands {
             }
         }
         Ok(false)
+    }
+
+    /// A row has a number that stands for nothing. It is set aside, but for one that takes back nothing.
+    pub(crate) fn cannot_be_read(&self, store: &Store, row: &QueueRow) -> Result<(), Problem> {
+        match self.takes_back(store, row, &Tried::default())? {
+            // What it is about can still be made, so it goes on waiting like that one.
+            TakesBack::NothingYet if self.is_offline() => Ok(()),
+            TakesBack::Nothing => {
+                let version = self.confirmed().budget().version;
+                self.decide(row.id, Compared::NothingToDo, version)?;
+                Ok(())
+            }
+            TakesBack::NothingYet | TakesBack::Something => {
+                self.set_aside(row.id, Why::Unreadable, &unreadable())
+            }
+        }
+    }
+
+    /// Whether an undo or a redo is about a change of this machine that had nothing to do, since somebody else
+    /// did the same. Then nothing is left to do of it either, and what the other one did stands. One that says
+    /// what becomes of later changes is about those too.
+    pub(crate) fn takes_back(
+        &self,
+        store: &Store,
+        row: &QueueRow,
+        tried: &Tried,
+    ) -> Result<TakesBack, Problem> {
+        let Some((operation, input)) = asks(row) else {
+            return Ok(TakesBack::Something);
+        };
+        let is_plain = ["undo", "redo"].contains(&operation.name()) && input["choice"].is_null();
+        let Some(change) = input["change"].as_i64().filter(|_| is_plain) else {
+            return Ok(TakesBack::Something);
+        };
+        let made = held(&self.machine).queued_with(change).map_err(problem)?;
+        let Some(made) = made else {
+            return Ok(TakesBack::Something);
+        };
+        let made = self.own(Some(&made.key), tried)?.unwrap_or(made);
+        let is_here = log::by_key(store.connection(), &made.key).map_err(problem)?;
+        Ok(match (made.state, made.version, is_here) {
+            (RowState::Saved, None, None) => TakesBack::Nothing,
+            (RowState::Queued | RowState::Sent, None, None) => TakesBack::NothingYet,
+            _ => TakesBack::Something,
+        })
     }
 
     /// Sets a change aside with all that depends on it (R29).
@@ -729,8 +784,15 @@ impl Commands {
 
     /// The same for one who has the store: in the order of the queue and with the keys that the changes
     /// have. One that does not fit any more is set aside. It goes on until nothing waits, since a change that
-    /// is made can let go of others.
+    /// is made can let go of others. What cannot be made now, as on a full disk, is tried again before the next
+    /// write and by the next start.
     pub(crate) fn make_all(&self, store: &mut Store) -> Result<(), Problem> {
+        let made = self.make_each(store);
+        self.is_unmade.store(made.is_err(), Ordering::Release);
+        made
+    }
+
+    fn make_each(&self, store: &mut Store) -> Result<(), Problem> {
         let waiting = || held(&self.machine).waiting().map_err(problem);
         let mut rows = waiting()?;
         if !rows.is_empty() {
@@ -757,7 +819,7 @@ impl Commands {
             return Ok(());
         }
         let Some((operation, input)) = self.asks(row)? else {
-            return self.set_aside(row.id, Why::Unreadable, &unreadable());
+            return self.cannot_be_read(store, row);
         };
         let now = self.clock().now();
         let made = Made {

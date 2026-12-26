@@ -838,9 +838,10 @@ fn a_change_after_interest_that_could_not_be_saved_is_queued() {
     assert_eq!(loan[0]["date"], "2027-01-01", "{loan}");
     two.back();
     two.away();
+    // The change was made after the interest, as it will be on the main server, though its number is lower.
     let [again, same] = two.shown();
-    assert_eq!((&again[0], &same), (&changes[0], &loan));
-    assert_eq!(again[1]["queued"], true, "{again}");
+    assert_eq!((&again[1], &same), (&changes[0], &loan));
+    assert_eq!(again[0]["queued"], true, "{again}");
 }
 
 /// R20: a number that was given once is used up, whatever becomes of what it was for. The interest of a new month

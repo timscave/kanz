@@ -3,7 +3,7 @@
 //! A name is compared without case and accents. One that matches a single record is taken; one that
 //! matches several, or nearly matches, comes back with the candidates. A guess is never made.
 
-use kanz_core::{Account, Budget, Category, Group, Id, READY_TO_ASSIGN, fold};
+use kanz_core::{Account, Budget, Category, Entity, Group, Id, READY_TO_ASSIGN, fold};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -96,7 +96,11 @@ fn distance(from: &str, to: &str) -> usize {
     row[to.len()]
 }
 
-fn find<'a, T>(what: &str, given: &Named, entries: Vec<Entry<'a, T>>) -> Result<&'a T, Problem> {
+fn find<'a, T>(
+    (what, entity): (&str, Entity),
+    given: &Named,
+    entries: Vec<Entry<'a, T>>,
+) -> Result<&'a T, Problem> {
     let candidate = |entry: &Entry<'_, T>| Candidate {
         id: entry.id,
         name: entry.name.to_owned(),
@@ -108,7 +112,10 @@ fn find<'a, T>(what: &str, given: &Named, entries: Vec<Entry<'a, T>>) -> Result<
                 .iter()
                 .find(|entry| entry.id == *id)
                 .map(|entry| entry.record)
-                .ok_or_else(|| Problem::new(Code::NotFound, format!("There is no {what} {id}.")));
+                .ok_or_else(|| {
+                    let missing = format!("There is no {what} {id}.");
+                    Problem::new(Code::NotFound, missing).about(entity, *id)
+                });
         }
         Named::Name(name) => name,
     };
@@ -201,7 +208,7 @@ pub fn category<'a>(budget: &'a Budget, given: &Named) -> Result<&'a Category, P
             }
         })
         .collect();
-    find("category", given, entries)
+    find(("category", Entity::Category), given, entries)
 }
 
 /// A category, or Ready to assign by its name or as 0.
@@ -229,7 +236,7 @@ pub fn group<'a>(budget: &'a Budget, given: &Named) -> Result<&'a Group, Problem
             away: group.hidden,
         })
         .collect();
-    find("group", given, entries)
+    find(("group", Entity::Group), given, entries)
 }
 
 pub fn account<'a>(budget: &'a Budget, given: &Named) -> Result<&'a Account, Problem> {
@@ -244,7 +251,7 @@ pub fn account<'a>(budget: &'a Budget, given: &Named) -> Result<&'a Account, Pro
             away: account.closed,
         })
         .collect();
-    find("account", given, entries)
+    find(("account", Entity::Account), given, entries)
 }
 
 #[cfg(test)]

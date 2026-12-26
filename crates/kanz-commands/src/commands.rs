@@ -188,6 +188,9 @@ pub struct Commands {
     /// Whether anything ever was in the queue of this machine. A main server that never was a copy need
     /// not look there, so nobody who holds up `queue.db` holds up its writes.
     pub(crate) has_a_queue: Arc<AtomicBool>,
+    /// Whether something that waits here could not be made on this main server (R43). It is tried again before
+    /// the next write.
+    pub(crate) is_unmade: Arc<AtomicBool>,
     /// Why nothing of the budget can be asked, on a copy whose budget still has to come (R4). Nothing
     /// where it is here.
     pub(crate) missing: Option<RwLock<Problem>>,
@@ -417,6 +420,7 @@ impl Commands {
             identity,
             let_go: Arc::default(),
             has_a_queue: Arc::new(AtomicBool::new(machine.has_a_queue().map_err(problem)?)),
+            is_unmade: Arc::default(),
             missing,
             known: Mutex::default(),
             clock,
@@ -496,6 +500,7 @@ impl Commands {
             role: Arc::clone(&self.role),
             let_go: Arc::clone(&self.let_go),
             has_a_queue: Arc::clone(&self.has_a_queue),
+            is_unmade: Arc::clone(&self.is_unmade),
             missing: None,
             known: Mutex::default(),
             words: Mutex::new(held(&self.words).clone()),
@@ -1087,7 +1092,12 @@ impl Commands {
         let mut envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, caller.who)?;
         let wanted = Wanted::new(operation, &input);
-        let store = self.store_for(caller.who)?;
+        let mut store = self.store_for(caller.who)?;
+        if self.role() == Role::Main && !envelope.dry_run && self.is_unmade.load(Ordering::Acquire)
+        {
+            // What fails again still waits.
+            let _ = self.make_all(&mut store);
+        }
         match self.before(&store, &envelope, &wanted, false)? {
             Some(Before::Done(answer)) => return Ok(Some(*answer)),
             Some(Before::Waits(row)) => {

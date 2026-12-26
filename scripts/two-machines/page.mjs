@@ -88,6 +88,10 @@ const steps = {
     await status("Offline, 1 change queued");
   },
   async "look-offline"() {
+    // Home has it among the latest changes a moment after the notice.
+    await go("/");
+    await page.getByRole("main").getByText("From the page").first().waitFor();
+    await picture("4-offline-home");
     await history(true, "4-offline");
     await settings("1 change queued", "4-offline");
   },

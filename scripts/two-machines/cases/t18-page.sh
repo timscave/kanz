@@ -34,7 +34,8 @@ the_case() {
   step offline
   step change
   is "how much is queued" "$(sync .queued)" 1
-  is "how often it is there and here" "$(times_named "From the page")" "0 1"
+  # The main server is off, so nobody asks it.
+  is "how often it is here" "$(on copy titled "From the page")" 1
   step look-offline
   serve_main
   until_it_says 60 yes is_level

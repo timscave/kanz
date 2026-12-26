@@ -237,6 +237,8 @@ The refusals of any other write that come from syncing:
 | A write for a budget that is not here any more (R49) | The budget was replaced by another one in the meantime. | Look at it again, then make the change again. A number may stand for something else now. |
 | The same, for a change that was in the queue already | The budget was replaced by another one in the meantime. | The main server from before may have your change. Look at the budget here before you make it again. |
 | `invalid_input`: more than 2 MB on its way (R12) | This change is larger than the main server takes. | Make it shorter, or make it in parts. |
+| `stale`: it was checked again, and what was looked up here is something else by now (R26) | The budget was changed in the meantime, so nothing was done. It would have been: Recorded a payment of 450.00 on Car loan. Now it would be: Recorded a payment of 100.00 on Car loan. | Make it again if that is right. |
+| `stale`: a name stands for another record by then | What this change is about was replaced by something else with the same name in the meantime. | Look at it, then make the change again. |
 
 What the page says itself, in the notice, when another budget takes the place of the one it shows
 (R49). It is there from the first answer that tells it and after the new budget is loaded:

@@ -804,7 +804,7 @@ finds what only it has.
   | `queued` or `sent`, without a connection | The first answer, with `queued` |
   | A row with a `version`, or in `kanz.db` alone | The first answer, with the numbers of the main server |
   | A row with a `version` that `kanz.db` has not reached, as when somebody put an older file there | It waits for the log like one that is `sent`. Without a connection the answer is the first one, with `queued` |
-  | A row with a `version`, and a copy that has everything has not got the change | A backup that was restored took it away. It is refused, and `next` says to make it again with another key |
+  | A row with a `version`, and a copy that has everything has not got the change | A backup that was restored took it away, or a join with `replace` did. It is refused with "The budget that is here now does not have it", and `next` says to make it again with another key |
   | `saved` without a version | `nothing_to_do` |
   | `conflict`, or `dropped` without a version | The refusal in `problem`. `next` names the conflict |
   | Nowhere | It is a new change |
@@ -901,7 +901,10 @@ finds what only it has.
   is another one, whatever changed. That is no conflict: it is compared again (R25) as soon as
   `kanz.db` is past the version it was sent with, which may already be so, since the log and the
   answer do not wait for each other. Only the copy decides. So nothing slips in between, a late
-  request is made only when it still fits, and an undo needs no rule of its own here.
+  request is made only when it still fits, and an undo needs no rule of its own here. A caller who waits
+  hears of a change that does not fit any more in the words that it sent, and never in the numbers and
+  amounts of the exact input: those were looked up here. When the change would do something else now
+  than what it was made for, the refusal says both, and nothing is done.
 - **R27. Nothing left to do is no conflict.** When every record is already as the change would leave
   it, the refusal has the code `nothing_to_do`, the row is `saved` without a version, and nobody is
   asked. This comes before R25. An undo of what is undone is one of these, and a redo of what stands. A

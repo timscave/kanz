@@ -396,7 +396,7 @@ fn a_change_that_is_not_here_yet_is_not_taken_for_a_lost_one() {
     let gone = copy.ask("POST", ASSIGN, &add);
     assert_eq!(
         refusal(&gone).1,
-        "This change was made, and a backup that was restored since does not have it."
+        "This change was made, and the budget that is here now does not have it."
     );
     assert_eq!((times(&main, "once"), times(&copy, "once")), (0, 0));
 }
@@ -749,6 +749,51 @@ fn a_retry_that_waits_when_the_first_try_gave_up_is_told_of_a_refusal() {
     assert_eq!(copy.sync()["conflicts"], 0);
     assert!(rows(&copy).is_empty());
     assert_eq!(times(&main, "given-up"), 0);
+}
+
+/// R26: a change is checked again on its exact input, which has what was looked up here. Its caller hears
+/// of it in the words that it sent.
+#[test]
+fn a_change_that_does_not_fit_any_more_is_refused_in_the_words_of_its_caller() {
+    let (main, copy, relay) = two();
+    let there = |path: &str, body: Value| {
+        let (status, answer) = main.ask("POST", path, &body);
+        assert_eq!(status, 200, "{answer}");
+    };
+    let slow = Duration::from_millis(400);
+    let delete = |name: &str| json!({"action": "delete", "what": "category", "target": name, "into": "Eating out"});
+
+    log_is_behind(&relay, &copy, slow);
+    there(SETUP, delete("Groceries"));
+    let refused = copy.ask("POST", ASSIGN, &json!({"category": "Groceries", "add": 5}));
+    let (code, message, _) = refusal(&refused);
+    assert_eq!(
+        (code, message),
+        ("not_found", "There is no category called \"Groceries\".")
+    );
+
+    // An amount that nobody gave: the copy worked it out from what was owed.
+    copy.gets_all_of(&main);
+    let owed = copy.get("/v1/loans/Car%20loan")["loan"]["owed"]["milli"].clone();
+    let all_but_100 = owed.as_i64().unwrap() / 1000 - 100;
+    let path = "/v1/loans/Car%20loan/payments";
+    log_is_behind(&relay, &copy, slow);
+    there(path, json!({"amount": all_but_100}));
+    let refused = copy.ask("POST", path, &json!({}));
+    let (code, message, next) = refusal(&refused);
+    assert_eq!(
+        (code, next),
+        ("stale", "Make it again if that is right."),
+        "{message}"
+    );
+    assert_eq!(
+        message,
+        "The budget was changed in the meantime, so nothing was done. It would have been: Recorded a \
+         payment of 1\u{202f}450.00 on Car loan. Now it would be: Recorded a payment of 100.00 on Car loan."
+    );
+    assert!(rows(&copy).is_empty());
+    copy.gets_all_of(&main);
+    copy.is_like(&main);
 }
 
 /// A change that the main server never takes would hold up every other one. It is refused before it is in

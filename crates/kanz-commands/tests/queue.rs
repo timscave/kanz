@@ -447,7 +447,7 @@ fn a_change_that_an_older_file_lacks_is_waited_for() {
         let gone = two.here().answer(id, false, true).unwrap_err();
         assert_eq!(
             gone.message,
-            "This change was made, and a backup that was restored since does not have it."
+            "This change was made, and the budget that is here now does not have it."
         );
         let joined = two.here().holds().unwrap().joined.unwrap();
         let brings = std::slice::from_ref(one);
@@ -705,6 +705,31 @@ fn a_change_that_waited_never_replaces_what_its_maker_did_not_see() {
         conflict(Code::Stale, 1)
     );
     assert_eq!(outcome("reconcile", count, &bought("Current")), saved);
+}
+
+/// R18: a name is what its caller saw. Another record has it by the time the change is checked again, and
+/// nobody chose that one.
+#[test]
+fn a_change_never_goes_to_another_record_of_the_same_name() {
+    let two = Two::new();
+    let asks = two.asks("assign", json!({"category": "Groceries", "add": 5}));
+    let id = two.queued(&asks);
+    for input in [
+        json!({"action": "delete", "what": "category", "target": "Groceries", "into": "Eating out"}),
+        json!({"action": "add", "what": "category", "name": "Groceries", "group": "Everyday"}),
+    ] {
+        two.there("manage_setup", input);
+    }
+    two.bring();
+    let Err(refused) = two.here().next(id, Some(&asks), None) else {
+        panic!("it goes to another one");
+    };
+    assert_eq!(refused.code, Code::Stale);
+    let expected = "What this change is about was replaced by something else with the same name in the \
+                    meantime.";
+    assert_eq!(refused.message, expected);
+    let next = "Look at it, then make the change again.";
+    assert_eq!(refused.next.as_deref(), Some(next));
 }
 
 /// R13: nobody waited when it was set aside. Whoever asks again gets the refusal, and where the change is.

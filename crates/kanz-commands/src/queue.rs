@@ -407,11 +407,52 @@ impl Commands {
             names_it: !input["change"].is_null(),
         };
         let version = store.budget().version;
-        let worked = self.work_out(store, version, &write, exact)?;
+        let worked = match self.work_out(store, version, &write, exact) {
+            Err(refused) if !is_of_the_machine(&refused) => {
+                return Err(self.in_its_words(store, &write, input, &row.did.did, refused));
+            }
+            worked => worked?,
+        };
         // What was looked up is in the exact input by now, and the caller is still told of it.
         let mut now = did(asked.operation, &worked, version)?;
         now.effect = with_the_notes(&now.effect, &row.did.effect);
         held(&self.machine).compared(row.id, &now).map_err(problem)
+    }
+
+    /// A refusal of the exact input, for the caller who sent the other one. The exact one has numbers and
+    /// amounts that were looked up on the budget from before, and the caller never saw them. `did` is what
+    /// the change was to do there.
+    fn in_its_words(
+        &self,
+        store: &Store,
+        write: &Write<'_>,
+        input: Value,
+        did: &str,
+        refused: Problem,
+    ) -> Problem {
+        let now = match self.work_out(store, store.budget().version, write, input) {
+            Ok(now) => now.did,
+            Err(problem) if is_of_the_machine(&problem) => return refused,
+            Err(problem) => return problem,
+        };
+        // It would do something else now than what the caller was to get, and nobody chose that.
+        if now == did {
+            Problem::new(
+                Code::Stale,
+                "What this change is about was replaced by something else with the same name in the \
+                 meantime.",
+            )
+            .next("Look at it, then make the change again.")
+        } else {
+            Problem::new(
+                Code::Stale,
+                format!(
+                    "The budget was changed in the meantime, so nothing was done. It would have been: \
+                     {did}. Now it would be: {now}."
+                ),
+            )
+            .next("Make it again if that is right.")
+        }
     }
 
     /// The write of a row, for a caller who does not wait any more. Nobody has a limit now: it was held
@@ -579,7 +620,7 @@ impl Commands {
                 Problem::nothing_to_do("The budget was already as this change would leave it.")
             }
             (RowState::Saved, Some(_)) => Problem::refused(
-                "This change was made, and a backup that was restored since does not have it.",
+                "This change was made, and the budget that is here now does not have it.",
             )
             .next("Make it again with another key."),
             (state, _) => {

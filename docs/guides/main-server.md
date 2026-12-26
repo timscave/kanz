@@ -253,6 +253,8 @@ Changes that wait  1
   what waited before it, and one that only looks sends nothing. `kanz sync now` sends it.
 - When somebody changed the same thing on the main server meanwhile, the change of this computer is set aside.
   `kanz sync status` counts it under Conflicts.
+- When the disk of this computer is full, what you changed meanwhile may be missing in the figures until there is
+  room again. Nothing is lost: it still waits, and the main server gets it.
 
 ### Not there yet: changes you made too late
 

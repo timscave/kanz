@@ -502,7 +502,8 @@ mod tests {
             last: commands.holds().unwrap().last,
         };
         assert!(commands.follow_main(&follows, 0, "Connected").unwrap());
-        (folder, Arc::new(Served::new(Arc::new(commands), |_| {})))
+        let served = Served::new(Arc::new(commands), |_| {}, kanz_sync::computer());
+        (folder, Arc::new(served))
     }
 
     fn seven() -> Value {

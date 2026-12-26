@@ -14,3 +14,6 @@ export const WEEKDAYS: readonly { readonly id: Weekday; readonly name: string }[
   { id: "saturday", name: "Saturday" },
   { id: "sunday", name: "Sunday" },
 ];
+
+/** At the start of a line: "today at 08:50" is "Today at 08:50" there. */
+export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

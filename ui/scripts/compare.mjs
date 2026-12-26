@@ -53,6 +53,16 @@ const SCREENS = {
   "settings-connect": "/settings?open=connect",
   "settings-connecting": "/settings?open=connect",
   "settings-disconnect": "/settings?open=disconnect",
+  conflicts: "/conflicts",
+  "conflicts-open": "/conflicts?open=14",
+  "conflicts-several": "/conflicts?open=16",
+  "conflicts-only-here": "/conflicts?open=8",
+  "conflicts-needs-both": "/conflicts?open=11",
+  "conflicts-theirs": "/conflicts?open=14",
+  "conflicts-refused": "/conflicts?open=17",
+  "conflicts-unreadable": "/conflicts?open=9",
+  "conflicts-settled-elsewhere": "/conflicts?open=14",
+  "home-conflict": "/?open=conflict-14",
 };
 
 /** What comes before the `#`: a budget that was not started, or how the sample follows a main server. */
@@ -64,7 +74,12 @@ const BUDGETS = {
   "settings-disconnect": "?sync=offline-queue",
   "history-queued": "?sync=offline-queue",
   "settings-connect-replace-queue": "?sync=other-budget&queued=3&conflicts=2",
+  "conflicts-settled-elsewhere": "?sync=connected&conflicts=7&elsewhere=14",
+  "conflicts-empty": "?sync=connected&conflicts=1",
+  "home-conflict": "?sync=connected&conflicts=1",
 };
+const budgetOf = (name) =>
+  BUDGETS[name] ?? (name.startsWith("conflicts") ? "?sync=connected&conflicts=7" : "");
 
 const choose = async (page, name, text) => {
   await page.getByRole("combobox", { name, exact: true }).fill(text);
@@ -139,6 +154,14 @@ const STEPS = {
     }
     await page.getByRole("combobox", { name: "Title" }).fill("Caf");
   },
+  "conflicts-theirs": (page) => page.getByRole("button", { name: "Keep theirs" }).click(),
+  "conflicts-empty": async (page) => {
+    await page.getByRole("button", { name: /^Changed −84.00/ }).click();
+    await page.getByRole("button", { name: "Keep mine" }).click();
+    await page.getByText("Nothing to settle").waitFor();
+  },
+  "conflicts-settled-elsewhere": (page) =>
+    page.getByRole("heading", { name: "This conflict was settled elsewhere." }).waitFor(),
   "settings-connect-refused": (page) => connect(page, "/media/usb/holiday.pdf"),
   "settings-connecting": (page) => connect(page, "/media/usb/slow.kanz"),
   "settings-connect-replace": (page) => connect(page, "/media/usb/other.kanz"),
@@ -269,11 +292,7 @@ try {
         SCREENS[name.replace(/-[a-z]+(-queue)?$/, "")] ??
         SCREENS[name.split("-")[0]]);
     if (at === undefined) throw new Error(`No screen is known for the mock ${name}`);
-    const app = await shoot(
-      `http://app/${BUDGETS[name] ?? ""}#${at}`,
-      `${name}.app.png`,
-      STEPS[name],
-    );
+    const app = await shoot(`http://app/${budgetOf(name)}#${at}`, `${name}.app.png`, STEPS[name]);
     const mock = await shoot(pathToFileURL(join(MOCKS, `${name}.html`)).href, `${name}.mock.png`);
     const page = await open();
     const until = (frame ? SIDEBAR : WINDOW.width) * 1.5;

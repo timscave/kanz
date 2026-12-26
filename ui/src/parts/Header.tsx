@@ -43,7 +43,8 @@ export function Header(props: HeaderProps) {
               onClick={onPrevious}
             />
           )}
-          <h1>{title}</h1>
+          {/* It takes the focus when what had it is gone. */}
+          <h1 tabIndex={-1}>{title}</h1>
           {months && (
             <IconButton
               icon="chevR"

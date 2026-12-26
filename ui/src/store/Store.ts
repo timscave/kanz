@@ -1,8 +1,12 @@
 import type {
   Admin,
   Amount,
+  Conflict,
+  ConflictList,
+  Keep,
   Problem,
   Reads,
+  Settled,
   Syncs,
   SyncView,
   UndoInput,
@@ -79,6 +83,21 @@ export interface StoreNotice {
   readonly refused: boolean;
   /** Takes back what the notice is about. */
   readonly undo: (() => void) | undefined;
+  /**
+   * It is about a choice between two sides. While it is there Undo does what its button does, and
+   * nothing without one, so that it never takes back an older change by surprise.
+   */
+  readonly settles?: "mine" | "theirs";
+}
+
+type More = Partial<Pick<StoreNotice, "undo" | "settles">>;
+/** What of a conflict a choice needs. */
+type Chosen = Pick<Conflict, "conflict" | "choices">;
+
+/** A choice that is on its way to the server. */
+export interface Settling {
+  readonly conflict: number;
+  readonly keep: Keep;
 }
 
 /** A month in words, and the ones beside it. */
@@ -168,6 +187,7 @@ function newKey(): string {
 }
 
 const lookKey = (name: Operation, input: Input) => `${name} ${JSON.stringify(input)}`;
+const CONFLICTS = lookKey("list_conflicts", {});
 const NO_ANSWER: Problem = {
   code: "internal",
   message: "Kanz did not answer.",
@@ -194,7 +214,13 @@ const mayBeDone = ({ code }: Problem) => ["internal", "server_unreachable"].incl
  * that was made on the budget of a copy that is offline has its number, and is like any other.
  */
 const onlyQueued = ({ queued, change }: WriteResult) => queued === true && change == null;
+/** For a choice whose answer was lost, when its conflict has left the list. */
+const MAY_BE_KEPT = {
+  mine: "Kanz did not answer. Your change may have been kept, and History has it then.",
+  theirs: "Kanz did not answer. Theirs may have been kept.",
+};
 const told = ({ message, next }: Problem): string => (next ? `${message} ${next}` : message);
+const inTheQueue = (did: string) => `Queued until the main server answers: ${did}`;
 
 /**
  * The budget as the page shows it, and the way to change it. The module holds the budget, and this
@@ -244,6 +270,9 @@ export class Store {
   #expects: Expected | undefined;
   /** The connect that the notice is about. */
   #connects: { readonly notice: number; readonly expects: Expected } | undefined;
+  #settling: Settling | undefined;
+  /** What was settled in this page. A conflict that leaves the list without it was settled elsewhere. */
+  readonly #settled = new Set<number>();
   /** What waits for its next try. */
   readonly #pauses = new Set<() => void>();
 
@@ -252,7 +281,10 @@ export class Store {
     this.#answers = new Answers(rules);
     this.#server = server;
     this.#looks = new Looks(
-      () => this.#tell(),
+      () => {
+        this.#cameBack();
+        this.#tell();
+      },
       (opened) => this.#heard(opened),
     );
     this.#status = this.#load(loaded);
@@ -419,18 +451,18 @@ export class Store {
   }
 
   /** The same for a question. It is nothing that a person did, so notices go on as they were. */
-  async #reach(name: Operation, input: Input): Promise<Reply> {
+  async #reach(name: Operation, input: Input, opened?: string): Promise<Reply> {
     try {
-      return await this.#server.call(name, input);
+      return await this.#server.call(name, input, opened);
     } catch {
       return { problem: NO_ANSWER };
     }
   }
 
-  /** A notice about something that Undo does not take back. */
-  #inform(text: string, refused: boolean) {
+  /** A notice about something that is no write. Undo does not take it back, unless it says how. */
+  #inform(text: string, refused: boolean, more: More = {}) {
     this.#writes += 1;
-    this.#notice = { id: this.#writes, text, refused, undo: undefined };
+    this.#notice = { id: this.#writes, text, refused, undo: undefined, ...more };
     this.#tell();
   }
 
@@ -465,7 +497,7 @@ export class Store {
       if (result && asking === this.#asking) {
         this.#isAsking = false;
         const view = result as SyncView;
-        if (turn === this.#syncing.turn) this.#syncing.heard(view);
+        if (turn === this.#syncing.turn) this.#hears(view);
         return { view, opened };
       }
       if (!result) await this.#pause(tries);
@@ -629,6 +661,111 @@ export class Store {
     return problem;
   };
 
+  // ---- Conflicts ----
+
+  /** The choice that is on its way. Nothing else can be chosen meanwhile. */
+  readonly settling = (): Settling | undefined => this.#settling;
+  readonly wasSettledHere = (conflict: number): boolean => this.#settled.has(conflict);
+
+  /**
+   * One that was kept while the main server was away comes back under its number when somebody else
+   * changed the same thing there (R25, R31). It is to be settled anew then. A list that was asked for
+   * before the choice says nothing about it.
+   */
+  #cameBack() {
+    const { data, waiting } = this.#looks.get(CONFLICTS);
+    if (this.#settled.size === 0 || this.#settling || waiting || !data) return;
+    for (const { conflict } of (data as ConflictList).conflicts) this.#settled.delete(conflict);
+  }
+
+  /** The stream says it when the number of conflicts changes, and what they are is asked then. */
+  #hears(view: SyncView) {
+    this.#syncing.heard(view);
+    void this.#looks.again(CONFLICTS);
+  }
+
+  /**
+   * Keeps one of the two sides, as the list had them that was `seen`. Ends once the list is there as it
+   * is after that. The notice comes then and not before, so that its button and Ctrl Z work at once. On a
+   * copy it can take 10 seconds to keep mine, since the main server is waited for.
+   */
+  readonly settle = (conflict: Chosen, keep: Keep, seen: Shown): Promise<void> =>
+    this.#keep(conflict, keep, seen);
+
+  /** `isAfterAll` when theirs was kept before, and mine is to be kept in its place. */
+  async #keep({ conflict, choices }: Chosen, keep: Keep, seen: Shown, isAfterAll = false) {
+    if (this.#settling) return;
+    this.#settling = { conflict, keep };
+    this.#tell();
+    const { history } = this.#status;
+    const input = { conflict, keep, based_on: seen.version };
+    this.#writes += 1;
+    const reply = await this.#reach("settle_conflict", input, seen.opened);
+    const { problem, opened } = reply;
+    const after = () => void this.#keep({ conflict, choices }, "mine", seen, true);
+    const afterAll = keep === "theirs" && choices.includes("mine") ? after : undefined;
+    const isUnsure = problem !== undefined && mayBeDone(problem);
+    const hasLeft = isUnsure && (await this.#hasLeft(conflict, history));
+    let says: readonly [string, boolean, More] | undefined;
+    if (this.#status.history !== history || (opened && historyOf(opened) !== history)) {
+      // It says nothing about the budget that is here by now.
+      if (this.#status.history === history) this.#sayReplaced(false);
+    } else if (hasLeft) {
+      this.#settled.add(conflict);
+      // Nothing says whether mine was kept after all, so the way to it stays. The server refuses a
+      // second time.
+      const isOpen = isAfterAll ? { settles: "theirs" as const, undo: after } : undefined;
+      says = [MAY_BE_KEPT[keep], true, isOpen ?? { settles: keep, undo: afterAll }];
+    } else if (problem) {
+      this.#settled.delete(conflict);
+      says = [told(problem), true, { settles: keep }];
+    } else {
+      const result = reply.result as Settled;
+      this.#settled.add(conflict);
+      this.#syncing.counted(result.conflicts);
+      const undo = keep === "mine" ? this.#takesBack(result.changes) : afterAll;
+      // Without a number it is in no budget yet.
+      const waits = result.queued && result.changes.length === 0;
+      const text = waits ? inTheQueue(result.did) : result.did;
+      says = [text, false, { settles: keep, undo }];
+    }
+    this.#heard(opened);
+    await this.#looks.again(CONFLICTS);
+    this.#settling = undefined;
+    this.#cameBack();
+    if (says && this.#status.history === history) this.#inform(...says);
+    else this.#tell();
+  }
+
+  /**
+   * The answer to a choice was lost, and it may be made all the same. The first list that comes says
+   * whether its conflict is still there.
+   */
+  async #hasLeft(conflict: number, history: string): Promise<boolean> {
+    for (let tries = 1; !this.#closed && this.#status.history === history; tries += 1) {
+      const { result, opened } = await this.#reach("list_conflicts", {});
+      if (result) {
+        const isIt = (one: Conflict) => one.conflict === conflict;
+        const isOfThis = !opened || historyOf(opened) === history;
+        return isOfThis && !(result as ConflictList).conflicts.some(isIt);
+      }
+      await this.#pause(tries);
+    }
+    return false;
+  }
+
+  /** Takes back what came of keeping mine, the last one first: it may need the one before it. */
+  #takesBack(changes: readonly number[]): (() => void) | undefined {
+    if (changes.length === 0) return undefined;
+    return async () => {
+      this.dismissNotice();
+      for (const change of [...changes].reverse()) {
+        const { problem } = await this.run("undo", { change });
+        if (problem) return;
+      }
+    };
+  }
+
   /** Undoes a change, or the latest one. It is refused when what it touches is not as it was seen. */
   readonly undo = (input: UndoInput = this.#next("undo"), basedOn: Seen = this.seen()): Sent =>
     this.run("undo", input, { basedOn });
@@ -714,8 +851,7 @@ export class Store {
     const basedOn = { opened: this.#status.opened, version };
     const back = () => void this.run("undo", {}, { basedOn }, id);
     const undo = name === "undo" || name === "redo" || waits ? undefined : back;
-    const text = waits ? `Queued until the main server answers: ${did}` : did;
-    this.#notice = { id, text, refused: false, undo };
+    this.#notice = { id, text: waits ? inTheQueue(did) : did, refused: false, undo };
   }
 
   /** Sends what waits, one at a time and in order. */
@@ -849,7 +985,7 @@ export class Store {
         if (this.#syncing.shown) void this.#askSync();
         this.#moved();
       },
-      sync: (view) => this.#syncing.heard(view),
+      sync: (view) => this.#hears(view),
       restart: () => this.#reload(),
     });
   }
@@ -888,6 +1024,7 @@ export class Store {
           else this.#sayReplaced(lost);
           this.#lost = false;
           this.#unsaved.clear();
+          this.#settled.clear();
         }
         this.#follow();
         // The stream of the file before may have ended with this unsaid.

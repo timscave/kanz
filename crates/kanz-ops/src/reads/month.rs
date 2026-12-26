@@ -216,6 +216,10 @@ pub struct ToDo {
     /// What needs most first.
     pub underfunded: Vec<CategoryView>,
     pub reconcile: Vec<AccountView>,
+    /// How many changes of this computer are in no budget and wait for a choice. `list_conflicts` has
+    /// them.
+    // The budget in memory does not know of them. `kanz-commands` fills it in, and adds it to `count`.
+    pub conflicts: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -239,8 +243,8 @@ define_read!(
     "/overview",
     "Overview",
     "Today at a glance: Ready to assign, what waits to be done (transactions that need a category, \
-     overspent categories, targets to fund, accounts to reconcile), pinned categories and account \
-     balances. Start here."
+     overspent categories, targets to fund, accounts to reconcile, conflicts to settle), pinned \
+     categories and account balances. Start here."
 );
 
 fn get_overview(_: Nothing, context: &Context<'_>) -> Result<Overview, Problem> {
@@ -280,6 +284,7 @@ fn get_overview(_: Nothing, context: &Context<'_>) -> Result<Overview, Problem> 
             .filter(|account| account.to_reconcile)
             .cloned()
             .collect(),
+        conflicts: 0,
     };
     let count = to_do.needs_category.len()
         + to_do.overspent.len()

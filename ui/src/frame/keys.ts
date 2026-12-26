@@ -12,6 +12,7 @@ export const KEYS = [
   { id: "goGoals", keys: "G G", does: "Go to Goals" },
   { id: "goReports", keys: "G R", does: "Go to Reports" },
   { id: "goHistory", keys: "G Y", does: "Go to History" },
+  { id: "goConflicts", keys: "G C", does: "Go to Conflicts" },
   { id: "up", keys: "Up", does: "Move up in a list" },
   { id: "down", keys: "Down", does: "Move down in a list" },
   { id: "open", keys: "Enter", does: "Open in the band, or commit a form" },

@@ -94,6 +94,9 @@ A package reads only the last one.
   restart, a server of another version, the Try again page, the second launch, streams, downloads and the dialog for a file, against `desktop/fake`.
 - `npm run e2e`: the app with the real server, used as a person does. Its parts can be asked for by
   name, as in `node desktop/scripts/e2e.mjs month`.
+  - `conflicts.mjs` has a copy and its main server change the same things while they are apart. A person
+    settles one conflict each way with the keys, an assistant the last one, and the budget is each time as
+    `leaves` said.
   - `keyboard.mjs` goes over every screen with the keys alone: Tab and the arrows reach all that can
     be used, what has the focus shows it and has a name, and no text is under the contrast of WCAG AA.
     Amounts that are zero and what cannot be used are left out. A new screen is added to its table.

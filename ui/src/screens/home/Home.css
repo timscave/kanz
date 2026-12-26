@@ -137,3 +137,15 @@
   margin-left: auto;
   font-variant-numeric: tabular-nums;
 }
+.home-pane .conflict-about {
+  display: grid;
+  gap: 6px;
+  margin-top: 4px;
+}
+.home-pane .conflict-about h2 {
+  font-size: 28px;
+  line-height: 1.1;
+}
+.home-pane .conflict-about p {
+  font-size: 16px;
+}

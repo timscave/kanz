@@ -155,6 +155,9 @@ of the parts above and add none.
 - Where the other side did nothing, "The budget as it is, without this change." is in its place.
 - "Later changes that need it" names each one, with its `then` under it: what becomes of it after
   each choice.
+- Keep mine asks the main server and can take 10 seconds. The button says "Keeping mine" meanwhile, and no
+  button takes a second press. After a moment the line under the title says "Waiting for the main server.
+  This can take a few seconds."
 - When `choices` has no `mine`, `cannot_keep` is in the place of the button, and the title and the
   line under it say why and what to do. The page never leaves a button out without that sentence.
 - After a choice the conflict that takes its place in the list opens, as on Home. When it was the
@@ -166,6 +169,14 @@ of the parts above and add none.
 - **While that notice is there, Ctrl Z and Undo at the top do "Keep mine after all".** They do
   nothing while a notice of settling has no button. So Ctrl Z never undoes an older change by
   surprise, and never takes the notice away.
+- A double click settles one conflict. A button takes no click in the first half second after it came,
+  and does not look different meanwhile: the second click was meant for the conflict before. It does not
+  take the focus either. The buttons of every notice are the same, since a notice can come down there.
+- When the answer is lost and the conflict has left the list, the notice says "Kanz did not answer.
+  Theirs may have been kept." or "Your change may have been kept, and History has it then." It does
+  not say that somebody else settled it. "Keep mine after all" stays in the notice when its own answer is
+  lost.
+- While the conflicts cannot be read, Home says why in the place of the open one, and has no button there.
 - Keep mine can be refused after all. The conflict then stays, with the refusal as its title, and
   the notice says the same.
 - **A conflict can leave by itself:** an assistant, the command line or the log settled it. The band
@@ -184,7 +195,7 @@ of the parts above and add none.
 | After a choice | The band of the next conflict has the focus, and none of its buttons, so a second Enter settles nothing. After the last one the focus is on the title of the page |
 | It was settled elsewhere, or has changed | The band has the focus, and the sentence is read out. The focus never stays on a button, so Enter settles nothing that was not read |
 | The notice | Tab from the end of the page reaches Undo or "Keep mine after all". Ctrl Z does the same |
-| On Home | Up and Down in the list, Enter, then Tab: Keep mine, Keep theirs. After a choice the focus is on the next thing to do |
+| On Home | Up and Down in the list, Enter, then Tab: Keep mine, Keep theirs. After a choice the focus is on the next thing to do. Home has the first ten conflicts, and "All of them" |
 | Connect | The field has the focus. Tab: Choose the file, Connect, Cancel, Close. Enter in the field connects. After a refusal the focus is in the field again, and the line under it is read out |
 | Replace the budget here | The band has the focus, and no button. Tab: Keep this one, Replace the budget here, Close |
 | Disconnect | The same: Tab: Disconnect, Cancel, Close |

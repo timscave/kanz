@@ -5,7 +5,7 @@
 
 use std::sync::LazyLock;
 
-use kanz_ops::{Definition, Door, Kind, Method};
+use kanz_ops::{Definition, Kind, Method};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -183,15 +183,10 @@ pub struct Connected {
     pub sync: SyncView,
 }
 
-/// Until https://github.com/timscave/kanz/issues/124.
-const NO_SCREEN: &[(Door, &str)] = &[(Door::App, "The app has no screen for it yet.")];
-
-/// Defines one of [`SYNC`]. The last one is where it is not, when it is not everywhere.
+/// Defines one of [`SYNC`]. Each is at every door.
 macro_rules! sync {
-    (@not_at) => { &[] };
-    (@not_at $not_at:expr) => { $not_at };
     ($ask:ident $name:literal ($input:ty) -> $output:ty, $method:ident $path:literal, $kind:ident,
-     $title:literal, $description:literal $(, $not_at:expr)?) => {
+     $title:literal, $description:literal) => {
         Syncing {
             definition: Definition {
                 name: $name,
@@ -200,7 +195,7 @@ macro_rules! sync {
                 kind: Kind::$kind,
                 title: $title,
                 description: $description,
-                not_at: sync!(@not_at $($not_at)?),
+                not_at: &[],
                 input: || schemars::schema_for!($input),
                 output: Some(|| schemars::schema_for!($output)),
             },
@@ -221,14 +216,12 @@ pub static SYNC: LazyLock<Vec<Syncing>> = LazyLock::new(|| {
             "Conflicts",
             "The changes of this computer that are in no budget, because somebody else changed the same \
              thing or because they do not fit any more. Each has what was done here, what was done there, \
-             what waits with it, and the choices there are. A person chooses with `settle_conflict`.",
-            NO_SCREEN),
+             what waits with it, and the choices there are. A person chooses with `settle_conflict`."),
         sync!(SettleConflict "settle_conflict"(SettleConflictInput) -> Settled,
             Post "/sync/conflicts/{conflict}", Write, "Settle a conflict",
             "Keeps `mine`, so that the change is made on top of the budget as it is, with those that wait \
              for it. Or keeps `theirs`, so that it is left out with them. Ask the person first which one \
-             they want. What was left out can still be kept later, by its number.",
-            NO_SCREEN),
+             they want. What was left out can still be kept later, by its number."),
         sync!(ConnectMain "connect_main"(ConnectMainInput) -> Connected, Put "/sync/main",
             Destructive, "Connect to a main server",
             "Makes this computer a copy of the budget on a main server, with the file that `kanz \

@@ -155,12 +155,6 @@ export const NOT_A_FILE = refused(
   "Choose the one it made on the main server.",
 );
 
-export const NO_SUCH_CONFLICT = refused(
-  "There is no such conflict any more.",
-  "Look at the list again.",
-  "not_found",
-);
-
 const many = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 const KEPT_IN = "The one that is here is kept in `backups/`";

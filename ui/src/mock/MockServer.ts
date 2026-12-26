@@ -58,7 +58,10 @@ export class MockServer implements Server {
   readonly #recorded: ReadonlyMap<string, unknown>;
   readonly #owner = new Owner();
   /** How it follows a main server. Alone at first: a test or `?sync=` says otherwise. */
-  readonly follows = new Follows(() => this.#tellSync());
+  readonly follows = new Follows(
+    () => this.#tellSync(),
+    (name, input) => this.#write(name, input),
+  );
   /** In place of the dialog of the desktop window. Taken away, the page is in a browser. */
   chooseFile: Server["chooseFile"] = async () => "/media/usb/laptop.kanz";
   /**
@@ -94,7 +97,7 @@ export class MockServer implements Server {
       follower.connected(true);
       // Of a main server that nobody took the place of the stream says nothing.
       const { view } = this.follows;
-      if (view.role === "copy" || view.reason) follower.sync(view);
+      if (view.role === "copy" || view.reason || view.conflicts > 0) follower.sync(view);
       this.#publish();
     });
     return () => this.#followers.delete(one);
@@ -105,12 +108,20 @@ export class MockServer implements Server {
     if (name === "connect_main" && String(input.file).endsWith("/slow.kanz")) {
       await new Promise((done) => setTimeout(done, 20_000));
     }
+    if (name === "settle_conflict" && input.keep === "mine" && this.follows.takes > 0) {
+      await new Promise((done) => setTimeout(done, this.follows.takes));
+    }
     return { ...this.#answer(name, input), opened: this.#opened };
   };
 
   #answer(name: Operation, input: Input): Reply {
     if (isAdmin(name)) return this.#owner.answer(name, input);
-    if (isSync(name)) return this.follows.answer(name, input);
+    if (isSync(name)) {
+      const answer = this.follows.answer(name, input);
+      // What was kept is in the budget now.
+      if (name === "settle_conflict") queueMicrotask(() => this.#publish());
+      return answer;
+    }
     const key = asked(name, input);
     if (name in LISTS || name === "get_change" || name === "explain") {
       if (input.transaction) {

@@ -1,9 +1,9 @@
 //! The list of conflicts, and what comes of a choice.
 
-use kanz_commands::Who;
 use kanz_commands::conflicts::{
     Chosen, Conflict, Keep, Reason, SettleConflictInput, Settled, Theirs,
 };
+use kanz_commands::{Caller, Who};
 use kanz_core::Id;
 use kanz_ops::{Code, Problem};
 use kanz_store::{Numbers, RowState};
@@ -79,6 +79,30 @@ impl Two {
 
 pub(crate) fn did(theirs: &[Theirs]) -> Vec<&str> {
     theirs.iter().map(|one| &*one.did).collect()
+}
+
+/// A conflict waits for a person as what the budget itself waits with does, and an assistant reads it there.
+#[test]
+fn the_overview_counts_what_waits_for_a_choice() {
+    let mut two = Two::new();
+    let to_do = |two: &Two| {
+        let view = two.here().call("get_overview", json!({}), Caller::OWNER);
+        let to_do = view.unwrap()["to_do"].take();
+        (to_do["count"].as_u64().unwrap(), to_do["conflicts"].clone())
+    };
+    let (before, none) = to_do(&two);
+    assert_eq!(none, 0);
+    two.away();
+    let taxi = two.transaction("Taxi");
+    let fields = |amount: i64| json!({"transaction": taxi, "amount": amount});
+    two.adds("edit_transaction", fields(48));
+    two.there("edit_transaction", fields(45));
+    two.sends_all();
+    assert_eq!(to_do(&two), (before + 1, json!(1)));
+    let only = two.only();
+    assert_eq!(to_do(&two), (before + 1, json!(1)));
+    two.keeps_theirs(only.conflict);
+    assert_eq!(to_do(&two), (before, json!(0)));
 }
 
 /// R23, R24, R29: what was done here, what was done there, and what each choice leaves.

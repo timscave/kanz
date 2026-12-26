@@ -17,13 +17,14 @@ use kanz_api::Api;
 use kanz_commands::{Clock, Commands, Limits};
 use kanz_core::Date;
 use kanz_ops::Problem;
-use kanz_store::{Logged, open_reader, whole_after};
+use kanz_store::{Logged, Numbers, offline_file, open_reader, whole_after};
 use serde_json::Value;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::judge::Why;
+use crate::ledger::More;
 use crate::net::{ByTurns, Computer, Life, Looker, NAMES, Net, What, as_one, folder};
 use crate::steps::{MAIN, OTHER};
 
@@ -181,6 +182,8 @@ fn made([current, cash, daily, food, fun, debt, car]: [&str; 7]) -> Files {
 /// A change that waits in `queue.db`, or waited there.
 #[derive(Clone, Debug)]
 pub struct Row {
+    /// Goes up with each one that is queued.
+    pub id: i64,
     pub state: String,
     pub based_on: u64,
     /// The version it has in the budget.
@@ -256,7 +259,7 @@ impl Knows {
         // It may be hidden from the machine just now.
         let mut knows = read("machine").or_else(|| read("hidden_machine"))?;
         let mut rows = sql
-            .prepare("SELECT key, state, based_on, version, why FROM queue")
+            .prepare("SELECT key, state, based_on, version, why, id FROM queue")
             .unwrap();
         let rows = rows.query_map([], |row| {
             let based_on: i64 = row.get(2)?;
@@ -264,6 +267,7 @@ impl Knows {
             let based_on = u64::try_from(based_on).unwrap();
             let (version, why) = (row.get(3)?, row.get(4)?);
             let row_of_it = Row {
+                id: row.get(5)?,
                 state,
                 based_on,
                 version,
@@ -368,6 +372,14 @@ impl Machine {
 
     pub fn path(&self) -> PathBuf {
         self.folder.path().join("kanz.db")
+    }
+
+    /// The budget file that is shown with this version: only an `offline.db` has a temporary one (R20).
+    pub fn file_of(&self, version: u64) -> PathBuf {
+        match version < Numbers::TEMPORARY.version {
+            true => self.path(),
+            false => offline_file(&self.path()),
+        }
     }
 
     /// The clock on the wall goes on with the one of the runtime.
@@ -558,5 +570,28 @@ pub fn log_of(path: &Path) -> Option<Vec<Logged>> {
             return Some(all);
         }
         all.extend(page);
+    }
+}
+
+/// The stamps in a budget file, up to the version that the main server has given last, and what an `offline.db` has
+/// more. Nothing when something in it cannot be read.
+pub fn has(path: &Path) -> Option<(Vec<String>, More)> {
+    let sql = open_reader(path).ok()?;
+    let real = "SELECT stamp FROM applications WHERE version < ?1 ORDER BY version";
+    let first = i64::try_from(Numbers::TEMPORARY.version).unwrap();
+    let mut stamps = sql.prepare(real).ok()?;
+    let stamps = stamps.query_map([first], |row| row.get(0)).ok()?;
+    let stamps = stamps.collect::<Result<Vec<_>, _>>().ok()?;
+    let mut more = More::default();
+    let mut last = Numbers::TEMPORARY.version - 1;
+    loop {
+        let page = whole_after(&sql, last).ok()?;
+        for one in &page {
+            last = one.version;
+            more.adds(one);
+        }
+        if page.is_empty() {
+            return Some((stamps, more));
+        }
     }
 }

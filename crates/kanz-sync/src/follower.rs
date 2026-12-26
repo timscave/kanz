@@ -600,6 +600,7 @@ impl<S: Server> Follower<S> {
             Order::Look => self.told = None,
             Order::Made => {
                 self.told = None;
+                self.raise(Event::Write).await;
                 self.raise(Event::Able).await;
             }
             Order::Lacks => (self.told, self.may_lack) = (None, true),

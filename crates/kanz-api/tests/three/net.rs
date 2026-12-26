@@ -17,6 +17,7 @@ use kanz_api::ForDevices;
 use kanz_commands::Clock;
 use kanz_core::Date;
 use kanz_ops::Code;
+use kanz_store::{Numbers, OFFLINE_FILE};
 use kanz_sync::states::{Event, Reason, State};
 use kanz_sync::{Address, Around, Connects, Stream};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, DuplexStream, duplex, split};
@@ -56,6 +57,8 @@ pub struct Life {
     clock: Arc<Clock>,
     /// Whether it is no server, and only restores a backup.
     pub restores: AtomicBool,
+    /// Whether it makes an `offline.db` just now. What waits is compared with that one then.
+    makes_another: AtomicBool,
     is_over: AtomicBool,
     over: watch::Sender<bool>,
     /// Its connections, which have its budget open.
@@ -69,6 +72,7 @@ impl Life {
             folder: folder.to_owned(),
             clock: Arc::clone(clock),
             restores: AtomicBool::new(false),
+            makes_another: AtomicBool::new(false),
             is_over: AtomicBool::new(false),
             over: watch::Sender::new(false),
             tasks: Mutex::default(),
@@ -140,6 +144,7 @@ fn nobodys<T>(work: impl FnOnce() -> T) -> T {
 /// Does something on the files of a machine.
 pub fn as_one<T>(life: &Arc<Life>, work: impl FnOnce() -> T) -> T {
     let before = WORKS.replace(Some(Arc::clone(life)));
+    life.makes_another.store(false, Ordering::Relaxed);
     let done = work();
     WORKS.set(before);
     done
@@ -158,12 +163,25 @@ pub type Move = (&'static str, &'static str, &'static str);
 /// The word for a machine that is no copy.
 pub const NONE: &str = "none";
 
-/// The files that a machine has served, and the last version of each history that anybody saw.
+/// The files that a machine has served, and the last version of each history that anybody saw. The versions of an
+/// `offline.db` go up from one to the next, and on the way back it is a real one again.
 #[derive(Clone, Default)]
 pub struct Shown {
-    /// `Kanz-Opened`, in the order that they were first heard.
+    /// `Kanz-Opened`, in the order that they were first heard, and which of them are an `offline.db`.
     files: Vec<String>,
-    versions: BTreeMap<String, u64>,
+    offline: BTreeSet<String>,
+    versions: BTreeMap<(String, bool), u64>,
+}
+
+impl Shown {
+    /// Whether somebody who asked when `last` was the last file may still have the one at `at`. A swap leaves
+    /// them on it, and that is from a `kanz.db` to its `offline.db` or back. While a file takes the name of
+    /// another one nothing is served, and nobody has the old one after that.
+    fn may_still_have(&self, at: usize, last: usize) -> bool {
+        let is_offline = |at: usize| self.offline.contains(&self.files[at]);
+        at >= last
+            && (at + 1..self.files.len()).all(|next| is_offline(next - 1) != is_offline(next))
+    }
 }
 
 #[derive(Default)]
@@ -469,9 +487,19 @@ impl Net {
             return;
         }
         let mut wrong = None;
+        let is_temporary = |version: u64| version >= Numbers::TEMPORARY.version;
+        let version = &answer.body["snapshot"]["version"];
+        let version = version.as_u64().or(answer.body["version"].as_u64());
+        if version.is_some_and(is_temporary) {
+            shown.offline.insert(opened.clone());
+        }
+        let last = before.files.len().saturating_sub(1);
         match shown.files.iter().position(|one| one == opened) {
+            // The answer to a retry, which `kanz.db` has under the `offline.db` that is shown. It names no file.
+            _ if opened.ends_with("-before") => {}
             None => shown.files.push(opened.clone()),
             Some(at) if at + 1 == shown.files.len() => {}
+            Some(at) if shown.may_still_have(at, last) => {}
             Some(at) => {
                 let more = shown.files.len() - 1 - at;
                 wrong = Some(format!(
@@ -480,19 +508,22 @@ impl Net {
                 ));
             }
         }
-        let history = opened.split('-').next().unwrap().to_owned();
+        let history = opened.split('-').next().unwrap();
+        let which = |version: u64| (history.to_owned(), is_temporary(version));
         let looked = answer.body["snapshot"]["version"].as_u64();
-        let seen = before.versions.get(&history).copied().unwrap_or(0);
+        let seen = looked.and_then(|version| before.versions.get(&which(version)));
+        let seen = seen.copied().unwrap_or(0);
         if let Some(version) = looked.filter(|version| *version < seen) {
             wrong = Some(format!(
                 "{} shows version {version} to {what}, which came after version {seen} was shown",
                 NAMES[who]
             ));
         }
-        let is_saved = answer.body["queued"] != true;
-        let saved = answer.body["version"].as_u64().filter(|_| is_saved);
-        if let Some(version) = looked.or(saved) {
-            let last = shown.versions.entry(history).or_default();
+        // One that waits has a number when it is in the budget that is shown.
+        let is_in_it = answer.body["queued"] != true || answer.body["change"].is_i64();
+        let made = answer.body["version"].as_u64().filter(|_| is_in_it);
+        if let Some(version) = looked.or(made) {
+            let last = shown.versions.entry(which(version)).or_default();
             *last = version.max(*last);
         }
         if let Some(what) = wrong {
@@ -738,10 +769,20 @@ impl Net {
             let version = u64::try_from(version).unwrap();
             self.inner().made_on.entry(key).or_insert(version);
         }
+        if step == "offline.db is copied" {
+            life.makes_another.store(true, Ordering::Relaxed);
+        }
+        if step == "offline.db is made" {
+            life.makes_another.store(false, Ordering::Relaxed);
+        }
         if kanz_store::STEPS_OF_AN_END.contains(&step) {
             let mut known = std::mem::take(&mut self.inner().known);
+            let file = match life.makes_another.load(Ordering::Relaxed) {
+                true => OFFLINE_FILE,
+                false => "kanz.db",
+            };
             // The copy of the budget comes to steps of its own, which are nobody's.
-            let ended = nobodys(|| Ended::new_ones(&life.folder, life.who, &mut known));
+            let ended = nobodys(|| Ended::new_ones(&life.folder, file, life.who, &mut known));
             let mut inner = self.inner();
             inner.known = known;
             for one in ended {
@@ -938,6 +979,7 @@ fn step_of(step: &str) -> &'static str {
         &kanz_store::STEPS[..],
         &kanz_store::STEPS_OF_A_COPY[..],
         &kanz_store::STEPS_OF_A_CHANGE[..],
+        &kanz_store::STEPS_OFFLINE[..],
     ];
     let known = all.into_iter().flatten().find(|one| **one == step);
     known.copied().unwrap_or("no step")

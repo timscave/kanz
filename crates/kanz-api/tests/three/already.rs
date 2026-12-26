@@ -1,6 +1,8 @@
 //! R27: a change that had nothing left to do left the budget as it would have. What the budget has is
 //! read from the file here, and not worked out by an operation again.
 
+use std::collections::BTreeMap;
+
 use kanz_core::{Counts, Id, Transaction};
 use kanz_store::{log, transaction};
 use rusqlite::{Connection, OptionalExtension};
@@ -9,10 +11,19 @@ use serde_json::Value;
 use crate::ledger::Asked;
 
 /// What the budget has in the place of what was asked for, or nothing when it has that. No answer at all when
-/// the operation is none of those that are looked at, or names what cannot be looked up here.
-pub fn instead(asked: &Asked, sql: &Connection, this_month: &str) -> Option<Option<String>> {
+/// the operation is none of those that are looked at, or names what cannot be looked up here. `numbers` has
+/// those of this budget for temporary ones.
+pub fn instead(
+    asked: &Asked,
+    numbers: &BTreeMap<Id, Id>,
+    sql: &Connection,
+    this_month: &str,
+) -> Option<Option<String>> {
     let body = &asked.body;
-    let number = |place: &str| asked.number_in(place);
+    let number = |place: &str| {
+        let number = asked.number_in(place)?;
+        Some(numbers.get(&number).copied().unwrap_or(number))
+    };
     let one = |place: &str| -> Option<Transaction> { transaction(sql, number(place)?).unwrap() };
     let is_it = |category: &Counts<Id>, asked: Id| match *category {
         Counts::ReadyToAssign => asked == 0,

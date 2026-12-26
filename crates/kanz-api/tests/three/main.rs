@@ -39,7 +39,8 @@ use steps::{at_once, steps};
 /// So much has to come of every hundred runs. Otherwise most of what is held in the end was about nothing.
 fn comes_to(all: &All, least: &[(&str, u64)]) {
     for (what, least) in least {
-        let many = all.reached.told.get(*what).copied().unwrap_or(0);
+        let many = all.reached.told.get(*what).or(all.reached.done.get(what));
+        let many = many.copied().unwrap_or(0);
         let is_enough = u64::from(many) * 100 >= least * all.runs;
         assert!(
             all.runs < 100 || is_enough,

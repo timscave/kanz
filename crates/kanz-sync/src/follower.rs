@@ -206,6 +206,8 @@ pub(crate) struct Follower<S> {
     pub(crate) may_lack: bool,
     /// Whether something may be put off that belongs into `queue.db`.
     is_behind: bool,
+    /// The join and the name of the main server that said hello, until they are written.
+    named: Option<(String, String)>,
     /// Whether nothing of the log was written since the file was downloaded.
     is_fresh: bool,
     /// The version and the count of the main server when what came from it did not add up.
@@ -360,6 +362,7 @@ impl<S: Server> Follower<S> {
             is_known: false,
             may_lack: false,
             is_behind: false,
+            named: None,
             is_fresh: false,
             broken: None,
             is_lost: false,
@@ -606,8 +609,14 @@ impl<S: Server> Follower<S> {
     /// somebody waits for. It is written with what comes next, or as the server stops.
     async fn catch_up(&mut self) {
         if std::mem::take(&mut self.is_behind) {
-            let write = |commands: &Commands| {
-                let written = commands.machine().catch_up();
+            let named = self.named.take();
+            let write = move |commands: &Commands| {
+                let machine = commands.machine();
+                if let Some((joined, name)) = named {
+                    // When that fails, the next hello has it again.
+                    let _ = machine.main_is_named(&joined, &name);
+                }
+                let written = machine.catch_up();
                 written.map_err(kanz_commands::problem)
             };
             let _ = self.server.run(write).await;
@@ -860,14 +869,14 @@ impl<S: Server> Follower<S> {
             return;
         };
         if matches!(event, Event::Fits { .. }) {
-            let higher = (hello.replaced > holds.standing.replaced).then_some(hello.replaced);
-            let (name, joined) = (hello.name.clone(), joined.clone());
+            // Nobody waits for the disk before the log.
+            self.named = Some((joined.clone(), hello.name.clone()));
+            self.is_behind = true;
+        }
+        if matches!(event, Event::Fits { .. }) && hello.replaced > holds.standing.replaced {
+            let (higher, joined) = (hello.replaced, joined.clone());
             let taken = self.server.run(move |commands| {
-                let machine = commands.machine();
-                // A disk that is full is noticed by what comes next. The next hello has it again.
-                let _ = machine.main_is_named(&joined, &name);
-                let taken =
-                    higher.map_or(Ok(()), |higher| machine.takes_the_count(&joined, higher));
+                let taken = commands.machine().takes_the_count(&joined, higher);
                 taken.map_err(kanz_commands::problem)
             });
             if let Err(problem) = taken.await {

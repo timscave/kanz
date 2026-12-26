@@ -204,8 +204,7 @@ no budget.
   change was made, a main server or a copy. When the caller sent no key, a random text takes its
   place. No machine ever gives a change another key. Only what the budget does by itself, such as
   interest, has none. The name may be in the file for this: it is random, says nothing about the
-  computer or its owner, and lets nobody in. This is not built yet: it comes with
-  [#117](https://github.com/timscave/kanz/issues/117).
+  computer or its owner, and lets nobody in.
 - **R8.** `synchronous = FULL`, in both files. A change is on the disk before it is answered and
   before the log sends it.
 

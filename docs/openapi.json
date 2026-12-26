@@ -5859,6 +5859,10 @@
               "null"
             ]
           },
+          "queued": {
+            "description": "Whether it is kept here and not on the main server yet. Then it has no number, and its figures\nare not in the budget here before it is.",
+            "type": "boolean"
+          },
           "record": {
             "description": "The record it made or changed.",
             "format": "int64",

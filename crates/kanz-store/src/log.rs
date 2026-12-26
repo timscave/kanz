@@ -325,6 +325,25 @@ pub fn rows(sql: &Connection, version: u64) -> Result<Vec<Change>> {
     Ok(changes)
 }
 
+/// What was done at once with the application at a version, in order. An undo that takes later changes
+/// with it is several applications.
+pub fn rows_of_all(sql: &Connection, version: u64) -> Result<Vec<Change>> {
+    let mut first = version;
+    let mut with_the_next = sql.prepare_cached(
+        "SELECT 1 FROM applications a JOIN applications n ON n.version = a.version + 1
+         WHERE a.version = ?1 AND a.kind = 'undo' AND n.kind = 'undo' AND a.at = n.at
+             AND a.idempotency_key IS NULL",
+    )?;
+    while first > 1 && with_the_next.exists([number(first - 1)])? {
+        first -= 1;
+    }
+    let mut changes = Vec::new();
+    for version in first..=version {
+        changes.extend(rows(sql, version)?);
+    }
+    Ok(changes)
+}
+
 /// A transaction as the budget added it by itself, whatever was done to it since. Nothing when a
 /// person entered it.
 pub fn added_by_itself(sql: &Connection, transaction: Id) -> Result<Option<Transaction>> {
@@ -641,6 +660,14 @@ pub fn list(
 pub fn began(sql: &Connection) -> Result<Option<i64>> {
     Ok(sql
         .prepare_cached("SELECT at FROM changes ORDER BY id LIMIT 1")?
+        .query_row([], |row| row.get(0))
+        .optional()?)
+}
+
+/// When the last version was saved.
+pub fn last_saved(sql: &Connection) -> Result<Option<i64>> {
+    Ok(sql
+        .prepare_cached("SELECT at FROM applications ORDER BY version DESC LIMIT 1")?
         .query_row([], |row| row.get(0))
         .optional()?)
 }

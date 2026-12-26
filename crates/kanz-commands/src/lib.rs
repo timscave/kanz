@@ -24,6 +24,7 @@ mod log;
 mod made;
 mod numbers;
 mod opener;
+pub mod queue;
 mod register;
 mod registry;
 pub mod sample;

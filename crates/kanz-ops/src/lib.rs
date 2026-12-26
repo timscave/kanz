@@ -184,6 +184,12 @@ impl Door {
             Self::Budget => "budget",
         }
     }
+
+    /// One that somebody comes by, by its word.
+    pub fn read(word: &str) -> Option<Self> {
+        let all = [Self::App, Self::Api, Self::Mcp, Self::Cli];
+        all.into_iter().find(|door| door.word() == word)
+    }
 }
 
 /// An operation as every door presents it.

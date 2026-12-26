@@ -12,12 +12,12 @@ use std::time::Duration;
 use kanz_commands::sync::{ConnectMainInput, DisconnectMainInput, SyncView};
 use kanz_commands::{Commands, Contents, DATA_FORMAT, Hello, Holds, ROOM, is_possible};
 use kanz_ops::{Code, Problem};
-use kanz_store::{FILE_VERSION, Follows, Last, Logged, MainServer, StoreError, has_room};
+use kanz_store::{FILE_VERSION, Follows, Last, Logged, MainServer, StoreError, Waiting, has_room};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
 
 use crate::client::{Client, Log, SILENCE, Trouble};
-use crate::download::{Alone, Coming, Expected, Failed, Put, changed, download, put};
+use crate::download::{Alone, Coming, Expected, Failed, Kept, Put, changed, download, put};
 use crate::events::{Heard, Said};
 use crate::join::{self, Way, compare, count, says};
 use crate::sending::{self, Writer, Writes};
@@ -41,8 +41,8 @@ const EMPTY: usize = 3;
 #[derive(Debug)]
 pub(crate) struct Did {
     pub(crate) did: String,
-    /// Where the budget is that was here.
-    pub(crate) kept: Option<PathBuf>,
+    /// Where that is which was here.
+    pub(crate) kept: Kept,
 }
 
 /// What somebody asks of the task.
@@ -991,7 +991,7 @@ impl<S: Server> Follower<S> {
                 commands.leave_main(did)?;
                 Ok(Did {
                     did: format!("{did}. This computer goes on by itself."),
-                    kept: None,
+                    kept: Kept::default(),
                 })
             })
             .await
@@ -1029,7 +1029,7 @@ impl<S: Server> Follower<S> {
                     let follow =
                         move |commands: &Commands| commands.follow_main(&follows, count, &did);
                     if self.server.run(follow).await? {
-                        return Ok(done(None));
+                        return Ok(done(Kept::default()));
                     }
                     // Somebody made a change since hello. It is compared again.
                     continue;
@@ -1056,13 +1056,16 @@ impl<S: Server> Follower<S> {
                 compared: (!input.replace).then_some(holds.last),
                 did: did.clone(),
             };
-            let kept = self
+            let mut kept = self
                 .server
                 .replace(move |commands| put(commands, &coming, &by))
                 .await??;
             self.is_fresh = true;
             // Nobody misses a budget that was never started.
-            return Ok(done(kept.filter(|_| holds.is_started || !holds.is_here)));
+            (kept.budget).take_if(|_| holds.is_here && !holds.is_started);
+            // Nor a list that had nothing in it.
+            (kept.queue).take_if(|_| contents.waiting == Waiting::default());
+            return Ok(done(kept));
         }
         Err(changed())
     }
@@ -1073,7 +1076,11 @@ fn what_is_here(commands: &Commands) -> Result<(Holds, Contents, PathBuf, bool),
     let holds = commands.holds()?;
     let contents = match holds.is_here {
         true => commands.contents()?,
-        false => Contents::default(),
+        // What waits is in `queue.db`, and is there all the same.
+        false => Contents {
+            waiting: (commands.machine().how_many_wait()).map_err(kanz_commands::problem)?,
+            ..Contents::default()
+        },
     };
     let path = commands.path().to_owned();
     let has_room = path

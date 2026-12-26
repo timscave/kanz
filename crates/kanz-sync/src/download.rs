@@ -286,16 +286,22 @@ pub(crate) fn changed() -> Problem {
     .next("Connect again.")
 }
 
+/// Where in `backups/` it is, what was here before.
+#[derive(Debug, Default)]
+pub(crate) struct Kept {
+    /// The budget. Nothing when its file was gone.
+    pub(crate) budget: Option<PathBuf>,
+    /// `queue.db`, when it was about that one.
+    pub(crate) queue: Option<PathBuf>,
+}
+
 /// Puts a budget that came in the place of the one here, while nothing is served. Answers with where the
 /// old one is kept.
 pub(crate) fn put(
     commands: Commands,
     coming: &Coming,
     by: &Put,
-) -> (
-    Result<Option<PathBuf>, Problem>,
-    Result<Commands, Box<Unopened>>,
-) {
+) -> (Result<Kept, Problem>, Result<Commands, Box<Unopened>>) {
     // Nobody else has the budget now, so this stays as it is until it is closed.
     let is_as_it_was = |holds: &Holds| {
         let compared = by.compared.as_ref();
@@ -311,9 +317,10 @@ pub(crate) fn put(
     let path = &closed.again.path;
     let replace = || {
         let when = now.name();
-        if by.keeps_the_queue {
-            closed.machine.keep_a_copy(path, &when)?;
-        }
+        let queue = match by.keeps_the_queue {
+            true => Some(closed.machine.keep_a_copy(path, &when)?),
+            false => None,
+        };
         fs::rename(&coming.path, new_file(path))?;
         let follows = Follows {
             main: by.main.clone(),
@@ -324,16 +331,18 @@ pub(crate) fn put(
             replaced: by.count,
             same_history: coming.same_history,
             follows: Some(&follows),
+            queue: queue.as_deref(),
             at: now.at,
             did: &by.did,
         };
-        closed.machine.replace(path, &replacement, &when)
+        let budget = closed.machine.replace(path, &replacement, &when)?;
+        Ok(Kept { budget, queue })
     };
     let replaced = replace();
     let next = closed.open();
     let replaced = match replaced {
         // It was finished just now, as the file was opened.
-        Err(StoreError::Decided(_)) if next.is_ok() => Ok(None),
+        Err(StoreError::Decided(_)) if next.is_ok() => Ok(Kept::default()),
         replaced => replaced.map_err(problem),
     };
     (replaced, next)
@@ -546,7 +555,7 @@ mod tests {
             commands = next;
         }
         let (done, commands) = put_by(commands, &third, None);
-        assert!(done.unwrap().is_some_and(|kept| kept.is_file()));
+        assert!(done.unwrap().budget.is_some_and(|kept| kept.is_file()));
         let joined = commands.holds().unwrap().joined;
         assert!(
             joined.is_some() && joined != third,

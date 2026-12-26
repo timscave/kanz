@@ -253,6 +253,8 @@ export interface Connected {
   readonly did: string;
   /** Where the budget is kept that was replaced. */
   readonly kept?: string | null;
+  /** Where the list is kept of what waited for that budget. It is there also when the file of the budget was lost. */
+  readonly kept_queue?: string | null;
   readonly sync: SyncView;
 }
 

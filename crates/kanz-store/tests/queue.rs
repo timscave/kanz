@@ -228,6 +228,7 @@ fn replaced(folder: &Folder, same_budget: bool, same_history: bool) {
         replaced: 1,
         same_history,
         follows: None,
+        queue: None,
         at: 1,
         did: "Restored",
     };

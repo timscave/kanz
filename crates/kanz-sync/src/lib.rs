@@ -186,7 +186,8 @@ impl<S: Server> Following<S> {
     async fn done(&self, did: Did) -> Result<Value, Problem> {
         to_value(&Connected {
             did: did.did,
-            kept: did.kept.map(|kept| kept.display().to_string()),
+            kept: did.kept.budget.map(|kept| kept.display().to_string()),
+            kept_queue: did.kept.queue.map(|kept| kept.display().to_string()),
             sync: self.view().await?,
         })
     }

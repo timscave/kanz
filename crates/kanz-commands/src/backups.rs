@@ -237,6 +237,7 @@ pub fn restore(path: &Path, backup: &Path, now: Now) -> Result<Restored, Problem
         replaced,
         same_history: false,
         follows: None,
+        queue: None,
         at: now.at,
         did: &format!("Restored the backup {name}"),
     };

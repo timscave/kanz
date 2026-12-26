@@ -32,6 +32,8 @@ pub const BUDGET_FILE: &str = "kanz.db";
 
 /// How the name of what is kept in `backups/` begins, when another file takes its place.
 const REPLACED: &str = "replaced-";
+/// The ending of a queue that is kept beside one.
+const QUEUE: &str = "queue.db";
 /// What such a name has beside that until the file is whole.
 const MAKING: &str = ".making";
 
@@ -117,6 +119,8 @@ pub struct Replacement<'a> {
     /// For a copy: whom it follows from now on, and what the new file is at. Nothing changes about
     /// that without it.
     pub follows: Option<&'a Follows>,
+    /// Where [`Machine::keep_a_copy`] kept `queue.db` for this. The old budget gets the same name.
+    pub queue: Option<&'a Path>,
     /// For the admin log.
     pub at: i64,
     pub did: &'a str,
@@ -133,7 +137,7 @@ pub struct Replacement<'a> {
 pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Option<Store>)> {
     remove_left(path)?;
     let machine = Machine::open(path, false)?;
-    machine.finish(path, when)?;
+    machine.finish(path, when, None)?;
     let standing = machine.standing()?;
     if !standing.is_copy {
         let store = machine.budget(path)?;
@@ -175,7 +179,7 @@ fn remove_left(path: &Path) -> Result<()> {
 pub fn open_to_replace(path: &Path, when: &str) -> Result<(Machine, Here)> {
     remove_left(path)?;
     let machine = Machine::open(path, true)?;
-    machine.finish(path, when)?;
+    machine.finish(path, when, None)?;
     if !path.exists() {
         return Ok((machine, Here::Nothing));
     }
@@ -774,7 +778,7 @@ impl Machine {
     pub fn keep_a_copy(&self, path: &Path, when: &str) -> Result<PathBuf> {
         let folder = path.with_file_name("backups");
         fs::create_dir_all(&folder)?;
-        let place = free(&folder, when)?.with_extension("queue.db");
+        let place = free(&folder, when)?.with_extension(QUEUE);
         let making = beside(&place, MAKING);
         remove_whole(&making)?;
         // Twice, since SQLite leaves parts of what it deletes in the pages of a file.
@@ -789,7 +793,6 @@ impl Machine {
                      old_address = NULL, old_token = NULL",
                     [],
                 )?;
-                remove_whole(&place)?;
                 schema::copy_whole(&copy, &place)
             });
         let removed = remove_whole(&making);
@@ -912,12 +915,13 @@ impl Machine {
         }
         decided?;
         step("the replacement is decided");
-        self.finish(path, when)
+        self.finish(path, when, by.queue)
     }
 
     /// Does what is left of a replacement that was decided, and removes a new file of one that was
-    /// not.
-    fn finish(&self, path: &Path, when: &str) -> Result<Option<PathBuf>> {
+    /// not. After a crash nobody knows any more where the queue was kept, and the old file gets a name
+    /// of its own.
+    fn finish(&self, path: &Path, when: &str, queue: Option<&Path>) -> Result<Option<PathBuf>> {
         let new = new_file(path);
         let incoming: bool = self
             .with(|sql| Ok(sql.query_row("SELECT incoming FROM machine", [], |row| row.get(0))?))?;
@@ -928,7 +932,7 @@ impl Machine {
         let put = || {
             let mut kept = None;
             if new.exists() {
-                kept = keep(path, when)?;
+                kept = keep(path, when, queue)?;
                 step("the old file is kept");
                 fs::rename(&new, path)?;
                 on_the_disk(path)?;
@@ -980,7 +984,7 @@ fn private(path: &Path) -> Result<()> {
 
 /// Keeps the budget at `path` in `backups/`, whatever state it is in, and leaves nothing beside it
 /// that SQLite would take for a part of the next file. It may have been cut before.
-fn keep(path: &Path, when: &str) -> Result<Option<PathBuf>> {
+fn keep(path: &Path, when: &str, queue: Option<&Path>) -> Result<Option<PathBuf>> {
     // A write that was cut is taken back while its `-journal` is beside the file: that one is about to go.
     take_back(path);
     let log = beside(path, "-wal");
@@ -991,7 +995,9 @@ fn keep(path: &Path, when: &str) -> Result<Option<PathBuf>> {
     }
     let folder = path.with_file_name("backups");
     fs::create_dir_all(&folder)?;
-    let place = already_kept(path, &folder).map_or_else(|| free(&folder, when), Ok)?;
+    let beside_it = || queue.map(|queue| queue.with_extension("").with_extension("db"));
+    let place = already_kept(path, &folder).or_else(beside_it);
+    let place = place.map_or_else(|| free(&folder, when), Ok)?;
     if fs::metadata(&log).is_ok_and(|log| log.len() > 0) {
         // Only a file that could not be closed as it should still has one.
         let to = beside(&place, "-wal");
@@ -1032,7 +1038,8 @@ fn already_kept(path: &Path, folder: &Path) -> Option<PathBuf> {
         .find(|one| file(one) == Some(own))
 }
 
-/// A name that nothing has: `replaced-2026-12-15-1797325920.db`.
+/// A name that nothing has: `replaced-2026-12-15-1797325920.db`. No queue has it either, since one that is
+/// kept beside a budget has the name of that one, and may be there without it.
 fn free(folder: &Path, when: &str) -> Result<PathBuf> {
     (1..)
         .map(|number| match number {
@@ -1040,8 +1047,11 @@ fn free(folder: &Path, when: &str) -> Result<PathBuf> {
             _ => folder.join(format!("{REPLACED}{when}-{number}.db")),
         })
         .find(|place| {
-            let mut all = ["", "-wal", "-journal"].into_iter();
-            all.all(|ending| !beside(place, ending).exists())
+            let is_free = |place: &Path| {
+                let mut all = ["", "-wal", "-journal"].into_iter();
+                all.all(|ending| !beside(place, ending).exists())
+            };
+            is_free(place) && is_free(&place.with_extension(QUEUE))
         })
         .ok_or_else(|| std::io::Error::other("there is no name left").into())
 }

@@ -770,7 +770,8 @@ be sent anywhere. A file that is not there, cannot be read or is anything else g
 refusal: "This is not a file that `kanz devices add` made." It never says what is in it. Joining is
 described [below](#joining-a-main-server).
 
-Both answer with what was done, where the budget that was here is kept, and the same as `get_sync`.
+Both answer with what was done, where the budget that was here is kept and the list of what waited for
+it, and the same as `get_sync`.
 `connect_main` waits up to 10 seconds for the first changes before it answers. When they take longer the
 machine is a copy all the same, and `state` says how far it is.
 
@@ -1407,8 +1408,13 @@ machines would have one name.
      last changed, and where it would be kept. What waits is not in the file that is kept (R1), is
      never sent, and leaves the list, and the message says so. To keep it, the person disconnects
      first: the changes are then made in the budget here. With `replace` it goes on: `queue.db` is
-     copied beside the replaced file, with mode 0600 and without the tokens for other machines, and the
-     queue here starts empty.
+     copied beside the replaced file under the same name, with mode 0600 and without the tokens for other
+     machines, and the queue here starts empty. The answer says where both are.
+   - **Another budget whose file is missing or damaged:** the file is no reason to ask, since nobody can
+     keep what is lost. What waits in `queue.db` is one: with something queued or not settled it is
+     `needs_choice` all the same. The message says so in the place of the accounts and changes. There is
+     no budget to make the changes in, so `next` says to get it from its own main server again first.
+     With `replace` it goes on, and the queue is kept also when there is no budget file to keep.
    - **The same budget:** nothing to ask either, since nothing is lost. The list of conflicts comes with
      [#126](https://github.com/timscave/kanz/issues/126). Until then a budget with changes that the main
      server does not have is refused with `needs_choice` too, and is kept in `backups/` with `replace`.

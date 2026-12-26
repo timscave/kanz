@@ -128,7 +128,11 @@ pub(crate) fn compare(
         .next("Update Kanz on the main server, then connect again."));
     }
     let has_one = holds.last.is_some();
-    let is_the_same = has_one && holds.standing.budget.as_deref() == Some(hello.budget.as_str());
+    let is_its_budget = holds.standing.budget.as_deref() == Some(hello.budget.as_str());
+    let is_the_same = has_one && is_its_budget;
+    let waits = contents.waiting != Waiting::default();
+    // What waits is about the budget that `queue.db` names, also where that one is lost.
+    let of_another = !is_its_budget && (has_one || waits);
     let known = if is_the_same { count(holds) } else { 0 };
     if !is_possible(hello.replaced, known) {
         return Err(
@@ -162,76 +166,91 @@ pub(crate) fn compare(
     if is_the_same && hello.known && holds.is_here {
         return Ok(Way::Stays);
     }
-    // What is lost cannot be kept, and it is no reason to ask.
-    if has_one && holds.is_here && !replace {
-        // Its changes come up as conflicts with https://github.com/timscave/kanz/issues/126, and
-        // nothing is asked then.
-        let mut message = if is_the_same {
-            "The budget here has changes that the main server does not have.".to_owned()
-        } else {
-            let accounts = many(contents.accounts, "account");
-            let changes = many(usize::try_from(contents.changes).unwrap_or(0), "change");
-            let changed = contents.changed.as_ref();
-            let when = changed.map_or(String::new(), |when| {
-                format!(", last changed {}", when.text)
-            });
-            format!("This computer has another budget: {accounts} and {changes}{when}.")
-        };
-        let is_kept = "The one that is here is kept in `backups/`";
-        let mut next = format!(
-            "To put the one of the main server in its place, connect with `replace`. {is_kept}."
-        );
-        let Waiting { queued, conflicts } = contents.waiting;
-        // Those of the same budget stay in the queue.
-        if !is_the_same && queued + conflicts > 0 {
-            let are = |count| if count == 1 { "is" } else { "are" };
-            let changes = many(queued as usize, "change");
-            let waits = [
-                format!("{changes} {} queued", are(queued)),
-                format!(
-                    "{} {} not settled",
-                    many(conflicts as usize, "conflict"),
-                    are(conflicts)
-                ),
-            ];
-            let which = match (queued, conflicts) {
-                (_, 0) => &waits[..1],
-                (0, _) => &waits[1..],
-                _ => &waits[..],
-            };
-            let (they, leave) = match queued + conflicts {
-                1 => ("it", "is never sent and leaves"),
-                _ => ("they", "are never sent and leave"),
-            };
-            message = format!(
-                "{message} {}. If you replace the budget, {they} {leave} the list.",
-                which.join(" and ")
-            );
-            let first = match queued {
-                0 => String::new(),
-                _ => format!(
-                    "To have the {} in this budget first, keep it and disconnect. ",
-                    many(queued as usize, "change").trim_start_matches("1 ")
-                ),
-            };
-            let without = if queued + conflicts == 1 {
-                "it"
-            } else {
-                "them"
-            };
-            next = format!(
-                "{first}To replace it, connect with `replace`. {is_kept}, without {without}."
-            );
-        }
-        return Err(Problem::new(Code::NeedsChoice, message).next(next));
+    // What is lost cannot be kept, and it is no reason to ask. What waits for it is one.
+    if !replace && (has_one && holds.is_here || of_another && waits) {
+        return Err(which_one(holds, contents, is_the_same));
     }
     // Only now: a machine that stays with its own file never opens the other one.
     if hello.file > FILE_VERSION {
         return Err(older_here());
     }
-    Ok(Way::Download {
-        of_another: has_one && !is_the_same,
-    })
+    Ok(Way::Download { of_another })
+}
+
+/// What is asked before the budget of a main server takes the place of the one here, or of what is left
+/// of it.
+fn which_one(holds: &Holds, contents: &Contents, is_the_same: bool) -> Problem {
+    let asks = |message, next| Problem::new(Code::NeedsChoice, message).next(next);
+    let is_here = holds.last.is_some() && holds.is_here;
+    let is_kept = "The one that is here is kept in `backups/`";
+    let replace = format!(
+        "To put the one of the main server in its place, connect with `replace`. {is_kept}."
+    );
+    if is_the_same {
+        // Its changes come up as conflicts with https://github.com/timscave/kanz/issues/126, and
+        // nothing is asked then. What waits stays in the queue.
+        let message = "The budget here has changes that the main server does not have.";
+        return asks(message.to_owned(), replace);
+    }
+    let here = if is_here {
+        let accounts = many(contents.accounts, "account");
+        let changes = many(usize::try_from(contents.changes).unwrap_or(0), "change");
+        let changed = contents.changed.as_ref();
+        let when = changed.map_or(String::new(), |when| {
+            format!(", last changed {}", when.text)
+        });
+        format!("This computer has another budget: {accounts} and {changes}{when}.")
+    } else {
+        "This computer has another budget, and the file of it is missing or damaged.".to_owned()
+    };
+    let Waiting { queued, conflicts } = contents.waiting;
+    let are = |count| if count == 1 { "is" } else { "are" };
+    let changes = many(queued as usize, "change");
+    let waits = [
+        format!("{changes} {} queued", are(queued)),
+        format!(
+            "{} {} not settled",
+            many(conflicts as usize, "conflict"),
+            are(conflicts)
+        ),
+    ];
+    let which = match (queued, conflicts) {
+        (0, 0) => return asks(here, replace),
+        (_, 0) => &waits[..1],
+        (0, _) => &waits[1..],
+        _ => &waits[..],
+    };
+    let (they, leave, them) = match queued + conflicts {
+        1 => ("it", "is never sent and leaves", "it"),
+        _ => ("they", "are never sent and leave", "them"),
+    };
+    let message = format!(
+        "{here} {}. If you replace the budget, {they} {leave} the list.",
+        which.join(" and ")
+    );
+    let next = if is_here {
+        let first = match queued {
+            0 => String::new(),
+            _ => format!(
+                "To have the {} in this budget first, keep it and disconnect. ",
+                changes.trim_start_matches("1 ")
+            ),
+        };
+        format!("{first}To replace it, connect with `replace`. {is_kept}, without {them}.")
+    } else {
+        // There is no budget to make them in, so they can only go where they were made for.
+        let first = match holds.follows {
+            Some(_) => format!(
+                "To keep {them}, let this computer get its budget from its own main server again first: \
+                 sync now. "
+            ),
+            None => String::new(),
+        };
+        format!(
+            "{first}To replace the budget, connect with `replace`. The list is kept in `backups/`."
+        )
+    };
+    asks(message, next)
 }
 
 #[cfg(test)]
@@ -382,6 +401,77 @@ mod tests {
         // Nor how high that one can be: 1002 would do for the budget that is here.
         there.replaced = 1001;
         assert!(said(&there, &here).starts_with("What the main server says of its budget"));
+    }
+
+    /// The file of a budget is lost, and `queue.db` still has what waits for it.
+    #[test]
+    fn what_waits_for_a_budget_that_is_lost_is_a_reason_to_ask() {
+        let follows = kanz_store::Follows {
+            main: kanz_store::MainServer {
+                address: "http://main:4765".into(),
+                token: "a token".into(),
+            },
+            last: holds().last,
+        };
+        let lost = Holds {
+            is_here: false,
+            is_started: false,
+            follows: Some(follows),
+            ..holds()
+        };
+        let there = |budget: &str| Hello {
+            budget: budget.into(),
+            known: false,
+            ..hello()
+        };
+        let compare = |budget: &str, holds: &Holds, queued, conflicts, replace| {
+            let contents = Contents {
+                waiting: Waiting { queued, conflicts },
+                ..Contents::default()
+            };
+            compare(&there(budget), holds, &contents, replace)
+        };
+        let refused = |holds: &Holds, queued, conflicts| {
+            let refused = compare("two", holds, queued, conflicts, false).unwrap_err();
+            assert_eq!(refused.code, Code::NeedsChoice);
+            (refused.message, refused.next.unwrap())
+        };
+        assert_eq!(
+            refused(&lost, 1, 0),
+            (
+                "This computer has another budget, and the file of it is missing or damaged. 1 change \
+                 is queued. If you replace the budget, it is never sent and leaves the list."
+                    .to_owned(),
+                "To keep it, let this computer get its budget from its own main server again first: \
+                 sync now. To replace the budget, connect with `replace`. The list is kept in \
+                 `backups/`."
+                    .to_owned()
+            )
+        );
+        let (message, next) = refused(&lost, 3, 2);
+        assert!(message.contains("3 changes are queued and 2 conflicts are not settled. "));
+        assert!(next.starts_with("To keep them, "));
+        // Nothing gives a budget back to one that follows nobody.
+        let alone = Holds {
+            is_here: true,
+            last: None,
+            follows: None,
+            ..lost.clone()
+        };
+        assert!(
+            refused(&alone, 1, 0)
+                .1
+                .starts_with("To replace the budget,")
+        );
+
+        let download = |of_another| Ok(Way::Download { of_another });
+        for holds in [&lost, &alone] {
+            assert_eq!(compare("two", holds, 3, 2, true), download(true));
+            // The same budget keeps what waits.
+            assert_eq!(compare("one", holds, 3, 2, false), download(false));
+        }
+        assert_eq!(compare("two", &lost, 0, 0, false), download(true));
+        assert_eq!(compare("two", &alone, 0, 0, false), download(false));
     }
 
     /// What waits is in no file that is kept, so whoever replaces the budget hears of it first.

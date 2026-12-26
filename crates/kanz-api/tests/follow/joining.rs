@@ -60,11 +60,9 @@ fn another_budget_goes_only_when_somebody_says_so_and_is_kept() {
         .map(|one| serde_json::to_string(one).unwrap())
         .collect();
     assert_eq!(old, before);
-    let queue = kept.with_extension("").with_extension("queue.db");
-    let queue = [queue, kept.with_extension("queue.db")]
-        .into_iter()
-        .find(|one| one.is_file())
-        .unwrap_or_else(|| panic!("{:?}", copy.names("backups")));
+    // It is there under the same name. Nothing waited, so there is nothing to say of it.
+    assert_eq!(answer["kept_queue"], Value::Null);
+    let queue = kept.with_extension("queue.db");
     let mode = queue.metadata().unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     main.assign(1);

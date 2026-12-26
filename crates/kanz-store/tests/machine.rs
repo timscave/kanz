@@ -662,6 +662,36 @@ fn the_queue_is_kept_for_its_owner_and_lets_nobody_in() {
     assert_eq!(machine.follows().unwrap(), Some(main_server()));
 }
 
+/// Two joins in one second. The file of the budget was lost before the first one, so only a queue is kept
+/// then, and no name of a budget says that there is one.
+#[test]
+fn a_queue_that_is_kept_never_takes_the_place_of_another() {
+    let (folder, from) = (Folder::of_0_2_0(), Folder::empty());
+    drop((folder.open(), from.open()));
+    let mut all = Vec::new();
+    for is_lost in [true, false, true] {
+        let (machine, here) = open_to_replace(&folder.budget(), WHEN).unwrap();
+        drop(here);
+        if is_lost {
+            std::fs::remove_file(folder.budget()).unwrap();
+        }
+        let queue = machine.keep_a_copy(&folder.budget(), WHEN).unwrap();
+        let kept = put_beside(&machine, &folder, &from, Some(&queue));
+        let same_name = queue.with_extension("").with_extension("db");
+        assert_eq!(kept, (!is_lost).then_some(same_name));
+        all.extend(kept);
+        all.push(queue);
+    }
+    let kept: Vec<_> = ["1.queue.db", "1-2.db", "1-2.queue.db", "1-3.queue.db"]
+        .map(|name| folder.file(&format!("backups/replaced-2026-12-15-{name}")))
+        .into();
+    assert_eq!(all, kept);
+    assert!(kept.iter().all(|one| one.is_file()));
+    // A budget that is replaced alone takes no name of a queue either: it would seem to be of that one.
+    let alone = replace(&folder, &from).unwrap();
+    assert_eq!(alone, folder.file("backups/replaced-2026-12-15-1-4.db"));
+}
+
 /// R3: the first copy of `queue.db` still has the token when Kanz is killed in the middle of it.
 #[test]
 fn nothing_of_a_queue_that_was_not_kept_is_left_after_the_next_start() {
@@ -761,6 +791,16 @@ fn replace(folder: &Folder, from: &Folder) -> Option<PathBuf> {
 }
 
 fn put(machine: &Machine, folder: &Folder, from: &Folder) -> Option<PathBuf> {
+    put_beside(machine, folder, from, None)
+}
+
+/// Like [`put`], once the queue was kept there.
+fn put_beside(
+    machine: &Machine,
+    folder: &Folder,
+    from: &Folder,
+    queue: Option<&Path>,
+) -> Option<PathBuf> {
     let new = new_file(&folder.budget());
     copy_file(&from.budget(), &new).unwrap();
     let store = Store::open_copy(&new, None).unwrap();
@@ -771,6 +811,7 @@ fn put(machine: &Machine, folder: &Folder, from: &Folder) -> Option<PathBuf> {
         replaced: 1,
         same_history: false,
         follows: None,
+        queue,
         at: 1,
         did: "Restored",
     };

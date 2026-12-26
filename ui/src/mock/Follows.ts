@@ -3,6 +3,7 @@ import type { Input, Reply } from "../store/server";
 import { choiceOf, NOT_A_FILE, OWN_CHANGES, REFUSALS, SYNCS } from "./syncing";
 
 const KEPT = "/home/sample/.local/share/kanz/backups/replaced-2026-12-15.db";
+const KEPT_QUEUE = KEPT.replace(/db$/, "queue.db");
 
 /** In place of `kanz-sync`: how the sample follows a main server, and what is asked about it. */
 export class Follows {
@@ -46,9 +47,12 @@ export class Follows {
     if (isOther && !replaces) {
       return { problem: name === "other" ? choiceOf(this.#view) : OWN_CHANGES };
     }
+    const { queued, conflicts } = this.#view;
+    const hasQueue = name === "other" && queued + conflicts > 0;
     this.is(SYNCS.connected);
     const did = "Connected to the main server. This computer has a copy of its budget.";
-    return { result: { did, kept: isOther ? KEPT : null, sync: this.#view } };
+    const kept = isOther ? KEPT : null;
+    return { result: { did, kept, kept_queue: hasQueue ? KEPT_QUEUE : null, sync: this.#view } };
   }
 
   #disconnect(evenIfQueued: boolean): Reply {
@@ -73,6 +77,6 @@ export class Follows {
     }
     this.is(SYNCS.alone);
     const did = "Disconnected from the main server. This computer goes on by itself.";
-    return { result: { did, kept: null, sync: this.#view } };
+    return { result: { did, kept: null, kept_queue: null, sync: this.#view } };
   }
 }

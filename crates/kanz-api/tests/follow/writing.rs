@@ -401,6 +401,75 @@ fn a_change_that_is_not_here_yet_is_not_taken_for_a_lost_one() {
     assert_eq!((times(&main, "once"), times(&copy, "once")), (0, 0));
 }
 
+/// The file of the budget is lost while a change waits, and the main server does not answer. Another
+/// budget does not take the change along without a word. Once somebody said so, the answer names where the
+/// list is.
+#[test]
+fn what_waits_for_a_budget_that_is_lost_is_asked_about() {
+    for is_damaged in [false, true] {
+        let (main, mut copy, relay) = two();
+        lose(&main, &copy, &relay, &with_key(30, "waits"), false);
+        copy.stop();
+        std::fs::remove_file(copy.budget()).unwrap();
+        if is_damaged {
+            std::fs::write(copy.budget(), "This was a budget once.").unwrap();
+        }
+        copy.start();
+        until("it is offline", || copy.state() == "offline");
+        let another = Pc::with_another();
+        let file = another.device_for(another.network());
+        let before = copy.names("backups");
+        let refused = copy.connect_with(&file, false);
+        let (code, message, next) = refusal(&refused);
+        assert_eq!(code, "needs_choice");
+        assert_eq!(
+            message,
+            "This computer has another budget, and the file of it is missing or damaged. 1 change is \
+             queued. If you replace the budget, it is never sent and leaves the list."
+        );
+        assert!(next.starts_with("To keep it, let this computer get its budget"));
+        assert_eq!(rows(&copy), ["sent"]);
+        assert_eq!(copy.names("backups"), before);
+
+        if is_damaged {
+            // What `next` says to do.
+            relay.open();
+            assert_eq!(copy.sync_now()["state"], "connected");
+            until("it is saved", || rows(&copy) == ["saved"]);
+            assert_eq!(times(&main, "waits"), 1);
+            copy.is_like(&main);
+            continue;
+        }
+        let (status, answer) = copy.connect_with(&file, true);
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(
+            (&answer["kept"], &answer["sync"]["queued"]),
+            (&Value::Null, &json!(0))
+        );
+        let queue = std::path::Path::new(answer["kept_queue"].as_str().unwrap());
+        assert_eq!(queue.parent().unwrap(), copy.file("backups"));
+        let queue = rusqlite::Connection::open(queue).unwrap();
+        let waits = "SELECT count(*) FROM queue WHERE state = 'sent' AND input IS NOT NULL";
+        let waits: i64 = queue.query_row(waits, [], |row| row.get(0)).unwrap();
+        assert_eq!(waits, 1);
+        assert!(rows(&copy).is_empty());
+        copy.is_like(&another);
+
+        // Nothing waits now, and a budget that is lost is no reason to ask.
+        copy.stop();
+        std::fs::remove_file(copy.budget()).unwrap();
+        copy.start();
+        let file = main.device_for(main.network());
+        let (status, answer) = copy.connect_with(&file, false);
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(
+            (&answer["kept"], &answer["kept_queue"]),
+            (&Value::Null, &Value::Null)
+        );
+        copy.is_like(&main);
+    }
+}
+
 /// Asks with the same key until the answer is no `queued` any more.
 fn until_it_is_known(pc: &Pc, asks: &Value) -> (u16, Value) {
     let mut last = (0, Value::Null);

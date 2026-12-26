@@ -209,9 +209,11 @@ The refusals of `connect_main`. Nothing has changed on this computer after any o
 | The download fails `check` | What came from the main server does not add up. | Run `kanz check` on the main server, then connect again. |
 | `needs_choice`: another budget is here | This computer has another budget: 6 accounts and 668 changes, last changed today at 09:12. | To put the one of the main server in its place, connect with `replace`. The one that is here is kept in `backups/replaced-2026-12-15.db`. |
 | The same, and changes or conflicts wait | The same, and: 3 changes are queued and 2 conflicts are not settled. If you replace the budget, they are never sent and leave the list. | To have the 3 changes in this budget first, keep it and disconnect. To replace it, connect with `replace`. The one that is here is kept in `backups/replaced-2026-12-15.db`, without them. |
+| `needs_choice`: changes or conflicts wait for another budget, whose file here is missing or damaged | This computer has another budget, and the file of it is missing or damaged. 1 change is queued. If you replace the budget, it is never sent and leaves the list. | To keep it, let this computer get its budget from its own main server again first: sync now. To replace the budget, connect with `replace`. The list is kept in `backups/`. |
 
 The name of the kept file is not known before it is made, so `needs_choice` says "is kept in
-`backups/`", and the answer of a `connect_main` that did it has the whole path in `kept`.
+`backups/`", and the answer of a `connect_main` that did it has the whole path in `kept`. When something
+waited, `kept_queue` has the path of its list.
 
 **Until [#126](https://github.com/timscave/kanz/issues/126)** one more is refused with `needs_choice`: the
 same budget with changes that the main server does not have. "The budget here has changes that the main

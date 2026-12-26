@@ -1083,6 +1083,13 @@
               "null"
             ]
           },
+          "kept_queue": {
+            "description": "Where the list is kept of what waited for that budget. It is there also when the file of the\nbudget was lost.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "sync": {
             "$ref": "#/components/schemas/SyncView"
           }

@@ -131,10 +131,9 @@ fn an_old_main_server_that_counts_more_stops_when_it_never_heard_of_this_one() {
     }
 }
 
-/// R41: it heard of the one that took its place, and stopped. A person who makes it the main server after that
-/// means it, so the other one stops.
-#[test]
-fn an_old_main_server_that_is_promoted_after_it_heard_stays() {
+/// The old main server heard of the one that took its place, and stopped. After that a person made it the main
+/// server again. The other one does not know it yet, since the relay is closed.
+fn is_taken_back() -> (Pc, Pc, Relay) {
     let (mut main, copy, relay) = lost();
     relay.close();
     main.start();
@@ -155,12 +154,44 @@ fn an_old_main_server_that_is_promoted_after_it_heard_stays() {
     assert_eq!(main.is_promoted().old, None);
     assert_eq!((main.counts(), copy.counts()), ((2, 2), (1, 1)));
     relay.leads_to(main.network());
+    (main, copy, relay)
+}
+
+/// R41: a person who makes it the main server after it heard means it, so the other one stops.
+#[test]
+fn an_old_main_server_that_is_promoted_after_it_heard_stays() {
+    let (main, copy, relay) = is_taken_back();
     relay.open();
     until("the other one stopped", || {
         copy.sync()["reason"] == "replaced"
     });
     assert_eq!((main.counts(), copy.counts()), ((2, 2), (1, 2)));
     assert!(takes_changes(&main) && !takes_changes(&copy));
+}
+
+/// The same, and `kanz promote` is the one that hears it. It says that this one stopped, and not that it goes
+/// on. Whoever means it does it once more.
+#[test]
+fn a_promotion_that_was_taken_back_is_said() {
+    let (main, mut copy, relay) = is_taken_back();
+    copy.stop();
+    relay.open();
+    let promoted = copy.is_promoted();
+    assert_eq!(promoted.old, Some(Old::TookItBack));
+    let is_none = "This computer is not the main server any more.";
+    assert!(promoted.did.starts_with(is_none), "{}", promoted.did);
+    let [step] = &promoted.steps[..] else {
+        panic!("{:?}", promoted.steps)
+    };
+    assert!(step.contains(&relay.address().to_string()), "{step}");
+    assert_eq!((main.counts(), copy.counts()), ((2, 2), (1, 2)));
+    assert!(takes_changes(&main) && !takes_changes(&copy));
+
+    let again = copy.is_promoted();
+    let is_one = "This computer is the main server now.";
+    assert!(again.did.starts_with(is_one), "{}", again.did);
+    assert_eq!(copy.counts(), (3, 3));
+    assert!(takes_changes(&copy));
 }
 
 /// Which way a person goes out of two main servers.

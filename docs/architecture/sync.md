@@ -1860,7 +1860,8 @@ versions of an `offline.db` too, so a form that was opened there is compared fro
 
 `kanz promote` once more does what is left too, and says what to do next. On a main server that has nothing
 left it changes nothing and says so. The count goes up once. Only with `two_main_servers` and `--yes` it goes up
-again (R41).
+again (R41). When it hears that a person made the old one the main server again, this machine stops (R41). It
+says that, and how to connect here or to take the place once more.
 
 Nothing moves with the role: the name, the connected apps and the queue are where they were. On a main server
 that was stopped (R41) `kanz promote` does the same, without an old address. It does not know where the one

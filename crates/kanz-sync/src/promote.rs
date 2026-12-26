@@ -61,6 +61,8 @@ pub enum Old {
     NotToldYet,
     /// It is a main server of the same budget too. A person has to choose.
     StillOne,
+    /// A person made it the main server again after this one. So this one just stopped.
+    TookItBack,
 }
 
 /// What was done.
@@ -160,7 +162,7 @@ pub async fn promote(
     };
     let after = waiting(commands)?;
     Ok(Promotion::Done(Promoted {
-        did: did_it(before, after),
+        did: did_it(old, before, after),
         kept: Some(kept.display().to_string()),
         old,
         queued: after.queued,
@@ -202,10 +204,12 @@ async fn is_already(
         Some(_) => Some(tell(commands, around, stays).await?),
         None => None,
     };
-    let mut did = "This computer is the main server already.".to_owned();
-    did.push_str(&made(before, after));
+    let is_it = match old {
+        Some(Old::TookItBack) => STOPPED,
+        _ => "This computer is the main server already.",
+    };
     Ok(Promoted {
-        did,
+        did: format!("{is_it}{}", made(before, after)),
         kept: None,
         old,
         queued: after.queued,
@@ -394,11 +398,15 @@ fn made(before: Waiting, after: Waiting) -> String {
     text
 }
 
-fn did_it(before: Waiting, after: Waiting) -> String {
-    format!(
-        "This computer is the main server now.{}",
-        made(before, after)
-    )
+const STOPPED: &str = "This computer is not the main server any more. The old one was made the main server again \
+     after it, and goes on.";
+
+fn did_it(old: Option<Old>, before: Waiting, after: Waiting) -> String {
+    let is_it = match old {
+        Some(Old::TookItBack) => STOPPED,
+        _ => "This computer is the main server now.",
+    };
+    format!("{is_it}{}", made(before, after))
 }
 
 /// Tells the old main server at once, so that the two are never main servers together for longer than
@@ -425,13 +433,29 @@ async fn tell(commands: &Commands, around: Arc<dyn Around>, stays: bool) -> Resu
             Heard::Two if stays && commands.stays_the_main_server(&hello)? => {}
             Heard::Two => return Ok(Old::StillOne),
             Heard::Raised => {}
-            Heard::Stopped | Heard::NotYet => return Ok(Old::NotToldYet),
+            Heard::Stopped => return Ok(Old::TookItBack),
+            Heard::NotYet => return Ok(Old::NotToldYet),
         }
     }
     Ok(Old::NotToldYet)
 }
 
 fn steps(old_address: Option<&str>, old: Option<Old>, after: Waiting) -> Vec<String> {
+    let mut steps = match (old_address, old) {
+        (Some(address), Some(Old::TookItBack)) => vec![format!(
+            "You can look at the budget here, and change nothing. To go on with the main server at {address}, \
+             make a file there with `kanz devices add`, and run `kanz connect <file>` here. To make this \
+             computer the main server all the same, run `kanz promote --yes` here once more."
+        )],
+        (address, old) => of_the_main_server(address, old),
+    };
+    if after.conflicts > 0 {
+        steps.push("`kanz conflicts list` has the changes that you still choose about.".to_owned());
+    }
+    steps
+}
+
+fn of_the_main_server(old_address: Option<&str>, old: Option<Old>) -> Vec<String> {
     let mut steps = vec![
         "Give this computer an address on your private network, under `[network]` in kanz.toml, and start \
          Kanz here. `kanz service install` has it run by itself."
@@ -461,7 +485,7 @@ fn steps(old_address: Option<&str>, old: Option<Old>, after: Waiting) -> Vec<Str
                  promote --yes` here once more: the other one stops then. To keep the other one, make a file \
                  there with `kanz devices add`, and connect this one with it."
             ),
-            Some(Old::NotToldYet) | None => format!(
+            Some(Old::NotToldYet | Old::TookItBack) | None => format!(
                 "The old main server at {address} does not know it yet. This computer tells it once it \
                  answers, and it stops then. Change nothing there before. To go on using it, connect it like \
                  the others."
@@ -473,9 +497,6 @@ fn steps(old_address: Option<&str>, old: Option<Old>, after: Waiting) -> Vec<Str
              connect it like the others."
                 .to_owned(),
         );
-    }
-    if after.conflicts > 0 {
-        steps.push("`kanz conflicts list` has the changes that you still choose about.".to_owned());
     }
     steps
 }

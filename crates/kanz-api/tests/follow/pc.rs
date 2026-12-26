@@ -208,7 +208,9 @@ impl Pc {
 
     /// Makes this copy the main server, as `kanz promote` does with both yeses.
     pub fn is_promoted(&mut self) -> Promoted {
-        self.stop();
+        if self.running.is_some() {
+            self.stop();
+        }
         let commands = Commands::open(&self.budget(), Arc::clone(&self.clock), Limits::default());
         let yes = Yes {
             yes: true,

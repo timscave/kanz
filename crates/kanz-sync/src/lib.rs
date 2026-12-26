@@ -35,7 +35,6 @@ mod view;
 
 pub use address::{Address, is_private};
 pub use around::{Around, Connects, Stream, away, computer};
-
 pub use sending::Wrote;
 
 use follower::{Did, Follower, Order, Seen, of_here};
@@ -145,6 +144,7 @@ impl<S: Server> Following<S> {
         let tells = old::tells(server.clone(), orders.downgrade(), stopped);
         let task = async move {
             tokio::select! {
+                biased;
                 () = follower.run(received) => {}
                 () = async {
                     if stays {

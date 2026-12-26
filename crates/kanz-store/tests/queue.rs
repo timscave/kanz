@@ -371,7 +371,12 @@ fn a_machine_without_a_queue_gets_one() {
     drop((machine, store));
     let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
     queue
-        .execute_batch("DROP TABLE queue; DROP TABLE numbers; PRAGMA user_version = 2;")
+        .execute_batch(
+            "DROP TABLE queue; DROP TABLE numbers;
+             ALTER TABLE machine DROP COLUMN main_name;
+             ALTER TABLE machine DROP COLUMN old_name;
+             PRAGMA user_version = 2;",
+        )
         .unwrap();
     drop(queue);
     let (machine, _store) = folder.open();

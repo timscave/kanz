@@ -255,6 +255,8 @@ struct Inner {
     reasons: BTreeMap<String, u32>,
     /// Which version each change was made on that went to a queue, by its key.
     made_on: BTreeMap<String, u64>,
+    /// The rows of the queues that were noted, by their machine, key and number.
+    rows: BTreeSet<(usize, String, i64)>,
     /// What was in front of whoever made each of them, and what a person chose about it.
     noted: Record,
     /// Whose next change cannot be read any more.
@@ -842,22 +844,27 @@ impl Net {
         if life.is_over() {
             return;
         }
-        // One that goes at once is `sent` from the start. The last row is known by then when an older one
-        // is marked.
+        // One that goes at once is `sent` from the start. When an older one is marked, the last row is known
+        // already, and what was in front of its maker is not what is there now.
         if ["the change is queued", "the change is marked as sent"].contains(&step) {
             let sql = kanz_store::open_reader(&life.folder.join("queue.db")).unwrap();
-            let last = "SELECT key, based_on FROM queue ORDER BY id DESC LIMIT 1";
-            let last = sql.query_row(last, [], |row| Ok((row.get(0)?, row.get::<_, i64>(1)?)));
-            let (key, version): (String, i64) = last.unwrap();
+            let last = "SELECT id, key, based_on FROM queue ORDER BY id DESC LIMIT 1";
+            let last = sql.query_row(last, [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)?))
+            });
+            let (id, key, version): (i64, String, i64) = last.unwrap();
             let version = u64::try_from(version).unwrap();
-            let mut noted = std::mem::take(&mut self.inner().noted);
-            let waits = nobodys(|| noted.is_queued(&life.folder, &key));
-            let mut inner = self.inner();
-            inner.noted = noted;
-            inner.made_on.entry(key).or_insert(version);
-            drop(inner);
-            if waits > 0 {
-                self.is_done("a change waits behind another one");
+            let is_new = self.inner().rows.insert((life.who, key.clone(), id));
+            if is_new {
+                let mut noted = std::mem::take(&mut self.inner().noted);
+                let waits = nobodys(|| noted.is_queued(&life.folder, &key));
+                let mut inner = self.inner();
+                inner.noted = noted;
+                inner.made_on.entry(key).or_insert(version);
+                drop(inner);
+                if waits > 0 {
+                    self.is_done("a change waits behind another one");
+                }
             }
         }
         if let Some(at) = (kanz_store::STEPS_OF_A_CHOICE.iter()).position(|one| *one == step) {

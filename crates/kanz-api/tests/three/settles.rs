@@ -125,7 +125,13 @@ impl Record {
         self.order.push(key.to_owned());
         let waits = "SELECT key FROM queue WHERE state IN ('queued', 'sent')";
         let waits = texts(&queue, waits).unwrap_or_default();
-        waits.iter().filter(|one| *one != key).count()
+        // R14: one that the budget has is over, though its row may say so a moment later.
+        let made = "SELECT idempotency_key FROM applications WHERE idempotency_key IS NOT NULL";
+        let made = texts(&folder.join("kanz.db"), made).unwrap_or_default();
+        let waits = waits
+            .iter()
+            .filter(|one| *one != key && !made.contains(one));
+        waits.count()
     }
 
     pub fn is_set_aside(&mut self, folder: &Path) {

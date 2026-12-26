@@ -91,6 +91,8 @@ export interface StoreNotice {
 }
 
 type More = Partial<Pick<StoreNotice, "undo" | "settles">>;
+/** What of a conflict a choice needs. */
+type Chosen = Pick<Conflict, "conflict" | "choices">;
 
 /** A choice that is on its way to the server. */
 export interface Settling {
@@ -687,11 +689,11 @@ export class Store {
    * is after that. The notice comes then and not before, so that its button and Ctrl Z work at once. On a
    * copy it can take 10 seconds to keep mine, since the main server is waited for.
    */
-  readonly settle = async (
-    { conflict, choices }: Pick<Conflict, "conflict" | "choices">,
-    keep: Keep,
-    seen: Shown,
-  ): Promise<void> => {
+  readonly settle = (conflict: Chosen, keep: Keep, seen: Shown): Promise<void> =>
+    this.#keep(conflict, keep, seen);
+
+  /** `isAfterAll` when theirs was kept before, and mine is to be kept in its place. */
+  async #keep({ conflict, choices }: Chosen, keep: Keep, seen: Shown, isAfterAll = false) {
     if (this.#settling) return;
     this.#settling = { conflict, keep };
     this.#tell();
@@ -700,7 +702,7 @@ export class Store {
     this.#writes += 1;
     const reply = await this.#reach("settle_conflict", input, seen.opened);
     const { problem, opened } = reply;
-    const after = () => void this.settle({ conflict, choices }, "mine", seen);
+    const after = () => void this.#keep({ conflict, choices }, "mine", seen, true);
     const afterAll = keep === "theirs" && choices.includes("mine") ? after : undefined;
     const isUnsure = problem !== undefined && mayBeDone(problem);
     const hasLeft = isUnsure && (await this.#hasLeft(conflict, history));
@@ -710,7 +712,10 @@ export class Store {
       if (this.#status.history === history) this.#sayReplaced(false);
     } else if (hasLeft) {
       this.#settled.add(conflict);
-      says = [MAY_BE_KEPT[keep], true, { settles: keep, undo: afterAll }];
+      // Nothing says whether mine was kept after all, so the way to it stays. The server refuses a
+      // second time.
+      const isOpen = isAfterAll ? { settles: "theirs" as const, undo: after } : undefined;
+      says = [MAY_BE_KEPT[keep], true, isOpen ?? { settles: keep, undo: afterAll }];
     } else if (problem) {
       this.#settled.delete(conflict);
       says = [told(problem), true, { settles: keep }];
@@ -730,7 +735,7 @@ export class Store {
     this.#cameBack();
     if (says && this.#status.history === history) this.#inform(...says);
     else this.#tell();
-  };
+  }
 
   /**
    * The answer to a choice was lost, and it may be made all the same. The first list that comes says

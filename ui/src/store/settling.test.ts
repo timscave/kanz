@@ -94,6 +94,29 @@ test("a choice that was made and whose answer was lost says so, and theirs can b
   expect(store.settling()).toBeUndefined();
 });
 
+test("mine can still be kept after all when that request is lost itself", async () => {
+  const { server, settle, store } = await shown(7);
+  await settle(16, "theirs");
+  const { call } = server;
+  const lost = vi.spyOn(server, "call").mockImplementation(async (name, input) => {
+    if (name === "settle_conflict") throw new TypeError("Failed to fetch");
+    return call(name, input);
+  });
+  for (const time of [1, 2]) {
+    store.notice()?.undo?.();
+    await vi.waitFor(() => expect(lost.mock.calls.length).toBeGreaterThanOrEqual(2 * time));
+    await vi.waitFor(() => expect(store.settling()).toBeUndefined());
+    expect(store.notice()).toMatchObject({
+      text: "Kanz did not answer. Your change may have been kept, and History has it then.",
+      settles: "theirs",
+      undo: expect.any(Function),
+    });
+  }
+  lost.mockRestore();
+  store.notice()?.undo?.();
+  await vi.waitFor(() => expect(store.notice()).toMatchObject({ settles: "mine", refused: false }));
+});
+
 test("a server that does not answer leaves nothing under way", async () => {
   const { server, settle, store } = await shown(7);
   const { call } = server;

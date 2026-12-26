@@ -65,8 +65,9 @@ parts of a split have a note of their own, the `memo` of a line.
    what a device sends has its whole key already. A key that was used for the same request answers
    with the first result. For another request it is refused. It is looked for in `queue.db` first,
    then in `kanz.db` when another file is served, and then in the file that is served.
-4. On a copy, and on a main server that was replaced, a write that is no dry run is refused. What the
-   machine is, is kept in memory, since another program may hold up `queue.db`.
+4. On a copy a write that is no dry run does not get here: it goes through the queue
+   ([below](#the-queue-of-a-copy)). On a main server that was replaced it is refused. What the machine is, is
+   kept in memory, since another program may hold up `queue.db`.
 5. A write that was made for another history than that of the file is refused with `stale`: its
    numbers may stand for other records here. `Commands::call_for` takes the history. `Commands::call`
    is for a caller that has this file. A `based_on` that is later than the version of the file is

@@ -135,7 +135,8 @@ of the parts above and add none.
   is known the place is empty.
 - A screen reader is told of offline, of needs attention, of a conflict, and of up to date after one
   of these. It is not told of syncing.
-- The notice after a change is the same when the change is queued. History has the mark "Queued"
+- The notice after a change is the same when the change is queued. Only one that has no number yet says
+  "Queued until the main server answers", without Undo. History has the mark "Queued"
   after its sentence, where "Undone" is, and Undo works. Its band says "The main server has not
   confirmed it yet", which is true in every state, also when the change arrived and the answer was
   lost.

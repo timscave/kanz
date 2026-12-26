@@ -10,7 +10,7 @@ import { Row } from "../../parts/Row";
 import { Select } from "../../parts/Select";
 import { VirtualList } from "../../parts/VirtualList";
 import { type Area, type ChangeView, useLines, useToday } from "../../store";
-import { ChangeBand } from "./ChangeBand";
+import { ChangeBand, NOT_CONFIRMED } from "./ChangeBand";
 import { useTakeBack } from "./useTakeBack";
 import "./History.css";
 
@@ -87,17 +87,23 @@ export function History() {
   );
   const takeBack = useTakeBack(onOpen);
 
+  // A queued change gets another number once the main server has it. The address may still have the
+  // old one, which stands for the same change.
+  const [found, setFound] = useState<{ readonly open: number; readonly id: number }>();
+  const onFound = useCallback((open: number, id: number) => setFound({ open, id }), []);
+  const selected = found?.open === open ? found?.id : open;
+
   const row = useCallback(
     (one: ChangeView, index: number) => (
       <ChangeRow
         one={one}
         same={lines[index - 1]?.date === one.date}
-        selected={one.id === open}
+        selected={one.id === selected}
         onOpen={onOpen}
         onTakeBack={(one) => takeBack(one, seen)}
       />
     ),
-    [lines, seen, open, onOpen, takeBack],
+    [lines, seen, selected, onOpen, takeBack],
   );
   const months = useMemo(() => {
     const found = data?.months.map((one) => ({ id: one.month, name: one.title })) ?? [];
@@ -115,6 +121,7 @@ export function History() {
           <ChangeBand
             key={open}
             id={open}
+            onFound={onFound}
             onOpen={onOpen}
             onTakeBack={takeBack}
             onClose={() => change({ open: undefined }, true)}
@@ -167,7 +174,7 @@ export function History() {
           items={lines}
           keyOf={idOf}
           row={row}
-          selected={open}
+          selected={selected}
           onEnd={more}
         />
       </div>
@@ -187,7 +194,7 @@ interface ChangeRowProps {
 }
 
 function ChangeRow({ one, same, selected, onOpen, onTakeBack }: ChangeRowProps) {
-  const { did, date, day, time, undone, made, can_undo, can_redo } = one;
+  const { did, date, day, time, undone, made, queued, can_undo, can_redo } = one;
   const today = useToday();
   const word = undone ? "Redo" : "Undo";
   return (
@@ -197,13 +204,21 @@ function ChangeRow({ one, same, selected, onOpen, onTakeBack }: ChangeRowProps) 
       selected={selected}
       onOpen={() => onOpen(one.id)}
       holds
-      label={`${did}${undone ? ", undone" : ""}, ${day} at ${time}${made ? `. ${made.text}` : ""}`}
+      label={[
+        `${did}${undone ? ", undone" : ""}, ${day} at ${time}`,
+        made?.text,
+        queued && `Queued. ${NOT_CONFIRMED}`,
+      ]
+        .filter(Boolean)
+        .join(". ")}
     >
       <span className={classes("change-day", date === today && "today")}>{!same && day}</span>
       <span className={classes("change-did", undone && "undone")}>
         {did}
         {undone && <i>Undone</i>}
         {made && <i>{made.text}</i>}
+        {/* The last one, so that nothing takes its place when it goes. */}
+        {queued && <i>Queued</i>}
       </span>
       <span className="change-time">{time}</span>
       {(can_undo || can_redo) && (

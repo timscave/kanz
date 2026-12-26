@@ -199,6 +199,8 @@ export interface ChangeView {
   readonly id: number;
   /** The day it was made, when it was saved here on another one. */
   readonly made?: MadeOn | null;
+  /** Whether what was last done with it is not on the main server yet. */
+  readonly queued?: boolean;
   /** Why, when a reason was given. */
   readonly reason?: string | null;
   /** "09:12". */

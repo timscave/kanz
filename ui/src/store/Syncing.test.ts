@@ -80,8 +80,20 @@ async function open() {
 
 const CONNECTED = "Connected. This computer has a copy of the budget now.";
 const KEPT = "/data/backups/replaced-2026-12-15.db";
-const connected = (kept: string | null = null) => ({
-  result: { did: "Connected to the main server.", kept, sync: SYNCS.connected },
+const QUEUE = "/data/backups/replaced-2026-12-15.queue.db";
+const connected = (kept: string | null = null, kept_queue: string | null = null) => ({
+  result: { did: "Connected to the main server.", kept, kept_queue, sync: SYNCS.connected },
+});
+
+test.each([
+  [KEPT, ` The one that was here is kept in ${KEPT}. What waited for it is kept in ${QUEUE}.`],
+  [null, ` What waited for the one before is kept in ${QUEUE}.`],
+])("the notice says where the list is kept of what waited (%s)", async (kept, words) => {
+  const { store, answer } = await open();
+  store.connectMain("/media/usb/laptop.kanz", true);
+  await answer(connected(kept, QUEUE));
+  expect(store.notice()).toMatchObject({ text: CONNECTED + words, refused: false });
+  store.close();
 });
 
 test("nobody is asked how it follows before something shows it, and a late answer is dropped", async () => {

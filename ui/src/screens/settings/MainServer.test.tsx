@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import type { SyncView } from "../../api/generated";
 import {
+  choiceOf,
   NOTHING_HERE,
   OWN_CHANGES,
   REFUSALS,
@@ -142,7 +143,8 @@ test("a copy without a budget never says that changes are kept here", async () =
     if (view.role !== "copy") continue;
     vi.useFakeTimers();
     act(() => server.follows.is(withoutBudget({ ...view, synced: undefined })));
-    act(() => void vi.advanceTimersByTime(2000));
+    // With a queue the budget comes from another file, and the stream begins again after it.
+    await act(() => vi.advanceTimersByTimeAsync(2000));
     vi.useRealTimers();
     expect(said(lives())).toContain(view.text);
     expect(words()).not.toMatch(never);
@@ -308,6 +310,53 @@ test("replacing a budget with a queue and conflicts says what becomes of both", 
   );
 });
 
+test("a budget whose file is lost asks for what still waits, and promises nothing of the file", async () => {
+  const { user, server, connects } = await open({
+    sync: { ...SYNCS["other-budget"], queued: 1 },
+    at: "?open=connect",
+    missing: true,
+  });
+  await connects("other.kanz");
+  const choice = await screen.findByRole("region", { name: "This computer had another budget" });
+  const words = said(choice);
+  expect(words).toContain(
+    "This computer has another budget, and the file of it is missing or damaged.1 change is queued. If you replace the budget, it is never sent and leaves the list. To keep it, let this computer get its budget from its own main server again first: sync now.",
+  );
+  expect(words).toContain(
+    "The list of what waits is kept, and Kanz does not use it again. It is in",
+  );
+  // There is no budget to keep or to have the change in, and nobody is sent to a terminal.
+  expect(words).not.toMatch(
+    /keep it and disconnect|budget that is here now|`|replace\b.*connect with/,
+  );
+  await readIt();
+  await user.click(within(choice).getByRole("button", { name: "Keep what waits" }));
+  expect(server.follows.view.queued).toBe(1);
+
+  await user.click(button("Connect again"));
+  await connects("other.kanz");
+  await screen.findByRole("button", { name: "Replace the budget here" });
+  await readIt();
+  await user.click(button("Replace the budget here"));
+  await screen.findByText(
+    /^Connected\.[^.]*\. What waited for the one before is kept in .*\.queue\.db\.$/,
+  );
+});
+
+test("what is asked is what the server counted, also when the page has not heard of it", async () => {
+  const { server, connects } = await open({ sync: SYNCS["other-budget"], at: "?open=connect" });
+  const { answer } = server.follows;
+  vi.spyOn(server.follows, "answer").mockImplementation((name, input) =>
+    name === "connect_main"
+      ? { problem: choiceOf({ ...SYNCS["other-budget"], queued: 1 }) }
+      : answer.call(server.follows, name, input),
+  );
+  await connects("other.kanz");
+  const words = said(await screen.findByRole("region", { name: QUESTION }));
+  expect(words).toContain("To have the change in this budget first, keep it and disconnect.");
+  expect(words).toContain("The budget that is here now is kept without them.");
+});
+
 test("disconnecting says what it means, and what becomes of the queue", async () => {
   const { user, server } = await open({ sync: SYNCS.connected });
   await user.click(button("Disconnect"));
@@ -385,6 +434,16 @@ test("the sample asks in the words of the server", () => {
   expect(server).toContain(`"${OWN_CHANGES.message}"`);
   expect(server).toContain('"This computer has another budget: {accounts} and {changes}{when}."');
   expect(server).toContain('format!(", last changed {}", when.text)');
+  // The test there has the whole sentences, broken over lines.
+  const whole = server.replace(/\\\n\s*/g, "");
+  const waits = (queued: number, conflicts = 0) => ({ ...SYNCS.connected, queued, conflicts });
+  for (const { message, next } of [choiceOf(waits(1), false), choiceOf(waits(3, 2))]) {
+    const [here, ...others] = message.split(/(?<=\.) /);
+    expect(whole).toContain(others.join(" "));
+    if (here?.includes("missing")) expect(whole).toContain(`"${message}"`);
+    expect(whole).toContain(`"${next}"`);
+  }
+  expect(whole).toContain('"To have the change in this budget first,"');
 });
 
 test.each([

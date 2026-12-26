@@ -148,6 +148,13 @@ const NOT_SAVED: Problem = {
   message: "There is nothing to take back, because the change was not saved.",
 };
 
+/** The same, when that write is in the queue of a copy and has no number yet. It is made all the same. */
+const NOT_YET: Problem = {
+  code: "refused",
+  message: "The change is still queued, so it cannot be taken back yet.",
+  next: "Do it in History once the main server has answered.",
+};
+
 /** Told each time another budget takes the place of the one that is shown. */
 const REPLACED = "The budget was replaced by another one.";
 /** The same, when a write was refused for it or something was typed and not saved. */
@@ -174,12 +181,19 @@ interface Expected {
   lost: boolean;
   loaded: boolean;
   kept?: string | null;
+  /** The list of what waited for the old one. */
+  kept_queue?: string | null;
   answered?: boolean;
 }
 /** What the page says itself. The words of the server have the address, which nobody needs here. */
 const CONNECTED = "Connected. This computer has a copy of the budget now.";
 /** Whether something that was refused with it may be done all the same. */
 const mayBeDone = ({ code }: Problem) => ["internal", "server_unreachable"].includes(code);
+/**
+ * Whether it is only in the queue of a copy: it has no number, and the budget here is without it. One
+ * that was made on the budget of a copy that is offline has its number, and is like any other.
+ */
+const onlyQueued = ({ queued, change }: WriteResult) => queued === true && change == null;
 const told = ({ message, next }: Problem): string => (next ? `${message} ${next}` : message);
 
 /**
@@ -195,6 +209,8 @@ export class Store {
   readonly #queue: Waiting[] = [];
   /** The page's own writes that were done, the last one at the end. */
   #own: Own[] = [];
+  /** Those of its writes that a copy has queued without a number. */
+  readonly #unnumbered = new Set<number>();
   /** What forms had seen when they were refused for it. */
   readonly #stale = new WeakSet<Seen>();
   #writes = 0;
@@ -496,8 +512,9 @@ export class Store {
       if (mayBeDone(problem)) await this.#howItEnded(expects, history, shown?.role);
       else this.#didNotConnect(expects);
     } else {
-      const { kept, sync } = result as Syncs["connect_main"]["result"];
+      const { kept, kept_queue, sync } = result as Syncs["connect_main"]["result"];
       this.#syncing.answered(sync, turn);
+      expects.kept_queue = kept_queue;
       this.#didConnect(expects, kept, opened);
       this.#heard(opened);
     }
@@ -561,8 +578,11 @@ export class Store {
   }
 
   #sayConnected(expects: Expected) {
-    const { kept, lost } = expects;
-    const before = kept ? ` The one that was here is kept in ${kept}.` : "";
+    const { kept, kept_queue, lost } = expects;
+    const waited = kept ? "What waited for it" : "What waited for the one before";
+    const before =
+      (kept ? ` The one that was here is kept in ${kept}.` : "") +
+      (kept_queue ? ` ${waited} is kept in ${kept_queue}.` : "");
     this.#inform(CONNECTED + before + (lost ? ` ${NOT_IN_IT}` : ""), false);
     this.#connects = { notice: this.#writes, expects };
   }
@@ -685,15 +705,16 @@ export class Store {
   /**
    * The notice of a write. It has Undo, unless it is an undo itself: that one has Redo above. The
    * Undo waits in the queue from when it is pressed, so what is done next is sent after it. The
-   * number of the change is filled in when its turn comes: see `#deliver`. One that is queued on a
-   * copy has no number yet, and no Undo.
+   * number of the change is filled in when its turn comes: see `#deliver`. One that is only in the
+   * queue of a copy has no number yet, and no Undo.
    */
   #say(id: number, name: WriteName, result: WriteResult) {
-    const { did, version, queued } = result;
+    const { did, version } = result;
+    const waits = onlyQueued(result);
     const basedOn = { opened: this.#status.opened, version };
     const back = () => void this.run("undo", {}, { basedOn }, id);
-    const undo = name === "undo" || name === "redo" || queued ? undefined : back;
-    const text = queued ? `Queued until the main server answers: ${did}` : did;
+    const undo = name === "undo" || name === "redo" || waits ? undefined : back;
+    const text = waits ? `Queued until the main server answers: ${did}` : did;
     this.#notice = { id, text, refused: false, undo };
   }
 
@@ -717,7 +738,9 @@ export class Store {
     if (sent === "unknown") throw new Error("There is no such write.");
     if (sent.problem) return { problem: sent.problem };
     const before = this.#own.find(({ number }) => number === one.follows);
-    if (one.follows !== undefined && !before) return { problem: NOT_SAVED };
+    if (one.follows !== undefined && !before) {
+      return { problem: this.#unnumbered.has(one.follows) ? NOT_YET : NOT_SAVED };
+    }
     const back = one.ofNotice ? before : undefined;
     if (back && !back.change) return { problem: NOT_SAVED };
     const basedOn = back ?? one.options.basedOn;
@@ -761,11 +784,12 @@ export class Store {
         this.#notice = { id: one.number, text: told(problem), refused: true, undo: undefined };
       }
     } else {
-      const { version, patch, change, queued } = result;
+      const { version, patch, change } = result;
       const { number, name } = one;
-      // One that is queued on a copy has no version yet, and the one of the answer may be of somebody
+      // One that is only in the queue has no version yet, and the one of the answer may be of somebody
       // else. The stream brings it like any other.
-      if (!queued) {
+      if (onlyQueued(result)) this.#unnumbered.add(number);
+      else {
         this.#own = [...this.#own.slice(-OWN), { number, name, opened, version, change }];
       }
       // Undoing later changes too takes a version for each. The stream has them one by one.

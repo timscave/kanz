@@ -23,7 +23,7 @@ Every release, newest first. The notes are for the person who uses the app.
   and is kept in `backups/`. An assistant can do all of this too.
 - **The same in the app.** On a copy, a line above Settings says whether it is up to date, and what to do
   when something is asked. Settings has "Where the budget lives": there you connect with the file, sync
-  now and disconnect.
+  now and disconnect. In History, "Queued" is beside each change that the main server does not have yet.
 - **Your computers need not be updated at the same time.** Two versions of Kanz that do not understand
   each other send nothing, and `kanz sync status` says on which computer to update it. What waits is
   sent by itself once both are updated.

@@ -5,8 +5,8 @@ import { sampleStore } from "./sample";
 import { SYNCS, type SyncName } from "./syncing";
 
 /**
- * The sample budget, or at `/?new` one that was not started. `/?sync=revoked&queued=3&conflicts=2` has it follow
- * a main server, in a state of `syncing.ts`.
+ * The sample budget, or at `/?new` one that was not started. `/?sync=revoked&queued=3&conflicts=2` has
+ * it follow a main server, in a state of `syncing.ts`. With `&missing` the file of its budget is lost.
  */
 export const openMock = async () => {
   const asked = new URLSearchParams(window.location.search);
@@ -14,6 +14,7 @@ export const openMock = async () => {
   const sample = isNew ? { start: NO_BUDGET, transactions: [], changes: [] } : undefined;
   const { store, server } = await sampleStore(await compile(rules), sample);
   const view = SYNCS[(asked.get("sync") ?? "alone") as SyncName] ?? SYNCS.alone;
+  server.follows.isHere = !asked.has("missing");
   server.follows.is({
     ...view,
     queued: Number(asked.get("queued") ?? view.queued),

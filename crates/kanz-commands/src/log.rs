@@ -3,8 +3,8 @@
 use kanz_core::{Date, Entity, Id, Month, history_day, month_and_year, month_name};
 use kanz_ops::views::TransactionView;
 use kanz_ops::{Amount, Area, Effect, LaterChange, Ledger, Named, Place, Problem, Which, account};
-use kanz_store::ChangeHead;
 use kanz_store::log::{self, Listing};
+use kanz_store::{ChangeHead, Numbers};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +35,9 @@ pub struct ChangeView {
     /// The day it was made, when it was saved here on another one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made: Option<MadeOn>,
+    /// Whether what was last done with it is not on the main server yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
 }
 
 /// When a change was made that came from another device later.
@@ -79,6 +82,8 @@ pub fn view(head: ChangeHead, clock: &Clock, today: Date) -> ChangeView {
         made: (head.made)
             .filter(|made| made.at.is_some() && made.on != date)
             .map(|made| MadeOn::new(made.on, today)),
+        // What the budget adds by itself is never sent. The main server adds its own (R33).
+        queued: head.version >= Numbers::TEMPORARY.version && !head.automatic,
     }
 }
 

@@ -150,10 +150,11 @@ main server, also one that never heard of syncing.
     it. Whatever needs the budget gets 503 with the code `no_budget`, what happened and what to do, until
     Kanz starts again. A copy of it is `offline` meanwhile. `kanz backups restore` is the way that also
     raises the count, so that the copies take the older budget (R42).
-  - *What is not noticed.* A `cp` that begins and ends within one commit is taken for what SQLite writes in
-    it, which is a few milliseconds. A `cp` makes the file empty first. A read in that very moment ends the
-    program with SIGBUS, since the file is mapped, and a `kanz.db-wal` that is left then is of another
-    file.
+  - *What is not noticed.* A commit is written to `kanz.db-wal`, and only about every 1000 pages is that put
+    into `kanz.db`, right after a look. A `cp` that begins and ends while it is put there is taken for what
+    Kanz writes. That is a few milliseconds each time, and once more when Kanz stops. A `cp` makes the file
+    empty first. A read in that very moment ends the program with SIGBUS, since the file is mapped, and a
+    `kanz.db-wal` that is left then is of another file.
 - **A `kanz.db` that is damaged while it is served** comes again on a copy in the same way. All of the file
   is read to find out, once and after a read of the budget failed. On the large sample that takes about
   100 ms. A disk that loses something says so nowhere, so it is noticed after the first read that fails. A

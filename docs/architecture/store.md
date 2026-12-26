@@ -65,11 +65,27 @@ Whoever opens the budget next finishes one that was cut after the decision, and 
 of one that was cut before. A damaged file is kept as it is, with its `-wal`.
 
 **Whether the file is still the one that was opened** is in `src/place.rs`. `Place::look` compares what the
-disk says with what the store left there. The store notes that after every commit, and its commit hook
-looks before each one: a commit into a file that is not as it was left is refused, whoever asked for it.
-`Store::leave` lets go of such a file. It keeps what was open in `backups/`, takes the log away, and writes
-nothing there. `close` and dropping the store do the same. Only the disk is asked: a file that is opened
-beside SQLite and closed ends the locks that SQLite has on it.
+disk says with what the store left there.
+
+- **A commit writes to `kanz.db-wal` alone.** Only putting that log into `kanz.db` writes there, and that is
+  done in `Place::puts_in`, after a look. So nothing else has to be let through, and a file that somebody
+  copies there in the middle of a commit is noticed.
+- Two hooks of the connection do this, whoever writes with it and however many writes go together. The
+  commit hook looks, and refuses a commit when the file is not as it was left. The hook of the log comes
+  after each commit. It notes the log, and has it put into the file from 1000 pages on. SQLite does that by
+  itself otherwise, and looks at nothing. While somebody reads, a part of the log stays, and the next
+  commit tries again.
+- `Store::leave` lets go of a file that is not as it was left. It keeps what was open in `backups/`, takes
+  the log away, and writes nothing there. `close` and dropping the store do the same. A log that somebody
+  brought with their file is not touched.
+- When `kanz.db` is a symbolic link, SQLite has the log beside the file it leads to. That name is taken once,
+  when the file is opened. When only the link changes, the old file is whole where it is and keeps its log.
+- Only the disk is asked: a file that is opened beside SQLite and closed ends the locks that SQLite has on
+  it. The log has none, so its first bytes are read to know it again.
+
+**Writes that go together** are in `src/together.rs`: all of them or none, and one within another is a part
+of it. The outermost goes back with `ROLLBACK`. Going back with `RELEASE`, as for one within another, is a
+commit for SQLite. It can be refused, and then SQLite takes the next write for a part of what was given up.
 
 **A budget file is read with `open_reader`, never with a connection of your own.** After a cut in the
 middle of a write SQLite refuses to read it, and `open_reader` takes that write back first:
@@ -155,4 +171,7 @@ reads fail there, and the disk full from any write on.
 `tests/formats.rs`: a queue in a format that is made up, what cannot be brought along, and a failure in
 the middle.
 `tests/place.rs`: another file in the place of one that is open, moved there, copied over it and removed.
+`tests/place.rs`: another file in the place of one that is open, moved there, copied over it and removed,
+also behind a symbolic link and after a write that failed. What happens in the middle of a commit is tried
+in `src/place.rs`.
 `tests/timing.rs`: five years and 30 000 transactions within the time budgets of the plan.

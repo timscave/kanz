@@ -155,9 +155,7 @@ pub(crate) fn connect(path: &Path) -> Result<Connection> {
 /// Moves the `-wal` into the file and empties it, when there is something in it. What a migration took
 /// out of the file is still in its pages until then. A reader keeps it from that, and is waited for
 /// half a second only: closing the file does it too, or else the next start.
-pub(crate) fn empty_the_log(connection: &Connection, path: &Path) -> Result<()> {
-    let mut log = path.as_os_str().to_owned();
-    log.push("-wal");
+pub(crate) fn empty_the_log(connection: &Connection, log: &Path) -> Result<()> {
     if !std::fs::metadata(log).is_ok_and(|log| log.len() > 0) {
         return Ok(());
     }

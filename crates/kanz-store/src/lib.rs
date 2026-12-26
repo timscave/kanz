@@ -14,6 +14,7 @@ use rusqlite::Connection;
 
 use schema::Opening;
 use step::step_in_the_commit;
+use together::Together;
 
 mod check;
 mod connections;
@@ -32,6 +33,7 @@ mod rules;
 mod schema;
 mod sending;
 mod step;
+mod together;
 mod undo;
 mod whole;
 
@@ -84,17 +86,16 @@ pub struct Store {
 struct Attempt<'a> {
     store: &'a mut Store,
     before: (Arc<Budget>, Id, Option<Id>),
-    kept: bool,
+    is_outermost: bool,
+    is_kept: bool,
 }
 
 impl Drop for Attempt<'_> {
     fn drop(&mut self) {
-        if self.kept {
+        if self.is_kept {
             return;
         }
-        // It fails when SQLite went back by itself, as on a full disk, and nothing is left to do.
-        let _ = (self.store.connection).execute_batch("ROLLBACK TO attempt; RELEASE attempt");
-        self.store.place.settles();
+        together::go_back(&self.store.connection, self.is_outermost);
         let (budget, next_id, next_change) = &self.before;
         self.store.budget = Arc::clone(budget);
         self.store.next_id = *next_id;
@@ -146,6 +147,8 @@ impl Store {
 
     pub(crate) fn open_with(path: &Path, opening: Opening<'_>) -> Result<Self> {
         let mut connection = schema::open_writer(path, opening)?;
+        let place = Arc::new(Place::of(path));
+        place.watches(&mut connection)?;
         let (identity, replaced) =
             connection.query_row("SELECT identity, replaced FROM budget", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
@@ -164,11 +167,10 @@ impl Store {
             |row| row.get(0),
         )?;
         schema::keep_the_log(&connection, false)?;
-        schema::empty_the_log(&connection, path)?;
-        let place = Arc::new(Place::of(path));
-        let commits = Arc::clone(&place);
-        // The last moment before it is written, whoever writes.
-        connection.commit_hook(Some(move || !commits.begins()))?;
+        if let Some(emptied) = place.puts_in(|| schema::empty_the_log(&connection, &place.log())) {
+            emptied?;
+            place.has_written(true);
+        }
         Ok(Self {
             connection,
             path: path.to_owned(),
@@ -222,11 +224,8 @@ impl Store {
     }
 
     pub fn set_replaced(&mut self, replaced: i64) -> Result<()> {
-        let done = self
-            .connection
-            .execute("UPDATE budget SET replaced = ?1", [replaced]);
-        self.place.settles();
-        done?;
+        self.connection
+            .execute("UPDATE budget SET replaced = ?1", [replaced])?;
         self.replaced = replaced;
         Ok(())
     }
@@ -234,9 +233,7 @@ impl Store {
     /// Takes the numbers of the connected apps out of the change log, for a file that comes to
     /// another machine.
     pub fn forget_connections(&self) -> Result<()> {
-        let done = machine::forget_connections(&self.connection);
-        self.place.settles();
-        done
+        machine::forget_connections(&self.connection)
     }
 
     /// Whether a number in it is a temporary one of a copy (R20).
@@ -267,6 +264,7 @@ impl Store {
             .path
             .file_name()
             .is_some_and(|name| name == BUDGET_FILE);
+        Place::watches_no_more(&mut self.connection)?;
         step_in_the_commit(
             &mut self.connection,
             is_the_budget.then_some("in the middle of closing the budget"),
@@ -289,9 +287,15 @@ impl Store {
             Found::AsLeft => return Ok(None),
             Found::Gone | Found::Another => {
                 let kept = machine::keep_open(&self.connection, &self.path, when);
-                self.place.takes_the_log(None)?;
+                if !self.place.is_where_it_was() {
+                    // Also with what was written there since, by a write that did not get to its end.
+                    self.place.has_written(false);
+                    self.place.takes_the_log(None)?;
+                }
                 // It may only have another name now. Then it is whole there.
-                let _ = schema::move_the_log(&self.connection);
+                if !self.place.has_a_log_of_others() {
+                    let _ = schema::move_the_log(&self.connection);
+                }
                 Some(kept?)
             }
             // The log is still its own when nothing in it is different.
@@ -351,17 +355,16 @@ impl Store {
         run: impl FnOnce(&mut Self) -> Result<T, E>,
     ) -> Result<Result<T, E>> {
         let before = (self.budget(), self.next_id, self.next_change);
-        self.connection.execute_batch("SAVEPOINT attempt")?;
         let mut attempt = Attempt {
+            is_outermost: together::begin(&self.connection)?,
             store: self,
             before,
-            kept: false,
+            is_kept: false,
         };
         let done = run(attempt.store);
         if keep && done.is_ok() {
-            (attempt.store.connection).execute_batch("RELEASE attempt")?;
-            attempt.store.place.settles();
-            attempt.kept = true;
+            together::keep(&attempt.store.connection)?;
+            attempt.is_kept = true;
         }
         Ok(done)
     }
@@ -400,13 +403,11 @@ impl Store {
         let touched = budget.apply(&changes)?;
         budget.version = version;
 
-        let sql = self.connection.savepoint()?;
+        let sql = Together::begin(&self.connection)?;
         let change = log::write_entry(&sql, entry, act, version, self.next_change)?;
         log::write_application(&sql, version, change, ApplicationKind::Do, act, &changes)?;
         write_all(&sql, &budget, &changes, &touched)?;
-        let done = sql.commit();
-        self.place.settles();
-        done?;
+        sql.keep()?;
 
         self.take(Arc::new(budget), &changes);
         self.next_change = self.next_change.map(|_| change + 1);

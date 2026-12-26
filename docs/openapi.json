@@ -1190,7 +1190,7 @@
             ]
           },
           "only_here": {
-            "description": "How many changes came into the list of conflicts with it. Only this computer had them.",
+            "description": "How many changes came into the list of conflicts with it. Only this computer had them. One that needs\nanother of them is listed with that one, and is not counted.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -8243,7 +8243,7 @@
         "x-owner": true
       },
       "put": {
-        "description": "Makes this computer a copy of the budget on a main server, with the file that `kanz devices add` wrote there. What only this computer has of the same budget comes into the list of conflicts, and `only_here` counts it. When another budget is here, it is refused with what would happen to that one, and `replace` goes on. The budget that was here is kept in `backups/`.",
+        "description": "Makes this computer a copy of the budget on a main server, with the file that `kanz devices add` wrote there. What only this computer has of the same budget comes into the list of conflicts, and `only_here` counts the choices there. When another budget is here, it is refused with what would happen to that one, and `replace` goes on. The budget that was here is kept in `backups/`.",
         "operationId": "connect_main",
         "parameters": [],
         "requestBody": {

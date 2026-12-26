@@ -11,7 +11,7 @@ use crate::settles::{Keeps, Looked};
 use crate::steps::{Fate, Kind, MAIN, Step, Waits, Way};
 
 /// A rule that a run goes without. Most are left out from here, by the connection or in `queue.db`. For
-/// one of them the product has a switch, in a debug build only.
+/// two of them the product has a switch, in a debug build only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Without {
     /// R12: a change is on the disk before it is sent, and before anybody is told that it waits. Without
@@ -32,9 +32,12 @@ pub enum Without {
     /// R25: only what was in front of whoever made a change is no reason to ask. Here nothing that the same
     /// machine did is one.
     InFront,
+    /// R14: a change that the budget has is over, also when that budget is about to go. Without it, one whose
+    /// row could not be written waits on, and is made again.
+    MadeIsOver,
 }
 
-const ALL: [Without; 8] = [
+const ALL: [Without; 9] = [
     Without::Queueing,
     Without::Key,
     Without::NextVersion,
@@ -43,12 +46,14 @@ const ALL: [Without; 8] = [
     Without::LostNumbers,
     Without::Order,
     Without::InFront,
+    Without::MadeIsOver,
 ];
 
 impl Without {
     pub fn of_the_product(self) -> Option<Rule> {
         match self {
             Self::NextVersion => Some(Rule::NextVersion),
+            Self::MadeIsOver => Some(Rule::MadeIsOver),
             _ => None,
         }
     }
@@ -304,4 +309,23 @@ fn making_only_what_is_queued_when_a_copy_goes_on_alone() {
         },
     ];
     is_noticed(Without::WhatWasSent, steps, "queued is not lost");
+}
+
+/// A copy becomes the main server and makes what waited there. The disk fails before `queue.db` says so, and the
+/// person goes back to the last backup. What that took away stays away.
+#[test]
+fn letting_a_change_wait_that_the_replaced_budget_has() {
+    let steps = vec![
+        Step::BackUp { who: 1 },
+        Step::Way {
+            on: 1,
+            way: Way::Down,
+        },
+        write(1, "add_transaction", NOTHING, None),
+        Step::Promote {
+            on: 1,
+            goes_back: true,
+        },
+    ];
+    is_noticed(Without::MadeIsOver, steps, "a restored backup stays");
 }

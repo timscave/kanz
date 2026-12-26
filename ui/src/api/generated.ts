@@ -285,7 +285,7 @@ export interface Connected {
   readonly kept?: string | null;
   /** Where the list is kept of what waited for that budget. It is there also when the file of the budget was lost. */
   readonly kept_queue?: string | null;
-  /** How many changes came into the list of conflicts with it. Only this computer had them. */
+  /** How many changes came into the list of conflicts with it. Only this computer had them. One that needs another of them is listed with that one, and is not counted. */
   readonly only_here: number;
   readonly sync: SyncView;
 }

@@ -9,6 +9,8 @@ use std::cell::Cell;
 pub enum Rule {
     /// R10: a version that is not the next one is refused.
     NextVersion,
+    /// R14: a change that the budget has is over, also when that budget is about to go.
+    MadeIsOver,
 }
 
 thread_local! {

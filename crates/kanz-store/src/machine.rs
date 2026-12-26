@@ -1193,6 +1193,10 @@ impl Machine {
     /// ended between the two files, or could not write this one. After the file is gone nobody could tell, and it
     /// would be made again.
     fn ends_what_is_there(&self, here: &Connection, at: i64) -> Result<()> {
+        #[cfg(debug_assertions)]
+        if crate::is_left_out(crate::Rule::MadeIsOver) {
+            return Ok(());
+        }
         for key in self.keys_without_a_version()? {
             if let Some(version) = apart::version_of(here, &key)? {
                 self.is_over(here, &key, version, at)?;

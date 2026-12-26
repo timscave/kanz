@@ -350,7 +350,10 @@ fn an_old_main_server_comes_back(dice: &mut Dice, on: usize) -> Vec<Step> {
         true => Step::Wait(700),
         false => Step::Kill { who: MAIN, back: 4 },
     });
-    all.push(Step::Promote { on });
+    all.push(Step::Promote {
+        on,
+        goes_back: false,
+    });
     // The next numbers are given to something else here.
     all.push(write(dice, on, "add_transaction", &[0], here));
     all.push(some(dice, on));
@@ -370,7 +373,10 @@ fn an_old_main_server_comes_back(dice: &mut Dice, on: usize) -> Vec<Step> {
     all.push(some(dice, MAIN));
     if dice.rarely(3) {
         // And once more, the other way round.
-        all.push(Step::Promote { on: MAIN });
+        all.push(Step::Promote {
+            on: MAIN,
+            goes_back: false,
+        });
         all.push(some(dice, on));
         all.push(some(dice, MAIN));
         all.push(joins(on, MAIN));

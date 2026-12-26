@@ -965,7 +965,8 @@ impl Asked {
                 let mut all = [&more.keys, &more.waited, &more.known].into_iter();
                 all.any(|keys| keys.contains(key))
             }
-            false => was_in_front(key),
+            // The person was told of these when it was worked out again, in the history before this one.
+            false => was_in_front(key) || front.is_some_and(|front| front.knew(key)),
         };
         let whole = whole(log, made);
         let first = whole.first().map_or(made.version, |first| first.version);

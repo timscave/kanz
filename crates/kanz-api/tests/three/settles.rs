@@ -44,6 +44,9 @@ pub struct Front {
     pub stamps: Vec<String>,
     /// The keys of all changes in it, whoever made them, and of those that waited and had nothing left to do.
     keys: BTreeSet<String>,
+    /// The keys of what the budget had when the machine last worked the change out, once that budget is replaced
+    /// by another history. The versions of that one say nothing about it (R26).
+    before: BTreeSet<String>,
     /// Whether a person chose about the change with this in front of them.
     pub is_kept: bool,
     /// What the change asked for exactly. Its row has that no more once nothing is left to do.
@@ -72,6 +75,7 @@ impl Front {
         Self {
             stamps: texts(&shown, STAMPS).unwrap_or_default(),
             keys: keys.into_iter().flatten().flatten().collect(),
+            before: BTreeSet::new(),
             is_kept: false,
             exact: Value::Null,
         }
@@ -79,6 +83,11 @@ impl Front {
 
     pub fn has(&self, key: Option<&str>) -> bool {
         key.is_some_and(|key| self.keys.contains(key))
+    }
+
+    /// Whether the machine knew of a change when it last worked this one out, in a history that is gone.
+    pub fn knew(&self, key: &str) -> bool {
+        self.before.contains(key)
     }
 
     /// How many versions of a log it had.
@@ -142,6 +151,22 @@ impl Record {
     pub fn is_set_aside(&mut self, folder: &Path) {
         let aside = texts(&folder.join("queue.db"), ASIDE);
         self.was_aside.extend(aside.into_iter().flatten());
+    }
+
+    /// The history of a machine is about to be replaced.
+    pub fn is_replaced(&mut self, folder: &Path) {
+        let waits = "SELECT json_array(key, based_on) FROM queue WHERE state IN ('queued', 'sent')";
+        for one in texts(&folder.join("queue.db"), waits).unwrap_or_default() {
+            let (key, based_on): (String, u64) = serde_json::from_str(&one).unwrap();
+            let had = format!(
+                "SELECT idempotency_key FROM applications
+                 WHERE idempotency_key IS NOT NULL AND version <= {based_on}"
+            );
+            let had = texts(&folder.join("kanz.db"), &had).unwrap_or_default();
+            if let Some(front) = self.fronts.get_mut(&key) {
+                front.before.extend(had);
+            }
+        }
     }
 
     /// The history of a machine was replaced. What a change asks has the numbers of the new one from now on (R44).

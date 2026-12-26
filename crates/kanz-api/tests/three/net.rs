@@ -951,7 +951,11 @@ impl Net {
             // A restored backup is another history, whatever it has (R40).
             let is_restored = life.restores.load(Ordering::Relaxed);
             let has = nobodys(|| what_is_replaced(&life.folder, is_restored));
-            self.inner().has.insert(life.who, has);
+            let mut inner = self.inner();
+            if has.came != Came::Same {
+                inner.noted.is_replaced(&life.folder);
+            }
+            inner.has.insert(life.who, has);
         }
         if step == "the replacement is decided" {
             let at = self.tick();

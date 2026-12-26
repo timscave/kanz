@@ -459,13 +459,16 @@ impl World {
         let Some(budget) = before.knows.budget.clone() else {
             return;
         };
+        // At the moment when it was replaced, which is before anybody hears of it.
+        let had = self.net.went(who);
         // One change can be asked for in two budgets, with one key.
         let keys = match after.budget.as_ref() == Some(&budget) {
+            // What the machine makes when it starts was not in the backup. One that the backup took away and that is
+            // made again there is what nobody may miss.
+            true if before.by == By::Backup && had.at.is_some() => had.there.clone(),
             true => machine.keys(),
             false => BTreeSet::new(),
         };
-        // At the moment when it was replaced, which is before anybody hears of it.
-        let had = self.net.went(who);
         let at = had.at.unwrap_or_else(|| self.tick());
         if after.budget.as_ref() != Some(&budget) {
             self.left.push((who, budget.clone(), at));
@@ -767,7 +770,7 @@ impl World {
                 is_spoilt,
             } => self.restores(who, which, is_spoilt).await,
             Step::NewMain { from } => self.has_a_new_main(from).await,
-            Step::Promote { on } => self.is_promoted(on).await,
+            Step::Promote { on, goes_back } => self.is_promoted(on, goes_back).await,
             Step::Revoke { on } => self.revokes(on).await,
             Step::Clock { who, days } => {
                 self.machines[who].is_wrong_by(days);
@@ -1295,6 +1298,11 @@ impl World {
             return;
         };
         self.machines[who].stop().await;
+        self.goes_back_to(who, backup, is_spoilt).await;
+    }
+
+    /// The same on a machine that is off.
+    async fn goes_back_to(&mut self, who: usize, backup: PathBuf, is_spoilt: bool) {
         self.is_about_to(who, By::Backup);
         let knows = self.machines[who].knows().unwrap();
         // It is refused then, and the budget has to be there still.
@@ -1310,7 +1318,7 @@ impl World {
 
     /// A person makes a copy the main server, while the one before is there or lost. One that is a main server
     /// already stays what it is.
-    async fn is_promoted(&mut self, on: usize) {
+    async fn is_promoted(&mut self, on: usize, goes_back: bool) {
         self.joins_no_more(on).await;
         let is_one = |knows: &Knows| !knows.is_copy() && knows.seen <= knows.replaced;
         let knows = self.machines[on].knows();
@@ -1320,11 +1328,29 @@ impl World {
         self.machines[on].stop().await;
         // What is in its way is taken away first.
         self.block(on, None);
+        if goes_back {
+            let queue = self.machines[on].path().with_file_name("queue.db");
+            let queue = Connection::open(queue).unwrap();
+            queue.execute_batch(BLOCKED_ENDS).unwrap();
+        }
         let told = self.machines[on].takes_over();
         self.net
             .note(format!("{} is promoted: {told:?}", NAMES[on]));
         if told.is_ok() {
             self.net.is_done("a copy is promoted");
+        }
+        // One of the budget that the copy had before it joined is no way back.
+        let is_of_this_one = |backup: &PathBuf| {
+            let identity = "SELECT identity FROM budget";
+            let read = |sql: Connection| sql.query_row(identity, [], |row| row.get(0)).ok();
+            let of: Option<String> = open_reader(backup).ok().and_then(read);
+            of.is_some() && of == knows.as_ref().and_then(|knows| knows.budget.clone())
+        };
+        let last = self.machines[on].backups().into_iter().find(is_of_this_one);
+        let last = last.filter(|_| goes_back);
+        if let Some(backup) = last.and_then(|last| self.brings(&last)) {
+            self.goes_back_to(on, backup, false).await;
+            return;
         }
         self.starts(on).await;
     }
@@ -1371,7 +1397,13 @@ const BLOCKED: &str = "
     CREATE TRIGGER blocked_queue BEFORE INSERT ON queue
     BEGIN SELECT RAISE(ABORT, 'the disk failed'); END;";
 
+/// The same, once a change is in `kanz.db` and its row is to say so.
+const BLOCKED_ENDS: &str = "
+    CREATE TRIGGER blocked_ends BEFORE UPDATE OF version ON queue WHEN new.version IS NOT NULL
+    BEGIN SELECT RAISE(ABORT, 'the disk failed'); END;";
+
 const UNBLOCKED: &str = "
+    DROP TRIGGER IF EXISTS blocked_ends;
     DROP TRIGGER IF EXISTS blocked_machine;
     DROP TRIGGER IF EXISTS blocked_queue;";
 

@@ -95,6 +95,28 @@ fn it_loses_a_request() {
     assert_eq!(ask(&relay, "/file").0, ANSWER);
 }
 
+/// Of a request that is cut the main server gets the beginning, whether the end was in the first part or not.
+#[test]
+fn it_cuts_what_is_asked_at_any_byte() {
+    let main = TcpListener::bind("127.0.0.1:0").unwrap();
+    let relay = Relay::start(main.local_addr().unwrap()).unwrap();
+    let line = b"POST /one HTTP/1.1\r\n";
+    for bytes in [0, 5, 20, 23, 27] {
+        relay.set([]);
+        relay.add(Rule::once("/one", Does::CutsTheRequestAfter(bytes)));
+        let mut stream = TcpStream::connect(relay.address()).unwrap();
+        stream.write_all(line).unwrap();
+        let (mut there, _) = main.accept().unwrap();
+        // It may be closed by now.
+        let _ = stream.write_all(b"the body");
+        let mut asked = Vec::new();
+        let _ = there.read_to_end(&mut asked);
+        let whole = [&line[..], b"the body"].concat();
+        assert_eq!(asked, whole[..usize::try_from(bytes).unwrap()], "{bytes}");
+        assert_eq!(stream.read(&mut [0; 10]).unwrap_or(0), 0, "it was cut");
+    }
+}
+
 #[test]
 fn it_ends_what_is_open_and_lets_nobody_in() {
     let relay = Relay::start(server()).unwrap();

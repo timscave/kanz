@@ -6,16 +6,23 @@
 //! silent-after 0 /v1/copy/log
 //! wait 200
 //! lose /v1/assign
+//! cut-request 300 /v1/assign
+//! once lose /v1/assign
 //! rules
+//! passed
 //! cut
 //! close
 //! hold
 //! open
 //! ```
 //!
-//! `cut-after`, `silent-after` and `wait` take the bytes or the milliseconds, and then a text that the
-//! first line of the request has to have. `lose` takes the text alone: such a request gets nowhere. Each
-//! one is added to those before. `rules` forgets them all.
+//! `cut-after`, `silent-after`, `wait` and `cut-request` take the bytes or the milliseconds, and then a
+//! text that the first line of the request has to have. `lose` takes the text alone: such a request gets
+//! nowhere. With `once` before it a rule is for the next request alone. Each one is added to those
+//! before. `rules` forgets them all.
+//!
+//! `passed` prints every request that came through since the last `passed`, with how many bytes of its
+//! answer were passed on, and then a line with `.` alone.
 
 use std::io::BufRead;
 use std::net::SocketAddr;
@@ -28,18 +35,21 @@ const USAGE: &str = "kanz-relay <address to listen at> <address of the main serv
 
 /// A rule as it is written on a line.
 fn rule(line: &str) -> Option<Rule> {
-    let mut words = line.split_whitespace();
+    let mut words = line.split_whitespace().peekable();
+    let is_once = words.next_if_eq(&"once").is_some();
     let what = words.next()?;
     let mut number = || words.next()?.parse().ok();
     let does = match what {
         "cut-after" => Does::CutsAfter(number()?),
         "silent-after" => Does::IsSilentAfter(number()?),
         "wait" => Does::Waits(Duration::from_millis(number()?)),
+        "cut-request" => Does::CutsTheRequestAfter(number()?),
         "lose" => Does::Loses,
         _ => return None,
     };
     let of = words.next().unwrap_or_default();
-    words.next().is_none().then(|| Rule::always(of, does))
+    let rule = if is_once { Rule::once } else { Rule::always };
+    words.next().is_none().then(|| rule(of, does))
 }
 
 fn main() -> ExitCode {
@@ -61,7 +71,7 @@ fn main() -> ExitCode {
         }
     };
     println!("{}", relay.address());
-    let mut rules = Vec::new();
+    let mut told = 0;
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else { break };
         match line.trim() {
@@ -70,15 +80,17 @@ fn main() -> ExitCode {
             "close" => relay.close(),
             "hold" => relay.hold(),
             "open" => relay.open(),
-            "rules" => {
-                rules.clear();
-                relay.set([]);
+            "rules" => relay.set([]),
+            "passed" => {
+                let all = relay.passed();
+                for one in &all[told..] {
+                    println!("{} {}", one.answered, one.line);
+                }
+                told = all.len();
+                println!(".");
             }
             line => match rule(line) {
-                Some(rule) => {
-                    rules.push(rule);
-                    relay.set(rules.clone());
-                }
+                Some(rule) => relay.add(rule),
                 None => eprintln!("This is no line it knows: {line}"),
             },
         }

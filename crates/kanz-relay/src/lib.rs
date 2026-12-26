@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-/// What is done with what the main server answers.
+/// What is done with a request, or with what the main server answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Does {
     /// Passes that many bytes of it and closes the connection. With 0 the request gets there and its
@@ -22,6 +22,9 @@ pub enum Does {
     Waits(Duration),
     /// The request gets nowhere, and nobody is told. The connection stays open.
     Loses,
+    /// Passes that many bytes of the request, its first line and headers too, and closes the connection.
+    /// A request that is shorter gets there whole.
+    CutsTheRequestAfter(u64),
 }
 
 /// What is done with some connections. The first rule that is for a connection counts.
@@ -134,6 +137,11 @@ impl Relay {
         held(&self.shared).rules = rules.into_iter().collect();
     }
 
+    /// One more, for what those before are not for.
+    pub fn add(&self, rule: Rule) {
+        held(&self.shared).rules.push(rule);
+    }
+
     /// Ends what is open, and lets nobody in until [`Self::open`].
     pub fn close(&self) {
         held(&self.shared).is_closed = true;
@@ -210,17 +218,33 @@ fn wait(shared: &Mutex<Shared>) {
     }
 }
 
-/// Passes on what the copy says after the first part.
-fn ask(shared: &Mutex<Shared>, client: &mut TcpStream, server: &mut TcpStream) -> io::Result<()> {
+/// Passes on what the copy says, from the first part of it, and `most` bytes in all.
+fn ask(
+    shared: &Mutex<Shared>,
+    asked: &[u8],
+    most: u64,
+    client: &mut TcpStream,
+    server: &mut TcpStream,
+) -> io::Result<()> {
+    let mut left = most;
+    let mut pass = |part: &[u8], server: &mut TcpStream| {
+        let passes = usize::try_from(left).unwrap_or(usize::MAX).min(part.len());
+        left -= passes as u64;
+        server.write_all(&part[..passes])?;
+        Ok::<_, io::Error>(left == 0)
+    };
+    let mut is_cut = pass(asked, server)?;
     let mut part = [0; 16 * 1024];
-    loop {
+    while !is_cut {
         let bytes = client.read(&mut part)?;
         wait(shared);
         if bytes == 0 {
             return server.shutdown(Shutdown::Write);
         }
-        server.write_all(&part[..bytes])?;
+        is_cut = pass(&part[..bytes], server)?;
     }
+    end(client, server);
+    Ok(())
 }
 
 /// One connection, from its first line to its end.
@@ -257,15 +281,17 @@ fn pass(shared: &Arc<Mutex<Shared>>, mut client: TcpStream) {
         shared.open.push((number, client_too, server_too));
     }
     let _ = (client.set_nodelay(true), server.set_nodelay(true));
-    if server.write_all(&asked).is_ok() {
-        let clones = client
-            .try_clone()
-            .and_then(|client| Ok((client, server.try_clone()?)));
-        if let Ok((mut from, mut to)) = clones {
-            // The rest of what is asked goes on by itself, and ends with the connection.
-            let shared = Arc::clone(shared);
-            thread::spawn(move || ask(&shared, &mut from, &mut to));
-        }
+    let most = match does {
+        Some(Does::CutsTheRequestAfter(bytes)) => bytes,
+        _ => u64::MAX,
+    };
+    let clones = client
+        .try_clone()
+        .and_then(|client| Ok((client, server.try_clone()?)));
+    if let Ok((mut from, mut to)) = clones {
+        // What is asked goes on by itself, and ends with the connection.
+        let shared_too = Arc::clone(shared);
+        thread::spawn(move || ask(&shared_too, &asked, most, &mut from, &mut to));
         let _ = answer(shared, number, does, &mut server, &mut client);
     }
     end(&client, &server);
@@ -282,7 +308,7 @@ fn answer(
 ) -> io::Result<()> {
     let mut left = match does {
         Some(Does::CutsAfter(bytes) | Does::IsSilentAfter(bytes)) => bytes,
-        Some(Does::Waits(_) | Does::Loses) | None => u64::MAX,
+        Some(Does::Waits(_) | Does::Loses | Does::CutsTheRequestAfter(_)) | None => u64::MAX,
     };
     let mut part = [0; 16 * 1024];
     loop {

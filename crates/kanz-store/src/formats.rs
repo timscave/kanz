@@ -67,24 +67,23 @@ impl Machine {
     ) -> Result<()> {
         let mut all = Vec::new();
         self.with(|sql| {
-            let says = "SELECT id, key, format, operation, input, why, problem FROM queue
-                 WHERE input IS NOT NULL AND (format <> ?1 OR (why = ?2 AND problem = ?3))
+            let says = "SELECT id, key, format, operation, input, why, for_its_format FROM queue
+                 WHERE input IS NOT NULL
+                     AND (format <> ?1 OR (why = ?2 AND for_its_format))
                  ORDER BY position";
             let mut rows = sql.prepare(says)?;
-            let mut rows = rows.query(params![to, Why::Unreadable.word(), told.unreadable])?;
+            let mut rows = rows.query(params![to, Why::Unreadable.word()])?;
             while let Some(row) = rows.next()? {
                 let asks = Asks {
                     format: row.get(2)?,
                     operation: row.get(3)?,
                     input: row.get(4)?,
                 };
-                let (why, problem): (Option<String>, Option<String>) = (row.get(5)?, row.get(6)?);
+                let (why, for_its_format): (Option<String>, bool) = (row.get(5)?, row.get(6)?);
                 let is_aside = why.as_deref() == Some(Why::Unreadable.word());
                 let becomes = match bring(&asks) {
                     // One whose numbers mean nothing any more is unreadable in every format.
-                    Some(now) if is_aside && problem.as_deref() == Some(told.unreadable) => {
-                        Becomes::ReadableAgain(now)
-                    }
+                    Some(now) if is_aside && for_its_format => Becomes::ReadableAgain(now),
                     Some(now) => Becomes::Asks(now),
                     // It is known already, so there is nothing to write at each start.
                     None if is_aside => continue,
@@ -113,6 +112,7 @@ impl Machine {
                         )?
                         .execute(params![id, to, now.operation, now.input])?;
                 }
+                let is_unreadable = matches!(becomes, Becomes::Unreadable);
                 let (why, problem) = match becomes {
                     Becomes::Asks(_) => continue,
                     Becomes::ReadableAgain(_) => (Why::Refused, told.readable_again),
@@ -126,11 +126,12 @@ impl Machine {
                 whole
                     .prepare_cached(
                         "UPDATE queue SET state = iif(state = 'dropped', state, 'conflict'),
-                             why = ?2, problem = ?3, waits_for = '[]',
+                             why = ?2, problem = ?3, for_its_format = ?4,
+                             was_sent = iif(state = 'sent', 1, was_sent), waits_for = '[]',
                              until = coalesce(until, (SELECT max(position) FROM queue))
                          WHERE id = ?1",
                     )?
-                    .execute(params![id, why.word(), problem])?;
+                    .execute(params![id, why.word(), problem, is_unreadable])?;
             }
             take_out(whole, &out, uses)
         })

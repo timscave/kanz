@@ -51,11 +51,15 @@ pub struct Main {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Old {
-    /// It knows that it is none any more.
+    /// It is none any more, and knows it.
     Stopped,
+    /// It has nothing to do with this budget any more.
+    Elsewhere,
+    /// It answers, and does not take this computer any more. So nobody can tell it.
+    Refuses,
     /// It was not reached. This computer tells it once it answers.
     NotToldYet,
-    /// It is a main server of the same budget, as new as this one. A person has to choose.
+    /// It is a main server of the same budget too. A person has to choose.
     StillOne,
 }
 
@@ -101,22 +105,24 @@ pub async fn promote(
 ) -> Result<Promotion, Problem> {
     let holds = commands.holds()?;
     if holds.follows.is_none() && !holds.standing.was_replaced() {
-        return is_already(commands, around).await.map(Promotion::Done);
+        let done = is_already(commands, around, yes.yes).await;
+        return done.map(Promotion::Done);
     }
     if !holds.is_here {
         return Err(not_here(commands, &holds)?);
     }
-    let hello = match &holds.follows {
-        Some(follows) => {
-            let client = client(Arc::clone(&around), &follows.main);
-            match client {
-                Ok(client) => client.hello(&says(&holds), holds.last.as_ref()).await,
-                Err(trouble) => Err(trouble),
+    let (hello, answers) = match &holds.follows {
+        Some(follows) => match client(Arc::clone(&around), &follows.main) {
+            // The version that the machine had last (R42).
+            Ok(client) => {
+                let last = holds.last_known();
+                client.hello_of_anything(&says(&holds), last.as_ref()).await
             }
-        }
-        None => Err(Trouble::Silent),
+            Err(trouble) => (Err(trouble), false),
+        },
+        None => (Err(Trouble::Silent), false),
     };
-    let there = how_it_is(&holds, &hello);
+    let there = how_it_is(&holds, &hello, answers);
     let before = waiting(commands)?;
     let asked = About {
         main: holds.follows.as_ref().map(|follows| Main {
@@ -148,7 +154,7 @@ pub async fn promote(
     let kept = commands.take_over(above, &did)?;
     let address = asked.main.as_ref().map(|main| main.address.as_str());
     let old = match address {
-        Some(_) => Some(tell(commands, around).await?),
+        Some(_) => Some(tell(commands, around, false).await?),
         None => None,
     };
     let after = waiting(commands)?;
@@ -179,15 +185,20 @@ fn known_of(hello: &Hello, holds: &Holds) -> i64 {
 }
 
 /// One that was cut after it became the main server does what is left, and says what to do next. On any
-/// other main server nothing is left.
-async fn is_already(commands: &Commands, around: Arc<dyn Around>) -> Result<Promoted, Problem> {
+/// other main server nothing is left. `stays` is whether the person says that this one stays, where another
+/// one is a main server too.
+async fn is_already(
+    commands: &Commands,
+    around: Arc<dyn Around>,
+    stays: bool,
+) -> Result<Promoted, Problem> {
     let before = waiting(commands)?;
     // What cannot be made is counted.
     let _ = commands.make_what_waits();
     let after = waiting(commands)?;
     let told = commands.whom_to_tell()?.map(|told| told.old.main.address);
     let old = match told {
-        Some(_) => Some(tell(commands, around).await?),
+        Some(_) => Some(tell(commands, around, stays).await?),
         None => None,
     };
     let mut did = "This computer is the main server already.".to_owned();
@@ -222,14 +233,21 @@ fn not_here(commands: &Commands, holds: &Holds) -> Result<Problem, Problem> {
     )))
 }
 
-fn how_it_is(holds: &Holds, hello: &Result<Hello, Trouble>) -> There {
+fn how_it_is(holds: &Holds, hello: &Result<Hello, Trouble>, answers: bool) -> There {
     let hello = match hello {
         Ok(hello) => hello,
-        Err(Trouble::Silent) => return There::Silent,
+        Err(Trouble::Silent) if !answers => return There::Silent,
+        // It may be busy, or something else is there.
+        Err(Trouble::Silent) => {
+            return There::Other(
+                "answers, and not as a main server does, so nobody knows what it has that is not here",
+            );
+        }
         Err(Trouble::Unauthorized) => {
             return There::Other(
-                "answers, and does not let this computer in any more, so nobody knows what it has that is \
-                 not here",
+                "answers, and does not take this computer any more. So nobody knows what it has that is not \
+                 here, and it cannot be told. It may go on as a main server until you connect it to this one \
+                 or turn it off",
             );
         }
         Err(Trouble::Full) => {
@@ -382,18 +400,27 @@ fn did_it(before: Waiting, after: Waiting) -> String {
 }
 
 /// Tells the old main server at once, so that the two are never main servers together for longer than
-/// that takes.
-async fn tell(commands: &Commands, around: Arc<dyn Around>) -> Result<Old, Problem> {
-    // Once more when it had the same count.
+/// that takes. `stays` is whether the person says that this one stays when the other one is one too.
+async fn tell(commands: &Commands, around: Arc<dyn Around>, stays: bool) -> Result<Old, Problem> {
+    // Once more when the count here went above the one there.
     for _ in 0..2 {
         let Some(told) = commands.whom_to_tell()? else {
             return Ok(Old::Stopped);
         };
-        let Some(hello) = old::asks(Arc::clone(&around), &told).await else {
-            return Ok(Old::NotToldYet);
+        let hello = match old::asks(Arc::clone(&around), &told).await {
+            Ok(hello) => hello,
+            Err(trouble) => {
+                return Ok(match old::of_none(trouble) {
+                    Heard::Refuses => Old::Refuses,
+                    _ => Old::NotToldYet,
+                });
+            }
         };
         match commands.old_main_said(&told, &hello)? {
             Heard::Knows => return Ok(Old::Stopped),
+            Heard::Elsewhere => return Ok(Old::Elsewhere),
+            Heard::Refuses => return Ok(Old::Refuses),
+            Heard::Two if stays && commands.stays_the_main_server(&hello)? => {}
             Heard::Two => return Ok(Old::StillOne),
             Heard::Raised => {}
             Heard::Stopped | Heard::NotYet => return Ok(Old::NotToldYet),
@@ -409,18 +436,28 @@ fn steps(old_address: Option<&str>, old: Option<Old>, after: Waiting) -> Vec<Str
             .to_owned(),
         "For each other computer, make a file here with `kanz devices add <name> --to <file>`, bring it \
          there, and run `kanz connect <file>`. The files of the old main server do not work here. What waits \
-         on such a computer stays, and is sent to this one."
+         on such a computer is sent to this one. When it had changes that are not here, it asks you first, \
+         and what waits there stays in its list of conflicts."
             .to_owned(),
     ];
     if let Some(address) = old_address {
         steps.push(match old {
             Some(Old::Stopped) => format!(
-                "The old main server at {address} has stopped. It can be read, and changes nothing. To go on \
-                 using it, connect it like the others."
+                "The computer at {address} is not the main server any more, and knows it. To go on using it, \
+                 connect it like the others."
+            ),
+            Some(Old::Elsewhere) => format!(
+                "The computer at {address} has nothing to do with this budget any more. If the old main server \
+                 is somewhere else now, change nothing there, and connect it like the others."
+            ),
+            Some(Old::Refuses) => format!(
+                "The computer at {address} answers, and does not take this one any more. So it cannot be \
+                 told, and may go on as a main server. Connect it like the others, or turn it off."
             ),
             Some(Old::StillOne) => format!(
-                "The computer at {address} says that it is the main server too. Change nothing there, and \
-                 connect it like the others."
+                "The computer at {address} is a main server of this budget too. To keep this one, run `kanz \
+                 promote --yes` here once more: the other one stops then. To keep the other one, make a file \
+                 there with `kanz devices add`, and connect this one with it."
             ),
             Some(Old::NotToldYet) | None => format!(
                 "The old main server at {address} does not know it yet. This computer tells it once it \

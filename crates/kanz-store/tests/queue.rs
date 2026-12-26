@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use kanz_core::{Assignment, Category, Change, Entity, Money, Transaction};
 use kanz_store::{
-    Did, Does, MACHINE_FILE, Machine, Queued, Replacement, RowState, Store, Subject, Touch,
-    Waiting, Why, copy_file, new_file, open_here, open_to_replace,
+    Asks, Did, Does, MACHINE_FILE, Machine, QueueRow, Queued, Replacement, RowState, Store,
+    Subject, Told, Touch, Waiting, Why, copy_file, new_file, open_here, open_to_replace,
 };
 use rusqlite::Connection;
 
@@ -211,6 +211,26 @@ fn a_row_that_nothing_needs_is_over_before_the_file_has_it() {
     machine.catch_up().unwrap();
 }
 
+/// R14, R43: what the main server has is written before a copy takes its place, or a crash right after that
+/// would make it once more.
+#[test]
+fn what_was_put_off_is_written_before_a_copy_is_the_main_server() {
+    let folder = Folder::new();
+    let (machine, mut store) = folder.open();
+    machine.queue_as_sent(&change("m/sent")).unwrap();
+    assert!(machine.is_over_soon("m/sent", 850, 9).unwrap());
+    let in_the_file = || {
+        let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+        let state = "SELECT state FROM queue";
+        queue.query_row(state, [], |row| row.get::<_, String>(0))
+    };
+    assert_eq!(in_the_file().unwrap(), "sent");
+    machine
+        .take_over(&mut store, 0, 11, "Became the main server")
+        .unwrap();
+    assert_eq!(in_the_file().unwrap(), "saved");
+}
+
 /// R23, R24.
 #[test]
 fn a_row_knows_what_it_touches() {
@@ -340,6 +360,34 @@ fn a_change_is_never_sent_to_another_history() {
     assert_eq!(machine.how_many_wait().unwrap(), Waiting::default());
 }
 
+/// R38, R44: a later version can read its words, and its numbers still mean nothing.
+#[test]
+fn a_change_that_waited_for_a_later_version_is_not_for_another_history() {
+    let folder = Folder::new();
+    let (machine, _) = folder.open();
+    machine.queue(&change("m/one")).unwrap();
+    let told = Told {
+        unreadable: "{}",
+        readable_again: "{}",
+    };
+    let uses_none = |_: &QueueRow| BTreeSet::new();
+    machine.bring_to(2, told, |_| None, &uses_none).unwrap();
+    drop(machine);
+    replaced(&folder, true, false);
+    let (machine, _) = folder.open();
+    let bring = |asks: &Asks| {
+        Some(Asks {
+            format: 3,
+            ..asks.clone()
+        })
+    };
+    machine.bring_to(3, told, bring, &uses_none).unwrap();
+    let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+    let why = |row: &rusqlite::Row<'_>| row.get::<_, String>(0);
+    let why = queue.query_row("SELECT why FROM queue", [], why).unwrap();
+    assert_eq!(why, "unreadable");
+}
+
 /// What was asked is private: it is in a file for its owner alone, and in nothing that is printed.
 #[test]
 fn what_was_asked_stays_in_the_file() {
@@ -375,6 +423,7 @@ fn a_machine_without_a_queue_gets_one() {
             "DROP TABLE queue; DROP TABLE numbers;
              ALTER TABLE machine DROP COLUMN main_name;
              ALTER TABLE machine DROP COLUMN old_name;
+             ALTER TABLE machine DROP COLUMN heard;
              PRAGMA user_version = 2;",
         )
         .unwrap();

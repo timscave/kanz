@@ -39,6 +39,8 @@ const REPLACED: &str = "replaced-";
 const QUEUE: &str = "queue.db";
 /// What such a name has beside that until the file is whole.
 const MAKING: &str = ".making";
+/// Before every version. Nobody looks yet for the last one that two histories have together (#126).
+const NOTHING: i64 = -1;
 
 /// The file of this machine, open.
 pub struct Machine {
@@ -67,6 +69,9 @@ pub struct Standing {
     /// The highest count it was told of. Both counts are of the budget here, and start again with
     /// another one.
     pub seen: i64,
+    /// The highest count that another machine told this one, 0 for none. So it says what whoever made this
+    /// machine the main server knew of (R40).
+    pub heard: i64,
     /// Whether it follows a main server.
     pub is_copy: bool,
 }
@@ -118,6 +123,11 @@ impl Standing {
     /// Whether another machine took the place of this main server (R41).
     pub fn was_replaced(&self) -> bool {
         !self.is_copy && self.seen > self.replaced
+    }
+
+    /// The highest count that is known here, whoever told it.
+    pub fn count(&self) -> i64 {
+        self.replaced.max(self.seen)
     }
 }
 
@@ -670,7 +680,8 @@ impl Machine {
     pub fn standing(&self) -> Result<Standing> {
         self.with(|sql| {
             Ok(sql.query_row(
-                "SELECT name, budget, history, replaced, seen, main_address IS NOT NULL
+                "SELECT name, budget, history, replaced, seen, main_address IS NOT NULL,
+                     heard
                  FROM machine",
                 [],
                 |row| {
@@ -680,6 +691,7 @@ impl Machine {
                         history: row.get(2)?,
                         replaced: row.get(3)?,
                         seen: row.get(4)?,
+                        heard: row.get(6)?,
                         is_copy: row.get(5)?,
                     })
                 },
@@ -690,7 +702,7 @@ impl Machine {
     /// Notes that another machine has this replacement count for the budget here. The highest one is
     /// kept: once it is above the count of a main server, that one was replaced (R41).
     pub fn heard_of(&self, count: i64) -> Result<()> {
-        self.set("seen = max(seen, ?1)", &[&count])
+        self.set("seen = max(seen, ?1), heard = max(heard, ?1)", &[&count])
     }
 
     /// What a copy knows of its main server. Nothing on a machine that is no copy.
@@ -780,11 +792,12 @@ impl Machine {
     }
 
     /// Notes the last version that a copy is about to have, before `kanz.db` gets it. So it is known
-    /// when that file is lost, and what the main server says of it (R10).
+    /// when that file is lost, and what the main server says of it (R10). A later one stays: an older
+    /// `kanz.db` gets from the log what this machine had before, and what waits here was made on that.
     pub fn comes_to(&self, joined: &str, last: &Last) -> Result<()> {
         self.set_for(
             joined,
-            "version = ?1, stamp = ?2",
+            "stamp = iif(version > ?1, stamp, ?2), version = max(version, ?1)",
             &[&log::number(last.version), &last.stamp],
         )?;
         step("the last version is in queue.db");
@@ -795,7 +808,7 @@ impl Machine {
     pub fn takes_the_count(&self, joined: &str, count: i64) -> Result<()> {
         self.set_for(
             joined,
-            "replaced = max(replaced, ?1), seen = max(seen, ?1)",
+            "replaced = max(replaced, ?1), seen = max(seen, ?1), heard = max(heard, ?1)",
             &[&count],
         )
     }
@@ -807,7 +820,8 @@ impl Machine {
         self.with(|sql| {
             let all = sql.unchecked_transaction()?;
             all.execute(
-                "UPDATE machine SET replaced = max(replaced, ?1), seen = max(seen, ?1)",
+                "UPDATE machine SET replaced = max(replaced, ?1), seen = max(seen, ?1),
+                     heard = max(heard, ?1)",
                 [count],
             )?;
             write_follows(&all, follows)?;
@@ -822,8 +836,12 @@ impl Machine {
     /// meanwhile.
     pub fn leave(&self, store: &mut Store, at: i64, did: &str) -> Result<()> {
         self.catch_up()?;
+        let version = log::number(store.budget().version);
         self.with(|sql| {
             let all = sql.unchecked_transaction()?;
+            // An older file never gets the rest now, and gives those numbers to something else.
+            queue::lose_the_numbers(&all, version)?;
+            undo_the_pairs(&all, version)?;
             all.execute(
                 "UPDATE machine SET main_address = NULL, main_token = NULL, joined = NULL,
                      main_name = NULL, version = 0, stamp = NULL, synced_at = NULL",
@@ -838,9 +856,11 @@ impl Machine {
 
     /// Makes this machine the main server of the budget it has, in one transaction. The count goes to one
     /// above every count that is known of this budget, `above` included (R40). The main server that a copy
-    /// followed is the old one from then on. Nothing may write a change meanwhile.
+    /// followed is the old one from then on. Nothing may write a change meanwhile. What was made on a later
+    /// version than the budget has is set aside, as in [`Self::leave`].
     pub fn take_over(&self, store: &mut Store, above: i64, at: i64, did: &str) -> Result<()> {
         self.catch_up()?;
+        let version = log::number(store.budget().version);
         let above = above.max(store.replaced());
         self.with(|sql| {
             let all = sql.unchecked_transaction()?;
@@ -848,15 +868,17 @@ impl Machine {
                 all.query_row("SELECT max(replaced, seen) FROM machine", [], |row| {
                     row.get(0)
                 })?;
+            queue::lose_the_numbers(&all, version)?;
+            undo_the_pairs(&all, version)?;
             // The right sides see the row from before. One that followed nobody keeps the old one it has.
             all.execute(
-                "UPDATE machine SET replaced = ?1, seen = ?1,
+                "UPDATE machine SET replaced = ?1, seen = ?1, heard = max(heard, ?2),
                      old_address = coalesce(main_address, old_address),
                      old_token = coalesce(main_token, old_token),
                      old_name = iif(main_address IS NULL, old_name, main_name),
                      main_address = NULL, main_token = NULL, main_name = NULL, joined = NULL,
                      version = 0, stamp = NULL, synced_at = NULL",
-                [known.max(above).saturating_add(1)],
+                [known.max(above).saturating_add(1), above],
             )?;
             write_line(&all, at, did)?;
             Ok(all.commit()?)
@@ -865,14 +887,15 @@ impl Machine {
         self.settle(store)
     }
 
-    /// Gives a main server a count that is one higher than it was, since the machine it took the place of has
-    /// the same one (R40).
-    pub fn raise(&self, store: &mut Store, at: i64, did: &str) -> Result<()> {
+    /// Gives a main server a count that is one above its own and above the one that another machine has, since
+    /// it is the one that stays (R40).
+    pub fn raise(&self, store: &mut Store, above: i64, at: i64, did: &str) -> Result<()> {
         self.with(|sql| {
             let all = sql.unchecked_transaction()?;
             all.execute(
-                "UPDATE machine SET replaced = max(replaced, seen) + 1, seen = max(replaced, seen) + 1",
-                [],
+                "UPDATE machine SET replaced = max(replaced, seen, ?1) + 1,
+                     seen = max(replaced, seen, ?1) + 1, heard = max(heard, ?1)",
+                [above],
             )?;
             write_line(&all, at, did)?;
             Ok(all.commit()?)
@@ -1032,7 +1055,7 @@ impl Machine {
         }
         self.set(
             "history = iif(budget IS NULL, history, lower(hex(randomblob(16)))),
-             budget = ?1, replaced = ?2, seen = ?2,
+             budget = ?1, replaced = ?2, seen = ?2, heard = 0,
              old_address = NULL, old_token = NULL, old_name = NULL",
             &[&store.identity(), &store.replaced()],
         )
@@ -1069,18 +1092,21 @@ impl Machine {
             if !same_budget {
                 queue::empty(&all)?;
             } else if !by.same_history {
-                queue::lose_the_numbers(&all)?;
-                undo_the_pairs(&all)?;
+                queue::lose_the_numbers(&all, NOTHING)?;
+                undo_the_pairs(&all, NOTHING)?;
             }
+            // Without a main server it is a backup, whose count nobody told.
+            let told = by.follows.map_or(0, |_| by.replaced);
             // The right sides see the row from before: `budget` there is the one that goes.
             all.execute(
                 "UPDATE machine SET budget = ?1, replaced = ?2,
                      seen = iif(budget IS ?1, max(seen, ?2), ?2),
+                     heard = max(iif(budget IS ?1, heard, 0), ?4),
                      old_address = iif(budget IS ?1, old_address, NULL),
                      old_token = iif(budget IS ?1, old_token, NULL),
                      old_name = iif(budget IS ?1, old_name, NULL),
                      history = iif(?3, history, lower(hex(randomblob(16)))), incoming = 1",
-                params![by.identity, by.replaced, by.same_history],
+                params![by.identity, by.replaced, by.same_history, told],
             )?;
             if let Some(follows) = by.follows {
                 write_follows(&all, follows)?;

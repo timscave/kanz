@@ -35,6 +35,7 @@ use crate::machine::{Answer, Knows};
 use crate::runs::How;
 use crate::settles::Record;
 use crate::steps::{Dice, Fate, Kind, MACHINES, Way};
+use crate::unknown::holds_nothing;
 
 pub const NAMES: [&str; MACHINES] = ["main", "one", "two", "other"];
 
@@ -54,7 +55,7 @@ pub fn address(who: usize) -> String {
 /// anybody could see.
 pub struct Life {
     pub who: usize,
-    folder: PathBuf,
+    pub folder: PathBuf,
     clock: Arc<Clock>,
     /// Whether it is no server, and only restores a backup.
     pub restores: AtomicBool,
@@ -230,15 +231,21 @@ impl Shown {
             let mut others = later.iter().filter(|other| other != one);
             others.all(|other| self.is_later(*other, **one))
         });
-        // Without it nobody can tell.
-        let next = first.next().copied()?;
+        let Some(next) = first.next().copied() else {
+            if !later.is_empty() {
+                holds_nothing("which of two files was opened first is not known");
+            }
+            return None;
+        };
         let (one, other) = (&self.files[at], &self.files[next]);
         match (one.is_offline, other.is_offline) {
             (Some(one), Some(other)) if one != other => self.took_its_name(next),
             (Some(false), Some(false)) if one.swaps == other.swaps => Some(next),
             (Some(true), Some(true)) => Some(next),
-            // There may have been an `offline.db` in between that nobody heard of.
-            _ => None,
+            _ => {
+                holds_nothing("a file may have been swapped for one that nobody heard of");
+                None
+            }
         }
     }
 }
@@ -269,6 +276,8 @@ struct Inner {
     killed: Vec<(usize, tempfile::TempDir)>,
     /// What each machine has shown so far.
     shown: BTreeMap<usize, Shown>,
+    /// The state of each copy that runs, and since when.
+    states: BTreeMap<usize, (State, Instant)>,
     wrong: Option<Failure>,
     /// What somebody asks for just now and has no answer to, and of which machine.
     asks: BTreeMap<u32, (usize, What)>,
@@ -579,8 +588,7 @@ impl Net {
                 ));
             }
         }
-        let history = opened.split('-').next().unwrap();
-        let which = |version: u64| (history.to_owned(), is_temporary(version));
+        let which = |version: u64| (answer.history.clone(), is_temporary(version));
         let looked = answer.body["snapshot"]["version"].as_u64();
         let seen = looked.and_then(|version| before.versions.get(&which(version)));
         let seen = seen.copied().unwrap_or(0);
@@ -660,7 +668,16 @@ impl Net {
     }
 
     pub fn is_at(&self, life: &Arc<Life>, door: ForDevices) {
-        self.inner().here.insert(life.who, (Arc::clone(life), door));
+        let mut inner = self.inner();
+        inner.states.remove(&life.who);
+        inner.here.insert(life.who, (Arc::clone(life), door));
+    }
+
+    /// Since when a copy goes on without its main server, whatever the reason.
+    pub fn is_alone_since(&self, who: usize) -> Option<Instant> {
+        let inner = self.inner();
+        let (state, since) = inner.states.get(&who)?;
+        matches!(state, State::Offline | State::NeedsAttention(_)).then_some(*since)
     }
 
     /// The run is over. The machines have the network and it has them, so nobody would let go.
@@ -1123,6 +1140,9 @@ fn kind(request: &[u8]) -> Kind {
     }
 }
 
+/// What the network says in the place of a main server.
+pub const MADE_UP: &str = "Something went wrong here.";
+
 /// The answer of a main server that did nothing.
 fn refusal(status: u16) -> Vec<u8> {
     let code = match status {
@@ -1131,7 +1151,7 @@ fn refusal(status: u16) -> Vec<u8> {
         409 => "refused",
         _ => "internal",
     };
-    let body = format!("{{\"code\":\"{code}\",\"message\":\"Something went wrong here.\"}}");
+    let body = format!("{{\"code\":\"{code}\",\"message\":\"{MADE_UP}\"}}");
     let length = body.len();
     let head = "content-type: application/json\r\nconnection: close\r\n";
     format!("HTTP/1.1 {status} So\r\n{head}content-length: {length}\r\n\r\n{body}").into_bytes()
@@ -1592,6 +1612,16 @@ impl Around for Computer {
         }
         let mut inner = self.net.inner();
         *inner.moves.entry(one).or_default() += 1;
+        let is_alone = |state: State| matches!(state, State::Offline | State::NeedsAttention(_));
+        match to {
+            None => drop(inner.states.remove(&self.life.who)),
+            Some(to) if from.map(is_alone) == Some(is_alone(to)) => {
+                if let Some((state, _)) = inner.states.get_mut(&self.life.who) {
+                    *state = to;
+                }
+            }
+            Some(to) => drop(inner.states.insert(self.life.who, (to, Instant::now()))),
+        }
         if let Some(State::NeedsAttention(reason)) = to.filter(|_| from != to) {
             let at = self.net.ticks.fetch_add(1, Ordering::Relaxed);
             let knows = Knows::read(&self.life.folder.join("queue.db"));

@@ -26,8 +26,17 @@ pub(crate) struct Shown {
     pub(crate) kanz: Option<String>,
     /// Which of the changes that waited is on its way.
     pub(crate) sending: Option<Sending>,
-    /// Where another main server of the same budget is, on a main server.
-    pub(crate) two: Option<String>,
+    /// What a person has to know of the main server that this one took the place of.
+    pub(crate) old: Option<OldIs>,
+}
+
+/// What the main server is that this one took the place of, where a person has to do something about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum OldIs {
+    /// Whatever is at this address is a main server of the same budget too.
+    OneToo(String),
+    /// It does not take the token of this machine any more, so nobody can tell it.
+    Refuses(String),
 }
 
 /// What there is of the budget on this computer.
@@ -197,7 +206,7 @@ pub(crate) fn view(
         None => SyncView {
             queued,
             conflicts,
-            ..of_a_main_server(&holds, shown.two.as_deref())
+            ..of_a_main_server(&holds, shown.old.as_ref())
         },
         Some(follows) => {
             let (state, reason, text, next) = of_a_copy(shown, &here, queued, folder_of(commands));
@@ -224,21 +233,35 @@ pub(crate) fn view(
     })
 }
 
-fn of_a_main_server(holds: &Holds, two: Option<&str>) -> SyncView {
+fn of_a_main_server(holds: &Holds, old: Option<&OldIs>) -> SyncView {
     let (reason, text, next) = if holds.standing.was_replaced() {
         let next = "You can look at the budget here, and change nothing. Make a file with `kanz \
                     devices add` on the new main server, and connect with it.";
         let text = "This computer is not the main server any more";
         (Some(SyncReason::Replaced), text, Some(next.to_owned()))
-    } else if let Some(address) = two {
-        let next = format!(
-            "The one at {address} says so. What is changed on one of the two is not on the other. Choose the \
-             one that stays, make a file there with `kanz devices add`, and connect the other one with it."
-        );
-        let text = "Another computer is a main server of this budget too";
-        (Some(SyncReason::TwoMainServers), text, Some(next))
     } else {
-        (None, "This computer is the main server", None)
+        match old {
+            Some(OldIs::OneToo(address)) => {
+                let next = format!(
+                    "The one at {address} says so. What is changed on one of the two is not on the other. To \
+                     keep this one, stop Kanz here and run `kanz promote --yes`: the other one stops then. To \
+                     keep the other one, make a file there with `kanz devices add`, and connect this one with \
+                     it."
+                );
+                let text = "Another computer is a main server of this budget too";
+                (Some(SyncReason::TwoMainServers), text, Some(next))
+            }
+            Some(OldIs::Refuses(address)) => {
+                let next = format!(
+                    "The one at {address} answers, and does not take this computer any more. It may go on as a \
+                     main server, and what is changed there is not here. Make a file here with `kanz devices \
+                     add` and connect that one with it, or turn it off."
+                );
+                let text = "The old main server cannot be told that this computer took its place";
+                (Some(SyncReason::OldMainServerRefuses), text, Some(next))
+            }
+            None => (None, "This computer is the main server", None),
+        }
     };
     SyncView {
         role: Role::Main,

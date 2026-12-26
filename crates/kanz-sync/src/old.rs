@@ -11,8 +11,9 @@ use tokio::time::sleep;
 
 use crate::Server;
 use crate::around::Around;
-use crate::client::Says;
+use crate::client::{Says, Trouble};
 use crate::follower::{LOOK, Order, client, is_true};
+use crate::view::OldIs;
 
 /// Tells it for as long as there is one, in any role. It ends with the server.
 pub(crate) async fn tells<S: Server>(
@@ -21,8 +22,9 @@ pub(crate) async fn tells<S: Server>(
     mut stopped: watch::Receiver<bool>,
 ) {
     let every = server.around().tells_every();
-    let mut was_raised = false;
+    let (mut was_raised, mut refused) = (false, false);
     loop {
+        // What it says to those who look, and how long until it is asked again.
         let (says, wait) = match tell(&server).await {
             Ok(None) => (Some(None), None),
             // It is told of the new count at once. Not again and again: something that answers what it is
@@ -36,15 +38,26 @@ pub(crate) async fn tells<S: Server>(
                 server.changed_its_role();
                 (Some(None), Some(Duration::ZERO))
             }
-            Ok(Some((_, Heard::Knows))) => (Some(None), Some(Duration::ZERO)),
-            Ok(Some((told, Heard::Two))) => (Some(Some(told.old.main.address)), Some(every)),
-            Ok(Some((_, Heard::NotYet))) => (None, Some(every)),
+            Ok(Some((_, Heard::Knows | Heard::Elsewhere))) => (Some(None), Some(Duration::ZERO)),
+            Ok(Some((told, Heard::Two))) => {
+                let address = told.old.main.address;
+                (Some(Some(OldIs::OneToo(address))), Some(every))
+            }
+            Ok(Some((told, Heard::Refuses))) => {
+                let address = told.old.main.address;
+                (Some(Some(OldIs::Refuses(address))), Some(every))
+            }
+            // One that refused and is silent now was turned off, as the person was asked to.
+            Ok(Some((_, Heard::NotYet))) => (refused.then_some(None), Some(every)),
             // The budget cannot be opened now. The server tries it again.
             Err(_) => (None, Some(LOOK)),
         };
         was_raised = wait == Some(Duration::ZERO);
-        if let Some((two, orders)) = Option::zip(says, orders.upgrade()) {
-            let _ = orders.send(Order::AreTwo(two)).await;
+        if let Some(says) = &says {
+            refused = matches!(says, Some(OldIs::Refuses(_)));
+        }
+        if let Some((says, orders)) = Option::zip(says, orders.upgrade()) {
+            let _ = orders.send(Order::OldIs(says)).await;
         }
         let Some(wait) = wait else { return };
         tokio::select! {
@@ -60,21 +73,29 @@ async fn tell<S: Server>(server: &S) -> Result<Option<(ToTell, Heard)>, Problem>
     let Some(told) = server.run(Commands::whom_to_tell).await? else {
         return Ok(None);
     };
-    let Some(hello) = asks(server.around(), &told).await else {
-        return Ok(Some((told, Heard::NotYet)));
+    let hello = match asks(server.around(), &told).await {
+        Ok(hello) => hello,
+        Err(trouble) => return Ok(Some((told, of_none(trouble)))),
     };
     let about = told.clone();
     let said = move |commands: &Commands| commands.old_main_said(&about, &hello);
     Ok(Some((told, server.run(said).await?)))
 }
 
-/// Says hello to it with the count here, which it keeps. Nothing when it does not answer, or does not take
-/// the token.
-pub(crate) async fn asks(around: Arc<dyn Around>, told: &ToTell) -> Option<Hello> {
+/// What it means when it did not say hello.
+pub(crate) fn of_none(trouble: Trouble) -> Heard {
+    match trouble {
+        Trouble::Unauthorized => Heard::Refuses,
+        // It hears of the count before it looks at its disk, and says so once there is room.
+        Trouble::Full | Trouble::Silent => Heard::NotYet,
+    }
+}
+
+/// Says hello to it with the count here, which it keeps.
+pub(crate) async fn asks(around: Arc<dyn Around>, told: &ToTell) -> Result<Hello, Trouble> {
     let says = Says {
         budget: Some((told.budget.clone(), told.count)),
-        name: None,
+        ..Says::default()
     };
-    let client = client(around, &told.old.main).ok()?;
-    client.hello(&says, None).await.ok()
+    client(around, &told.old.main)?.hello(&says, None).await
 }

@@ -55,6 +55,9 @@ pub struct CopySays {
     pub format: Option<i64>,
     /// `Kanz-Replaced`: the replacement count it knows.
     pub replaced: Option<i64>,
+    /// `Kanz-Joins`: whether a person makes a main server a copy of this one. Its own count is no reason to
+    /// stop then, and this one goes above it (R41).
+    pub joins: bool,
 }
 
 /// What a main server says of itself. It only ever gets more fields, so that two versions of Kanz
@@ -66,6 +69,9 @@ pub struct Hello {
     /// The name of this machine.
     pub name: String,
     pub replaced: i64,
+    /// The highest count that another machine told it, 0 for none. Nothing from a version that does not say it.
+    #[serde(default)]
+    pub heard: Option<i64>,
     /// Whether it is the main server, as far as it knows.
     pub current: bool,
     /// Whether the history here begins with the one of the copy (R6).
@@ -111,7 +117,7 @@ impl Commands {
     }
 
     /// Keeps a higher replacement count for the budget here. Anything else about it is left. `told`
-    /// is called when this machine is no main server from now on.
+    /// is called when this machine is no main server from now on, or is one with another count.
     fn hear(&self, says: &CopySays, told: impl FnOnce()) -> Result<(), Problem> {
         let (Some(budget), Some(count)) = (&says.budget, says.replaced) else {
             return Ok(());
@@ -119,9 +125,18 @@ impl Commands {
         if budget != self.identity() {
             return Ok(());
         }
-        let machine = self.machine();
+        let mut store = says.joins.then(|| held(&self.store));
+        let machine = held(&self.machine);
         let before = machine.standing().map_err(problem)?;
-        if count <= before.seen.max(before.replaced) || !is_possible(count, before.replaced) {
+        if count <= before.count() || !is_possible(count, before.replaced) {
+            return Ok(());
+        }
+        if let Some(store) = store.as_mut().filter(|_| is_main(&before)) {
+            let did = "Stayed the main server: another one is about to be its copy";
+            let at = self.clock().now().at;
+            machine.raise(store, count, at, did).map_err(problem)?;
+            self.read_role(&machine)?;
+            told();
             return Ok(());
         }
         machine.heard_of(count).map_err(problem)?;
@@ -218,6 +233,7 @@ impl Commands {
             current: is_main(&standing),
             name: standing.name,
             replaced: standing.replaced,
+            heard: Some(standing.heard),
             known,
             version,
             format: DATA_FORMAT,
@@ -228,16 +244,20 @@ impl Commands {
         })
     }
 
-    /// Refuses to send the log to a copy whose history is not the beginning of this one. `name` is the name
-    /// of the machine that follows, where it said it.
-    pub fn may_follow(&self, last: Option<&Last>, name: Option<&str>) -> Result<(), Problem> {
+    /// Refuses to send the log to a copy whose history is not the beginning of this one. `known` is a later
+    /// version that it once had, where its budget file is older than that. `name` is the name of the machine
+    /// that follows, where it said it.
+    pub fn may_follow(
+        &self,
+        last: Option<&Last>,
+        known: Option<&Last>,
+        name: Option<&str>,
+    ) -> Result<(), Problem> {
         self.is_main_server()?;
-        let follows = match last {
-            Some(last) => self.reading(|reading| begins_with(reading.sql, last))?,
-            None => true,
-        };
-        if !follows {
-            return Err(replaced());
+        for one in last.into_iter().chain(known) {
+            if !self.reading(|reading| begins_with(reading.sql, one))? {
+                return Err(replaced());
+            }
         }
         if let Some(name) = name {
             // The one that this machine took the place of has nothing left to hear.

@@ -337,6 +337,49 @@ fn a_copy_that_is_killed_while_it_follows_goes_on() {
     assert_eq!(reached.into_inner().unwrap(), BTreeSet::from(expected));
 }
 
+/// R10, R42: a copy is killed when `queue.db` knows a version and `kanz.db` does not have it yet, as a power cut
+/// does. When the main server takes that version back meanwhile, the copy asks, and sends nothing.
+#[test]
+fn a_copy_that_was_cut_does_not_take_another_history_for_its_own() {
+    let (mut main, copy, relay) = with_a_copy();
+    let at = main.kanz.address()["network"]["url"].clone();
+    let (_, port) = at.as_str().unwrap().rsplit_once(':').unwrap();
+    main.kanz.ask(&["backups", "make"]);
+    let mut serving = serve_until(&copy, "the last version is in queue.db");
+    wait(|| copy.file("server.json").exists());
+    wait(|| copy.ask(&["sync", "status"])["state"] == "connected");
+    main.assign();
+    assert!(came_to_it(&mut serving, || false));
+    std::fs::remove_file(copy.file("server.json")).unwrap();
+    let went_on = again(&copy);
+    assert_eq!(went_on.ask(&["sync", "now"])["state"], "connected");
+    assert_eq!(history(&went_on), history(&main.kanz), "nobody is asked");
+
+    relay.close();
+    let own = [
+        "assign",
+        "--category",
+        "Groceries",
+        "--amount",
+        "500",
+        "--idempotency-key",
+        "own",
+    ];
+    assert_eq!(copy.ask(&own)["queued"], true);
+    main.stop();
+    main.kanz.ask(&["backups", "restore", "2026-12-15"]);
+    main.assign();
+    let on = ["--host", "127.0.0.1", "--allow-remote", "--port", port];
+    main.serving = Some(main.kanz.serve_with(&on));
+    relay.open();
+    let sync = copy.ask(&["sync", "now"]);
+    assert_eq!(
+        (&sync["state"], &sync["reason"]),
+        (&json!("needs_attention"), &json!("replaced"))
+    );
+    assert_eq!(times(&main.kanz, "own"), 0);
+}
+
 /// A budget that is not there yet is an answer too, whatever was asked.
 #[test]
 fn a_copy_without_its_budget_says_so_at_the_command_line() {

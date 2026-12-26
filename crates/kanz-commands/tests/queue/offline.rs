@@ -3,8 +3,9 @@
 
 use std::sync::{Arc, Barrier};
 
+use kanz_commands::conflicts::Reason;
 use kanz_commands::queue::Found;
-use kanz_commands::{Caller, Door, Limit, Limits, Who};
+use kanz_commands::{Caller, Commands, Door, Limit, Limits, Who};
 use kanz_core::{Id, Money};
 use kanz_ops::{Code, Problem};
 use kanz_store::{Numbers, REAL_NUMBERS_END, RowState, can_be_read};
@@ -272,6 +273,89 @@ fn what_waits_is_not_set_aside_on_an_older_file() {
     assert_eq!((two.waits().queued, two.waits().conflicts), (0, 0));
     two.back();
     assert_eq!(two.times("Deleted −12.00 for Bakery in Groceries"), 1);
+}
+
+/// Why this change waits for a choice, when it is one of the conflicts.
+fn why(two: &Two, id: Id) -> Option<Reason> {
+    let all = two.here().list_conflicts().unwrap().conflicts;
+    all.iter().find(|one| one.conflict == id).map(|one| one.why)
+}
+
+/// R43, R44: a copy whose `kanz.db` is an older file goes on alone, so it never gets the rest. The numbers from
+/// after that file go to something else here. What was made on them, or with one of them, is asked about.
+#[test]
+fn what_an_older_file_does_not_have_is_not_changed_by_its_number() {
+    goes_on_alone(|here| here.leave_main("Disconnected").unwrap());
+}
+
+/// The same for one that takes the place of its main server.
+#[test]
+fn a_promoted_older_file_does_not_change_what_has_the_number_now() {
+    goes_on_alone(|here| drop(here.take_over(0, "Became the main server").unwrap()));
+}
+
+fn goes_on_alone(goes: impl Fn(&Commands)) {
+    let mut two = Two::new();
+    let older = two.path.with_file_name("older.db");
+    kanz_store::copy_file(&two.path, &older).unwrap();
+    let adds = |title: &str| json!({"amount": 3, "title": title, "category": "Groceries", "account": "Cash"});
+    // These wait the whole time, and get the numbers of the three that the older file does not have.
+    let before = ["Books", "Cinema", "Snacks"]
+        .map(|title| two.queued(&two.asks("add_transaction", adds(title))));
+    two.away();
+    let tea = two.makes("add_transaction", adds("Tea"));
+    let sent = two.last_row().id;
+    let edits = json!({"transaction": tea["record"], "amount": 4});
+    two.makes("edit_transaction", edits);
+    let edited = two.last_row().id;
+    two.send(sent, None).unwrap().unwrap();
+    let bakery = two.there("add_transaction", adds("Bakery"));
+    two.bring();
+    assert_eq!(two.row(sent).state, RowState::Saved);
+    two.back();
+    let deletes = json!({"transaction": bakery["record"]});
+    let deleted = two.queued(&two.asks("delete_transaction", deletes));
+    // This one is in a conflict already, and nobody may keep it now.
+    let tram = two.there("add_transaction", adds("Tram"));
+    two.bring();
+    let edits = |amount: i64| json!({"transaction": tram["record"], "amount": amount});
+    let set_aside = two.queued(&two.asks("edit_transaction", edits(4)));
+    two.there("edit_transaction", edits(5));
+    two.bring();
+    assert!(two.send(set_aside, None).is_none());
+    assert_eq!(why(&two, set_aside), Some(Reason::Changed));
+
+    two.here = None;
+    kanz_store::remove_whole(&two.path).unwrap();
+    std::fs::rename(&older, &two.path).unwrap();
+    two.start_again();
+    goes(two.here());
+    let version = two.here().budget().version;
+    let all = log(two.here(), version - 3);
+    let did: Vec<_> = all.iter().map(|one| &*one.change.did).collect();
+    assert_eq!(
+        did,
+        [
+            "Added −3.00 for Books in Groceries",
+            "Added −3.00 for Cinema in Groceries",
+            "Added −3.00 for Snacks in Groceries"
+        ]
+    );
+    for id in before {
+        assert_eq!(two.row(id).state, RowState::Saved);
+    }
+    for id in [deleted, set_aside] {
+        assert_eq!(why(&two, id), Some(Reason::Unreadable));
+    }
+    for id in [edited, deleted, set_aside] {
+        assert_eq!(
+            two.row(id).state,
+            RowState::Conflict,
+            "{}",
+            two.row(id).did.did
+        );
+    }
+    assert_eq!((two.waits().queued, two.waits().conflicts), (0, 3));
 }
 
 /// R22, R49: somebody still has the temporary numbers after the main server gave the real ones.
@@ -1101,5 +1185,43 @@ fn a_budget_that_only_kanz_cannot_read_is_lost() {
             assert!(!kept.with_file_name("offline.db").exists(), "{about}");
             assert!(can_be_read(&kept).unwrap(), "{about}");
         }
+    }
+}
+
+/// R13, R31: the file still has the change that was refused, under the key that another one has by now. A retry
+/// of that one hears nothing of the first.
+#[test]
+fn a_retry_is_never_answered_with_the_refused_change_before_it() {
+    let bought = |title: &str| {
+        json!({
+            "amount": 12, "title": title, "category": "Groceries", "account": "Cash",
+            "idempotency_key": "one",
+        })
+    };
+    // Another change, and the same one once more.
+    for title in ["Market", "Bakery"] {
+        let mut two = Two::new();
+        two.away();
+        two.makes("add_transaction", bought("Bakery"));
+        let id = two.last_row().id;
+        let refused = Problem::refused("Not today.");
+        two.here().was_refused(id, &refused, true).unwrap();
+
+        let again = two.makes("add_transaction", bought(title));
+        assert!(again["did"].as_str().unwrap().contains(title), "{again}");
+        assert_eq!(again["change"], Value::Null, "{again}");
+        assert_eq!(two.makes("add_transaction", bought(title)), again);
+        let told = two.here().is_queued(two.last_row().id, true);
+        assert_eq!(told.unwrap().value, again);
+
+        // The next file has it, with a number.
+        two.back();
+        two.away();
+        let there = two.makes("add_transaction", bought(title));
+        assert_eq!(there["did"], again["did"]);
+        assert!(there["change"].is_i64(), "{there}");
+        two.sends_all();
+        two.back();
+        two.are_the_same();
     }
 }

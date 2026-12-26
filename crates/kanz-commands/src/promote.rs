@@ -23,17 +23,20 @@ pub struct ToTell {
 /// What came of telling it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Heard {
-    /// It is not the main server of this budget any more, or this machine has nothing to do with it. It is
-    /// told nothing more.
+    /// It is not the main server of this budget any more. It is told nothing more.
     Knows,
-    /// It had the same count, so the one here is higher now. It has to hear that.
+    /// It has another budget by now, or none, so it has nothing to do with this one. It is told nothing more.
+    Elsewhere,
+    /// A backup was restored there more often than was known here, so the count here is higher now. It has to
+    /// hear that.
     Raised,
-    /// It has a higher count: this machine is the one that stops.
+    /// A person made it the main server after this one: this machine is the one that stops.
     Stopped,
-    /// Another machine is a main server of the same budget with the same count. Only a person can say which
-    /// one it is to be.
+    /// It is a main server of the same budget too, and only a person can say which one it is to be.
     Two,
-    /// It says that it is the main server all the same. It is told again.
+    /// It answers, and does not take the token of this machine any more. So nobody can tell it.
+    Refuses,
+    /// It does not answer, or says that it is the main server all the same. It is told again.
     NotYet,
 }
 
@@ -68,13 +71,8 @@ impl Commands {
         let machine = held(&self.machine);
         let old = machine.old_main().map_err(problem)?;
         let standing = machine.standing().map_err(problem)?;
-        Ok(
-            Option::zip(old, standing.budget).map(|(old, budget)| ToTell {
-                old,
-                budget,
-                count: standing.replaced.max(standing.seen),
-            }),
-        )
+        let count = standing.count();
+        Ok(Option::zip(old, standing.budget).map(|(old, budget)| ToTell { old, budget, count }))
     }
 
     /// What the answer of that machine means.
@@ -88,27 +86,55 @@ impl Commands {
             return Ok(Heard::Knows);
         }
         let forget = || machine.forget_the_old_main(&told.old).map_err(problem);
-        if hello.budget != told.budget || !hello.current {
+        if hello.budget != told.budget {
+            forget()?;
+            return Ok(Heard::Elsewhere);
+        }
+        if !hello.current {
             forget()?;
             return Ok(Heard::Knows);
         }
-        let count = now.replaced.max(now.seen);
-        if hello.replaced > count && is_possible(hello.replaced, now.replaced) {
+        let count = now.count();
+        if hello.replaced < count || !is_possible(hello.replaced, now.replaced) {
+            return Ok(Heard::NotYet);
+        }
+        // Whoever made it the main server knew of this one when it had heard of the count here.
+        let knew = hello.heard.map(|heard| heard >= count);
+        if hello.replaced > count && knew == Some(true) {
             machine.heard_of(hello.replaced).map_err(problem)?;
             forget()?;
             self.read_role(&machine)?;
             return Ok(Heard::Stopped);
         }
-        if hello.replaced != count || self.role() != Role::Main {
+        if self.role() != Role::Main {
             return Ok(Heard::NotYet);
         }
         // The address may belong to another machine by now, such as a second copy that was promoted.
-        if told.old.name.as_ref() != Some(&hello.name) {
+        if knew != Some(false) || told.old.name.as_ref() != Some(&hello.name) {
             return Ok(Heard::Two);
         }
         let at = self.clock().now().at;
-        let did = "Stayed the main server: the old one came back as new as this one";
-        machine.raise(&mut store, at, did).map_err(problem)?;
+        let did = "Stayed the main server: a backup was restored on the old one";
+        let raised = machine.raise(&mut store, hello.replaced, at, did);
+        raised.map_err(problem)?;
         Ok(Heard::Raised)
+    }
+
+    /// A person said that this one stays where [`Heard::Two`] are. The count goes above both, so that the
+    /// other one stops once it hears of it. False when there is nothing to go above.
+    pub fn stays_the_main_server(&self, other: &Hello) -> Result<bool, Problem> {
+        let mut store = held(&self.store);
+        let machine = held(&self.machine);
+        let now = machine.standing().map_err(problem)?;
+        let is_its_budget = now.budget.as_ref() == Some(&other.budget);
+        if self.role() != Role::Main || !is_its_budget || !is_possible(other.replaced, now.replaced)
+        {
+            return Ok(false);
+        }
+        let at = self.clock().now().at;
+        let did = "Stayed the main server: a person chose it, where another one was one too";
+        let raised = machine.raise(&mut store, other.replaced, at, did);
+        raised.map_err(problem)?;
+        Ok(true)
     }
 }

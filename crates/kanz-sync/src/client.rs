@@ -77,6 +77,8 @@ pub(crate) struct Says {
     pub(crate) budget: Option<(String, i64)>,
     /// The name of this machine, for a main server that it follows.
     pub(crate) name: Option<String>,
+    /// Whether it is a main server that a person makes a copy of the other one.
+    pub(crate) joins: bool,
 }
 
 /// A main server, and the token for it.
@@ -123,13 +125,16 @@ async fn within<T, E>(
 /// The version and the stamp for a query. A stamp is made of digits and letters, and one that is not is
 /// left out: it could be no part of an address.
 fn query(version: &str, last: Option<&Last>) -> String {
-    let Some(last) = last else {
-        return String::new();
-    };
+    last.map_or(String::new(), |last| {
+        format!("?{}", named(version, "stamp", last))
+    })
+}
+
+fn named(version: &str, stamp_is: &str, last: &Last) -> String {
     let fine = |one: u8| one.is_ascii_alphanumeric() || one == b'-';
     let stamp = Some(&last.stamp).filter(|stamp| stamp.bytes().all(fine));
     let stamp = stamp.map_or("", |stamp| stamp);
-    format!("?{version}={}&stamp={stamp}", last.version)
+    format!("{version}={}&{stamp_is}={stamp}", last.version)
 }
 
 /// What a refusal is. It counts only in the words of Kanz: anything else on the way could say 401.
@@ -226,6 +231,10 @@ impl Client {
             Some(name) => request.header("kanz-name", name),
             None => request,
         };
+        let request = match says.joins {
+            true => request.header("kanz-joins", 1),
+            false => request,
+        };
         let request = request
             .body(Full::new(Bytes::from(body)))
             .map_err(|_| Trouble::Silent)?;
@@ -250,8 +259,20 @@ impl Client {
 
     /// Asks one of the routes of a copy. A refusal is read and told.
     async fn ask(&self, path: &str, says: &Says, patience: Duration) -> Result<Answer, Trouble> {
+        self.asks(path, says, patience, &mut false).await
+    }
+
+    /// The same. `answers` says whether anything was answered, also when it is of no use.
+    async fn asks(
+        &self,
+        path: &str,
+        says: &Says,
+        patience: Duration,
+        answers: &mut bool,
+    ) -> Result<Answer, Trouble> {
         let request = Request::get(path).header(ACCEPT_ENCODING, "gzip");
         let (status, answer) = self.send(request, Vec::new(), says, patience).await?;
+        *answers = true;
         if status == StatusCode::OK {
             return Ok(answer);
         }
@@ -298,9 +319,29 @@ impl Client {
 
     /// Who the main server is, and whether its history begins with this version.
     pub(crate) async fn hello(&self, says: &Says, last: Option<&Last>) -> Result<Hello, Trouble> {
+        self.hello_of_anything(says, last).await.0
+    }
+
+    /// The same, with whether there was an answer at all: of Kanz or of anything else.
+    pub(crate) async fn hello_of_anything(
+        &self,
+        says: &Says,
+        last: Option<&Last>,
+    ) -> (Result<Hello, Trouble>, bool) {
+        let mut answers = false;
+        let hello = self.says_hello(says, last, &mut answers).await;
+        (hello, answers)
+    }
+
+    async fn says_hello(
+        &self,
+        says: &Says,
+        last: Option<&Last>,
+        answers: &mut bool,
+    ) -> Result<Hello, Trouble> {
         let path = format!("/v1/copy/hello{}", query("version", last));
         let whole = async {
-            let answer = self.ask(&path, says, SILENCE).await?;
+            let answer = self.asks(&path, says, SILENCE, answers).await?;
             let body = small(answer.body, SMALL).await?;
             serde_json::from_slice(&body).map_err(|_| Trouble::Silent)
         };
@@ -308,10 +349,20 @@ impl Client {
         timeout(SILENCE, whole).await.map_err(|_| Trouble::Silent)?
     }
 
-    /// Opens the log after a version.
-    pub(crate) async fn log(&self, says: &Says, last: Option<&Last>) -> Result<Log, Trouble> {
+    /// Opens the log after the version `last`. `known` is the last one that this machine had. It is said too when
+    /// it is later: the main server may have another history by now, since it said hello.
+    pub(crate) async fn log(
+        &self,
+        says: &Says,
+        last: Option<&Last>,
+        known: Option<&Last>,
+    ) -> Result<Log, Trouble> {
         let after = last.map_or_else(|| "?after=0".to_owned(), |last| query("after", Some(last)));
-        let path = format!("/v1/copy/log{after}");
+        let known = known.filter(|known| last.is_none_or(|last| known.version > last.version));
+        let known = known.map_or(String::new(), |known| {
+            format!("&{}", named("known", "known_stamp", known))
+        });
+        let path = format!("/v1/copy/log{after}{known}");
         let answer = self.ask(&path, says, SILENCE).await?;
         let (read, parts) = mpsc::channel(TOGETHER);
         let unread = Arc::default();
@@ -600,9 +651,24 @@ mod tests {
         let says = Says {
             budget: Some(("b7f0c3".into(), 2)),
             name: Some("c41d".into()),
+            joins: false,
         };
         let (client, asked) = answers(answer("200 OK", "", "")).await;
         assert!(!format!("{client:?}").contains(TOKEN));
+        let had = |version| Last {
+            version,
+            stamp: "77b0".into(),
+        };
+        for (known, says_too) in [
+            (had(851), "&known=851&known_stamp=77b0"),
+            (had(848), ""),
+            (last.clone(), ""),
+        ] {
+            let (client, asked) = answers(answer("200 OK", "", "")).await;
+            let _ = client.log(&says, Some(&last), Some(&known)).await;
+            let line = format!("GET /v1/copy/log?after=849&stamp=9d41{says_too} HTTP/1.1\r\n");
+            assert!(asked.await.unwrap().starts_with(&line), "{line}");
+        }
         let _ = client.hello(&says, Some(&last)).await;
         let asked = asked.await.unwrap();
         assert!(asked.starts_with("GET /v1/copy/hello?version=849&stamp=9d41 HTTP/1.1\r\n"));
@@ -656,7 +722,7 @@ mod tests {
             .collect();
         let head = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
         let (client, asked) = answers(format!("{head}{chunks}")).await;
-        let log = client.log(&Says::default(), None).await.unwrap();
+        let log = client.log(&Says::default(), None, None).await.unwrap();
         // All of it comes while the copy does something else.
         tokio::time::sleep(Duration::from_millis(200)).await;
         (log, asked)
@@ -700,7 +766,7 @@ mod tests {
     async fn a_log_is_silent_after_three_seconds_however_it_is_waited_for() {
         let head = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
         let (client, _asked) = answers(format!("{head}7\r\n: beat\n\r\n")).await;
-        let mut log = client.log(&Says::default(), None).await.unwrap();
+        let mut log = client.log(&Says::default(), None, None).await.unwrap();
         let beat = log.next().await.unwrap();
         assert!(beat.is_whole && beat.said.is_empty());
         let begun = std::time::Instant::now();

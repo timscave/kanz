@@ -523,6 +523,12 @@ fn a_machine_follows_and_stops_to_follow_with_the_budget_it_has() {
         stamp: "the next".into(),
     };
     machine.comes_to(&joined, &next).unwrap();
+    // An older `kanz.db` gets the versions before it once more, and what waits was made on this one.
+    let before = Last {
+        version: 17,
+        stamp: "the one before".into(),
+    };
+    machine.comes_to(&joined, &before).unwrap();
     assert_eq!(machine.follows().unwrap().unwrap().last, Some(next));
     assert!(!format!("{follows:?}").contains("the token"));
 
@@ -584,10 +590,15 @@ fn a_copy_takes_the_place_of_its_main_server() {
     assert_eq!((now.replaced, now.seen, store.replaced()), (12, 12, 12));
     assert_eq!(machine.old_main().unwrap(), Some(old.clone()));
 
-    // The old one has the same count.
-    machine.raise(&mut store, 13, "Raised").unwrap();
+    // The old one has the same count, or a higher one.
+    assert_eq!(now.heard, 11);
+    machine.raise(&mut store, 12, 13, "Raised").unwrap();
     let now = machine.standing().unwrap();
     assert_eq!((now.replaced, now.seen, store.replaced()), (13, 13, 13));
+    machine.raise(&mut store, 20, 13, "Raised").unwrap();
+    let now = machine.standing().unwrap();
+    assert_eq!((now.replaced, now.seen, store.replaced()), (21, 21, 21));
+    assert_eq!(now.heard, 20);
 
     // Only the one that was asked is forgotten.
     let mut another = old.clone();
@@ -717,13 +728,16 @@ fn a_copy_from_before_joins_had_names_gets_one() {
         let row = format!(
             "INSERT INTO machine (id, name, history, replaced, seen, version, incoming, next_record,
                  next_change, next_version, main_address, main_token)
-             VALUES (1, 'laptop', 'h', 0, 0, 0, 0, 1, 1, 1, {address})"
+             VALUES (1, 'laptop', 'h', 3, 3, 0, 0, 1, 1, 1, {address})"
         );
         queue.execute(&row, []).unwrap();
         drop(queue);
         let (machine, _) = open_here(&folder.budget(), WHEN).unwrap();
         assert_eq!(machine.standing().unwrap().name, "laptop");
         assert_eq!(machine.joined().unwrap().is_some(), is_copy);
+        // What it counts when it is a copy came from its main server.
+        let heard = machine.standing().unwrap().heard;
+        assert_eq!(heard, if is_copy { 3 } else { 0 });
         drop(machine);
         let (again, _) = open_here(&folder.budget(), WHEN).unwrap();
         assert_eq!(again.joined().unwrap().is_some(), is_copy);

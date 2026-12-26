@@ -8,7 +8,8 @@ use std::sync::atomic::Ordering;
 use kanz_core::{Date, Id};
 use kanz_ops::{Code, Door, Problem, is_a_version};
 use kanz_store::{
-    Did, Given, Made, QueueRow, Queued, RowState, Store, StoreError, Why, guessed, log, step,
+    Did, Given, Made, Numbered, QueueRow, Queued, RowState, Store, StoreError, Why, guessed, log,
+    step,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -759,12 +760,17 @@ impl Commands {
     ) -> Result<Answered, Problem> {
         let row = held(&self.machine).queued(id).map_err(problem)?;
         let row = row.ok_or_else(is_gone)?;
+        let given = held(&self.machine).given(&row.key).map_err(problem)?;
         let first = self.offline.as_ref().and_then(|offline| {
             find(&row.key).unwrap_or_else(|_| {
                 offline.lacks_something();
                 None
             })
         });
+        // The file may still have one that was refused, under the key that this one has now (R31). The number is
+        // that of this one.
+        let own = given.get(Numbered::Change, 0);
+        let first = first.filter(|first| first.change == own);
         let answer = match first {
             Some(mut first) => {
                 add_the_notes(&mut first.effect.notes, &row.did.effect);

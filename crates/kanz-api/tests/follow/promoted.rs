@@ -4,13 +4,14 @@
 use std::time::Duration;
 
 use kanz_commands::token_hash;
-use kanz_relay::Relay;
+use kanz_relay::{Does, Relay, Rule};
 use kanz_store::open_reader;
 use kanz_sync::promote::Old;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use crate::pc::{Pc, until};
+use crate::pc::{Pc, agent, until};
+use crate::trouble::revoke_all;
 
 /// Where the old main server is, as far as this one still has to tell it.
 fn old_of(pc: &Pc) -> Option<String> {
@@ -90,46 +91,205 @@ fn an_old_main_server_with_the_same_count_stops_too() {
     assert_eq!(third.state(), "connected");
 }
 
-/// The address has another machine by now, which is a main server of the same budget and as new. Nobody but a
-/// person can say which one stays, so neither stops, and they hear of it.
+/// R40, R41: somebody tried two backups on the broken one, before they promoted the other one or after that. It
+/// counts more, and never heard of the one that took its place. So that one goes above it, and stays.
 #[test]
-fn another_machine_with_the_same_count_is_left_alone() {
-    let (mut main, mut first, mut second) = (Pc::with_another(), Pc::empty(), Pc::empty());
-    let relay = first.follow(&main);
-    let _other = second.follow(&main);
-    main.stop();
-    first.is_promoted();
-    second.is_promoted();
-    // It lets the first one in, as after somebody made the devices of the lost one there again.
-    let queue = open_reader(&first.file("queue.db")).unwrap();
-    let token = "SELECT old_token FROM machine";
-    let token: String = queue.query_row(token, [], |row| row.get(0)).unwrap();
-    let device = json!({"name": "Laptop", "token_hash": token_hash(&token)});
-    assert_eq!(second.ask("POST", "/v1/admin/devices", &device).0, 200);
-    relay.leads_to(second.network());
+fn an_old_main_server_that_counts_more_stops_when_it_never_heard_of_this_one() {
+    for restores_first in [true, false] {
+        let (mut main, mut copy) = (Pc::with_another(), Pc::empty());
+        let relay = copy.follow(&main);
+        relay.close();
+        let restores = |main: &mut Pc| {
+            main.restores_itself();
+            main.restores_itself();
+        };
+        if restores_first {
+            restores(&mut main);
+        }
+        assert_eq!(copy.is_promoted().old, Some(Old::NotToldYet));
+        if !restores_first {
+            restores(&mut main);
+        }
+        assert_eq!((main.counts(), copy.counts()), ((2, 2), (1, 1)));
+        assert!(takes_changes(&main) && takes_changes(&copy));
+        relay.leads_to(main.network());
+        relay.open();
+        until("it stopped", || main.sync()["reason"] == "replaced");
+        until("it is told nothing more", || old_of(&copy).is_none());
+        assert_eq!((main.counts(), copy.counts()), ((2, 3), (3, 3)));
+        assert!(!takes_changes(&main) && takes_changes(&copy));
+        assert_eq!(copy.sync()["reason"], Value::Null);
+    }
+}
 
-    until("it is told", || {
-        first.sync()["reason"] == "two_main_servers"
+/// R41: it heard of the one that took its place, and stopped. A person who makes it the main server after that
+/// means it, so the other one stops.
+#[test]
+fn an_old_main_server_that_is_promoted_after_it_heard_stays() {
+    let (mut main, copy, relay) = lost();
+    relay.close();
+    main.start();
+    // It hears it from the copy, which never gets the answer.
+    let queue = open_reader(&copy.file("queue.db")).unwrap();
+    let says = "SELECT old_token, budget FROM machine";
+    let (token, budget): (String, String) = queue
+        .query_row(says, [], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap();
+    let hello = agent()
+        .get(format!("http://{}/v1/copy/hello", main.network()))
+        .header("authorization", format!("Bearer {token}"))
+        .header("kanz-budget", budget)
+        .header("kanz-replaced", "1")
+        .call();
+    assert_eq!(hello.unwrap().status(), 200);
+    assert_eq!(main.sync()["reason"], "replaced");
+    assert_eq!(main.is_promoted().old, None);
+    assert_eq!((main.counts(), copy.counts()), ((2, 2), (1, 1)));
+    relay.leads_to(main.network());
+    relay.open();
+    until("the other one stopped", || {
+        copy.sync()["reason"] == "replaced"
     });
-    let sync = first.sync();
+    assert_eq!((main.counts(), copy.counts()), ((2, 2), (1, 2)));
+    assert!(takes_changes(&main) && !takes_changes(&copy));
+}
+
+/// Which way a person goes out of two main servers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Chooses {
+    /// `kanz promote` once more, on the one that says so.
+    ThisOne,
+    /// This one is made a copy of the other one.
+    TheOther,
+    /// The other one is made a copy of this one.
+    ThisOneAndConnects,
+}
+
+/// The address has another machine by now, which is a main server of the same budget. Nobody but a person can say
+/// which one stays, so neither stops, and they hear of it. Then each way that they are told of works, also when
+/// the other one counts more.
+#[test]
+fn another_machine_that_is_a_main_server_is_left_alone_until_a_person_chooses() {
+    for (chooses, restores) in [
+        (Chooses::ThisOne, 0),
+        (Chooses::ThisOne, 1),
+        (Chooses::TheOther, 0),
+        (Chooses::TheOther, 1),
+        (Chooses::ThisOneAndConnects, 0),
+        (Chooses::ThisOneAndConnects, 1),
+    ] {
+        let about = format!("{chooses:?} {restores}");
+        let (mut main, mut first, mut second) = (Pc::with_another(), Pc::empty(), Pc::empty());
+        let relay = first.follow(&main);
+        let _other = second.follow(&main);
+        main.stop();
+        first.is_promoted();
+        second.is_promoted();
+        for _ in 0..restores {
+            second.restores_itself();
+        }
+        // It lets the first one in, as after somebody made the devices of the lost one there again.
+        let queue = open_reader(&first.file("queue.db")).unwrap();
+        let token = "SELECT old_token FROM machine";
+        let token: String = queue.query_row(token, [], |row| row.get(0)).unwrap();
+        let device = json!({"name": "Laptop", "token_hash": token_hash(&token)});
+        assert_eq!(second.ask("POST", "/v1/admin/devices", &device).0, 200);
+        relay.leads_to(second.network());
+
+        until("it is told", || {
+            first.sync()["reason"] == "two_main_servers"
+        });
+        let sync = first.sync();
+        assert_eq!(sync["role"], "main", "{sync}");
+        assert_eq!(
+            sync["text"],
+            "Another computer is a main server of this budget too"
+        );
+        let next = sync["next"].as_str().unwrap();
+        assert!(next.contains(&relay.address().to_string()), "{next}");
+        // A stream that begins now has it too.
+        assert_eq!(first.events().next(), Some(("sync".to_owned(), sync)));
+        std::thread::sleep(Duration::from_millis(500));
+        let counts = (1 + restores, 1 + restores);
+        assert_eq!(
+            (first.counts(), second.counts()),
+            ((1, 1), counts),
+            "{about}"
+        );
+        assert!(takes_changes(&first) && takes_changes(&second), "{about}");
+
+        let (stays, goes) = match chooses {
+            Chooses::ThisOne => {
+                assert_eq!(first.is_promoted().old, Some(Old::Stopped), "{about}");
+                assert_eq!(second.sync()["reason"], "replaced", "{about}");
+                (&first, &second)
+            }
+            Chooses::TheOther => (&second, &first),
+            Chooses::ThisOneAndConnects => (&first, &second),
+        };
+        let file = stays.device_for(stays.network());
+        // Nothing is decided before they say which budget goes.
+        let before = (stays.counts(), goes.counts());
+        let (status, asked) = goes.connect_with(&file, false);
+        assert_eq!((status, &asked["code"]), (409, &json!("needs_choice")));
+        assert_eq!((stays.counts(), goes.counts()), before, "{about}");
+        let (status, answer) = goes.connect_with(&file, true);
+        assert_eq!(status, 200, "{about}: {answer}");
+        until("it follows", || goes.state() == "connected");
+        assert!(takes_changes(stays), "{about}");
+        goes.gets_all_of(stays);
+        goes.is_like(stays);
+        until("nobody has to choose any more", || {
+            stays.sync()["reason"].is_null()
+        });
+    }
+}
+
+/// A version that does not say what it heard of. Nobody can know who was promoted last.
+#[test]
+fn an_old_main_server_that_does_not_say_what_it_heard_is_left_alone() {
+    let (mut main, mut copy, relay) = lost();
+    main.start();
+    main.restores_itself();
+    main.restores_itself();
+    let hides = Does::Says("\"heard\"", "\"hears\"");
+    relay.set([Rule::always("/v1/copy/hello", hides)]);
+    relay.leads_to(main.network());
+    until("it is told", || copy.sync()["reason"] == "two_main_servers");
+    assert_eq!((main.counts(), copy.counts()), ((2, 2), (1, 1)));
+    assert!(takes_changes(&main) && takes_changes(&copy));
+    assert_eq!(copy.is_promoted().old, Some(Old::Stopped));
+    assert_eq!((main.counts(), copy.counts()), ((2, 3), (3, 3)));
+}
+
+/// It does not take the token any more. So it cannot be told, and the person hears that for as long as it
+/// answers.
+#[test]
+fn an_old_main_server_that_refuses_the_token_is_told_of() {
+    let (mut main, mut copy) = (Pc::with_another(), Pc::empty());
+    let relay = copy.follow(&main);
+    revoke_all(&main);
+    let promoted = copy.is_promoted();
+    assert_eq!(promoted.old, Some(Old::Refuses));
+    let step = &promoted.steps[2];
+    assert!(step.contains("So it cannot be told"), "{step}");
+    let refuses = |copy: &Pc| copy.sync()["reason"] == "old_main_server_refuses";
+    until("the person hears of it", || refuses(&copy));
+    let sync = copy.sync();
     assert_eq!(sync["role"], "main", "{sync}");
-    assert_eq!(
-        sync["text"],
-        "Another computer is a main server of this budget too"
-    );
     let next = sync["next"].as_str().unwrap();
     assert!(next.contains(&relay.address().to_string()), "{next}");
-    // A stream that begins now has it too.
-    assert_eq!(first.events().next(), Some(("sync".to_owned(), sync)));
-    std::thread::sleep(Duration::from_millis(700));
-    assert_eq!((first.counts(), second.counts()), ((1, 1), (1, 1)));
-    assert!(takes_changes(&first) && takes_changes(&second));
-
-    // The person chooses, and it is over.
-    let file = second.device_for(second.network());
-    assert_eq!(first.connect_with(&file, true).0, 200);
-    until("it follows", || first.state() == "connected");
-    first.is_like(&second);
+    assert!(takes_changes(&main) && takes_changes(&copy));
+    // Off, and on again.
+    main.stop();
+    until("nothing is to be done now", || !refuses(&copy));
+    comes_back(&mut main, &relay);
+    until("the person hears of it again", || refuses(&copy));
+    let file = copy.device_for(copy.network());
+    assert_eq!(main.connect_with(&file, true).0, 200);
+    until("it is over", || !refuses(&copy));
+    main.gets_all_of(&copy);
+    assert_eq!(old_of(&copy), None);
 }
 
 /// A copy from before names were noted cannot know whether it is the same machine.

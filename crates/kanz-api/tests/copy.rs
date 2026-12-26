@@ -301,6 +301,7 @@ fn hello_says_who_this_is() {
         budget: server.commands.store().identity().to_owned(),
         name: standing.name,
         replaced: 0,
+        heard: Some(0),
         current: true,
         known: true,
         version,
@@ -466,6 +467,21 @@ fn the_log_is_refused_to_another_history_and_beats_when_nothing_comes() {
         let told = ask(format!("?after={version}&stamp={stamp}"));
         assert_eq!(told, (409, "replaced".to_owned()), "{version} {stamp}");
     }
+    // R10: the budget file of a copy can be older than what it had. That has to be in the history here too.
+    let [first, second] = [1, 2].map(|version| {
+        let sql = open_reader(server.commands.path()).unwrap();
+        let says = "SELECT stamp FROM applications WHERE version = ?1";
+        sql.query_row(says, [version], |row| row.get::<_, String>(0))
+            .unwrap()
+    });
+    let known = |stamp: &str| {
+        let asks = format!("?after=1&stamp={first}&known=2&known_stamp={stamp}");
+        copy.get(&format!("/v1/copy/log{asks}"), &[])
+            .status()
+            .as_u16()
+    };
+    assert_eq!((known(&second), known("another")), (200, 409));
+    assert_eq!(ask(format!("?after=1&stamp={first}&known=2")).0, 400);
     let mut log = copy.follow(version, &stamp);
     let start = Instant::now();
     log.beats(3);

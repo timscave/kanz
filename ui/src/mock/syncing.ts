@@ -75,7 +75,13 @@ export const SYNCS = {
     ...alone,
     reason: "two_main_servers",
     text: "Another computer is a main server of this budget too",
-    next: "The one at http://100.64.0.10:4765 says so. What is changed on one of the two is not on the other. Choose the one that stays, make a file there with `kanz devices add`, and connect the other one with it.",
+    next: "The one at http://100.64.0.10:4765 says so. What is changed on one of the two is not on the other. To keep this one, stop Kanz here and run `kanz promote --yes`: the other one stops then. To keep the other one, make a file there with `kanz devices add`, and connect this one with it.",
+  },
+  "old-main-server-refuses": {
+    ...alone,
+    reason: "old_main_server_refuses",
+    text: "The old main server cannot be told that this computer took its place",
+    next: "The one at http://100.64.0.10:4765 answers, and does not take this computer any more. It may go on as a main server, and what is changed there is not here. Make a file here with `kanz devices add` and connect that one with it, or turn it off.",
   },
   "disk-full-here": asks(
     "disk_full",

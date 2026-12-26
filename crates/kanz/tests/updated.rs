@@ -18,7 +18,6 @@ use kanz_relay::{Does, Relay, Rule};
 use kanz_store::open_reader;
 use serde_json::{Value, json};
 
-const ASSIGN: &str = "/v1/assign";
 const LOG: &str = "/v1/copy/log";
 
 /// A computer whose server runs.
@@ -80,18 +79,47 @@ fn older() -> PathBuf {
     std::env::var_os("KANZ_OLDER").map_or_else(|| Kanz::empty().program.clone(), PathBuf::from)
 }
 
-fn assign(key: &str) -> [&str; 7] {
-    let add = "--add";
-    [
-        "assign",
+fn assign(key: &str) -> Vec<&str> {
+    ASSIGN.with_key(key)
+}
+
+/// A change that waits.
+struct Change {
+    route: &'static str,
+    command: &'static [&'static str],
+    /// What it does, as History says it.
+    did: &'static str,
+}
+
+impl Change {
+    fn with_key<'a>(&self, key: &'a str) -> Vec<&'a str> {
+        [self.command, &["--idempotency-key", key]].concat()
+    }
+}
+
+const ASSIGN: Change = Change {
+    route: "/v1/assign",
+    command: &["assign", "--category", "Groceries", "--add", "5"],
+    did: "Assigned 5.00 to Groceries",
+};
+
+/// The newest step of `STEPS` in `crates/kanz-commands/src/formats.rs` has to change the input of this
+/// one: whoever adds a step chooses it, in the words of the version before.
+const CONVERTED: Change = Change {
+    route: "/v1/transactions",
+    command: &[
+        "add-transaction",
+        "--account",
+        "Cash",
+        "--amount",
+        "48",
+        "--title",
+        "Marjane",
         "--category",
         "Groceries",
-        add,
-        "5",
-        "--idempotency-key",
-        key,
-    ]
-}
+    ],
+    did: "Added −48.00 for Marjane in Groceries",
+};
 
 /// Two computers with the older version, of which one is a copy of the other through a relay.
 fn two() -> (Pc, Pc, Relay) {
@@ -119,7 +147,7 @@ fn two() -> (Pc, Pc, Relay) {
 
 /// A change of the copy that is on its way when the network goes. With `arrives` the main server has it
 /// and the copy does not know.
-fn waits(main: &Pc, copy: &Pc, relay: &Relay, arrives: bool) {
+fn waits(main: &Pc, copy: &Pc, relay: &Relay, change: &Change, arrives: bool) {
     if arrives {
         // The log is late, so that nothing of it is here when the network goes.
         let logs = || {
@@ -131,17 +159,17 @@ fn waits(main: &Pc, copy: &Pc, relay: &Relay, arrives: bool) {
         relay.cut();
         wait(|| logs() > before && copy.sync()["state"] == "connected");
     } else {
-        relay.set([Rule::always(ASSIGN, Does::Loses)]);
+        relay.set([Rule::always(change.route, Does::Loses)]);
     }
-    is_cut_off(copy, relay, &assign("waits"), || {
+    is_cut_off(copy, relay, &change.with_key("waits"), || {
         !arrives || main.has("waits") == 1
     });
     assert_eq!(main.has("waits"), i64::from(arrives));
 }
 
 /// The network goes while a change is on its way.
-fn is_cut_off(copy: &Pc, relay: &Relay, change: &[&str], is_there: impl Fn() -> bool) {
-    let mut command = copy.kanz.command(change);
+fn is_cut_off(copy: &Pc, relay: &Relay, args: &[&str], is_there: impl Fn() -> bool) {
+    let mut command = copy.kanz.command(args);
     let said = command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let said = said.spawn().unwrap();
     wait(|| copy.rows("sent") == 1 && is_there());
@@ -171,7 +199,7 @@ fn while_one_is_older(main: &Pc, copy: &Pc, had: i64, behind: &str) {
 }
 
 /// Nobody does anything for it but the updates.
-fn is_saved_once(main: &Pc, copy: &Pc) {
+fn is_saved_once(main: &Pc, copy: &Pc, change: &Change) {
     let begun = Instant::now();
     let is_saved = || copy.has("waits") == 1;
     while !is_saved() {
@@ -185,8 +213,15 @@ fn is_saved_once(main: &Pc, copy: &Pc) {
         (&sync["state"], &sync["queued"]),
         (&json!("connected"), &json!(0))
     );
-    let answer = copy.kanz.ask(&assign("waits"));
-    assert_eq!(answer["did"], "Assigned 5.00 to Groceries", "{answer}");
+    // It is what was asked for, in the words of either version.
+    let history = main.history();
+    let mut all = history.as_array().unwrap().iter();
+    assert!(all.any(|one| one["did"] == change.did), "{history}");
+    if change.route == ASSIGN.route {
+        // Its caller asks again. The other one is asked for in other words by now.
+        let answer = copy.kanz.ask(&assign("waits"));
+        assert_eq!(answer["did"], change.did, "{answer}");
+    }
     copy.kanz.ask(&assign("later"));
     assert_eq!((main.has("waits"), main.has("later")), (1, 1));
     assert_eq!(copy.history(), main.history());
@@ -195,42 +230,50 @@ fn is_saved_once(main: &Pc, copy: &Pc) {
     }
 }
 
-fn copy_first(arrives: bool) {
+fn copy_first(change: &Change, arrives: bool) {
     let (mut main, mut copy, relay) = two();
-    waits(&main, &copy, &relay, arrives);
+    waits(&main, &copy, &relay, change, arrives);
     copy.update();
     relay.open();
     while_one_is_older(&main, &copy, i64::from(arrives), "on the main server");
     main.update();
-    is_saved_once(&main, &copy);
+    is_saved_once(&main, &copy, change);
 }
 
-fn main_first(arrives: bool) {
+fn main_first(change: &Change, arrives: bool) {
     let (mut main, mut copy, relay) = two();
-    waits(&main, &copy, &relay, arrives);
+    waits(&main, &copy, &relay, change, arrives);
     main.update();
     relay.open();
     while_one_is_older(&main, &copy, i64::from(arrives), "on this computer");
     copy.update();
-    is_saved_once(&main, &copy);
+    is_saved_once(&main, &copy, change);
+}
+
+fn each_kind(run: fn(&Change, bool)) {
+    thread::scope(|scope| {
+        for change in [&ASSIGN, &CONVERTED] {
+            scope.spawn(move || run(change, false));
+        }
+    });
 }
 
 #[test]
 fn a_change_waits_while_the_copy_is_updated_first() {
-    copy_first(false);
+    each_kind(copy_first);
 }
 
 #[test]
 fn a_change_waits_while_the_main_server_is_updated_first() {
-    main_first(false);
+    each_kind(main_first);
 }
 
 /// R17: it was saved, and nobody knows on the copy.
 #[test]
 fn a_change_whose_answer_was_lost_is_not_made_again_after_an_update() {
     thread::scope(|scope| {
-        scope.spawn(|| copy_first(true));
-        scope.spawn(|| main_first(true));
+        scope.spawn(|| copy_first(&ASSIGN, true));
+        scope.spawn(|| main_first(&ASSIGN, true));
     });
 }
 
@@ -308,7 +351,7 @@ fn with_the_text(folder: &Path, text: &str) -> Vec<PathBuf> {
 #[test]
 fn an_update_that_is_cut_is_done_again() {
     let (main, mut copy, relay) = two();
-    waits(&main, &copy, &relay, false);
+    waits(&main, &copy, &relay, &ASSIGN, false);
     copy.serving = None;
     let format = |kanz: &Kanz, format: i64| {
         let sql = rusqlite::Connection::open(kanz.file("queue.db")).unwrap();

@@ -40,6 +40,9 @@ pub struct Answer {
     pub at: u32,
     pub status: u16,
     pub opened: String,
+    /// The history of the budget that it is of. `Kanz-Opened` has it, but for a first answer that was found in
+    /// `kanz.db` (R51): then it has the one that the request came to, and that may have been left since.
+    pub history: String,
     pub body: Value,
 }
 
@@ -95,6 +98,7 @@ async fn ask(
     (!life.is_over()).then_some(Answer {
         at: 0,
         status,
+        history: opened.split('-').next().unwrap().to_owned(),
         opened,
         body,
     })
@@ -121,7 +125,11 @@ fn asks(
         };
         let _asks = net.is_asked(who, what);
         let what = format!("{method} {path}");
+        let queue = life.folder.join("queue.db");
         let mut answer = ask(life, router, method, path, opened, body).await?;
+        if answer.opened.ends_with("-before") {
+            answer.history = Knows::read(&queue)?.history;
+        }
         answer.at = net.tick();
         net.shows(who, &before, &what, &answer);
         Some(answer)

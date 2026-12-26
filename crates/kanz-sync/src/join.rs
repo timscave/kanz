@@ -23,7 +23,12 @@ pub(crate) enum Way {
 
 /// The replacement count this machine knows, whoever told it.
 pub(crate) fn count(holds: &Holds) -> i64 {
-    holds.standing.replaced.max(holds.standing.seen)
+    holds.standing.count()
+}
+
+/// Whether this machine is the main server of a budget. Its count is then its own.
+pub(crate) fn is_a_main_server(holds: &Holds) -> bool {
+    holds.follows.is_none() && !holds.standing.was_replaced() && holds.last.is_some()
 }
 
 /// What a machine says of the budget it has. One that was not started counts as none.
@@ -36,6 +41,7 @@ pub(crate) fn says(holds: &Holds) -> Says {
     Says {
         budget: budget.map(|budget| (budget, count(holds))),
         name: None,
+        joins: false,
     }
 }
 
@@ -141,7 +147,10 @@ pub(crate) fn compare(
                 .next("Update Kanz on both computers, then connect again."),
         );
     }
-    if is_the_same && count(holds) > hello.replaced {
+    // Two main servers of one budget: whoever makes this one a copy of the other one chose between them. A
+    // person who made this one the main server after the other one is about to take back what they did.
+    let is_a_choice = is_a_main_server(holds) && holds.standing.heard < hello.replaced;
+    if is_the_same && count(holds) > hello.replaced && !is_a_choice {
         return Err(Problem::new(
             Code::Replaced,
             "Another computer has taken the place of that one as the main server.",
@@ -190,7 +199,11 @@ fn which_one(holds: &Holds, contents: &Contents, is_the_same: bool) -> Problem {
     let here = if is_the_same {
         // They come up as conflicts with https://github.com/timscave/kanz/issues/126, and nothing is asked
         // then.
-        "The budget here has changes that the main server does not have.".to_owned()
+        match holds.last_known() == holds.last {
+            true => "The budget here has changes that the main server does not have.".to_owned(),
+            // The file here is an older one, and may have none of them.
+            false => "This computer had changes that the main server does not have.".to_owned(),
+        }
     } else if is_here {
         let accounts = many(contents.accounts, "account");
         let changes = many(usize::try_from(contents.changes).unwrap_or(0), "change");
@@ -287,6 +300,7 @@ mod tests {
                 history: "h".into(),
                 replaced: 2,
                 seen: 2,
+                heard: 2,
                 is_copy: false,
             },
             follows: None,

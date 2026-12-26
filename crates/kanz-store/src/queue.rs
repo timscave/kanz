@@ -332,7 +332,7 @@ fn insert(sql: &Connection, change: &Queued, state: RowState) -> Result<Id> {
 /// comes into it now, and this is its place.
 fn end(sql: &Connection, key: &str, version: u64, at: i64) -> Result<Option<Id>> {
     let update = format!(
-        "UPDATE queue SET state = iif(state IN ('sent', 'saved'), 'saved', 'dropped'),
+        "UPDATE queue SET state = iif(state IN ('sent', 'saved') OR was_sent, 'saved', 'dropped'),
              position = iif(state IN ('queued', 'sent'), position, {NEXT}),
              version = ?2, input = NULL, why = NULL, problem = NULL, waits_for = '[]', ended = ?3
          WHERE {IS_NEW} RETURNING id"
@@ -682,13 +682,14 @@ impl Machine {
 }
 
 /// The history here is replaced by another one of the same budget, where a number may stand for another
-/// record (R44). So what still has its input means nothing any more, and is never sent.
-pub(crate) fn lose_the_numbers(sql: &Connection) -> Result<()> {
+/// record (R44). So what was made on a version after `common` means nothing any more, and is never sent.
+pub(crate) fn lose_the_numbers(sql: &Connection, common: i64) -> Result<()> {
     sql.execute(
         "UPDATE queue SET state = iif(state = 'dropped', state, 'conflict'), why = 'unreadable',
-             problem = NULL, until = coalesce(until, (SELECT max(position) FROM queue))
-         WHERE input IS NOT NULL",
-        [],
+             problem = NULL, for_its_format = 0,
+             until = coalesce(until, (SELECT max(position) FROM queue))
+         WHERE input IS NOT NULL AND based_on > ?1",
+        [common],
     )?;
     Ok(())
 }

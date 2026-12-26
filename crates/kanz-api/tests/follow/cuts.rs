@@ -1,9 +1,9 @@
 //! The network between the two ends at any byte, goes silent and comes back.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kanz_relay::{Does, Relay, Rule};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::pc::{Pc, until};
 
@@ -83,12 +83,25 @@ fn a_log_that_is_cut_anywhere_goes_on_where_it_was() {
         let before = copy.version();
         relay.set([Rule::once(LOG, Does::CutsAfter(bytes))]);
         relay.open();
-        until("the changes are here", || {
-            copy.sync_now();
-            let version = copy.version();
-            assert!((before..=before + 3).contains(&version), "{version}");
-            version == before + 3
-        });
+        // Whoever sees this fail wants to know how the copy stood. One try takes long on a slow disk (#210).
+        let begun = Instant::now();
+        let mut tries = Vec::new();
+        while copy.version() < before + 3 {
+            let late = begun.elapsed() > Duration::from_secs(20);
+            let last = |all: usize| all.saturating_sub(8);
+            let passed = relay.passed();
+            assert!(
+                !late,
+                "never the changes, cut at {bytes}. {} tries, the last: {:#?}. The relay passed: {:#?}",
+                tries.len(),
+                &tries[last(tries.len())..],
+                &passed[last(passed.len())..]
+            );
+            let sync = copy.sync_now();
+            tries.push((begun.elapsed(), sync["state"].clone(), copy.version()));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(copy.version(), before + 3);
         copy.adds_up();
         let first = relay.passed();
         let mut logs = first.iter().filter(|one| one.line.contains(LOG)).rev();
@@ -146,6 +159,10 @@ fn a_main_server_that_goes_silent_is_offline_until_it_comes_back() {
     let (main, copy) = (Pc::with_the_sample(), Pc::empty());
     let relay = copy.follow(&main);
     let mut events = copy.events();
+    // Whoever connects is answered a moment before everybody else hears of it.
+    let is_connected =
+        |(name, data): &(String, Value)| name == "sync" && data["state"] == "connected";
+    assert!(events.any(|one| is_connected(&one)));
     relay.hold();
     let silent = until("it is offline", || copy.state() == "offline");
     let seconds = Duration::from_secs;
@@ -161,13 +178,13 @@ fn a_main_server_that_goes_silent_is_offline_until_it_comes_back() {
     assert!(back < seconds(3), "{back:?}");
     until("it is connected", || copy.state() == "connected");
     let mut states = Vec::new();
-    while states.iter().filter(|one| *one == "connected").count() < 2 {
+    while states.last().is_none_or(|last| last != "connected") {
         let (name, data) = events.next().unwrap();
         if name == "sync" {
             states.push(data["state"].as_str().unwrap().to_owned());
         }
     }
-    assert_eq!(states, ["connected", "offline", "syncing", "connected"]);
+    assert_eq!(states, ["offline", "syncing", "connected"]);
 }
 
 /// Whoever restarts the main server closes the connection for a moment. Nobody has to hear of that.

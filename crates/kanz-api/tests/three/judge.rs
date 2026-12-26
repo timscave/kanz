@@ -2,6 +2,7 @@
 //! that: it is held against the budget as it was just then.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use jiff::tz::TimeZone;
@@ -19,6 +20,7 @@ use crate::ledger::{Asked, Made, Maker, record, replaced};
 use crate::machine::{Knows, has, log_of};
 use crate::net::folder;
 use crate::settles::Front;
+use crate::unknown::holds_nothing;
 
 /// Why a change was not made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,21 +58,25 @@ pub fn is_another_history(folder: &Path) -> bool {
         let sql = open_reader(path).ok()?;
         sql.query_row(says, [], |row| row.get(0)).ok()?
     };
-    let stamp = match budget.exists() {
+    let of_the_file = match budget.exists() {
         true => last(
             &budget,
             "SELECT stamp FROM applications ORDER BY version DESC LIMIT 1",
         ),
         false => None,
     };
-    // Its file may be lost.
-    let stamp = stamp.or_else(|| last(&folder.join("queue.db"), "SELECT stamp FROM machine"));
-    let Some(stamp) = stamp else { return true };
+    // Its file may be lost, or an older one (R10).
+    let of_the_queue = last(&folder.join("queue.db"), "SELECT stamp FROM machine");
     let sql = open_reader(&kanz_store::new_file(&budget)).unwrap();
-    let has = "SELECT count(*) FROM applications WHERE stamp = ?1";
-    sql.query_row(has, [stamp], |row| row.get::<_, i64>(0))
-        .unwrap()
-        == 0
+    let has = |stamp: &String| {
+        let has = "SELECT count(*) FROM applications WHERE stamp = ?1";
+        sql.query_row(has, [stamp], |row| row.get::<_, i64>(0))
+            .unwrap()
+            > 0
+    };
+    let had = [of_the_file, of_the_queue];
+    let mut had = had.iter().flatten().peekable();
+    had.peek().is_none() || !had.all(has)
 }
 
 /// The changes that lost their numbers on a machine since somebody looked.
@@ -97,13 +103,27 @@ pub fn version_of(folder: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// The budget file that a machine shows, and its last version. An `offline.db` is there only while it is shown.
-pub fn shown_by(folder: &Path) -> (&'static str, u64) {
+/// Whether a copy had a later version than its `kanz.db` has, as when somebody put an older one there.
+pub fn had_more_than_its_file(folder: &Path) -> bool {
+    let sql = open_reader(&folder.join("queue.db")).unwrap();
+    let last = "SELECT max(coalesce((SELECT max(based_on) FROM queue WHERE state IN ('queued', 'sent')), 0),
+             coalesce((SELECT version FROM machine), 0))";
+    let last: i64 = sql.query_row(last, [], |row| row.get(0)).unwrap();
+    u64::try_from(last).unwrap() > version_of(folder)
+}
+
+/// The budget file that a machine shows, its last version, and which file of that name it is. An `offline.db`
+/// is there only while it is shown, and each one begins with the same versions.
+pub fn shown_by(folder: &Path) -> (&'static str, u64, u64) {
     let budget = folder.join("kanz.db");
+    let which = |file| std::fs::metadata(folder.join(file)).map_or(0, |one| one.ino());
     let more = has(&offline_file(&budget)).map(|(_, more)| more);
     match more {
-        Some(more) => (OFFLINE_FILE, more.version.unwrap_or(0)),
-        None => ("kanz.db", version_of(folder)),
+        Some(more) => {
+            let version = more.version.unwrap_or(0);
+            (OFFLINE_FILE, version, which(OFFLINE_FILE))
+        }
+        None => ("kanz.db", version_of(folder), which("kanz.db")),
     }
 }
 
@@ -155,6 +175,8 @@ pub struct Ended {
     pub key: String,
     pub who: usize,
     pub why: Why,
+    /// What the refusal said, if it was one.
+    code: Option<Code>,
     /// The version it was made on.
     based_on: u64,
     made_on: String,
@@ -180,7 +202,8 @@ pub struct Ended {
     is_on_an_older_file: bool,
     /// The numbers in the budget for the temporary ones that it does not have.
     numbers: BTreeMap<Id, Id>,
-    /// Whether it is about something that is in no budget and that nothing in the queue is going to make.
+    /// Whether it is about something that is in no budget and that nothing in the queue is going to make, or may
+    /// make once a person has chosen.
     is_about_nothing: bool,
     /// Those that it waits for and does not need, as far as somebody else can see.
     waits_for_nothing: Vec<i64>,
@@ -350,14 +373,42 @@ impl Ended {
         known: &mut BTreeSet<End>,
         fronts: &BTreeMap<String, Front>,
     ) -> Vec<Self> {
+        let ended = "state = 'conflict' OR (state = 'saved' AND version IS NULL)";
+        Self::rows(from, file, who, ended, |one| known.insert(one), fronts)
+    }
+
+    /// The rows that wait, each as if it had nothing to do in the budget in `file`.
+    pub fn waiting(
+        from: &Path,
+        file: &str,
+        who: usize,
+        is_it: impl FnMut(End) -> bool,
+    ) -> Vec<Self> {
+        Self::rows(
+            from,
+            file,
+            who,
+            "state IN ('queued', 'sent')",
+            is_it,
+            &BTreeMap::new(),
+        )
+    }
+
+    fn rows(
+        from: &Path,
+        file: &str,
+        who: usize,
+        which: &str,
+        mut is_it: impl FnMut(End) -> bool,
+        fronts: &BTreeMap<String, Front>,
+    ) -> Vec<Self> {
         let sql = open_reader(&from.join("queue.db")).unwrap();
         let own = "SELECT key FROM queue WHERE state IN ('sent', 'saved')";
         let mut own = sql.prepare(own).unwrap();
         let own = own.query_map([], |row| row.get(0)).unwrap();
         let own: BTreeSet<String> = own.map(Result::unwrap).collect();
-        let says = "SELECT id, key, why, based_on, made_on, input, touches, made_at FROM queue
-             WHERE state = 'conflict' OR (state = 'saved' AND version IS NULL)";
-        let mut rows = sql.prepare(says).unwrap();
+        let says = "SELECT id, key, why, based_on, made_on, input, touches, made_at, problem FROM queue WHERE";
+        let mut rows = sql.prepare(&format!("{says} {which}")).unwrap();
         let rows = rows.query_map([], |row| {
             let (why, input): (Option<String>, Option<String>) = (row.get(2)?, row.get(5)?);
             let (based_on, touches): (i64, String) = (row.get(3)?, row.get(6)?);
@@ -367,6 +418,8 @@ impl Ended {
                 _ => (Vec::new(), false),
             };
             let input = input.map(|text| serde_json::from_str(&text).unwrap());
+            let refused: Option<String> = row.get(8)?;
+            let refused: Option<Problem> = refused.map(|text| serde_json::from_str(&text).unwrap());
             let mut touches: Vec<Vec<Value>> = serde_json::from_str(&touches).unwrap();
             touches.retain(|one| one.last() == Some(&json!("replaces")));
             let (id, key): (i64, String) = (row.get(0)?, row.get(1)?);
@@ -379,6 +432,7 @@ impl Ended {
                     key,
                     who,
                     why,
+                    code: refused.map(|problem| problem.code),
                     based_on: u64::try_from(based_on).unwrap(),
                     made_on: row.get(4)?,
                     replaces: BTreeSet::new(),
@@ -399,7 +453,7 @@ impl Ended {
         });
         let mut new = Vec::new();
         for (id, one, touches) in rows.unwrap().map(Result::unwrap) {
-            if known.insert((one.key.clone(), id, one.why)) {
+            if is_it((one.key.clone(), id, one.why)) {
                 let one = Self {
                     budget: copied(&from.join(file)),
                     is_on_an_older_file: version_of(from) < one.based_on,
@@ -432,7 +486,7 @@ impl Ended {
         }
         let (_, here) = has(&budget).unwrap_or_default();
         let is_made = "SELECT 1 FROM numbers n JOIN queue q ON q.key = n.key WHERE n.temporary = ?1
-             AND (q.state IN ('queued', 'sent') OR q.version IS NOT NULL)";
+             AND (q.state IN ('queued', 'sent', 'conflict') OR q.version IS NOT NULL)";
         let is_made = |number: &Id| queue.prepare(is_made).unwrap().exists([number]).unwrap();
         let mut left = temporary(&self.input);
         left.retain(|number| !here.made.contains_key(number));
@@ -450,8 +504,11 @@ impl Ended {
         code: Code,
         before: u64,
     ) -> Option<Self> {
-        let (based_on, made_at) = (body["based_on"].as_u64()?, body["made_at"].as_i64()?);
+        // A copy says both of every change (R19, R26).
+        let (based_on, made_at) = (body["based_on"].as_u64(), body["made_at"].as_i64());
+        let (based_on, made_at) = (based_on.unwrap(), made_at.unwrap());
         if version_of(from) != before {
+            holds_nothing("a main server had another version by the time that it was looked at");
             return None;
         }
         Some(Self {
@@ -464,6 +521,7 @@ impl Ended {
                 Code::NothingToDo => Why::NothingToDo,
                 _ => Why::Refused,
             },
+            code: Some(code),
             based_on,
             made_on: body["made_on"].as_str().unwrap_or_default().to_owned(),
             input: body.clone(),
@@ -483,9 +541,9 @@ impl Ended {
         })
     }
 
-    /// What somebody was told at once: that there is nothing to do in the budget that is shown. Nothing when that
-    /// cannot be read.
-    pub fn at_once(from: &Path, who: usize, now: Now, asked: &Asked) -> Option<Self> {
+    /// What somebody was told at once of the budget that is shown: that there is nothing to do, or why it cannot
+    /// be done. Nothing when that budget cannot be read.
+    pub fn at_once(from: &Path, who: usize, now: Now, asked: &Asked, code: Code) -> Option<Self> {
         let budget = folder();
         let to = budget.path().join("kanz.db");
         kanz_store::copy_file(&from.join(shown_by(from).0), &to).ok()?;
@@ -493,7 +551,11 @@ impl Ended {
         Some(Self {
             key: asked.full.clone(),
             who,
-            why: Why::NothingToDo,
+            why: match code {
+                Code::NothingToDo => Why::NothingToDo,
+                _ => Why::Refused,
+            },
+            code: Some(code),
             based_on: 0,
             made_on: now.today.to_string(),
             input: Value::Null,
@@ -557,6 +619,18 @@ impl Ended {
         commands.call(asked.name, input, Caller::OWNER)
     }
 
+    /// The budget says no as well. It may do so for another reason, and then the first one is not held.
+    fn is_said_too(&self, code: Code) {
+        let said = match self.why {
+            Why::NothingToDo => Some(Code::NothingToDo),
+            _ => self.code,
+        };
+        if said != Some(code) {
+            let said = said.map_or("nothing".to_owned(), |said| format!("{said:?}"));
+            holds_nothing(format!("it was {said}, and the budget says {code:?}"));
+        }
+    }
+
     /// The records that it would replace. What it only adds to is in nobody's way (R23).
     fn would_replace(&self, asked: &Asked) -> BTreeSet<String> {
         let Ok(done) = self.would(asked) else {
@@ -608,7 +682,13 @@ impl Ended {
                 let has = match instead(asked, &self.numbers, &sql, month) {
                     Some(has) => has?,
                     // It is not known here, so the budget is asked once more.
-                    None => self.would(asked).ok()?["did"].to_string(),
+                    None => match self.would(asked) {
+                        Ok(done) => done["did"].to_string(),
+                        Err(problem) => {
+                            self.is_said_too(problem.code);
+                            return None;
+                        }
+                    },
                 };
                 Some(format!("had something to do: {has}"))
             }
@@ -667,11 +747,17 @@ impl Ended {
                     )
                 })
             }
-            Why::Refused if self.is_of_a_wrong_day() => None,
-            Why::Refused => {
-                let done = self.would(asked).ok()?;
-                Some(format!("was refused, and could be done: {}", done["did"]))
+            Why::Refused if self.is_of_a_wrong_day() => {
+                holds_nothing("a change of a wrong day was refused");
+                None
             }
+            Why::Refused => match self.would(asked) {
+                Ok(done) => Some(format!("was refused, and could be done: {}", done["did"])),
+                Err(problem) => {
+                    self.is_said_too(problem.code);
+                    None
+                }
+            },
             Why::Waits if self.waits_for_nothing.is_empty() => None,
             Why::Waits => Some(format!(
                 "waits for {:?}, and does not need them",

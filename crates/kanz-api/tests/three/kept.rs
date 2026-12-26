@@ -3,7 +3,6 @@
 use crate::runs::{How, alone};
 use crate::steps::Waits::{Beside, ToTheEnd};
 use crate::steps::{Fate, Kind, Loss, MAIN, OTHER, Step, Way};
-use crate::world::LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER;
 
 /// Goes through some steps and says what went wrong, with all that happened. Gives what happened.
 fn holds(steps: Vec<Step>) -> String {
@@ -272,9 +271,6 @@ fn what_waits_stays_when_its_machine_joins_again() {
 /// R13: the log has what was asked in the words of the main server, and the caller asks again in their own.
 #[test]
 fn a_retry_gets_its_answer_from_the_log_alone() {
-    if LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER {
-        return;
-    }
     let again = Step::Again {
         before: 1,
         waits: ToTheEnd,
@@ -348,4 +344,62 @@ fn a_copy_with_a_wrong_clock_plans_on_the_day_of_its_main_server() {
         write(1, "fund_targets", &[], None),
     ]);
     assert!(trace.contains("w1: NothingToDo"), "{trace}");
+}
+
+/// A copy that is alone goes on while it joins another budget. What is queued by then leaves with the budget that
+/// was here, and whoever joined is told where the list is.
+#[test]
+fn a_list_is_named_that_began_while_its_machine_joined() {
+    let trace = holds(vec![
+        connect(1, OTHER),
+        Step::Revoke { on: 1 },
+        Step::Wait(1000),
+        // It has nothing to do. From here on an `offline.db` is shown, and nothing waits.
+        write(1, "set_note", &[148, 150, 27, 118, 101, 219, 176, 27], None),
+        Step::Fault {
+            on: 1,
+            kind: Kind::File,
+            fate: Fate::Slow(200),
+        },
+        Step::Connect {
+            on: 1,
+            to: MAIN,
+            replace: true,
+            beside: true,
+        },
+        Step::Wait(100),
+        write(1, "set_note", &[], None),
+    ]);
+    assert!(trace.contains("w0: NothingToDo"), "{trace}");
+    let queued = trace.find("w1: Queued").expect(&trace);
+    let joined = trace.rfind("one joins main: Some((200, Null))").unwrap();
+    assert!(queued < joined, "{trace}");
+}
+
+/// The copy has an older file, and what waits was made on a version that the main server took back since.
+#[test]
+fn what_was_made_on_a_replaced_history_is_not_sent_on_an_older_file() {
+    let puts = |on, rolls: &[u8]| write(on, "set_category", rolls, Some(0));
+    let way = |way| Step::Way { on: 2, way };
+    holds(vec![
+        Step::BackUp { who: MAIN },
+        write(MAIN, "assign", &[], None),
+        Step::Wait(700),
+        way(Way::Down),
+        puts(
+            2,
+            &[
+                67, 186, 67, 208, 197, 197, 14, 56, 213, 78, 6, 245, 13, 46, 46, 49,
+            ],
+        ),
+        restore(MAIN),
+        loses(2, Loss::Older),
+        puts(
+            MAIN,
+            &[
+                30, 8, 136, 143, 210, 26, 118, 252, 2, 159, 9, 80, 194, 250, 57, 17,
+            ],
+        ),
+        way(Way::Open),
+    ]);
 }

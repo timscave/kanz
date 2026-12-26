@@ -24,7 +24,7 @@ use crate::events::{Heard, Said};
 use crate::join::{self, Way, compare, count, says};
 use crate::sending::{self, Writer, Writes};
 use crate::states::{Do, Event, Machine, Reason, Side, State, Unfit};
-use crate::view::{Shown, view};
+use crate::view::{OldIs, Shown, view};
 use crate::{Server, device};
 
 /// How long after a short cut it says hello, and says it again when nobody answered.
@@ -58,8 +58,8 @@ pub(crate) enum Order {
     Now(oneshot::Sender<()>),
     /// Something changed about this machine that the task did not do.
     Look,
-    /// Whether the computer at this address is a main server of the same budget, as new as this one.
-    AreTwo(Option<String>),
+    /// What a person has to know of the main server that this one took the place of.
+    OldIs(Option<OldIs>),
     /// A change was made here, on an `offline.db`.
     Made,
     /// One is in the queue, and not in the `offline.db`.
@@ -131,6 +131,8 @@ pub(crate) struct There {
     path: PathBuf,
     /// The last version here.
     last: Option<Last>,
+    /// The last one that this machine had. Later than that when the budget file is older (R10).
+    known: Option<Last>,
 }
 
 impl There {
@@ -142,6 +144,7 @@ impl There {
         crate::client::Says {
             budget: Some((self.hello.budget.clone(), self.hello.replaced)),
             name: Some(self.name.clone()),
+            joins: false,
         }
     }
 }
@@ -219,8 +222,8 @@ pub(crate) struct Follower<S> {
     waiting: Vec<oneshot::Sender<()>>,
     /// Those who kept a change that was set aside.
     choosing: Vec<oneshot::Sender<()>>,
-    /// Where another main server of the same budget is, on a main server.
-    two: Option<String>,
+    /// What a person has to know of the main server that this one took the place of.
+    old: Option<OldIs>,
     /// What was told last.
     pub(crate) told: Option<SyncView>,
     /// How long the computer has slept since it was started.
@@ -302,7 +305,7 @@ async fn greet<S: Server>(
     let hello = async {
         let main = &holds.follows.as_ref().ok_or(Trouble::Silent)?.main;
         client(around, main)?
-            .hello(&says(&holds), holds.last.as_ref())
+            .hello(&says(&holds), holds.last_known().as_ref())
             .await
     };
     let hello = timeout(patience, hello)
@@ -359,7 +362,7 @@ impl<S: Server> Follower<S> {
             seen,
             waiting: Vec::new(),
             choosing: Vec::new(),
-            two: None,
+            old: None,
             told: None,
             slept,
             stopped,
@@ -525,7 +528,7 @@ impl<S: Server> Follower<S> {
             downloads: matches!(self.doing, Doing::Download(_)),
             kanz: self.kanz.clone(),
             sending: self.writes.sending(),
-            two: self.two.clone(),
+            old: self.old.clone(),
         };
         let is_trying = self.is_trying();
         self.is_known |= !is_trying;
@@ -638,7 +641,7 @@ impl<S: Server> Follower<S> {
                 self.waiting.push(answer);
             }
             Order::Look => self.told = None,
-            Order::AreTwo(two) => self.two = two,
+            Order::OldIs(old) => self.old = old,
             Order::Made => {
                 self.told = None;
                 self.raise(Event::Write).await;
@@ -830,6 +833,7 @@ impl<S: Server> Follower<S> {
             &holds,
             self.broken.filter(|_| is_broken && !was_asked),
         );
+        let known = holds.last_known();
         let main = holds.follows.map(|follows| follows.main);
         let there = main.and_then(|main| {
             let client = client(self.server.around(), &main).ok()?;
@@ -865,16 +869,18 @@ impl<S: Server> Follower<S> {
             said: self.heard,
             path: greeted.path,
             last: holds.last,
+            known,
         });
         self.raise(event).await;
     }
 
     fn open_the_log(&mut self) {
         let Some(there) = &self.there else { return };
-        let (client, says, last) = (there.client.clone(), there.says(), there.last.clone());
-        self.doing = Doing::Opening(Box::pin(
-            async move { client.log(&says, last.as_ref()).await },
-        ));
+        let (client, says) = (there.client.clone(), there.says());
+        let (last, known) = (there.last.clone(), there.known.clone());
+        self.doing = Doing::Opening(Box::pin(async move {
+            client.log(&says, last.as_ref(), known.as_ref()).await
+        }));
     }
 
     /// Nothing when it was started.
@@ -899,7 +905,7 @@ impl<S: Server> Follower<S> {
             Expected {
                 budget: there.hello.budget.clone(),
                 count: there.hello.replaced,
-                last: there.last.clone(),
+                last: there.known.clone(),
             },
             self.alone.clone(),
         )));
@@ -963,6 +969,7 @@ impl<S: Server> Follower<S> {
             (self.is_unknown, self.machine) = (true, Machine::main());
             return;
         };
+        there.known = holds.last_known();
         there.last = holds.last;
         there.joined = holds.joined.clone().unwrap_or_default();
         self.joined = holds.joined;
@@ -1161,9 +1168,27 @@ impl<S: Server> Follower<S> {
             if !has_room {
                 return Err(join::full_here());
             }
-            let hello = client.hello(&says(&holds), holds.last.as_ref()).await;
-            let hello = hello.map_err(join::no_hello)?;
-            let of_another = match compare(&hello, &holds, &contents, input.replace)? {
+            let last = holds.last_known();
+            let mut asks = says(&holds);
+            if join::is_a_main_server(&holds) {
+                // A higher count would stop the other one, before anybody chose between the two.
+                asks.budget = None;
+            }
+            let hello = client.hello(&asks, last.as_ref()).await;
+            let mut hello = hello.map_err(join::no_hello)?;
+            let mut way = compare(&hello, &holds, &contents, input.replace)?;
+            let is_the_same = holds.standing.budget.as_deref() == Some(&*hello.budget);
+            if is_the_same && join::count(&holds) > hello.replaced {
+                // The other one stays, so it goes above the count here.
+                asks = crate::client::Says {
+                    joins: true,
+                    ..says(&holds)
+                };
+                let above = client.hello(&asks, last.as_ref()).await;
+                hello = above.map_err(join::no_hello)?;
+                way = compare(&hello, &holds, &contents, input.replace)?;
+            }
+            let of_another = match way {
                 Way::Stays => {
                     let follows = Follows {
                         main: main.clone(),
@@ -1183,11 +1208,12 @@ impl<S: Server> Follower<S> {
             let asks = crate::client::Says {
                 budget: Some((hello.budget.clone(), hello.replaced)),
                 name: None,
+                joins: false,
             };
             let expected = Expected {
                 budget: hello.budget,
                 count: hello.replaced,
-                last: holds.last.clone().filter(|_| !of_another),
+                last: last.filter(|_| !of_another),
             };
             let coming = download(client, asks, path, expected, self.alone.clone()).await;
             let coming = coming.map_err(join::not_come)?;
@@ -1310,6 +1336,7 @@ mod tests {
                 history: "h".into(),
                 replaced: 2,
                 seen: 2,
+                heard: 2,
                 is_copy: true,
             },
             follows: None,
@@ -1456,6 +1483,7 @@ mod tests {
             said: follower.heard,
             path: "kanz.db".into(),
             last: None,
+            known: None,
         });
         follower
     }

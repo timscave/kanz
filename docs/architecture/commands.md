@@ -214,7 +214,14 @@ of each write, and the record of the log. `docs/data-format.json` has a hash for
    gets the name of the operation and its exact input, and gives back both. It answers nothing for an
    input that means nothing any more, and a person is told of that one. One that nothing changes for is
    given back as it is. A step that was in a release is never changed.
-3. Run `KANZ_WRITE=1 cargo test -p kanz-commands --test data_format`. It writes the file only when the
+3. Make `CONVERTED` in `crates/kanz/tests/updated.rs` a change whose input the new step changes, in the words
+   of the version before. `scripts/between-versions.sh` has it wait while two computers are updated. A
+   change that the step leaves as it is says nothing of the step.
+4. When a kind of record gets another name, have `read_touches` in `crates/kanz-store/src/touches.rs` read
+   the old one too. It leaves out a kind that it does not know, and then nobody is told when a waiting
+   change rests on something that others changed. `tests/formats.rs` fails for the queue of a release that
+   has such a kind.
+5. Run `KANZ_WRITE=1 cargo test -p kanz-commands --test data_format`. It writes the file only when the
    number is higher.
 
 Another comment, another order and another name of a type need nothing.

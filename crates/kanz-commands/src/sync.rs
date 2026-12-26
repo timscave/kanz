@@ -94,8 +94,10 @@ pub enum SyncReason {
     OtherFormat,
     /// The main server is another one now, or has another history.
     Replaced,
-    /// Two computers are a main server of the same budget, and neither is newer than the other.
+    /// Two computers are a main server of the same budget, and a person has to say which one stays.
     TwoMainServers,
+    /// The main server that this one took the place of does not take its token any more, so nobody can tell it.
+    OldMainServerRefuses,
     /// One of the two has no room on its disk.
     DiskFull,
     /// The budget of the main server does not add up.
@@ -134,7 +136,7 @@ pub struct SyncView {
     /// Nothing on a main server.
     pub state: Option<SyncState>,
     /// Why a person has to do something. A main server has one when another machine took its place, or is
-    /// one too.
+    /// one too or may be.
     pub reason: Option<SyncReason>,
     /// The state in a sentence.
     pub text: String,

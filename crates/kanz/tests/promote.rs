@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use common::copying::{Main, beside, cut, times, with_a_copy};
 use common::{Kanz, Serving, again, port, wait};
+use kanz_relay::{Does, Rule};
 use kanz_store::{STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, STEPS_OF_A_PROMOTION, open_reader};
 use serde_json::{Value, json};
 
@@ -150,6 +151,39 @@ fn it_says_what_is_lost_and_waits_for_a_yes() {
     assert_eq!(said["old"], "not_told_yet");
     assert_eq!(counts(&copy), before);
     assert_eq!(before, (1, 1, true));
+}
+
+/// Whatever answers is no lost main server, also when it is busy or does not take the token any more. One yes is
+/// not enough then.
+#[test]
+fn it_says_when_it_answers_and_is_of_no_use() {
+    let (main, copy, relay) = with_a_copy();
+    let asks = |what: &str| {
+        let asked = refusal(&copy, &["promote", "--yes"]);
+        assert_eq!(asked["about"]["main"]["answers"], true, "{asked}");
+        let message = asked["message"].as_str().unwrap();
+        assert!(message.contains(what), "{message}");
+        let next = asked["next"].as_str().unwrap();
+        assert!(next.contains("--even-if-it-answers"), "{next}");
+    };
+    for status in ["HTTP/1.1 503 No", "HTTP/1.1 500 No"] {
+        let fails = Does::Says("HTTP/1.1 200 OK", status);
+        relay.set([Rule::always("/v1/copy/hello", fails)]);
+        asks(
+            " answers, and not as a main server does, so nobody knows what it has that is not here.",
+        );
+    }
+    relay.set([]);
+    let devices = main.kanz.ask(&["devices", "list"]);
+    let device = devices[0]["id"].to_string();
+    main.kanz.ask(&["devices", "revoke", &device]);
+    asks(
+        " answers, and does not take this computer any more. So nobody knows what it has that is not here, and \
+         it cannot be told. It may go on as a main server until you connect it to this one or turn it off.",
+    );
+    assert_eq!(counts(&copy), (0, 0, false));
+    let did = copy.ask(&["promote", "--yes", "--even-if-it-answers"]);
+    assert_eq!(did["old"], "refuses", "{did}");
 }
 
 /// R10: `queue.db` knows of what came before `kanz.db` has it on the disk. After a power cut in between this

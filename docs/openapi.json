@@ -5306,7 +5306,12 @@
           },
           {
             "const": "two_main_servers",
-            "description": "Two computers are a main server of the same budget, and neither is newer than the other.",
+            "description": "Two computers are a main server of the same budget, and a person has to say which one stays.",
+            "type": "string"
+          },
+          {
+            "const": "old_main_server_refuses",
+            "description": "The main server that this one took the place of does not take its token any more, so nobody can tell it.",
             "type": "string"
           },
           {
@@ -5392,7 +5397,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why a person has to do something. A main server has one when another machine took its place, or is\none too."
+            "description": "Why a person has to do something. A main server has one when another machine took its place, or is\none too or may be."
           },
           "role": {
             "$ref": "#/components/schemas/Role"

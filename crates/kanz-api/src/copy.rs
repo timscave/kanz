@@ -39,6 +39,9 @@ const REPLACED: &str = "kanz-replaced";
 /// The version a file is at.
 const VERSION: &str = "kanz-version";
 
+/// Whether a person makes the main server that asks a copy of this one.
+const JOINS: &str = "kanz-joins";
+
 /// The name of the machine that follows the log.
 const NAME: &str = "kanz-name";
 
@@ -86,6 +89,8 @@ fn says(headers: &HeaderMap) -> Result<CopySays, Problem> {
         budget: header(headers, BUDGET)?.map(str::to_owned),
         format: number(headers, FORMAT)?,
         replaced: number(headers, REPLACED)?,
+        // Only hello is of one that joins.
+        joins: false,
     })
 }
 
@@ -96,6 +101,7 @@ fn says_at_least(headers: &HeaderMap) -> CopySays {
         budget: header(headers, BUDGET).ok().flatten().map(str::to_owned),
         format: number(FORMAT),
         replaced: number(REPLACED),
+        joins: number(JOINS) == Some(1),
     }
 }
 
@@ -323,7 +329,8 @@ impl Follows {
     }
 }
 
-/// `GET /v1/copy/log?after=849&stamp=9d41…`
+/// `GET /v1/copy/log?after=849&stamp=9d41…`, and `&known=851&known_stamp=77b0…` from a copy whose budget file
+/// is older than what it had.
 pub(crate) async fn log(
     Extract(state): Extract<State>,
     Extension(taken): Extension<Taken>,
@@ -334,6 +341,7 @@ pub(crate) async fn log(
     let query = query.as_deref();
     let after = field(query, "after")
         .ok_or_else(|| Problem::invalid("Say after which version, with after and stamp."))?;
+    let known = last(field(query, "known"), field(query, "known_stamp"))?;
     let last = last(Some(after), field(query, "stamp"))?;
     let version = last.as_ref().map_or(0, |last| last.version);
     // Before anything is looked at, so that nothing falls between the two.
@@ -351,7 +359,7 @@ pub(crate) async fn log(
         },
     };
     taken
-        .run(move |commands| commands.may_follow(last.as_ref(), name.as_deref()))
+        .run(move |commands| commands.may_follow(last.as_ref(), known.as_ref(), name.as_deref()))
         .await?;
     let events = futures_util::stream::unfold(follows, Follows::next);
     Ok(Sse::new(events)

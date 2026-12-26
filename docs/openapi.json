@@ -995,6 +995,11 @@
             "type": "string"
           },
           {
+            "const": "no_budget",
+            "description": "For a copy: its budget is not on this machine yet. It comes from the main server.",
+            "type": "string"
+          },
+          {
             "const": "internal",
             "description": "A fault in Kanz.",
             "type": "string"
@@ -4819,7 +4824,7 @@
             "type": "string"
           },
           "file_version": {
-            "description": "Of the file's tables.",
+            "description": "Of the file's tables. 0 while the budget is not here yet.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"

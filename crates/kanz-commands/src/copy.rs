@@ -4,7 +4,9 @@
 
 use kanz_core::Date;
 use kanz_ops::{Code, Problem};
-use kanz_store::{FILE_VERSION, Logged, Standing, ToSend, has_room, log, to_send, whole_after};
+use kanz_store::{
+    FILE_VERSION, Last, Logged, Standing, ToSend, has_room, log, to_send, whole_after,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::held;
@@ -23,7 +25,7 @@ pub const DATA_FORMAT: i64 = 1;
 const MOST_ABOVE: i64 = 1000;
 
 /// What has to be free for a main server to say that it can take changes.
-const ROOM: u64 = 1 << 20;
+pub const ROOM: u64 = 1 << 20;
 
 /// What a copy says of itself with each request. Nothing where it said nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -61,13 +63,6 @@ pub struct Hello {
     pub today: Date,
 }
 
-/// The last version a copy has, and its stamp.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Last {
-    pub version: u64,
-    pub stamp: String,
-}
-
 /// The next of the log, as much as goes into one page.
 #[derive(Debug)]
 pub enum LogPart {
@@ -91,7 +86,8 @@ fn replaced() -> Problem {
 }
 
 impl Commands {
-    fn standing(&self) -> Result<Standing, Problem> {
+    /// What `queue.db` says of this machine now.
+    pub fn standing(&self) -> Result<Standing, Problem> {
         self.machine().standing().map_err(problem)
     }
 
@@ -110,6 +106,7 @@ impl Commands {
             return Ok(());
         }
         machine.heard_of(count).map_err(problem)?;
+        self.read_role(&machine)?;
         if is_main(&before) {
             told();
         }

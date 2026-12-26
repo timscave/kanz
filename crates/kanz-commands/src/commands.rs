@@ -9,8 +9,8 @@ use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
 use kanz_store::log::{self, ApplicationHead, Words};
 use kanz_store::{
     Act, ApplicationKind, Applied, Asked, BUDGET_FILE, ChangeHead, Connected, Entry, How, Keyed,
-    Machine, Made, Numbers, Outcome, Store, StoreError, device_hashes, find_connection,
-    is_connected, open_here, open_reader,
+    Machine, Made, Numbers, Outcome, Standing, Store, StoreError, device_hashes, find_connection,
+    is_connected, open_here, open_reader, twice,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -160,14 +160,20 @@ pub struct Commands {
     history: String,
     /// Which budget it is. A copy of the file has the same.
     identity: String,
-    clock: Clock,
+    clock: Arc<Clock>,
     limits: RwLock<Limits>,
     /// Before the store, so that it is the last to close: SQLite then moves its log into the file.
     readers: Mutex<Vec<Connection>>,
-    store: Mutex<Store>,
+    pub(crate) store: Mutex<Store>,
     /// What belongs to this machine: the connected apps and the admin log. Whichever budget is
     /// open, it is the one beside it (R3).
-    machine: Mutex<Machine>,
+    pub(crate) machine: Mutex<Machine>,
+    /// What the machine is, as `queue.db` says it. It is kept here, since another program may hold up
+    /// that file and each write asks.
+    role: RwLock<Role>,
+    /// Why nothing of the budget can be asked, on a copy whose budget still has to come (R4). Nothing
+    /// where it is here.
+    pub(crate) missing: Option<RwLock<Problem>>,
     /// The latest version, for reads while a write runs.
     latest: RwLock<Latest>,
     /// What History is searched by.
@@ -178,7 +184,8 @@ pub struct Commands {
     /// The hash of the token of each device, and its number: all that is needed to say no to somebody
     /// on the network. Who is let in is always looked up in the file.
     devices: RwLock<HashMap<String, Id>>,
-    /// The day interest was last looked at.
+    /// The day interest was last looked at. Whoever has the budget may take this, and never the other
+    /// way round: each would wait for the other one.
     looked: Mutex<Option<Date>>,
     /// One backup is made at a time.
     pub(crate) backing_up: Mutex<()>,
@@ -227,22 +234,120 @@ fn to_value(answer: &impl Serialize) -> Result<Value, Problem> {
     serde_json::to_value(answer).map_err(|error| Problem::new(Code::Internal, error.to_string()))
 }
 
+/// What a machine is to the others that have its budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    Main,
+    /// It was the main server until another machine took its place (R41).
+    Replaced,
+    /// Nothing but the log of its main server changes the budget (R1).
+    Copy,
+}
+
+impl Role {
+    pub(crate) fn of(standing: &Standing) -> Self {
+        if standing.is_copy {
+            Self::Copy
+        } else if standing.was_replaced() {
+            Self::Replaced
+        } else {
+            Self::Main
+        }
+    }
+}
+
+/// What it takes to open the budget of this machine once more.
+#[derive(Clone, Debug)]
+pub struct Again {
+    pub path: PathBuf,
+    pub clock: Arc<Clock>,
+    limits: Limits,
+}
+
+/// What belongs to the machine, while its budget is closed.
+pub struct Closed {
+    pub machine: Machine,
+    pub again: Again,
+}
+
+/// A budget that could not be opened, and what it takes to try once more.
+#[derive(Debug)]
+pub struct Unopened {
+    pub problem: Problem,
+    pub again: Again,
+}
+
+impl Again {
+    pub fn open(self) -> Result<Commands, Box<Unopened>> {
+        Commands::open(&self.path, Arc::clone(&self.clock), self.limits).map_err(|problem| {
+            Box::new(Unopened {
+                problem,
+                again: self,
+            })
+        })
+    }
+}
+
+impl Closed {
+    /// Opens the budget that is there now.
+    pub fn open(self) -> Result<Commands, Box<Unopened>> {
+        // Nobody else may have `queue.db` while it is looked at whether something is left to do.
+        drop(self.machine);
+        self.again.open()
+    }
+}
+
 impl Commands {
     /// Opens the budget file of this machine and its `queue.db`, and makes them when there are none.
-    pub fn open(path: &Path, clock: Clock, limits: Limits) -> Result<Self, Problem> {
+    /// A copy whose budget is lost is served without one, until it comes.
+    pub fn open(
+        path: &Path,
+        clock: impl Into<Arc<Clock>>,
+        limits: Limits,
+    ) -> Result<Self, Problem> {
+        let clock = clock.into();
         let (machine, store) = open_here(path, &clock.now().name()).map_err(problem)?;
+        let standing = machine.standing().map_err(problem)?;
+        let read = |store: Store| {
+            let read = twice(|| {
+                let sql = store.connection();
+                Ok((Register::load(sql)?, Words::load(sql)?))
+            });
+            match read {
+                Ok((register, words)) => Ok(Some((store, register, words))),
+                // Its main server has the right one (R4).
+                Err(error) if standing.is_copy && error.is_damage() => Ok(None),
+                Err(error) => Err(error),
+            }
+        };
+        let read = store.map_or(Ok(None), read).map_err(problem)?;
+        let missing = read.is_none().then(|| RwLock::new(crate::not_here(None)));
+        let (store, register, words) = match read {
+            Some(read) => read,
+            None => (
+                Store::nowhere().map_err(problem)?,
+                Register::default(),
+                Words::default(),
+            ),
+        };
+        let identity = match &missing {
+            Some(_) => standing.budget.clone().unwrap_or_default(),
+            None => store.identity().to_owned(),
+        };
         let opened = Self {
             path: path.to_owned(),
-            history: machine.standing().map_err(problem)?.history,
-            identity: store.identity().to_owned(),
+            role: RwLock::new(Role::of(&standing)),
+            history: standing.history,
+            identity,
+            missing,
             clock,
             limits: RwLock::new(limits),
             latest: RwLock::new(Latest {
                 budget: store.budget(),
-                register: Arc::new(Register::load(store.connection()).map_err(problem)?),
+                register: Arc::new(register),
                 began: 0,
             }),
-            words: Mutex::new(Words::load(store.connection()).map_err(problem)?),
+            words: Mutex::new(words),
             store: Mutex::new(store),
             machine: Mutex::new(machine),
             readers: Mutex::new(Vec::new()),
@@ -253,8 +358,62 @@ impl Commands {
             backing_up: Mutex::new(()),
             sending: Mutex::new(()),
         };
-        opened.read_devices()?;
+        opened.read_machine()?;
         Ok(opened)
+    }
+
+    /// What it takes to open the budget here once more.
+    pub fn to_open_again(&self) -> Again {
+        Again {
+            path: self.path.clone(),
+            clock: Arc::clone(&self.clock),
+            limits: self.limits(),
+        }
+    }
+
+    /// Closes the budget, so that another file can take its place.
+    pub fn close(self) -> Closed {
+        let again = self.to_open_again();
+        let Self {
+            readers,
+            store,
+            machine,
+            ..
+        } = self;
+        drop(readers);
+        // Whatever fails, the file is closed. A log that is left of it is kept with it.
+        let _ = store
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+            .close();
+        Closed {
+            machine: machine.into_inner().unwrap_or_else(PoisonError::into_inner),
+            again,
+        }
+    }
+
+    fn role(&self) -> Role {
+        *self.role.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether the budget here is one that follows a main server.
+    pub fn is_copy(&self) -> bool {
+        self.role() == Role::Copy
+    }
+
+    pub(crate) fn set_role(&self, role: Role) {
+        let mut known = self.role.write().unwrap_or_else(PoisonError::into_inner);
+        if std::mem::replace(&mut *known, role) != role {
+            drop(known);
+            // What a main server does by itself is due again, or not any more.
+            *held(&self.looked) = None;
+        }
+    }
+
+    /// Takes over what `queue.db` says of the machine now, after a change of it.
+    pub(crate) fn read_role(&self, machine: &Machine) -> Result<(), Problem> {
+        self.set_role(Role::of(&machine.standing().map_err(problem)?));
+        Ok(())
     }
 
     pub fn path(&self) -> &Path {
@@ -303,6 +462,7 @@ impl Commands {
     /// was let in before that. So the machine is asked again here. One that is revoked a moment later
     /// has this write done before that is answered: see [`Self::cutting`].
     pub(crate) fn store_for(&self, who: Who) -> Result<MutexGuard<'_, Store>, Problem> {
+        self.needs_a_budget()?;
         let store = held(&self.store);
         // The owner has nothing to ask there, and another program may hold up `queue.db`.
         if who.connection().is_some() {
@@ -322,6 +482,12 @@ impl Commands {
                 .next("Nothing was changed."));
         }
         Ok(machine)
+    }
+
+    /// Refuses somebody who was cut off since they were let in, for what is asked of neither the budget
+    /// nor the machine.
+    pub fn is_let_in(&self, who: Who) -> Result<(), Problem> {
+        self.machine_for(who).map(drop)
     }
 
     /// Runs what cuts somebody off with [`Self::cut`], for something that `who` asked. They are out
@@ -359,10 +525,11 @@ impl Commands {
         Ok(true)
     }
 
-    /// Reads who the devices are. They are those of the machine, so a budget that was opened while
-    /// another one was served has to ask again when its turn comes.
-    pub fn read_devices(&self) -> Result<(), Problem> {
+    /// Reads who the devices are and what the machine is. A budget that was opened while another one was
+    /// served has to ask again when its turn comes.
+    pub fn read_machine(&self) -> Result<(), Problem> {
         let machine = self.machine();
+        self.read_role(&machine)?;
         let found = device_hashes(&machine).map_err(problem)?;
         let mut devices = self.devices.write().unwrap_or_else(PoisonError::into_inner);
         *devices = found.into_iter().collect();
@@ -427,6 +594,7 @@ impl Commands {
 
     /// Everything wrong with the books: the file against its log, and the memory against the file.
     pub fn check(&self) -> Result<Vec<String>, Problem> {
+        self.needs_a_budget()?;
         let store = held(&self.store);
         let mut problems = store.check().map_err(problem)?.problems;
         if *self.latest().register != Register::load(store.connection()).map_err(problem)? {
@@ -543,6 +711,7 @@ impl Commands {
         &self,
         read: impl FnOnce(&Reading<'_>) -> Result<T, Problem>,
     ) -> Result<T, Problem> {
+        self.needs_a_budget()?;
         let kept = held(&self.readers).pop();
         let sql = match kept {
             Some(sql) => sql,
@@ -633,6 +802,29 @@ impl Commands {
         }
     }
 
+    /// Refuses a write where the log alone changes the budget, and on a main server that was replaced
+    /// (R41). The changes of a copy come with [#117](https://github.com/timscave/kanz/issues/117).
+    fn may_change(&self, envelope: &Envelope) -> Result<(), Problem> {
+        // R35: a dry run is answered here.
+        if envelope.dry_run {
+            return Ok(());
+        }
+        match self.role() {
+            Role::Main => Ok(()),
+            Role::Replaced => Err(Problem::new(
+                Code::Replaced,
+                "This computer is not the main server any more, so nothing was changed.",
+            )
+            .next(
+                "Make a file with `kanz devices add` on the new main server, and connect with it.",
+            )),
+            Role::Copy => Err(Problem::refused(
+                "This computer has a copy of the budget, so nothing was changed.",
+            )
+            .next("Make the change on the main server. The copy has it a moment later.")),
+        }
+    }
+
     fn write(
         &self,
         history: &str,
@@ -649,6 +841,7 @@ impl Commands {
             return Ok(answer);
         }
         self.is_for_this(history)?;
+        self.may_change(&envelope)?;
         let now = self.clock.now();
         let made = self.made(&store, &envelope, now)?;
         let write = Write {
@@ -849,6 +1042,7 @@ impl Commands {
             return Ok(answer);
         }
         self.is_for_this(history)?;
+        self.may_change(&envelope)?;
         let now = self.clock.now();
         let made = self.made(&store, &envelope, now)?;
         let (named, choice) = if undo {
@@ -1000,7 +1194,7 @@ impl Commands {
     }
 
     /// Makes what was written the budget everyone reads, and tells the follower.
-    fn publish(&self, sql: &Connection, applied: Vec<Applied>, did: &str) {
+    pub(crate) fn publish(&self, sql: &Connection, applied: Vec<Applied>, did: &str) {
         for one in applied {
             {
                 let mut latest = self.latest.write().unwrap_or_else(PoisonError::into_inner);
@@ -1033,22 +1227,28 @@ impl Commands {
         }
     }
 
-    /// On a new day, adds the interest that is due. The budget does it itself.
+    /// On a new day, adds the interest that is due. The budget does it itself. On a copy the log
+    /// brings it, and a main server that was replaced adds none either (R41).
     pub fn new_day(&self) -> Result<(), Problem> {
         let now = self.clock.now();
-        let mut looked = held(&self.looked);
-        if *looked == Some(now.today) {
+        let is_done = || self.role() != Role::Main || *held(&self.looked) == Some(now.today);
+        if is_done() {
             return Ok(());
         }
         let mut store = held(&self.store);
+        // It may have become a copy while this waited.
+        if is_done() {
+            return Ok(());
+        }
         while let Some((applied, did)) = add_interest(&mut store, now, now.today)? {
             self.publish(store.connection(), vec![applied], &did);
         }
-        *looked = Some(now.today);
+        *held(&self.looked) = Some(now.today);
         Ok(())
     }
 
     fn change(&self, id: Id) -> Result<ChangeDetail, Problem> {
+        self.needs_a_budget()?;
         let store = held(&self.store);
         let sql = store.connection();
         let head = log::head(sql, id).map_err(problem)?;
@@ -1192,7 +1392,7 @@ fn kept(effect: &Effect) -> Result<String, Problem> {
 }
 
 /// A change in a sentence, by what is done with it.
-fn said(kind: ApplicationKind, did: &str) -> String {
+pub(crate) fn said(kind: ApplicationKind, did: &str) -> String {
     match kind {
         ApplicationKind::Do => did.to_owned(),
         ApplicationKind::Undo => format!("Undone: {did}"),

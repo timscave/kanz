@@ -74,7 +74,7 @@ pub fn problem(error: StoreError) -> Problem {
         StoreError::Decided(error) => Problem::new(
             Code::Internal,
             format!(
-                "The restored backup is to take the place of the budget. That is decided, and the \
+                "Another file is to take the place of the budget here. That is decided, and the \
                  next start of Kanz finishes it. It could not be finished now: {error}."
             ),
         )

@@ -19,8 +19,22 @@ pub const STEPS: [&str; 13] = [
     "the new file is in its place",
 ];
 
-pub(crate) fn step(name: &str) {
-    debug_assert!(STEPS.contains(&name), "{name} is no step");
+/// Those that only a machine comes to that is a copy, or becomes or was one.
+pub const STEPS_OF_A_COPY: [&str; 6] = [
+    "the budget came",
+    "the queue is copied",
+    "the queue is kept",
+    "the machine is a copy",
+    "the machine is no copy",
+    "the last version is in queue.db",
+];
+
+/// The work comes to a step. The crates above this one have some of their own.
+pub fn step(name: &str) {
+    debug_assert!(
+        STEPS.contains(&name) || STEPS_OF_A_COPY.contains(&name),
+        "{name} is no step"
+    );
     #[cfg(debug_assertions)]
     if std::env::var_os("KANZ_END_AT").is_some_and(|at| at == name) {
         std::process::exit(9);

@@ -468,6 +468,41 @@ Whoever was revoked while the write waited gets 401 before any of this, and neve
 addresses the history is taken when the request comes in (`MadeFor` in `src/auth.rs`), before it
 waits for its body, a place or a swap.
 
+### Replacing the file
+
+A swap needs both files open. When another file takes the very name of the one that is served, such as
+a download, there is one pause in which nothing is (`Api::replace`, R4 in [Syncing](sync.md#the-files)).
+
+1. It waits for its turn, as a swap does.
+2. **From here on reads wait too.** The event streams end with `restart`, and the requests that have the
+   file finish. A write that comes now is for the file that was served last (R53): it is refused with
+   `stale` when the next one has another history. So work that takes long, such as a download, is done before the pause and without the
+   file.
+3. The budget is given to the caller whole. `Commands::close` closes it: its `-wal` is in it then, and
+   `queue.db` stays open.
+4. The caller decides it in `queue.db`, puts the new file in its place and opens it
+   (`Machine::replace`, `Closed::open`). When it is refused before that, it opens the old one again.
+5. Whoever waited goes on. The clients that followed come back for the snapshot.
+
+It goes on when the one who asked for it is gone. When no file can be opened after it, the server tries
+again every 20 seconds. Until then nobody can be looked up, so **only the token of the owner is told
+why**. Everybody else gets the same 503, `busy`, and on the network an address waits for it as for the
+refusal of a wrong token, with no line in the admin log. Nothing uses a replacement yet: it is for a
+download and for joining, and for whatever replaces a file later.
+
+**Never wait for a replacement while you have the file:** it waits for you.
+
+### A copy
+
+A machine that follows a main server serves its `kanz.db` like any other. A write is refused there, and
+no interest is added and no daily backup made: the main server does both (R1, R5). Once it leaves its
+main server it does both itself, from that day on. What the log brings is written by
+`Commands::accept`, and goes to the page as a patch like every change.
+
+A copy whose `kanz.db` is lost or damaged has nothing to serve until it comes again. What asks for the
+budget gets a 503 with the code `no_budget` and what to do. What belongs to the machine is answered,
+such as letting an app in, cutting one off, `get_status` with the apps, and the admin log.
+
 ## The file and who may connect
 
 `ADMIN` in `kanz-commands` lists these. They change nothing in the budget, so they are not in History
@@ -543,9 +578,11 @@ the file is replaced.
   for each kind of token, and a budget that was opened before that.
 - `crates/kanz-api/tests/swap.rs`: 1 000 swaps under reads and writes, who waits for a swap, what
   the clients get, the files that stay open, a swap that fails.
-- `crates/kanz-api/tests/opened.rs`: a write that crosses a swap, a restart or a restored backup, its
-  retry, a header that names no file, an undo from an old list. The same at the network address, and
+- `crates/kanz-api/tests/opened.rs`: a write that crosses a swap, a replacement, a restart or a restored
+  backup, its retry, a header that names no file, an undo from an old list. The same at the network address, and
   that nobody without a token learns which file is served.
+- `crates/kanz-api/src/file.rs`: who waits for a replacement, one that is refused, one that ends in the
+  middle, and a file that cannot be opened after it.
 - `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample. On the machine
   this was written on, reads take 0.1 to 3.7 ms, writes 1 to 2.3 ms, a six-month report 0.9 ms, the
   snapshot 4.8 ms, opening the file 150 ms and changing to another file 2.8 ms.

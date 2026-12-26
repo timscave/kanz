@@ -72,6 +72,11 @@ impl Tries {
     /// Notes one, and says how long its answer waits.
     pub(crate) fn wrong(&mut self, from: IpAddr, now: Instant) -> Duration {
         self.wrong.note(from);
+        self.slow(from, now)
+    }
+
+    /// The same for one that nobody could look at. It may be a device, so the log gets no line.
+    pub(crate) fn slow(&mut self, from: IpAddr, now: Instant) -> Duration {
         let is_over = |tried: &Tried| now.duration_since(tried.last) >= FORGOTTEN;
         if self.known.len() >= KNOWN && !self.known.contains_key(&from) {
             self.known.retain(|_, tried| !is_over(tried));
@@ -140,6 +145,15 @@ mod tests {
             assert_eq!(waits(address(1)), 2000);
         }
         assert_eq!(tries.wrong(address(1), now + FORGOTTEN), Duration::ZERO);
+    }
+
+    #[test]
+    fn one_that_nobody_could_look_at_waits_and_is_in_no_line() {
+        let mut tries = Tries::default();
+        let now = Instant::now();
+        let first: Vec<_> = (0..5).map(|_| tries.slow(address(1), now)).collect();
+        assert_eq!(first[3..], [FIRST, FIRST * 2]);
+        assert_eq!(tries.lines(now), Vec::<String>::new());
     }
 
     #[test]

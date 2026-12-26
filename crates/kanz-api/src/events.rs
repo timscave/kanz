@@ -251,23 +251,28 @@ pub(crate) async fn stream(
 
 /// Does what is due once a day, and tells the clients when it is another one.
 pub(crate) async fn days(state: State) {
-    let mut told = state.file.current().commands.clock().now().today;
+    let mut told = None;
     let mut done = None;
     loop {
+        state.file.try_again().await;
         // The file is let go before the sleep, or a swap would wait for it.
-        let now = {
-            let file = state.file.to_read();
-            let now = file.commands.clock().now().today;
-            // Until it has worked: a disk that is full may be emptied.
-            let due = Some((file.opened.clone(), now));
-            if done != due && file.run(Commands::daily).await.is_ok() {
-                done = due;
+        let now = match state.file.to_read().await {
+            Ok(file) => {
+                let now = file.commands.clock().now().today;
+                // Until it has worked: a disk that is full may be emptied. A copy has nothing to do,
+                // and has it once it is a main server (R5).
+                let due = Some((file.opened.clone(), file.commands.is_copy(), now));
+                if done != due && file.run(Commands::daily).await.is_ok() {
+                    done = due;
+                }
+                Some(now)
             }
-            now
+            Err(_) => told,
         };
-        if now != told {
-            told = now;
-            let _ = state.file.current().events.sender.send(Sent::Day(now));
+        if let Some(now) = now.filter(|now| told.replace(*now).is_some_and(|told| told != *now))
+            && let Some(file) = state.file.now()
+        {
+            let _ = file.events.sender.send(Sent::Day(now));
         }
         tokio::time::sleep(LOOK).await;
     }

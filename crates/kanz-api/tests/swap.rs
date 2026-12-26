@@ -17,6 +17,7 @@ use kanz_api::Api;
 use kanz_commands::{Caller, Clock, Commands, Limit, Limits};
 use kanz_core::{Budget, Change, Snapshot};
 use kanz_ops::Code;
+use kanz_store::{Follows, MainServer};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
@@ -669,4 +670,34 @@ fn what_changes_the_budget_is_no_get() {
         let reads = one.kind == kanz_ops::Kind::Read;
         assert_eq!(reads, one.method == kanz_ops::Method::Get, "{}", one.name);
     }
+}
+
+/// R5: a copy makes no backup, and is a main server on the day it leaves. The clock of the server runs
+/// ahead whenever nothing is done.
+#[tokio::test(start_paused = true)]
+async fn a_copy_that_leaves_backs_up_on_that_day() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("kanz.db");
+    let commands = Arc::new(small(&path));
+    let follows = Follows {
+        main: MainServer {
+            address: "http://127.0.0.1:1".to_owned(),
+            token: "of the device".to_owned(),
+        },
+        last: commands.holds().unwrap().last,
+    };
+    assert!(commands.follow_main(&follows, 0, "Connected").unwrap());
+    let api = Api::new(Arc::clone(&commands), TOKEN.to_owned());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let serving = tokio::spawn(api.serve(listener, std::future::pending()));
+    let a_while = || tokio::time::sleep(Duration::from_secs(60));
+    a_while().await;
+    assert!(!path.with_file_name("backups").exists());
+    commands.leave_main("Disconnected").unwrap();
+    a_while().await;
+    assert!(
+        path.with_file_name("backups/kanz-2026-12-15.db").exists(),
+        "it waits for the next day"
+    );
+    serving.abort();
 }

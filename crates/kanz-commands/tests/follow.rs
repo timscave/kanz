@@ -1,0 +1,470 @@
+//! A budget that only the log of a main server changes. The rules are those of
+//! `docs/architecture/sync.md`.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use jiff::tz::TimeZone;
+use kanz_commands::admin::admin;
+use kanz_commands::{Caller, Clock, Commands, Contents, Limits, Unopened, Who, sample};
+use kanz_ops::{Code, Problem};
+use kanz_store::{Follows, Logged, MainServer, StoreError, open_reader, whole_after};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+/// 15 December 2026, at 09:12.
+const NOW: i64 = 1_797_325_920;
+
+fn open(path: &Path) -> Commands {
+    Commands::open(path, Clock::fixed(TimeZone::UTC, NOW), Limits::default()).unwrap()
+}
+
+/// A machine with the sample budget, and another one with the same.
+fn two() -> (TempDir, Commands, Commands) {
+    let folder = tempfile::tempdir().unwrap();
+    let [here, there] = ["here", "there"].map(|name| folder.path().join(name).join("kanz.db"));
+    for path in [&here, &there] {
+        std::fs::create_dir(path.parent().unwrap()).unwrap();
+    }
+    drop(sample::seed(&there, TimeZone::UTC).unwrap());
+    kanz_store::copy_file(&there, &here).unwrap();
+    let (here, there) = (open(&here), open(&there));
+    (folder, here, there)
+}
+
+/// What a machine says when it was compared with the main server.
+fn follows(commands: &Commands) -> Follows {
+    Follows {
+        main: MainServer {
+            address: "http://100.64.0.10:4765".to_owned(),
+            token: "the token of the device".to_owned(),
+        },
+        last: commands.holds().unwrap().last,
+    }
+}
+
+fn assign(commands: &Commands, dry_run: bool) -> Result<Value, Problem> {
+    let input = json!({"category": "Groceries", "add": 1, "dry_run": dry_run});
+    commands.call("assign", input, Caller::OWNER)
+}
+
+fn ask_admin(commands: &Commands, name: &str, input: Value) -> Value {
+    (admin(name).unwrap().run)(input, commands, Who::Owner).unwrap()
+}
+
+/// Everything after a version. It is read in parts.
+fn log(commands: &Commands, after: u64) -> Vec<Logged> {
+    let file = open_reader(commands.path()).unwrap();
+    let mut all: Vec<Logged> = Vec::new();
+    loop {
+        let after = all.last().map_or(after, |last| last.version);
+        let part = whole_after(&file, after).unwrap();
+        if part.is_empty() {
+            return all;
+        }
+        all.extend(part);
+    }
+}
+
+/// R3, R10 and R35.
+#[test]
+fn a_copy_takes_what_the_log_brings_and_nothing_else() {
+    let (_folder, here, there) = two();
+    assert!(!here.is_copy());
+    assert!(here.follow_main(&follows(&here), 0, "Connected").unwrap());
+    assert!(here.is_copy());
+    let before = here.budget().version;
+    let refused = assign(&here, false).unwrap_err();
+    assert_eq!(refused.code, Code::Refused);
+    assert_eq!(
+        refused.message,
+        "This computer has a copy of the budget, so nothing was changed."
+    );
+    let undo = here.call("undo", json!({}), Caller::OWNER);
+    assert_eq!(undo.unwrap_err().message, refused.message);
+    assert!(assign(&here, true).is_ok());
+    here.new_day().unwrap();
+    assert_eq!(here.budget().version, before);
+
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let hears = Arc::clone(&told);
+    here.follow(move |change| hears.lock().unwrap().push(change.version));
+    for _ in 0..3 {
+        assign(&there, false).unwrap();
+    }
+    let new = log(&there, before);
+    assert_eq!(new.len(), 3);
+    here.accept(&new[..1], None).unwrap();
+    assert_eq!(here.holds().unwrap().synced_at, None, "there is more");
+    // One that was lost on the way, and one that came twice.
+    for wrong in [&new[2..], &new[..1]] {
+        let refused = here.accept(wrong, Some(NOW)).unwrap_err();
+        assert!(matches!(refused, StoreError::NotNext { .. }), "{refused:?}");
+    }
+    here.accept(&new[1..], Some(NOW)).unwrap();
+    assert_eq!(*told.lock().unwrap(), [before + 1, before + 2, before + 3]);
+    let whole = |of: &Commands| json!(log(of, 0));
+    assert_eq!(whole(&here), whole(&there));
+    assert_eq!(here.check().unwrap(), Vec::<String>::new());
+    let list = |of: &Commands| {
+        let input = json!({"limit": 5});
+        of.call("list_changes", input, Caller::OWNER).unwrap()
+    };
+    assert_eq!(list(&here), list(&there));
+
+    // `queue.db` has the same version (R52), for a day when `kanz.db` is lost.
+    let (holds, all) = (here.holds().unwrap(), there.holds().unwrap());
+    assert_eq!((&holds.last, holds.synced_at), (&all.last, Some(NOW)));
+    assert_eq!(holds.follows.unwrap().last, all.last);
+}
+
+/// It is compared before, and nobody holds up a write for that.
+#[test]
+fn a_change_since_the_comparison_keeps_a_machine_from_following() {
+    let (_folder, here, _) = two();
+    let compared = follows(&here);
+    assign(&here, false).unwrap();
+    assert!(!here.follow_main(&compared, 0, "Connected").unwrap());
+    assert!(!here.is_copy());
+    assert_eq!(here.holds().unwrap().follows, None);
+    assign(&here, false).unwrap();
+}
+
+#[test]
+fn a_copy_that_leaves_goes_on_by_itself() {
+    let (_folder, here, _) = two();
+    here.follow_main(&follows(&here), 3, "Connected").unwrap();
+    assert_eq!(here.holds().unwrap().standing.seen, 3);
+    here.clock().set("2027-02-10".parse().unwrap(), 9, 0);
+    let before = here.budget().version;
+    here.new_day().unwrap();
+    assert_eq!(here.budget().version, before, "the main server does that");
+    here.leave_main("Disconnected").unwrap();
+    assert!(!here.is_copy());
+    assert_eq!(here.holds().unwrap().follows, None);
+    here.new_day().unwrap();
+    assert!(here.budget().version > before, "the interest is due");
+    assign(&here, false).unwrap();
+}
+
+/// `queue.db` says that it is no copy, and `kanz.db` cannot take the count. Memory goes by what
+/// `queue.db` says.
+#[test]
+fn a_copy_that_leaves_is_none_though_the_rest_fails() {
+    let (_folder, here, _) = two();
+    here.follow_main(&follows(&here), 3, "Connected").unwrap();
+    let full = "CREATE TEMP TRIGGER no_room BEFORE UPDATE ON budget
+                BEGIN SELECT RAISE(ABORT, 'no room'); END";
+    here.store().connection().execute_batch(full).unwrap();
+    let failed = here.leave_main("Disconnected").unwrap_err();
+    assert!(failed.message.contains("no room"), "{failed:?}");
+    assert!(!here.is_copy());
+    let again = "DROP TRIGGER no_room";
+    here.store().connection().execute_batch(again).unwrap();
+    assign(&here, false).unwrap();
+    // The next start gives both files the count.
+    let path = here.path().to_owned();
+    drop(here);
+    let here = open(&path);
+    assert_eq!(here.store().replaced(), 3);
+}
+
+/// R10: `queue.db` has the version first. The other way round, a file that is lost a moment later was
+/// at a version that nothing knows of.
+#[test]
+fn the_version_is_in_the_file_of_the_machine_before_the_budget_has_it() {
+    let (_folder, here, there) = two();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let before = here.budget().version;
+    assign(&there, false).unwrap();
+    assign(&there, false).unwrap();
+    let new = log(&there, before);
+    let cut = "CREATE TEMP TRIGGER cut BEFORE INSERT ON applications
+               BEGIN SELECT RAISE(ABORT, 'cut'); END";
+    here.store().connection().execute_batch(cut).unwrap();
+    assert!(here.accept(&new, None).is_err());
+    assert_eq!(here.holds().unwrap().last.unwrap().version, before);
+    let known = here.machine().follows().unwrap().unwrap().last.unwrap();
+    assert_eq!(known.version, before + 2);
+    let again = "DROP TRIGGER cut";
+    here.store().connection().execute_batch(again).unwrap();
+    here.accept(&new, None).unwrap();
+    assert_eq!(here.holds().unwrap().last, Some(known));
+}
+
+/// R5: the main server makes them, of the same budget.
+#[test]
+fn a_copy_makes_no_backup_of_the_day() {
+    let (_folder, here, _) = two();
+    let backups = here.path().with_file_name("backups");
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    here.daily().unwrap();
+    assert!(!backups.exists());
+    here.leave_main("Disconnected").unwrap();
+    here.daily().unwrap();
+    assert!(backups.join("kanz-2026-12-15.db").exists());
+}
+
+/// Two files of one machine: what is asked of the machine while one is served counts for the other one
+/// too, once it has looked.
+#[test]
+fn a_budget_that_was_opened_before_learns_what_the_machine_became() {
+    let (folder, here, _) = two();
+    let path = folder.path().join("here/other.db");
+    kanz_store::copy_file(here.path(), &path).unwrap();
+    let other = open(&path);
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    assert!(!other.is_copy());
+    other.read_machine().unwrap();
+    assert!(other.is_copy());
+}
+
+/// It looked at the interest of the day before it was a copy. What the log brought since may make some
+/// due on that day.
+#[test]
+fn the_interest_is_looked_at_again_once_a_copy_left() {
+    let (_folder, here, there) = two();
+    for one in [&here, &there] {
+        one.clock().set("2027-02-10".parse().unwrap(), 9, 0);
+    }
+    let before = here.budget().version;
+    there.new_day().unwrap();
+    let brought = there.budget().version;
+    assert!(brought > before);
+    // A loan that began last month, which the main server has not looked at yet.
+    let loan = json!({
+        "action": "add", "what": "account", "name": "Bike", "balance": 1000,
+        "loan": {"kind": "interest", "rate": 6},
+    });
+    there.clock().set("2027-01-10".parse().unwrap(), 9, 0);
+    there.call("manage_setup", loan, Caller::OWNER).unwrap();
+    let all = log(&there, before);
+    let (interest, loan) = all.split_at(usize::try_from(brought - before).unwrap());
+    assert_eq!(loan.len(), 1);
+
+    let join = |here: &Commands| here.follow_main(&follows(here), 0, "Connected").unwrap();
+    assert!(join(&here));
+    here.accept(interest, None).unwrap();
+    here.leave_main("Disconnected").unwrap();
+    here.new_day().unwrap();
+    assert_eq!(here.budget().version, brought, "nothing is due");
+    assert!(join(&here));
+    here.accept(loan, None).unwrap();
+    here.leave_main("Disconnected").unwrap();
+    here.new_day().unwrap();
+    assert_eq!(here.budget().version, brought + 2, "it is due again");
+}
+
+#[test]
+fn it_says_how_much_there_is_before_it_goes() {
+    let (_folder, here, _) = two();
+    assign(&here, false).unwrap();
+    let Contents {
+        accounts,
+        changes,
+        changed,
+    } = here.contents().unwrap();
+    assert_eq!(accounts, here.budget().accounts().len());
+    // One that was taken back is one change, and was written twice.
+    let all: BTreeSet<_> = log(&here, 0).iter().map(|one| one.change.id).collect();
+    assert_eq!(changes, i64::try_from(all.len()).unwrap());
+    assert_eq!(changed.unwrap().text, "today at 09:12");
+}
+
+/// R52: nothing makes an empty budget where one was lost, and everyone hears why there is none.
+#[test]
+fn a_copy_without_its_budget_answers_that_it_has_none() {
+    let (_folder, here, _) = two();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let last = here.holds().unwrap().last;
+    let path = here.path().to_owned();
+    drop(here);
+    std::fs::remove_file(&path).unwrap();
+    let here = open(&path);
+    assert!(!here.has_a_budget() && here.is_copy() && !path.exists());
+    let holds = here.holds().unwrap();
+    assert!(!holds.is_here && !holds.is_started);
+    assert_eq!(holds.last, last, "it is in queue.db");
+    let says = |next: &str| {
+        for name in ["get_overview", "list_changes", "assign", "undo"] {
+            let input = match name {
+                "assign" => json!({"category": "Groceries", "add": 1}),
+                _ => json!({}),
+            };
+            let refused = here.call(name, input, Caller::OWNER).unwrap_err();
+            assert_eq!(refused.code, Code::NoBudget, "{name}");
+            assert_eq!(refused.message, "The budget is not on this computer yet.");
+            assert_eq!(refused.next.as_deref(), Some(next), "{name}");
+        }
+        assert_eq!(here.check().unwrap_err().code, Code::NoBudget);
+        assert_eq!(here.contents().unwrap_err().code, Code::NoBudget);
+        assert!(here.start().is_err());
+    };
+    says("It comes by itself once the main server answers.");
+    here.waits_for(Some("Update Kanz on this computer."));
+    says("Update Kanz on this computer.");
+    assert!(here.new_day().is_ok());
+}
+
+/// What belongs to the machine is here all the same, such as the number of an app to cut off.
+#[test]
+fn a_copy_without_its_budget_says_what_the_machine_has() {
+    let (_folder, here, _) = two();
+    let script = here.connect("Script", "token").unwrap();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let path = here.path().to_owned();
+    drop(here);
+    std::fs::remove_file(&path).unwrap();
+    let here = open(&path);
+    let status = |here: &Commands| ask_admin(here, "get_status", json!({}));
+    let says = status(&here);
+    assert_eq!(says["connections"][0]["name"], "Script", "{says}");
+    for (field, expected) in [("bytes", 0), ("file_version", 0), ("changes", 0)] {
+        assert_eq!(says[field], expected, "{field}");
+    }
+    assert_eq!(says["last_change"], Value::Null);
+    let revoke = json!({"connection": script.id});
+    ask_admin(&here, "revoke_connection", revoke);
+    assert!(status(&here)["connections"][0]["revoked"] != Value::Null);
+}
+
+/// Every page of a budget in turn, as a disk loses them. Runs `look` with each on a machine of its own
+/// that is as `folder` was.
+fn each_page_damaged(folder: &Path, look: impl Fn(&Path, usize) + Sync) {
+    let [budget, queue] =
+        ["kanz.db", "queue.db"].map(|name| std::fs::read(folder.join(name)).unwrap());
+    let size = usize::from(u16::from_be_bytes([budget[16], budget[17]]));
+    let pages = budget.len() / size;
+    assert!(pages > 100, "{pages}");
+    let next = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let own = tempfile::tempdir().unwrap();
+                loop {
+                    let page = next.fetch_add(1, Ordering::Relaxed);
+                    if page >= pages {
+                        return;
+                    }
+                    for one in std::fs::read_dir(own.path()).unwrap() {
+                        let path = one.unwrap().path();
+                        if path.is_file() {
+                            std::fs::remove_file(path).unwrap();
+                        }
+                    }
+                    let mut damaged = budget.clone();
+                    damaged[page * size..][..size].fill(0xa5);
+                    std::fs::write(own.path().join("kanz.db"), damaged).unwrap();
+                    std::fs::write(own.path().join("queue.db"), &queue).unwrap();
+                    look(&own.path().join("kanz.db"), page + 1);
+                }
+            });
+        }
+    });
+}
+
+fn try_to_open(path: &Path) -> Result<Commands, Problem> {
+    Commands::open(path, Clock::fixed(TimeZone::UTC, NOW), Limits::default())
+}
+
+/// R4: the main server has the right one, so a copy opens whatever is wrong with its file. Without a
+/// budget it asks for it again.
+#[test]
+fn a_copy_opens_whichever_page_of_its_budget_is_damaged() {
+    let (folder, here, _) = two();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let budget = here.budget();
+    drop(here);
+    let without = AtomicUsize::new(0);
+    each_page_damaged(&folder.path().join("here"), |path, page| {
+        let here = try_to_open(path).unwrap_or_else(|why| panic!("page {page}: {why:?}"));
+        assert!(here.is_copy());
+        if here.has_a_budget() {
+            assert_eq!(here.budget(), budget, "page {page}");
+        } else {
+            without.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(here.holds().unwrap().last.unwrap().version, budget.version);
+        }
+    });
+    assert!(without.into_inner() > 20);
+}
+
+/// The budget of a main server is nowhere else. It says what is wrong, and never goes on without one
+/// or with an empty one.
+#[test]
+fn a_main_server_never_goes_on_without_a_budget_that_is_damaged() {
+    let (folder, here, _) = two();
+    let budget = here.budget();
+    drop(here);
+    let refused = AtomicUsize::new(0);
+    each_page_damaged(
+        &folder.path().join("here"),
+        |path, page| match try_to_open(path) {
+            Ok(here) => {
+                assert!(here.has_a_budget() && !here.is_copy(), "page {page}");
+                assert_eq!(here.budget(), budget, "page {page}");
+            }
+            Err(why) => {
+                refused.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(why.code, Code::Internal, "page {page}");
+            }
+        },
+    );
+    assert!(refused.into_inner() > 20);
+}
+
+/// Whoever replaces the file opens it again as it was, with the same clock.
+#[test]
+fn a_budget_is_closed_and_opened_again() {
+    let (_folder, here, _) = two();
+    let path = here.path().to_owned();
+    let (version, clock) = (here.budget().version, here.clock().now());
+    let closed = here.close();
+    let away = path.with_extension("away");
+    std::fs::rename(&path, &away).unwrap();
+    std::fs::write(&path, "This is no budget.").unwrap();
+    let Err(failed) = closed.open() else {
+        panic!("it was opened");
+    };
+    let Unopened { again, .. } = *failed;
+    std::fs::rename(&away, &path).unwrap();
+    let here = again.open().unwrap();
+    assert_eq!(here.budget().version, version);
+    assert_eq!(here.clock().now(), clock);
+}
+
+/// The budget, what belongs to the machine and the day of the interest have a lock each. Everything
+/// that takes more than one of them does so in one order.
+#[test]
+fn nobody_waits_for_ever_while_a_machine_joins_and_leaves() {
+    let (_folder, here, _) = two();
+    let here = Arc::new(here);
+    let (done, all_done) = mpsc::channel();
+    let work: [fn(&Commands); 5] = [
+        |here| {
+            if here.follow_main(&follows(here), 0, "Connected").unwrap() {
+                here.leave_main("Disconnected").unwrap();
+            }
+        },
+        |here| here.new_day().unwrap(),
+        |here| drop(assign(here, false)),
+        |here| drop(here.holds().unwrap()),
+        |here| drop(here.contents().unwrap()),
+    ];
+    for one in work {
+        let (here, done) = (Arc::clone(&here), done.clone());
+        thread::spawn(move || {
+            (0..150).for_each(|_| one(&here));
+            done.send(()).unwrap();
+        });
+    }
+    for _ in work {
+        let waits = all_done.recv_timeout(Duration::from_secs(60));
+        waits.expect("two of them wait for each other");
+    }
+    assert!(here.check().unwrap().is_empty());
+}

@@ -226,7 +226,7 @@ fn a_budget_that_was_opened_before_reads_the_devices_again() {
     let next = open("next.db");
     add("Later", &hashes[2]);
     ask(&first, "revoke_device", json!({"device": lost}), Who::Owner).unwrap();
-    next.read_devices().unwrap();
+    next.read_machine().unwrap();
     for commands in [&first, &next, &open("last.db")] {
         let known = hashes
             .each_ref()

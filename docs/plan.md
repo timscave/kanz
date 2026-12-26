@@ -117,8 +117,9 @@ the state. Settings shows both.
 - One of them is "1 change queued".
 - **On a copy without a budget** `next` has "No change can be made here until the budget is here." in
   the place of "What you change meanwhile is kept here.".
-- "Sync now" is the button, `sync_now` and `kanz sync now`. Kanz does not try again by itself after
-  `damaged`.
+- "Sync now" is the button, `sync_now` and `kanz sync now`. After `damaged` Kanz goes on by itself only
+  once the main server has something else, such as a restored backup. A repair that changes nothing else
+  is not seen from here, so the sentence asks for it.
 - Words of Settings alone: while `offline`, under `text`, "The main server does not answer. Go on as
   usual: what you change is kept here until it is back." and "Last synced today at 09:12." With a
   queue and "Needs attention", "3 changes queued." comes before `next`.

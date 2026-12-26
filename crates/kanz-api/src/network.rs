@@ -132,9 +132,10 @@ impl Network {
 /// Writes in the admin log what is due.
 async fn write(state: State, lines: Vec<String>) {
     for line in lines {
-        let file = state.file.to_read();
         // A disk that is full must not end anything here.
-        let _ = file.run(move |commands| commands.log_network(&line)).await;
+        if let Ok(file) = state.file.to_read().await {
+            let _ = file.run(move |commands| commands.log_network(&line)).await;
+        }
     }
 }
 
@@ -147,6 +148,13 @@ pub(crate) async fn refused(state: &State, peer: Peer) {
         // Apart, so that no stranger waits for the file either.
         tokio::spawn(write(state.clone(), lines));
     }
+    tokio::time::sleep(wait).await;
+}
+
+/// The same for a request that came while no budget can be opened. Whose token it has cannot be known.
+pub(crate) async fn unopened(state: &State, peer: Peer) {
+    held(&state.network.connections).refused(peer.number);
+    let wait = held(&state.network.tries).slow(peer.from, Instant::now());
     tokio::time::sleep(wait).await;
 }
 

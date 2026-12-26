@@ -138,7 +138,7 @@ impl StoreError {
 
 /// Looks a second time before a file is taken for damaged. SQLite can say "malformed" of a read that
 /// failed once.
-pub(crate) fn twice<T>(look: impl Fn() -> Result<T>) -> Result<T> {
+pub fn twice<T>(look: impl Fn() -> Result<T>) -> Result<T> {
     match look() {
         Err(error) if error.is_damage() => look(),
         first => first,

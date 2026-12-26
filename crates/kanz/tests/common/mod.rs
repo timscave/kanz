@@ -1,6 +1,7 @@
 //! Runs the `kanz` binary on a data directory of its own.
 #![allow(dead_code, unreachable_pub)]
 
+pub mod copying;
 pub mod session;
 
 use std::net::TcpListener;

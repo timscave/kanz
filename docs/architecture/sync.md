@@ -1152,9 +1152,10 @@ finds what only it has.
   comes later leaves it as it is, as when it is entered late on one machine. When a change has a
   `made_on` in a month that has not begun there yet, it adds the interest up to that month first. That
   interest is no reason for `stale`, it is saved together with the change, and a change that is
-  refused leaves none. When `made_on` is in a month that is over, each month since that has no
-  interest and should have some gets it after the change, as for a loan that is new. Interest that is
-  there stays as it is.
+  refused leaves none. A copy counts that interest too when it compares a change before it is sent (R25), and
+  keeps none of it. So a loan that was reconciled on the first, where the month began earlier, does not differ.
+  When `made_on` is in a month that is over, each month since that has no interest and should have some
+  gets it after the change, as for a loan that is new. Interest that is there stays as it is.
   - **A `reconcile` with a `made_on` leaves out the interest of the months after it.** Whoever looked
     at a loan on 31 January did not see the interest of February, so it is no difference: the
     `reconcile` ends as it would have on that day, with `adjust` and without. Only interest that is

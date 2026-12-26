@@ -45,9 +45,13 @@ until_true() {
 
 # --- processes -----------------------------------------------------------------------------------
 
-# When a process began, in ticks since the computer started. With the number it names one process for
-# good: a number is used again.
-began() { sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20; }
+# When a process began: which start of the computer, and in ticks since then. With the number it names one
+# process for good: a number is used again.
+began() {
+  local ticks
+  ticks="$(sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f20)"
+  [ -z "$ticks" ] || printf '%s.%s\n' "$(cut -c1-8 /proc/sys/kernel/random/boot_id)" "$ticks"
+}
 
 # Writes a process down as one of ours: a name, its number and when it began.
 note() { printf '%s %s %s\n' "$1" "$2" "$(began "$2")" >>"$base/processes"; }
@@ -114,12 +118,14 @@ is_there() {
   url="$(jq -re .url "$data/server.json")" && curl -sf -m 2 "$url/health"
 }
 
+is_served_or_dead() { is_served_by "$1" || is_dead "$1"; }
+
 serve() {
   local pid
   mkdir -p "$run"
   begin kanz "$run/serve.log" "$base/bin/kanz" serve "$@"
   pid="$(process kanz)" || { tail -3 "$run/serve.log" >&2; return 1; }
-  if ! until_true 20 is_served_by "$pid"; then
+  if ! until_true 20 is_served_or_dead "$pid" || is_dead "$pid"; then
     tail -5 "$run/serve.log" >&2
     return 1
   fi
@@ -136,6 +142,16 @@ adopt() {
     note "$(basename "$run")/other" "$pid"
     signal other TERM
   fi
+}
+
+# The same while something else uses the budget: a command without a server is one for a moment.
+serve_again() {
+  local until=$(($(now_ms) + 30000))
+  while :; do
+    adopt
+    if serve "$@" 2>/dev/null; then return; fi
+    [ "$(now_ms)" -lt "$until" ] || { serve "$@"; return; }
+  done
 }
 
 network_is_open() { [ "$(jq -r .network.open "$data/server.json")" = true ]; }
@@ -228,14 +244,21 @@ input_of() {
       jq -cn --arg key "$2" --argjson n "$3" \
         '{account: "Cash", category: "Groceries", title: ("Bread " + $key), amount: $n}'
       ;;
+    edit_transaction) jq -cn --argjson n "$3" --argjson one "$4" '{transaction: $one, amount: $n}' ;;
+    delete_transaction | restore_transaction) jq -cn --argjson one "$4" '{transaction: $one}' ;;
+    undo | redo) echo '{}' ;;
   esac | jq -c --arg key "$2" '. + {idempotency_key: $key, reason: $key}'
 }
 
-path_of() {
+route_of() {
   case "$1" in
-    assign) echo /v1/assign ;;
-    move_money) echo /v1/move-money ;;
-    add_transaction) echo /v1/transactions ;;
+    assign) echo POST /v1/assign ;;
+    move_money) echo POST /v1/move-money ;;
+    add_transaction) echo POST /v1/transactions ;;
+    edit_transaction) echo PATCH "/v1/transactions/$2" ;;
+    delete_transaction) echo DELETE "/v1/transactions/$2" ;;
+    restore_transaction) echo POST "/v1/transactions/$2/restore" ;;
+    undo | redo) echo POST "/v1/$1" ;;
   esac
 }
 
@@ -246,12 +269,14 @@ path_of() {
 #   refused   nothing was changed, with the reason
 #   nothing   no answer came, so nobody knows
 change() {
-  local door="$1" name="$2" key="$3" input begun answer said is_done=yes
-  input="$(input_of "$name" "$key" "$4")"
+  local door="$1" name="$2" key="$3" record="${5:-}" input begun answer said is_done=yes method path
+  input="$(input_of "$name" "$key" "$4" "$record")"
   begun="$(now_ms)"
   case "$door" in
     api)
-      answer="$(api POST "$(path_of "$name")" "$input")"
+      read -r method path < <(route_of "$name" "$record")
+      # What the route names is not said twice.
+      answer="$(api "$method" "$path" "$(jq -c 'del(.transaction)' <<<"$input")")"
       said="$(jq -c 'if .status == 200 then {ok: .body} elif .status == 0 or .status >= 500 and (.body | type) != "object"
         then {nothing: .body} else {no: .body} end' <<<"$answer")"
       ;;
@@ -263,7 +288,8 @@ change() {
       ;;
     cli)
       local -a words
-      mapfile -t words < <(jq -r 'to_entries[] | "--" + (.key | gsub("_"; "-")), (.value | tostring)' <<<"$input")
+      mapfile -t words < <(jq -r 'if .transaction then .transaction else empty end, del(.transaction) | if type == "number"
+        then tostring else to_entries[] | "--" + (.key | gsub("_"; "-")), (.value | tostring) end' <<<"$input")
       answer="$(kanz "${name//_/-}" "${words[@]}" --json 2>"$run/cli.$key")" || is_done=no
       if [ "$is_done" = yes ]; then
         said="$(jq -c '{ok: .}' <<<"$answer")"
@@ -280,7 +306,7 @@ change() {
        told: (if has("ok") then (if .ok.queued == true then "queued" else "saved" end)
               elif has("nothing") or .no.code? == "internal" or ($why | test("cannot be reached|server answered 5"))
               then "nothing" else "refused" end),
-       change: .ok.change, did: .ok.did, why: (.no // .nothing)}' <<<"$said"
+       change: .ok.change, record: .ok.record, did: .ok.did, why: (.no // .nothing)}' <<<"$said"
 }
 
 # One change after the other until the file `enough` is there. What each caller was told goes to `told`.
@@ -293,6 +319,103 @@ write_until() {
     change "${doors[$((number % ${#doors[@]}))]}" "${names[$((number % 3))]}" "$prefix-$number" 1 >>"$run/told"
     sleep 0.05
   done
+}
+
+# Changes of every kind at every door, until the file `enough` is there. `shared` has the numbers of
+# transactions that both machines change. The same seed asks for the same changes, as far as the numbers of
+# the records are the same. A caller that heard nothing asks again half of the time, with its key.
+write_random() {
+  local prefix="$1" number=0 name key door record n said
+  local -a doors=(api mcp cli) records
+  RANDOM="$2"
+  shift 2
+  records=("$@")
+  while [ ! -e "$run/enough" ]; do
+    number=$((number + 1))
+    key="$prefix-$number" door="${doors[$((RANDOM % 3))]}" n=$((RANDOM % 20 + 1))
+    record="${records[$((RANDOM % ${#records[@]}))]}"
+    case $((RANDOM % 20)) in
+      [0-5]) name=assign ;;
+      [6-9]) name=add_transaction ;;
+      1[0-1]) name=move_money ;;
+      1[2-4]) name=edit_transaction ;;
+      15) name=delete_transaction ;;
+      1[6-7]) name=restore_transaction ;;
+      18) name=undo ;;
+      19) name=redo ;;
+    esac
+    said="$(change "$door" "$name" "$key" "$n" "$record")"
+    printf '%s\n' "$said" >>"$run/told"
+    if [ "$(jq -r .told <<<"$said")" = nothing ] && [ $((RANDOM % 2)) = 0 ]; then
+      sleep "$((RANDOM % 4))"
+      change "$door" "$name" "$key" "$n" "$record" >>"$run/told"
+    fi
+    if [ "$name" = add_transaction ] && [ "$(jq -r .told <<<"$said")" = saved ]; then
+      records+=("$(jq -r .record <<<"$said")")
+    fi
+    sleep "0.$(printf %03d $((RANDOM % 1000)))"
+  done
+}
+
+# Adds that many transactions one after the other on one connection, as a script that brings a bank
+# statement does. The rate is as curl takes it, such as `5/s`, and `none` is as fast as the server saves.
+import_lines() {
+  local name="$1" rate="$2" many="$3" number url token
+  url="$(jq -r .url "$data/server.json")" token="$(jq -r .token "$data/server.json")"
+  now_ms >"$run/imported.$name"
+  {
+    [ "$rate" = none ] || printf 'rate = "%s"\n' "$rate"
+    for number in $(seq "$many"); do
+      [ "$number" = 1 ] || echo next
+      printf 'url = "%s/v1/transactions"\nheader = "authorization: Bearer %s"\nheader = "content-type: application/json"\n' "$url" "$token"
+      printf 'data = "{\\"account\\":\\"Cash\\",\\"category\\":\\"Fuel\\",\\"title\\":\\"Line %s\\",\\"amount\\":1,\\"idempotency_key\\":\\"line-%s\\"}"\n' \
+        "$name-$number" "$name-$number"
+      printf 'output = "/dev/null"\nwrite-out = "%%{http_code}\\n"\n'
+    done
+  } | curl -sS -K - >"$run/statuses.$name"
+  now_ms >>"$run/imported.$name"
+}
+
+begin_import() { begin import "$run/import.log" bash "$base/there.sh" "$(basename "$run")" import_lines "$@"; }
+import_is_over() { process import >/dev/null || echo yes; }
+
+# How many were added, and in how many milliseconds.
+how_much_was_imported() {
+  echo "$(grep -c '^200$' "$run/statuses.$1") $(($(tail -1 "$run/imported.$1") - $(head -1 "$run/imported.$1")))"
+}
+
+# One small change after the other at each door in turn, until the file `enough` is there.
+write_small() {
+  local number=0
+  local -a doors=(api mcp cli)
+  while [ ! -e "$run/enough" ]; do
+    number=$((number + 1))
+    change "${doors[$((number % 3))]}" assign "$1-$number" 1 >>"$run/told"
+    sleep 0.3
+  done
+}
+
+# In the background, so that it goes on whatever becomes of the connection to this machine.
+begin_writing() {
+  rm -f "$run/enough"
+  begin writer "$run/writer.log" bash "$base/there.sh" "$(basename "$run")" "$@"
+}
+
+end_writing() {
+  local pid
+  touch "$run/enough"
+  if pid="$(process writer)"; then until_true 100 is_dead "$pid"; fi
+  adopt
+}
+
+# How long the disk takes to have one small write, in milliseconds: the middle of 50.
+time_of_the_disk() {
+  local number begun
+  for number in $(seq 50); do
+    begun="$(date +%s%N)"
+    dd if=/dev/zero of="$run/disk" bs=4096 count=1 seek="$number" conv=notrunc,fsync status=none
+    echo $((($(date +%s%N) - begun) / 100000))
+  done | sort -n | sed -n '25{s/.$/.&/;s/^\./0./;p}'
 }
 
 # --- what is on the disk -------------------------------------------------------------------------
@@ -314,10 +437,16 @@ rows() {
 # How many changes in History have this key as their reason, as `kanz log` has it.
 times() { kanz log --limit 1000 --json | jq --arg key "$1" '[.changes[] | select(.reason == $key)] | length'; }
 
-# The same for every key there is, as one object.
+# The same for every key there is, as one object: how often it is there, and the number of its change.
 all_times() {
-  read_file kanz.db 'SELECT json_group_object(reason, many) FROM
-    (SELECT reason, count(*) AS many FROM changes WHERE reason IS NOT NULL GROUP BY reason)'
+  read_file kanz.db "SELECT json_group_object(key, json_array(many, change_id)) FROM
+    (SELECT substr(idempotency_key, instr(idempotency_key, '/') + 1) AS key, count(*) AS many, change_id
+     FROM applications WHERE idempotency_key IS NOT NULL GROUP BY key)"
+}
+
+# What became of each change of the copy, as one object: its state, its version and why it was set aside.
+all_rows() {
+  read_file queue.db "SELECT json_group_object(substr(key, instr(key, '/') + 1), json_array(state, version, why)) FROM queue"
 }
 
 # The day a change was made on, the month it changed, and the day of the transaction it made.

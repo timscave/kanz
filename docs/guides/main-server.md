@@ -252,7 +252,8 @@ Changes that wait  1
   one goes on meaning the same change on this computer.
 - Interest of a loan is shown and not final until the main server has added it, so it cannot be changed before.
 - **Only `kanz` on that computer, with no window and no service:** a command that changes something also sends
-  what waited before it, and one that only looks sends nothing. `kanz sync now` sends it.
+  what waited before it. So do `kanz sync status` and `kanz sync now`. A command that only looks at the budget,
+  such as `kanz log`, sends nothing.
 - When the disk of this computer is full, what you changed meanwhile may be missing in the figures until there is
   room again. Nothing is lost: it still waits, and the main server gets it.
 
@@ -320,8 +321,55 @@ again with the new AppImage.
 ```
 $ systemctl --user stop kanz
 $ kanz backups restore 2026-12-14
+Put back /home/you/.local/share/kanz/backups/kanz-2026-12-14.db
+Replaced  /home/you/.local/share/kanz/backups/replaced-2026-12-15-1797325920.db
 $ systemctl --user start kanz
 ```
+
+What was changed after that backup is not in the budget any more. `Replaced` is where the budget with those
+changes is kept.
+
+Then type this **on each of your other computers**:
+
+```
+$ kanz sync status
+```
+
+**It says `Up to date`:** that computer had nothing newer than the backup. It goes on by itself, and what waited
+there is sent.
+
+**It says `The main server has changed`:** that computer has changes that the backup does not have, and it follows
+no more. Have it follow again like this:
+
+1. **There,** look at the newest changes, and note the ones you want to have again:
+
+   ```
+   $ kanz log --limit 50
+   ```
+
+2. **On the main server,** make a new file, and bring it over as in step 4:
+
+   ```
+   $ kanz devices add laptop --to laptop.kanz
+   ```
+
+3. **On the other computer,** connect with it. In the app it is Settings, "Where the budget lives", Connect again.
+
+   ```
+   $ kanz connect laptop.kanz --replace
+   Connected to the main server at http://100.64.0.10:4765. This computer has a copy of its budget.
+   Kept  /home/you/.local/share/kanz/backups/replaced-2026-12-15-1797325980.db
+   Up to date
+   Main server  http://100.64.0.10:4765
+   Last synced  today at 09:13
+   ```
+
+4. Delete the file on both computers, and make the changes that you noted again. Once is enough, on any of them.
+
+**What only that computer had is not sent to the main server.** The budget with it is kept, and `Kept` says where.
+Changes that still waited are not in that file: they are set aside, and `Conflicts` counts them. `kanz conflicts
+list` shows them. They cannot be sent any more, so make those again that you still want, and take each off
+[the list](#when-both-changed-the-same-thing) with its number, as in `kanz conflicts settle 12 --keep theirs`.
 
 **To take the service away:**
 

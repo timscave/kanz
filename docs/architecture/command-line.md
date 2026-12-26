@@ -33,8 +33,8 @@ A change that is queued on a copy says so in its first line, and the command end
 the next server that runs there sends it. It is in what every other command shows from then on.
 
 **Where no server runs,** a command that changes something waits for the main server, 3 seconds at most, and
-sends what waited before it. A command that only reads asks nobody. So on a computer where nothing is changed
-any more, what waits stays there until `kanz sync now`.
+sends what waited before it. A command that only reads the budget asks nobody. So on a computer where nothing is
+changed any more, what waits stays there until `kanz sync status` or `kanz sync now`, which ask the main server.
 
 ## Commands
 

@@ -48,6 +48,8 @@ pub enum Found {
 pub struct ToSend {
     pub operation: &'static Operation,
     pub body: Value,
+    /// What the log has it by (R7).
+    pub key: String,
     /// The door that it came by here.
     pub door: String,
     /// The version it was compared at, which it is sent with (R26).
@@ -125,7 +127,7 @@ fn as_json(problem: &Problem) -> Result<String, Problem> {
 }
 
 /// Whether a refusal says something of the machine and nothing of the change.
-fn is_of_the_machine(problem: &Problem) -> bool {
+pub fn is_of_the_machine(problem: &Problem) -> bool {
     matches!(
         problem.code,
         Code::Internal | Code::DiskFull | Code::NoBudget | Code::Busy
@@ -150,12 +152,25 @@ impl Commands {
     pub fn find(&self, asked: &Asked) -> Result<Option<Found>, Problem> {
         let mut input = asked.input.clone();
         let envelope = Envelope::take(&mut input)?;
-        if envelope.key().is_none() {
-            return Ok(None);
+        if envelope.key().is_some() {
+            let store = self.store_for(asked.caller.who)?;
+            let request = request(asked.operation.name(), &input);
+            if let Some(before) = self.before(&store, &envelope, &request)? {
+                return Ok(Some(before.into()));
+            }
         }
-        let store = self.store_for(asked.caller.who)?;
-        let request = request(asked.operation.name(), &input);
-        Ok(self.before(&store, &envelope, &request)?.map(Found::from))
+        self.is_a_copy_for(asked.caller).map(|()| None)
+    }
+
+    /// Refuses a write that no copy takes. Another machine sends its own to the main server.
+    fn is_a_copy_for(&self, caller: Caller) -> Result<(), Problem> {
+        if self.role() == Role::Copy && !caller.who.is_a_device() {
+            return Ok(());
+        }
+        Err(Problem::new(
+            Code::Replaced,
+            "This computer is not the main server, so nothing was changed.",
+        ))
     }
 
     /// Checks a write on the budget of the copy, makes it exact and puts it into the queue. It has its
@@ -170,12 +185,7 @@ impl Commands {
             return Ok(Found::from(before));
         }
         self.is_for_this(&asked.history)?;
-        if self.role() != Role::Copy || asked.caller.who.is_a_device() {
-            return Err(Problem::new(
-                Code::Replaced,
-                "This computer is not the main server, so nothing was changed.",
-            ));
-        }
+        self.is_a_copy_for(asked.caller)?;
         let version = store.budget().version;
         kanz_ops::is_a_version(envelope.based_on, version)?;
         let key = self.key_of(&envelope);
@@ -301,6 +311,7 @@ impl Commands {
         Ok(Next::Send(Box::new(ToSend {
             operation,
             body,
+            key: row.key,
             door: row.door,
             based_on: version,
         })))
@@ -441,29 +452,35 @@ impl Commands {
         Ok(false)
     }
 
+    /// Whether the queue has a row with this number, whatever became of it.
+    pub fn is_in_the_queue(&self, id: Id) -> Result<bool, Problem> {
+        let row = held(&self.machine).queued(id).map_err(problem)?;
+        Ok(row.is_some())
+    }
+
     /// The main server refused a change. The caller of a new one is told so, and the row goes. Without a
-    /// caller it is set aside, for somebody to look at (R31).
+    /// caller it is set aside, for somebody to look at (R31). False when it is over already: the log was
+    /// first, and has it.
     pub fn was_refused(
         &self,
         id: Id,
         refused: &Problem,
         somebody_waits: bool,
-    ) -> Result<(), Problem> {
+    ) -> Result<bool, Problem> {
         let machine = held(&self.machine);
         let waits = machine.queued(id).map_err(problem)?;
-        // The log was first: it is saved.
         if !waits.is_some_and(|row| row.state.waits()) {
-            return Ok(());
+            return Ok(false);
         }
-        if somebody_waits {
-            return machine.was_refused(id).map_err(problem);
-        }
-        if refused.code == Code::NothingToDo {
-            let at = self.clock().now().at;
-            return machine.had_nothing_to_do(id, at).map_err(problem);
-        }
-        let why = as_json(refused)?;
-        machine.set_aside(id, Why::Refused, &why).map_err(problem)
+        let done = if somebody_waits {
+            machine.was_refused(id)
+        } else if refused.code == Code::NothingToDo {
+            machine.had_nothing_to_do(id, self.clock().now().at)
+        } else {
+            machine.set_aside(id, Why::Refused, &as_json(refused)?)
+        };
+        done.map_err(problem)?;
+        Ok(true)
     }
 
     /// The answer to a write whose row is over: what the log brought (R15). Nothing for one that still
@@ -471,7 +488,8 @@ impl Commands {
     pub fn answer(&self, id: Id, patch: bool) -> Result<Option<Answered>, Problem> {
         let store = held(&self.store);
         let row = held(&self.machine).queued(id).map_err(problem)?;
-        let row = row.ok_or_else(|| Problem::new(Code::Internal, "The change is not there."))?;
+        // Nothing takes a row that somebody waits for but another budget in the place of this one.
+        let row = row.ok_or_else(kanz_ops::replaced)?;
         match self.became(&store, &row, patch)? {
             Before::Done(answer) => Ok(Some(*answer)),
             Before::Waits(_) => Ok(None),
@@ -518,7 +536,7 @@ impl Commands {
     /// main server gets it (R13).
     pub fn is_queued(&self, id: Id) -> Result<Answered, Problem> {
         let row = held(&self.machine).queued(id).map_err(problem)?;
-        let row = row.ok_or_else(|| Problem::new(Code::Internal, "The change is not there."))?;
+        let row = row.ok_or_else(kanz_ops::replaced)?;
         let unreadable = |_| Problem::new(Code::Internal, "The first result cannot be read.");
         let effect: kanz_ops::Effect = serde_json::from_str(&row.did.effect).map_err(unreadable)?;
         let answer = WriteResult {

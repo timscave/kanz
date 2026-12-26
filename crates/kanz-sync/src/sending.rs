@@ -1,0 +1,476 @@
+//! The changes of a copy on their way to the main server. **One at a time** (R16, R47): a change is
+//! checked, queued and sent, and the next one has its turn once the log has brought it, or once it was
+//! refused. So two that are made at once see each other.
+//!
+//! What is in the queue is on the disk, and none of it is lost here. A caller that cannot be told what
+//! became of its change is told that it is queued.
+
+use std::collections::VecDeque;
+use std::future::pending;
+use std::time::Duration;
+
+use kanz_commands::queue::{Asked, Found, Next, ThatDay, is_of_the_machine};
+use kanz_commands::sync::Sending;
+use kanz_core::Id;
+use kanz_ops::{Code, Problem};
+use tokio::sync::oneshot;
+use tokio::time::{Instant, sleep_until};
+
+use crate::Server;
+use crate::client::{Reply, SILENCE, Trouble};
+use crate::follower::{Follower, Later, SOON, There, event_of};
+use crate::states::{Event, Side, State};
+use crate::view;
+
+/// How long after a failure of the main server a change is sent again.
+const AGAIN: Duration = Duration::from_secs(1);
+/// After so many it counts as refused (R17).
+const FAULTS: u8 = 3;
+/// How long the log may take to bring what the main server says it has. It sends a beat meanwhile, so
+/// it is there, and may have much to read before.
+const BRINGS: Duration = Duration::from_secs(10);
+
+/// What came of a write, for its caller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrote {
+    /// The row with this number is over, and says what became of the change.
+    Over(Id),
+    /// It is in the queue, and nobody knows more yet.
+    Queued(Id),
+    /// Nothing was done with it here. The answer is in the budget already, or this machine is no copy
+    /// any more. Begin again.
+    Again,
+}
+
+type Answer = oneshot::Sender<Result<Wrote, Problem>>;
+
+/// A write that somebody asks for.
+pub(crate) struct Writer {
+    pub(crate) asked: Asked,
+    /// Its row, when it was sent before and is in the queue.
+    pub(crate) found: Option<Id>,
+    pub(crate) answer: Answer,
+}
+
+/// What a change on its way waits for.
+enum Step {
+    /// For the log, to have all that the main server has. Then it is sent, or sent again.
+    Turn,
+    Reply(Later<Result<Reply, Trouble>>),
+    /// The main server failed. It is sent again then.
+    Fault(Instant),
+    /// The log has to bring it, or something later than the version it was sent with.
+    Log {
+        past: Option<u64>,
+        until: Instant,
+    },
+}
+
+/// The change that has its turn.
+struct OnItsWay {
+    id: Id,
+    /// What its caller sent, when it is a new one.
+    asked: Option<Asked>,
+    callers: Vec<Answer>,
+    step: Step,
+    /// What the log has it by, and the version it was sent with. Nothing before it was sent.
+    sent: Option<(String, u64)>,
+    /// Since when nothing was heard about it.
+    since: Instant,
+    /// How many times it got no answer since.
+    lost: u32,
+    faults: u8,
+}
+
+impl OnItsWay {
+    fn new(id: Id, asked: Option<Asked>, callers: Vec<Answer>) -> Self {
+        Self {
+            id,
+            asked,
+            callers,
+            step: Step::Turn,
+            sent: None,
+            since: Instant::now(),
+            lost: 0,
+            faults: 0,
+        }
+    }
+
+    /// Whether somebody still waits for the answer. A client that gave up does not.
+    fn somebody_waits(&self) -> bool {
+        self.callers.iter().any(|one| !one.is_closed())
+    }
+
+    fn was_heard(&mut self) {
+        self.since = Instant::now();
+        self.lost = 0;
+    }
+}
+
+/// What came of the change on its way.
+pub(crate) enum Heard {
+    Reply(Result<Reply, Trouble>),
+    /// It is time to send it again.
+    Again,
+    /// The log did not bring what it should have.
+    Late,
+}
+
+/// The writes of this machine.
+#[derive(Default)]
+pub(crate) struct Writes {
+    turn: VecDeque<Writer>,
+    on_its_way: Option<OnItsWay>,
+    /// How many of the queue were sent since it is being sent, and how many it had.
+    sent: u32,
+    of: u32,
+}
+
+impl Writes {
+    /// Which one of the queue is sent now. Nothing while there is none that waited.
+    pub(crate) fn sending(&self) -> Option<Sending> {
+        let is_sent = self.on_its_way.is_some() && self.of > 0;
+        is_sent.then_some(Sending {
+            number: self.sent + 1,
+            of: self.of,
+        })
+    }
+
+    /// Nothing that was asked of the main server is waited for any more.
+    pub(crate) fn give_up(&mut self) {
+        if let Some(one) = &mut self.on_its_way {
+            one.step = Step::Turn;
+        }
+    }
+}
+
+/// Waits for what the change on its way waits for. It can be given up and waited for again.
+pub(crate) async fn heard(writes: &mut Writes) -> Heard {
+    match writes.on_its_way.as_mut().map(|one| &mut one.step) {
+        None | Some(Step::Turn) => pending().await,
+        Some(Step::Reply(reply)) => Heard::Reply(reply.await),
+        Some(Step::Fault(at)) => {
+            sleep_until(*at).await;
+            Heard::Again
+        }
+        Some(Step::Log { until, .. }) => {
+            sleep_until(*until).await;
+            Heard::Late
+        }
+    }
+}
+
+/// What the main server has for a clock now. Hello said it a while ago.
+fn that_day(there: &There, slept: Duration) -> ThatDay {
+    let since = there.said.ago(slept).as_secs();
+    let days = i32::try_from(since / 86_400).unwrap_or(0);
+    let today = there.hello.today;
+    ThatDay {
+        at: there.hello.at + i64::try_from(since).unwrap_or(0),
+        today: today.plus_days(days).unwrap_or(today),
+    }
+}
+
+impl<S: Server> Follower<S> {
+    /// Somebody asks for a write.
+    pub(crate) async fn asked(&mut self, writer: Writer) {
+        let Some(id) = writer.found else {
+            self.writes.turn.push_back(writer);
+            return;
+        };
+        if let Some(one) = &mut self.writes.on_its_way
+            && one.id == id
+            && one.somebody_waits()
+        {
+            // R13: it gets the answer of the first one, at the same time.
+            one.callers.push(writer.answer);
+            return;
+        }
+        let is_there = self
+            .server
+            .run(move |commands| commands.is_in_the_queue(id));
+        match is_there.await {
+            Ok(true) => drop(writer.answer.send(Ok(Wrote::Queued(id)))),
+            // It was refused a moment ago, and its caller told so.
+            Ok(false) => self.writes.turn.push_back(Writer {
+                found: None,
+                ..writer
+            }),
+            Err(problem) => drop(writer.answer.send(Err(problem))),
+        }
+    }
+
+    /// Starts what has its turn. Nothing is waited for but this machine.
+    pub(crate) async fn send_next(&mut self) {
+        loop {
+            match self.machine.state() {
+                None => {
+                    // What was queued was made here, or set aside.
+                    self.over(Wrote::Over);
+                    for one in self.writes.turn.drain(..) {
+                        let _ = one.answer.send(Ok(Wrote::Again));
+                    }
+                    return;
+                }
+                Some(State::Offline | State::NeedsAttention(_)) => {
+                    self.over(Wrote::Queued);
+                    (self.writes.sent, self.writes.of) = (0, 0);
+                    if !self.is_trying() {
+                        self.refuse_all().await;
+                    }
+                    return;
+                }
+                Some(State::Connected | State::Syncing) => {}
+            }
+            if !self.is_open() {
+                return;
+            }
+            let has_its_turn =
+                (self.writes.on_its_way.as_ref()).map(|one| matches!(one.step, Step::Turn));
+            match has_its_turn {
+                Some(true) => self.send().await,
+                Some(false) => return,
+                None if self.machine.state() == Some(State::Syncing) => {
+                    self.next_of_the_queue().await;
+                }
+                None => match self.writes.turn.pop_front() {
+                    Some(writer) => self.begin_with(writer).await,
+                    None => return,
+                },
+            }
+        }
+    }
+
+    /// The first change that the main server does not have. When there is none the copy is up to date.
+    async fn next_of_the_queue(&mut self) {
+        let waiting = self.server.run(|commands| commands.waiting()).await;
+        let Ok(waiting) = waiting else {
+            self.raise(Event::Silent).await;
+            return;
+        };
+        // It is one less, or one was made meanwhile.
+        self.told = None;
+        if let Some(first) = waiting.first() {
+            let left = u32::try_from(waiting.len()).unwrap_or(u32::MAX);
+            self.writes.of = self.writes.sent.saturating_add(left);
+            self.writes.on_its_way = Some(OnItsWay::new(*first, None, Vec::new()));
+        } else {
+            (self.writes.sent, self.writes.of) = (0, 0);
+            self.is_done().await;
+        }
+    }
+
+    /// Checks a new change and puts it into the queue. It is refused, or on its way.
+    async fn begin_with(&mut self, writer: Writer) {
+        if writer.answer.is_closed() {
+            // Whoever asked gave up, and nothing was done yet.
+            return;
+        }
+        self.raise(Event::Write).await;
+        let slept = self.server.clock().slept();
+        let main = self.there.as_ref().map(|there| that_day(there, slept));
+        let asked = writer.asked.clone();
+        let found = self
+            .server
+            .run(move |commands| commands.queue(&asked, main));
+        match found.await {
+            Ok(Found::Answered(_)) => drop(writer.answer.send(Ok(Wrote::Again))),
+            Ok(Found::Queued(id)) => {
+                let one = OnItsWay::new(id, Some(writer.asked), vec![writer.answer]);
+                self.writes.on_its_way = Some(one);
+            }
+            Err(problem) => {
+                let is_full = problem.code == Code::DiskFull;
+                let _ = writer.answer.send(Err(problem));
+                if is_full {
+                    self.raise(Event::Full(Side::Here)).await;
+                }
+            }
+        }
+    }
+
+    /// Compares the change on its way with the budget as it is now, and sends it.
+    async fn send(&mut self) {
+        let (Some(one), Some(there)) = (&mut self.writes.on_its_way, &self.there) else {
+            return;
+        };
+        let id = one.id;
+        // A caller that is gone would never hear of a refusal. It is compared like one that waited.
+        let asked = one.asked.clone().filter(|_| one.somebody_waits());
+        let main = Some(that_day(there, self.server.clock().slept()));
+        let next = self
+            .server
+            .run(move |commands| commands.next(id, asked.as_ref(), main));
+        match next.await {
+            Ok(Next::Over) => self.over(Wrote::Over),
+            Ok(Next::Send(change)) => {
+                if one.sent.is_none() {
+                    one.was_heard();
+                }
+                one.sent = Some((change.key.clone(), change.based_on));
+                let (client, says) = (there.client.clone(), there.says());
+                one.step =
+                    Step::Reply(Box::pin(async move { client.change(&says, *change).await }));
+            }
+            Err(problem) if problem.code == Code::DiskFull => {
+                self.raise(Event::Full(Side::Here)).await;
+            }
+            Err(problem) if is_of_the_machine(&problem) => self.raise(Event::Silent).await,
+            Err(problem) => self.is_refused(problem).await,
+        }
+    }
+
+    /// What was heard of the change on its way.
+    pub(crate) async fn heard_of(&mut self, heard: Heard) {
+        let reply = match heard {
+            Heard::Reply(reply) => reply,
+            Heard::Again => {
+                self.writes.give_up();
+                return;
+            }
+            Heard::Late => {
+                self.raise(Event::Silent).await;
+                return;
+            }
+        };
+        let version = self.there.as_ref().map_or(0, There::version_here);
+        let Some(one) = &mut self.writes.on_its_way else {
+            return;
+        };
+        one.step = Step::Turn;
+        if reply.is_ok() {
+            one.was_heard();
+        }
+        let log = |past| Step::Log {
+            past,
+            until: Instant::now() + BRINGS,
+        };
+        match reply {
+            Ok(Reply::Saved) => {
+                one.step = log(None);
+                self.raise(Event::Saved).await;
+            }
+            Ok(Reply::Stale) => {
+                // The log may have brought what it did not know of already (R17).
+                let past = one.sent.as_ref().map_or(0, |(_, based_on)| *based_on);
+                if version <= past {
+                    one.step = log(Some(past));
+                }
+                self.raise(Event::Stale).await;
+            }
+            Ok(Reply::Fault(problem)) => {
+                one.faults += 1;
+                if one.faults < FAULTS {
+                    one.step = Step::Fault(Instant::now() + AGAIN);
+                    self.raise(Event::Fault).await;
+                } else {
+                    self.raise(Event::Fault).await;
+                    self.is_refused(*problem).await;
+                }
+            }
+            Ok(Reply::Refused(problem)) => {
+                self.raise(Event::Refused).await;
+                self.is_refused(*problem).await;
+            }
+            Err(Trouble::Silent) => {
+                let wait = if one.lost == 0 { Duration::ZERO } else { SOON };
+                one.lost += 1;
+                if one.since.elapsed() >= SILENCE {
+                    self.raise(Event::Silent).await;
+                } else {
+                    // Hello says what it is, and the log what became of it.
+                    self.greet_again(wait);
+                }
+            }
+            Err(trouble) => self.raise(event_of(trouble)).await,
+        }
+    }
+
+    /// The change on its way is refused. Its caller is told so, and the row goes. When nobody waits it
+    /// is set aside (R31).
+    async fn is_refused(&mut self, problem: Problem) {
+        let Some(one) = &self.writes.on_its_way else {
+            return;
+        };
+        let (id, waits) = (one.id, one.somebody_waits());
+        let told = problem.clone();
+        let refused = self
+            .server
+            .run(move |commands| commands.was_refused(id, &told, waits));
+        match refused.await {
+            // The log was first: it is saved.
+            Ok(false) => self.over(Wrote::Over),
+            Ok(true) => self.tell_the_callers(|_| Err(problem.clone())),
+            // The row stays, so nobody can say that it is over. It is sent again.
+            Err(problem) => {
+                let is_full = problem.code == Code::DiskFull;
+                let event = if is_full {
+                    Event::Full(Side::Here)
+                } else {
+                    Event::Silent
+                };
+                self.raise(event).await;
+            }
+        }
+    }
+
+    /// The log brought changes, and they are in the budget here.
+    pub(crate) fn brought(&mut self, keys: &[String]) {
+        let version = self.there.as_ref().map_or(0, There::version_here);
+        let Some(one) = &mut self.writes.on_its_way else {
+            return;
+        };
+        let is_here = |(key, _): &(String, u64)| keys.contains(key);
+        if one.sent.as_ref().is_some_and(is_here) {
+            self.over(Wrote::Over);
+        } else if let Step::Log {
+            past: Some(past), ..
+        } = one.step
+            && version > past
+        {
+            one.step = Step::Turn;
+        }
+    }
+
+    /// The change on its way is not looked after any more: it is over, or stays in the queue.
+    fn over(&mut self, how: impl Fn(Id) -> Wrote) {
+        self.tell_the_callers(|id| Ok(how(id)));
+    }
+
+    fn tell_the_callers(&mut self, answer: impl Fn(Id) -> Result<Wrote, Problem>) {
+        if let Some(one) = self.writes.on_its_way.take() {
+            if self.writes.of > 0 {
+                self.writes.sent += 1;
+            }
+            for caller in one.callers {
+                let _ = caller.send(answer(one.id));
+            }
+        }
+    }
+
+    /// Without a main server that answers nothing can be changed here, until
+    /// <https://github.com/timscave/kanz/issues/119>. Nothing was done with these.
+    async fn refuse_all(&mut self) {
+        if self.writes.turn.is_empty() {
+            return;
+        }
+        let state = self.machine.state();
+        let why = self
+            .server
+            .run(move |commands| Ok(view::not_now(state, view::folder_of(commands))));
+        let problem = why.await.unwrap_or_else(|problem| problem);
+        for one in self.writes.turn.drain(..) {
+            let _ = one.answer.send(Err(problem.clone()));
+        }
+    }
+
+    /// The server stops. What is on its way stays in the queue, and goes on with the next start.
+    pub(crate) fn stops(&mut self) {
+        self.over(Wrote::Queued);
+        let problem = Problem::refused("Kanz stops, so nothing was changed.")
+            .next("Make the change again once it runs.");
+        for one in self.writes.turn.drain(..) {
+            let _ = one.answer.send(Err(problem.clone()));
+        }
+    }
+}

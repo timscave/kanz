@@ -8,6 +8,7 @@ mod damaged;
 mod joining;
 mod pc;
 mod trouble;
+mod writing;
 
 use std::time::{Duration, Instant};
 

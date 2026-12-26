@@ -199,6 +199,11 @@ impl Pc {
         (answer.status().as_u16(), opened, answer_as)
     }
 
+    /// `Kanz-Opened` of the budget that is served.
+    pub fn opened(&self) -> String {
+        self.hear("GET", "/v1/overview", &Value::Null).1
+    }
+
     pub fn ask(&self, method: &str, path: &str, body: &Value) -> (u16, Value) {
         let (status, _, answer) = self.hear(method, path, body);
         (status, answer)

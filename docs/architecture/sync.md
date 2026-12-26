@@ -1551,6 +1551,7 @@ their queues.
   - every change touched the record its maker meant, whatever its number is now;
   - a change that had nothing left to do left the budget as it would have;
   - a retry got the first answer;
+  - a list of changes that left with its budget was named in the answer to the person who joined;
   - no machine undid a restored backup by itself, and none knows of a replacement that nobody made;
   - no change had to be given up while the one it needs was still in the queue. This one comes with
     [#122](https://github.com/timscave/kanz/issues/122).
@@ -1558,10 +1559,11 @@ their queues.
   go on step by step, and what goes first is random. Nothing waits for ever, two changes at once
   see each other, a retry gets the first answer, and no answer is of a file that another one took the
   place of. It counts how often two changes, a retry and its first try, or a new file and somebody who
-  asks came at the same time, and 200 runs have to come to each of these. Swaps between `kanz.db` and `offline.db` come with
-  [#119](https://github.com/timscave/kanz/issues/119).
+  asks came at the same time, and 200 runs have to come to each of these. Swaps between `kanz.db` and
+  `offline.db` come with [#119](https://github.com/timscave/kanz/issues/119).
 - A run goes the same way each time. Names, stamps, tokens and histories are random in it, and no order
-  depends on them. A run that fails is made as short as it can be and printed, and one that found
+  depends on them. What the test cannot give is the order in which the runtime wakes several who wait for
+  one thing, so a run of the second kind can go another way in a rare case. A run that fails is made as short as it can be and printed, and one that found
   something becomes a test in `kept.rs`. A number stands for other steps once the steps of a run are
   made in another way.
 - `broken.rs` leaves out each rule that can be left out, and needs the run to fail: R4, R10, R12, R13,

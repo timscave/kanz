@@ -284,7 +284,9 @@ impl Store {
         let sql = self.connection.savepoint()?;
         write(&sql, logged, &changes)?;
         crate::write_all(&sql, &budget, &changes, &touched)?;
-        sql.commit()?;
+        let done = sql.commit();
+        self.place.settles();
+        done?;
 
         self.take(Arc::new(budget), &changes);
         Ok(Applied {

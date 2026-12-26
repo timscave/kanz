@@ -26,6 +26,8 @@ const KEPT: usize = 1024;
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// How often the day is looked at. A timer for midnight would miss it when the computer slept.
 const LOOK: Duration = Duration::from_secs(20);
+/// How often it is looked whether the file is still there. A request does it too.
+const LOOK_AT_THE_FILE: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
 enum Sent {
@@ -40,8 +42,8 @@ enum Sent {
 /// The clients that follow one budget file.
 pub(crate) struct Hub {
     sender: broadcast::Sender<Sent>,
-    /// Turns true when another file takes its place.
-    replaced: watch::Sender<bool>,
+    /// Turns true when another file takes its place, also when it was not Kanz that put it there.
+    replaced: Arc<watch::Sender<bool>>,
     /// The last version that was saved, for a copy: it reads the rest in the log.
     version: watch::Sender<u64>,
 }
@@ -57,7 +59,7 @@ impl Hub {
     pub(crate) fn new() -> Self {
         Self {
             sender: broadcast::Sender::new(KEPT),
-            replaced: watch::Sender::new(false),
+            replaced: Arc::new(watch::Sender::new(false)),
             version: watch::Sender::new(0),
         }
     }
@@ -77,6 +79,13 @@ impl Hub {
             version.send_replace(published.version);
             if sender.receiver_count() > 0 {
                 let _ = sender.send(change(&published));
+            }
+        });
+        // The hub ends before the budget does: see [`Self::replace`].
+        let replaced = Arc::downgrade(&self.replaced);
+        commands.when_gone(move || {
+            if let Some(replaced) = replaced.upgrade() {
+                replaced.send_replace(true);
             }
         });
     }
@@ -272,6 +281,18 @@ pub(crate) async fn stream(
     Ok(Sse::new(events)
         .keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
         .into_response())
+}
+
+/// Looks at the budget file for as long as nobody asks for anything. Those who only follow hear of it
+/// too when it is gone, and what is open is kept before the computer is off.
+pub(crate) async fn looks_at_the_file(state: State) {
+    loop {
+        // The file is let go before the sleep, or a swap would wait for it.
+        if let Some(file) = state.host.file.now() {
+            let _ = Taken::of(file).run(Commands::needs_a_budget).await;
+        }
+        tokio::time::sleep(LOOK_AT_THE_FILE).await;
+    }
 }
 
 /// Does what is due once a day, and tells the clients when it is another one.

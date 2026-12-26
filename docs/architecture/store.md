@@ -64,6 +64,13 @@ then decides it, the old file gets a second name in `backups/`, and the new one 
 Whoever opens the budget next finishes one that was cut after the decision, and removes the new file
 of one that was cut before. A damaged file is kept as it is, with its `-wal`.
 
+**Whether the file is still the one that was opened** is in `src/place.rs`. `Place::look` compares what the
+disk says with what the store left there. The store notes that after every commit, and its commit hook
+looks before each one: a commit into a file that is not as it was left is refused, whoever asked for it.
+`Store::leave` lets go of such a file. It keeps what was open in `backups/`, takes the log away, and writes
+nothing there. `close` and dropping the store do the same. Only the disk is asked: a file that is opened
+beside SQLite and closed ends the locks that SQLite has on it.
+
 **A budget file is read with `open_reader`, never with a connection of your own.** After a cut in the
 middle of a write SQLite refuses to read it, and `open_reader` takes that write back first:
 [syncing](sync.md#the-files) has every case. A file that takes the place of another one does it with
@@ -147,4 +154,5 @@ and looks for every app and every line after whatever comes next. `tests/files/f
 reads fail there, and the disk full from any write on.
 `tests/formats.rs`: a queue in a format that is made up, what cannot be brought along, and a failure in
 the middle.
+`tests/place.rs`: another file in the place of one that is open, moved there, copied over it and removed.
 `tests/timing.rs`: five years and 30 000 transactions within the time budgets of the plan.

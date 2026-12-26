@@ -120,6 +120,9 @@ pub(crate) fn take_back(path: &Path) {
     let _ = taken();
 }
 
+/// What is mapped is read twice as fast after a write, in the longest lists. It has one price: while somebody
+/// copies another file over the budget it is short for a moment, and a read of what is not there then ends
+/// the program. So a read looks at the file first: see [`crate::Place`].
 fn tune(connection: &Connection) -> Result<()> {
     connection.set_prepared_statement_cache_capacity(128);
     connection.pragma_update(None, "busy_timeout", BUSY)?;
@@ -158,6 +161,11 @@ pub(crate) fn empty_the_log(connection: &Connection, path: &Path) -> Result<()> 
     if !std::fs::metadata(log).is_ok_and(|log| log.len() > 0) {
         return Ok(());
     }
+    move_the_log(connection)
+}
+
+/// The same, whatever is at the path of the file by now.
+pub(crate) fn move_the_log(connection: &Connection) -> Result<()> {
     connection.pragma_update(None, "busy_timeout", 500)?;
     // Nothing is lost when it fails: every commit is in the log.
     let _ = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));

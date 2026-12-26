@@ -1,47 +1,159 @@
-//! Whether the budget file of a copy can still be read while it is served. One that cannot counts as one
-//! that is not here, as at a start, and comes again from the main server (R4 in
-//! `docs/architecture/sync.md`). A main server has nobody to get it from, so nothing here is about one.
+//! Whether the budget file here is still the one that is served, and can be read (R4 in
+//! `docs/architecture/sync.md`). A copy gets its budget again when it is not. A main server has nobody
+//! to get it from: it stops, and says so.
 
-use kanz_store::{StoreError, Written, can_be_read, written};
+use std::path::Path;
+use std::sync::{MutexGuard, PoisonError};
 
-use crate::Commands;
-use crate::commands::held;
+use kanz_ops::{Code, Problem};
+use kanz_store::{Found, Store, StoreError, can_be_read};
 
-/// What is known of the file that is served.
+use crate::commands::{Latest, held};
+use crate::{Commands, not_here};
+
+/// What is known of the file of a copy, beside what the disk says of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Known {
     /// Nobody has looked yet, or a read of it failed since.
     #[default]
     Nothing,
-    /// All of it could be read, and nobody wrote to it since then.
-    Whole(Written),
-    /// It is damaged or gone. Nothing repairs it but another file in its place.
+    /// All of it could be read.
+    Whole,
+    /// It is damaged. Nothing repairs it but another file in its place.
     Damaged,
 }
 
+/// For a main server whose file is not the one that was opened. `kept` is what became of that one.
+fn is_another(found: Found, kept: &str) -> Problem {
+    let (happened, next) = match found {
+        Found::Gone => (
+            "kanz.db was removed or moved away while Kanz was running",
+            "Stop Kanz, then put the file back, or bring one in with `kanz backups restore`.",
+        ),
+        Found::Another => (
+            "Another file was put in the place of kanz.db while Kanz was running",
+            "To use that file, start Kanz again. It is better to stop Kanz and to bring the file in \
+             with `kanz backups restore`: then your other computers know of it too.",
+        ),
+        Found::Written | Found::AsLeft => (
+            "Something else than Kanz wrote kanz.db while Kanz was running, such as another file that \
+             was copied over it",
+            "To use what is there now, start Kanz again. To use a backup, it is better to stop Kanz \
+             and to bring it in with `kanz backups restore`: then your other computers know of it too.",
+        ),
+    };
+    Problem::new(
+        Code::NoBudget,
+        format!("{happened}. Nothing can be looked at or changed until Kanz starts again."),
+    )
+    .next(format!("{next}{kept}"))
+}
+
+fn kept(place: Result<Option<&Path>, &StoreError>) -> String {
+    match place {
+        Ok(None) => String::new(),
+        Ok(Some(place)) => format!(
+            " The budget that was open is kept in {}, with all its changes. `kanz backups restore` with \
+             that file brings it back.",
+            place.display()
+        ),
+        Err(error) => format!(
+            " The budget that was open could not be kept: {error}. Make room for it first. It is \
+             tried once more when Kanz stops."
+        ),
+    }
+}
+
 impl Commands {
-    /// Whether the budget of this copy is damaged or gone. All of the file is read for that, but only when
-    /// somebody wrote to it since the last time, or when a read of it failed.
+    /// Refuses what needs the budget while it is not here: on a copy that waits for it, and when
+    /// another file is in its place. **Whatever reads the file or writes to it asks this first**, and
+    /// asks again before it says what it read.
+    pub fn needs_a_budget(&self) -> Result<(), Problem> {
+        if let Some(why) = self.missing() {
+            return Err(why);
+        }
+        // A look at the disk, for which no write is waited for.
+        if self.place.look() == Found::AsLeft {
+            return Ok(());
+        }
+        self.is_in_place(&mut held(&self.store))
+    }
+
+    /// The store with the budget in it. Another file may have been found while this waited for it.
+    pub(crate) fn opened(&self) -> Result<MutexGuard<'_, Store>, Problem> {
+        let mut store = held(&self.store);
+        self.is_in_place(&mut store)?;
+        Ok(store)
+    }
+
+    /// The same as [`Self::needs_a_budget`], for whoever has the store.
+    pub(crate) fn is_in_place(&self, store: &mut Store) -> Result<(), Problem> {
+        // Somebody else may have come here first.
+        if let Some(why) = self.missing() {
+            return Err(why);
+        }
+        let found = self.place.look();
+        if found == Found::AsLeft {
+            return Ok(());
+        }
+        let left = store.leave(&self.clock().now().name());
+        let why = match self.is_copy() {
+            true => not_here(None),
+            false => is_another(found, &kept(left.as_ref().map(Option::as_deref))),
+        };
+        // What could not be kept stays open. It is tried again as it closes.
+        if left.is_ok()
+            && let Ok(nothing) = Store::nowhere()
+        {
+            *store = nothing;
+        }
+        held(&self.readers).clear();
+        Err(self.has_none(why))
+    }
+
+    /// The file has what no write of this program explains, and it is as this program left it. So
+    /// another program wrote to its log, as SQLite does it. Both are left as they are.
+    pub(crate) fn is_written_by_another(&self) -> Problem {
+        let why = match self.is_copy() {
+            true => {
+                self.has_found_damage();
+                not_here(None)
+            }
+            false => is_another(Found::Written, ""),
+        };
+        self.has_none(why)
+    }
+
+    /// From now on nothing of the budget can be asked.
+    fn has_none(&self, why: Problem) -> Problem {
+        *self.missing.write().unwrap_or_else(PoisonError::into_inner) = Some(why.clone());
+        *self.latest.write().unwrap_or_else(PoisonError::into_inner) = Latest::default();
+        let gone = self
+            .when_gone
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(told) = &*gone {
+            told();
+        }
+        why
+    }
+
+    /// Whether the budget of this copy is damaged. All of the file is read for that, once, and again
+    /// when a read of it failed.
     pub(crate) fn is_damaged(&self) -> bool {
         if !self.is_copy() || !self.has_a_budget() {
             return false;
         }
         // Until it is known, so that two who ask at once read the file once.
         let mut known = held(&self.known);
-        if *known == Known::Damaged {
-            return true;
-        }
-        *known = match written(self.path()) {
-            Ok(None) => Known::Damaged,
-            Ok(Some(now)) if *known == Known::Whole(now) => return false,
-            Ok(Some(now)) => match can_be_read(self.path()) {
-                Ok(true) => Known::Whole(now),
+        if *known == Known::Nothing {
+            *known = match can_be_read(self.path()) {
+                Ok(true) => Known::Whole,
                 Ok(false) => Known::Damaged,
+                // The disk does not answer. That says nothing of what is in the file.
                 Err(_) => Known::Nothing,
-            },
-            // The disk does not answer. That says nothing of what is in the file.
-            Err(_) => Known::Nothing,
-        };
+            };
+        }
         *known == Known::Damaged
     }
 
@@ -49,7 +161,7 @@ impl Commands {
     /// somebody asks for it next.
     pub(crate) fn doubts_its_file(&self) {
         let mut known = held(&self.known);
-        if matches!(*known, Known::Whole(_)) {
+        if *known == Known::Whole {
             *known = Known::Nothing;
         }
     }
@@ -73,5 +185,34 @@ impl Commands {
             self.has_found_damage();
         }
         is_to_blame
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use jiff::tz::TimeZone;
+
+    use super::*;
+    use crate::sample;
+
+    /// It happens after the first look, in the middle of a read. What was read may be half of each file.
+    #[test]
+    fn it_is_looked_at_again_before_anything_is_answered() {
+        let ways: [fn(&Path); 2] = [
+            |path| fs::remove_file(path).unwrap(),
+            |path| fs::write(path, fs::read(path).unwrap()).unwrap(),
+        ];
+        for way in ways {
+            let folder = tempfile::tempdir().unwrap();
+            let commands = sample::seed(&folder.path().join("kanz.db"), TimeZone::UTC).unwrap();
+            let read = commands.reading(|_| {
+                way(commands.path());
+                Ok(())
+            });
+            assert_eq!(read.unwrap_err().code, Code::NoBudget);
+            assert!(!commands.has_a_budget());
+        }
     }
 }

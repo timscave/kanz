@@ -129,8 +129,23 @@ A copy can be without its budget, or have one that is damaged. `Commands::open` 
 what needs the budget is refused with `no_budget`.
 
 **Whether the file of a copy is still whole** is in `src/damage.rs`. `holds` looks there, and says of a
-damaged one that it is not here. The whole file is read only when it was written since the last time or
-when a read of the budget failed. On a main server nothing looks: there an error is an error.
+damaged one that it is not here. The whole file is read once, and again when a read of the budget failed.
+On a main server nothing looks: there an error is an error.
+
+## A file that somebody put there
+
+Somebody can put another file in the place of `kanz.db` while it is open, or remove it.
+[Syncing](sync.md#the-files) says what follows from that. `src/damage.rs` has it for a main server too:
+
+- **`needs_a_budget` comes before whatever reads the file or writes to it**, and once more before an answer
+  is given. `opened` gives the store with the same question asked. When the file is not as it was left, the
+  store lets go of it, and from then on everything gets the same `no_budget`.
+- **A read waits for a write at most a second.** The version in the file and the one in memory differ while
+  a write is between the two. When they still differ with no write under way, another program wrote there,
+  and that is refused as well. So no read waits for ever, whatever the file says.
+- **A write is answered after the file was looked at once more**, so nothing is said to be saved that is in
+  a file without a name.
+- `when_gone` tells the server once. The pages that follow get `restart` and ask for the snapshot.
 
 What the machine is, main server or copy, is kept in memory. It is read again whenever `queue.db` was
 asked to change it, **also when that failed**: a commit may be there although what came after it is not.

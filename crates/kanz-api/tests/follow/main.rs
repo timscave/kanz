@@ -3,6 +3,7 @@
 
 mod another;
 mod asleep;
+mod by_hand;
 mod cuts;
 mod damaged;
 mod formats;

@@ -939,11 +939,6 @@
             "type": "string"
           },
           {
-            "const": "nothing_to_do",
-            "description": "The budget is already as the change would leave it.",
-            "type": "string"
-          },
-          {
             "const": "differs",
             "description": "The real balance is not what the budget has.",
             "type": "string"
@@ -1005,7 +1000,7 @@
           },
           {
             "const": "no_budget",
-            "description": "For a copy: its budget is not on this machine yet. It comes from the main server.",
+            "description": "There is no budget to ask. On a copy it has still to come from the main server. On another machine\nsomebody put another file in its place, or took it away, while Kanz was running.",
             "type": "string"
           },
           {
@@ -1082,13 +1077,6 @@
           },
           "kept": {
             "description": "Where the budget is kept that was replaced.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "kept_queue": {
-            "description": "Where the list is kept of what waited for that budget. It is there also when the file of the\nbudget was lost.",
             "type": [
               "string",
               "null"
@@ -4953,7 +4941,7 @@
             "type": "string"
           },
           "file_version": {
-            "description": "Of the file's tables. 0 while the budget is not here yet.",
+            "description": "Of the file's tables. 0 while there is no budget.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -4968,6 +4956,17 @@
           "limits": {
             "$ref": "#/components/schemas/LimitsView",
             "description": "For the connected apps that are scripts."
+          },
+          "no_budget": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WhyNoBudget"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why nothing can be asked of the budget, and what to do: it has still to come to this computer, or\nanother file took its place. Nothing while all is well."
           },
           "version": {
             "description": "Of Kanz.",
@@ -5835,72 +5834,21 @@
         ],
         "type": "object"
       },
-      "WriteEffect": {
-        "description": "What a write did to the balances.",
+      "WhyNoBudget": {
+        "description": "The refusal that whoever needs the budget gets now.",
         "properties": {
-          "accounts": {
-            "description": "The accounts whose balance changed.",
-            "items": {
-              "$ref": "#/components/schemas/WriteMoved"
-            },
-            "type": "array"
+          "message": {
+            "type": "string"
           },
-          "categories": {
-            "description": "The categories whose Available changed.",
-            "items": {
-              "$ref": "#/components/schemas/WriteMoved"
-            },
-            "type": "array"
-          },
-          "month": {
-            "$ref": "#/components/schemas/Month",
-            "description": "The month these figures are of."
-          },
-          "notes": {
-            "description": "What to know beside the figures.",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "ready_to_assign": {
-            "$ref": "#/components/schemas/Figures"
-          }
-        },
-        "required": [
-          "month",
-          "ready_to_assign",
-          "categories",
-          "accounts",
-          "notes"
-        ],
-        "type": "object"
-      },
-      "WriteMoved": {
-        "description": "A category's Available or an account's balance that changed.",
-        "properties": {
-          "after": {
-            "$ref": "#/components/schemas/Amount"
-          },
-          "before": {
-            "$ref": "#/components/schemas/Amount"
-          },
-          "id": {
-            "description": "Nothing for one that a queued change adds: the main server gives it its number.",
-            "format": "int64",
+          "next": {
             "type": [
-              "integer",
+              "string",
               "null"
             ]
-          },
-          "name": {
-            "type": "string"
           }
         },
         "required": [
-          "name",
-          "before",
-          "after"
+          "message"
         ],
         "type": "object"
       },
@@ -5922,7 +5870,7 @@
             "type": "boolean"
           },
           "effect": {
-            "$ref": "#/components/schemas/WriteEffect"
+            "$ref": "#/components/schemas/Effect"
           },
           "leaves": {
             "description": "What is left where it gave and where it took, in a sentence.",
@@ -5938,10 +5886,6 @@
               "array",
               "null"
             ]
-          },
-          "queued": {
-            "description": "Whether it is kept here and not on the main server yet. Then it has no number, and its figures\nare not in the budget here before it is.",
-            "type": "boolean"
           },
           "record": {
             "description": "The record it made or changed.",

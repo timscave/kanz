@@ -243,7 +243,11 @@ be typed too, so connecting never depends on the window of the desktop app.
 - The first run has "My budget is on another computer" beside its button. It opens
   `first-run-connect`, so nobody has to start a budget to get theirs. This and the next one are
   [#140](https://github.com/timscave/kanz/issues/140).
-- `sync-no-budget` takes the place of every screen while the server answers `no_budget`. While the
+- `sync-no-budget` takes the place of every screen while the server answers `no_budget`. Until
+  [#140](https://github.com/timscave/kanz/issues/140) it is a title, "There is no budget to show", with the
+  message and `next` of the answer under it. It is like that on a main server too, when somebody put
+  another file in the place of its budget. The page goes on asking, and shows the budget once it is there.
+  On a copy, while the
   file is downloaded its title is "Getting your budget" and its sentence "The main server has it, and
   it is on its way. This can take a minute.", without buttons. For a reason of needs attention it has
   that reason and what to do, and never that changes are kept here: none can be made without a budget.

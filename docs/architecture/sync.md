@@ -129,14 +129,35 @@ main server, also one that never heard of syncing.
   answers 503 with the code `no_budget`, and takes no change, since nothing could be checked or
   shown. The queue stays. A file of another budget that somebody put there counts as missing. A read
   that failed does not, since the file may be whole.
-- **The same goes for a `kanz.db` that is damaged or removed while it is served.** The copy gets it
-  again with no new start, also when the main server has nothing new. The damaged one is kept in
-  `backups/`, as in step 5. `get_sync` answers the whole time.
-  - *How it is noticed.* Every 2 seconds, and at every hello and `sync_now`, the copy asks the disk when
-    the file was last written, and how long it is. SQLite writes `kanz.db` only now and then, since a
-    commit goes to `kanz.db-wal`. Only when that is something new, or when a read of the budget failed,
-    all of the file is read. On the large sample that takes about 100 ms. Damage that changes neither of
-    the two is noticed after the first read that fails.
+- **While it is served, `kanz.db` is of the server that has it open.** Somebody can still put another
+  file there with `mv` or `cp`, or remove it. SQLite does not notice: what it writes after a `mv` goes into
+  a file that nobody finds again, and after a `cp` its log is put into the file that was copied there and
+  damages it.
+  - *How it is noticed.* The disk says which file has the name, when it was last written, and how long it
+    is. That is compared with what Kanz left there: before and after every read, before every commit,
+    before a write is answered, and every 2 seconds when nobody asks for anything. A look takes about a
+    microsecond.
+  - *Nothing is written there any more.* A write that was about to be saved is refused. The file that
+    somebody put there stays as it is, also when Kanz stops: `kanz.db-wal` is taken away from it first.
+  - *What was open is kept.* When the file has lost its name, the budget goes to
+    `backups/replaced-<day>-<seconds>.db` with all its changes. After a `cp` it is written over and nothing
+    of it is left but the end of its log, which goes there as `….db-wal`. A file that was only touched, or
+    has the same budget, keeps its log.
+  - *A copy* counts the file as missing and gets the budget again with no new start, also when the main
+    server has nothing new. What somebody put there is kept in `backups/`, as in step 5. `get_sync` answers
+    the whole time.
+  - *A main server* has nobody to ask, and nobody can know whether the file was meant. So it does not open
+    it. Whatever needs the budget gets 503 with the code `no_budget`, what happened and what to do, until
+    Kanz starts again. A copy of it is `offline` meanwhile. `kanz backups restore` is the way that also
+    raises the count, so that the copies take the older budget (R42).
+  - *What is not noticed.* A `cp` that begins and ends within one commit is taken for what SQLite writes in
+    it, which is a few milliseconds. A `cp` makes the file empty first. A read in that very moment ends the
+    program with SIGBUS, since the file is mapped, and a `kanz.db-wal` that is left then is of another
+    file.
+- **A `kanz.db` that is damaged while it is served** comes again on a copy in the same way. All of the file
+  is read to find out, once and after a read of the budget failed. On the large sample that takes about
+  100 ms. A disk that loses something says so nowhere, so it is noticed after the first read that fails. A
+  main server says what is wrong with each answer.
   - *Whose fault it is.* A change of the log that cannot be written says nothing about the main server
     while the file here is damaged, or does not pass `check` by itself. Then the file is downloaded
     again, also when it came a moment ago. `damaged` is said only of what came from the main server.

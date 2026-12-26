@@ -222,11 +222,17 @@ fn a_change_that_does_not_fit_what_came_is_the_fault_of_the_main_server() {
     copy.adds_up();
 }
 
-/// There is no other one to get. It says what is wrong, and keeps what it has.
+/// There is no other one to get. It says what is wrong, and keeps what it has. The disk does not say
+/// that anybody wrote there.
 #[test]
 fn a_main_server_with_a_damaged_file_says_so() {
     let main = Pc::with_the_sample();
+    let written = std::fs::metadata(main.budget()).unwrap();
     spoil(&main.budget());
+    let file = std::fs::File::options().write(true).open(main.budget());
+    file.unwrap()
+        .set_modified(written.modified().unwrap())
+        .unwrap();
     let (status, answer) = main.ask("GET", "/v1/sync", &Value::Null);
     assert_eq!((status, &answer["code"]), (500, &json!("internal")));
     let message = answer["message"].as_str().unwrap();

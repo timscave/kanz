@@ -85,6 +85,10 @@ pub(crate) fn make(commands: &Commands, who: Who, again: bool) -> Result<(), Pro
         let _ = fs::remove_file(&making);
         return Err(refused);
     }
+    // Another file is no backup of this budget.
+    commands.needs_a_budget().inspect_err(|_| {
+        let _ = fs::remove_file(&making);
+    })?;
     take_the_place(&making, &backup).map_err(problem)?;
     for old in backups_in(&folder).into_iter().skip(KEPT) {
         fs::remove_file(folder.join(old.name)).map_err(fault)?;

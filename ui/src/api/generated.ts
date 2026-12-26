@@ -230,7 +230,7 @@ export interface ChoiceView {
 }
 
 /** What kind of refusal it is. A program reads this; a person reads the message. */
-export type Code = "invalid_input" | "not_found" | "ambiguous" | "refused" | "nothing_to_do" | "differs" | "stale" | "needs_choice" | "over_limit" | "not_set_up" | "key_reused" | "unauthorized" | "busy" | "other_budget" | "other_format" | "replaced" | "disk_full" | "no_budget" | "internal";
+export type Code = "invalid_input" | "not_found" | "ambiguous" | "refused" | "differs" | "stale" | "needs_choice" | "over_limit" | "not_set_up" | "key_reused" | "unauthorized" | "busy" | "other_budget" | "other_format" | "replaced" | "disk_full" | "no_budget" | "internal";
 
 /** A part of a month's column. */
 export interface ColumnPart {
@@ -255,8 +255,6 @@ export interface Connected {
   readonly did: string;
   /** Where the budget is kept that was replaced. */
   readonly kept?: string | null;
-  /** Where the list is kept of what waited for that budget. It is there also when the file of the budget was lost. */
-  readonly kept_queue?: string | null;
   readonly sync: SyncView;
 }
 
@@ -1159,12 +1157,14 @@ export interface Status {
   /** The newest first, revoked ones included. */
   readonly connections: readonly Connection[];
   readonly file: string;
-  /** Of the file's tables. 0 while the budget is not here yet. */
+  /** Of the file's tables. 0 while there is no budget. */
   readonly file_version: number;
   /** The latest change, in a sentence. */
   readonly last_change?: string | null;
   /** For the connected apps that are scripts. */
   readonly limits: LimitsView;
+  /** Why nothing can be asked of the budget, and what to do: it has still to come to this computer, or another file took its place. Nothing while all is well. */
+  readonly no_budget?: WhyNoBudget | null;
   /** Of Kanz. */
   readonly version: string;
 }
@@ -1339,26 +1339,10 @@ export interface WhatIf {
   readonly text: string;
 }
 
-/** What a write did to the balances. */
-export interface WriteEffect {
-  /** The accounts whose balance changed. */
-  readonly accounts: readonly WriteMoved[];
-  /** The categories whose Available changed. */
-  readonly categories: readonly WriteMoved[];
-  /** The month these figures are of. */
-  readonly month: Month;
-  /** What to know beside the figures. */
-  readonly notes: readonly string[];
-  readonly ready_to_assign: Figures;
-}
-
-/** A category's Available or an account's balance that changed. */
-export interface WriteMoved {
-  readonly after: Amount;
-  readonly before: Amount;
-  /** Nothing for one that a queued change adds: the main server gives it its number. */
-  readonly id?: number | null;
-  readonly name: string;
+/** The refusal that whoever needs the budget gets now. */
+export interface WhyNoBudget {
+  readonly message: string;
+  readonly next?: string | null;
 }
 
 export interface WriteResult {
@@ -1367,13 +1351,11 @@ export interface WriteResult {
   /** What it did, in a sentence. History says the same. */
   readonly did: string;
   readonly dry_run: boolean;
-  readonly effect: WriteEffect;
+  readonly effect: Effect;
   /** What is left where it gave and where it took, in a sentence. */
   readonly leaves?: string | null;
   /** What it did to each record, when it was asked for. */
   readonly patch?: readonly unknown[] | null;
-  /** Whether it is kept here and not on the main server yet. Then it has no number, and its figures are not in the budget here before it is. */
-  readonly queued?: boolean;
   /** The record it made or changed. */
   readonly record?: number | null;
   /** How to take it back. Nothing for a dry run, or when interest is put back. */

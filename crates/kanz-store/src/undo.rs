@@ -751,7 +751,9 @@ impl Store {
                 budget,
             });
         }
-        sql.commit()?;
+        let done = sql.commit();
+        self.place.settles();
+        done?;
         for one in &applied {
             self.take(Arc::clone(&one.budget), &one.changes);
         }

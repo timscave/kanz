@@ -115,6 +115,7 @@ on the screen, and the page adds only those of Settings, which are in
   they do nothing. The notice comes with the end of the choice, so its button works at once.
 - An answer that is lost may be of a choice that was made. The list is read again: when the conflict has left
   it, the notice says that the choice may have been made, and "Keep mine after all" is there after theirs.
+  It stays when its own answer is lost. When mine was kept by then, the server refuses it a second time.
 - What was settled in this page is remembered until the list has it again. One that was kept while the main
   server was away can come back under its number (R25, R31), and is a conflict like any other then.
 - A connect goes on when its form is closed, and is in the store until it ends: `Joining`. The form
@@ -401,8 +402,11 @@ letter by letter.
 - One that was settled in this page gives its place to the next one. One that left by itself stays.
 - The next conflict has its buttons where those of the one before were. So a click of the pointer counts only
   when it began once the button had been there for half a second: `parts/useMeant.ts`. On Home that holds for
-  the thing that comes after the last conflict too. The keyboard has no such wait, as the focus is on no
-  button then.
+  the thing that comes after the last conflict too, and every notice has it, as it can come down where the
+  button was. The time is that of the press (`event.timeStamp`), since a busy page can get to it later. The
+  keyboard has no such wait: the focus is on no button then, and a click that is not taken does not bring it.
+- While the server answers `list_conflicts` with a problem, Home has its message in the place of the conflict
+  that is open. The conflict comes back with the list.
 - `Choice.tsx` has the two sides, for the band and for Home. A button that waits is `aria-disabled` and not
   `disabled`: it keeps the focus.
 - The third column is for later changes. Below 1060 pixels they are under the two sides, and below 820 the

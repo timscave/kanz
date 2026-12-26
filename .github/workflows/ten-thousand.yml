@@ -1,0 +1,45 @@
+# Only on this branch, and never in develop: many random runs of `crates/kanz-api/tests/three`, for
+# https://github.com/timscave/kanz/issues/118. A run that fails is printed in the log.
+name: ten-thousand
+
+on:
+  push:
+    branches: ["test/118-ten-thousand"]
+
+concurrency:
+  group: ten-thousand
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  runs:
+    name: seeds from ${{ matrix.first }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        first: [400000, 401000, 402000, 403000, 404000, 405000, 406000, 407000, 408000, 409000]
+    env:
+      KANZ_FIRST: ${{ matrix.first }}
+      KANZ_RUNS: "500"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the pinned Rust toolchain
+        run: rustup toolchain install # reads rust-toolchain.toml
+
+      - name: Build
+        run: cargo test -p kanz-api --locked --test three --no-run
+
+      - name: A main server and two copies
+        run: cargo test -p kanz-api --locked --test three three_servers_have -- --nocapture
+
+      - name: One copy in any order
+        if: success() || failure()
+        run: cargo test -p kanz-api --locked --test three one_copy_goes -- --nocapture

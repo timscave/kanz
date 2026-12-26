@@ -753,6 +753,7 @@ impl Net {
             (inner.damages, inner.damaged) = (None, Some(damaged));
         }
         if step == "the new file is in its place" {
+            self.is_done("a file takes the place of the one before");
             let mut inner = self.inner();
             let asks = inner.asks.values().filter(|(who, _)| *who == life.who);
             // One who looks and began before has let go of the old file, so these wait for the new one.

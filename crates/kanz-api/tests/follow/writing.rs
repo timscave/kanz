@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use kanz_core::Date;
 use kanz_relay::{Does, Relay, Rule};
-use kanz_store::Numbers;
+use kanz_store::{Numbers, REAL_NUMBERS_END};
 use serde_json::{Value, json};
 
 use crate::joining::refusal;
@@ -304,10 +304,10 @@ fn a_change_whose_answer_never_comes_is_queued_and_saved_once() {
     }
 }
 
-/// R14: the numbers of what a queued change adds come from the main server. The number that the copy
-/// guessed is another account's by the time the change is saved, so the first answer does not tell it.
+/// R14, R20: the number that the copy would have guessed is another account's by the time the change is saved.
+/// So what a queued change adds has a temporary one, and the one of the main server later.
 #[test]
-fn a_queued_answer_has_no_number_that_is_a_guess() {
+fn a_queued_answer_has_a_number_that_nothing_else_gets() {
     let (main, copy, relay) = two();
     let named = |answer: &Value, name: &str| {
         let all = answer["effect"]["accounts"].as_array().unwrap();
@@ -319,7 +319,7 @@ fn a_queued_answer_has_no_number_that_is_a_guess() {
     let mut guess = asks.clone();
     guess["dry_run"] = json!(true);
     let guess = named(&copy.ask("POST", SETUP, &guess).1, "Holiday cash");
-    assert!(guess["id"].is_i64(), "{guess}");
+    assert!(guess["id"].as_i64() <= Some(REAL_NUMBERS_END), "{guess}");
 
     asks["idempotency_key"] = json!("waits");
     relay.set([Rule::once(SETUP, Does::Loses)]);
@@ -331,11 +331,11 @@ fn a_queued_answer_has_no_number_that_is_a_guess() {
     });
     relay.close();
     assert_eq!((status, &first["queued"]), (200, &json!(true)), "{first}");
-    assert!(first["record"].is_null() && first["change"].is_null());
+    assert_eq!(first["record"], Numbers::TEMPORARY.record);
     // Its name and its figures are there.
-    let mut unnumbered = guess.clone();
-    unnumbered["id"] = Value::Null;
-    assert_eq!(named(&first, "Holiday cash"), unnumbered);
+    let mut numbered = guess.clone();
+    numbered["id"] = first["record"].clone();
+    assert_eq!(named(&first, "Holiday cash"), numbered);
 
     let (status, other) = main.ask("POST", SETUP, &add("Other bank"));
     assert_eq!(status, 200, "{other}");
@@ -349,8 +349,9 @@ fn a_queued_answer_has_no_number_that_is_a_guess() {
     let made = named(&answer, "Holiday cash");
     assert_eq!(made["id"], answer["record"]);
     assert!(made["id"].as_i64() > guess["id"].as_i64(), "{made}");
+    assert!(made["id"].as_i64() <= Some(REAL_NUMBERS_END), "{made}");
     assert_eq!(times(&main, "waits"), 1);
-
+    until("it is up to date", || copy.state() == "connected");
     copy.is_like(&main);
 }
 

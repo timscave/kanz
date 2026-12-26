@@ -15,7 +15,7 @@ use kanz_sync::{Around, Following, Server, Wrote, computer};
 use serde_json::json;
 use tokio::sync::watch;
 
-/// A copy whose main server never answers.
+/// A copy whose main server never answers, and that has no room for an `offline.db`.
 #[derive(Clone)]
 struct Here {
     commands: Arc<Commands>,
@@ -69,6 +69,25 @@ impl Server for Here {
         _: impl FnOnce(Commands) -> (T, Result<Commands, Box<Unopened>>) + Send + 'static,
     ) -> Result<T, Problem> {
         unreachable!("nothing takes its place")
+    }
+
+    async fn go_offline(&self) -> Result<(), Problem> {
+        Err(Problem::new(
+            Code::DiskFull,
+            "The disk of this computer is full, so nothing was changed.",
+        ))
+    }
+
+    async fn show_what_waits(&self) -> Result<(), Problem> {
+        self.go_offline().await
+    }
+
+    async fn come_back(&self) -> Result<(), Problem> {
+        unreachable!("no other file is served")
+    }
+
+    fn is_offline(&self) -> bool {
+        false
     }
 
     fn clock(&self) -> &Clock {

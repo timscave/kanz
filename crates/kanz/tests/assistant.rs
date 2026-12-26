@@ -220,7 +220,14 @@ fn an_assistant_checks_backs_up_exports_and_revokes() {
         json!(["connections", "last_change"])
     );
     let log = session.call("get_admin_log", nothing()).unwrap();
-    assert_eq!(log["entries"][0]["did"], "Revoked Mine");
+    let mut said = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| &one["did"]);
+    // The check of the day may come after it.
+    let last = said.find(|did| !did.as_str().unwrap().starts_with("Checked the books"));
+    assert_eq!(last.unwrap(), "Revoked Mine");
     assert_eq!(log["text_from_outside"], json!(["did"]));
 
     // It does not let itself in again: that is for the owner.

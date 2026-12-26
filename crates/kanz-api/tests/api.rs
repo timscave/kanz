@@ -366,8 +366,13 @@ fn a_device_is_named_to_nobody_but_the_command_line() {
         assert!(!status.to_string().contains("Zanzibar"), "{status}");
         assert_eq!(ask(token, "DELETE", &as_an_app, &Value::Null).0, 404);
     }
+    // The check of the day falls anywhere among the lines of the log, so there is one everywhere.
+    let check = || server.send("POST", "/v1/admin/check", &json!({}));
+    check();
     server.commands.log_network("refused a request").unwrap();
+    check();
     server.send("DELETE", &revoke, &Value::Null);
+    check();
     assert_eq!(ask(TOKEN, "DELETE", &revoke, &Value::Null).0, 409);
     assert_eq!(
         ask(TOKEN, "DELETE", "/v1/admin/devices/999", &Value::Null).0,
@@ -383,13 +388,18 @@ fn a_device_is_named_to_nobody_but_the_command_line() {
             .map(|one| one["did"].as_str().unwrap().to_owned());
         said.collect::<Vec<_>>()
     };
+    let but_the_checks = |mut lines: Vec<String>| {
+        lines.retain(|line| !line.starts_with("Checked the books"));
+        lines
+    };
     let of_the_network = [
         "Network: revoked the device Zanzibar",
         "Network: refused a request",
         "Network: added the device Zanzibar",
     ];
-    assert_eq!(logged(TOKEN)[..3], of_the_network);
-    assert_eq!(logged(&assistant.token), logged(TOKEN)[3..]);
+    let [owners, assistants] = [TOKEN, &assistant.token].map(|token| but_the_checks(logged(token)));
+    assert_eq!(owners[..3], of_the_network);
+    assert_eq!(assistants, owners[3..]);
     // With more lines than are shown it gets as many as anyone, and none is missing between two.
     for number in 0..600 {
         let of_the_file = format!("Line {number}");
@@ -397,11 +407,9 @@ fn a_device_is_named_to_nobody_but_the_command_line() {
         server.commands.log_network("refused a request").unwrap();
     }
     assert_eq!(logged(TOKEN).len(), 500);
-    let mut shown = logged(&assistant.token);
+    let shown = logged(&assistant.token);
     assert_eq!(shown.len(), 500);
-    // The check of the day falls anywhere among them.
-    shown.retain(|line| !line.starts_with("Checked"));
-    for (line, number) in shown.iter().zip((0..600).rev()) {
+    for (line, number) in but_the_checks(shown).iter().zip((0..600).rev()) {
         assert_eq!(*line, format!("Line {number}"));
     }
     // And no number is missing among those of the apps.

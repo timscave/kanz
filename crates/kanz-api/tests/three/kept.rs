@@ -240,6 +240,37 @@ fn loses(on: usize, how: Loss) -> Step {
     Step::LoseBudget { on, how }
 }
 
+/// R23: what only adds is in nobody's way, also when somebody else added to the same place while it waited.
+#[test]
+fn what_only_adds_is_made_after_all() {
+    let way = |way| Step::Way { on: 1, way };
+    let adds = |on, amount| write(on, "assign", &[0, 0, amount], None);
+    for theirs in [0, 1] {
+        let trace = holds(vec![
+            way(Way::Down),
+            adds(1, 0),
+            adds(MAIN, theirs),
+            way(Way::Open),
+            Step::Wait(6000),
+        ]);
+        assert!(trace.contains("w0: Queued"), "{trace}");
+    }
+}
+
+/// A machine joins the same budget again, with its file and without it, and what waits is still made.
+#[test]
+fn what_waits_stays_when_its_machine_joins_again() {
+    let way = |way| Step::Way { on: 1, way };
+    let waits = write(1, "add_transaction", &[], None);
+    let joins = connect(1, MAIN);
+    let mut steps = vec![way(Way::Down), waits, way(Way::Open), joins];
+    let trace = holds(steps.clone());
+    assert!(trace.contains("w0: Queued"), "{trace}");
+    steps.insert(2, loses(1, Loss::Gone));
+    let trace = holds(steps);
+    assert!(trace.contains("w0: Queued"), "{trace}");
+}
+
 /// R13: the log has what was asked in the words of the main server, and the caller asks again in their own.
 #[test]
 fn a_retry_gets_its_answer_from_the_log_alone() {

@@ -1,6 +1,7 @@
 //! Runs the operations on one budget: reads side by side, writes one at a time.
 
 use std::collections::HashMap;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
@@ -991,33 +992,38 @@ impl Commands {
         let envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, caller.who)?;
         let mut store = self.store_for(caller.who)?;
-        let (answer, is_of_before) = self.steadily(&mut store, |store| {
-            self.write_in(store, history, operation, &envelope, &input, caller)
+        let asked = self.steadily(&mut store, |store| {
+            self.asked(store, history, operation, &envelope, &input, caller)
         })?;
+        let write = match asked {
+            ControlFlow::Break(answer) => return Ok(answer),
+            ControlFlow::Continue(write) => write,
+        };
+        let answer = self.make_in(&mut store, &write, input)?;
         drop(store);
-        if is_of_before {
+        if !envelope.dry_run && write.made.on.month() < write.now.today.month() {
             // The months since then can have interest now that they had not.
             *held(&self.looked) = None;
             // The change is saved. What fails here is tried again by the next request.
             let _ = self.new_day();
         }
-        Ok(answer)
+        Ok(Answered::here(to_value(&answer)?))
     }
 
-    /// Makes a change and tells about it. And says whether it is one of a month before this one.
-    fn write_in(
+    /// Whether a change may be made here, and what it is made with. Or the answer that there is to it already.
+    fn asked<'a>(
         &self,
-        store: &mut Store,
+        store: &Store,
         history: &str,
-        operation: &Operation,
+        operation: &'a Operation,
         envelope: &Envelope,
         input: &Value,
         caller: Caller,
-    ) -> Result<(Answered, bool), Problem> {
+    ) -> Result<ControlFlow<Answered, Write<'a>>, Problem> {
         let request = request(operation.name(), input);
         match self.before(store, envelope, &request, false)? {
-            Some(Before::Done(answer)) => return Ok((*answer, false)),
-            Some(Before::Waits(row)) => return Ok((self.is_queued(row)?, false)),
+            Some(Before::Done(answer)) => return Ok(ControlFlow::Break(*answer)),
+            Some(Before::Waits(row)) => return Ok(ControlFlow::Break(self.is_queued(row)?)),
             None => {}
         }
         self.is_for_this(history)?;
@@ -1029,7 +1035,7 @@ impl Commands {
         if caller.who.is_a_device() && envelope.based_on.is_some_and(is_later) {
             return Err(problem(StoreError::Stale(Vec::new())));
         }
-        let write = Write {
+        Ok(ControlFlow::Continue(Write {
             operation,
             request,
             key: self.key_of(envelope),
@@ -1039,10 +1045,7 @@ impl Commands {
             made,
             is_counted: false,
             names_it: true,
-        };
-        let answer = self.make_in(store, &write, input.clone())?;
-        let is_of_before = !envelope.dry_run && made.on.month() < now.today.month();
-        Ok((Answered::here(to_value(&answer)?), is_of_before))
+        }))
     }
 
     /// When a write was made. What it says of the budget has to be true of this one: no version is
@@ -1163,7 +1166,7 @@ impl Commands {
         Ok((applied, answer))
     }
 
-    /// Makes a change that was compared, and tells about it.
+    /// Makes a change that was compared, and tells about it. It is worked out and saved in one transaction.
     ///
     /// When it was made in a month that has not begun here, the interest up to that month comes
     /// first (R32), and stays only when the change does.
@@ -1174,33 +1177,25 @@ impl Commands {
         input: Value,
     ) -> Result<WriteResult, Problem> {
         let &Write { now, made, .. } = write;
-        let dry_run = write.envelope.dry_run;
         let seen = store.budget().version;
-        let change = |store: &mut Store| {
-            let worked = self.work_out(store, seen, write, input)?;
-            if dry_run {
-                return Ok((Vec::new(), would(worked, seen, write.envelope.patch)));
-            }
-            self.save(store, write, worked)
-        };
-        let mut interest = Vec::new();
-        let done = if made.on.month() > now.today.month() {
-            let done = store.attempt(!dry_run, |store| {
-                while let Some(one) = add_interest(store, now, made.on)? {
-                    interest.push(one);
+        let works_out = |store: &mut Store| {
+            let mut interest = Vec::new();
+            if made.on.month() > now.today.month() {
+                while let Some(due) = interest_due(store, now, made.on)? {
+                    interest.push((due.add(store)?, due.entry.did));
                 }
-                change(store)
-            });
-            done.map_err(problem).flatten()
-        } else {
-            change(store)
+            }
+            Ok((interest, self.work_out(store, seen, write, input.clone())?))
         };
-        // Before anybody is told that it is saved: it may be in a file that nobody finds again.
-        self.is_in_place(store)?;
-        let (applied, answer) = done?;
-        if dry_run {
-            return Ok(answer);
+        if write.envelope.dry_run {
+            let (_, worked) = self.tries(store, works_out)?;
+            return Ok(would(worked, seen, write.envelope.patch));
         }
+        let ((interest, applied, answer), told) = self.saves(store, |store| {
+            let (interest, worked) = works_out(store)?;
+            let (applied, answer) = self.save(store, write, worked)?;
+            Ok((interest, applied, answer))
+        })?;
         if write.caller.who.is_a_device() {
             step("the change of a device is saved");
         }
@@ -1212,7 +1207,7 @@ impl Commands {
             // R14. It is saved, whatever becomes of the row: the next start looks at it again.
             let _ = held(&self.machine).is_over(key, answer.version, now.at);
         }
-        Ok(answer)
+        told.map(|()| answer)
     }
 
     /// Refuses what is over a limit of who asks. The owner has none, and neither has another machine
@@ -1410,14 +1405,16 @@ impl Commands {
         if is_done() {
             return Ok(());
         }
-        self.steadily(&mut store, |store| self.add_all_interest(store, now))?;
+        self.add_all_interest(&mut store, now)?;
         *held(&self.looked) = Some(now.today);
         Ok(())
     }
 
     pub(crate) fn add_all_interest(&self, store: &mut Store, now: Now) -> Result<(), Problem> {
-        while let Some((applied, did)) = add_interest(store, now, now.today)? {
-            self.publish(store.connection(), vec![applied], &did);
+        while let Some(due) = self.steadily(store, |store| interest_due(store, now, now.today))? {
+            let (applied, told) = self.saves(store, |store| due.add(store))?;
+            self.publish(store.connection(), vec![applied], &due.entry.did);
+            told?;
         }
         Ok(())
     }
@@ -1488,12 +1485,21 @@ impl Commands {
     }
 }
 
-/// Adds the interest of one month to one loan, when some is due on a day, and says what it did.
-fn add_interest(
-    store: &mut Store,
-    now: Now,
-    today: Date,
-) -> Result<Option<(Applied, String)>, Problem> {
+/// The interest of one month for one loan, not added yet.
+struct Interest {
+    entry: Entry,
+    act: Act,
+    changes: Vec<Change>,
+}
+
+impl Interest {
+    fn add(&self, store: &mut Store) -> Result<Applied, Problem> {
+        (store.commit(&self.entry, &self.act, self.changes.clone(), None)).map_err(problem)
+    }
+}
+
+/// The next interest that is due on a day.
+fn interest_due(store: &Store, now: Now, today: Date) -> Result<Option<Interest>, Problem> {
     let budget = store.budget();
     let plan = {
         let ledger = SqlLedger(store.connection());
@@ -1525,10 +1531,11 @@ fn add_interest(
         effect: Some(kept(&effect)?),
         ..Act::default()
     };
-    let applied = store
-        .commit(&entry, &act, plan.changes, None)
-        .map_err(problem)?;
-    Ok(Some((applied, entry.did)))
+    Ok(Some(Interest {
+        entry,
+        act,
+        changes: plan.changes,
+    }))
 }
 
 /// What a write works from.

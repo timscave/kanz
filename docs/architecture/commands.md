@@ -142,12 +142,16 @@ Somebody can put another file in the place of `kanz.db` while it is open, or rem
   store lets go of it, and from then on everything gets the same `no_budget`.
 - **When it was only touched, nobody hears of it.** The store opens it again. What was read meanwhile may be
   of a file that was half there, so `read_in_place` reads it again. `steadily` does the same for whoever has
-  the store and writes, and only when that failed: what is saved is saved.
+  the store.
+- **What is committed never runs again.** `steadily` gives a store that nothing can be saved with, so only
+  looking and planning is in it. A write goes through `saves`, in one transaction. That runs again only when
+  all of it went back and the file was touched. Whatever a look says after the commit decides only what the
+  caller is told and what comes next. The same goes for a row that is put into `queue.db`.
 - **A read waits for a write at most a second.** The version in the file and the one in memory differ while
   a write is between the two. When they still differ with no write under way, another program wrote there,
   and that is refused as well. So no read waits for ever, whatever the file says.
 - **A write is answered after the file was looked at once more**, so nothing is said to be saved that is in
-  a file without a name.
+  a file without a name. The caller hears then that the change may have been made.
 - `when_gone` tells the server once. The pages that follow get `restart` and ask for the snapshot.
 
 What the machine is, main server or copy, is kept in memory. It is read again whenever `queue.db` was

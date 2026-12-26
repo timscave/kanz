@@ -8,7 +8,7 @@ use kanz_ops::{Code, Problem};
 use kanz_store::{Found, Kept, Store, StoreError, can_be_read};
 
 use crate::commands::{Latest, held};
-use crate::{Commands, Who, not_here};
+use crate::{Commands, Who, not_here, problem};
 
 /// What is known of the file of a copy, beside what the disk says of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,6 +70,16 @@ fn is_not_known(error: &StoreError) -> Problem {
          kanz.db, whether the disk can be read, and whether there is room in backups/. Until then \
          kanz.db-wal may have changes that are in no other file. Do not delete it.",
     )
+}
+
+/// For whoever asked for a change that was committed, when nobody can say what became of it.
+fn may_be_made(why: Problem) -> Problem {
+    let message = format!(
+        "{} A change that was asked for right before that may have been made. Look for it before you make it \
+         again.",
+        why.message
+    );
+    Problem { message, ..why }
 }
 
 /// What is said of it wherever that is written down.
@@ -141,19 +151,76 @@ impl Commands {
         }
     }
 
-    /// Does something with the store, and once more when it failed since the file was touched meanwhile. What
-    /// is done is done.
-    pub(crate) fn steadily<T, E>(
+    /// Does something with the store and looks at the file, and does it again when that was touched meanwhile.
+    /// Only `may_repeat` knows whether something is saved by then, so nobody has this but those below.
+    fn again<T>(
         &self,
         store: &mut Store,
-        mut run: impl FnMut(&mut Store) -> Result<T, E>,
-    ) -> Result<T, E> {
+        mut run: impl FnMut(&mut Store) -> T,
+        may_repeat: impl Fn(&T) -> bool,
+    ) -> (T, Result<(), Problem>) {
         loop {
             let touches = self.place.touches();
-            let done = run(store);
-            if done.is_ok() || self.is_in_place(store).is_err() || self.place.touches() == touches {
-                return done;
+            let did = run(store);
+            let there = self.is_in_place(store);
+            if there.is_err() || self.place.touches() == touches || !may_repeat(&did) {
+                return (did, there);
             }
+        }
+    }
+
+    /// Looks something up or works something out, for whoever has the store. It is asked again when the file
+    /// was only touched. With the store that it gets nothing can be saved.
+    pub(crate) fn steadily<T>(
+        &self,
+        store: &mut Store,
+        mut ask: impl FnMut(&Store) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
+        let (answer, there) = self.again(store, |store| ask(store), |_| true);
+        there.and(answer)
+    }
+
+    /// The same for what has to write to find it out. All of it is taken back.
+    pub(crate) fn tries<T>(
+        &self,
+        store: &mut Store,
+        mut write: impl FnMut(&mut Store) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
+        let run = |store: &mut Store| store.attempt(false, &mut write);
+        let (answer, there) = self.again(store, run, |_| true);
+        there.and(answer.map_err(problem).flatten())
+    }
+
+    /// Writes something in one transaction, and says what a look at the file said after it. **What is committed
+    /// is never written again, whatever that is.** It runs again only when all of it went back, so that nothing
+    /// of it is anywhere, and the file was only touched.
+    pub(crate) fn once<T, E>(
+        &self,
+        store: &mut Store,
+        mut write: impl FnMut(&mut Store) -> Result<T, E>,
+    ) -> (Result<Result<T, E>, StoreError>, Result<(), Problem>) {
+        let run = |store: &mut Store| store.attempt(true, &mut write);
+        self.again(store, run, |done| !matches!(done, Ok(Ok(_))))
+    }
+
+    /// Saves something once. Beside it is what whoever asked for it is told, once everybody else knows of it.
+    ///
+    /// The file was as it was left when it was committed. When nobody can tell right after that whose the file
+    /// is now, it is still saved: it is in the log of this budget. Either that is put into the file later, or it
+    /// goes to `backups/` and the person is told. A refusal would have it made a second time.
+    pub(crate) fn saves<T>(
+        &self,
+        store: &mut Store,
+        write: impl FnMut(&mut Store) -> Result<T, Problem>,
+    ) -> Result<(T, Result<(), Problem>), Problem> {
+        let (done, there) = self.once(store, write);
+        match (done.map_err(problem).flatten(), there) {
+            (Ok(_), Err(why)) if !self.has_a_budget() => Err(may_be_made(why)),
+            (Ok(done), Err(why)) if !self.place.has_what_was_saved() => {
+                Ok((done, Err(may_be_made(why))))
+            }
+            (Ok(done), _) => Ok((done, Ok(()))),
+            (Err(error), there) => there.and(Err(error)),
         }
     }
 
@@ -294,6 +361,9 @@ mod tests {
     use std::cell::Cell;
     use std::fs;
     use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+    use std::time::{Duration, SystemTime};
 
     use jiff::tz::TimeZone;
 
@@ -326,29 +396,79 @@ mod tests {
         assert!(!commands.has_a_budget());
     }
 
-    /// Only what failed, and only for that reason.
+    /// What is only asked is asked again. What is saved is not, and what failed is, since it went back.
     #[test]
-    fn what_failed_since_the_file_was_touched_is_done_again() {
+    fn only_what_is_not_saved_is_done_again() {
         let folder = tempfile::tempdir().unwrap();
         let commands = sample::seed(&folder.path().join("kanz.db"), TimeZone::UTC).unwrap();
         let path = commands.path();
-        for (is_touched, fails, expected) in [
-            (true, true, 2),
-            (true, false, 1),
-            (false, true, 1),
-            (false, false, 1),
+        for (is_touched, fails, asks, saves) in [
+            (true, true, 2, 2),
+            (true, false, 2, 1),
+            (false, true, 1, 1),
+            (false, false, 1, 1),
         ] {
-            let mut times = 0;
-            let done = commands.steadily(&mut held(&commands.store), |_| {
-                times += 1;
-                if is_touched && times == 1 {
-                    fs::write(path, fs::read(path).unwrap()).unwrap();
-                }
-                if fails && times == 1 { Err(()) } else { Ok(()) }
-            });
-            assert_eq!(times, expected, "{is_touched}, {fails}");
-            assert_eq!(done.is_err(), fails && !is_touched);
-            commands.needs_a_budget().unwrap();
+            for (is_asked, expected) in [(true, asks), (false, saves)] {
+                let mut times = 0;
+                let mut run = || {
+                    times += 1;
+                    if is_touched && times == 1 {
+                        fs::write(path, fs::read(path).unwrap()).unwrap();
+                    }
+                    match fails && times == 1 {
+                        true => Err(Problem::new(Code::Internal, "It failed.")),
+                        false => Ok(()),
+                    }
+                };
+                let mut store = held(&commands.store);
+                let done = match is_asked {
+                    true => commands.steadily(&mut store, |_| run()),
+                    false => (commands.saves(&mut store, |_| run())).and_then(|(_, told)| told),
+                };
+                drop(store);
+                assert_eq!(times, expected, "{is_touched}, {fails}, {is_asked}");
+                assert_eq!(done.is_err(), fails && !is_touched);
+                commands.needs_a_budget().unwrap();
+            }
         }
+    }
+
+    /// A program begins to write to the file before the commit, and goes on for longer than anybody waits.
+    /// Nothing is saved, and nobody is told that it may be.
+    #[test]
+    fn what_is_not_committed_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let commands = sample::seed(&folder.path().join("kanz.db"), TimeZone::UTC).unwrap();
+        let (is_over, mut times) = (AtomicBool::new(false), 0);
+        let touch = || {
+            let file = fs::File::options().write(true).open(commands.path());
+            file.unwrap().set_modified(SystemTime::now()).unwrap();
+        };
+        let refused = thread::scope(|scope| {
+            let refused = commands.saves(&mut held(&commands.store), |store| {
+                times += 1;
+                let sql = store.connection();
+                sql.execute("UPDATE budget SET replaced = replaced", [])
+                    .unwrap();
+                touch();
+                scope.spawn(|| {
+                    while !is_over.load(Ordering::SeqCst) {
+                        touch();
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                });
+                Ok(())
+            });
+            is_over.store(true, Ordering::SeqCst);
+            refused.unwrap_err()
+        });
+        assert_eq!((times, refused.code), (1, Code::NoBudget));
+        assert!(
+            refused.message.contains("cannot go on"),
+            "{}",
+            refused.message
+        );
+        assert!(!refused.message.contains("may have been made"));
+        commands.needs_a_budget().unwrap();
     }
 }

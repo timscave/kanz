@@ -150,6 +150,11 @@ main server, also one that never heard of syncing.
   - *While it cannot be compared nothing is given up*: somebody still writes to it, or the disk does not
     answer. A main server says so, and looks again at each request and every 2 seconds. A copy gets its budget
     again.
+  - *What is saved is saved.* A change is refused only when nothing of it is in the log. When nobody can tell
+    right after the commit whose the file is, its caller is told that it is saved: either the log gets into the
+    file, or it goes to `backups/` and that is told. When the budget is let go of right after the commit,
+    the answer is `no_budget`, and says that the change may have been made and to look for it first. A change
+    is never made a second time here, with a key or without.
   - *A copy* counts the file as missing and gets the budget again with no new start, also when the main
     server has nothing new. What somebody put there is kept in `backups/`, as in step 5. `get_sync` answers
     the whole time. A change that meets it waits, as with a damaged file below.
@@ -621,7 +626,8 @@ What the copy makes of the answer:
 | 200 without it | Nobody of Kanz answered: silence |
 | `key_reused` | Saved: it is the copy's own key (R17) |
 | `stale` | It is compared again |
-| `busy`, `no_budget` | Nothing was done: silence |
+| `busy` | Nothing was done: silence |
+| `no_budget` | Silence. It may be done, when the budget went right after it: see [the files](#the-files). It is sent again with its key |
 | `other_budget`, `other_format`, `replaced` | Nothing was done, and hello says what it is |
 | A 5xx with `internal` | It failed, and is sent again |
 | Any other refusal in the words of Kanz | Refused |

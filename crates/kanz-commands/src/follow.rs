@@ -80,17 +80,23 @@ impl Commands {
                 Err(why) if !self.is_copy() => return Err(why),
                 there => is_here &= there.is_ok(),
             }
+            let mut is_damage = false;
             let last = match is_here {
-                true => self.steadily(&mut store, |store| twice(|| store.last())),
+                true => self.steadily(&mut store, |store| {
+                    twice(|| store.last()).map_err(|error| {
+                        is_damage = error.is_damage();
+                        problem(error)
+                    })
+                }),
                 false => Ok(None),
             };
             let last = match last {
-                Err(error) if self.is_copy() && error.is_damage() => {
+                Err(_) if self.is_copy() && (is_damage || !self.has_a_budget()) => {
                     self.has_found_damage();
                     is_here = false;
                     None
                 }
-                last => last.map_err(problem)?,
+                last => last?,
             };
             (last, store.budget().settings().is_some())
         };
@@ -173,11 +179,9 @@ impl Commands {
         held(&self.machine).comes_to(joined, &last)?;
         let waiting = held(&self.machine).keys_without_a_version()?;
         for logged in all {
-            let applied = self.steadily(&mut store, |store| {
-                let applied = store.accept(logged);
-                self.is_in_place(store).map_err(is_gone)?;
-                applied
-            })?;
+            let (applied, there) = self.once(&mut store, |store| store.accept(logged));
+            there.map_err(is_gone)?;
+            let applied = applied.flatten()?;
             step("the log is in kanz.db");
             // R14: whoever waits for it is answered from here on, and finds it in the budget.
             let own = logged.key.as_ref().filter(|key| waiting.contains(key));
@@ -230,7 +234,7 @@ impl Commands {
         drop(machine);
         if self.role() == Role::Main {
             // What fails now, as on a full disk, still waits, and is tried again by the next start.
-            let _ = self.steadily(&mut store, |store| self.make_all(store));
+            let _ = self.make_all(&mut store);
         }
         left.map_err(problem)?;
         known

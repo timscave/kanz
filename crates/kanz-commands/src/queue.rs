@@ -3,6 +3,7 @@
 //! what came of that.
 
 use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 use std::sync::atomic::Ordering;
 
 use kanz_core::{Change, Date, Entity, Id};
@@ -221,28 +222,37 @@ impl Commands {
         let envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, asked.caller.who)?;
         let mut store = self.store_for(asked.caller.who)?;
-        self.steadily(&mut store, |store| {
-            self.queue_in(store, asked, &envelope, &input, main)
-        })
+        let row = self.steadily(&mut store, |store| {
+            self.row_of(store, asked, &envelope, &input, main)
+        })?;
+        let row = match row {
+            ControlFlow::Break(found) => return Ok(found),
+            ControlFlow::Continue(row) => row,
+        };
+        // Nothing asks for this again, whatever becomes of the budget file.
+        let id = held(&self.machine).queue(&row).map_err(problem)?;
+        self.has_a_queue.store(true, Ordering::Release);
+        Ok(Some(Found::Queued(id)))
     }
 
-    fn queue_in(
+    /// The row that a write gets in the queue. Or what there is to say of it without one.
+    fn row_of(
         &self,
         store: &Store,
         asked: &Asked,
         envelope: &Envelope,
         input: &Value,
         main: Option<&Main>,
-    ) -> Result<Option<Found>, Problem> {
+    ) -> Result<ControlFlow<Option<Found>, Queued>, Problem> {
         let request = request(asked.operation.name(), input);
         if let Some(before) = self.before(store, envelope, &request, true)? {
-            return Ok(Some(before.into()));
+            return Ok(ControlFlow::Break(Some(before.into())));
         }
         if asked.caller.who.is_a_device() {
             return Err(no_main_server());
         }
         if self.role() != Role::Copy || !self.still_follows(main)? {
-            return Ok(None);
+            return Ok(ControlFlow::Break(None));
         }
         self.is_for_this(&asked.history)?;
         let version = store.budget().version;
@@ -284,9 +294,7 @@ impl Commands {
         if sent.to_string().len() > LARGEST_BODY {
             return Err(too_large());
         }
-        let id = held(&self.machine).queue(&row).map_err(problem)?;
-        self.has_a_queue.store(true, Ordering::Release);
-        Ok(Some(Found::Queued(id)))
+        Ok(ControlFlow::Continue(row))
     }
 
     /// Whether what hello said is still of the main server of this machine. Whoever asks has the budget,
@@ -728,7 +736,7 @@ impl Commands {
             return Ok(());
         }
         let mut store = self.opened()?;
-        self.steadily(&mut store, |store| self.make_all(store))
+        self.make_all(&mut store)
     }
 
     pub(crate) fn make_all(&self, store: &mut Store) -> Result<(), Problem> {
@@ -738,36 +746,47 @@ impl Commands {
             self.add_all_interest(store, self.clock().now())?;
         }
         for row in waiting {
-            if self.is_here(store, &row)? {
-                continue;
+            let write = self.steadily(store, |store| self.write_that_waits(store, &row))?;
+            if let Some((write, input)) = write {
+                // It says that the row is over too.
+                self.make_in(store, &write, input)?;
             }
-            let Some((operation, input)) = asks(&row) else {
-                let why = as_json(&unreadable())?;
-                held(&self.machine)
-                    .set_aside(row.id, Why::Unreadable, &why)
-                    .map_err(problem)?;
-                continue;
-            };
-            let now = self.clock().now();
-            let made = Made {
-                at: Some(row.made_at),
-                on: row.made_on,
-            };
-            let today = ThatDay {
-                at: now.at,
-                today: now.today,
-            };
-            let made = self.made_there(store, made, Some(today))?;
-            if !self.still_fits(store, &row, operation, made, input.clone())? {
-                continue;
-            }
-            // First, or after a crash R14 would take it for the change of another machine.
-            held(&self.machine).mark_sent(row.id).map_err(problem)?;
-            let write = self.write_of(&row, operation, made);
-            // It says that the row is over too.
-            self.make_in(store, &write, input)?;
         }
         Ok(())
+    }
+
+    /// The write of a row that waits, when it can still be made here.
+    fn write_that_waits(
+        &self,
+        store: &Store,
+        row: &QueueRow,
+    ) -> Result<Option<(Write<'static>, Value)>, Problem> {
+        if self.is_here(store, row)? {
+            return Ok(None);
+        }
+        let Some((operation, input)) = asks(row) else {
+            let why = as_json(&unreadable())?;
+            held(&self.machine)
+                .set_aside(row.id, Why::Unreadable, &why)
+                .map_err(problem)?;
+            return Ok(None);
+        };
+        let now = self.clock().now();
+        let made = Made {
+            at: Some(row.made_at),
+            on: row.made_on,
+        };
+        let today = ThatDay {
+            at: now.at,
+            today: now.today,
+        };
+        let made = self.made_there(store, made, Some(today))?;
+        if !self.still_fits(store, row, operation, made, input.clone())? {
+            return Ok(None);
+        }
+        // First, or after a crash R14 would take it for the change of another machine.
+        held(&self.machine).mark_sent(row.id).map_err(problem)?;
+        Ok(Some((self.write_of(row, operation, made), input)))
     }
 
     /// The answer that a file has to the change of a row.

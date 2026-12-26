@@ -404,6 +404,11 @@ impl Place {
         })
     }
 
+    /// Whether the log that has what was saved last is beside the file.
+    pub fn has_what_was_saved(&self) -> bool {
+        self.whose_log() == Log::Ours
+    }
+
     /// Whether somebody removed the log that has what was saved here. SQLite still has it open.
     pub(crate) fn has_lost_its_log(&self) -> bool {
         self.left().mark.is_some() && written(&self.log()).is_ok_and(|log| log.is_none())

@@ -4,13 +4,14 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, Permissions};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jiff::tz::TimeZone;
 use kanz_commands::admin::admin;
@@ -480,6 +481,136 @@ fn it_is_touched_beside_reads_and_writes() {
     let _folder = machine.close();
     let (version, _) = found(&path, &[]);
     assert_eq!(version, before + saved.load(Ordering::SeqCst));
+}
+
+/// Has something happen to `kanz.db` once the next commit is in the log, which is before Kanz looks at the
+/// file again. Says what came of the change, and how long that took.
+fn right_after_a_commit(
+    machine: &Machine,
+    title: &str,
+    happens: impl FnOnce() + Send,
+) -> (Result<Value, Problem>, Duration) {
+    let log = machine.data().join("kanz.db-wal");
+    let state = || fs::metadata(&log).map(|log| (log.len(), log.modified().unwrap()));
+    let before = state().unwrap();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            while state().is_ok_and(|now| now == before) {
+                std::hint::spin_loop();
+            }
+            happens();
+        });
+        let began = Instant::now();
+        (buy(&machine.commands, title), began.elapsed())
+    })
+}
+
+/// A program writes to the file right after a commit, once or for longer than Kanz waits. Then nobody can tell
+/// yet whose the file is. The change is saved once, and its caller is told so: it has no key, and would be made
+/// a second time after a refusal.
+#[test]
+fn a_change_is_saved_once_whatever_comes_right_after_it() {
+    let machine = Machine::new();
+    buy(&machine.commands, "Before").unwrap();
+    let mut saved = machine.commands.budget().version;
+    // At rest means nothing for 0.3 seconds, and that is waited for 2 seconds.
+    for (lasts, waits) in [(0, 300), (2700, 2000)] {
+        let is_met = (0..5).any(|_| {
+            let (bought, took) = right_after_a_commit(&machine, "Once", || {
+                let began = Instant::now();
+                touch(machine.path());
+                while began.elapsed() < Duration::from_millis(lasts) {
+                    thread::sleep(Duration::from_millis(20));
+                    touch(machine.path());
+                }
+            });
+            saved += 1;
+            assert_eq!(bought.unwrap()["version"], saved);
+            let now = answered(&machine.commands, Commands::holds).unwrap();
+            assert_eq!(now.last.unwrap().version, saved);
+            // Or it came after the last look.
+            took > Duration::from_millis(waits)
+        });
+        assert!(is_met, "it never came in time");
+    }
+    assert_eq!(told(&machine.commands), Vec::<String>::new());
+    let path = machine.path().to_owned();
+    let _folder = machine.close();
+    assert_eq!(found(&path, &[]).0, saved);
+}
+
+/// Nobody can read the log right after a commit, so nobody can say that the change is in it. The caller has to
+/// look. Kanz goes on with it once the disk answers again, and it is there once.
+#[test]
+fn a_change_whose_log_cannot_be_read_may_be_made() {
+    let machine = Machine::new();
+    buy(&machine.commands, "Before").unwrap();
+    let mut saved = machine.commands.budget().version;
+    let log = machine.data().join("kanz.db-wal");
+    let may_be_read = |mode| fs::set_permissions(&log, Permissions::from_mode(mode)).unwrap();
+    may_be_read(0o000);
+    if fs::File::open(&log).is_ok() {
+        eprintln!("This user reads everything, so nothing can be tried here.");
+        return;
+    }
+    may_be_read(0o600);
+    let is_met = (0..5).any(|_| {
+        let (bought, _) = right_after_a_commit(&machine, "Once", || {
+            may_be_read(0o000);
+            touch(machine.path());
+        });
+        may_be_read(0o600);
+        saved += 1;
+        for name in ["get_overview", "find_transactions"] {
+            let read = move |here: &Commands| here.call(name, json!({}), Caller::OWNER);
+            answered(&machine.commands, read).unwrap();
+        }
+        assert_eq!(machine.commands.budget().version, saved);
+        // Or it came after the last look, and the change was told as saved.
+        bought.is_err_and(|refused| {
+            assert_eq!(refused.code, Code::NoBudget);
+            assert!(
+                refused.message.contains("may have been made"),
+                "{refused:?}"
+            );
+            true
+        })
+    });
+    assert!(is_met, "it never came in time");
+    let path = machine.path().to_owned();
+    let _folder = machine.close();
+    assert_eq!(found(&path, &[]).0, saved);
+}
+
+/// The budget is let go of right after a commit. Whoever asked for the change hears that it may be made, and
+/// nobody else does. What was open is kept with it, when that can still be.
+#[test]
+fn a_change_from_right_before_the_budget_went_may_be_made() {
+    for way in WAYS {
+        let is_met = (0..5).any(|_| {
+            let machine = Machine::new();
+            buy(&machine.commands, "Before").unwrap();
+            let saved = machine.commands.budget().version + 1;
+            let (bought, _) = right_after_a_commit(&machine, "Last", || match way {
+                Way::Copied => write_over(&machine),
+                _ => machine.put(way, true),
+            });
+            if way != Way::Copied {
+                let read = |here: &Commands| here.call("get_overview", json!({}), Caller::OWNER);
+                let next = answered(&machine.commands, read).unwrap_err();
+                assert!(!next.message.contains("may have been made"), "{next:?}");
+                assert_eq!(found(&machine.kept()[0], &[]).0, saved);
+            }
+            // Or it came after the last look, and the change was told as saved.
+            bought.is_err_and(|refused| {
+                let says = "right before that may have been made. Look for it before you make it";
+                assert_eq!(refused.code, Code::NoBudget);
+                assert!(refused.message.contains(says), "{refused:?}");
+                true
+            })
+        });
+        assert!(is_met, "{way:?} never came in time");
+    }
 }
 
 /// The log of the main server goes on after that too, and what is made here is queued.

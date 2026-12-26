@@ -3,12 +3,14 @@
 //! what came of that.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use kanz_core::{Date, Id};
 use kanz_ops::{Code, Door, Problem, is_a_version};
 use kanz_store::{
     Did, Given, Made, Numbered, QueueRow, Queued, RowState, Store, StoreError, Why, guessed, log,
+    row_beside,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -153,6 +155,53 @@ fn is_gone() -> Problem {
     kanz_ops::replaced().next(
         "The main server from before may have your change. Look at the budget here before you make it again.",
     )
+}
+
+/// The answer to a change that is in the queue and in no budget here. It has no number. `version` is the one
+/// of the budget that its caller had.
+pub(crate) fn only_queued(did: &Did, version: u64) -> Result<WriteResult, Problem> {
+    let effect: kanz_ops::Effect = serde_json::from_str(&did.effect)
+        .map_err(|_| Problem::new(Code::Internal, "The first result cannot be read."))?;
+    let leaves = effect.leaves();
+    let mut effect = WriteEffect::from(effect);
+    // What it adds has a number that this machine guessed. By the time the main server has the
+    // change that may be the number of something else.
+    let guessed = guessed(&did.touches);
+    for one in (effect.accounts.iter_mut()).chain(&mut effect.categories) {
+        one.id = one.id.filter(|id| !guessed.contains(id));
+    }
+    Ok(WriteResult {
+        did: did.did.clone(),
+        leaves,
+        effect,
+        undo: None,
+        change: None,
+        version,
+        dry_run: false,
+        queued: true,
+        record: None,
+        patch: None,
+    })
+}
+
+/// The answer to a change that is in the queue beside the budget at `path`, when `failed` keeps everybody from
+/// that budget. Its caller is never told of that alone: whoever hears that it went wrong makes the change
+/// once more (R12). One that the main server has by now counts as queued, as for any budget that is lost.
+pub fn answer_without_a_budget(
+    path: &Path,
+    id: Id,
+    version: u64,
+    failed: Problem,
+) -> Result<Answered, Problem> {
+    let row = row_beside(path, id).ok().flatten();
+    let is_kept = |row: &QueueRow| row.state.waits() || row.state == RowState::Saved;
+    let answer = (row.filter(is_kept)).and_then(|row| only_queued(&row.did, version).ok());
+    match answer {
+        Some(answer) => to_value(&answer).map(Answered::here),
+        None => Err(failed.next(
+            "Your change is kept on this computer. Look at the budget before you make it again.",
+        )),
+    }
 }
 
 /// A row with a number that means nothing, or that this version of Kanz cannot read.
@@ -778,35 +827,9 @@ impl Commands {
                     ..first
                 }
             }
-            None => self.only_queued(&row.did)?,
+            None => only_queued(&row.did, self.budget().version)?,
         };
         to_value(&answer).map(Answered::here)
-    }
-
-    /// The answer to a change that is in the queue and in no budget here. It has no number.
-    pub(crate) fn only_queued(&self, did: &Did) -> Result<WriteResult, Problem> {
-        let effect: kanz_ops::Effect = serde_json::from_str(&did.effect)
-            .map_err(|_| Problem::new(Code::Internal, "The first result cannot be read."))?;
-        let leaves = effect.leaves();
-        let mut effect = WriteEffect::from(effect);
-        // What it adds has a number that this machine guessed. By the time the main server has the
-        // change that may be the number of something else.
-        let guessed = guessed(&did.touches);
-        for one in (effect.accounts.iter_mut()).chain(&mut effect.categories) {
-            one.id = one.id.filter(|id| !guessed.contains(id));
-        }
-        Ok(WriteResult {
-            did: did.did.clone(),
-            leaves,
-            effect,
-            undo: None,
-            change: None,
-            version: self.budget().version,
-            dry_run: false,
-            queued: true,
-            record: None,
-            patch: None,
-        })
     }
 
     /// Looks for every change of the queue in the budget that is here, at a start and after another file

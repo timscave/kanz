@@ -88,8 +88,8 @@ impl Server for Here {
     async fn run_as_served<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
-    ) -> Result<T, Problem> {
-        self.run(work).await
+    ) -> Result<(T, String), Problem> {
+        Ok((self.run(work).await?, String::new()))
     }
 
     async fn replace<T: Send + 'static>(
@@ -177,6 +177,7 @@ async fn a_disk_that_is_full_is_so_until_the_file_could_be_made() {
             .call(Ask::SyncNow, Value::Null, by())
             .await
             .unwrap()
+            .0
     };
     for tries in 1..=4 {
         let sync = try_now().await;
@@ -225,6 +226,7 @@ async fn a_change_that_was_made_ends_what_kept_this_computer_from_it() {
             .call(Ask::GetSync, Value::Null, by())
             .await
             .unwrap()
+            .0
     };
     assert_eq!(how().await["reason"], "disk_full");
     following.made();
@@ -247,7 +249,7 @@ async fn a_file_that_is_gone_calls_for_nobody() {
     // Whatever was said before it is heard before it.
     let try_now = async || {
         let now = following.call(Ask::SyncNow, Value::Null, by());
-        now.await.unwrap()
+        now.await.unwrap().0
     };
     assert_eq!(try_now().await["state"], "offline");
     here.is_damaged.store(true, Ordering::SeqCst);

@@ -64,6 +64,36 @@ test("a refused choice is told, and the conflict can be settled again", async ()
   expect(store.settling()).toBeUndefined();
 });
 
+test("a choice that was made and whose answer was lost says so, and theirs can be taken back", async () => {
+  const { server, settle, store } = await shown(7);
+  const { call } = server;
+  let isLost = true;
+  let away = 1;
+  vi.spyOn(server, "call").mockImplementation(async (name, input) => {
+    // The first list does not come either.
+    if (name === "list_conflicts" && isLost && away-- > 0) throw new TypeError("Failed to fetch");
+    const reply = await call(name, input);
+    if (name === "settle_conflict" && isLost) throw new TypeError("Failed to fetch");
+    return reply;
+  });
+  await settle(14, "mine");
+  expect(store.wasSettledHere(14)).toBe(true);
+  expect(store.notice()).toMatchObject({
+    text: "Kanz did not answer. Your change may have been kept, and History has it then.",
+    settles: "mine",
+    refused: true,
+    undo: undefined,
+  });
+  await settle(16, "theirs");
+  expect(store.wasSettledHere(16)).toBe(true);
+  const { text, settles, undo } = store.notice() ?? {};
+  expect([text, settles]).toEqual(["Kanz did not answer. Theirs may have been kept.", "theirs"]);
+  isLost = false;
+  undo?.();
+  await vi.waitFor(() => expect(store.notice()).toMatchObject({ settles: "mine", refused: false }));
+  expect(store.settling()).toBeUndefined();
+});
+
 test("a server that does not answer leaves nothing under way", async () => {
   const { server, settle, store } = await shown(7);
   const { call } = server;
@@ -75,4 +105,7 @@ test("a server that does not answer leaves nothing under way", async () => {
   await settle(16, "mine");
   expect(store.settling()).toBeUndefined();
   expect(store.notice()?.refused).toBe(true);
+  // It is in the list, so nothing came of it.
+  expect(store.wasSettledHere(16)).toBe(false);
+  expect(store.notice()?.text).toBe("Kanz did not answer.");
 });

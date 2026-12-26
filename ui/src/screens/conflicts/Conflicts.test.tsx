@@ -276,6 +276,23 @@ test("one that comes back after Keep mine is settled anew, or says that somebody
   await titled("This conflict was settled elsewhere.");
 });
 
+test("a choice whose answer was lost blames nobody else, and theirs can be taken back", async () => {
+  const { server, user } = await open(7, "/conflicts?open=16");
+  const { call } = server;
+  const lost = vi.spyOn(server, "call").mockImplementation(async (name, input) => {
+    const reply = await call(name, input);
+    if (name === "settle_conflict") throw new TypeError("Failed to fetch");
+    return reply;
+  });
+  await user.click(await waitFor(() => button("Keep theirs")));
+  await screen.findByText("Kanz did not answer. Theirs may have been kept.");
+  await waitFor(() => expect(band().textContent).toContain(CAFE));
+  expect(band().textContent).not.toContain("elsewhere");
+  lost.mockRestore();
+  await user.click(await screen.findByRole("button", { name: "Keep mine after all" }));
+  await waitFor(() => expect(notice()?.textContent).toMatch(/Groceries.*Undo/));
+});
+
 test("closing it goes back to its line", async () => {
   const { user, router } = await open();
   await user.click(await waitFor(() => line(/^Changed −84\.00/)));

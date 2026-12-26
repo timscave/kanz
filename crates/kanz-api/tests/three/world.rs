@@ -22,13 +22,14 @@ use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told,
 use crate::machine::{Answer, Knows, Machine, has};
 use crate::net::{NAMES, Net, address, damage, folder, write_effect};
 use crate::runs::How;
+use crate::settles::Settlers;
 use crate::steps::{
     Block, Brought, COPIES, Damage, Loss, MACHINES, MAIN, OTHER, Step, Waits, needs_the_other,
     operations,
 };
 
 /// How long anything may take once all is well again.
-const LONGEST: Duration = Duration::from_secs(180);
+pub const LONGEST: Duration = Duration::from_secs(180);
 
 /// A retry is told that its key was used for another write. The change is in the log only, which has the
 /// request in the words of the main server, and not in those of the caller. Against R13.
@@ -107,7 +108,7 @@ struct Joins {
 pub struct World {
     pub net: Arc<Net>,
     copies: &'static [usize],
-    machines: Vec<Machine>,
+    pub machines: Vec<Machine>,
     /// After how many steps each one that is off starts again.
     back: [Option<u8>; MACHINES],
     /// The same for the one that is killed at a step.
@@ -118,6 +119,7 @@ pub struct World {
     ledger: Ledger,
     waiting: Vec<Waiting>,
     joining: Vec<Joins>,
+    pub settlers: Settlers,
     /// Which budget each history is of.
     histories: BTreeMap<String, String>,
     /// What gives a copy a reason to call for a person, and when it was so.
@@ -201,6 +203,7 @@ impl World {
             ledger: Ledger::default(),
             waiting: Vec::new(),
             joining: Vec::new(),
+            settlers: Settlers::default(),
             histories: BTreeMap::new(),
             causes: Vec::new(),
             joined: Vec::new(),
@@ -269,6 +272,7 @@ impl World {
             self.has_another_budget(who);
         }
         self.hears_the_answers().await;
+        self.hears_of_choices(None).await?;
         match self.net.is_wrong() {
             Some(failure) => return Err(failure),
             None => self.nothing_waits_on_a_main_server()?,
@@ -296,6 +300,10 @@ impl World {
                 Why::Unreadable => "a change is not made, nor what it is about".to_owned(),
                 why => format!("a change is not made, {why:?}"),
             });
+            if one.is_about_what_waits {
+                self.net
+                    .is_done("a change waits for the one that made what it is about");
+            }
             self.ledger.judged.insert((one.key, one.why));
         }
         for alarm in self.net.alarms() {
@@ -683,6 +691,13 @@ impl World {
                 even_if_queued,
                 beside,
             } => self.leaves(on, even_if_queued, beside).await,
+            Step::Settle {
+                on,
+                which,
+                keeps,
+                looked,
+                beside,
+            } => self.settles(on, which, keeps, looked, beside).await?,
             Step::Look { on } => {
                 let looks = self.machines[on].asks(
                     Method::GET,
@@ -1239,6 +1254,8 @@ impl World {
         }
         self.counts_are_given()?;
         let main = self.main_in_the_end().await;
+        // It makes what is kept at once. The others settle once they have all of it.
+        while self.settles_the_next(main).await? {}
         for on in self.all() {
             if on != main {
                 self.has_it_all(on, main).await?;
@@ -1286,6 +1303,7 @@ impl World {
         }
         let knows: Vec<_> = self.machines.iter().map(Machine::knows).collect();
         self.ledger.made_on = self.net.made_on();
+        self.ledger.noted = self.net.noted();
         self.ledger.heard_days = self.net.heard_days();
         for who in [main, OTHER] {
             if self.machines[who].runs() {
@@ -1390,7 +1408,11 @@ impl World {
                 continue;
             }
             if sync["state"] == "connected" && sync["queued"] == 0 && here == there {
-                return Ok(());
+                // What is kept goes to the queue again.
+                match self.settles_the_next(on).await? {
+                    true => continue,
+                    false => return Ok(()),
+                }
             }
             if begun.elapsed() > LONGEST {
                 let (here, there) = (here.len(), there.len());

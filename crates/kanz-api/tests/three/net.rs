@@ -33,6 +33,7 @@ use crate::judge::{
 use crate::ledger::Failure;
 use crate::machine::{Answer, Knows};
 use crate::runs::How;
+use crate::settles::Record;
 use crate::steps::{Dice, Fate, Kind, MACHINES, Way};
 
 pub const NAMES: [&str; MACHINES] = ["main", "one", "two", "other"];
@@ -196,6 +197,8 @@ struct Inner {
     reasons: BTreeMap<String, u32>,
     /// Which version each change was made on that went to a queue, by its key.
     made_on: BTreeMap<String, u64>,
+    /// What was in front of whoever made each of them, and what a person chose about it.
+    noted: Record,
     /// Whose next change cannot be read any more.
     damages: Option<usize>,
     /// What a main server cannot read any more: the version and what was there.
@@ -736,6 +739,18 @@ impl Net {
         self.inner().made_on.clone()
     }
 
+    /// What was noted of the changes in the queues.
+    pub fn noted(&self) -> Record {
+        self.inner().noted.clone()
+    }
+
+    /// Notes more of them, at a moment when no machine does anything.
+    pub fn record(&self, notes: impl FnOnce(&mut Record)) {
+        let mut noted = std::mem::take(&mut self.inner().noted);
+        nobodys(|| notes(&mut noted));
+        self.inner().noted = noted;
+    }
+
     pub fn killed(&self) -> Vec<(usize, tempfile::TempDir)> {
         std::mem::take(&mut self.inner().killed)
     }
@@ -768,9 +783,24 @@ impl Net {
             let sql = kanz_store::open_reader(&life.folder.join("queue.db")).unwrap();
             let last = "SELECT key, based_on FROM queue ORDER BY id DESC LIMIT 1";
             let last = sql.query_row(last, [], |row| Ok((row.get(0)?, row.get::<_, i64>(1)?)));
-            let (key, version) = last.unwrap();
+            let (key, version): (String, i64) = last.unwrap();
             let version = u64::try_from(version).unwrap();
-            self.inner().made_on.entry(key).or_insert(version);
+            let mut noted = std::mem::take(&mut self.inner().noted);
+            let waits = nobodys(|| noted.is_queued(&life.folder, &key));
+            let mut inner = self.inner();
+            inner.noted = noted;
+            inner.made_on.entry(key).or_insert(version);
+            drop(inner);
+            if waits > 0 {
+                self.is_done("a change waits behind another one");
+            }
+        }
+        if let Some(at) = (kanz_store::STEPS_OF_A_CHOICE.iter()).position(|one| *one == step) {
+            let mut noted = std::mem::take(&mut self.inner().noted);
+            let anew = nobodys(|| noted.is_settled(life.who, &life.folder, at == 0));
+            let mut inner = self.inner();
+            inner.noted = noted;
+            inner.known.retain(|(key, ..)| !anew.contains(key));
         }
         if step == "offline.db is copied" {
             life.makes_another.store(true, Ordering::Relaxed);
@@ -786,15 +816,21 @@ impl Net {
             }
         }
         if kanz_store::STEPS_OF_AN_END.contains(&step) {
-            let mut known = std::mem::take(&mut self.inner().known);
+            let mut inner = self.inner();
+            let mut known = std::mem::take(&mut inner.known);
+            let mut noted = std::mem::take(&mut inner.noted);
+            drop(inner);
             let file = match life.makes_another.load(Ordering::Relaxed) {
                 true => OFFLINE_FILE,
                 false => "kanz.db",
             };
             // The copy of the budget comes to steps of its own, which are nobody's.
-            let ended = nobodys(|| Ended::new_ones(&life.folder, file, life.who, &mut known));
+            let ended = nobodys(|| {
+                noted.is_set_aside(&life.folder);
+                Ended::new_ones(&life.folder, file, life.who, &mut known, &noted.fronts)
+            });
             let mut inner = self.inner();
-            inner.known = known;
+            (inner.known, inner.noted) = (known, noted);
             for one in ended {
                 match inner.by_main.remove(&one.key) {
                     true => drop(inner.settled.insert((one.key, one.why))),
@@ -827,6 +863,7 @@ impl Net {
                     .wrong
                     .get_or_insert(Failure::of("what is not made is not to be made", what));
             }
+            inner.noted.was_aside.extend(without.iter().cloned());
             let settled = without.into_iter().map(|key| (key, Why::Unreadable));
             inner.settled.extend(settled);
         }

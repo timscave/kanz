@@ -55,6 +55,9 @@ pub const STEPS_OF_A_CHANGE: [&str; 6] = [
 /// to see for itself that this is right. No test ends the program here.
 pub const STEPS_OF_AN_END: [&str; 2] = ["it had nothing to do", "it is set aside"];
 
+/// What a person chose about a change that was set aside is on the disk: it is in the queue again, or left out.
+pub const STEPS_OF_A_CHOICE: [&str; 2] = ["it is kept", "it is left out"];
+
 /// Those of a copy that works without its main server, in their order: a new `offline.db`, a change that is
 /// made on it, and the way back.
 pub const STEPS_OFFLINE: [&str; 5] = [
@@ -103,6 +106,7 @@ pub fn step(name: &str) {
             &STEPS_OF_A_COPY,
             &STEPS_OF_A_CHANGE,
             &STEPS_OF_AN_END,
+            &STEPS_OF_A_CHOICE,
             &STEPS_OFFLINE
         ]
         .iter()

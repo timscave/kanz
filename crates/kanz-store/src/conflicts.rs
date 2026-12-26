@@ -283,7 +283,7 @@ impl Machine {
     ///
     /// Answers with the changes that are queued now. One that waits for another cannot be kept.
     pub fn keep(&self, id: Id, based_on: u64) -> Result<Vec<Id>> {
-        self.at_once(|all| {
+        let queued = self.at_once(|all| {
             let kept = not_over(all, id)?;
             if kept.state.waits() || !kept.waits_for.is_empty() {
                 return Err(StoreError::Unreadable(
@@ -295,13 +295,15 @@ impl Machine {
             let mut queued = vec![id];
             queued.extend(let_go(all, id)?);
             Ok(queued)
-        })
+        })?;
+        step("it is kept");
+        Ok(queued)
     }
 
     /// A person goes on without a change that was set aside, and so without all that waits for it. Answers
     /// with how many changes that are. None for one that they dropped before: nothing is done then.
     pub fn leave_out(&self, id: Id, at: i64) -> Result<usize> {
-        self.at_once(|all| {
+        let count = self.at_once(|all| {
             let mut count = 0;
             let mut leave = |mut row: QueueRow| {
                 row.dropped_with.push(id);
@@ -326,7 +328,9 @@ impl Machine {
                 }
             }
             Ok(count)
-        })
+        })?;
+        step("it is left out");
+        Ok(count)
     }
 
     /// A new group or category is the one that somebody else gave the same name (R28). Its number stands for

@@ -7,6 +7,7 @@ use kanz_store::Rule;
 
 use crate::kept::{restore, write};
 use crate::runs::{How, alone};
+use crate::settles::{Keeps, Looked};
 use crate::steps::{Fate, Kind, MAIN, Step, Way};
 
 /// A rule that a run goes without. Most are left out from here, by the connection or in `queue.db`. For
@@ -28,9 +29,14 @@ pub enum Without {
     WhatWasSent,
     /// R44: a history that is replaced takes its numbers with it.
     LostNumbers,
+    /// R16: what waits is sent in its order. Here the last one goes first.
+    Order,
+    /// R25: only what was in front of whoever made a change is no reason to ask. Here nothing that the same
+    /// machine did is one.
+    InFront,
 }
 
-const ALL: [Without; 7] = [
+const ALL: [Without; 9] = [
     Without::Queueing,
     Without::Key,
     Without::NextVersion,
@@ -38,6 +44,8 @@ const ALL: [Without; 7] = [
     Without::WhenItWasMade,
     Without::WhatWasSent,
     Without::LostNumbers,
+    Without::Order,
+    Without::InFront,
 ];
 
 impl Without {
@@ -61,6 +69,15 @@ impl Without {
             Self::WhatWasSent => {
                 "AFTER UPDATE OF main_address ON machine WHEN new.main_address IS NULL
                  BEGIN DELETE FROM queue WHERE state = 'sent'; END"
+            }
+            Self::Order => {
+                "AFTER INSERT ON queue
+                 BEGIN UPDATE queue SET position = 1000000000 - new.id WHERE id = new.id; END"
+            }
+            // As if every other one had been there before it.
+            Self::InFront => {
+                "AFTER INSERT ON queue
+                 BEGIN UPDATE queue SET seen = 4000000000000000000 WHERE id = new.id; END"
             }
             // It stays as it is.
             Self::LostNumbers => {
@@ -204,6 +221,58 @@ fn letting_the_numbers_of_a_replaced_history_stand() {
         steps,
         "it is the record that was meant",
     );
+}
+
+/// Two changes wait, and the second one goes first.
+#[test]
+fn sending_the_queue_the_wrong_way_round() {
+    let steps = vec![
+        Step::Way {
+            on: 1,
+            way: Way::Down,
+        },
+        write(1, "add_transaction", NOTHING, None),
+        write(1, "add_transaction", NOTHING, None),
+        Step::Way {
+            on: 1,
+            way: Way::Open,
+        },
+        Step::Wait(6000),
+    ];
+    is_noticed(Without::Order, steps, "they are sent in their order");
+}
+
+/// The amount of a transaction is changed on both, and two get a category here in between. That waits for the
+/// first change, and the other transaction is changed here without it. Then a person keeps the first change, and
+/// what waited goes along with it. Nobody who made that had seen the last change.
+#[test]
+fn leaving_out_all_that_the_same_machine_did() {
+    let edits = |on, which, amount| {
+        let rolls = [0, which, 1, 0, amount];
+        write(on, "edit_transaction", &rolls, None)
+    };
+    let way = |way| Step::Way { on: 1, way };
+    let steps = vec![
+        write(MAIN, "add_transaction", NOTHING, None),
+        write(MAIN, "add_transaction", NOTHING, None),
+        Step::Wait(700),
+        way(Way::Down),
+        edits(1, 0, 1),
+        write(1, "set_category", &[0, 0, 0, 1], None),
+        edits(MAIN, 0, 3),
+        way(Way::Open),
+        Step::Wait(6000),
+        edits(1, 1, 4),
+        Step::Settle {
+            on: 1,
+            which: 0,
+            keeps: Keeps::Mine,
+            looked: Looked::Now,
+            beside: false,
+        },
+        Step::Wait(6000),
+    ];
+    is_noticed(Without::InFront, steps, "nothing unseen is replaced");
 }
 
 /// What was on its way to a main server that this machine has left. With `kanz promote` this comes when

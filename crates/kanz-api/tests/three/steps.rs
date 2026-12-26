@@ -5,6 +5,7 @@ use std::fmt;
 
 use kanz_commands::{ALL, Operation};
 
+use crate::settles::{Keeps, Looked};
 use crate::stories::story;
 
 /// The main server, its two copies, and the main server of another budget that a copy can go to.
@@ -255,6 +256,16 @@ pub enum Step {
         who: usize,
         days: i16,
     },
+    /// A person looks at what was set aside on a machine, and chooses about one of it.
+    Settle {
+        on: usize,
+        /// Which one, the newest being 0. Of those that were left out the oldest is.
+        which: u8,
+        keeps: Keeps,
+        looked: Looked,
+        /// Whether the next steps go on meanwhile.
+        beside: bool,
+    },
 }
 
 impl Step {
@@ -342,6 +353,23 @@ impl Step {
                     *beside = false;
                 }
             }),
+            Self::Settle { .. } => {
+                with(&|one| {
+                    if let Self::Settle { beside, .. } = one {
+                        *beside = false;
+                    }
+                });
+                with(&|one| {
+                    if let Self::Settle { looked, .. } = one {
+                        *looked = Looked::Now;
+                    }
+                });
+                with(&|one| {
+                    if let Self::Settle { which, .. } = one {
+                        *which = 0;
+                    }
+                });
+            }
             Self::NewMain { .. } => with(&|one| {
                 if let Self::NewMain { from } = one {
                     *from = Brought::Budget;
@@ -418,13 +446,37 @@ pub fn operations() -> Vec<&'static Operation> {
         .collect()
 }
 
+/// A choice about something that was set aside, if there is anything.
+pub fn settles(dice: &mut Dice, on: usize) -> Step {
+    Step::Settle {
+        on,
+        which: dice.one_of(&[0, 0, 1, 2]),
+        keeps: dice.one_of(&[
+            Keeps::Mine,
+            Keeps::Mine,
+            Keeps::Mine,
+            Keeps::Theirs,
+            Keeps::Theirs,
+            Keeps::MineAfterAll,
+        ]),
+        looked: dice.one_of(&[
+            Looked::Now,
+            Looked::Now,
+            Looked::Now,
+            Looked::Before,
+            Looked::Never,
+        ]),
+        beside: dice.rarely(3),
+    }
+}
+
 pub fn rolls(dice: &mut Dice) -> [u8; 16] {
     std::array::from_fn(|_| u8::try_from(dice.below(256)).unwrap())
 }
 
 /// What happens all the time, on a network that is none too good.
 pub fn usual(dice: &mut Dice) -> Step {
-    match dice.below(80) {
+    match dice.below(86) {
         0..=39 => Step::Write {
             on: any(dice),
             what: dice.one_of(&operations()).name(),
@@ -457,6 +509,10 @@ pub fn usual(dice: &mut Dice) -> Step {
             way: dice.one_of(&[Way::Open, Way::Open, Way::Down, Way::Silent]),
         },
         68..=71 => Step::Cut { on: copy(dice) },
+        72..=77 => {
+            let on = any(dice);
+            settles(dice, on)
+        }
         _ => Step::Wait(dice.one_of(&[3, 40, 700, 2500, 12_000, 40_000])),
     }
 }
@@ -639,7 +695,7 @@ fn one_at_once(dice: &mut Dice) -> Step {
         true => Waits::Until(dice.one_of(&[1, 5, 12, 30, 4000])),
         false => Waits::Beside,
     };
-    match dice.below(48) {
+    match dice.below(52) {
         0..=15 => Step::Write {
             on: dice.one_of(&[on, on, on, MAIN]),
             what: dice.one_of(&operations()).name(),
@@ -685,6 +741,7 @@ fn one_at_once(dice: &mut Dice) -> Step {
             which: 0,
             is_spoilt: false,
         },
+        47..=50 => settles(dice, on),
         _ => match dice.rarely(2) {
             true => Step::Kill { who: on, back: 0 },
             false => Step::Stop { who: on, back: 0 },

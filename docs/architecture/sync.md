@@ -987,6 +987,11 @@ finds what only it has.
   someone split one of them there: the change would now leave that one out, and nobody would know.
   For `reconcile` with `adjust` it is also every transaction of the account, because the adjustment
   is worked out from them. Interest that the budget added later is not in it (R32).
+
+  An undo and a redo rest on what the change did that they are about, also when the undo leaves that alone
+  and gives the money back with a balancing change: somebody may have given it back already. Only its
+  assigned amounts are not in it, since they go back by their difference. When an undo takes later changes
+  with it, each that its maker had not in front of them is a conflict, whatever that one did.
 - **R25. The comparison.** Before a queued change is sent it is planned on `kanz.db` as it is now.
   It is in conflict when a change after its `based_on` touched something it rests on. What the budget does
   by itself is left out. So is what **was in front of whoever made it**, which is all that this machine had

@@ -105,7 +105,7 @@ fn did(operation: &Operation, worked: &Worked, based_on: u64) -> Result<Did, Pro
         based_on,
         did: worked.did.clone(),
         effect: kept(&worked.effect)?,
-        touches: touches(operation, &worked.exact, &worked.changes),
+        touches: touches(operation, worked),
     })
 }
 

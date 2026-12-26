@@ -336,6 +336,65 @@ fn what_goes_along_with_a_change_that_is_kept_is_compared_itself() {
     }
 }
 
+/// R24: an undo takes later changes with it. One that its maker never saw is somebody else's work, whatever it
+/// did. Those that they saw go without a question.
+#[test]
+fn an_undo_that_takes_somebody_elses_change_along_is_asked_about() {
+    for there in [
+        ("assign", json!({"category": "Sports", "add": 50})),
+        (
+            "move_money",
+            json!({"from": "Groceries", "to": "Sports", "amount": 30}),
+        ),
+        ("assign", json!({"category": "Groceries", "add": 50})),
+    ] {
+        let mut two = Two::new();
+        let made = two.there("manage_setup", category("Sports", "Everyday"));
+        two.there("assign", json!({"category": "Sports", "add": 5}));
+        two.bring();
+        two.away();
+        two.adds("assign", json!({"category": "Sports", "add": 10}));
+        let undo = json!({"change": made["change"], "choice": "undo_later"});
+        let undo = two.adds("undo", undo);
+        let did = two.there(there.0, there.1.clone())["did"].clone();
+        two.sends_all();
+        if there.1["category"] == "Groceries" {
+            assert_eq!(two.is(undo), SAVED, "that one stays");
+            continue;
+        }
+        assert_eq!(two.is(undo), CHANGED);
+        assert_eq!(two.others(undo), [did.as_str().unwrap()]);
+        // Whoever keeps it now has seen that.
+        two.keeps(undo);
+        two.sends_all();
+        assert_eq!(two.is(undo), SAVED);
+        two.back();
+        two.are_the_same();
+    }
+}
+
+/// R24: a balancing change gives the money back that a change moved. It leaves the transaction alone, and rests on
+/// it all the same: somebody may have given the money back already.
+#[test]
+fn a_balance_for_a_transaction_that_was_changed_since_is_asked_about() {
+    for there in ["delete_transaction", "edit_transaction"] {
+        let mut two = Two::new();
+        let bike = json!({"amount": 40, "title": "Bike", "category": "Fuel", "account": "Cash"});
+        let bike = two.there("add_transaction", bike);
+        two.bring();
+        two.away();
+        let undo = json!({"change": bike["change"], "choice": "balance"});
+        let undo = two.adds("undo", undo);
+        let mut input = json!({"transaction": bike["record"]});
+        if there == "edit_transaction" {
+            input["amount"] = json!(5);
+        }
+        two.there(there, input);
+        two.sends_all();
+        assert_eq!(two.is(undo), CHANGED, "{there}");
+    }
+}
+
 /// R25, R29: what was done here while a change was set aside is no part of what its maker saw. It is so after
 /// another start and in another `offline.db`.
 #[test]

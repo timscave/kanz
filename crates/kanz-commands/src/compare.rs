@@ -57,8 +57,10 @@ enum Knew {
 }
 
 /// What a change touches, and whether it adds to that or replaces it (R23). What is worked out from every
-/// transaction of an account rests on all of them (R24).
-pub(crate) fn touches(operation: &Operation, exact: &Value, changes: &[Change]) -> Vec<Touch> {
+/// transaction of an account rests on all of them (R24). An undo rests on what the change did that it takes
+/// back, but for assigned amounts: those go back by their difference, whatever they are by then.
+pub(crate) fn touches(operation: &Operation, worked: &Worked) -> Vec<Touch> {
+    let (exact, changes) = (&worked.exact, &worked.changes);
     let given = |field: &str| exact.get(field).is_some_and(|value| !value.is_null());
     let sets = operation.name() == "assign" && (given("amount") || given("like"));
     // What comes back has the number that it had, and nobody else can have that one.
@@ -72,6 +74,9 @@ pub(crate) fn touches(operation: &Operation, exact: &Value, changes: &[Change]) 
     let mut touches: Vec<_> = (changes.iter())
         .map(|change| Touch::of(change, does(change)))
         .collect();
+    let goes_back = worked.takes_back.did.iter();
+    let goes_back = goes_back.filter(|change| change.entity() != Entity::Assignment);
+    touches.extend(goes_back.map(|change| Touch::of(change, Does::Replaces)));
     let adjusts = operation.name() == "reconcile" && exact["adjust"] == json!(true);
     let counted = exact["account"].as_i64().filter(|_| adjusts);
     let accounts = changes.iter().flat_map(|change| match change {
@@ -224,6 +229,18 @@ impl Commands {
             let later = log::done_to(store.connection(), on, since).map_err(problem)?;
             found.extend(self.not_known(row, on, knew, later, tried)?);
         }
+        // An undo takes later changes with it. Those that its maker had not in front of them are somebody else's
+        // work, whatever they did.
+        for version in worked.iter().flat_map(|worked| &worked.takes_back.with) {
+            let done = log::done_at(store.connection(), *version).map_err(problem)?;
+            let Some(done) = done.filter(|done| done.version > row.did.based_on) else {
+                continue;
+            };
+            let own = self.own(done.key.as_deref(), tried)?;
+            if !own.is_some_and(|own| row.was_made_with(&own)) && !found.contains(&done) {
+                found.push(done);
+            }
+        }
         Ok(found)
     }
 
@@ -289,7 +306,7 @@ impl Commands {
             return Ok(rests_on);
         };
         let of_others = BTreeSet::from_iter(known.values().filter(is_new).map(|real| real.number));
-        let now = touches(operation, &worked.exact, &worked.changes);
+        let now = touches(operation, worked);
         let mut never_seen = BTreeSet::new();
         for change in &worked.changes {
             if of_others.iter().any(|id| is_about(change, *id)) {

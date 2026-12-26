@@ -247,6 +247,16 @@ pub(crate) struct Worked {
     pub(crate) versions: u64,
     record: Option<Id>,
     pub(crate) way: Way,
+    pub(crate) takes_back: TakesBack,
+}
+
+/// What an undo or a redo rests on beside the records that it changes (R24). Nothing for any other write.
+#[derive(Default)]
+pub(crate) struct TakesBack {
+    /// What the change did that it is about. A balance leaves those records alone, and is worked out from them.
+    pub(crate) did: Vec<Change>,
+    /// The other changes that go with it, by the last version of each.
+    pub(crate) with: Vec<u64>,
 }
 
 /// How a write is saved.
@@ -1181,6 +1191,7 @@ impl Commands {
             versions: 1,
             record: plan.record,
             way: Way::New(plan.area),
+            takes_back: TakesBack::default(),
         })
     }
 
@@ -1425,7 +1436,8 @@ impl Commands {
             }
             Err(problem(StoreError::Stale(since)))
         };
-        as_seen(&store.did(id).map_err(problem)?)?;
+        let did = store.did(id).map_err(problem)?;
+        as_seen(&did)?;
         let how = match choice {
             None => How::Alone,
             Some(Choice::UndoLater) => How::WithLater,
@@ -1476,6 +1488,10 @@ impl Commands {
             versions: outcome.versions,
             record: first.and_then(|first| first.record),
             way: Way::Again(Box::new(head), kind, how),
+            takes_back: TakesBack {
+                did,
+                with: others.iter().map(|other| other.version).collect(),
+            },
         })
     }
 

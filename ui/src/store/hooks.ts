@@ -294,17 +294,14 @@ export function useConflicts(): Conflicts {
   const { data, problem, seen } = useLook("list_conflicts", {}, { keeps: false });
   const settling = useFromStore((from) => from.settling());
   const all = data as ConflictList | undefined;
-  const version = all?.version;
   const opened = seen?.opened;
   const settle = useCallback(
     (conflict: Conflict, keep: Keep) => {
-      // Once it is settled its buttons are there until the next one has taken its place.
-      if (version === undefined || opened === undefined) return;
-      if (!store.wasSettledHere(conflict.conflict)) {
-        void store.settle(conflict, keep, { version, opened });
-      }
+      // Once it has left the list its buttons are there until the next one has taken its place.
+      if (!all?.conflicts.some((one) => one.conflict === conflict.conflict)) return;
+      if (opened !== undefined) void store.settle(conflict, keep, { version: all.version, opened });
     },
-    [store, version, opened],
+    [store, all, opened],
   );
   const { wasSettledHere } = store;
   return { list: all?.conflicts, problem, settling, settle, wasSettledHere };

@@ -204,46 +204,27 @@ fn name(input: &ManageSetupInput) -> Result<&str, Problem> {
         .ok_or_else(|| Problem::invalid("Give it a name."))
 }
 
-/// Another one of its kind that has a name, by its number. A category shares its names with those of its
-/// group alone.
+/// Another one of its kind that has a name. A category shares its names with those of its group alone.
 fn another_called(
     budget: &Budget,
     what: What,
     name: &str,
     within: Option<Id>,
     except: Option<Id>,
-) -> Option<Id> {
+) -> Option<(Entity, Id)> {
     let typed = fold(name);
     let has_it = |id: Id, other: &str| Some(id) != except && fold(other) == typed;
     match what {
         What::Account => (budget.accounts().iter())
             .find(|one| has_it(one.id, &one.name))
-            .map(|one| one.id),
+            .map(|one| (Entity::Account, one.id)),
         What::Group => (budget.groups().iter())
             .find(|one| has_it(one.id, &one.name))
-            .map(|one| one.id),
+            .map(|one| (Entity::Group, one.id)),
         What::Category => (budget.categories().iter())
             .find(|one| Some(one.group) == within && has_it(one.id, &one.name))
-            .map(|one| one.id),
+            .map(|one| (Entity::Category, one.id)),
     }
-}
-
-/// The group or the category that has the name which a new one was to get, so that the new one is refused.
-/// Two people can each make the same one: see R28 in `docs/architecture/sync.md`.
-pub fn namesake(input: &ManageSetupInput, budget: &Budget) -> Option<(Entity, Id)> {
-    let name = input.name.as_deref()?;
-    let (entity, within) = match (input.action, input.what) {
-        (Action::Add, What::Group) => (Entity::Group, None),
-        (Action::Add, What::Category) => {
-            let within = group(budget, input.group.as_ref()?).ok()?;
-            (Entity::Category, Some(within.id))
-        }
-        _ => return None,
-    };
-    Some((
-        entity,
-        another_called(budget, input.what, name, within, None)?,
-    ))
 }
 
 /// A name, trimmed, that no other one of its kind has.
@@ -267,10 +248,12 @@ fn free_name(
             "Ready to assign is taken. Choose another name.",
         ));
     }
-    if another_called(context.budget, what, &name, within, except).is_some() {
+    if let Some((entity, id)) = another_called(context.budget, what, &name, within, except) {
         return Err(
             Problem::refused(format!("There is one called {name} already."))
-                .next("Choose another name."),
+                .next("Choose another name.")
+                .first("Rename that one first.")
+                .taken_by(entity, id),
         );
     }
     Ok(name)
@@ -516,7 +499,8 @@ fn change_account(
                     "{old} still holds {}.",
                     context.text(balance)
                 ))
-                .next("Bring it to zero with a transfer or an adjustment, then close it."));
+                .next("Bring it to zero with a transfer or an adjustment, then close it.")
+                .first("Bring it to zero with a transfer or an adjustment first."));
             }
             replace(
                 Account {

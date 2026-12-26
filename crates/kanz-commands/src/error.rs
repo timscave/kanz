@@ -56,7 +56,7 @@ pub fn problem(error: StoreError) -> Problem {
         },
         StoreError::InTheWay(since) => {
             let refused = Problem::refused("What was done since is in the way.");
-            let next = since.first().and_then(|newest| {
+            let first = since.first().and_then(|newest| {
                 let word = match (newest.applied, newest.automatic) {
                     (false, _) => "Redo",
                     (true, false) => "Undo",
@@ -65,9 +65,9 @@ pub fn problem(error: StoreError) -> Problem {
                 };
                 Some(format!("{word} this one first: {}.", newest.did))
             });
+            let refused = first.map_or(refused.clone(), |first| refused.first(&first));
             Problem {
                 changes: later(since),
-                next,
                 ..refused
             }
         }

@@ -30,7 +30,7 @@ pub use names::{Named, Place, account, category, fit, group, place};
 pub use numbers::{PROVISIONAL, number_by_kind};
 pub use opened::{OPENED, history, replaced};
 pub use path::{CURRENT, escape, in_words};
-pub use problem::{Candidate, Code, LaterChange, Problem, is_a_version};
+pub use problem::{Candidate, Clue, Code, LaterChange, Problem, is_a_version};
 
 /// The transactions an operation needs beside the budget. The server has them all. The page has the
 /// ones on screen, and leaves the rest to the server.

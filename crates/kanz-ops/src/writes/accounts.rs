@@ -64,7 +64,8 @@ fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Probl
                 }
             ),
         )
-        .next("Find the missing or wrong transaction and check again, or add an adjustment."));
+        .next("Find the missing or wrong transaction and check again, or add an adjustment.")
+        .first("Find the missing or wrong transaction first."));
     }
     let mut changes = Vec::new();
     let mut notes = Vec::new();
@@ -283,7 +284,7 @@ fn usual_account<'a>(loan: &Account, context: &Context<'a>) -> Result<&'a Accoun
         })
         .or(open.first())
         .copied()
-        .ok_or_else(|| Problem::refused("There is no account to pay from.").next("Add one first."))
+        .ok_or_else(|| Problem::refused("There is no account to pay from.").first("Add one first."))
 }
 
 /// The terms of a loan. What is left out stays as it is.

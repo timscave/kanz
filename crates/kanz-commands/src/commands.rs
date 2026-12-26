@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use kanz_core::{Budget, Change, Date, Id, Snapshot};
@@ -182,6 +182,8 @@ pub struct Commands {
     /// What the machine is, as `queue.db` says it. It is kept here, since another program may hold up
     /// that file and each write asks.
     role: Arc<RwLock<Role>>,
+    /// How many times something that was set aside was queued again. An `offline.db` from before lacks it.
+    pub(crate) let_go: Arc<AtomicU64>,
     /// Whether anything ever was in the queue of this machine. A main server that never was a copy need
     /// not look there, so nobody who holds up `queue.db` holds up its writes.
     pub(crate) has_a_queue: Arc<AtomicBool>,
@@ -402,6 +404,7 @@ impl Commands {
             history: standing.history,
             name: standing.name,
             identity,
+            let_go: Arc::default(),
             has_a_queue: Arc::new(AtomicBool::new(machine.has_a_queue().map_err(problem)?)),
             missing,
             known: Mutex::default(),
@@ -480,6 +483,7 @@ impl Commands {
             store: Mutex::new(store),
             machine: Arc::clone(&self.machine),
             role: Arc::clone(&self.role),
+            let_go: Arc::clone(&self.let_go),
             has_a_queue: Arc::clone(&self.has_a_queue),
             missing: None,
             known: Mutex::default(),
@@ -1102,7 +1106,7 @@ impl Commands {
     }
 
     /// Saves what was worked out on the budget as it is.
-    fn save(
+    pub(crate) fn save(
         &self,
         store: &mut Store,
         write: &Write<'_>,

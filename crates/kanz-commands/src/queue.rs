@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::commands::{
     Before, Caller, Role, Who, Worked, Write, first_answer, held, kept, request, to_value,
 };
-use crate::compare::{Compared, touches, uses};
+use crate::compare::{Compared, Tried, touches, uses};
 use crate::error::not_queued;
 use crate::registry::operation;
 use crate::{
@@ -294,7 +294,7 @@ impl Commands {
         self.made_there(store, made, main)
     }
 
-    fn made_there(
+    pub(crate) fn made_there(
         &self,
         store: &Store,
         made: Made,
@@ -496,7 +496,7 @@ impl Commands {
         input: Value,
     ) -> Result<bool, Problem> {
         let write = self.write_of(row, operation, made);
-        let compared = self.compare(store, row, &write, input)?;
+        let compared = self.compare(store, row, &write, input, &Tried::default())?;
         self.decide(row.id, compared, store.budget().version)
     }
 
@@ -513,7 +513,7 @@ impl Commands {
             }
             Compared::CountsAs(that_one) => {
                 let counts = held(&self.machine).counts_as(id, that_one, version, at);
-                counts.map_err(problem)?;
+                self.let_go(&counts.map_err(problem)?);
             }
             Compared::Refused(refused) => self.set_aside(id, Why::Refused, &refused)?,
             Compared::Changed(others) => {
@@ -615,20 +615,7 @@ impl Commands {
                 "This change was made, and the budget that is here now does not have it.",
             )
             .next("Make it again with another key."),
-            (state, _) => {
-                let refused = row.problem.as_deref();
-                let refused = refused.and_then(|text| serde_json::from_str(text).ok());
-                let mut refused = refused.unwrap_or_else(unreadable);
-                if state == RowState::Conflict {
-                    let is_kept =
-                        format!("It is kept under Conflicts, with the number {}.", row.id);
-                    refused.next = Some(match refused.next {
-                        Some(next) => format!("{is_kept} {next}"),
-                        None => is_kept,
-                    });
-                }
-                refused
-            }
+            _ => self.why_it_waits(row)?,
         })
     }
 

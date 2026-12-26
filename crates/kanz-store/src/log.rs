@@ -440,6 +440,13 @@ fn application_heads(
     Ok(heads)
 }
 
+/// What was done at a version.
+pub fn application(sql: &Connection, version: u64) -> Result<ApplicationHead> {
+    application_heads(sql, "WHERE a.version = ?1", [number(version)])?
+        .pop()
+        .ok_or_else(|| StoreError::Unreadable(format!("the version {version}")))
+}
+
 /// What was done with a key, for a write that is sent again.
 pub fn by_key(sql: &Connection, key: &str) -> Result<Option<ApplicationHead>> {
     Ok(application_heads(sql, "WHERE a.idempotency_key = ?1", [key])?.pop())
@@ -788,6 +795,12 @@ pub fn done_to(sql: &Connection, on: Subject, after: u64) -> Result<Vec<Later>> 
     let which = "r.entity = 'transaction' AND ?2 IN (json_extract(r.before, '$.account'),
          json_extract(r.after, '$.account'))";
     later(sql, which, params![number(after), on.number()])
+}
+
+/// The same by its version. Nothing when the budget did it by itself.
+pub fn done_at(sql: &Connection, version: u64) -> Result<Option<Later>> {
+    let which = "r.version = ?1 + 1";
+    Ok(later(sql, which, [number(version) - 1])?.pop())
 }
 
 pub fn newest_first(sql: &Connection, mut changes: Vec<Id>) -> Result<Vec<ChangeHead>> {

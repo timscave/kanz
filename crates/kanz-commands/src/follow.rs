@@ -173,7 +173,7 @@ impl Commands {
             // It is in the budget, whatever became of the row. That is looked for again (R14).
             let did = said(logged.kind, &logged.change.did);
             self.publish(store.connection(), vec![applied], &did);
-            are_queued_again |= over?.is_some_and(|released| !released.is_empty());
+            are_queued_again |= over?.is_some_and(|released| self.let_go(&released));
         }
         if let Some(at) = synced {
             held(&self.machine).set_synced_at(joined, at)?;

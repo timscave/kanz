@@ -252,7 +252,9 @@ fn the_account<'a>(named: Option<&Named>, context: &Context<'a>) -> Result<&'a A
         }
     };
     if found.closed {
-        return Err(Problem::refused(format!("{} is closed.", found.name)).next("Reopen it first."));
+        return Err(
+            Problem::refused(format!("{} is closed.", found.name)).first("Reopen it first.")
+        );
     }
     Ok(found)
 }
@@ -435,7 +437,7 @@ fn not_deleted(transaction: &Transaction) -> Result<(), Problem> {
     if transaction.deleted.is_none() {
         return Ok(());
     }
-    Err(Problem::refused("This transaction is deleted.").next("Restore it first."))
+    Err(Problem::refused("This transaction is deleted.").first("Restore it first."))
 }
 
 impl Exact for EditTransactionInput {

@@ -300,7 +300,7 @@ fn fund_targets(input: FundTargetsInput, context: &Context<'_>) -> Result<Plan, 
     let ready = budget.ready_to_assign(month).amount;
     if !ready.is_positive() {
         return Err(Problem::refused("There is nothing ready to assign.")
-            .next("Move money from another category, or add income first."));
+            .first("Move money from another category, or add income first."));
     }
     let funded = fund(needs.iter().copied(), ready);
     let mut moves = Moves::new(context, month);

@@ -20,7 +20,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::commands::{Caller, Way, Worked, Write, held, to_value};
-use crate::compare::{Compared, uses};
+use crate::compare::{Compared, Tried, newest_first, uses};
 use crate::error::{not_changed, not_queued};
 use crate::numbers::{renumber, temporary_numbers};
 use crate::queue::{Asked, no_main_server, unreadable};
@@ -39,6 +39,8 @@ pub(crate) struct Offline {
     began: u64,
     /// Something in the queue could not be made here, as on a full disk.
     is_behind: AtomicBool,
+    /// How often something was queued again before this file was made. What came after is not in it.
+    let_go: u64,
     /// The numbers that are given while the file is made. `queue.db` gets them before anybody sees one.
     new: Mutex<Option<BTreeMap<String, Given>>>,
     /// The temporary numbers of what was made here, each with the one that it has in this file. That is the
@@ -55,6 +57,10 @@ impl Offline {
     /// Something waits that is not here, or cannot be read here. So the file has to be made again.
     pub(crate) fn lacks_something(&self) {
         self.is_behind.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn made_from(&self) -> u64 {
+        self.made_from
     }
 }
 
@@ -168,13 +174,55 @@ impl Commands {
     /// known to be damaged.
     pub fn is_behind(&self) -> bool {
         (self.offline.as_ref()).is_some_and(|offline| {
-            offline.is_behind.load(Ordering::Acquire) || self.is_known_to_be_damaged()
+            offline.is_behind.load(Ordering::Acquire)
+                || offline.let_go != self.let_go.load(Ordering::Acquire)
+                || self.is_known_to_be_damaged()
         })
     }
 
-    /// The same, with a look at the file when something of it could not be read since the last one.
-    pub fn has_to_be_made_again(&self) -> bool {
-        self.is_offline() && (self.is_behind() || self.is_damaged())
+    /// The same, with a look at the file when something of it could not be read since the last one. While
+    /// there is something to choose about, it is asked too whether the file is the budget to do that on.
+    pub fn has_to_be_made_again(&self) -> Result<bool, Problem> {
+        let Some(offline) = &self.offline else {
+            return Ok(false);
+        };
+        if self.is_behind() || self.is_damaged() {
+            return Ok(true);
+        }
+        let aside = held(&self.machine).aside().map_err(problem)?;
+        if aside.is_empty() || self.is_as_it_would_be_now(offline, &held(&self.store), &aside)? {
+            return Ok(false);
+        }
+        offline.lacks_something();
+        Ok(true)
+    }
+
+    /// Whether this file is what it would be if it was made now: the log brought nothing since, all that
+    /// waits is in it, and nothing of what was set aside.
+    pub(crate) fn is_as_it_would_be_now(
+        &self,
+        offline: &Offline,
+        store: &Store,
+        aside: &[QueueRow],
+    ) -> Result<bool, Problem> {
+        if self.is_behind() || offline.made_from != offline.confirmed.budget().version {
+            return Ok(false);
+        }
+        for row in aside {
+            let shown = log::by_key(store.connection(), &row.key).map_err(problem)?;
+            if shown.is_some() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Notes that changes which were set aside are queued again, and answers whether there are any.
+    pub(crate) fn let_go(&self, released: &[Id]) -> bool {
+        if !released.is_empty() {
+            self.let_go.fetch_add(1, Ordering::AcqRel);
+        }
+        !released.is_empty()
     }
 
     /// How many times the budget here changed, whoever made it.
@@ -224,6 +272,7 @@ impl Commands {
             made_from: store.budget().version,
             began: copy.budget().version,
             is_behind: AtomicBool::new(false),
+            let_go: self.let_go.load(Ordering::Acquire),
             new: Mutex::new(Some(BTreeMap::new())),
             numbers: Mutex::default(),
         };
@@ -292,8 +341,10 @@ impl Commands {
         };
         let mut others = Vec::new();
         let mut records = Vec::new();
+        let nothing = Tried::default();
         let done = self.make_in(store, &write, input.clone(), |store, worked| {
-            others = self.done_by_others(store, row, operation, worked)?;
+            let later = self.done_by_others(store, row, operation, Some(worked), &nothing)?;
+            others = newest_first(store, &later)?;
             if !others.is_empty() {
                 // Nothing of it is written. What is said of it is below.
                 return Err(problem(StoreError::Stale(Vec::new())));
@@ -309,7 +360,7 @@ impl Commands {
                 return self.add_all_interest(store, now, day);
             }
             Err(_) if !others.is_empty() => Compared::Changed(others),
-            Err(refused) => self.refused(store, row, operation, input, refused)?,
+            Err(refused) => self.refused(store, row, operation, &input, refused, &nothing)?,
         };
         match compared {
             // Perhaps one before it did the same, and that one can still be refused. So it goes on
@@ -580,10 +631,19 @@ impl Commands {
         &self,
         row: &QueueRow,
     ) -> Result<Option<(&'static Operation, Value)>, Problem> {
+        self.asks_there(row, &Tried::default())
+    }
+
+    /// The same where others were only tried.
+    pub(crate) fn asks_there(
+        &self,
+        row: &QueueRow,
+        tried: &Tried,
+    ) -> Result<Option<(&'static Operation, Value)>, Problem> {
         let Some((operation, input)) = crate::queue::asks(row) else {
             return Ok(None);
         };
-        let known = self.numbers_here(temporary_numbers(operation, &input))?;
+        let known = self.numbers_there(temporary_numbers(operation, &input), tried)?;
         let (input, left) = with_these(operation, input, &known);
         Ok(left.is_empty().then_some((operation, input)))
     }

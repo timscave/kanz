@@ -32,6 +32,33 @@ fn last_place(sql: &Connection) -> Result<i64> {
         .query_row([], |row| row.get(0))?)
 }
 
+impl QueueRow {
+    /// How it is once a person keeps it at a place, which is the last one: see [`Machine::keep`].
+    #[must_use]
+    pub fn if_kept(mut self, place: i64, based_on: u64) -> Self {
+        self.position = place;
+        self.seen = place;
+        self.did.based_on = based_on;
+        self.state = RowState::Queued;
+        self.why = None;
+        self.problem = None;
+        self.dropped_with.clear();
+        self.ended = None;
+        self
+    }
+
+    /// How it is once it waits for nothing any more and has no reason of its own. It gets a place behind
+    /// the others.
+    #[must_use]
+    pub fn if_let_go(mut self, place: i64) -> Self {
+        self.position = place;
+        self.waits_for.clear();
+        self.state = RowState::Queued;
+        self.why = None;
+        self
+    }
+}
+
 /// Writes where a row is now, and why.
 fn write(sql: &Connection, row: &QueueRow) -> Result<()> {
     let ids = |ids: &[Id]| serde_json::Value::from(ids).to_string();
@@ -195,8 +222,8 @@ pub(crate) fn let_go(sql: &Connection, id: Id) -> Result<Vec<Id>> {
         row.waits_for.retain(|one| !done.contains(one));
         row.position = last_place(sql)? + 1;
         if row.waits_for.is_empty() && row.only_waits() {
-            row.state = RowState::Queued;
-            row.why = None;
+            let place = row.position;
+            row = row.if_let_go(place);
             done.insert(row.id);
             queued.push(row.id);
         }
@@ -205,14 +232,36 @@ pub(crate) fn let_go(sql: &Connection, id: Id) -> Result<Vec<Id>> {
     Ok(queued)
 }
 
+/// What was dropped with a change comes back into the list with it, but for what was dropped with another
+/// one too.
+fn bring_back(sql: &Connection, id: Id) -> Result<()> {
+    for mut row in read_rows(sql, NOT_OVER, &[])? {
+        if !row.dropped_with.contains(&id) {
+            continue;
+        }
+        row.dropped_with.retain(|one| *one != id);
+        if row.dropped_with.is_empty() {
+            row.state = RowState::Conflict;
+            row.ended = None;
+        }
+        write(sql, &row)?;
+    }
+    Ok(())
+}
+
 impl Machine {
     /// Sets a change aside, for a person to choose, with all that depends on it (R29). `problem` is the
-    /// refusal, as JSON.
+    /// refusal, as JSON. One that was dropped is in the list again then, with what was dropped with it.
     pub fn set_aside(&self, id: Id, why: Why, problem: &str, uses: Uses<'_>) -> Result<()> {
         self.at_once(|all| {
             let mut row = not_over(all, id)?;
             if row.state.waits() {
                 row.until.get_or_insert(last_place(all)?);
+            }
+            if row.state == RowState::Dropped {
+                bring_back(all, id)?;
+                row.dropped_with.clear();
+                row.ended = None;
             }
             row.state = RowState::Conflict;
             row.why = Some(why);
@@ -232,32 +281,14 @@ impl Machine {
     /// Answers with the changes that are queued now. One that waits for another cannot be kept.
     pub fn keep(&self, id: Id, based_on: u64) -> Result<Vec<Id>> {
         self.at_once(|all| {
-            let mut kept = not_over(all, id)?;
+            let kept = not_over(all, id)?;
             if kept.state.waits() || !kept.waits_for.is_empty() {
                 return Err(StoreError::Unreadable(
                     "a change that cannot be kept".to_owned(),
                 ));
             }
-            kept.position = last_place(all)? + 1;
-            kept.seen = kept.position;
-            kept.did.based_on = based_on;
-            kept.state = RowState::Queued;
-            kept.why = None;
-            kept.problem = None;
-            kept.dropped_with.clear();
-            kept.ended = None;
-            write(all, &kept)?;
-            for mut row in read_rows(all, NOT_OVER, &[])? {
-                if !row.dropped_with.contains(&id) {
-                    continue;
-                }
-                row.dropped_with.retain(|one| *one != id);
-                if row.dropped_with.is_empty() {
-                    row.state = RowState::Conflict;
-                    row.ended = None;
-                }
-                write(all, &row)?;
-            }
+            write(all, &kept.if_kept(last_place(all)? + 1, based_on))?;
+            bring_back(all, id)?;
             let mut queued = vec![id];
             queued.extend(let_go(all, id)?);
             Ok(queued)

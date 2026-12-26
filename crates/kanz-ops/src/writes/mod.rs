@@ -19,7 +19,6 @@ pub use goals::{PinCategoryInput, SetGoalInput, SetNoteInput};
 pub use money::{AssignInput, CoverOverspendingInput, FundTargetsInput, Like, MoveMoneyInput};
 pub use setup::{
     Action, FirstAccount, ManageSetupInput, Position, StartBudgetInput, UpdateSettingsInput, What,
-    namesake,
 };
 pub use transactions::{
     AddTransactionInput, DeleteTransactionInput, Direction, EditTransactionInput,
@@ -142,7 +141,7 @@ pub fn fits(before: &Budget, after: &Budget, changes: &[Change]) -> Result<(), P
     };
     let name = after.account(account).map_or("", |account| &account.name);
     Err(match unfit {
-        Unfit::Closed => Problem::refused(format!("{name} is closed.")).next("Reopen it first."),
+        Unfit::Closed => Problem::refused(format!("{name} is closed.")).first("Reopen it first."),
         Unfit::Overpaid => {
             let lent = |loan: &kanz_core::Loan| loan.kind == LoanKind::Lent;
             let whose = if after.loan(account).is_some_and(lent) {
@@ -151,7 +150,7 @@ pub fn fits(before: &Budget, after: &Budget, changes: &[Change]) -> Result<(), P
                 "you owe"
             };
             Problem::refused(format!("That would be more than {whose} on {name}."))
-                .next("Change or delete a payment made since first.")
+                .first("Change or delete a payment made since first.")
         }
     })
 }

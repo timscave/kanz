@@ -284,11 +284,9 @@ fn a_read_is_answered_whatever_is_there() {
 
 /// Writes the older state into the file that is open, which stays as long as it was. `cp` makes it empty
 /// first, and a read in that very moment ends the program: the file is mapped.
-fn write_over(machine: &Machine) {
-    let older = fs::read(machine.older()).unwrap();
-    let mut file = (fs::File::options().write(true))
-        .open(machine.path())
-        .unwrap();
+fn write_over(older: &Path, path: &Path) {
+    let older = fs::read(older).unwrap();
+    let mut file = fs::File::options().write(true).open(path).unwrap();
     file.write_all(&older).unwrap();
 }
 
@@ -337,7 +335,7 @@ fn it_happens_beside_others(way: Way) {
         });
         thread::sleep(Duration::from_millis(5 + 3 * round));
         match way {
-            Way::Copied => write_over(&machine),
+            Way::Copied => write_over(&machine.older(), machine.path()),
             _ => machine.put(way, true),
         }
         let put = fs::read(machine.path()).ok();
@@ -491,58 +489,55 @@ fn it_is_touched_beside_reads_and_writes() {
     assert_eq!(version, before + saved.load(Ordering::SeqCst));
 }
 
-/// Has something happen to `kanz.db` once the next commit is in the log, which is before Kanz looks at the
-/// file again. Says what came of the change, and how long that took.
+/// Buys something, and has something happen to `kanz.db` once that is committed, which is before Kanz looks at
+/// the file again. When it goes on, it happens again after each look. Says what came of the change, and how long
+/// that took.
+#[cfg(debug_assertions)]
 fn right_after_a_commit(
     machine: &Machine,
     title: &str,
-    happens: impl FnOnce() + Send,
+    goes_on: bool,
+    happens: impl Fn() + 'static,
 ) -> (Result<Value, Problem>, Duration) {
-    let log = machine.data().join("kanz.db-wal");
-    let state = || fs::metadata(&log).map(|log| (log.len(), log.modified().unwrap()));
-    let before = state().unwrap();
-    thread::scope(|scope| {
-        scope.spawn(|| {
-            while state().is_ok_and(|now| now == before) {
-                std::hint::spin_loop();
-            }
+    let is_committed = Cell::new(false);
+    kanz_store::at_each_step(Some(Box::new(move |step| {
+        let is_it = match is_committed.get() {
+            false => kanz_store::STEPS_OF_A_COMMIT.contains(&step),
+            true => goes_on && kanz_store::STEPS_OF_A_LOOK.contains(&step),
+        };
+        if is_it {
+            is_committed.set(true);
             happens();
-        });
-        let began = Instant::now();
-        (buy(&machine.commands, title), began.elapsed())
-    })
+        }
+    })));
+    let began = Instant::now();
+    let bought = buy(&machine.commands, title);
+    let took = began.elapsed();
+    kanz_store::at_each_step(None);
+    (bought, took)
 }
 
 /// A program writes to the file right after a commit, once or for longer than Kanz waits. Then nobody can tell
 /// yet whose the file is. The change is saved once, and its caller is told so: it has no key, and would be made
 /// a second time after a refusal.
 #[test]
+#[cfg(debug_assertions)]
 fn a_change_is_saved_once_whatever_comes_right_after_it() {
     let machine = Machine::new();
     buy(&machine.commands, "Before").unwrap();
     let mut saved = machine.commands.budget().version;
+    let path = machine.path().to_owned();
     // At rest means nothing for 0.3 seconds, and that is waited for 2 seconds.
-    for (lasts, waits) in [(0, 300), (2700, 2000)] {
-        let is_met = (0..5).any(|_| {
-            let (bought, took) = right_after_a_commit(&machine, "Once", || {
-                let began = Instant::now();
-                touch(machine.path());
-                while began.elapsed() < Duration::from_millis(lasts) {
-                    thread::sleep(Duration::from_millis(20));
-                    touch(machine.path());
-                }
-            });
-            saved += 1;
-            assert_eq!(bought.unwrap()["version"], saved);
-            let now = answered(&machine.commands, Commands::holds).unwrap();
-            assert_eq!(now.last.unwrap().version, saved);
-            // Or it came after the last look.
-            took > Duration::from_millis(waits)
-        });
-        assert!(is_met, "it never came in time");
+    for (goes_on, waits) in [(false, 300), (true, 2000)] {
+        let file = path.clone();
+        let (bought, took) = right_after_a_commit(&machine, "Once", goes_on, move || touch(&file));
+        saved += 1;
+        assert_eq!(bought.unwrap()["version"], saved);
+        assert!(took >= Duration::from_millis(waits), "{took:?}");
+        let now = answered(&machine.commands, Commands::holds).unwrap();
+        assert_eq!(now.last.unwrap().version, saved);
     }
     assert_eq!(told(&machine.commands), Vec::<String>::new());
-    let path = machine.path().to_owned();
     let _folder = machine.close();
     assert_eq!(found(&path, &[]).0, saved);
 }
@@ -550,42 +545,38 @@ fn a_change_is_saved_once_whatever_comes_right_after_it() {
 /// Nobody can read the log right after a commit, so nobody can say that the change is in it. The caller has to
 /// look. Kanz goes on with it once the disk answers again, and it is there once.
 #[test]
+#[cfg(debug_assertions)]
 fn a_change_whose_log_cannot_be_read_may_be_made() {
     let machine = Machine::new();
     buy(&machine.commands, "Before").unwrap();
-    let mut saved = machine.commands.budget().version;
+    let saved = machine.commands.budget().version + 1;
+    let path = machine.path().to_owned();
     let log = machine.data().join("kanz.db-wal");
-    let may_be_read = |mode| fs::set_permissions(&log, Permissions::from_mode(mode)).unwrap();
-    may_be_read(0o000);
+    let may_be_read =
+        |log: &Path, mode| fs::set_permissions(log, Permissions::from_mode(mode)).unwrap();
+    may_be_read(&log, 0o000);
     if fs::File::open(&log).is_ok() {
         eprintln!("This user reads everything, so nothing can be tried here.");
         return;
     }
-    may_be_read(0o600);
-    let is_met = (0..5).any(|_| {
-        let (bought, _) = right_after_a_commit(&machine, "Once", || {
-            may_be_read(0o000);
-            touch(machine.path());
-        });
-        may_be_read(0o600);
-        saved += 1;
-        for name in ["get_overview", "find_transactions"] {
-            let read = move |here: &Commands| here.call(name, json!({}), Caller::OWNER);
-            answered(&machine.commands, read).unwrap();
-        }
-        assert_eq!(machine.commands.budget().version, saved);
-        // Or it came after the last look, and the change was told as saved.
-        bought.is_err_and(|refused| {
-            assert_eq!(refused.code, Code::NoBudget);
-            assert!(
-                refused.message.contains("may have been made"),
-                "{refused:?}"
-            );
-            true
-        })
+    may_be_read(&log, 0o600);
+    let both = (path.clone(), log.clone());
+    let (bought, _) = right_after_a_commit(&machine, "Once", false, move || {
+        may_be_read(&both.1, 0o000);
+        touch(&both.0);
     });
-    assert!(is_met, "it never came in time");
-    let path = machine.path().to_owned();
+    may_be_read(&log, 0o600);
+    for name in ["get_overview", "find_transactions"] {
+        let read = move |here: &Commands| here.call(name, json!({}), Caller::OWNER);
+        answered(&machine.commands, read).unwrap();
+    }
+    assert_eq!(machine.commands.budget().version, saved);
+    let refused = bought.unwrap_err();
+    assert_eq!(refused.code, Code::NoBudget);
+    assert!(
+        refused.message.contains("may have been made"),
+        "{refused:?}"
+    );
     let _folder = machine.close();
     assert_eq!(found(&path, &[]).0, saved);
 }
@@ -593,36 +584,29 @@ fn a_change_whose_log_cannot_be_read_may_be_made() {
 /// The budget is let go of right after a commit. Whoever asked for the change hears that it may be made, and
 /// nobody else does. What was open is kept with it, when that can still be.
 #[test]
+#[cfg(debug_assertions)]
 fn a_change_from_right_before_the_budget_went_may_be_made() {
     for way in WAYS {
-        let is_met = (0..5).any(|_| {
-            let machine = Machine::new();
-            buy(&machine.commands, "Before").unwrap();
-            let saved = machine.commands.budget().version + 1;
-            let (bought, _) = right_after_a_commit(&machine, "Last", || match way {
-                Way::Copied => write_over(&machine),
-                _ => machine.put(way, true),
-            });
-            if way != Way::Copied {
-                let read = |here: &Commands| here.call("get_overview", json!({}), Caller::OWNER);
-                let next = answered(&machine.commands, read).unwrap_err();
-                assert!(!next.message.contains("may have been made"), "{next:?}");
-                assert_eq!(found(&machine.kept()[0], &[]).0, saved);
-            }
-            // Or it came after the last look, and the change was told as saved.
-            bought.is_err_and(|refused| {
-                let says = "right before that may have been made. Look for it before you make it";
-                assert_eq!(refused.code, Code::NoBudget);
-                assert!(refused.message.contains(says), "{refused:?}");
-                assert_ne!(
-                    machine.commands.budget().version,
-                    saved,
-                    "nobody hears of it"
-                );
-                true
-            })
+        let machine = Machine::new();
+        buy(&machine.commands, "Before").unwrap();
+        let saved = machine.commands.budget().version + 1;
+        let (older, path) = (machine.older(), machine.path().to_owned());
+        let (bought, _) = right_after_a_commit(&machine, "Last", false, move || match way {
+            Way::Copied => write_over(&older, &path),
+            _ => put(way, &older, &path),
         });
-        assert!(is_met, "{way:?} never came in time");
+        let refused = bought.unwrap_err();
+        let says = "right before that may have been made. Look for it before you make it";
+        assert_eq!(refused.code, Code::NoBudget, "{way:?}");
+        assert!(refused.message.contains(says), "{way:?}: {refused:?}");
+        let now = machine.commands.budget().version;
+        assert_ne!(now, saved, "{way:?}: nobody hears of it");
+        if way != Way::Copied {
+            let read = |here: &Commands| here.call("get_overview", json!({}), Caller::OWNER);
+            let next = answered(&machine.commands, read).unwrap_err();
+            assert!(!next.message.contains("may have been made"), "{next:?}");
+            assert_eq!(found(&machine.kept()[0], &[]).0, saved);
+        }
     }
 }
 

@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{MutexGuard, PoisonError};
 
 use kanz_ops::{Code, Problem};
-use kanz_store::{Found, KeptBudget, Store, StoreError, can_be_read};
+use kanz_store::{Found, KeptBudget, Store, StoreError, can_be_read, step};
 
 use crate::commands::{Latest, held};
 use crate::{Commands, Who, not_here, problem};
@@ -269,7 +269,13 @@ impl Commands {
         store: &mut Store,
         mut write: impl FnMut(&mut Store) -> Result<T, E>,
     ) -> (Result<Result<T, E>, StoreError>, Result<(), Problem>) {
-        let run = |store: &mut Store| store.attempt(true, &mut write);
+        let run = |store: &mut Store| {
+            let done = store.attempt(true, &mut write);
+            if matches!(done, Ok(Ok(_))) {
+                step("it is committed");
+            }
+            done
+        };
         self.again(store, run, |done| !matches!(done, Ok(Ok(_))))
     }
 

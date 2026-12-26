@@ -80,6 +80,10 @@ pub const STEPS_OFFLINE: [&str; 5] = [
 /// Those of a copy whose `kanz.db` is lost, and whose `offline.db` is kept for that.
 pub const STEPS_OF_A_LOSS: [&str; 2] = ["offline.db is one file", "the whole budget is kept"];
 
+/// What was written is committed, so it is in the log, and nobody has looked at the file since. A test has
+/// something happen to the file just then. No test ends the program here.
+pub const STEPS_OF_A_COMMIT: [&str; 1] = ["it is committed"];
+
 /// Somebody has looked at the file, to see whether it is at rest. A test writes to it each time, so that it
 /// never is. No test ends the program here.
 pub const STEPS_OF_A_LOOK: [&str; 1] = ["the file was looked at"];
@@ -123,6 +127,7 @@ pub fn step(name: &str) {
             &STEPS_OF_A_CHANGE,
             &STEPS_OF_AN_END,
             &STEPS_OF_A_CHOICE,
+            &STEPS_OF_A_COMMIT,
             &STEPS_OF_A_LOOK,
             &STEPS_OF_A_LOSS,
             &STEPS_OF_A_PROMOTION,

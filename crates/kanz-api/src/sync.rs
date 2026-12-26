@@ -12,6 +12,7 @@ use axum::routing::{MethodRouter, delete, get, post, put};
 use kanz_commands::sync::{Role, SyncView, Syncing};
 use kanz_commands::{Caller, Clock, Commands, Unopened};
 use kanz_ops::{Code, Method, OPENED, Problem};
+use kanz_sync::Around;
 use tokio::sync::watch;
 
 use crate::State;
@@ -37,6 +38,7 @@ pub(crate) struct Host {
     pub(crate) network: Arc<Network>,
     pub(crate) told: watch::Sender<Told>,
     pub(crate) clock: Arc<Clock>,
+    pub(crate) around: Arc<dyn Around>,
 }
 
 impl kanz_sync::Server for Host {
@@ -66,6 +68,10 @@ impl kanz_sync::Server for Host {
 
     fn clock(&self) -> &Clock {
         &self.clock
+    }
+
+    fn around(&self) -> Arc<dyn Around> {
+        Arc::clone(&self.around)
     }
 
     fn tell(&self, view: &SyncView) {

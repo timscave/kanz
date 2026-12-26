@@ -25,6 +25,8 @@ mod queue;
 mod readable;
 mod records;
 mod room;
+#[cfg(debug_assertions)]
+mod rules;
 mod schema;
 mod sending;
 mod step;
@@ -50,12 +52,16 @@ pub use queue::{Did, QueueRow, Queued, RowState, Touch, Waiting, Why};
 pub use readable::{Written, can_be_read, written};
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use room::has_room;
+#[cfg(debug_assertions)]
+pub use rules::{Rule, is_left_out, leave_out};
 pub use schema::{
     FILE_VERSION, WITH_IDENTITY, copy_before_format, copy_before_migration, file_version,
     open_reader,
 };
 pub use sending::{ToSend, sending_file, to_send};
-pub use step::{STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, step};
+#[cfg(debug_assertions)]
+pub use step::at_each_step;
+pub use step::{Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, STEPS_OF_AN_END, step};
 pub use undo::{How, Outcome};
 pub use whole::{Logged, LoggedChange, LoggedRow, whole_after};
 

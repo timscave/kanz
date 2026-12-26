@@ -1,0 +1,690 @@
+//! What each person asked for and what they were told, and whether the budget has it at the end.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use kanz_core::{Change, Counts, Date, Entity, Id};
+use kanz_ops::Code;
+use kanz_store::{ApplicationKind, Logged, LoggedRow, Touch};
+use serde_json::Value;
+
+use crate::judge::Why;
+use crate::machine::{Answer, Knows, Row, Says};
+use crate::net::NAMES;
+
+/// Something that may never be so. Its name stands in "Tests" of `docs/architecture/sync.md`.
+#[derive(Clone, Debug)]
+pub struct Failure {
+    pub rule: &'static str,
+    pub what: String,
+}
+
+impl Failure {
+    pub fn of(rule: &'static str, what: impl Into<String>) -> Self {
+        let what = what.into();
+        Self { rule, what }
+    }
+}
+
+/// What the caller of a write was told.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Told {
+    Saved,
+    Queued,
+    /// The budget was already as the change would leave it.
+    NothingToDo,
+    Refused(Code, String),
+    /// Nobody was told anything: the machine was killed, or whoever asked gave up.
+    Nothing,
+}
+
+impl Told {
+    /// Whether it says what became of the change. A machine that cannot answer just now says nothing of
+    /// a change that was asked for before.
+    fn says_it(&self) -> bool {
+        let of_the_machine = |code: &Code| {
+            matches!(
+                code,
+                Code::Internal | Code::DiskFull | Code::NoBudget | Code::Busy | Code::Replaced
+            )
+        };
+        !matches!(self, Self::Refused(code, _) if of_the_machine(code))
+    }
+
+    pub fn by(answer: Option<&Answer>) -> Self {
+        let Some(answer) = answer else {
+            return Self::Nothing;
+        };
+        if answer.status == 200 {
+            return match answer.body["queued"] == true {
+                true => Self::Queued,
+                false => Self::Saved,
+            };
+        }
+        let code = serde_json::from_value(answer.body["code"].clone());
+        match code.unwrap_or(Code::Internal) {
+            Code::NothingToDo => Self::NothingToDo,
+            code => Self::Refused(code, answer.body["message"].to_string()),
+        }
+    }
+}
+
+/// What a person had in front of them.
+#[derive(Clone, Debug)]
+pub struct Look {
+    pub version: u64,
+    pub opened: String,
+    /// The stamps of all versions up to that one.
+    pub stamps: Arc<[String]>,
+}
+
+impl Look {
+    /// How many versions of a log they had seen.
+    fn has_seen(&self, log: &[Logged]) -> u64 {
+        let both = self.stamps.iter().zip(log);
+        both.take_while(|(stamp, one)| **stamp == one.stamp).count() as u64
+    }
+}
+
+/// One time that a change was asked for.
+#[derive(Clone, Debug)]
+pub struct Sent {
+    pub at: u32,
+    /// Which budget the machine had then, and which history.
+    pub budget: Option<String>,
+    pub history: String,
+    /// How often the machine knew that budget to be replaced.
+    pub replaced: i64,
+    /// Whether the budget on that machine had the change by then.
+    pub had_it: bool,
+    pub is_copy: bool,
+    /// Whether it was a main server that another one had taken the place of.
+    pub was_replaced: bool,
+    /// The day it was there, up to the one when it was answered, and the time in seconds since 1970.
+    pub day: Date,
+    pub until: Option<Date>,
+    pub now: i64,
+    /// What was told, and when.
+    pub told: Option<(u32, Told)>,
+    /// The whole answer.
+    pub answer: Option<Value>,
+}
+
+impl Sent {
+    fn is_said(&self, what: &Told) -> bool {
+        self.told.as_ref().is_some_and(|(_, told)| told == what)
+    }
+}
+
+/// How many days are between two.
+fn days(one: Date, other: Date) -> i32 {
+    (one.days_since_epoch() - other.days_since_epoch()).abs()
+}
+
+/// A change that somebody asked for.
+pub struct Asked {
+    /// Its key, as the one who asked gave it.
+    pub key: String,
+    /// The same with the name of the machine, as it is in every file.
+    pub full: String,
+    pub who: usize,
+    pub machine: String,
+    pub name: &'static str,
+    pub method: axum::http::Method,
+    pub path: String,
+    pub body: Value,
+    /// The records and the changes it was made for.
+    pub means: Vec<Means>,
+    /// What was on the screen when it was made.
+    pub screen: Look,
+    /// What it says that its maker had in front of them, which can be older. Else the same.
+    pub look: Look,
+    /// Whether it says so at all.
+    pub says_it: bool,
+    pub sent: Vec<Sent>,
+}
+
+/// A number in an input, and where it stands there.
+#[derive(Clone, Debug)]
+pub struct Means {
+    place: String,
+    number: Id,
+    is_change: bool,
+}
+
+/// The numbers of records and changes in an input.
+pub fn named(input: &Value) -> Vec<Means> {
+    fn look(value: &Value, place: String, is_one: Option<bool>, all: &mut Vec<Means>) {
+        match value {
+            Value::Object(fields) => {
+                for (name, value) in fields {
+                    let is_one = match name.as_str() {
+                        "change" => Some(true),
+                        "transaction" | "transactions" | "account" | "loan" | "from" | "to"
+                        | "category" | "categories" | "group" | "target" | "into" => Some(false),
+                        _ => None,
+                    };
+                    look(value, format!("{place}/{name}"), is_one, all);
+                }
+            }
+            Value::Array(values) => {
+                for (at, value) in values.iter().enumerate() {
+                    look(value, format!("{place}/{at}"), is_one, all);
+                }
+            }
+            _ => {
+                if let (Some(number), Some(is_change)) = (value.as_i64(), is_one) {
+                    all.push(Means {
+                        place,
+                        number,
+                        is_change,
+                    });
+                }
+            }
+        }
+    }
+    let mut all = Vec::new();
+    look(input, String::new(), None, &mut all);
+    all
+}
+
+/// A change that a budget had on some machine and has there no more.
+#[derive(Clone, Debug)]
+pub struct Gone {
+    pub key: String,
+    pub budget: String,
+    pub who: usize,
+    pub at: u32,
+    /// Whether it still waited on a machine then.
+    pub was_waiting: bool,
+    /// Whether a backup took it away. Otherwise a person left it behind when they joined.
+    pub is_restored: bool,
+}
+
+/// A change that a restored backup brought back to a machine that had lost it.
+#[derive(Clone, Debug)]
+pub struct Back {
+    pub key: String,
+    pub budget: String,
+    pub who: usize,
+    pub at: u32,
+    /// How often the budget was replaced by then, this time too.
+    pub replaced: i64,
+}
+
+/// A budget at the end.
+pub struct Final<'a> {
+    pub budget: String,
+    /// Who has it.
+    pub who: usize,
+    pub log: &'a [Logged],
+}
+
+#[derive(Default)]
+pub struct Ledger {
+    pub asked: Vec<Asked>,
+    pub gone: Vec<Gone>,
+    pub back: Vec<Back>,
+    /// The budgets and the keys of all that was ever gone from one, also when it came back.
+    pub was_gone: BTreeSet<(String, String)>,
+    /// The changes that were not made, and rightly.
+    pub judged: BTreeSet<(String, Why)>,
+    /// See [`crate::net::Net::heard_days`].
+    pub heard_days: Vec<(usize, u32, Date)>,
+    /// Which version each change was made on that went to a queue, by its key.
+    pub made_on: BTreeMap<String, u64>,
+}
+
+/// A record, as it is told apart from every other one.
+type Record = (Entity, Id, String);
+
+pub fn record(row: &LoggedRow) -> Record {
+    let change = row.change().unwrap();
+    let touch = Touch::of(&change, false);
+    // The category and the month of an assigned amount are not said by themselves.
+    let which = match row.entity {
+        Entity::Assignment => {
+            let side = row.after.as_ref().or(row.before.as_ref()).unwrap();
+            let side: Value = serde_json::from_str(side.get()).unwrap();
+            format!("{} {}", side["category"], side["month"])
+        }
+        _ => String::new(),
+    };
+    (row.entity, touch.record, which)
+}
+
+/// The records that an application replaced (R23). An undo puts an assigned amount back by its
+/// difference, and that replaces none. When its maker says what they saw, it is compared with all that
+/// it touches.
+fn replaced(one: &Logged, says_it: bool) -> BTreeSet<Record> {
+    let input = input(one);
+    let sets = one.change.operation == "assign"
+        && (!input["amount"].is_null() || !input["like"].is_null());
+    let of_an_undo = says_it && one.kind != ApplicationKind::Do;
+    let is_replaced = |row: &&LoggedRow| match row.entity {
+        Entity::Assignment => sets || of_an_undo,
+        _ => row.before.is_some(),
+    };
+    one.rows.iter().filter(is_replaced).map(record).collect()
+}
+
+fn input(one: &Logged) -> Value {
+    let input = one.input.as_ref();
+    input.map_or(Value::Null, |input| {
+        serde_json::from_str(input.get()).unwrap()
+    })
+}
+
+/// All that one write did. An undo that takes the later changes with it is several applications, and
+/// the last one has the key.
+fn whole<'a>(log: &'a [Logged], made: &Logged) -> &'a [Logged] {
+    let end = log.partition_point(|one| one.version <= made.version);
+    let is_part = |one: &&Logged| one.key.is_none() && one.kind != ApplicationKind::Do;
+    let more = log[..end - 1].iter().rev().take_while(is_part).count();
+    &log[end - 1 - more..end]
+}
+
+/// The version that made each record and each change of a log.
+struct Made {
+    records: BTreeMap<Id, u64>,
+    changes: BTreeMap<Id, u64>,
+}
+
+impl Made {
+    fn of(log: &[Logged]) -> Self {
+        let (mut records, mut changes) = (BTreeMap::new(), BTreeMap::new());
+        for one in log {
+            changes.entry(one.change.id).or_insert(one.version);
+            for row in &one.rows {
+                let has_a_number = matches!(
+                    row.entity,
+                    Entity::Account | Entity::Group | Entity::Category | Entity::Transaction
+                );
+                if has_a_number {
+                    let (_, id, _) = record(row);
+                    records.entry(id).or_insert(one.version);
+                }
+            }
+        }
+        Self { records, changes }
+    }
+}
+
+impl Ledger {
+    pub fn is_gone(&mut self, all: impl IntoIterator<Item = Gone>) {
+        for one in all {
+            self.was_gone.insert((one.budget.clone(), one.key.clone()));
+            self.gone.push(one);
+        }
+    }
+
+    /// Holds what everyone was told against a budget in the end.
+    pub fn holds(&self, end: &Final<'_>, machines: &[Option<Knows>]) -> Result<(), Failure> {
+        let by_key: BTreeMap<_, _> = (end.log.iter())
+            .filter_map(|one| Some((one.key.as_deref()?, one)))
+            .collect();
+        let made = Made::of(end.log);
+        for asked in &self.asked {
+            self.is_once(asked, end)?;
+            let machine = machines[asked.who].as_ref();
+            let machine = machine.filter(|machine| machine.name == asked.machine);
+            let row = machine.and_then(|machine| machine.queue.get(&asked.full));
+            let one = by_key.get(&*asked.full).copied();
+            self.is_as_told(asked, one, row, end)?;
+            self.is_told_the_same(asked, end)?;
+            asked.is_made_by_no_other()?;
+            if let Some(one) = one {
+                asked.keeps_its_day(one, &self.heard_days, end.log)?;
+                asked.is_of_its_history(end)?;
+                asked.means_the_same(one, &made, end)?;
+                asked.replaced_nothing_unseen(one, row, end)?;
+                let made_on = self.made_on.get(&asked.full).copied();
+                asked.left_nothing_out(one, made_on, end)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn is_once(&self, asked: &Asked, end: &Final<'_>) -> Result<(), Failure> {
+        let is_it = |one: &&Logged| {
+            one.kind == ApplicationKind::Do && one.change.reason.as_ref() == Some(&asked.key)
+        };
+        match end.log.iter().filter(is_it).count() {
+            0 | 1 => Ok(()),
+            times => {
+                let what = format!("{asked} is in History {times} times");
+                Err(Failure::of("once", what))
+            }
+        }
+    }
+
+    /// R13: a retry gets the first answer. When a budget lost the change in between, it is a new one.
+    fn is_told_the_same(&self, asked: &Asked, end: &Final<'_>) -> Result<(), Failure> {
+        let which = (end.budget.clone(), asked.full.clone());
+        if self.was_gone.contains(&which) {
+            return Ok(());
+        }
+        let is_saved = |one: &&Sent| {
+            let is_here = one.budget.as_ref() == Some(&end.budget);
+            is_here && matches!(one.told, Some((_, Told::Saved)))
+        };
+        let mut answers = asked.sent.iter().filter(is_saved);
+        let first = answers.next();
+        let other = first.and_then(|first| answers.find(|one| one.answer != first.answer));
+        if let Some(other) = other {
+            let first = first.map(|first| &first.answer);
+            let what = format!("{asked} got {first:?} and then {:?}", other.answer);
+            return Err(Failure::of("a retry gets the first answer", what));
+        }
+        Ok(())
+    }
+
+    fn is_as_told(
+        &self,
+        asked: &Asked,
+        made: Option<&Logged>,
+        row: Option<&Row>,
+        end: &Final<'_>,
+    ) -> Result<(), Failure> {
+        let is_here = |one: &&Sent| one.budget.as_ref() == Some(&end.budget);
+        let sent: Vec<_> = asked.sent.iter().filter(is_here).collect();
+        let of_it = |one: &&Gone| one.key == asked.full && one.budget == end.budget;
+        let gone: Vec<_> = self.gone.iter().filter(of_it).collect();
+        let last_gone = gone.iter().map(|one| one.at).max();
+        // In the order that they were heard.
+        let told = |one: &&Sent| one.told.clone().map(|(at, told)| (at, told, one.replaced));
+        let mut told: Vec<_> = sent.iter().filter_map(told).collect();
+        told.sort_by_key(|(at, ..)| *at);
+        if made.is_some() {
+            if sent.is_empty() {
+                let what = format!("{asked} was made in a budget that it was not asked for");
+                return Err(Failure::of("a change is of one budget", what));
+            }
+            let last = told.iter().rfind(|(_, told, _)| told.says_it());
+            // A backup can bring a change back that was refused after another backup took it away. A
+            // copy that has not heard of that backup yet says what it knows.
+            let came_back = |after: u32, replaced: i64| {
+                self.back.iter().any(|one| {
+                    let is_it = one.key == asked.full && one.budget == end.budget;
+                    let is_news = one.at > after || one.replaced > replaced;
+                    is_it && one.who == end.who && is_news
+                })
+            };
+            let was_refused = matches!(last, Some((at, Told::Refused(..) | Told::NothingToDo, replaced))
+                if !came_back(*at, *replaced));
+            // Nobody ever said more than that it cannot be done now.
+            if was_refused || (last.is_none() && !told.is_empty()) {
+                let what = format!("{asked} was made");
+                return Err(Failure::of("refused is not made", what));
+            }
+            let is_taken = |one: &&&Gone| one.is_restored && one.who == end.who;
+            if let Some(taken) = gone.iter().filter(is_taken).max_by_key(|one| one.at) {
+                let was_asked_again = sent.iter().any(|one| one.at > taken.at);
+                if !was_asked_again && !taken.was_waiting {
+                    let what = format!("{asked} was taken away by a backup, and is there again");
+                    return Err(Failure::of("a restored backup stays", what));
+                }
+            }
+            return Ok(());
+        }
+        // What was asked for before may be answered after, by a copy that had it from the log. And one
+        // that has not joined again has its old budget still, with the first answer in it (R13).
+        let is_before = |other: &&&Sent| last_gone.is_some_and(|gone| other.at <= gone);
+        let is_the_first = |one: &Sent| {
+            let mut before = sent.iter().filter(is_before);
+            one.answer.is_some() && before.any(|other| other.answer == one.answer)
+        };
+        let after = |one: &&&Sent| {
+            let is_new = !one.had_it && !is_the_first(one);
+            last_gone.is_none_or(|gone| one.at > gone && is_new)
+        };
+        let was_told = |what: &Told| {
+            let told = |one: &&Sent| one.told.as_ref().is_some_and(|(_, told)| told == what);
+            sent.iter().filter(after).any(told)
+        };
+        if was_told(&Told::Saved) {
+            let what = format!("{asked} is not there");
+            return Err(Failure::of("saved is there", what));
+        }
+        if was_told(&Told::Queued) {
+            let which = (end.budget.clone(), asked.full.clone());
+            let is_so = match row.map(Row::says) {
+                Some(Says::NotMade(why)) => self.judged.contains(&(asked.full.clone(), why)),
+                Some(Says::WasThere) => self.was_gone.contains(&which),
+                Some(Says::Waits) | None => false,
+            };
+            if !is_so {
+                let what = format!("{asked} is nowhere, and nothing says why. Its row: {row:?}");
+                return Err(Failure::of("queued is not lost", what));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for Asked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let told = self.sent.iter().map(|one| one.told.as_ref());
+        let told: Vec<_> = told.map(|told| told.map(|(_, told)| told)).collect();
+        write!(
+            f,
+            "{} of {} ({}, {}), told {told:?},",
+            self.key, NAMES[self.who], self.name, self.body
+        )
+    }
+}
+
+impl Asked {
+    /// The number that stood somewhere in what was asked.
+    pub fn number_in(&self, place: &str) -> Option<Id> {
+        let one = self.means.iter().find(|one| one.place == place);
+        one.map(|one| one.number)
+    }
+
+    /// R41: a main server that was told of a higher count makes no change any more.
+    fn is_made_by_no_other(&self) -> Result<(), Failure> {
+        let is_it = |one: &&Sent| one.was_replaced && !one.had_it && one.is_said(&Told::Saved);
+        if self.sent.iter().any(|one| is_it(&one)) {
+            let what = format!("{self} was saved by a main server that was replaced");
+            return Err(Failure::of("one that was replaced makes nothing", what));
+        }
+        Ok(())
+    }
+
+    /// R19: a change keeps the day it was made on. One that would be wrong at the main server gets the
+    /// day of that one.
+    fn keeps_its_day(
+        &self,
+        made: &Logged,
+        heard: &[(usize, u32, Date)],
+        log: &[Logged],
+    ) -> Result<(), Failure> {
+        let Some(made_on) = made.made_on else {
+            return Ok(());
+        };
+        // What the copy knew of the day there from when it was asked until it was sent.
+        let is_far = |one: &Sent| {
+            let heard = heard.iter().filter(|(who, ..)| *who == self.who);
+            let first = heard.clone().rfind(|(_, at, _)| *at < one.at);
+            let more = heard.filter(|(_, at, _)| *at > one.at);
+            let mut all = first.into_iter().chain(more);
+            all.any(|(.., there)| days(one.day, *there) > 2)
+        };
+        // A clock that is behind the last version is wrong, and the change is of the day of that one.
+        let before = log.iter().take_while(|one| one.version < made.version);
+        let last = before.last().map_or(0, |last| last.at);
+        let is_behind = |one: &Sent| {
+            let of_the_last = Date::from_days_since_epoch(i32::try_from(last / 86_400).unwrap());
+            last > one.now && days(made_on, of_the_last.unwrap()) <= 1
+        };
+        // The day may have changed while it was on its way, and a retry may be the one that was made.
+        let may_be = |one: &Sent| {
+            let until = one.until.unwrap_or(one.day).max(one.day);
+            (one.day..=until).contains(&made_on)
+        };
+        let is_fine = |one: &Sent| is_far(one) || is_behind(one) || may_be(one);
+        if self.sent.iter().any(is_fine) {
+            return Ok(());
+        }
+        let on: Vec<_> = self.sent.iter().map(|one| one.day).collect();
+        let what = format!("{self} was made on {on:?}, and the budget says on {made_on}");
+        Err(Failure::of("a change keeps its day", what))
+    }
+
+    /// R49: a form of another history makes nothing, not even what only adds.
+    fn is_of_its_history(&self, end: &Final<'_>) -> Result<(), Failure> {
+        let history = self.look.opened.split('-').next();
+        let is_fine = |one: &Sent| Some(&*one.history) == history;
+        if self.says_it && !self.sent.iter().any(is_fine) {
+            let what = format!(
+                "{self} was made in the budget of {}. Its maker had another one in front of them",
+                NAMES[end.who]
+            );
+            return Err(Failure::of("a form is of one history", what));
+        }
+        Ok(())
+    }
+
+    /// Every record it was made for is the one that its maker had in front of them, whatever number
+    /// that one has now. A number that a temporary one became is not looked at yet: those come with
+    /// #119 and #122.
+    fn means_the_same(&self, one: &Logged, made: &Made, end: &Final<'_>) -> Result<(), Failure> {
+        // Who asks again without a word about what they saw takes the budget as it is (R53).
+        if !self.says_it && self.sent.len() > 1 {
+            return Ok(());
+        }
+        let (input, seen) = (input(one), self.screen.has_seen(end.log));
+        for means in &self.means {
+            let Some(now) = input.pointer(&means.place).and_then(Value::as_i64) else {
+                continue;
+            };
+            let all = match means.is_change {
+                true => &made.changes,
+                false => &made.records,
+            };
+            let made_at = all.get(&now).copied().unwrap_or(0);
+            if now != means.number || made_at > seen {
+                let what = format!(
+                    "{self} was made for {} in {}, and was done to {now}, which version {made_at} \
+                     made. They had seen version {seen}",
+                    means.number, means.place
+                );
+                return Err(Failure::of("it is the record that was meant", what));
+            }
+        }
+        Ok(())
+    }
+
+    /// What its maker had not seen, whoever did it.
+    fn replaced_nothing_unseen(
+        &self,
+        made: &Logged,
+        row: Option<&Row>,
+        end: &Final<'_>,
+    ) -> Result<(), Failure> {
+        let log = end.log;
+        let seen = self.look.has_seen(log);
+        // One who said what they saw is held to that. For one who did not and who did not wait, the
+        // machine has to know what the budget was.
+        let seen = match (self.says_it, self.waited(), row) {
+            (true, _, _) => seen,
+            (false, false, Some(row)) if seen == self.look.version => row.based_on,
+            _ => return Ok(()),
+        };
+        let whole = whole(log, made);
+        let first = whole.first().map_or(made.version, |first| first.version);
+        // One that waited in the queue is held to what it replaces, and to nothing that it only adds to.
+        let is_strict = self.says_it && self.waited();
+        let replaces: BTreeSet<_> = (whole.iter())
+            .flat_map(|one| replaced(one, is_strict))
+            .collect();
+        let own: Option<Id> = self.body["change"].as_i64();
+        for between in log {
+            let is_between = between.version > seen && between.version < first;
+            if !is_between || between.change.automatic || Some(between.change.id) == own {
+                continue;
+            }
+            let touched: BTreeSet<_> = between.rows.iter().map(record).collect();
+            if let Some(which) = touched.intersection(&replaces).next() {
+                let what = format!(
+                    "{self} saw version {seen}. As version {} it replaced {which:?}, which version {} \
+                     (\"{}\") had changed",
+                    made.version, between.version, between.change.did,
+                );
+                return Err(Failure::of("nothing unseen is replaced", what));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether somebody waited until the change was saved, and was told all of it.
+    fn waited(&self) -> bool {
+        let first = self.sent.first().and_then(|one| one.told.as_ref());
+        matches!(first, Some((_, Told::Saved)))
+    }
+
+    /// Whether the change had something to do for a transaction when it was made. It leaves one alone
+    /// that has the category already, that is split or that is deleted.
+    fn was_for(&self, id: Id, version: u64, log: &[Logged]) -> bool {
+        let there = log.iter().filter(|one| one.version <= version);
+        let changes = there.flat_map(|one| &one.rows).map(LoggedRow::change);
+        let mut last = changes.filter_map(|change| match change.unwrap() {
+            Change::Transaction(delta) => delta.after.filter(|one| one.id == id),
+            _ => None,
+        });
+        let asked = self.number_in("/category");
+        let has_it = |category: &Counts<Id>| match *category {
+            Counts::ReadyToAssign => self.body["category"] == "Ready to assign",
+            Counts::Category(category) => Some(category) == asked,
+            Counts::Uncategorised => false,
+        };
+        let last = last.next_back().filter(|one| one.deleted.is_none());
+        last.is_some_and(|one| matches!(&one.lines[..], [line] if !has_it(&line.category)))
+    }
+
+    /// R24: it was for several transactions, and while it waited somebody made one of them something
+    /// that it leaves alone. Whoever waits is told so in the answer.
+    fn left_nothing_out(
+        &self,
+        made: &Logged,
+        made_on: Option<u64>,
+        end: &Final<'_>,
+    ) -> Result<(), Failure> {
+        let log = end.log;
+        let is_of_this_log = self.screen.has_seen(log) == self.screen.version;
+        let Some(seen) = made_on.filter(|_| is_of_this_log) else {
+            return Ok(());
+        };
+        if self.name != "set_category" || self.waited() {
+            return Ok(());
+        }
+        let whole = whole(log, made);
+        let first = whole.first().map_or(made.version, |first| first.version);
+        let touched: BTreeSet<_> = (whole.iter())
+            .flat_map(|one| one.rows.iter().map(record))
+            .map(|(_, id, _)| id)
+            .collect();
+        for means in &self.means {
+            let id = means.number;
+            if !means.place.starts_with("/transactions") || touched.contains(&id) {
+                continue;
+            }
+            if !self.was_for(id, seen, log) {
+                continue;
+            }
+            let is_it = |one: &&Logged| {
+                let is_between = one.version > seen && one.version < first;
+                is_between && one.rows.iter().any(|row| record(row).1 == id)
+            };
+            if let Some(between) = log.iter().find(is_it) {
+                let what = format!(
+                    "{self} was made on version {seen} and left transaction {id} out, which version {} \
+                     (\"{}\") had changed",
+                    between.version, between.change.did
+                );
+                return Err(Failure::of("nothing is left out", what));
+            }
+        }
+        Ok(())
+    }
+}

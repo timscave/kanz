@@ -9,8 +9,10 @@ use kanz_commands::{Caller, Clock, Commands, Door, Limits, Published, Who, token
 use kanz_core::{Budget, Date, Id, LoanKind, Snapshot};
 use kanz_ops::{Code, Problem};
 use kanz_store::Numbers;
+use proptest::prelude::*;
 use serde_json::{Value, json};
 
+use crate::inputs::{Rolls, Seen};
 use crate::rebuilt::is_built_again_from_its_log;
 
 thread_local! {
@@ -39,6 +41,29 @@ pub struct World {
     /// The changes that were last undone by a balancing change.
     balanced: RefCell<BTreeSet<Id>>,
     folder: tempfile::TempDir,
+}
+
+impl Seen for World {
+    fn budget(&self) -> Arc<Budget> {
+        self.commands.budget()
+    }
+
+    fn numbers(&self, table: &str) -> Vec<Id> {
+        let store = self.commands.store();
+        let sql = format!("SELECT id FROM {table} ORDER BY id DESC");
+        let mut ids = store.connection().prepare(&sql).unwrap();
+        let ids = ids.query_map([], |row| row.get(0)).unwrap();
+        ids.collect::<Result<_, _>>().unwrap()
+    }
+
+    fn today(&self) -> Date {
+        self.today()
+    }
+}
+
+/// The random numbers of one input.
+pub fn rolls() -> impl Strategy<Value = Rolls> {
+    prop::collection::vec(any::<u8>(), 16)
 }
 
 impl World {

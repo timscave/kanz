@@ -11,7 +11,7 @@ use kanz_commands::sync::SyncView;
 use kanz_commands::{Caller, Clock, Commands, Limits, Unopened, operation, sample};
 use kanz_ops::{Code, Problem};
 use kanz_store::{Follows, MainServer};
-use kanz_sync::{Following, Server, Wrote};
+use kanz_sync::{Around, Following, Server, Wrote, computer};
 use serde_json::json;
 use tokio::sync::watch;
 
@@ -73,6 +73,10 @@ impl Server for Here {
 
     fn clock(&self) -> &Clock {
         self.commands.clock()
+    }
+
+    fn around(&self) -> Arc<dyn Around> {
+        computer()
     }
 
     fn tell(&self, _: &SyncView) {}

@@ -14,6 +14,7 @@ use std::sync::{Arc, Weak};
 
 use kanz_commands::{Again, Commands, Unopened, new_token};
 use kanz_ops::{Code, Problem};
+use kanz_sync::Around;
 use tokio::sync::{OwnedRwLockReadGuard, watch};
 
 use crate::events::Hub;
@@ -25,11 +26,12 @@ pub(crate) fn stopped() -> Problem {
 
 /// Runs what may touch a file away from the threads that answer.
 async fn away<T: Send + 'static>(
+    around: &dyn Around,
     work: impl FnOnce() -> Result<T, Problem> + Send + 'static,
 ) -> Result<T, Problem> {
-    tokio::task::spawn_blocking(work)
+    kanz_sync::away(around, work)
         .await
-        .unwrap_or_else(|_| Err(stopped()))
+        .unwrap_or_else(|| Err(stopped()))
 }
 
 /// A budget file while it is served.
@@ -40,6 +42,7 @@ pub(crate) struct File {
     pub(crate) opened: String,
     /// Its own, so that no event of one file reaches a client of another.
     pub(crate) events: Hub,
+    pub(crate) around: Arc<dyn Around>,
 }
 
 /// The file as one request has it.
@@ -67,7 +70,7 @@ impl Taken {
         work: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
     ) -> Result<T, Problem> {
         let taken = self.clone();
-        away(move || work(&taken.commands)).await
+        away(&*self.around, move || work(&taken.commands)).await
     }
 
     /// For what let go of the file and comes back to it.
@@ -136,6 +139,7 @@ pub(crate) struct Served {
     /// a swap waits for the writes before it and for no other.
     turns: Arc<tokio::sync::RwLock<()>>,
     tell: Tell,
+    around: Arc<dyn Around>,
 }
 
 fn real(path: &Path) -> Option<PathBuf> {
@@ -176,11 +180,13 @@ impl Served {
     pub(crate) fn new(
         commands: Arc<Commands>,
         tell: impl Fn(&Commands) + Send + Sync + 'static,
+        around: Arc<dyn Around>,
     ) -> Self {
         let served = Self {
             slot: watch::Sender::new(Slot::Nothing(String::new())),
             turns: Arc::default(),
             tell: Box::new(tell),
+            around,
         };
         served.serve(commands);
         served
@@ -194,6 +200,7 @@ impl Served {
             opened: format!("{}-{}", commands.history(), new_token()),
             commands,
             events,
+            around: Arc::clone(&self.around),
         })
     }
 
@@ -248,7 +255,7 @@ impl Served {
         // file open would each miss what the other writes, so that is asked before anything is
         // written.
         let (current, made_ready) = (self.current().await?, Arc::clone(&next));
-        away(move || {
+        away(&*self.around, move || {
             another(&made_ready, &current)?;
             made_ready.ready()
         })
@@ -257,7 +264,7 @@ impl Served {
             let _alone = self.turns.write().await;
             // Until now somebody could be let in while the old file was served.
             let made_ready = Arc::clone(&next);
-            away(move || made_ready.read_machine()).await?;
+            away(&*self.around, move || made_ready.read_machine()).await?;
             // Another swap may have come first.
             another(&next, &*self.current().await?)?;
             // Nothing is waited for from here on, so that it happens whole or not at all, also when
@@ -274,7 +281,7 @@ impl Served {
         drop(old);
         gone.await;
         // SQLite moves its log into the file as it closes.
-        away(move || {
+        away(&*self.around, move || {
             drop(commands);
             Ok(())
         })
@@ -316,7 +323,7 @@ impl Served {
                 ));
             }
         };
-        let (answer, next) = away(move || Ok(work(commands))).await?;
+        let (answer, next) = away(&*self.around, move || Ok(work(commands))).await?;
         self.put(next);
         Ok(answer)
     }
@@ -344,7 +351,7 @@ impl Served {
             Slot::Unopened(_, again, _) => again.clone(),
             _ => return,
         };
-        if let Ok(next) = away(move || Ok(again.open())).await {
+        if let Ok(next) = away(&*self.around, move || Ok(again.open())).await {
             self.put(next);
         }
     }
@@ -366,7 +373,14 @@ mod tests {
         let path = folder.path().join("kanz.db");
         let clock = Clock::fixed(TimeZone::UTC, 1_797_325_920);
         let commands = Commands::open(&path, clock, Limits::default()).unwrap();
-        (folder, Arc::new(Served::new(Arc::new(commands), |_| {})))
+        (
+            folder,
+            Arc::new(Served::new(
+                Arc::new(commands),
+                |_| {},
+                kanz_sync::computer(),
+            )),
+        )
     }
 
     /// Whether something has to wait.

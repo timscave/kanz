@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::future::Future;
+use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -10,7 +11,7 @@ use axum::Router;
 use kanz_commands::{Commands, Unopened};
 use kanz_core::Id;
 use kanz_ops::Problem;
-use kanz_sync::Following;
+use kanz_sync::{Around, Following, Stream};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -99,15 +100,22 @@ pub struct Api {
 impl Api {
     /// `token` is the owner's.
     pub fn new(commands: Arc<Commands>, token: String) -> Self {
+        Self::within(commands, token, kanz_sync::computer())
+    }
+
+    /// The same, for a machine that has something else around it than a computer: see
+    /// [`kanz_sync::Around`].
+    pub fn within(commands: Arc<Commands>, token: String, around: Arc<dyn Around>) -> Self {
         let (stop, stopped) = watch::channel(false);
         let (network, revoked) = (Arc::default(), watch::Sender::default());
         let tell = ends_the_revoked(&network, &revoked);
         let state = State(Arc::new(Shared {
             host: sync::Host {
                 clock: commands.to_open_again().clock,
-                file: Arc::new(file::Served::new(commands, tell)),
+                file: Arc::new(file::Served::new(commands, tell, Arc::clone(&around))),
                 network,
                 told: watch::Sender::default(),
+                around,
             },
             following: OnceLock::new(),
             token,
@@ -237,11 +245,33 @@ impl Api {
         network::serve(self.state, router, listener).await;
     }
 
+    /// What answers the owner's devices when their connections do not come by a listener.
+    pub fn for_devices(&self) -> ForDevices {
+        ForDevices {
+            state: self.state.clone(),
+            router: routes::on_the_network(&self.state),
+        }
+    }
+
     /// Ends when the server is asked to stop.
     pub fn stopped(&self) -> impl Future<Output = ()> + Send + use<> {
         let mut stopped = self.state.stopped.clone();
         async move {
             let _ = stopped.wait_for(|stopped| *stopped).await;
         }
+    }
+}
+
+/// Answers one connection of a device at a time, as `Api::serve_devices` does.
+#[derive(Clone)]
+pub struct ForDevices {
+    state: State,
+    router: Router,
+}
+
+impl ForDevices {
+    /// `from` is the address that the device is at.
+    pub async fn answer(self, stream: impl Stream, from: IpAddr) {
+        network::answer_one(self.state, self.router, stream, from).await;
     }
 }

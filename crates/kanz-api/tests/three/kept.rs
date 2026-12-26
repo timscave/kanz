@@ -1,0 +1,325 @@
+//! The shortest runs that found something, each a test of its own.
+
+use crate::runs::{How, alone};
+use crate::steps::Waits::{Beside, ToTheEnd};
+use crate::steps::{Fate, Kind, Loss, MAIN, OTHER, Step, Way};
+use crate::world::{
+    LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER, LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ,
+};
+
+/// Goes through some steps and says what went wrong, with all that happened. Gives what happened.
+fn holds(steps: Vec<Step>) -> String {
+    goes_well(steps, How::default())
+}
+
+/// The same for steps of the second kind, in the order that was printed with them.
+fn holds_in_any_order(order: u64, steps: Vec<Step>) {
+    goes_well(steps, How::in_any_order(order));
+}
+
+fn goes_well(steps: Vec<Step>, how: How) -> String {
+    let ran = alone(steps, how);
+    let trace = ran.trace.join("\n");
+    if let Some(failure) = ran.failure {
+        panic!("{trace}\n{}: {}", failure.rule, failure.what);
+    }
+    trace
+}
+
+pub fn write(on: usize, what: &'static str, some: &[u8], based_on: Option<u8>) -> Step {
+    Step::Write {
+        on,
+        what,
+        rolls: std::array::from_fn(|at| some.get(at).copied().unwrap_or(0)),
+        waits: ToTheEnd,
+        based_on,
+    }
+}
+
+#[test]
+fn an_undo_takes_nothing_with_it_that_its_maker_had_not_seen() {
+    holds(vec![
+        write(1, "fund_targets", &[], None),
+        write(1, "set_note", &[0, 177, 0, 176], None),
+        write(2, "assign", &[], None),
+        write(2, "undo", &[0, 0, 111, 47], Some(0)),
+    ]);
+}
+
+/// The last backup takes the place of the budget.
+pub fn restore(who: usize) -> Step {
+    Step::Restore {
+        who,
+        which: 0,
+        is_spoilt: false,
+    }
+}
+
+/// A person says that what is there may be replaced.
+fn connect(on: usize, to: usize) -> Step {
+    Step::Connect {
+        on,
+        to,
+        replace: true,
+        beside: false,
+    }
+}
+
+/// How often a budget was replaced says nothing of another one, and stops no main server of it (R40).
+#[test]
+fn a_machine_forgets_the_count_of_the_budget_that_it_leaves() {
+    holds(vec![restore(MAIN), Step::Wait(2500), connect(2, OTHER)]);
+    holds(vec![restore(OTHER), connect(2, OTHER), connect(2, MAIN)]);
+}
+
+/// Nobody waits for the answer.
+fn beside(mut step: Step) -> Step {
+    if let Step::Write { waits, .. } = &mut step {
+        *waits = Beside;
+    }
+    step
+}
+
+/// What waits for one budget is not lost without a question when its machine joins another one, also
+/// when the file of the first one is gone.
+#[test]
+fn a_queue_whose_budget_is_lost_is_asked_about() {
+    let waits = beside(write(1, "fund_targets", &[], None));
+    let joins = |replace| Step::Connect {
+        on: 1,
+        to: OTHER,
+        replace,
+        beside: false,
+    };
+    for how in [Loss::Gone, Loss::Spoilt { live: false }] {
+        let loses = Step::LoseBudget { on: 1, how };
+        let trace = holds(vec![waits.clone(), loses.clone(), joins(false)]);
+        assert!(trace.contains("one joins other: Some((409, String(\"needs_choice\")))"));
+        let trace = holds(vec![waits.clone(), loses.clone(), joins(true)]);
+        assert!(trace.contains("one joins other: Some((200, Null))"));
+        // Nothing waits, and what is lost is no reason to ask.
+        let trace = holds(vec![loses, joins(false)]);
+        assert!(trace.contains("one joins other: Some((200, Null))"));
+    }
+}
+
+/// A backup is one more way to take back what another backup took away, whatever was told in between.
+#[test]
+fn the_file_that_was_set_aside_can_be_restored() {
+    let again = Step::Again {
+        before: 0,
+        waits: ToTheEnd,
+    };
+    let saved = write(MAIN, "add_transaction", &[], Some(0));
+    holds(vec![saved, restore(MAIN), again, restore(MAIN)]);
+    // The copy has not heard of the last one yet when it says what it knows.
+    let saved = write(1, "delete_transaction", &[], None);
+    let more = write(MAIN, "add_transaction", &[], None);
+    let last = Step::Again {
+        before: 1,
+        waits: ToTheEnd,
+    };
+    let joins = connect(1, MAIN);
+    holds(vec![saved, restore(MAIN), more, joins, restore(MAIN), last]);
+}
+
+/// Two changes of one copy, each long on its way, and a retry of the second one that comes while that one
+/// still waits for its turn.
+fn a_retry_before_its_first_try_has_its_turn() -> Vec<Step> {
+    let slow = Step::Fault {
+        on: 1,
+        kind: Kind::Change,
+        fate: Fate::Slow(200),
+    };
+    vec![
+        slow.clone(),
+        slow,
+        beside(write(1, "add_transaction", &[], None)),
+        beside(write(1, "add_transaction", &[], None)),
+        Step::Again {
+            before: 0,
+            waits: Beside,
+        },
+        Step::Wait(300),
+    ]
+}
+
+/// R13: the retry gets what the first try gets, also when that one has its turn first.
+#[test]
+fn a_retry_is_told_that_its_first_try_waits() {
+    let ends = [
+        vec![
+            Step::Way {
+                on: 1,
+                way: Way::Down,
+            },
+            Step::Wait(12_000),
+        ],
+        vec![Step::Stop { who: 1, back: 0 }],
+    ];
+    for end in ends {
+        let mut steps = a_retry_before_its_first_try_has_its_turn();
+        steps.extend(end);
+        holds(steps);
+    }
+}
+
+/// A change is refused by the file that it came to, while another one is there already. It says nothing of
+/// which of the two is the newest.
+#[test]
+fn a_refusal_is_of_the_file_that_it_came_to() {
+    let joins = |to, beside| Step::Connect {
+        on: 1,
+        to,
+        replace: true,
+        beside,
+    };
+    holds_in_any_order(
+        187,
+        vec![
+            joins(OTHER, false),
+            write(1, "redo", &[], None),
+            Step::Stop { who: 1, back: 0 },
+            joins(MAIN, true),
+            write(1, "set_note", &[], Some(0)),
+        ],
+    );
+}
+
+/// R41: a copy goes on alone, gets an older budget back, and is the main server from then on. The one before
+/// hears of it from the other copy, and makes nothing any more.
+#[test]
+fn a_main_server_that_was_replaced_makes_nothing() {
+    let joins = |to| Step::Connect {
+        on: 2,
+        to,
+        replace: true,
+        beside: false,
+    };
+    let leaves = Step::Disconnect {
+        on: 1,
+        even_if_queued: true,
+        beside: false,
+    };
+    let trace = holds(vec![
+        Step::BackUp { who: 1 },
+        leaves,
+        // The newest is what the copy had before it joined.
+        Step::Restore {
+            who: 1,
+            which: 1,
+            is_spoilt: false,
+        },
+        joins(1),
+        joins(MAIN),
+        write(MAIN, "add_transaction", &[], None),
+    ]);
+    assert!(trace.contains("w0: Refused(Replaced"), "{trace}");
+}
+
+/// A change waited, and somebody else had changed the same place, so it was set aside. Then a backup was
+/// restored, and the copy got a budget with another history. The one row ended twice, and rightly.
+#[test]
+fn a_change_that_was_set_aside_can_lose_its_numbers_too() {
+    let way = |way| Step::Way { on: 1, way };
+    holds(vec![
+        Step::BackUp { who: MAIN },
+        write(MAIN, "add_transaction", &[], None),
+        Step::Wait(700),
+        way(Way::Down),
+        write(1, "assign", &[3, 0, 0], None),
+        write(MAIN, "assign", &[3, 0, 1], None),
+        way(Way::Open),
+        Step::Wait(6000),
+        restore(MAIN),
+        connect(1, MAIN),
+    ]);
+}
+
+fn loses(on: usize, how: Loss) -> Step {
+    Step::LoseBudget { on, how }
+}
+
+/// R23: what only adds is in nobody's way, also when somebody else added to the same place while it waited.
+#[test]
+fn what_only_adds_is_made_after_all() {
+    let way = |way| Step::Way { on: 1, way };
+    let adds = |on, amount| write(on, "assign", &[0, 0, amount], None);
+    for theirs in [0, 1] {
+        let trace = holds(vec![
+            way(Way::Down),
+            adds(1, 0),
+            adds(MAIN, theirs),
+            way(Way::Open),
+            Step::Wait(6000),
+        ]);
+        assert!(trace.contains("w0: Queued"), "{trace}");
+    }
+}
+
+/// A machine joins the same budget again, with its file and without it, and what waits is still made.
+#[test]
+fn what_waits_stays_when_its_machine_joins_again() {
+    let way = |way| Step::Way { on: 1, way };
+    let waits = write(1, "add_transaction", &[], None);
+    let joins = connect(1, MAIN);
+    let mut steps = vec![way(Way::Down), waits, way(Way::Open), joins];
+    let trace = holds(steps.clone());
+    assert!(trace.contains("w0: Queued"), "{trace}");
+    steps.insert(2, loses(1, Loss::Gone));
+    let trace = holds(steps);
+    assert!(trace.contains("w0: Queued"), "{trace}");
+}
+
+/// R13: the log has what was asked in the words of the main server, and the caller asks again in their own.
+#[test]
+fn a_retry_gets_its_answer_from_the_log_alone() {
+    if LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER {
+        return;
+    }
+    let again = Step::Again {
+        before: 1,
+        waits: ToTheEnd,
+    };
+    holds(vec![
+        // An amount as a text.
+        write(1, "assign", &[0, 0, 170], None),
+        connect(1, OTHER),
+        write(1, "assign", &[], None),
+        connect(1, MAIN),
+        again,
+    ]);
+}
+
+/// The budget is damaged while a change is on its way, for the second time that day.
+#[test]
+fn nobody_hears_that_a_change_could_not_be_done_when_it_was() {
+    if LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ {
+        return;
+    }
+    holds(vec![
+        loses(2, Loss::Gone),
+        Step::Wait(12_000),
+        beside(write(2, "set_note", &[], None)),
+        loses(2, Loss::Spoilt { live: true }),
+    ]);
+}
+
+/// Somebody joins while the budget comes again, and the server is stopped.
+#[test]
+fn a_server_can_be_stopped_while_it_joins() {
+    let joins = Step::Connect {
+        on: 2,
+        to: MAIN,
+        replace: true,
+        beside: true,
+    };
+    holds(vec![
+        loses(2, Loss::Spoilt { live: true }),
+        write(MAIN, "record_loan_payment", &[], None),
+        Step::Wait(3),
+        Step::SyncNow { on: 1 },
+        joins,
+        loses(2, Loss::Gone),
+    ]);
+}

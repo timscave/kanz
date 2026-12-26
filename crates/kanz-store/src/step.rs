@@ -1,6 +1,9 @@
 //! Where the tests cut the work on the files in two. A debug build ends at the step that
-//! `KANZ_END_AT` names, as if it was killed there: nothing is closed and nothing is told. A release
-//! has none of this.
+//! `KANZ_END_AT` names, as if it was killed there: nothing is closed and nothing is told. A test with
+//! more than one server in it hears of each step instead. A release has none of this.
+
+#[cfg(debug_assertions)]
+use std::cell::RefCell;
 
 use rusqlite::Connection;
 
@@ -48,6 +51,10 @@ pub const STEPS_OF_A_CHANGE: [&str; 6] = [
     "the row is saved",
 ];
 
+/// A change that waited is not going to be made. A test in the same process looks at the budget just then,
+/// to see for itself that this is right. No test ends the program here.
+pub const STEPS_OF_AN_END: [&str; 2] = ["it had nothing to do", "it is set aside"];
+
 /// Comes to a step in the next commit of a connection, once SQLite has begun it. With no name it does
 /// not any more.
 pub(crate) fn step_in_the_commit(sql: &mut Connection, name: Option<&'static str>) -> Result<()> {
@@ -64,16 +71,41 @@ pub(crate) fn step_in_the_commit(sql: &mut Connection, name: Option<&'static str
     Ok(())
 }
 
+/// What hears of each step.
+pub type Hears = Box<dyn Fn(&str)>;
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static HEARS: RefCell<Option<Hears>> = const { RefCell::new(None) };
+}
+
+/// Has something hear of each step that the work on this thread comes to, before it goes on.
+#[cfg(debug_assertions)]
+pub fn at_each_step(hears: Option<Hears>) {
+    HEARS.with_borrow_mut(|now| *now = hears);
+}
+
 /// The work comes to a step. The crates above this one have some of their own.
 pub fn step(name: &str) {
     debug_assert!(
-        [&STEPS[..], &STEPS_OF_A_COPY, &STEPS_OF_A_CHANGE]
-            .iter()
-            .any(|steps| steps.contains(&name)),
+        [
+            &STEPS[..],
+            &STEPS_OF_A_COPY,
+            &STEPS_OF_A_CHANGE,
+            &STEPS_OF_AN_END
+        ]
+        .iter()
+        .any(|steps| steps.contains(&name)),
         "{name} is no step"
     );
     #[cfg(debug_assertions)]
     if std::env::var_os("KANZ_END_AT").is_some_and(|at| at == name) {
         std::process::exit(9);
     }
+    #[cfg(debug_assertions)]
+    HEARS.with_borrow(|hears| {
+        if let Some(hears) = hears {
+            hears(name);
+        }
+    });
 }

@@ -15,8 +15,9 @@ use kanz_store::{
     Follows, Last, MainServer, Replacement, Store, StoreError, coming_file, new_file, remove_whole,
     step,
 };
-use tokio::sync::{Mutex, OwnedMutexGuard, mpsc};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
+use crate::around::away;
 use crate::client::{Client, Says, Trouble};
 
 /// The largest budget that is taken, as it is on the disk. What is sent is packed, and little of it
@@ -75,26 +76,32 @@ impl From<io::Error> for Failed {
 /// One budget is written at a time. Whoever gave one up may still be writing it.
 pub(crate) type Alone = Arc<Mutex<()>>;
 
-/// A budget that came whole and adds up, closed. It is removed when nobody puts it in its place.
-pub(crate) struct Coming {
+/// The file beside the budget here. It is removed when nobody has a use for it any more, and only then
+/// the next one may be written.
+struct Beside {
     path: PathBuf,
-    identity: String,
-    pub(crate) last: Option<Last>,
-    /// Whether it has all of the history that this machine had.
-    same_history: bool,
     _alone: OwnedMutexGuard<()>,
 }
 
-impl Drop for Coming {
+impl Drop for Beside {
     fn drop(&mut self) {
         let _ = remove_whole(&self.path);
     }
 }
 
+/// A budget that came whole and adds up, closed.
+pub(crate) struct Coming {
+    beside: Beside,
+    identity: String,
+    pub(crate) last: Option<Last>,
+    /// Whether it has all of the history that this machine had.
+    same_history: bool,
+}
+
 /// The file while it is written.
 struct Making {
-    path: PathBuf,
-    alone: OwnedMutexGuard<()>,
+    unpacked: GzDecoder<Limited>,
+    beside: Beside,
 }
 
 /// A file that may only get so large.
@@ -118,9 +125,6 @@ impl Write for Limited {
     }
 }
 
-/// A part of the file, or nothing after the last one. A sender that is gone without that was cut.
-type Part = Option<Bytes>;
-
 /// Makes the file that is written, for its owner alone.
 fn make(to: &Path) -> Result<File, Failed> {
     remove_whole(to)?;
@@ -132,20 +136,24 @@ fn make(to: &Path) -> Result<File, Failed> {
     Ok(made?)
 }
 
-fn unpack(parts: &mut mpsc::Receiver<Part>, file: File, largest: u64) -> Result<(), Failed> {
-    let mut unpacked = GzDecoder::new(Limited {
-        file,
-        left: largest,
-    });
-    loop {
-        match parts.blocking_recv() {
-            Some(Some(part)) => unpacked.write_all(&part)?,
-            Some(None) => break,
-            None => return Err(Failed::Trouble(Trouble::Silent)),
-        }
+impl Making {
+    fn begin(beside: Beside, largest: u64) -> Result<Self, Failed> {
+        let file = make(&beside.path)?;
+        let left = largest;
+        let unpacked = GzDecoder::new(Limited { file, left });
+        Ok(Self { unpacked, beside })
     }
-    unpacked.finish()?;
-    Ok(())
+
+    fn write(mut self, part: &Bytes) -> Result<Self, Failed> {
+        self.unpacked.write_all(part)?;
+        Ok(self)
+    }
+
+    /// After the last part.
+    fn end(self) -> Result<Beside, Failed> {
+        self.unpacked.finish()?;
+        Ok(self.beside)
+    }
 }
 
 /// What the file is to be compared with.
@@ -160,8 +168,8 @@ pub(crate) struct Expected {
 }
 
 /// Looks at a file that came whole: whose it is, and whether it adds up.
-fn look(made: Making, expected: &Expected) -> Result<Coming, Failed> {
-    let store = Store::open_copy(&made.path, None)?;
+fn look(beside: Beside, expected: &Expected) -> Result<Coming, Failed> {
+    let store = Store::open_copy(&beside.path, None)?;
     if store.identity() != expected.budget || store.replaced() > expected.count {
         // Another one is served there by now, or it was replaced since, and hello says so.
         return Err(Failed::Trouble(Trouble::Silent));
@@ -178,27 +186,11 @@ fn look(made: Making, expected: &Expected) -> Result<Coming, Failed> {
     store.close()?;
     step("the budget came");
     Ok(Coming {
-        path: made.path,
+        beside,
         identity,
         last,
         same_history,
-        _alone: made.alone,
     })
-}
-
-fn write(
-    mut parts: mpsc::Receiver<Part>,
-    file: File,
-    made: Making,
-    expected: &Expected,
-) -> Result<Coming, Failed> {
-    let path = made.path.clone();
-    let whole = unpack(&mut parts, file, LARGEST).and_then(|()| look(made, expected));
-    if whole.is_err() {
-        // The next start would remove it too.
-        let _ = remove_whole(&path);
-    }
-    whole
 }
 
 /// Gets the budget of a main server, for the machine whose budget is at `budget`. Given up at any time,
@@ -210,52 +202,35 @@ pub(crate) async fn download(
     expected: Expected,
     alone: Alone,
 ) -> Result<Coming, Failed> {
-    let alone = alone.lock_owned().await;
-    let stopped = |_| {
+    let stopped = || {
         Failed::here(Problem::new(
             Code::Internal,
             "Kanz stopped in the middle of it.",
         ))
     };
-    let path = coming_file(&budget);
+    let beside = Beside {
+        path: coming_file(&budget),
+        _alone: alone.lock_owned().await,
+    };
     // First, so that nobody makes a file there that has no place here.
-    let to = path.clone();
-    let place = tokio::task::spawn_blocking(move || make(&to)).await;
-    let file = place.map_err(stopped)?.map_err(|failed| match failed {
+    let around = client.around();
+    let begun = away(&*around, move || Making::begin(beside, LARGEST)).await;
+    let mut making = begun.ok_or_else(stopped)?.map_err(|failed| match failed {
         Failed::Here { problem, .. } => Failed::Here {
             problem,
             was_asked: false,
         },
         failed => failed,
     })?;
-    let made = Making { path, alone };
-    let mut parts = match client.file(&says).await {
-        Ok(parts) => parts,
-        Err(trouble) => {
-            let _ = remove_whole(&made.path);
-            return Err(Failed::Trouble(trouble));
-        }
-    };
-    let (to_write, received) = mpsc::channel(4);
-    let written = tokio::task::spawn_blocking(move || write(received, file, made, &expected));
-    loop {
-        // A cut ends this function, and with it the sender: the other end sees that it is not whole.
-        let part = match parts.next().await {
-            Ok(part) => part,
-            Err(trouble) => {
-                drop(to_write);
-                // Nobody else writes there once this has returned.
-                let _ = written.await;
-                return Err(Failed::Trouble(trouble));
-            }
-        };
-        let is_last = part.is_none();
-        // When nobody takes it, what is written has failed, and says why.
-        if to_write.send(part).await.is_err() || is_last {
-            break;
-        }
+    let mut parts = client.file(&says).await.map_err(Failed::Trouble)?;
+    // A cut ends this function, and with it the file.
+    while let Some(part) = parts.next().await.map_err(Failed::Trouble)? {
+        // Each part by itself: nobody waits for the network where the files are worked on.
+        let written = away(&*around, move || making.write(&part)).await;
+        making = written.ok_or_else(stopped)??;
     }
-    written.await.map_err(stopped)?
+    let looked = away(&*around, move || look(making.end()?, &expected)).await;
+    looked.ok_or_else(stopped)?
 }
 
 /// How a budget that came takes the place of the one here.
@@ -305,7 +280,10 @@ pub(crate) fn put(
     // Nobody else has the budget now, so this stays as it is until it is closed.
     let is_as_it_was = |holds: &Holds| {
         let compared = by.compared.as_ref();
-        holds.joined == by.joined && compared.is_none_or(|compared| holds.last == *compared)
+        let is_the_same = compared.is_none_or(|compared| holds.last == *compared);
+        #[cfg(debug_assertions)]
+        let is_the_same = is_the_same || kanz_store::is_left_out(kanz_store::Rule::ComparedAgain);
+        holds.joined == by.joined && is_the_same
     };
     match commands.holds() {
         Ok(holds) if is_as_it_was(&holds) => {}
@@ -321,7 +299,7 @@ pub(crate) fn put(
             true => Some(closed.machine.keep_a_copy(path, &when)?),
             false => None,
         };
-        fs::rename(&coming.path, new_file(path))?;
+        fs::rename(&coming.beside.path, new_file(path))?;
         let follows = Follows {
             main: by.main.clone(),
             last: coming.last.clone(),
@@ -362,19 +340,30 @@ mod tests {
 
     use super::*;
 
-    /// Unpacks what is sent in parts, with nothing after the last one or a cut.
-    fn unpacked(sent: &[u8], is_cut: bool, largest: u64) -> Result<Vec<u8>, Failed> {
+    fn beside(path: &Path) -> Beside {
+        Beside {
+            path: path.to_owned(),
+            _alone: Alone::default().try_lock_owned().unwrap(),
+        }
+    }
+
+    /// Unpacks what is sent in parts.
+    fn unpacked(sent: &[u8], largest: u64) -> Result<Vec<u8>, Failed> {
         let folder = tempfile::tempdir().unwrap();
         let to = folder.path().join("kanz.db.coming");
-        let (sender, mut parts) = mpsc::channel(sent.len() / 100 + 2);
+        let mut making = Making::begin(beside(&to), largest)?;
         for part in sent.chunks(100) {
-            sender.try_send(Some(Bytes::copy_from_slice(part))).unwrap();
+            making = match making.write(&Bytes::copy_from_slice(part)) {
+                Ok(making) => making,
+                Err(failed) => {
+                    assert!(!to.exists(), "nothing is left of it");
+                    return Err(failed);
+                }
+            };
         }
-        if !is_cut {
-            sender.try_send(None).unwrap();
-        }
-        drop(sender);
-        unpack(&mut parts, make(&to).unwrap(), largest).map(|()| fs::read(&to).unwrap())
+        let made = making.end().map(|_beside| fs::read(&to).unwrap());
+        assert!(!to.exists(), "nobody had a use for it");
+        made
     }
 
     #[test]
@@ -383,22 +372,20 @@ mod tests {
         let mut packed = GzEncoder::new(Vec::new(), Compression::default());
         packed.write_all(&content).unwrap();
         let packed = packed.finish().unwrap();
-        assert_eq!(unpacked(&packed, false, LARGEST).unwrap(), content);
+        assert_eq!(unpacked(&packed, LARGEST).unwrap(), content);
 
-        let cut = unpacked(&packed, true, LARGEST);
-        assert!(matches!(cut, Err(Failed::Trouble(Trouble::Silent))));
-        let half = unpacked(&packed[..packed.len() / 2], false, LARGEST);
+        let half = unpacked(&packed[..packed.len() / 2], LARGEST);
         assert!(matches!(half, Err(Failed::Damaged)), "{half:?}");
-        let last = unpacked(&packed[..packed.len() - 1], false, LARGEST);
+        let last = unpacked(&packed[..packed.len() - 1], LARGEST);
         assert!(matches!(last, Err(Failed::Damaged)), "{last:?}");
         let mut other = packed.clone();
         *other.last_mut().unwrap() ^= 1;
-        let other = unpacked(&other, false, LARGEST);
+        let other = unpacked(&other, LARGEST);
         assert!(matches!(other, Err(Failed::Damaged)), "{other:?}");
         let more = [&packed[..], b"more"].concat();
-        let more = unpacked(&more, false, LARGEST);
+        let more = unpacked(&more, LARGEST);
         assert!(matches!(more, Err(Failed::Damaged)), "{more:?}");
-        let html = unpacked(b"<html></html>", false, LARGEST);
+        let html = unpacked(b"<html></html>", LARGEST);
         assert!(matches!(html, Err(Failed::Damaged)), "{html:?}");
     }
 
@@ -409,8 +396,8 @@ mod tests {
         packed.write_all(&vec![0; 1 << 20]).unwrap();
         let packed = packed.finish().unwrap();
         assert!(packed.len() < 2000);
-        assert!(unpacked(&packed, false, 1 << 20).is_ok());
-        let failed = unpacked(&packed, false, (1 << 20) - 1);
+        assert!(unpacked(&packed, 1 << 20).is_ok());
+        let failed = unpacked(&packed, (1 << 20) - 1);
         assert!(matches!(failed, Err(Failed::Damaged)), "{failed:?}");
     }
 
@@ -441,7 +428,7 @@ mod tests {
             last: None,
         };
         let budget = folder.path().join("kanz.db");
-        let client = Client::new(nobody, "token".into());
+        let client = Client::new(crate::computer(), nobody, "token".into());
         let failed = download(client, Says::default(), budget, expected, Alone::default()).await;
         let failed = failed.map(|_| ()).unwrap_err();
         let was_asked = match &failed {
@@ -473,8 +460,7 @@ mod tests {
         };
         store.close().unwrap();
         expected(&mut as_expected);
-        let alone = Alone::default().try_lock_owned().unwrap();
-        look(Making { path, alone }, &as_expected)
+        look(beside(&path), &as_expected)
     }
 
     #[test]
@@ -522,11 +508,10 @@ mod tests {
         let coming = |identity: &str| {
             fs::write(&to, &*SAMPLE).unwrap();
             Coming {
-                path: to.clone(),
+                beside: beside(&to),
                 identity: identity.to_owned(),
                 last: last.clone(),
                 same_history: true,
-                _alone: Alone::default().try_lock_owned().unwrap(),
             }
         };
         let put_by = |commands: Commands, joined: &Option<String>, compared| {

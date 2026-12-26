@@ -265,7 +265,10 @@ impl Store {
     /// (R10).
     pub fn accept(&mut self, logged: &Logged) -> Result<Applied> {
         let mut budget = Budget::clone(&self.budget);
-        if logged.version != budget.version + 1 {
+        let is_next = logged.version == budget.version + 1;
+        #[cfg(debug_assertions)]
+        let is_next = is_next || crate::is_left_out(crate::Rule::NextVersion);
+        if !is_next {
             return Err(StoreError::NotNext {
                 after: budget.version,
                 came: logged.version,

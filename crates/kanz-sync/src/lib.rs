@@ -5,7 +5,7 @@
 //! how everyone else asks for something.
 
 use std::future::Future;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use kanz_commands::queue::{Asked, Found, is_of_the_machine};
@@ -19,6 +19,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 mod address;
+mod around;
 mod client;
 mod device;
 mod download;
@@ -30,6 +31,7 @@ pub mod states;
 mod view;
 
 pub use address::{Address, is_private};
+pub use around::{Around, Connects, Stream, away, computer};
 pub use sending::Wrote;
 
 use follower::{Did, Follower, Order, Seen};
@@ -53,6 +55,9 @@ pub trait Server: Clone + Send + Sync + 'static {
 
     /// The clock of the budget, also while none is served.
     fn clock(&self) -> &Clock;
+
+    /// The network it is on, and the threads for its files.
+    fn around(&self) -> Arc<dyn Around>;
 
     /// Tells those who follow this server that the state is another one.
     fn tell(&self, view: &SyncView);

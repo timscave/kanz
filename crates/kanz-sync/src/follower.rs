@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::future::{Future, pending};
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use kanz_commands::sync::{ConnectMainInput, DisconnectMainInput, SyncView};
@@ -16,6 +17,7 @@ use kanz_store::{FILE_VERSION, Follows, Last, Logged, MainServer, StoreError, Wa
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
 
+use crate::around::Around;
 use crate::client::{Client, Log, SILENCE, Trouble};
 use crate::download::{Alone, Coming, Expected, Failed, Kept, Put, changed, download, put};
 use crate::events::{Heard, Said};
@@ -265,9 +267,10 @@ async fn greet<S: Server>(
         })
         .await;
     let (holds, path, has_room) = here?;
+    let around = server.around();
     let hello = async {
         let main = &holds.follows.as_ref().ok_or(Trouble::Silent)?.main;
-        client(main)?
+        client(around, main)?
             .hello(&says(&holds), holds.last.as_ref())
             .await
     };
@@ -283,9 +286,9 @@ async fn greet<S: Server>(
 }
 
 /// It was a private address when it was written down. One that is none now is never connected to.
-fn client(main: &MainServer) -> Result<Client, Trouble> {
+fn client(around: Arc<dyn Around>, main: &MainServer) -> Result<Client, Trouble> {
     let address = crate::Address::read(&main.address).ok_or(Trouble::Silent)?;
-    Ok(Client::new(address, main.token.clone()))
+    Ok(Client::new(around, address, main.token.clone()))
 }
 
 impl<S: Server> Follower<S> {
@@ -340,8 +343,9 @@ impl<S: Server> Follower<S> {
             self.send_next().await;
             self.show().await;
             let looks = self.is_unknown || self.machine.state().is_some();
+            // A server that was stopped in the middle of joining has nothing to wait for.
             debug_assert!(
-                self.goes_on(),
+                *stopped.borrow() || self.goes_on(),
                 "nothing would ever happen again in {:?}",
                 self.machine
             );
@@ -629,6 +633,9 @@ impl<S: Server> Follower<S> {
             }
             let before = self.machine.state();
             let all = self.machine.on(event, self.now());
+            self.server
+                .around()
+                .moved(before, event, self.machine.state());
             // What is known of another main server says nothing about when this one was heard.
             let is_another = matches!(event, Event::Connect | Event::Disconnect);
             if before == Some(State::Connected) && self.machine.state() != before && !is_another {
@@ -708,7 +715,10 @@ impl<S: Server> Follower<S> {
             self.broken.filter(|_| is_broken && !was_asked),
         );
         let main = holds.follows.map(|follows| follows.main);
-        let there = main.and_then(|main| Some((client(&main).ok()?, main, holds.joined?)));
+        let there = main.and_then(|main| {
+            let client = client(self.server.around(), &main).ok()?;
+            Some((client, main, holds.joined?))
+        });
         let Some((client, main, joined)) = there else {
             self.raise(Event::Silent).await;
             return;
@@ -1020,7 +1030,7 @@ impl<S: Server> Follower<S> {
         }
         let file = input.file;
         let (address, main) = self.server.run(move |_| device::read(&file)).await?;
-        let client = Client::new(address, main.token.clone());
+        let client = Client::new(self.server.around(), address, main.token.clone());
         let did = format!("Connected to the main server at {}", main.address);
         let done = |kept| Did {
             did: format!("{did}. This computer has a copy of its budget."),
@@ -1239,6 +1249,10 @@ mod tests {
             &self.0
         }
 
+        fn around(&self) -> Arc<dyn Around> {
+            crate::computer()
+        }
+
         fn tell(&self, _: &SyncView) {}
 
         fn changed_its_role(&self) {}
@@ -1255,7 +1269,7 @@ mod tests {
             token: "token".into(),
         };
         follower.there = Some(There {
-            client: client(&main).unwrap(),
+            client: client(crate::computer(), &main).unwrap(),
             main,
             joined: "this join".into(),
             hello: hello(),

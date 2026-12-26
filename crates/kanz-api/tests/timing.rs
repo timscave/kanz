@@ -208,3 +208,20 @@ fn a_write_on_a_copy_is_confirmed_at_once() {
     });
     assert_eq!(main.version(), version + writes);
 }
+
+/// What lets a test break a rule or listen to each step is in a debug build only. If a release had it,
+/// both names would stand for two things, and this would not compile.
+#[cfg(not(debug_assertions))]
+#[test]
+fn a_release_leaves_no_rule_out() {
+    mod here {
+        pub fn leave_out() {}
+        pub fn is_left_out() {}
+        pub fn at_each_step() {}
+    }
+    #[allow(unused_imports)]
+    use {here::*, kanz_store::*};
+    leave_out();
+    is_left_out();
+    at_each_step();
+}

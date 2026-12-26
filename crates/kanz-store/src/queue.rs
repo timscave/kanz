@@ -414,7 +414,9 @@ impl Machine {
         self.set_row(
             "state = 'saved', input = NULL, ended = ?2 WHERE id = ?1",
             params![id, at],
-        )
+        )?;
+        step("it had nothing to do");
+        Ok(())
     }
 
     /// Sets a change aside, for a person to choose. `problem` is the refusal, as JSON.
@@ -422,7 +424,9 @@ impl Machine {
         self.set_row(
             "state = 'conflict', why = ?2, problem = ?3 WHERE id = ?1",
             params![id, why.word(), problem],
-        )
+        )?;
+        step("it is set aside");
+        Ok(())
     }
 
     /// Removes a new change that was refused while its caller waits: the only row that ever goes (R31).

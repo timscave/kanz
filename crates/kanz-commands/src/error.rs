@@ -88,6 +88,15 @@ pub fn problem(error: StoreError) -> Problem {
             "What the budget file has of the connected apps cannot be read. Going on would lose them.",
         )
         .next("Nothing was changed. Try again."),
+        StoreError::NotTheSame => Problem::new(
+            Code::NoBudget,
+            "Another file came to the place of kanz.db while the budget here was about to be replaced. \
+             Nothing was taken from that file, and nothing was replaced.",
+        )
+        .next(
+            "Look at which budget is here now, then try again. What was here before may be in the \
+             backups folder.",
+        ),
         StoreError::Decided(error) => Problem::new(
             Code::Internal,
             format!(

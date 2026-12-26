@@ -317,6 +317,7 @@ fn replaced(folder: &Folder, same_budget: bool, same_history: bool) {
         identity: &identity,
         replaced: 1,
         apart: (!same_history).then_some(&Plain as _),
+        here: None,
         follows: None,
         queue: None,
         at: 1,

@@ -1375,6 +1375,10 @@ finds what only it has.
   - **Who can say what a number stood for.** The file here, when it has the last version that `queue.db` knows
     of. When it is an older one or one from before the last join, or is lost, nobody can, unless the history that
     comes has that version. See [Joining](#joining-a-main-server).
+  - **Another file in the place of `kanz.db` says nothing about this machine.** Somebody may put one there while
+    the new budget is on its way (R4). So it is looked at whether the file is still the one that was closed, before
+    and after it is read. When it is not, a main server refuses: it stays one, nothing is replaced, and the file
+    stays where it is. A copy goes on as with a budget that is lost, and the file goes into `backups/`.
   - **What both have.** A change with its key in both was brought there by another machine. A row of it is
     `dropped`, with the version it has there (R14), and one that has none here gets one when something that was
     made after it waits. So nobody is asked about it, and it covers nothing (R25).

@@ -247,6 +247,7 @@ pub fn restore(path: &Path, backup: &Path, now: Now) -> Result<Restored, Problem
         identity: &identity,
         replaced,
         apart: Some(&TheInputs),
+        here: None,
         follows: None,
         queue: None,
         at: now.at,

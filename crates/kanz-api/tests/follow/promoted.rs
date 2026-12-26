@@ -137,6 +137,42 @@ fn what_only_the_old_main_server_had_is_in_its_list() {
     assert_eq!((times(&main, key), times(&copy, key)), (1, 1));
 }
 
+/// Somebody put another file in the place of its budget before it connects. Nothing of that is taken for what only
+/// this one had, and the file is as it was put there.
+#[test]
+fn an_old_main_server_with_another_file_does_not_connect() {
+    let (mut main, mut copy) = (Pc::with_another(), Pc::empty());
+    let relay = copy.follow(&main);
+    let another = main.file("another.db");
+    kanz_store::copy_file(&main.file("kanz.db"), &another).unwrap();
+    main.assign(3);
+    stops(&mut main, &[&relay]);
+    copy.is_promoted();
+    copy.assign(5);
+
+    main.start();
+    let there = std::fs::read(&another).unwrap();
+    std::fs::rename(&another, main.file("kanz.db")).unwrap();
+    let file = copy.device_for(copy.network());
+    for replace in [false, true] {
+        let (status, answer) = main.connect_with(&file, replace);
+        assert_eq!(
+            (status, &answer["code"]),
+            (503, &json!("no_budget")),
+            "{answer}"
+        );
+    }
+    assert!(std::fs::read(main.file("kanz.db")).unwrap() == there);
+    main.stop();
+    main.start();
+    let sync = main.sync();
+    assert_eq!(
+        (&sync["role"], &sync["conflicts"]),
+        (&json!("main"), &json!(0)),
+        "{sync}"
+    );
+}
+
 /// R40: it went back to a backup before it was lost, so both count the same. It is the very machine whose
 /// place was taken, so the count goes up here.
 #[test]

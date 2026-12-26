@@ -331,6 +331,7 @@ fn replacement<'a>(identity: &'a str, same_history: bool) -> Replacement<'a> {
         identity,
         replaced: 0,
         apart: (!same_history).then_some(&Plain as _),
+        here: None,
         follows: None,
         queue: None,
         at: 1,

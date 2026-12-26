@@ -972,6 +972,7 @@ fn put_beside(
         identity: &identity,
         replaced: 1,
         apart: Some(&Plain),
+        here: None,
         follows: None,
         queue,
         at: 1,

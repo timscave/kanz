@@ -26,7 +26,7 @@ use crate::schema::{
 };
 use crate::sending::remove_sending;
 use crate::step::step;
-use crate::{Inputs, Numbers, Result, Store, StoreError, can_be_read};
+use crate::{Found, Inputs, Numbers, Place, Result, Store, StoreError, can_be_read};
 
 /// Its name, beside the budget file.
 pub const MACHINE_FILE: &str = "queue.db";
@@ -146,6 +146,9 @@ pub struct Replacement<'a> {
     /// when the new file has all of the history that this machine had, so that a number stands for the same
     /// record in both (R50).
     pub apart: Option<&'a dyn Inputs>,
+    /// Of the budget that was closed for this. Another file may have come there since, or before that. Nothing
+    /// of that one is taken for what this machine had. Without it nobody had the budget open.
+    pub here: Option<&'a Place>,
     /// For a copy: whom it follows from now on, and what the new file is at. Nothing changes about
     /// that without it.
     pub follows: Option<&'a Follows>,
@@ -154,6 +157,12 @@ pub struct Replacement<'a> {
     /// For the admin log.
     pub at: i64,
     pub did: &'a str,
+}
+
+impl Replacement<'_> {
+    fn is_still_here(&self) -> bool {
+        (self.here).is_none_or(|here| here.look() == Found::AsLeft)
+    }
 }
 
 /// Opens the budget of this machine with its `queue.db`, and makes what is not there. Every way to
@@ -1076,7 +1085,8 @@ impl Machine {
         }
         // What comes does not have all of the history here. When that is lost, the `offline.db` made of it is
         // the last whole one, and after this nobody could tell.
-        let is_lost = || !path.exists() || !can_be_read(path).unwrap_or(false);
+        let is_lost =
+            || !by.is_still_here() || !path.exists() || !can_be_read(path).unwrap_or(false);
         if by.apart.is_some() && offline_file(path).exists() && is_lost() {
             keep_offline(path, when)?;
         }
@@ -1144,6 +1154,14 @@ impl Machine {
         // may have changes that nobody else has, and nobody would hear of them.
         let may_be_damaged = by.follows.is_none() || follows.is_some();
         let last = follows.and_then(|follows| follows.last);
+        // The same goes for another file in its place.
+        let another = || match may_be_damaged {
+            true => Ok(None),
+            false => Err(StoreError::NotTheSame),
+        };
+        if !by.is_still_here() {
+            return another();
+        }
         if !path.exists() {
             return Ok(None);
         }
@@ -1155,7 +1173,12 @@ impl Machine {
                 by.follows.is_none(),
             )
         };
-        match twice(read) {
+        let read = twice(read);
+        // It may have come there in the middle of that.
+        if !by.is_still_here() {
+            return another();
+        }
+        match read {
             Err(error) if may_be_damaged && error.is_damage() => Ok(None),
             read => read,
         }

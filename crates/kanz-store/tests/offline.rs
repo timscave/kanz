@@ -505,6 +505,7 @@ fn another_history_undoes_the_pairs() {
         identity: &identity,
         replaced: 1,
         apart: Some(&Plain),
+        here: None,
         follows: None,
         queue: None,
         at: 1,

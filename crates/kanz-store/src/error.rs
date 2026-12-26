@@ -28,6 +28,9 @@ pub enum StoreError {
     /// A budget whose file has lost its name could not be kept whole, for this reason. Its log is here, so
     /// that it gets into no other file.
     NotKept(Box<StoreError>, PathBuf),
+    /// Another file came to the place of the budget while that was about to be replaced. What only this machine
+    /// had is not in it.
+    NotTheSame,
     /// The change does not fit the budget.
     Broken(Broken),
     /// Something the write touches changed since the version it was based on.
@@ -86,6 +89,7 @@ impl fmt::Display for StoreError {
                 "{error}. Its log is kept in {}, and may have changes that are in no other file",
                 log.display()
             ),
+            Self::NotTheSame => write!(f, "another file came to the place of the budget"),
             Self::Broken(broken) => write!(f, "the change does not fit the budget: {broken}"),
             Self::Stale(_) => write!(f, "it changed in the meantime"),
             Self::Depends(_) => write!(f, "later changes depend on it"),

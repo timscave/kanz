@@ -62,6 +62,7 @@ impl Two {
             identity: &there.standing.budget.unwrap(),
             replaced: there.standing.replaced,
             apart: Some(&TheInputs),
+            here: Some(&closed.place),
             follows: Some(&follows),
             queue: None,
             at: NOW,
@@ -71,6 +72,19 @@ impl Two {
         let opened = closed.open().map_err(|failed| failed.problem).unwrap();
         self.here = Some(Arc::new(opened));
         done.err().map(kanz_commands::problem)
+    }
+
+    /// A file of the same budget with a change that this machine never had.
+    fn another_file(&self) -> std::path::PathBuf {
+        let folder = self.path.with_file_name("elsewhere");
+        std::fs::create_dir(&folder).unwrap();
+        let another = folder.join("kanz.db");
+        copy_file(self.here().path(), &another).unwrap();
+        let commands = open(&another, self.limits);
+        let not_mine = spends("Not mine", 9);
+        (commands.call("add_transaction", not_mine, kanz_commands::Caller::OWNER)).unwrap();
+        drop(commands.close());
+        another
     }
 
     /// The main server goes back to the backup that `backs_up` made.
@@ -591,4 +605,93 @@ fn a_machine_that_comes_back_twice_keeps_what_was_chosen() {
     two.keeps_mine(dropped);
     assert_eq!(two.assigned("Fuel"), before + 3000);
     two.are_the_same();
+}
+
+/// How another file comes to the place of `kanz.db`: under its name, and written into it.
+#[cfg(debug_assertions)]
+const WAYS: [fn(&std::path::Path, &std::path::Path); 2] = [
+    |another, path| std::fs::rename(another, path).unwrap(),
+    |another, path| {
+        std::fs::copy(another, path).unwrap();
+    },
+];
+
+/// The same while the budget here is about to be replaced: before it is closed, or after that.
+#[cfg(debug_assertions)]
+fn comes_back_with_another_file(
+    two: &mut Two,
+    way: fn(&std::path::Path, &std::path::Path),
+    is_closed: bool,
+) -> Option<kanz_ops::Problem> {
+    let (another, path) = (two.another_file(), two.path.clone());
+    if !is_closed {
+        way(&another, &path);
+        return two.tries_to_come_back();
+    }
+    let happens = std::cell::Cell::new(Some(move || way(&another, &path)));
+    kanz_store::at_each_step(Some(Box::new(move |step| {
+        if step == "kanz.new.db is ready"
+            && let Some(happens) = happens.take()
+        {
+            happens();
+        }
+    })));
+    let failed = two.tries_to_come_back();
+    kanz_store::at_each_step(None);
+    failed
+}
+
+/// R4: nothing of a file that somebody put there is taken for what only this machine had. An old main server
+/// stays one, and the file stays where it is: it may be the one that a person wants.
+#[test]
+#[cfg(debug_assertions)]
+fn another_file_is_not_what_only_the_old_main_server_had() {
+    for way in WAYS {
+        for is_closed in [false, true] {
+            let mut two = Two::new();
+            two.goes_its_own_way();
+            two.makes("add_transaction", spends("Bread", 5));
+            two.there("add_transaction", spends("Shoes", 60));
+            let failed = comes_back_with_another_file(&mut two, way, is_closed);
+            assert_eq!(failed.unwrap().code, Code::NoBudget, "{is_closed}");
+            assert!(!two.here().is_copy());
+            assert_eq!(two.list(), []);
+            let found = two.here().call(
+                "find_transactions",
+                json!({"text": "Not mine"}),
+                kanz_commands::Caller::OWNER,
+            );
+            let found = found.unwrap();
+            assert_eq!(found["transactions"].as_array().unwrap().len(), 1);
+        }
+    }
+}
+
+/// A copy gets the budget of its main server whatever is there (R4). The file goes to `backups/`.
+#[test]
+#[cfg(debug_assertions)]
+fn another_file_is_not_what_only_a_copy_had() {
+    for way in WAYS {
+        for is_closed in [false, true] {
+            let mut two = Two::new();
+            let backup = two.backs_up();
+            two.there("add_transaction", spends("Bread", 5));
+            two.bring();
+            two.restores(&backup);
+            two.there("add_transaction", spends("Shoes", 60));
+            let failed = comes_back_with_another_file(&mut two, way, is_closed);
+            assert!(failed.is_none(), "{failed:?}");
+            assert!(two.here().is_copy());
+            assert_eq!(two.list(), [], "{is_closed}");
+            let kept = std::fs::read_dir(two.path.with_file_name("backups")).unwrap();
+            let has_it = |path: &std::path::Path| {
+                let sql = kanz_store::open_reader(path).unwrap();
+                let says = "SELECT count(*) FROM transactions WHERE title = 'Not mine'";
+                sql.query_row(says, [], |row| row.get::<_, i64>(0)).unwrap() == 1
+            };
+            let mut kept = kept.map(|one| one.unwrap().path());
+            assert!(kept.any(|one| one.extension().is_some_and(|end| end == "db") && has_it(&one)));
+            two.are_the_same();
+        }
+    }
 }

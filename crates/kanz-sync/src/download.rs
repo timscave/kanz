@@ -325,6 +325,7 @@ pub(crate) fn put(
             identity: &coming.identity,
             replaced: by.count,
             apart: (!has_all).then_some(&TheInputs as _),
+            here: Some(&closed.place),
             follows: Some(&follows),
             queue: queue.as_deref(),
             at: now.at,

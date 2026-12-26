@@ -117,7 +117,8 @@ others do, and differ in this:
   and `is_behind` is true, since the file has to be made again. `write_here` answers nothing at all when that
   was so before, and then nothing was done.
 - Each change that waits is made with the numbers it had, by the steps of any other write: compared, planned
-  and saved. `queue.db` notes new numbers before anybody can see them.
+  and saved. `queue.db` notes new numbers before anybody can see them, and nothing else gets them from then on,
+  also when the change is only tried or cannot be saved (R20).
 - Interest is added before a change and after it, and nowhere else. So a file that is made again has it at the
   same places. Whoever touches interest that is only here is refused (R33).
 - `in_kanz_db` reads the budget as the main server has it: for a key, for what others changed, and for whether

@@ -74,6 +74,17 @@ impl Store {
         }
     }
 
+    /// The records and changes before these have their numbers. Nothing else in this `offline.db` gets one of
+    /// those, whatever becomes of what they were given for: it may not be saved, as on a full disk, or
+    /// only be tried ([`Store::attempt`]).
+    ///
+    /// The versions stay. Nobody has seen the one of a change that is not here, and they come one after
+    /// the other.
+    pub fn given_until(&mut self, next: Numbers) {
+        self.next_id = self.next_id.max(next.record);
+        self.next_change = self.next_change.map(|change| change.max(next.change));
+    }
+
     /// Gives the next change that is written the numbers it had, before new ones. Those after it get new
     /// ones again.
     pub fn keep(&mut self, kept: Kept) {
@@ -250,9 +261,12 @@ pub(crate) fn write_next(sql: &Connection, next: Numbers) -> Result<()> {
     Ok(())
 }
 
+/// Notes what numbers were given for. A second one for the same thing takes the place of the first: interest
+/// that could not be saved gets others the next time. One number for two things is an error.
 pub(crate) fn write_given(sql: &Connection, key: &str, given: &Given) -> Result<()> {
     let mut insert = sql.prepare_cached(
-        "INSERT INTO numbers (temporary, kind, key, place) VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO numbers (temporary, kind, key, place) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (key, kind, place) DO UPDATE SET temporary = excluded.temporary, real = NULL",
     )?;
     for (&(what, place), temporary) in &given.0 {
         let place = i64::try_from(place).unwrap_or(i64::MAX);

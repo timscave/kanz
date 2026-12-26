@@ -110,7 +110,13 @@ pub(crate) fn is_final(
 
 /// The numbers that are new in a change, and the next ones after it. A record that comes back has the one
 /// it had.
-fn new_numbers(store: &Store, had: &Given, worked: &Worked) -> Result<(Given, Numbers), Problem> {
+///
+/// Nothing else gets them from here on, whatever becomes of the change. The store has them for it.
+fn take_numbers(
+    store: &mut Store,
+    had: &Given,
+    worked: &Worked,
+) -> Result<(Given, Numbers), Problem> {
     let mut next = store.next_numbers().map_err(problem)?;
     let mut new = Given::default();
     let first = next.record;
@@ -126,6 +132,10 @@ fn new_numbers(store: &Store, had: &Given, worked: &Worked) -> Result<(Given, Nu
         next.change += 1;
     }
     next.version += worked.versions;
+    store.given_until(next);
+    let mut all = had.clone();
+    all.add(new.clone());
+    keep(store, &all);
     Ok((new, next))
 }
 
@@ -284,7 +294,7 @@ impl Commands {
                 return Err(problem(StoreError::Stale(others)));
             }
             records = made(&worked.changes);
-            let (new, next) = new_numbers(store, &write.had, worked)?;
+            let (new, next) = take_numbers(store, &write.had, worked)?;
             self.give(offline, row.key.clone(), new, next)
         });
         match done {
@@ -356,7 +366,7 @@ impl Commands {
         };
         let mut queued = None;
         let done = self.make_in(&mut store, &write, input, |store, worked| {
-            let (new, next) = new_numbers(store, &write.had, worked)?;
+            let (new, next) = take_numbers(store, &write.had, worked)?;
             // Others changed what this file does not have yet, so it is compared from there (R49).
             let row = self.row_of(&write, worked, offline.made_from)?;
             // What is said when the change cannot be made here after all. Nothing that can fail comes after
@@ -397,7 +407,8 @@ impl Commands {
     }
 
     /// Gives the interest of a month its numbers, which are those it had when the file is made again (R20).
-    /// Answers with the moment that it is added at: the month began then.
+    /// Nothing else gets them, also when it cannot be saved. Answers with the moment that it is added at:
+    /// the month began then.
     pub(crate) fn number_interest(
         &self,
         offline: &Offline,
@@ -406,20 +417,23 @@ impl Commands {
         plan: &mut Plan,
     ) -> Result<i64, Problem> {
         let key = format!("interest/{loan}/{}", plan.month);
-        let had = self.given(offline, &key)?;
-        let is_made_again = held(&offline.new).is_some();
-        // A loan that was changed since can have the interest of one month a second time. And what is given
-        // while others look on is new, since History has its changes in the order of their numbers.
-        let is_taken = |change| match log::head(store.connection(), change) {
+        let mut had = self.given(offline, &key)?;
+        let is_here = |change| match log::head(store.connection(), change) {
             Ok(_) => Ok(true),
-            Err(StoreError::UnknownChange(_)) => Ok(!is_made_again),
+            Err(StoreError::UnknownChange(_)) => Ok(false),
             Err(error) => Err(problem(error)),
         };
+        // A loan that was changed since can have the interest of one month a second time.
         let mut place = 0;
         while let Some(change) = had.get(Numbered::Change, place)
-            && is_taken(change)?
+            && is_here(change)?
         {
             place += 1;
+        }
+        // What is given while others look on is new, since History has its changes in the order of their
+        // numbers. It takes the place of what is not here, so that the next file has this one.
+        if held(&offline.new).is_none() {
+            had = Given::default();
         }
         let mut next = store.next_numbers().map_err(problem)?;
         let mut new = Given::default();
@@ -433,6 +447,7 @@ impl Commands {
         let change = one_of(Numbered::Change, &mut next.change);
         let transaction = one_of(TRANSACTION, &mut next.record);
         next.version += 1;
+        store.given_until(next);
         self.give(offline, key, new, next)?;
         number_by_kind(plan, |_, _| transaction);
         store.keep(Kept {

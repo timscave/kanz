@@ -261,6 +261,49 @@ fn what_is_made_again_gets_the_numbers_it_had() {
     assert_eq!(numbers(&undone(&mut away, other.change)), [new + 1]);
 }
 
+/// R20: also when what they were given for was only tried, or could not be saved.
+#[test]
+fn numbers_are_given_once_whatever_becomes_of_them() {
+    let folder = Folder::new();
+    let (machine, store) = folder.open();
+    let mut away = store.go_offline(FIRST).unwrap();
+    let interest = |loan: Id| format!("interest/{loan}/2027-01");
+    let of = |next: Numbers| {
+        let mut given = Given::default();
+        given.give(Numbered::Record(Entity::Transaction), 0, next.record);
+        given.give(Numbered::Change, 0, next.change);
+        given
+    };
+    let after = |next: Numbers| Numbers {
+        record: next.record + 1,
+        change: next.change + 1,
+        ..next
+    };
+    let first = away.next_numbers().unwrap();
+    let tried = away.attempt(false, |away| {
+        away.given_until(after(first));
+        machine.give(&[(interest(7), of(first))], after(first))
+    });
+    tried.unwrap().unwrap();
+    let next = away.next_numbers().unwrap();
+    assert_eq!(next, after(first));
+
+    // It gets others the next time, and those are the ones it has from then on.
+    away.given_until(after(next));
+    let given = [(interest(7), of(next))];
+    machine.give(&given, after(next)).unwrap();
+    assert_eq!(machine.given(&interest(7)).unwrap(), of(next));
+    // Those before it were given, and so were these.
+    away.given_until(first);
+    assert_eq!(away.next_numbers().unwrap(), after(next));
+    assert_eq!(machine.next_numbers().unwrap(), after(next));
+    // One number for two things is an error, and neither has another one after it.
+    let another = [(interest(8), of(next))];
+    assert!(machine.give(&another, after(next)).is_err());
+    assert_eq!(machine.given(&interest(7)).unwrap(), of(next));
+    assert!(machine.given(&interest(8)).unwrap().is_empty());
+}
+
 /// R20: a change and its numbers are in the queue at once, or neither is.
 #[test]
 fn the_numbers_of_a_change_are_queued_with_it() {

@@ -882,6 +882,11 @@ finds what only it has.
   the other, and one that still has the version of `kanz.db` starts again. The numbers of a change are
   noted in the transaction that queues it, so a crash gives none of them to something else. Interest that
   the file adds by itself has numbers too, and they are kept by its loan and its month.
+
+  The number of a record or of a change is used up once it is given, whatever becomes of what it was for.
+  A change may be refused after that, or only be tried, and a full disk may save nothing. That leaves a
+  gap. Interest that could not be saved gets new numbers the next time, and they take the place of the
+  first ones.
 - **R21.** No temporary number is sent. When a change is saved, the numbers it made there are paired
   with the ones it made here, in order within each kind. The inputs in the queue keep the temporary
   ones, and the real ones take their place each time an input is planned or sent. Which fields hold

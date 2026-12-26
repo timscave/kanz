@@ -1175,7 +1175,7 @@ impl Commands {
         store: &mut Store,
         write: &Write<'_>,
         input: Value,
-        first: impl FnOnce(&Store, &Worked) -> Result<(), Problem>,
+        first: impl FnOnce(&mut Store, &Worked) -> Result<(), Problem>,
     ) -> Result<WriteResult, Problem> {
         let &Write { now, made, .. } = write;
         let dry_run = write.envelope.dry_run;

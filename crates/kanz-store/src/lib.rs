@@ -98,9 +98,13 @@ impl Drop for Attempt<'_> {
         let _ = (self.store.connection).execute_batch("ROLLBACK TO attempt; RELEASE attempt");
         let (budget, next_id, next_change, kept) = &mut self.before;
         self.store.budget = Arc::clone(budget);
-        self.store.next_id = *next_id;
-        self.store.next_change = *next_change;
         self.store.kept = std::mem::take(kept);
+        // The numbers of an `offline.db` are noted elsewhere before anything has them, so they are used up
+        // (R20 in `docs/architecture/sync.md`).
+        if next_change.is_none() {
+            self.store.next_id = *next_id;
+            self.store.next_change = None;
+        }
     }
 }
 
@@ -292,6 +296,9 @@ impl Store {
 
     /// Writes several changes in one transaction: all of them, or none when `run` fails. Without
     /// `keep` none is written either, for a dry run. No reader sees one before this returns.
+    ///
+    /// An `offline.db` does not get the numbers back that were given meanwhile: see
+    /// [`Self::given_until`].
     pub fn attempt<T, E>(
         &mut self,
         keep: bool,

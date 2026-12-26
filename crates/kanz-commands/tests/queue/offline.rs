@@ -13,6 +13,10 @@ use serde_json::{Value, json};
 
 use crate::{NOW, Two, asked, log};
 
+/// Nothing can be saved on the `offline.db`, as on a full disk.
+const NO_ROOM: &str = "CREATE TRIGGER no_room BEFORE INSERT ON applications
+                       BEGIN SELECT RAISE(ABORT, 'the disk is full'); END";
+
 impl Two {
     /// The main server does not answer any more. What waits is in the budget from here on.
     fn away(&mut self) {
@@ -62,6 +66,14 @@ impl Two {
     fn assigned_here(&self, category: &str) -> i64 {
         let found = self.makes("get_category", json!({"category": category}));
         found["category"]["assigned"]["milli"].as_i64().unwrap()
+    }
+
+    /// The last changes and what was last done to a loan, with the numbers that both have in this file.
+    fn shown(&self) -> [Value; 2] {
+        let mut changes = self.makes("list_changes", json!({"limit": 6}));
+        let loan = json!({"account": "Car loan", "limit": 2});
+        let mut loan = self.makes("find_transactions", loan);
+        [changes["changes"].take(), loan["transactions"].take()]
     }
 
     fn last_row(&self) -> kanz_store::QueueRow {
@@ -595,10 +607,8 @@ fn an_assistant_has_its_limits_and_its_dry_runs_as_before() {
 /// when nobody can look up there what became of it (R12).
 #[test]
 fn a_change_that_is_queued_and_cannot_be_made_here_is_not_lost() {
-    let no_room = "CREATE TRIGGER no_room BEFORE INSERT ON applications
-                   BEGIN SELECT RAISE(ABORT, 'the disk is full'); END";
     let no_keys = "ALTER TABLE applications RENAME COLUMN idempotency_key TO gone";
-    for fails in [no_room, no_keys] {
+    for fails in [NO_ROOM, no_keys] {
         let mut two = Two::new();
         two.away();
         two.makes("assign", json!({"category": "Fuel", "add": 1}));
@@ -748,4 +758,147 @@ fn each_file_goes_on_where_the_one_before_ended() {
             .count(),
         6
     );
+}
+
+/// R12, R20: the first change of a month on a full disk. Neither the interest nor the change can be made here, and the
+/// change is queued. Each has numbers of its own from then on.
+#[test]
+fn a_change_after_interest_that_could_not_be_saved_is_queued() {
+    let mut two = Two::new();
+    two.away();
+    let file = two.offline_file();
+    file.execute_batch(NO_ROOM).unwrap();
+    two.here().clock().set("2027-01-02".parse().unwrap(), 9, 0);
+    let bought =
+        json!({"amount": 12, "title": "Bakery", "category": "Groceries", "account": "Cash"});
+    let queued = two.makes("add_transaction", bought);
+    assert_eq!(
+        (&queued["queued"], &queued["change"]),
+        (&json!(true), &Value::Null)
+    );
+    file.execute_batch("DROP TRIGGER no_room").unwrap();
+    // The interest comes to this file before it is made again.
+    let [changes, loan] = two.shown();
+    assert_eq!(changes[0]["automatic"], true, "{changes}");
+    assert_eq!(loan[0]["date"], "2027-01-01", "{loan}");
+    two.back();
+    two.away();
+    let [again, same] = two.shown();
+    assert_eq!((&again[0], &same), (&changes[0], &loan));
+    assert_eq!(again[1]["queued"], true, "{again}");
+}
+
+/// R20: a number that was given once is used up, whatever becomes of what it was for. The interest of a new month
+/// is added by itself, so nobody hears of it when it cannot be saved.
+#[test]
+fn interest_that_could_not_be_saved_is_in_nobodys_way() {
+    let mut two = Two::new();
+    let day = "2027-01-02".parse().unwrap();
+    two.away();
+    two.makes("assign", json!({"category": "Groceries", "amount": 5}));
+    let file = two.offline_file();
+    file.execute_batch(NO_ROOM).unwrap();
+    two.here().clock().set(day, 9, 0);
+    // Each request tries it again.
+    let [changes, _] = two.shown();
+    assert_eq!(changes[0]["automatic"], false, "{changes}");
+    file.execute_batch("DROP TRIGGER no_room").unwrap();
+    two.makes("assign", json!({"category": "Groceries", "add": 1}));
+    let [changes, loan] = two.shown();
+    assert_eq!(changes[1]["automatic"], true, "{changes}");
+    assert_eq!(loan[0]["date"], "2027-01-01", "{loan}");
+
+    // What was shown once has the same numbers in the next file.
+    two.back();
+    two.away();
+    assert_eq!(two.shown(), [changes, loan]);
+    two.makes("assign", json!({"category": "Groceries", "add": 1}));
+    two.there.clock().set(day, 9, 0);
+    two.there.new_day().unwrap();
+    two.sends_all();
+    two.back();
+    two.are_the_same();
+}
+
+/// R20, R32: the budget is a month further than the clock here. The interest of that month comes before a change, and
+/// goes again with one that is only tried or refused. Its numbers do not come back.
+#[test]
+fn interest_that_was_only_tried_is_in_nobodys_way() {
+    let mut two = Two::new();
+    // The interest of a loan that is back comes on the next day, so the main server has not added it yet.
+    let flexible = json!({"loan": "Car loan", "kind": "flexible"});
+    let flexible = two.there("set_loan", flexible);
+    two.there.clock().set("2027-01-01".parse().unwrap(), 9, 0);
+    two.there("undo", json!({"change": flexible["change"]}));
+    two.bring();
+    two.away();
+    let before = two.shown();
+    let add = json!({"category": "Groceries", "add": 1});
+    let tried = json!({"category": "Groceries", "add": 1, "dry_run": true});
+    two.makes("assign", tried);
+    two.refuses("assign", json!({"category": "Nowhere", "add": 1}));
+    assert_eq!(two.shown(), before);
+    two.makes("assign", add.clone());
+    let [changes, loan] = two.shown();
+    assert_eq!(changes[1]["automatic"], true, "{changes}");
+    assert_eq!(loan[0]["date"], "2027-01-01", "{loan}");
+
+    two.back();
+    two.away();
+    assert_eq!(two.shown(), [changes, loan]);
+    two.makes("assign", add);
+    two.sends_all();
+    two.back();
+    two.are_the_same();
+}
+
+/// History has its changes in the order of their numbers. So interest that is added after others has a new one, also
+/// when it was in a file before this one.
+#[test]
+fn interest_that_comes_again_is_the_last_in_history() {
+    let mut two = Two::new();
+    let clock = |two: &Two, day: &str| two.here().clock().set(day.parse().unwrap(), 10, 0);
+    clock(&two, "2027-01-02");
+    two.away();
+    assert_eq!(two.shown()[0][0]["automatic"], true);
+    // The clock was wrong, and is put right.
+    two.back();
+    clock(&two, "2026-12-15");
+    two.away();
+    two.makes("assign", json!({"category": "Groceries", "add": 1}));
+    assert_eq!(two.shown()[0][0]["automatic"], false);
+    clock(&two, "2027-01-02");
+    let shown = two.shown();
+    assert_eq!(shown[0][0]["automatic"], true, "{}", shown[0]);
+    two.back();
+    two.away();
+    assert_eq!(two.shown(), shown);
+}
+
+/// R20, R25: while the file is made, the interest of a month has its numbers before it is known that the change does
+/// not fit any more. Nothing else gets them, so there can be a file.
+#[test]
+fn a_change_that_is_set_aside_leaves_no_number_to_another() {
+    let mut two = Two::new();
+    let parking = two.transaction("Parking");
+    let amount = |amount: i64| json!({"transaction": parking, "amount": amount});
+    two.here().clock().set("2027-01-02".parse().unwrap(), 9, 0);
+    let later = two.queued(&two.asks("edit_transaction", amount(7)));
+    // The clock was wrong, and is put right.
+    two.here().clock().set("2026-12-15".parse().unwrap(), 10, 0);
+    let add = json!({"category": "Groceries", "add": 1});
+    two.queued(&two.asks("assign", add.clone()));
+    two.there("edit_transaction", amount(8));
+    two.bring();
+    two.away();
+    assert_eq!(two.row(later).state, RowState::Conflict);
+    two.makes("assign", add.clone());
+    let shown = two.shown();
+    two.back();
+    two.away();
+    assert_eq!(two.shown(), shown);
+    two.makes("assign", add);
+    two.sends_all();
+    two.back();
+    two.are_the_same();
 }

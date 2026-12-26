@@ -353,7 +353,11 @@ fn a_queued_answer_tells_the_numbers_that_are_known() {
     assert_eq!(&made["effect"]["accounts"][0]["id"], id);
     for name in ["undo", "redo"] {
         let asks = two.asks(name, json!({}));
-        let queued = two.here().is_queued(two.queued(&asks)).unwrap().value;
+        let queued = two
+            .here()
+            .is_queued(two.queued(&asks), false)
+            .unwrap()
+            .value;
         assert_eq!(
             &queued["effect"]["accounts"][0]["id"], id,
             "{name}: {queued}"
@@ -361,7 +365,7 @@ fn a_queued_answer_tells_the_numbers_that_are_known() {
         two.write(&asks).unwrap();
     }
     let add = two.asks("assign", json!({"category": "Groceries", "add": 1}));
-    let queued = two.here().is_queued(two.queued(&add)).unwrap().value;
+    let queued = two.here().is_queued(two.queued(&add), false).unwrap().value;
     assert!(queued["effect"]["categories"][0]["id"].is_i64(), "{queued}");
 }
 

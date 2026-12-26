@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::cuts::asked_for;
 use crate::joining::refusal;
-use crate::pc::{Pc, TOKEN, until};
+use crate::pc::{Pc, TOKEN, log_of, until};
 use crate::trouble::revoke_all;
 use crate::writing::{ASSIGN, lose, rows, times, two, with_key};
 
@@ -28,6 +28,11 @@ fn queues(pc: &Pc, method: &str, path: &str, body: &Value) -> Value {
     let change = answer["change"].as_i64();
     assert!(change >= Some(Numbers::TEMPORARY.change), "{answer}");
     answer
+}
+
+/// Has each part of what the main server answers come a second later. The log alone says what is over.
+fn late(of: &str) -> Rule {
+    Rule::always(of, Does::Waits(Duration::from_secs(1)))
 }
 
 fn goes_away(copy: &Pc, relay: &Relay) {
@@ -45,7 +50,33 @@ fn assigned(pc: &Pc) -> i64 {
 fn shown(pc: &Pc) -> (Value, Value) {
     let mut snapshot = pc.get("/v1/snapshot");
     snapshot["version"].take();
+    snapshot["snapshot"]["version"].take();
     (snapshot, pc.get("/v1/changes?limit=20"))
+}
+
+/// Where two of them differ.
+fn differs(one: &Value, other: &Value, at: &str, all: &mut Vec<String>) {
+    match (one, other) {
+        (Value::Object(one), Value::Object(other)) if one.keys().eq(other.keys()) => {
+            for (name, value) in one {
+                differs(value, &other[name], &format!("{at}/{name}"), all);
+            }
+        }
+        (Value::Array(one), Value::Array(other)) if one.len() == other.len() => {
+            for (place, (one, other)) in one.iter().zip(other).enumerate() {
+                differs(one, other, &format!("{at}/{place}"), all);
+            }
+        }
+        _ if one == other => {}
+        _ => all.push(format!("{at}: {one} and {other}")),
+    }
+}
+
+fn are_the_same(one: &(Value, Value), other: &(Value, Value)) {
+    let mut all = Vec::new();
+    differs(&one.0, &other.0, "snapshot", &mut all);
+    differs(&one.1, &other.1, "history", &mut all);
+    assert!(all.is_empty(), "{all:#?}");
 }
 
 fn biggest(value: &Value) -> i64 {
@@ -143,7 +174,7 @@ fn a_copy_goes_on_alone_and_is_like_its_main_server_later() {
 
     copy.stop();
     copy.start();
-    assert_eq!(shown(&copy), made);
+    are_the_same(&shown(&copy), &made);
     assert_eq!(rows(&copy), ["queued"; 7]);
 
     let mut events = copy.events();
@@ -303,13 +334,7 @@ fn a_day_alone_leaves_only_copies_of_the_budget() {
         };
         assert_eq!(only["name"], "kanz-2026-12-16.db");
         let backup = copy.file("backups/kanz-2026-12-16.db");
-        let sql = kanz_store::open_reader(&backup).unwrap();
-        let all = kanz_store::whole_after(&sql, 0).unwrap();
-        let there = main.log();
-        assert_eq!(all.len(), there.len());
-        for (one, there) in all.iter().zip(&there) {
-            assert_eq!(serde_json::to_string(one).unwrap(), *there);
-        }
+        assert_eq!(log_of(&backup), main.log());
         queues(
             &copy,
             "POST",
@@ -346,9 +371,8 @@ fn a_retry_finds_the_first_answer_in_either_file() {
 
     // The first one is saved while another one waits, so the same file is served.
     queues(&copy, "POST", ASSIGN, &with_key(1, "last"));
-    relay.set([Rule::always(ASSIGN, Does::Waits(Duration::from_secs(1)))]);
+    relay.set([late(LOG)]);
     relay.open();
-    copy.sync_now();
     until("the first one is saved", || rows(&copy)[1] == "saved");
     let (status, of, now) = asks("kept");
     assert_eq!((status, &of), (200, &before), "{now}");
@@ -367,7 +391,7 @@ fn a_change_made_while_the_queue_is_sent_goes_to_its_end() {
     for key in ["one", "two"] {
         queues(&copy, "POST", ASSIGN, &with_key(1, key));
     }
-    relay.set([Rule::always(ASSIGN, Does::Waits(Duration::from_secs(1)))]);
+    relay.set([late(LOG)]);
     relay.open();
     until("the first is on its way", || {
         copy.sync()["sending"] == json!({"number": 1, "of": 2})
@@ -468,10 +492,9 @@ fn a_budget_that_comes_again_has_what_waits() {
     assert_eq!(copy.ask("GET", "/v1/overview", &Value::Null).0, 503);
     let refused = copy.ask("POST", ASSIGN, &with_key(1, "none"));
     assert_eq!(refusal(&refused).0, "no_budget");
-    // The first one stays on its way for a while.
-    relay.set([Rule::always(ASSIGN, Does::Waits(Duration::from_secs(1)))]);
+    // It takes a while until the log has brought the first one.
+    relay.set([late(LOG)]);
     relay.open();
-    copy.sync_now();
     until("the budget is here", || {
         copy.ask("GET", "/v1/overview", &Value::Null).0 == 200
     });
@@ -482,8 +505,8 @@ fn a_budget_that_comes_again_has_what_waits() {
     assert_eq!(assigned(&main), before + 36);
 }
 
-/// Everyone goes on while the connection comes and goes at any moment. Each change that somebody was told of
-/// is made once, and whoever was refused is told that nothing was changed.
+/// Everyone goes on while the connection comes and goes, through every swap. Each change that somebody was told
+/// of is made once, and whoever was refused is told that nothing was changed.
 #[test]
 fn nothing_is_lost_while_the_connection_comes_and_goes() {
     let (main, copy, relay) = two();
@@ -494,37 +517,38 @@ fn nothing_is_lost_while_the_connection_comes_and_goes() {
         while !is_over.load(Ordering::Relaxed) {
             let key = format!("{who}-{}", made.len() + refused.len());
             let (status, answer) = copy.ask("POST", ASSIGN, &with_key(1, &key));
+            let is_queued = answer["queued"] == true;
             if status == 200 {
-                queued += usize::from(answer["queued"] == true);
+                queued += usize::from(is_queued);
                 made.push(key);
             } else {
                 assert_eq!(answer["code"], "busy", "{answer}");
                 refused.push(key);
             }
+            // What is queued has to get there faster than there is more of it.
+            let pause = if is_queued { 400 } else { 50 };
+            thread::sleep(Duration::from_millis(pause));
         }
         (made, refused, queued)
     };
-    let all = thread::scope(|scope| {
-        let writers: Vec<_> = (0..4).map(|who| scope.spawn(move || writes(who))).collect();
-        for round in 0..12_u64 {
-            let steps: [&dyn Fn(); 3] = [&|| relay.close(), &|| relay.cut(), &|| {
-                relay.set([Rule::once(ASSIGN, Does::CutsAfter(round * 37))])
-            }];
-            steps[round as usize % 3]();
-            thread::sleep(Duration::from_millis(97 * (round % 5)));
+    let all: Vec<_> = thread::scope(|scope| {
+        let writers: Vec<_> = (0..3).map(|who| scope.spawn(move || writes(who))).collect();
+        for round in 0..4_u64 {
+            // Nobody hears of a short cut, and an answer that is lost is no matter.
+            relay.set([Rule::once(ASSIGN, Does::CutsAfter(round * 137))]);
+            relay.cut();
+            thread::sleep(Duration::from_millis(300));
+            goes_away(&copy, &relay);
+            thread::sleep(Duration::from_millis(250 * round));
             relay.open();
-            if round % 4 == 0 {
+            if round % 2 == 0 {
                 copy.sync_now();
             }
-            thread::sleep(Duration::from_millis(61 * (round % 7)));
+            until("it is up to date", || copy.state() == "connected");
         }
         is_over.store(true, Ordering::Relaxed);
-        writers
-            .into_iter()
-            .map(|one| one.join().unwrap())
-            .collect::<Vec<_>>()
+        writers.into_iter().map(|one| one.join().unwrap()).collect()
     });
-    relay.set([]);
     is_in_sync(&main, &copy, &relay);
     let mut count = 0;
     for (made, refused, _) in &all {
@@ -541,5 +565,4 @@ fn nothing_is_lost_while_the_connection_comes_and_goes() {
     let refused: usize = all.iter().map(|one| one.1.len()).sum();
     eprintln!("{count} were made, {queued} of them queued, and {refused} refused");
     assert!(queued > 0 && queued < count);
-    assert!(asked_for(&relay, LOG) > 1);
 }

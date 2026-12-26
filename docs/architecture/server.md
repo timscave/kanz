@@ -323,7 +323,7 @@ Everyone on the network can open a connection. These hold it to little:
 
 | What | How much |
 |---|---|
-| A connection without a good token | 5 seconds, and one refusal closes it |
+| A connection without a good token | 5 seconds, and one refusal closes it. What was asked by then gets its answer, so a device waits for a server that is busy |
 | Such connections | 64 from one address and 256 in all. One more takes the place of another: of the address with the most, one that was refused, then the oldest |
 | Connections of one device | 64. The oldest gives way |
 | A refusal | At once for the first 3 of an address, then after 250 ms, twice as long each time, 2 seconds at most. Forgotten after 10 minutes |

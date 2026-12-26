@@ -663,6 +663,28 @@ fn a_device_that_is_revoked_as_it_is_let_in_gets_nothing() {
     assert!(stream.closes_in() < SECOND);
 }
 
+/// The 5 seconds of a stranger are for what it sends, and not for what the server does with it.
+#[test]
+fn a_device_gets_its_answer_however_long_the_look_at_its_token_takes() {
+    let server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let (_, token) = device(&server.commands, "Laptop");
+    let get = request("GET", "/v1/overview", Some(&bearer(&token)), "");
+    thread::scope(|scope| {
+        let busy = server.commands.machine();
+        let start = Instant::now();
+        let mut stranger = Open(server.connect(another(), network));
+        let asks = scope.spawn(|| Open(server.connect(another(), network)).ask(&get));
+        stranger.closes_in();
+        assert!(start.elapsed() > SECOND * 4, "it had no time to ask");
+        // Two of its rounds.
+        thread::sleep((SECOND * 11).saturating_sub(start.elapsed()));
+        assert!(!asks.is_finished(), "it was closed without a word");
+        drop(busy);
+        assert_eq!(asks.join().unwrap(), Some(200));
+    });
+}
+
 /// The look at a token takes a thread too, and one of the places. Without it as many as came would
 /// wait for `queue.db`.
 #[test]

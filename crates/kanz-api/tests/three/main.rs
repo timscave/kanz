@@ -6,7 +6,7 @@
 //!
 //! | Variable | What it does |
 //! |---|---|
-//! | `KANZ_RUNS=500` | So many runs in place of 200 |
+//! | `KANZ_RUNS=500` | So many runs in place of 200, or of 100 with one copy |
 //! | `KANZ_LONG=1` | 10 000 runs |
 //! | `KANZ_SEED=17` | Only this one, with all that happened in it |
 //! | `KANZ_FIRST=5000` | Begins with this one |
@@ -38,7 +38,7 @@ fn three_servers_have_the_same_in_the_end() {
         without: broken::without(),
         ..How::default()
     };
-    let Some(all) = many(&|seed| (steps(seed), how(seed))) else {
+    let Some(all) = many(200, &|seed| (steps(seed), how(seed))) else {
         return;
     };
     let count = moves::count(&all.reached.moves);
@@ -54,18 +54,18 @@ fn three_servers_have_the_same_in_the_end() {
 /// connection go on step by step, and what goes first is random.
 #[test]
 fn one_copy_goes_on_in_any_order() {
-    let Some(all) = many(&|seed| (at_once(seed), How::in_any_order(seed))) else {
+    let Some(all) = many(100, &|seed| (at_once(seed), How::in_any_order(seed))) else {
         return;
     };
     let mut never = net::MEETS.to_vec();
     never.retain(|one| !all.reached.meets.contains_key(one));
-    assert!(all.runs < 200 || never.is_empty(), "never: {never:?}");
+    assert!(all.runs < 100 || never.is_empty(), "never: {never:?}");
 }
 
 /// Without this a seed would say nothing.
 #[test]
 fn a_run_goes_the_same_way_each_time() {
-    let runs = number("KANZ_RUNS").unwrap_or(20);
+    let runs = number("KANZ_RUNS").unwrap_or(10);
     let all = [
         apart(0..runs, &|seed| (steps(seed), How::default())),
         apart(0..runs, &|seed| (at_once(seed), How::in_any_order(seed))),

@@ -47,7 +47,7 @@ first change.**
 | `scripts/between-versions.sh` | A copy and its main server with two versions of Kanz: the last release that can sync, or develop before this branch, and this one |
 | `cargo run -p kanz-relay -- 127.0.0.1:4777 100.64.0.10:4765` | A bad network between a copy and its main server, for trying: it cuts, waits and is silent. `crates/kanz-relay/src/main.rs` has its lines |
 | `KANZ_REQUIRE_TIME_BUDGETS=1 cargo test --workspace --release --test timing` | The strict time budgets |
-| `KANZ_LONG=1 cargo test -p kanz-api --test three -- --nocapture` | 10 000 random runs of a main server and its copies in place of 200. `KANZ_SEED=17` goes through one and says all that happens in it; `crates/kanz-api/tests/three/main.rs` has the other variables |
+| `KANZ_LONG=1 cargo test -p kanz-api --test three -- --nocapture` | 10 000 random runs of a main server and its copies in place of 200, and of one copy in place of 100. `KANZ_SEED=17` goes through one and says all that happens in it; `crates/kanz-api/tests/three/main.rs` has the other variables |
 | `cd ui && npm run dev` | The page with the budget of the `kanz serve` that runs |
 | `cd ui && npm run dev:mock` | The page with the sample budget, no server; every part is at `#/gallery` |
 | `cd ui && npm run lint`, `typecheck`, `test`, `build` | The page's checks, and its build in `ui/dist` |

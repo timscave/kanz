@@ -219,9 +219,9 @@ fn beside(seeds: Range<u64>, work: impl Fn(u64) + Sync) {
 /// The steps of a seed, and how they go.
 type Makes<'a> = &'a (dyn Fn(u64) -> (Vec<Step>, How) + Sync);
 
-/// Goes through so many runs as the variables say, says what they came to, and fails when one did.
-/// Nothing when it was only one.
-pub fn many(makes: Makes<'_>) -> Option<All> {
+/// Goes through so many runs as the variables say or else `usual`, says what they came to, and fails when
+/// one did. Nothing when it was only one.
+pub fn many(usual: u64, makes: Makes<'_>) -> Option<All> {
     notes_the_panics();
     if let Some(seed) = number("KANZ_SEED") {
         let (steps, how) = makes(seed);
@@ -231,7 +231,7 @@ pub fn many(makes: Makes<'_>) -> Option<All> {
         return None;
     }
     let is_long = std::env::var_os("KANZ_LONG").is_some();
-    let runs = number("KANZ_RUNS").unwrap_or(if is_long { LONG } else { 200 });
+    let runs = number("KANZ_RUNS").unwrap_or(if is_long { LONG } else { usual });
     let first = number("KANZ_FIRST").unwrap_or(0);
     let begun = Instant::now();
     let all = Mutex::new(All::default());

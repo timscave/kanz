@@ -539,6 +539,24 @@ fn a_file_that_is_damaged_while_it_is_served_is_made_again() {
     assert_eq!(assigned(&main), all);
 }
 
+/// R4: it is `kanz.db` that is damaged, under an `offline.db` that is whole. What is shown stays, and changes go on.
+/// The budget comes again once the main server answers, and what waits is sent after that.
+#[test]
+fn a_damaged_budget_under_an_offline_file_comes_again() {
+    let (main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    let before = assigned(&copy);
+    queues(&copy, "POST", ASSIGN, &with_key(5, "before"));
+    spoil(&copy.budget());
+    let add = json!({"category": "Groceries", "add": 2});
+    queues(&copy, "POST", ASSIGN, &add);
+    assert_eq!(assigned(&copy), before + 7);
+    is_in_sync(&main, &copy, &relay);
+    assert!(kanz_store::can_be_read(&copy.budget()).unwrap());
+    assert_eq!(asked_for(&relay, "/v1/copy/file"), 2);
+    assert_eq!(assigned(&main), before + 7);
+}
+
 /// A main server that says nothing at a start holds nobody up: not who reads, and not who makes a change. The
 /// first try lasts three seconds then.
 #[test]

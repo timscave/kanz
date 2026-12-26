@@ -343,9 +343,17 @@ fn what_others_changed_meanwhile_sets_a_change_aside() {
     assert_eq!(two.assigned_here("Groceries"), 901_000);
     assert_eq!(two.assigned_here("Fuel"), fuel + 2_000);
     assert_eq!((two.waits().queued, two.waits().conflicts), (2, 1));
-    // Whoever asks again hears of it.
+    // Whoever asks again hears of it, and where it is.
     let again = two.refuses("assign", keyed("Groceries", "amount", 5, "set"));
-    assert_eq!(again, why);
+    let kept = format!(
+        "It is kept under Conflicts, with the number {set}. {}",
+        why.next.as_deref().unwrap()
+    );
+    let told = Problem {
+        next: Some(kept),
+        ..why
+    };
+    assert_eq!(again, told);
 
     // What this machine did itself is nobody else's, also once it is saved there (R25).
     two.makes("assign", json!({"category": "Groceries", "amount": 950}));

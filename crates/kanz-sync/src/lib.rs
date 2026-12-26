@@ -49,11 +49,11 @@ pub trait Server: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<T, Problem>> + Send;
 
     /// The same on the file that is served: the budget as it is shown here. No other file takes its place
-    /// meanwhile.
+    /// meanwhile. The name of that file comes with it, since another one may be served right after (R50).
     fn run_as_served<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
-    ) -> impl Future<Output = Result<T, Problem>> + Send;
+    ) -> impl Future<Output = Result<(T, String), Problem>> + Send;
 
     /// Has another file take the place of the budget while nothing is served (R4). `work` gives back
     /// what is served from then on.
@@ -184,8 +184,15 @@ impl<S: Server> Following<S> {
 
     /// Runs one of [`kanz_commands::sync::SYNC`]. Never have the budget while you wait for it: it may be
     /// replaced.
-    pub async fn call(&self, ask: Ask, input: Value, by: Asker) -> Result<Value, Problem> {
-        match ask {
+    ///
+    /// The name is that of the file that the answer was read from. Nothing where it is about the machine.
+    pub async fn call(
+        &self,
+        ask: Ask,
+        input: Value,
+        by: Asker,
+    ) -> Result<(Value, Option<String>), Problem> {
+        let of_the_machine = match ask {
             Ask::GetSync => {
                 let mut seen = self.seen.clone();
                 let _ = timeout(FIRST, seen.wait_for(|seen| !seen.is_first)).await;
@@ -199,9 +206,13 @@ impl<S: Server> Following<S> {
             }
             Ask::ListConflicts => {
                 self.has_tried().await;
-                to_value(&self.server.run_as_served(Commands::list_conflicts).await?)
+                let (list, opened) = self.server.run_as_served(Commands::list_conflicts).await?;
+                return Ok((to_value(&list)?, Some(opened)));
             }
-            Ask::SettleConflict => self.settle(read_input(input)?, by).await,
+            Ask::SettleConflict => {
+                let (settled, opened) = self.settle(read_input(input)?, by).await?;
+                return Ok((settled, Some(opened)));
+            }
             Ask::ConnectMain => {
                 let input: ConnectMainInput = read_input(input)?;
                 let (answer, answered) = oneshot::channel();
@@ -216,7 +227,8 @@ impl<S: Server> Following<S> {
                 self.order(Order::Disconnect(input, answer)).await?;
                 self.done(answered.await.map_err(|_| stopped())??).await
             }
-        }
+        };
+        Ok((of_the_machine?, None))
     }
 
     /// A server that lives as long as one command hears of the main server only now.
@@ -228,14 +240,18 @@ impl<S: Server> Following<S> {
 
     /// Settles a conflict, and says what came of it once that is known, or after 10 seconds. Never have the
     /// budget while you wait for it (R46).
-    async fn settle(&self, input: SettleConflictInput, by: Asker) -> Result<Value, Problem> {
+    async fn settle(
+        &self,
+        input: SettleConflictInput,
+        by: Asker,
+    ) -> Result<(Value, String), Problem> {
         self.has_tried().await;
         let settle = move |commands: &Commands| commands.settle(&by.history, &input, by.who);
         let kept = match self.server.run_as_served(settle).await {
-            Ok(Chosen::Kept(kept)) => kept,
-            Ok(Chosen::LeftOut(settled)) => {
+            Ok((Chosen::Kept(kept), _)) => kept,
+            Ok((Chosen::LeftOut(settled), opened)) => {
                 self.order(Order::LeftOut).await?;
-                return to_value(&settled);
+                return Ok((to_value(&settled)?, opened));
             }
             Err(refused) => {
                 // One that was left out before is in the list again.
@@ -251,7 +267,8 @@ impl<S: Server> Following<S> {
         let settled = self
             .server
             .run_as_served(move |commands| commands.settled(&kept));
-        to_value(&settled.await?)
+        let (settled, opened) = settled.await?;
+        Ok((to_value(&settled)?, opened))
     }
 
     /// Whether a change waits for the first try after the start, also when an `offline.db` is served. It does

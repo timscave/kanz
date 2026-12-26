@@ -60,6 +60,7 @@ words! {
         Able = "able",
         Empty = "empty",
         Done = "done",
+        Ahead = "ahead",
         Mine = "mine",
         Theirs = "theirs",
         Connect = "connect",
@@ -168,6 +169,7 @@ pub enum Event {
     Able,
     Empty,
     Done,
+    Ahead,
     Mine,
     Theirs,
     Connect,
@@ -204,6 +206,7 @@ impl Event {
             Self::Able => Kind::Able,
             Self::Empty => Kind::Empty,
             Self::Done => Kind::Done,
+            Self::Ahead => Kind::Ahead,
             Self::Mine => Kind::Mine,
             Self::Theirs => Kind::Theirs,
             Self::Connect => Kind::Connect,
@@ -350,7 +353,7 @@ impl Machine {
                 }
                 Vec::new()
             }
-            Event::Mine => {
+            Event::Mine | Event::Ahead => {
                 self.state = Some(match state {
                     State::Connected | State::Syncing => State::Syncing,
                     State::Offline | State::NeedsAttention(_) => state,
@@ -395,6 +398,7 @@ impl Machine {
             | Event::Able
             | Event::Empty
             | Event::Done
+            | Event::Ahead
             | Event::Mine
             | Event::Theirs
             | Event::Disconnect => Vec::new(),

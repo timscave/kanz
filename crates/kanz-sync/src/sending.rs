@@ -227,6 +227,10 @@ impl<S: Server> Follower<S> {
                 // It looks again in a moment.
                 return;
             }
+            if self.machine.state() == Some(State::Connected) && self.server.is_offline() {
+                // However it came to that, only `syncing` sends what it shows and leaves it (R48).
+                self.raise(Event::Ahead).await;
+            }
             match self.machine.state() {
                 None => {
                     // What was queued was made here, or set aside.

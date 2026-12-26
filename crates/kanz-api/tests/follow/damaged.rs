@@ -6,6 +6,7 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
+use kanz_relay::{Does, Rule};
 use kanz_store::can_be_read;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use crate::cuts::asked_for;
 use crate::pc::{Pc, until};
 use crate::trouble::revoke_all;
-use crate::writing::{ASSIGN, has_a_late_log, times, two, with_key};
+use crate::writing::{ASSIGN, has_a_late_log, rows, times, two, with_key};
 
 const FILE: &str = "/v1/copy/file";
 
@@ -312,6 +313,44 @@ fn a_change_that_meets_a_damaged_file_waits_for_the_budget() {
         assert_eq!(main.version(), version + u64::from(is_made));
         assert_eq!(asked_for(&relay, FILE), 2);
     }
+}
+
+/// R48: a change is on its way as the budget here is damaged and the connection is cut. The copy stays
+/// `connected` with that, and the budget that comes is shown as an `offline.db`, since the change waits. It
+/// goes once the change is sent, with what was made on it meanwhile, and the next one is not left in the queue.
+#[test]
+fn a_file_that_shows_what_waits_goes_also_when_the_budget_came_again() {
+    let (main, copy, relay) = two();
+    // The main server makes the file before it has the change.
+    relay.set([Rule::once(ASSIGN, Does::ComesLate(Duration::from_secs(2)))]);
+    let answer = thread::scope(|scope| {
+        let first = scope.spawn(|| copy.ask("POST", ASSIGN, &with_key(1, "first")));
+        until("it is on its way", || rows(&copy) == ["sent"]);
+        spoil_all(&copy, "kanz.db");
+        relay.cut();
+        // On a slow computer the change can be there before the file is made. Then nothing waits.
+        until("it is shown, or it is saved", || {
+            copy.file("offline.db").exists() || first.is_finished()
+        });
+        let (status, answer) = copy.ask("POST", ASSIGN, &with_key(3, "meanwhile"));
+        assert_eq!(status, 200, "{answer}");
+        first.join().unwrap()
+    });
+    assert_eq!(answer.0, 200, "{}", answer.1);
+    until("the main server has both", || {
+        times(&main, "first") == 1 && times(&main, "meanwhile") == 1
+    });
+    comes_again(&copy, &main);
+    until("nothing is shown but the budget", || {
+        !copy.file("offline.db").exists()
+    });
+    let (status, answer) = copy.ask("POST", ASSIGN, &with_key(2, "next"));
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer["change"].is_i64(), "{answer}");
+    assert_eq!(rows(&copy), ["saved"; 3]);
+    assert_eq!(asked_for(&relay, FILE), 2);
+    copy.gets_all_of(&main);
+    copy.is_like(&main);
 }
 
 /// R12: the main server has a change when the budget here is lost, and no new one comes by itself. The queue

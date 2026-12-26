@@ -4,6 +4,7 @@
 //! What is in a row is private, so none of it is in an error or a log.
 
 use std::fmt;
+use std::path::Path;
 
 use kanz_core::{Date, Id};
 use rusqlite::types::Type;
@@ -12,9 +13,10 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehav
 use crate::conflicts::{MadeOn, let_go, made_with_what_is_aside};
 use crate::log::{number, read_version};
 use crate::numbers::{pair, write_given, write_next};
+use crate::schema::open_reader;
 use crate::step::step;
 use crate::touches::{Touch, read_touches, write_touches};
-use crate::{Given, Machine, Numbers, Result, StoreError};
+use crate::{Given, MACHINE_FILE, Machine, Numbers, Result, StoreError};
 
 /// What became of a change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,6 +294,13 @@ pub(crate) fn read_one(
         .prepare_cached(&format!("{ROW} {rest}"))?
         .query_row(params, read_row)
         .optional()?)
+}
+
+/// A row of the queue beside the budget file at `budget`, for whoever cannot get to that budget. What
+/// [`Machine`] knows and has not written yet is not in it: such a row is `sent`.
+pub fn row_beside(budget: &Path, id: Id) -> Result<Option<QueueRow>> {
+    let sql = open_reader(&budget.with_file_name(MACHINE_FILE))?;
+    read_one(&sql, "WHERE id = ?1", &[&id])
 }
 
 /// How many changes wait here, and how many of them a person has to choose about.

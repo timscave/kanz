@@ -66,11 +66,12 @@ impl kanz_sync::Server for Host {
     async fn run_as_served<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
-    ) -> Result<T, Problem> {
+    ) -> Result<(T, String), Problem> {
         let file = Arc::clone(&self.file);
         let run = async move {
             file.try_again().await;
-            file.to_write().await?.run(work).await
+            let file = file.to_write().await?;
+            Ok((file.run(work).await?, file.opened.clone()))
         };
         tokio::spawn(run)
             .await
@@ -168,10 +169,13 @@ pub(crate) fn route(one: &'static Syncing) -> MethodRouter<State> {
             who: caller.who,
             history,
         };
-        let mut answer = json(&state.following().call(one.ask, input, by).await?)?;
-        // Of the file that is served now, which may be another one than when this was asked.
-        let opened = state.host.file.now();
-        if let Some(opened) = opened.and_then(|file| HeaderValue::try_from(&file.opened).ok()) {
+        let (answer, read_from) = state.following().call(one.ask, input, by).await?;
+        // What was read from a budget is of that file, also when another one is served by now: whoever chooses
+        // sends its version with this name (R49). The rest says which file there is now, which may be another one
+        // than when this was asked.
+        let opened = read_from.or_else(|| Some(state.host.file.now()?.opened.clone()));
+        let mut answer = json(&answer)?;
+        if let Some(opened) = opened.and_then(|opened| HeaderValue::try_from(opened).ok()) {
             answer.headers_mut().insert(OPENED, opened);
         }
         Ok(answer)
@@ -181,5 +185,113 @@ pub(crate) fn route(one: &'static Syncing) -> MethodRouter<State> {
         Method::Post => post(answer),
         Method::Put | Method::Patch => put(answer),
         Method::Delete => delete(answer),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use axum::Router;
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
+    use axum::http::header::AUTHORIZATION;
+    use hyper::service::Service;
+    use hyper_util::service::TowerToHyperService;
+    use jiff::tz::TimeZone;
+    use kanz_commands::conflicts::ConflictList;
+    use kanz_commands::{Limits, sample};
+    use kanz_sync::{Address, Connects};
+    use serde_json::json;
+
+    use super::*;
+    use crate::Api;
+
+    const TOKEN: &str = "the-token-of-this-launch";
+
+    type Comes = Box<dyn FnOnce() + Send>;
+
+    /// Everything that touches a file is done at once, and once something else comes right before it.
+    #[derive(Default)]
+    struct AtOnce {
+        /// What comes, and how many go before it.
+        next: Mutex<Option<(usize, Comes)>>,
+    }
+
+    impl Around for AtOnce {
+        fn connect(&self, _: &Address) -> Connects {
+            unreachable!("nobody follows anybody here")
+        }
+
+        fn works(&self, work: Box<dyn FnOnce() + Send>) {
+            let mut next = self.next.lock().unwrap();
+            match next.take() {
+                Some((0, comes)) => comes(),
+                Some((left, comes)) => *next = Some((left - 1, comes)),
+                None => {}
+            }
+            drop(next);
+            work();
+        }
+    }
+
+    /// The file that the list of conflicts says it is of, and its version.
+    async fn conflicts(router: Router) -> (String, u64) {
+        let request = Request::get("/v1/sync/conflicts")
+            .header(AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty());
+        let router = TowerToHyperService::new(router);
+        let answer = router.call(request.unwrap()).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        let opened = answer.headers()[OPENED].to_str().unwrap().to_owned();
+        let list = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+        let list: ConflictList = serde_json::from_slice(&list).unwrap();
+        (opened, list.version)
+    }
+
+    /// R24, R49: another budget takes the place of the one that is served, right after the list was read from
+    /// that one. Whoever chooses from it sends its version with the name of its file, so the two have to belong
+    /// together. It is tried before each thing that is done with a file, and one of them reads the list.
+    #[tokio::test]
+    async fn a_list_of_conflicts_is_of_the_file_that_it_was_read_from() {
+        let made = tempfile::tempdir().unwrap();
+        let made = made.path().join("kanz.db");
+        drop(sample::seed(&made, TimeZone::UTC).unwrap());
+        let mut came_between = 0;
+        for before in 0..6 {
+            let folder = tempfile::tempdir().unwrap();
+            let budget = |name: &str| {
+                let path = folder.path().join(name).join("kanz.db");
+                std::fs::create_dir(path.parent().unwrap()).unwrap();
+                std::fs::copy(&made, &path).unwrap();
+                let clock = Clock::fixed(TimeZone::UTC, 1_797_325_920);
+                Arc::new(Commands::open(&path, clock, Limits::default()).unwrap())
+            };
+            let (one, other) = (budget("one"), budget("other"));
+            let assign = json!({"category": "Groceries", "add": 1});
+            other.call("assign", assign, Caller::OWNER).unwrap();
+            let versions = [one.budget().version, other.budget().version];
+            assert_ne!(versions[0], versions[1]);
+
+            let around = Arc::new(AtOnce::default());
+            let api = Api::within(one, TOKEN.to_owned(), Arc::clone(&around) as _);
+            let served = || api.state.host.file.now().unwrap().opened.clone();
+            let first = served();
+            let swaps = api.clone();
+            let comes: Comes = Box::new(move || {
+                tokio::spawn(async move { swaps.swap(|_| Ok(other)).await.unwrap() });
+            });
+            *around.next.lock().unwrap() = Some((before, comes));
+            let (opened, version) = conflicts(api.router()).await;
+            let second = served();
+            let of = [&first, &second].map(|name| *name == opened);
+            let read_from = versions.map(|one| one == version);
+            assert!(
+                of == read_from || first == second,
+                "{before}: {of:?} {read_from:?}"
+            );
+            came_between += usize::from(read_from[0] && first != second);
+        }
+        assert!(came_between > 0);
     }
 }

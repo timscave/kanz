@@ -247,15 +247,12 @@ fn here(commands: &Commands, asked: &Asked, waits: bool) -> Result<Here, Problem
             Err(problem) => return Err(problem),
         }
     }
-    if commands.is_offline() && !waits {
-        match commands.call_for(history, operation.name(), input.clone(), *caller) {
-            Ok(answered) => return written(&answered, history).map(Here::Kept),
-            // It lacks a change that waits, or cannot be read any more. Nothing was done, and it is made
-            // again first.
-            Err(_) if commands.is_behind() => {}
-            Err(problem) if problem.code == Code::Internal && commands.has_lost_its_file() => {}
-            Err(problem) => return Err(problem),
-        }
+    // Without an answer the file has to be made again first, and nothing was done.
+    if commands.is_offline()
+        && !waits
+        && let Some(answered) = commands.write_here(asked)?
+    {
+        return written(&answered, history).map(Here::Kept);
     }
     let found = match commands.find(asked) {
         // The budget comes again, and this waits for it like any other that has its turn.

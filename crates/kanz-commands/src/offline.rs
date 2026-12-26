@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::commands::{Caller, Way, Worked, Write, held, to_value};
 use crate::error::{not_changed, not_queued};
 use crate::numbers::{renumber, temporary_numbers};
-use crate::queue::{as_json, is_of_the_machine, no_main_server, unreadable};
+use crate::queue::{Asked, as_json, is_of_the_machine, no_main_server, unreadable};
 use crate::{Answered, Commands, Envelope, Now, Operation, problem};
 
 /// What there is more of an `offline.db` than of the budget of this machine.
@@ -42,8 +42,24 @@ pub(crate) struct Offline {
     new: Mutex<Option<BTreeMap<String, Given>>>,
 }
 
+impl Offline {
+    /// Something waits that is not here, or cannot be read here. So the file has to be made again.
+    pub(crate) fn lacks_something(&self) {
+        self.is_behind.store(true, Ordering::Release);
+    }
+}
+
 /// The number of a transaction, among those of a change.
 const TRANSACTION: Numbered = Numbered::Record(Entity::Transaction);
+
+/// What is made on a file has to be planned on everything before it (R47).
+pub(crate) fn behind() -> Problem {
+    Problem::new(
+        Code::Busy,
+        "The budget on this computer does not have your last change yet, so nothing was changed.",
+    )
+    .next("Try again in a moment.")
+}
 
 /// Gives the records of a plan the numbers they had, and new ones where they had none (R20).
 pub(crate) fn number(plan: &mut Plan, had: &Given, next: Id) {
@@ -285,7 +301,22 @@ impl Commands {
         }
     }
 
+    /// Makes a write on this `offline.db`. Nothing when the file has to be made again first: something waits
+    /// that it lacks, or it cannot be read any more.
+    ///
+    /// **Without an answer nothing was done.** Once a change is in the queue it is safe, and whatever happens
+    /// to a file that can be thrown away is no error of it (R12). So it can begin again on the next file.
+    pub fn write_here(&self, asked: &Asked) -> Result<Option<Answered>, Problem> {
+        self.new_day()?;
+        let input = asked.input.clone();
+        match self.write(&asked.history, asked.operation, input, asked.caller) {
+            Err(failed) if failed.code == Code::Internal && self.has_lost_its_file() => Ok(None),
+            answered => answered,
+        }
+    }
+
     /// A write on `offline.db`: it is checked, queued, and made here before the next one is checked (R47).
+    /// What it answers is as in [`Self::write_here`].
     #[expect(clippy::too_many_arguments, reason = "all of it is one write")]
     pub(crate) fn write_offline(
         &self,
@@ -296,21 +327,15 @@ impl Commands {
         envelope: Envelope,
         input: Value,
         caller: Caller,
-    ) -> Result<Answered, Problem> {
+    ) -> Result<Option<Answered>, Problem> {
         // Another machine sends its own to the main server.
         if caller.who.is_a_device() {
             return Err(no_main_server());
         }
         if self.is_behind() {
-            // What is made here has to be planned on everything before it (R47).
-            return Err(Problem::new(
-                Code::Busy,
-                "The budget on this computer does not have your last change yet, so nothing was changed.",
-            )
-            .next("Try again in a moment."));
+            return Ok(None);
         }
         is_a_version(envelope.based_on, store.budget().version)?;
-        let (dry_run, patch) = (envelope.dry_run, envelope.patch);
         let now = self.clock().now();
         self.keep_up(&mut store, now);
         let made = self.made_here(&store, None)?;
@@ -334,26 +359,33 @@ impl Commands {
             let (new, next) = new_numbers(store, &write.had, worked)?;
             // Others changed what this file does not have yet, so it is compared from there (R49).
             let row = self.row_of(&write, worked, offline.made_from)?;
-            let row = held(&self.machine).queue_with(&row, &new, next);
-            queued = Some(row.map_err(not_queued)?);
+            // What is said when the change cannot be made here after all. Nothing that can fail comes after
+            // it is queued.
+            let only_queued = to_value(&self.only_queued(&row.operation, &row.did)?)?;
+            held(&self.machine)
+                .queue_with(&row, &new, next)
+                .map_err(not_queued)?;
+            queued = Some(only_queued);
             self.has_a_queue.store(true, Ordering::Release);
             Ok(())
         });
-        match (done, queued) {
-            (Ok(answer), _) => {
-                if !dry_run {
-                    self.keep_up(&mut store, now);
-                    step("the change is in offline.db");
-                }
-                to_value(&answer).map(Answered::here)
+        let Some(only_queued) = queued else {
+            // It was refused, or only tried.
+            return to_value(&done?).map(Answered::here).map(Some);
+        };
+        // From here on it is safe, and it is sent. So nobody is told of an error any more.
+        let answer = match done {
+            Ok(answer) => {
+                self.keep_up(&mut store, now);
+                step("the change is in offline.db");
+                to_value(&answer).unwrap_or(only_queued)
             }
-            // It is safe, and it is sent. Only the budget here does not show it.
-            (Err(_), Some(row)) => {
-                offline.is_behind.store(true, Ordering::Release);
-                self.is_queued_in(store.connection(), row, patch)
+            Err(_) => {
+                offline.lacks_something();
+                only_queued
             }
-            (Err(refused), None) => Err(refused),
-        }
+        };
+        Ok(Some(Answered::here(answer)))
     }
 
     /// Adds the interest that is due by now. Nobody waits for what is thrown away again, as on a full

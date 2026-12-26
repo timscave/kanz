@@ -3,10 +3,12 @@
 
 use std::sync::{Arc, Barrier};
 
+use kanz_commands::queue::Found;
 use kanz_commands::{Caller, Door, Limit, Limits, Who};
 use kanz_core::{Id, Money};
 use kanz_ops::{Code, Problem};
 use kanz_store::{Numbers, REAL_NUMBERS_END, RowState};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::{NOW, Two, asked, log};
@@ -22,6 +24,11 @@ impl Two {
     fn back(&mut self) {
         let offline = self.here.take().unwrap();
         self.here = Some(Arc::into_inner(offline).unwrap().leave_offline());
+    }
+
+    /// The `offline.db`, for another program that does something to it.
+    fn offline_file(&self) -> Connection {
+        Connection::open(self.path.with_file_name("offline.db")).unwrap()
     }
 
     fn does(&self, name: &str, input: Value) -> Result<Value, Problem> {
@@ -584,49 +591,94 @@ fn an_assistant_has_its_limits_and_its_dry_runs_as_before() {
 }
 
 /// "The disk is full" in the hard places: the change is in the queue, so it is safe, and only the file
-/// that is thrown away does not have it.
+/// that is thrown away does not have it. Nothing that is wrong with that file is wrong with the change, also
+/// when nobody can look up there what became of it (R12).
 #[test]
 fn a_change_that_is_queued_and_cannot_be_made_here_is_not_lost() {
-    let mut two = Two::new();
-    two.away();
-    two.makes("assign", json!({"category": "Fuel", "add": 1}));
-    let no_room = "CREATE TEMP TRIGGER no_room BEFORE INSERT ON applications
+    let no_room = "CREATE TRIGGER no_room BEFORE INSERT ON applications
                    BEGIN SELECT RAISE(ABORT, 'the disk is full'); END";
-    (two.here().store().connection())
-        .execute_batch(no_room)
-        .unwrap();
-    let version = two.here().budget().version;
-    let input = json!({"category": "Groceries", "amount": 5, "idempotency_key": "one"});
-    let answer = two.makes("assign", input.clone());
-    assert_eq!(
-        (&answer["queued"], &answer["change"]),
-        (&json!(true), &Value::Null)
-    );
-    assert_eq!(
-        answer["did"],
-        "Changed what is assigned to Groceries to 5.00"
-    );
-    assert_eq!(two.here().budget().version, version);
-    assert!(two.here().is_behind());
-    assert_eq!(
-        two.makes("assign", input.clone()),
-        answer,
-        "it is not made twice"
-    );
-    // What comes next has to see it (R47).
-    let refused = two.refuses("assign", json!({"category": "Groceries", "add": 1}));
-    assert_eq!(refused.code, Code::Busy);
-    assert_eq!(two.waits().queued, 2);
+    let no_keys = "ALTER TABLE applications RENAME COLUMN idempotency_key TO gone";
+    for fails in [no_room, no_keys] {
+        let mut two = Two::new();
+        two.away();
+        two.makes("assign", json!({"category": "Fuel", "add": 1}));
+        two.offline_file().execute_batch(fails).unwrap();
+        let version = two.here().budget().version;
+        let input = json!({"category": "Groceries", "amount": 5, "idempotency_key": "one"});
+        let answer = two.makes("assign", input.clone());
+        assert_eq!(
+            (&answer["queued"], &answer["change"]),
+            (&json!(true), &Value::Null)
+        );
+        assert_eq!(
+            answer["did"],
+            "Changed what is assigned to Groceries to 5.00"
+        );
+        assert_eq!(two.here().budget().version, version);
+        assert!(two.here().is_behind());
+        assert_eq!(
+            two.makes("assign", input.clone()),
+            answer,
+            "it is not made twice"
+        );
+        let told = two.here().is_queued(two.last_row().id, true);
+        assert_eq!(told.unwrap().value, answer);
+        // What comes next has to see it (R47), so nothing is done with it before the file is made again.
+        let next = json!({"category": "Groceries", "add": 1});
+        assert!(
+            two.here()
+                .write_here(&two.asks("assign", next.clone()))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(two.refuses("assign", next).code, Code::Busy);
+        assert_eq!(two.waits().queued, 2);
 
-    let offline = two.here.take().unwrap();
-    two.here = Some(Arc::into_inner(offline).unwrap().leave_offline());
-    two.away();
-    assert!(!two.here().is_behind());
-    assert_eq!(two.assigned_here("Groceries"), 5_000);
-    assert!(two.makes("assign", input)["change"].is_i64());
-    two.sends_all();
-    two.back();
-    two.are_the_same();
+        two.back();
+        two.away();
+        assert!(!two.here().is_behind());
+        assert_eq!(two.assigned_here("Groceries"), 5_000);
+        assert!(two.makes("assign", input)["change"].is_i64());
+        two.sends_all();
+        two.back();
+        two.are_the_same();
+    }
+}
+
+/// R12, R13: what waits is safe, and what was sent is saved there. A budget that cannot be read any more says
+/// nothing else of the two, whichever file is served.
+#[test]
+fn a_budget_that_cannot_be_read_makes_no_error_of_a_change() {
+    let assign = |add: i64| json!({"category": "Groceries", "add": add, "idempotency_key": format!("{add}")});
+    for is_away in [false, true] {
+        let mut two = Two::new();
+        two.write(&two.asks("assign", assign(1))).unwrap();
+        let asks = two.asks("assign", assign(2));
+        let waits = two.queued(&asks);
+        let saved = waits - 1;
+        assert!(two.row(saved).version.is_some());
+        if is_away {
+            two.away();
+        }
+        let no_keys = "ALTER TABLE applications RENAME COLUMN idempotency_key TO gone";
+        let budget = Connection::open(&two.path).unwrap();
+        budget.execute_batch(no_keys).unwrap();
+        for (id, did) in [(saved, "Assigned 1.00"), (waits, "Assigned 2.00")] {
+            assert!(two.here().answer(id, true, true).unwrap().is_none());
+            let told = two.here().is_queued(id, true).unwrap().value;
+            assert_eq!(told["did"], format!("{did} to Groceries"));
+            assert_eq!(told["queued"], true);
+            assert_eq!(told["change"].is_i64(), is_away, "{told}");
+        }
+        // Whoever asks again is told that it waits.
+        let found = two.here().find(&asks).unwrap();
+        assert!(matches!(found, Some(Found::Queued(id)) if id == waits));
+        if is_away {
+            let again = two.makes("assign", assign(2));
+            assert_eq!(again["change"], Numbers::TEMPORARY.change);
+        }
+        assert_eq!(two.waits().queued, 1);
+    }
 }
 
 /// A change that is not in the queue is made nowhere.
@@ -635,7 +687,7 @@ fn a_change_that_cannot_be_queued_is_refused() {
     let mut two = Two::new();
     two.away();
     let version = two.here().budget().version;
-    let queue = rusqlite::Connection::open(two.path.with_file_name("queue.db")).unwrap();
+    let queue = Connection::open(two.path.with_file_name("queue.db")).unwrap();
     let no_room = "CREATE TRIGGER no_room BEFORE INSERT ON queue
                    BEGIN SELECT RAISE(ABORT, 'the disk is full'); END";
     queue.execute_batch(no_room).unwrap();

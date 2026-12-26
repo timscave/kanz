@@ -503,6 +503,33 @@ fn a_change_that_cannot_be_kept_is_told_by_the_status_too() {
     is_in_sync(&main, &copy, &relay);
 }
 
+/// R12: a change is in the queue, and the `offline.db` cannot take it. Nobody can look up there what became of it
+/// either. It is answered all the same, and is not made again on the file that comes: without a key
+/// nobody could tell that it is the same one.
+#[test]
+fn a_change_that_only_got_into_the_queue_is_made_once() {
+    let (main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    queues(&copy, "POST", ASSIGN, &with_key(5, "before"));
+    let (before, opened) = (assigned(&copy), copy.opened());
+    let no_keys = "ALTER TABLE applications RENAME COLUMN idempotency_key TO gone";
+    let offline = Connection::open(copy.file("offline.db")).unwrap();
+    offline.execute_batch(no_keys).unwrap();
+    let add = json!({"category": "Groceries", "add": 1});
+    let (status, answer) = copy.ask("POST", ASSIGN, &add);
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(rows(&copy), ["queued"; 2], "{answer}");
+    assert_eq!(answer["did"], "Assigned 1.00 to Groceries");
+    assert_eq!(
+        (&answer["queued"], &answer["change"]),
+        (&json!(true), &Value::Null)
+    );
+    until("the file is made again", || copy.opened() != opened);
+    assert_eq!(assigned(&copy), before + 1);
+    is_in_sync(&main, &copy, &relay);
+    assert_eq!(assigned(&main), before + 1);
+}
+
 /// The `offline.db` is damaged while it is served. Nothing is only in it, so it is made again, whether a read or a
 /// change comes upon it, and nobody has to do anything.
 #[test]

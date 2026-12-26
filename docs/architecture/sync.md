@@ -801,6 +801,11 @@ finds what only it has.
   before its caller is told `queued`. A row is `sent` on the disk before the bytes go. A change that
   would be larger than the 2 MB that a server takes is refused before it is queued: one that never gets
   there would hold up every other one.
+
+  Once it is there, nothing that is wrong with a budget file here is an error of the change. Its caller is
+  told `queued`, without a number when no file here has one, and the file is made again. A machine
+  refuses a change for its own files, or begins it again on another one, only when nothing of it is in
+  the queue. Otherwise it would be made twice.
 - **R13. A retry gets the first answer, across every swap.** The key never changes, however often
   and in whatever form the change is sent (R7). Every machine looks for the key of a caller in
   `queue.db` first and then in `kanz.db`, whichever file is served, and never only in the served
@@ -1331,7 +1336,7 @@ mark as sent and send, **4** the main server saves and answers, **5** the log br
 | Crash between 6 and 7 | `saved` | The caller asks again with its key and gets the answer |
 | Crash offline, between 2 and 4 | `queued` | `offline.db` is made again with it |
 | No room for `offline.db`, or it cannot be made | `queued` or `sent`, or nothing of a new change | Whoever waits for a change that is in the queue is told `queued`, without a number. A new one is refused. The file is looked at again after each try, and then what waits is shown |
-| Offline, the change is queued and cannot be made on `offline.db` | `queued` | The same. The file is made again before the next change |
+| Offline, the change is queued and cannot be made on `offline.db`, or cannot be read there | `queued` | The same (R12). The file is made again before the next change |
 | Power cut on the copy | Every row, and every change the log brought: both files are written in full (R8) | As after a crash |
 | `kanz.db` of the copy is lost | `queue.db` has the rows, and the last version with its stamp | It is downloaded again. When the main server does not have that stamp, see [Joining](#joining-a-main-server) |
 | `queue.db` of the copy is lost | `kanz.db` | What was not sent is lost. The machine is a main server with a new name, and `kanz connect` makes it a copy again |

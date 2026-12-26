@@ -141,7 +141,7 @@ fn spoil_where_nobody_looks(path: &Path) {
 type Loses = fn(&Path);
 
 /// The ways to lose a budget.
-const WAYS: [(&str, Loses); 4] = [
+const WAYS: [(&str, Loses); 5] = [
     ("damaged", |path| {
         let length = std::fs::metadata(path).unwrap().len();
         spoil(path, 0, usize::try_from(length).unwrap());
@@ -152,7 +152,17 @@ const WAYS: [(&str, Loses); 4] = [
         std::fs::remove_file(path).unwrap();
         drop(Store::open(path).unwrap());
     }),
+    ("damaged where only Kanz looks", |path| {
+        let word = "UPDATE changes SET search = CAST(x'ff41' AS TEXT) WHERE id = (SELECT max(id) FROM changes)";
+        let sql = Connection::open(path).unwrap();
+        assert_eq!(sql.execute(word, []).unwrap(), 1);
+    }),
 ];
+
+/// The store does not read there when it opens the file.
+fn is_seen_by_the_store(way: &str) -> bool {
+    way != WAYS[1].0 && way != WAYS[4].0
+}
 
 /// It gets another name, with all that was made on it, and no start after that touches it.
 #[test]
@@ -173,10 +183,32 @@ fn a_start_keeps_the_last_whole_budget() {
         let bytes = std::fs::read(&kept).unwrap();
         // Where nobody looks, the next start finds nothing wrong. The server reads all of it right after.
         for _ in 0..2 {
-            assert_eq!(copy.starts(), way == WAYS[1].0, "{way}");
+            assert_eq!(copy.starts(), !is_seen_by_the_store(way), "{way}");
         }
         assert_eq!(copy.names(), [KEPT], "{way}");
         assert!(std::fs::read(&kept).unwrap() == bytes, "{way}");
+    }
+}
+
+/// R2: an `offline.db` that this Kanz cannot start with is still the last one. An update leaves it with the format
+/// of the version before, since nobody opens it, and a bad letter leaves all the rest.
+#[test]
+fn a_start_keeps_one_that_this_kanz_cannot_read() {
+    for spoils in [
+        "ALTER TABLE changes RENAME COLUMN search TO words",
+        "UPDATE changes SET search = CAST(x'ff41' AS TEXT) WHERE id = (SELECT max(id) FROM changes)",
+    ] {
+        let copy = Copy::new();
+        let left = copy.file(OFFLINE_FILE);
+        Connection::open(&left)
+            .unwrap()
+            .execute_batch(spoils)
+            .unwrap();
+        assert!(!can_be_read(&left).unwrap(), "{spoils}");
+        WAYS[0].1(&copy.path());
+        assert!(!copy.starts(), "{spoils}");
+        assert_eq!(copy.names(), [KEPT], "{spoils}");
+        assert_eq!(copy.last_whole(), Some(copy.file(KEPT)), "{spoils}");
     }
 }
 
@@ -306,18 +338,19 @@ fn replacement<'a>(identity: &'a str, same_history: bool) -> Replacement<'a> {
 #[test]
 fn what_takes_the_place_of_a_lost_budget_takes_nothing_whole_with_it() {
     for (is_lost, same_history, names) in [
-        (true, false, vec![KEPT]),
-        (true, true, vec![]),
-        (false, false, vec![]),
-        (false, true, vec![]),
+        (Some(0), false, vec![KEPT]),
+        (Some(4), false, vec![KEPT]),
+        (Some(0), true, vec![]),
+        (None, false, vec![]),
+        (None, true, vec![]),
     ] {
-        let about = format!("lost: {is_lost}, the same history: {same_history}");
+        let about = format!("lost: {is_lost:?}, the same history: {same_history}");
         let copy = Copy::new();
         let path = copy.path();
         copy_file(&path, &new_file(&path)).unwrap();
         let machine = opens_to_replace(&copy);
-        if is_lost {
-            WAYS[0].1(&path);
+        if let Some(way) = is_lost {
+            WAYS[way].1(&path);
         }
         let budget = copy.budget();
         machine

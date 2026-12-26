@@ -7,7 +7,7 @@ use kanz_commands::queue::Found;
 use kanz_commands::{Caller, Door, Limit, Limits, Who};
 use kanz_core::{Id, Money};
 use kanz_ops::{Code, Problem};
-use kanz_store::{Numbers, REAL_NUMBERS_END, RowState};
+use kanz_store::{Numbers, REAL_NUMBERS_END, RowState, can_be_read};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -999,5 +999,53 @@ fn a_key_that_was_refused_is_free_again() {
         let times = |answer: &Value| two.times(answer["did"].as_str().unwrap());
         assert_eq!((times(&first), times(&again)), (0, 1), "{made_again_on}");
         two.are_the_same();
+    }
+}
+
+/// R2: SQLite finds nothing wrong with a page where one letter went bad, and Kanz cannot start with it.
+/// So the budget is lost, whoever looks: a start, one that leaves the `offline.db`, and whoever asks while it is
+/// served. The last whole budget is kept each time.
+#[test]
+fn a_budget_that_only_kanz_cannot_read_is_lost() {
+    for (what, spoils) in [
+        (
+            "a word of History",
+            "UPDATE changes SET search = CAST(x'ff41' AS TEXT) WHERE id = 20",
+        ),
+        (
+            "a title",
+            "UPDATE transactions SET title = CAST(x'ff41' AS TEXT) WHERE id = (SELECT min(id) FROM transactions)",
+        ),
+        (
+            "a month",
+            "UPDATE category_months SET month = '2026-1x' WHERE (category_id, month) = (SELECT category_id, month FROM category_months LIMIT 1)",
+        ),
+    ] {
+        for is_started_again in [true, false] {
+            let about = format!("{what}, started again: {is_started_again}");
+            let mut two = Two::new();
+            two.away();
+            two.makes("assign", json!({"category": "Groceries", "amount": 77}));
+            let spoiled = Connection::open(&two.path)
+                .unwrap()
+                .execute(spoils, [])
+                .unwrap();
+            assert_eq!(spoiled, 1, "{about}");
+            if is_started_again {
+                two.start_again();
+                assert!(!two.here().has_a_budget(), "{about}");
+            } else {
+                assert!(two.here().confirmed().has_lost_its_file(), "{about}");
+                let kept = two.here().lost().unwrap().unwrap().kept.unwrap();
+                assert_eq!(kept.file_name().unwrap(), "offline.db", "{about}");
+                two.back();
+            }
+            let lost = two.here().lost().unwrap().unwrap();
+            assert_eq!((lost.is_gone, lost.queued), (false, 1), "{about}");
+            let kept = lost.kept.expect(&about);
+            assert_ne!(kept.file_name().unwrap(), "offline.db", "{about}");
+            assert!(!kept.with_file_name("offline.db").exists(), "{about}");
+            assert!(can_be_read(&kept).unwrap(), "{about}");
+        }
     }
 }

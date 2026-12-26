@@ -74,11 +74,14 @@ numbers still mean the same once a history was replaced (R44). Until then every 
     says why.
   - **It goes only once all of `kanz.db` could be read.** When that one is damaged or gone, the `offline.db`
     is the last whole budget on this computer, and the main server may never answer again. So a start, a
-    download and a budget that takes the place of this one read `kanz.db` first. When it is lost they give the
+    download and a budget that takes the place of this one read `kanz.db` first: each page, and then all that a
+    start reads. SQLite finds nothing wrong with a page where one letter went bad, and Kanz cannot start with
+    it. Whoever asks whether a budget is lost gets this one answer (R4). When it is lost they give the
     `offline.db` the name `offline-<day>-<seconds>.db`, in the same folder. Its log is in it and it is on the
     disk before that, since a name can change at once and two cannot. No later start, connect or restore
     touches the file with that name. It has temporary numbers, so it is no backup: it is in no list of them,
-    and `restore` refuses it (R5). An `offline.db` that cannot be read either is removed.
+    and `restore` refuses it (R5). An `offline.db` with damaged pages is removed. Only its pages count: after an
+    update it still has the format of the version before.
   - When this fails, as on a full disk, the `offline.db` stays where it is and the next start looks again. So
     it does when the disk gives no answer for `kanz.db`, which says nothing of what is in that file.
   - Where another `offline.db` is made while there is one, all of `kanz.db` is read first too. One that lacks
@@ -143,8 +146,8 @@ numbers still mean the same once a history was replaced (R44). Until then every 
   waits for this file. On the large sample copying it takes 56 ms and opening it as the budget about
   150 ms, and `check` would add 360 ms.
 - A `kanz.db` that is missing or cannot be read on a copy is downloaded again, whichever part of it is
-  damaged: a copy starts without it. A main server says what is wrong and does not start, since nobody
-  else has its budget. Until the file is here the server of a copy
+  damaged (R2 has what is read): a copy starts without it. A main server says what is wrong and does not
+  start, since nobody else has its budget. Until the file is here the server of a copy
   answers 503 with the code `no_budget`, and takes no change, since nothing could be checked or
   shown. The queue stays, and whoever asks again for a change that is in it is answered (R12). A file of
   another budget that somebody put there counts as missing. A read that failed does not, since the file

@@ -97,9 +97,9 @@ version.
 **`offline.db`** is in `src/offline.rs`. `Store::go_offline` copies the budget with what is in its log, and gives a
 `Store` for the copy that nobody waits for: it is not brought to the disk, since no change is only in it. It asks
 for the room first, and an older one goes only once all of `kanz.db` could be read. `leave_offline` decides
-about one that nobody has open any more: it reads all of `kanz.db`, and removes the `offline.db` or keeps it as
-`offline-<day>-<seconds>.db`, the last whole budget of this computer (R2). A start and `Machine::replace` do
-that too, before anything takes the place of the budget. `last_whole` finds it again, for a person.
+about one that nobody has open any more: it reads all of `kanz.db` with `can_be_read`, the pages and what a
+start needs of them, and removes the `offline.db` or keeps it as `offline-<day>-<seconds>.db`, the last whole
+budget of this computer (R2). A start and `Machine::replace` do that too, before anything takes the place of the budget. `last_whole` finds it again, for a person.
 
 What is made in an `offline.db` gets numbers from ranges of its own. `src/numbers.rs` has these, and
 `Machine::given`, `give_to_a_file` and `queue_with` note in `queue.db` which ones each change had. When the

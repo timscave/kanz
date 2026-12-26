@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::machine::{beside, is_free, remove_whole};
 use crate::numbers::Kept;
+use crate::readable::has_whole_pages;
 use crate::room::has_room;
 use crate::schema::{self, copy_unsaved, in_one_file, on_the_disk, open_reader};
 use crate::sending::SPARE;
@@ -62,7 +63,7 @@ pub(crate) fn keep_offline(path: &Path, when: &str) -> Result<()> {
     if !left.exists() {
         return Ok(());
     }
-    if !can_be_read(&left)? {
+    if !has_whole_pages(&left)? {
         // It is as damaged as the other one, and nobody trusts it (R2).
         return remove_whole(&left);
     }

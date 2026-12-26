@@ -2115,7 +2115,7 @@ a person runs it.
 | `t19` | The connection is cut again while the queue is being sent, in three ways: the rest stays queued, in its order, and a new change goes behind it |
 | `t20` | Conflicts are settled on the copy: in the page, by command, over MCP and at the API, both ways, connected and with the main server away. Every door has the same list. Also another mind, an old list, and somebody who was quicker. An assistant adds and undoes as the app does |
 | `t21` | The same on a main server: a copy that left with its conflicts |
-| `t22` | Conflicts that cannot be kept as they are: deleted there, a name that is taken, and what waited when a backup was restored |
+| `t22` | Conflicts that cannot be kept as they are: deleted there, and a name that is taken. And what a backup took away on the main server, with what was made on it here |
 | `t23` | The main server is lost for good with a change on its way to it, `kanz promote` on the copy, and the old one that comes back and becomes a copy |
 | `t24` | The same, when that change had arrived, and the new main server finds the old one by itself within five minutes |
 

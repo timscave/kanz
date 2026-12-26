@@ -399,6 +399,8 @@ pub(crate) fn answer(value: &Value) -> String {
     if value["sync"]["role"].is_string() {
         let mut done = value.clone();
         let sync = done["sync"].take();
+        // The sentence says it.
+        done["only_here"].take();
         return answer(&done) + &synced(&sync);
     }
     let mut out = String::new();
@@ -467,7 +469,9 @@ mod tests {
         });
         let rest = "Main server  http://100.64.0.10:4765\nLast synced  today at 09:12\n";
         assert_eq!(answer(&sync), format!("Up to date\n{rest}"));
-        let connected = json!({"did": "Connected", "kept": "/backups/old.db", "sync": sync});
+        let connected = json!({
+            "did": "Connected", "kept": "/backups/old.db", "only_here": 2, "sync": sync,
+        });
         assert_eq!(
             answer(&connected),
             format!("Connected\nKept  /backups/old.db\nUp to date\n{rest}")

@@ -219,9 +219,9 @@ $ kanz connect laptop.kanz
 Connected to the main server at http://100.64.0.10:4765. This computer has a copy of its budget. 2 changes that only this computer had are under Conflicts.
 Kept  /home/you/.local/share/kanz/backups/replaced-2026-12-15-1797325920.db
 Up to date
-Conflicts    2
 Main server  http://100.64.0.10:4765
 Last synced  today at 09:12
+Conflicts    2
 ```
 
 Choose about each in [the list](#when-both-changed-the-same-thing): `mine` makes the change in the budget that both
@@ -375,9 +375,9 @@ no more. What you change there meanwhile waits. Have it follow again like this:
    Connected to the main server at http://100.64.0.10:4765. This computer has a copy of its budget. 3 changes that only this computer had are under Conflicts.
    Kept  /home/you/.local/share/kanz/backups/replaced-2026-12-15-1797325980.db
    Up to date
-   Conflicts    3
    Main server  http://100.64.0.10:4765
    Last synced  today at 09:13
+   Conflicts    3
    ```
 
 3. Delete the file on both computers, and look at [the list](#when-both-changed-the-same-thing).

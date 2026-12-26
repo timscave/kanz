@@ -369,12 +369,31 @@ impl Place {
     }
 
     /// Puts the last changes into the file when some are only in the log, and waits for nobody. A copy of the
-    /// file from before is known by what it does not have, and one that is made from now on has them.
-    pub(crate) fn puts_in_what_waits(&self, connection: &Connection) {
+    /// file from before is known by what it does not have, and one that is made from now on has them. `version`
+    /// is the last one, which the file has after that.
+    pub(crate) fn puts_in_what_waits(&self, connection: &Connection, version: u64) {
         if self.left().is_ahead {
-            // What stays in the log is put in later. Nothing is lost when the disk is full.
-            let put_in = self.puts_in(|| put_the_log_in(connection));
-            self.left().is_ahead = !matches!(put_in, Some(Ok(true)));
+            self.puts_in_all(version, || put_the_log_in(connection));
+        }
+    }
+
+    /// `put` says whether nothing is left to put in. What stays in the log is put in later, and nothing is lost
+    /// when the disk is full.
+    fn puts_in_all(&self, version: u64, put: impl FnOnce() -> Result<bool>) {
+        let before = self.left().file;
+        let is_all = matches!(self.puts_in(put), Some(Ok(true)));
+        let mut left = self.left();
+        left.is_ahead = !is_all;
+        let has = |alone: &Alone| alone.last.as_ref().map_or(0, |last| last.version);
+        if is_all
+            && left
+                .alone
+                .as_ref()
+                .is_some_and(|alone| has(alone) != version)
+        {
+            // Somebody wrote there right after that. So it is not as it was left here.
+            left.file = before;
+            left.alone = None;
         }
     }
 
@@ -609,7 +628,7 @@ mod tests {
     use rusqlite::Connection;
 
     use super::*;
-    use crate::{Store, copy_file, open_reader, schema};
+    use crate::{Act, Area, Entry, Store, copy_file, open_reader, schema};
 
     fn reads(path: &Path) -> Connection {
         let reader = open_reader(path).unwrap();
@@ -704,6 +723,36 @@ mod tests {
         assert_eq!(put_in, Some(()));
         assert_eq!(store.place().look(), Found::Another);
         assert!(store.set_replaced(2).is_err());
+    }
+
+    /// Its time is not looked at before that, so only what is in it can tell.
+    #[test]
+    fn an_older_file_that_comes_right_after_the_log_is_noticed() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("kanz.db");
+        let mut store = Store::open(&path).unwrap();
+        let older = fs::read(&path).unwrap();
+        let entry = Entry {
+            operation: "test".into(),
+            area: Area::Budget,
+            did: "Nothing".into(),
+            reason: None,
+            automatic: false,
+            door: "app".into(),
+        };
+        store
+            .commit(&entry, &Act::default(), Vec::new(), None)
+            .unwrap();
+        let version = store.budget().version;
+        store.place().puts_in_all(version, || {
+            let is_all = put_the_log_in(&store.connection)?;
+            fs::write(&path, &older)?;
+            Ok(is_all)
+        });
+        assert_eq!(store.place().look(), Found::Written);
+        assert!(store.leave("today").unwrap().is_some());
+        drop(store);
+        assert!(fs::read(&path).unwrap() == older);
     }
 
     /// The disk does not answer right after the log was put into the file, so nobody knows how the file was

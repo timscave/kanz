@@ -460,7 +460,8 @@ impl Store {
     /// Puts the last changes into the file, when nobody asks for anything. A write does so only when the log is
     /// long, since that would make it slower.
     pub fn puts_the_log_in(&self) {
-        self.place.puts_in_what_waits(&self.connection);
+        self.place
+            .puts_in_what_waits(&self.connection, self.budget.version);
     }
 
     /// Whether a file has this very budget and adds up. It is read by a connection of its own: what this one

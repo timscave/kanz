@@ -175,7 +175,8 @@ sent, and what this file says of conflicts is built as far as this:
     raises the count, so that the copies take the older budget (R42).
   - *What is not noticed.* A commit is written to `kanz.db-wal`. That is put into `kanz.db` within 2 seconds,
     or once it has 1000 pages, right after a look. A `cp` that begins and ends while it is put there is taken
-    for what Kanz writes. That is a few milliseconds each time, and once more when Kanz stops. A `cp` makes the file
+    for what Kanz writes. That is a few milliseconds each time, and once more when Kanz stops. An older file that
+    comes right after that is known by its version. A `cp` makes the file
     empty first. A read in that very moment ends the program with SIGBUS, since the file is mapped, and a
     `kanz.db-wal` that is left then is of another file.
     An older file with the very bytes that `kanz.db` has now cannot be told from a touch. It lacks only what

@@ -339,7 +339,7 @@ fn a_change_goes_to_another_history_only_as_what_it_was() {
                 one.input = r#"{"transaction":3999}"#.to_owned();
             }
             let id = machine.queue(&one).unwrap();
-            if key == "m/sent" {
+            if key == "m/sent" || key == "m/over" {
                 machine.mark_sent(id).unwrap();
             }
         }
@@ -380,7 +380,12 @@ fn a_change_goes_to_another_history_only_as_what_it_was() {
 fn a_change_that_waited_for_a_later_version_is_not_for_another_history() {
     let folder = Folder::new();
     let (machine, _) = folder.open();
-    machine.queue(&change("m/one")).unwrap();
+    let one = Queued {
+        // Nobody ever gave this number.
+        input: r#"{"transaction":3999}"#.to_owned(),
+        ..change("m/one")
+    };
+    machine.queue(&one).unwrap();
     let told = Told {
         unreadable: "{}",
         readable_again: "{}",

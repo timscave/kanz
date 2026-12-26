@@ -486,6 +486,9 @@ fn another_history_undoes_the_pairs() {
     machine
         .give_to_a_file(FIRST.version, 849, &[], FIRST)
         .unwrap();
+    let budget = folder.file("kanz.db");
+    let backup = folder.file("backup.db");
+    copy_file(&budget, &backup).unwrap();
     let one = spent(store.next_id(), account, category, 5);
     let there = make(&mut store, vec![Change::new(one)]);
     machine
@@ -495,10 +498,9 @@ fn another_history_undoes_the_pairs() {
     let identity = store.identity().to_owned();
     drop((machine, store));
 
-    let budget = folder.file("kanz.db");
     let (machine, here) = open_to_replace(&budget, WHEN).unwrap();
     drop(here);
-    copy_file(&budget, &new_file(&budget)).unwrap();
+    copy_file(&backup, &new_file(&budget)).unwrap();
     let by = Replacement {
         identity: &identity,
         replaced: 1,

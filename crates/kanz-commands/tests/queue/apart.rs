@@ -100,14 +100,10 @@ fn made(answer: &Value) -> Id {
     answer["record"].as_i64().expect("it made a record")
 }
 
-/// The name of a transaction at the main server.
+/// The title of a transaction, by its number.
 fn named(of: &Commands, transaction: Id) -> String {
-    let find = json!({"transaction": transaction});
-    let found = of.call("get_transaction", find, kanz_commands::Caller::OWNER);
-    found.map_or_else(
-        |problem| problem.message,
-        |found| found["title"].as_str().unwrap_or_default().to_owned(),
-    )
+    let found = kanz_store::transaction(of.store().connection(), transaction);
+    found.unwrap().map_or_else(String::new, |found| found.title)
 }
 
 /// Each change that only the old main server had is in the list with what it needs, and both choices do what
@@ -166,7 +162,7 @@ fn what_only_the_old_main_server_had_is_kept_for_a_person() {
 fn what_needs_another_one_comes_with_it() {
     let mut two = Two::new();
     two.goes_its_own_way();
-    let add = json!({"action": "add", "kind": "category", "name": "Sports", "group": "Everyday"});
+    let add = json!({"action": "add", "what": "category", "name": "Sports", "group": "Everyday"});
     two.makes("manage_setup", add);
     two.makes("assign", json!({"category": "Sports", "amount": 40}));
     two.makes(
@@ -181,7 +177,7 @@ fn what_needs_another_one_comes_with_it() {
     for name in ["One", "Two", "Three"] {
         two.there("add_transaction", spends(name, 1));
     }
-    let add = json!({"action": "add", "kind": "category", "name": "Music", "group": "Everyday"});
+    let add = json!({"action": "add", "what": "category", "name": "Painting", "group": "Everyday"});
     two.there("manage_setup", add);
 
     two.comes_back();
@@ -193,7 +189,7 @@ fn what_needs_another_one_comes_with_it() {
         two.keeps_mine(one.conflict);
     }
     assert_eq!(two.assigned("Sports"), 40_000);
-    assert_eq!(two.assigned("Music"), 0);
+    assert_eq!(two.assigned("Painting"), 0);
     let before = two.assigned("Fuel");
     two.keeps_mine(fuel.conflict);
     two.keeps_mine(fuel.with[0].conflict);
@@ -395,10 +391,10 @@ fn without_a_file_only_what_was_made_here_is_known() {
     two.done("assign", json!({"category": "Fuel", "add": 7}));
     let saved = two.here().machine().queued(1).unwrap().unwrap();
     two.away();
-    let add = json!({"action": "add", "kind": "group", "name": "Hobbies"});
+    let add = json!({"action": "add", "what": "group", "name": "Hobbies"});
     let group = two.adds("manage_setup", add);
     let more = two.adds("assign", json!({"category": "Fuel", "add": 5}));
-    let add = json!({"action": "add", "kind": "category", "name": "Chess", "group": "Hobbies"});
+    let add = json!({"action": "add", "what": "category", "name": "Chess", "group": "Hobbies"});
     let chess = two.adds("manage_setup", add);
     two.back();
     two.restores(&backup);

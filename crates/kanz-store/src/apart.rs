@@ -80,7 +80,8 @@ struct Later {
     /// `old/<stamp>` for what has none: what the budget did by itself, and what is older than the keys of
     /// every write.
     key: String,
-    /// The version it has in the file that comes.
+    /// The version it has here, and in the file that comes.
+    version: u64,
     there: Option<u64>,
     /// What it did, when nobody else has it and a person has to say whether it is wanted.
     only_here: Option<Did>,
@@ -244,6 +245,7 @@ impl Apart {
             let is_wanted = there.is_none() && !by_itself && !is_a_backup;
             apart.later.push(Later {
                 key: key.unwrap_or_else(|| format!("old/{stamp}")),
+                version,
                 there,
                 only_here: (is_wanted.then(|| Did::read(here, first, version))).transpose()?,
             });
@@ -464,7 +466,12 @@ pub(crate) fn goes_apart(
             changes.write_what_was_saved(row, common, is_a_backup)?;
         }
     }
-    changes.write_only_here(&only_here)?;
+    let written = changes.write_only_here(&only_here)?;
+    if judged == Judged::ByTheFile {
+        for row in rows.iter().filter(|row| row.version.is_none()) {
+            knows(queue, row.id, row.did.based_on, &written)?;
+        }
+    }
     let Changes {
         taking: Taking { next, given, .. },
         out,
@@ -475,6 +482,22 @@ pub(crate) fn goes_apart(
     }
     write_next(queue, next)?;
     take_out(queue, &out, &|row| inputs.uses(row))
+}
+
+/// Notes which of the rows that were just written were in the budget here as a change was made on its version
+/// `based_on`. `written` has the number of each, and the version that it had here.
+fn knows(queue: &Connection, id: Id, based_on: u64, written: &[(Id, u64)]) -> Result<()> {
+    let known = written
+        .iter()
+        .take_while(|(_, version)| *version <= based_on);
+    let (Some((first, _)), Some((last, _))) = (written.first(), known.last()) else {
+        return Ok(());
+    };
+    let knew = serde_json::Value::from(vec![*first, *last]).to_string();
+    queue
+        .prepare_cached("UPDATE queue SET knew = ?2 WHERE id = ?1")?
+        .execute(params![id, knew])?;
+    Ok(())
 }
 
 /// Those of the numbers that are not noted yet. Writing one again would undo its pair.
@@ -503,6 +526,8 @@ fn next_numbers(queue: &Connection) -> Result<Numbers> {
 /// A change that only the file here has, as its row is going to be.
 struct NewRow {
     key: String,
+    /// The version it had here.
+    version: u64,
     /// The number of the row that this machine has for it already, from when it was a copy.
     row: Option<Id>,
     why: Why,
@@ -556,7 +581,7 @@ impl Changes<'_> {
                 continue;
             }
             let row = row.map(|(id, _, based_on)| (id, based_on));
-            all.push(self.new_row(apart, &one.key, did, row)?);
+            all.push(self.new_row(apart, one, did, row)?);
         }
         Ok(all)
     }
@@ -565,10 +590,11 @@ impl Changes<'_> {
     fn new_row(
         &mut self,
         apart: &Apart,
-        key: &str,
+        one: &Later,
         did: &Did,
         row: Option<(Id, u64)>,
     ) -> Result<NewRow> {
+        let key = one.key.as_str();
         let is_new = did.head.kind == ApplicationKind::Do;
         // Whatever it made can be named by a later one.
         for (entity, place, id) in made(&did.changes) {
@@ -592,6 +618,7 @@ impl Changes<'_> {
         let asked = did.asked.as_ref();
         let mut new = NewRow {
             key: key.to_owned(),
+            version: one.version,
             row: row.map(|(id, _)| id),
             why: Why::Unreadable,
             format: asked.map_or(0, |asked| asked.format),
@@ -725,9 +752,10 @@ impl Changes<'_> {
     /// Writes those that only the file here has, before all that waits: they were in the budget here before
     /// that. Nobody else has them, so a person says whether they are wanted.
     ///
-    /// What was in front of whoever made one that has no row yet was never noted. So its place says nothing
-    /// about that: see [`QueueRow::was_made_with`].
-    fn write_only_here(&mut self, all: &[NewRow]) -> Result<()> {
+    /// Answers with the new rows, each with the version that it had here. One had those before it in front of
+    /// whoever made it. Its place says nothing about what else was: see [`QueueRow::was_made_with`].
+    fn write_only_here(&mut self, all: &[NewRow]) -> Result<Vec<(Id, u64)>> {
+        let mut written = Vec::new();
         let sql = self.taking.queue;
         let first = "SELECT min(coalesce(min(position), 1), 1) FROM queue";
         let first: i64 = sql.query_row(first, [], |row| row.get(0))?;
@@ -762,12 +790,15 @@ impl Changes<'_> {
                      dropped_with = '[]', ended = NULL, for_its_format = 0, was_sent = 0",
             )?
             .execute(values)?;
-            let id = match one.row {
-                Some(id) => id,
-                None => sql.last_insert_rowid(),
-            };
+            let new = sql.last_insert_rowid();
+            let id = one.row.unwrap_or(new);
+            // The ones that are written now have one number after the other, and are in order.
+            knows(sql, id, one.version, &written)?;
+            if one.row.is_none() {
+                written.push((id, one.version));
+            }
             self.out.insert(id);
         }
-        Ok(())
+        Ok(written)
     }
 }

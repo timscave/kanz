@@ -13,12 +13,12 @@
 use std::collections::BTreeMap;
 
 use kanz_core::{Budget, Change, Date, Entity, Id, Snapshot};
-use kanz_ops::{Context, LaterChange, Problem, history};
+use kanz_ops::{Context, LaterChange, PROVISIONAL, Problem, history, made};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::at_hand::{AtHand, Known};
-use crate::plan::{No, Planned, WriteResult, made, plan};
+use crate::plan::{No, Planned, WriteResult, plan};
 use crate::{Answer, Call};
 
 /// What the server gives to start from.
@@ -117,8 +117,8 @@ struct Arrived {
     next: Option<Next>,
 }
 
-/// Predicted records are far below zero, where no amount and no other number is.
-const PREDICTED: Id = -4_000_000_000_000;
+/// Predicted records are far below zero, where no other number of an input is.
+const PREDICTED: Id = PROVISIONAL;
 /// The most records one write makes of a kind, times the kinds there are.
 const APART: Id = 100_000;
 const HIGHEST_PREDICTED: Id = -1_000_000_000_000;

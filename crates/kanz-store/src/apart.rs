@@ -97,15 +97,18 @@ struct Did {
     takes_back: Vec<Change>,
 }
 
+/// The moment that somebody made a change, and the day it was then.
+fn made_when(sql: &Connection, version: u64) -> Result<(i64, String)> {
+    let says = "SELECT coalesce(made_at, at), coalesce(made_on, date(at, 'unixepoch'))
+         FROM applications WHERE version = ?1";
+    let when = |row: &Row<'_>| Ok((row.get(0)?, row.get(1)?));
+    Ok(sql.query_row(says, [number(version)], when)?)
+}
+
 impl Did {
     fn read(sql: &Connection, first: u64, version: u64) -> Result<Self> {
         let head = log::application(sql, version)?;
-        let (made_at, made_on) = sql.query_row(
-            "SELECT coalesce(made_at, at), coalesce(made_on, date(at, 'unixepoch'))
-             FROM applications WHERE version = ?1",
-            [number(version)],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        let (made_at, made_on) = made_when(sql, version)?;
         let mut changes = Vec::new();
         for version in first..=version {
             changes.extend(log::rows(sql, version)?);
@@ -466,11 +469,19 @@ pub(crate) fn goes_apart(
             changes.write_what_was_saved(row, common, is_a_backup)?;
         }
     }
-    let written = changes.write_only_here(&only_here)?;
+    let mut after = changes.write_only_here(&only_here)?;
+    if let Some(apart) = apart {
+        // The first version that nobody here has to know anything about.
+        let last = rows.iter().filter(|row| row.version.is_none());
+        let last = last.map(|row| row.did.based_on + 1);
+        let last = last.chain(only_here.iter().map(|one| one.version)).max();
+        after.extend(changes.write_what_both_have(apart, last.unwrap_or(0))?);
+    }
     // Each was compared with all that was before it as it was saved (R26).
-    for (at, (id, _)) in written.iter().enumerate() {
-        let before = written[..at].iter().map(|(id, _)| *id).collect();
-        knows(queue, *id, &[], before)?;
+    for one in &only_here {
+        let id = changes.id_of(&one.key)?;
+        let before = after.iter().filter(|(_, version)| *version < one.version);
+        knows(queue, id, &[], before.map(|(id, _)| *id).collect())?;
     }
     if judged == Judged::ByTheFile {
         let rows_of: BTreeMap<_, _> = rows.iter().map(|row| (row.id, row)).collect();
@@ -479,7 +490,7 @@ pub(crate) fn goes_apart(
                 let own = rows_of.get(id);
                 *version <= row.did.based_on || own.is_some_and(|own| row.was_made_with(own))
             };
-            let knew = written.iter().filter(|one| was_there(one));
+            let knew = after.iter().filter(|one| was_there(one));
             knows(queue, row.id, &row.knew, knew.map(|(id, _)| *id).collect())?;
         }
     }
@@ -495,7 +506,8 @@ pub(crate) fn goes_apart(
     take_out(queue, &out, &|row| inputs.uses(row))
 }
 
-/// Notes the rows that were in front of whoever made a change, among those that went out of the budget now.
+/// Notes the rows that were in front of whoever made a change, among those of what was made here after the last
+/// common version.
 fn knows(queue: &Connection, id: Id, had: &[(Id, Id)], knew: BTreeSet<Id>) -> Result<()> {
     let mut runs: Vec<(Id, Id)> = Vec::new();
     for one in knew {
@@ -739,7 +751,9 @@ impl Changes<'_> {
     ) -> Result<()> {
         let sql = self.taking.queue;
         if let Some(version) = version_of(self.taking.there, &row.key)? {
-            sql.prepare_cached("UPDATE queue SET version = ?2 WHERE id = ?1")?
+            // Another machine brought it there, perhaps over something that nobody here has seen. So it covers
+            // nothing (R14, R25).
+            sql.prepare_cached("UPDATE queue SET state = 'dropped', version = ?2 WHERE id = ?1")?
                 .execute(params![row.id, number(version)])?;
             return pair(sql, self.taking.there, &row.key, version);
         }
@@ -762,6 +776,47 @@ impl Changes<'_> {
             number(common),
         ])?;
         Ok(())
+    }
+
+    fn id_of(&self, key: &str) -> Result<Id> {
+        let id = "SELECT id FROM queue WHERE key = ?1";
+        let mut id_of = self.taking.queue.prepare_cached(id)?;
+        Ok(id_of.query_row([key], |row| row.get(0))?)
+    }
+
+    /// Writes rows for what both files have after the last common version, up to the version `last` here, where
+    /// this machine has none. Another machine brought it to the other one (R14). Whoever made something here
+    /// after it had it in front of them. Answers with the number of each and the version that it had here.
+    fn write_what_both_have(&mut self, apart: &Apart, last: u64) -> Result<Vec<(Id, u64)>> {
+        let sql = self.taking.queue;
+        let mut written = Vec::new();
+        for one in apart.later.iter().filter(|one| one.version < last) {
+            let Some(version) = one.there else { continue };
+            let there = log::application(self.taking.there, version)?;
+            let (made_at, made_on) = made_when(self.taking.there, version)?;
+            // It comes into the budget here now, so its place is behind all others.
+            sql.prepare_cached(
+                "INSERT INTO queue (key, position, seen, format, operation, request, based_on, did, touches,
+                     state, version, ended, made_at, made_on, door)
+                 VALUES (?1, (SELECT max(coalesce(max(position), 0), 0) + 1 FROM queue), 0, 0, ?2, ?3, ?4,
+                     ?5, '[]', 'dropped', ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT (key) DO NOTHING",
+            )?
+            .execute(params![
+                one.key,
+                there.change.operation,
+                there.request.unwrap_or_default(),
+                number(apart.common),
+                there.change.did,
+                number(version),
+                self.at,
+                made_at,
+                made_on,
+                there.change.door,
+            ])?;
+            written.push((self.id_of(&one.key)?, one.version));
+        }
+        Ok(written)
     }
 
     /// Writes those that only the file here has, before all that waits: they were in the budget here before

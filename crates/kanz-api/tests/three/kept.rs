@@ -428,3 +428,15 @@ fn what_was_made_on_a_replaced_history_is_not_sent_on_an_older_file() {
         way(Way::Open),
     ]);
 }
+
+/// R25, R44: a copy was further than a restored backup, and a change that waits there was made on what the backup
+/// took away. Whoever keeps that is not asked about the other one.
+#[test]
+fn what_waits_on_what_a_backup_took_away_goes_with_it() {
+    holds(vec![
+        write(1, "edit_transaction", &[0, 246, 0, 0, 0, 0, 247], None),
+        restore(MAIN),
+        write(1, "set_loan", &[], None),
+        write(2, "edit_transaction", &[0, 1, 1], None),
+    ]);
+}

@@ -304,6 +304,56 @@ fn what_waits_while_a_backup_is_restored_is_sent() {
     two.are_the_same();
 }
 
+/// R14, R25: another machine brought the change back first. Whoever made a later one here had it in front of them,
+/// and is not asked. What that machine put it over is something that nobody here has seen.
+#[test]
+fn what_another_machine_brought_back_first_was_known_here() {
+    for is_put_over_another in [false, true] {
+        let mut two = Two::new();
+        let taxi = two.transaction("Taxi");
+        let backup = two.backs_up();
+        let cab = two.done("edit_transaction", title(taxi, "Cab"));
+        assert_eq!(cab["queued"], Value::Null);
+        two.away();
+        let own = two.adds(
+            "edit_transaction",
+            json!({"transaction": taxi, "amount": 48}),
+        );
+        let key = two.here().machine().queued(1).unwrap().unwrap().key;
+        two.back();
+        two.restores(&backup);
+        if is_put_over_another {
+            two.there("edit_transaction", title(taxi, "Minicab"));
+        }
+        // The other copy sends it with the key that it has everywhere.
+        let mut again = title(taxi, "Cab");
+        let version = two.there.budget().version;
+        for (field, value) in [
+            ("idempotency_key", json!(key)),
+            ("based_on", json!(version)),
+            ("made_at", json!(NOW)),
+            ("made_on", json!("2026-12-15")),
+        ] {
+            again[field] = value;
+        }
+        let device = kanz_commands::Caller {
+            door: kanz_commands::Door::App,
+            who: kanz_commands::Who::Device(crate::LAPTOP),
+        };
+        two.there.call("edit_transaction", again, device).unwrap();
+        two.comes_back();
+        two.sends_all();
+        if is_put_over_another {
+            assert_eq!(two.is(own), (RowState::Conflict, Some(Why::Changed)));
+            let [one] = <[Conflict; 1]>::try_from(two.list()).unwrap();
+            assert_eq!(did(&one.theirs).len(), 1, "{one:?}");
+            assert!(did(&one.theirs)[0].contains("Minicab"), "{one:?}");
+        } else {
+            assert_eq!(two.row(own).state, RowState::Saved, "{:?}", two.list());
+        }
+    }
+}
+
 /// R45: the machine that restores it says nothing of what is gone, and that never comes back by itself.
 #[test]
 fn a_restored_backup_brings_nothing_back_by_itself() {
@@ -409,6 +459,12 @@ fn without_a_file_only_what_was_made_here_is_known() {
     assert_eq!(two.is(more), (RowState::Conflict, Some(Why::Unreadable)));
     let [one, other] = <[Conflict; 2]>::try_from(two.list()).unwrap();
     assert!(one.choices == [Keep::Theirs] && other.choices == [Keep::Theirs]);
+    // What cannot be made again can be taken off the list.
+    for one in [&one, &other] {
+        two.keeps_theirs(one.conflict);
+        assert!(two.settles(one.conflict, Keep::Mine, None).is_err());
+    }
+    assert_eq!(two.list(), []);
     for id in [group, chess] {
         let row = two.row(id);
         assert_eq!((row.state, row.did.based_on), (RowState::Queued, 0));

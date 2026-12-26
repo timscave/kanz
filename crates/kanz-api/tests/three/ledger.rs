@@ -466,7 +466,7 @@ impl Ledger {
             asked.is_made_by_no_other()?;
             if let Some(one) = one {
                 asked.keeps_its_day(one, &self.heard_days, end.log)?;
-                asked.is_of_its_history(end)?;
+                asked.is_of_its_history(self.noted.fronts.get(&asked.full), end)?;
                 let which = (end.budget.clone(), asked.full.clone());
                 let was_gone = self.was_gone.contains(&which);
                 let counts_as = |maker: &Maker| self.counts_as(maker, end.log);
@@ -763,10 +763,14 @@ impl Asked {
     }
 
     /// R49: a form of another history makes nothing, not even what only adds.
-    fn is_of_its_history(&self, end: &Final<'_>) -> Result<(), Failure> {
+    ///
+    /// One that went to a queue on that budget waits there, also when another history takes its place (R44).
+    fn is_of_its_history(&self, front: Option<&Front>, end: &Final<'_>) -> Result<(), Failure> {
         let history = self.look.opened.split('-').next();
         let is_fine = |one: &Sent| Some(&*one.history) == history;
-        if self.says_it && !self.sent.iter().any(is_fine) {
+        let waited_there =
+            front.is_some_and(|front| front.is_kept || front.stamps.starts_with(&self.look.stamps));
+        if self.says_it && !self.sent.iter().any(is_fine) && !waited_there {
             let what = format!(
                 "{self} was made in the budget of {}. Its maker had another one in front of them",
                 NAMES[end.who]

@@ -353,7 +353,10 @@ impl Machine {
                 }
                 write(all, &row)
             };
-            let first = not_over(all, id)?;
+            // One whose input is gone can only be left out.
+            let which = "WHERE id = ?1 AND version IS NULL";
+            let first = read_one(all, which, params![id])?
+                .ok_or_else(|| StoreError::Unreadable("no such change".to_owned()))?;
             if first.state != RowState::Conflict {
                 return Ok(0);
             }

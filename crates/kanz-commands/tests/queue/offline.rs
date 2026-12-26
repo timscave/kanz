@@ -4,7 +4,7 @@
 use std::sync::{Arc, Barrier};
 
 use kanz_commands::conflicts::Reason;
-use kanz_commands::queue::{Found, Main, Next};
+use kanz_commands::queue::{Found, Main, Next, answer_without_a_budget};
 use kanz_commands::{Caller, Commands, Door, Limit, Limits, Who};
 use kanz_core::{Id, Money};
 use kanz_ops::{Code, Problem};
@@ -437,6 +437,36 @@ impl Two {
             .unwrap_err()
             .code
     }
+}
+
+/// R12: no budget here can be opened, and the queue says what became of a change. When another main server is
+/// followed since, the queue left with the budget from before, and nothing here knows of the change.
+#[test]
+fn a_change_is_answered_without_a_budget() {
+    let (two, other) = (Two::new(), Two::new());
+    let id = two.queued(&two.asks("assign", json!({"category": "Groceries", "add": 5})));
+    let answer = |of: &Two| {
+        let failed = Problem::new(Code::Internal, "The budget cannot be opened.");
+        answer_without_a_budget(&of.path, id, 7, failed)
+    };
+    let queued = answer(&two).unwrap().value;
+    assert_eq!(
+        (&queued["queued"], &queued["change"]),
+        (&json!(true), &Value::Null)
+    );
+
+    let next = |of: &Two| answer(of).err().and_then(|refused| refused.next).unwrap();
+    assert_eq!(
+        next(&other),
+        "Your change may have gone with the budget that was here before. Look on its main server before you \
+         make it again."
+    );
+    let queue = Connection::open(two.path.with_file_name("queue.db")).unwrap();
+    queue.execute("UPDATE queue SET effect = 'x'", []).unwrap();
+    assert_eq!(
+        next(&two),
+        "Your change is kept on this computer. Look at the budget before you make it again."
+    );
 }
 
 /// R33: loans look right, and nothing in the queue is about interest that the main server does not have.

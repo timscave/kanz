@@ -905,7 +905,9 @@ finds what only it has.
 
   Once it is there, nothing that is wrong with a budget file here is an error of the change. Its caller is
   told `queued`, without a number when no file here has one, and the file is made again. When no budget can be
-  opened at all the answer is made of `queue.db` alone, in the same form. Whoever asks again
+  opened at all the answer is made of `queue.db` alone, in the same form. When the queue left with its budget
+  meanwhile, as by a join with another main server, nobody here knows what became of the change. Then its
+  caller is told the error, and to look on the main server from before. Whoever asks again
   with its key is told the same, also when the main server has the change by then, or when the copy is
   without its budget. A machine refuses a change for its own files, or begins it again on another one, only
   when nothing of it is in the queue. Otherwise it would be made twice.

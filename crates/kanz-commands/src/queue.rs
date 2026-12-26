@@ -187,15 +187,25 @@ pub(crate) fn only_queued(did: &Did, version: u64) -> Result<WriteResult, Proble
 /// The answer to a change that is in the queue beside the budget at `path`, when `failed` keeps everybody from
 /// that budget. Its caller is never told of that alone: whoever hears that it went wrong makes the change
 /// once more (R12). One that the main server has by now counts as queued, as for any budget that is lost.
+///
+/// Without a row the queue left with its budget, as when another main server is followed since. The change may
+/// have been made by the one before.
 pub fn answer_without_a_budget(
     path: &Path,
     id: Id,
     version: u64,
     failed: Problem,
 ) -> Result<Answered, Problem> {
-    let row = row_beside(path, id).ok().flatten();
+    let row = row_beside(path, id);
+    if matches!(row, Ok(None)) {
+        return Err(failed.next(
+            "Your change may have gone with the budget that was here before. Look on its main server before \
+             you make it again.",
+        ));
+    }
     let is_kept = |row: &QueueRow| row.state.waits() || row.state == RowState::Saved;
-    let answer = (row.filter(is_kept)).and_then(|row| only_queued(&row.did, version).ok());
+    let answer =
+        (row.ok().flatten().filter(is_kept)).and_then(|row| only_queued(&row.did, version).ok());
     match answer {
         Some(answer) => to_value(&answer).map(Answered::here),
         None => Err(failed.next(

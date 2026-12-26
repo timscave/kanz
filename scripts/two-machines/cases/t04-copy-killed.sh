@@ -1,9 +1,14 @@
 # The server of the copy is killed at many moments of a change
+
+not_over() { on copy queue | grep -vc ' saved$' || true; }
+
 the_case() {
   local number key door name wait one first
   two
   : >"$work/kills"
   change before
+  # R12: the caller is answered first, and the row says so up to two seconds later.
+  until_it_says 5 "before saved" on copy queue
   first="$(on copy queue)"
   for number in $(seq "$kills"); do
     key="kill-$number"
@@ -34,7 +39,7 @@ the_case() {
   done
   tell rules
   is "the rows that were there before" "$(on copy queue | head -1)" "$first"
-  is "the rows that are over" "$(on copy queue | grep -vc ' saved$' || true)" 0
+  until_it_says 5 0 not_over
   the_same
   note "killed $kills times. The change on the disk then: $(tally "$work/kills" row)"
 }

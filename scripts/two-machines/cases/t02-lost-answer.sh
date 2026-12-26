@@ -1,4 +1,6 @@
 # The main server saved the change, and its answer is lost
+last_row() { on copy queue | tail -1; }
+
 the_case() {
   local door
   two
@@ -28,7 +30,7 @@ the_case() {
     tell rules open
     until_it_says 45 yes is_level
     is "how often it was sent again" "$(on main passed /v1/assign)" 0
-    is "the queue" "$(on copy queue | tail -1)" "both-$door saved"
+    until_it_says 5 "both-$door saved" last_row
     is_once "both-$door"
     # Whoever asks again gets the first answer.
     change "both-$door" "$door" assign

@@ -226,14 +226,22 @@ fn a_change_that_does_not_fit_what_came_is_the_fault_of_the_main_server() {
 /// that anybody wrote there.
 #[test]
 fn a_main_server_with_a_damaged_file_says_so() {
-    let main = Pc::with_the_sample();
-    let written = std::fs::metadata(main.budget()).unwrap();
-    spoil(&main.budget());
-    let file = std::fs::File::options().write(true).open(main.budget());
-    file.unwrap()
-        .set_modified(written.modified().unwrap())
+    let damaged = || {
+        let main = Pc::with_the_sample();
+        let written = std::fs::metadata(main.budget()).unwrap();
+        spoil(&main.budget());
+        let file = std::fs::File::options().write(true).open(main.budget());
+        file.unwrap()
+            .set_modified(written.modified().unwrap())
+            .unwrap();
+        let answer = main.ask("GET", "/v1/sync", &Value::Null);
+        (main, answer)
+    };
+    // Kanz looks at the disk every 2 seconds. When that comes in between, it is somebody who wrote there.
+    let (main, (status, answer)) = std::iter::repeat_with(damaged)
+        .take(5)
+        .find(|(_, (status, _))| *status != 503)
         .unwrap();
-    let (status, answer) = main.ask("GET", "/v1/sync", &Value::Null);
     assert_eq!((status, &answer["code"]), (500, &json!("internal")));
     let message = answer["message"].as_str().unwrap();
     assert!(message.contains("malformed"), "{message}");

@@ -516,7 +516,7 @@ impl Commands {
         };
         // R24: what it replaced when it was made, and what it would replace now.
         let now = touches(operation, &worked.exact, &worked.changes);
-        let then = Some(&row.did.touches).filter(|_| holds(Rule::WhenItWasMade));
+        let then = holds(Rule::WhenItWasMade).then_some(&row.did.touches);
         let rests_on: BTreeMap<_, _> = (then.into_iter().flatten().chain(&now))
             .filter(|touch| touch.replaces)
             .map(|touch| ((touch.entity, touch.record), ()))

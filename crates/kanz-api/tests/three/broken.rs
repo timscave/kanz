@@ -3,6 +3,10 @@
 
 use kanz_store::Rule;
 
+use crate::kept::{restore, write};
+use crate::steps::{Fate, Kind, MAIN, Step, Way};
+use crate::{notes_the_panics, run};
+
 /// A rule that a run goes without.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Without {
@@ -45,4 +49,148 @@ pub fn without() -> Option<Without> {
     };
     let one = ALL.iter().find(is_it).copied();
     Some(one.unwrap_or_else(|| panic!("no rule {name}, only {ALL:?}")))
+}
+
+/// Goes through some steps with and without a rule. The rule is what makes them end well.
+fn is_noticed(without: Without, steps: Vec<Step>, by: &str) {
+    notes_the_panics();
+    let one = std::thread::Builder::new().name("three".to_owned());
+    let ran = one.spawn(move || [run(&steps, None), run(&steps, Some(without))]);
+    let [with, without] = ran.unwrap().join().unwrap();
+    if let Some(failure) = with.failure {
+        let trace = with.trace.join("\n");
+        panic!("{trace}\n{}: {}", failure.rule, failure.what);
+    }
+    let rule = without.failure.as_ref().map(|failure| failure.rule);
+    let trace = without.trace.join("\n");
+    assert_eq!(rule, Some(by), "{trace}\n{:?}", without.failure);
+}
+
+const NOTHING: &[u8] = &[];
+
+/// It was sent, and its maker was told that it waits. Then the machine was killed.
+#[test]
+fn sending_before_queueing() {
+    let steps = vec![
+        Step::Way {
+            on: 2,
+            way: Way::Down,
+        },
+        write(2, "add_transaction", NOTHING, None),
+        Step::Kill { who: 2, back: 0 },
+    ];
+    is_noticed(Without::Queueing, steps, "queued is not lost");
+}
+
+/// The main server made it, and the copy that nobody told of it makes it again.
+#[test]
+fn dropping_the_key() {
+    let steps = vec![
+        write(2, "record_loan_payment", NOTHING, None),
+        Step::Wait(12_000),
+        Step::Disconnect {
+            on: 2,
+            even_if_queued: true,
+        },
+    ];
+    is_noticed(Without::Key, steps, "once");
+}
+
+#[test]
+fn skipping_a_version() {
+    let steps = vec![
+        Step::Fault {
+            on: 1,
+            kind: Kind::Log,
+            fate: Fate::Skips,
+        },
+        Step::Cut { on: 1 },
+        Step::Wait(2500),
+        write(2, "record_loan_payment", NOTHING, None),
+        write(2, "manage_setup", NOTHING, None),
+    ];
+    is_noticed(Without::Of(Rule::NextVersion), steps, "it ends");
+}
+
+/// It was saved while the machine said hello to the main server, and went with the budget from before.
+#[test]
+fn serving_while_a_machine_joins() {
+    let steps = vec![
+        Step::Disconnect {
+            on: 2,
+            even_if_queued: true,
+        },
+        Step::Connect {
+            on: 2,
+            to: MAIN,
+            replace: false,
+            beside: true,
+        },
+        write(2, "delete_transaction", NOTHING, None),
+    ];
+    is_noticed(Without::Of(Rule::ComparedAgain), steps, "saved is there");
+}
+
+/// Two transactions get a category on a copy, and one of them was split at the main server meanwhile.
+#[test]
+fn comparing_only_what_a_change_would_replace_now() {
+    let steps = vec![
+        write(MAIN, "add_transaction", NOTHING, None),
+        write(MAIN, "add_transaction", NOTHING, None),
+        Step::Wait(700),
+        Step::Way {
+            on: 2,
+            way: Way::Down,
+        },
+        write(2, "set_category", &[0, 0, 0, 1], None),
+        write(MAIN, "edit_transaction", &[0, 0, 0, 0, 0, 0, 0, 0, 7], None),
+    ];
+    is_noticed(
+        Without::Of(Rule::WhenItWasMade),
+        steps,
+        "nothing is left out",
+    );
+}
+
+/// A backup took the transaction away that was to be deleted, and another one got its number.
+#[test]
+fn letting_the_numbers_of_a_replaced_history_stand() {
+    let steps = vec![
+        write(MAIN, "add_transaction", NOTHING, None),
+        Step::Wait(700),
+        Step::Way {
+            on: 1,
+            way: Way::Silent,
+        },
+        write(1, "delete_transaction", NOTHING, None),
+        restore(MAIN),
+        write(MAIN, "add_transaction", NOTHING, None),
+    ];
+    is_noticed(
+        Without::Of(Rule::LostNumbers),
+        steps,
+        "it is the record that was meant",
+    );
+}
+
+/// What was on its way to a main server that this machine has left. With `kanz promote` this comes when
+/// that one is lost: #125.
+#[test]
+fn making_only_what_is_queued_when_a_copy_goes_on_alone() {
+    let steps = vec![
+        Step::Way {
+            on: 1,
+            way: Way::Silent,
+        },
+        write(1, "add_transaction", NOTHING, None),
+        Step::Disconnect {
+            on: 1,
+            even_if_queued: true,
+        },
+    ];
+    is_noticed(
+        Without::Of(Rule::WhatWasSent),
+        steps,
+        "nothing waits on a main server",
+    );
 }

@@ -145,7 +145,7 @@ impl Commands {
             return Err(StoreError::NotFollowed);
         }
         let after = store.budget().version;
-        if first.version != after + 1 {
+        if first.version != after + 1 && holds(Rule::NextVersion) {
             return Err(StoreError::NotNext {
                 after,
                 came: first.version,

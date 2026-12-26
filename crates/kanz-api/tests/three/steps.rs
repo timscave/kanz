@@ -3,6 +3,10 @@
 
 use std::fmt;
 
+use kanz_commands::{ALL, Operation};
+
+use crate::stories::story;
+
 /// The main server, its two copies, and the main server of another budget that a copy can go to.
 pub const MACHINES: usize = 4;
 pub const MAIN: usize = 0;
@@ -139,7 +143,7 @@ pub enum Step {
     Write {
         on: usize,
         /// Which operation.
-        what: u8,
+        what: &'static str,
         /// What its input is made from.
         rolls: [u8; 16],
         waits: Waits,
@@ -396,13 +400,24 @@ fn back(dice: &mut Dice) -> u8 {
     dice.one_of(&[0, 1, 4])
 }
 
+/// Every write that a person can ask for.
+pub fn operations() -> Vec<&'static Operation> {
+    let all = ALL.iter();
+    all.filter(|one| one.writes() && one.name() != "start_budget")
+        .collect()
+}
+
+pub fn rolls(dice: &mut Dice) -> [u8; 16] {
+    std::array::from_fn(|_| u8::try_from(dice.below(256)).unwrap())
+}
+
 /// What happens all the time, on a network that is none too good.
-fn usual(dice: &mut Dice) -> Step {
+pub fn usual(dice: &mut Dice) -> Step {
     match dice.below(80) {
         0..=39 => Step::Write {
             on: any(dice),
-            what: u8::try_from(dice.below(256)).unwrap(),
-            rolls: std::array::from_fn(|_| u8::try_from(dice.below(256)).unwrap()),
+            what: dice.one_of(&operations()).name(),
+            rolls: rolls(dice),
             waits: waits(dice),
             based_on: dice.rarely(2).then(|| dice.one_of(&[0, 0, 0, 1, 3])),
         },
@@ -522,7 +537,12 @@ pub fn steps(seed: u64) -> Vec<Step> {
         true => seldom(dice),
         false => usual(dice),
     };
-    (0..many).map(|_| step(&mut dice)).collect()
+    let mut all: Vec<_> = (0..many).map(|_| step(&mut dice)).collect();
+    if dice.rarely(3) {
+        let at = usize::try_from(dice.below(many)).unwrap();
+        all.splice(at..at, story(&mut dice));
+    }
+    all
 }
 
 /// Whether the other main server has anything to do in a run.

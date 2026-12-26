@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::Method;
-use kanz_commands::{ALL, Operation, new_device_token, token_hash};
+use kanz_commands::{Operation, new_device_token, token_hash};
 use kanz_core::{Budget, Date, Id, Snapshot};
 use kanz_ops::Code;
 use kanz_store::{Logged, open_reader};
@@ -23,15 +23,11 @@ use crate::machine::{Answer, Knows, Machine};
 use crate::net::{NAMES, Net, address, damage, folder, write_effect};
 use crate::steps::{
     Block, Brought, COPIES, Damage, Loss, MACHINES, MAIN, OTHER, Step, Waits, needs_the_other,
+    operations,
 };
 
 /// How long anything may take once all is well again.
 const LONGEST: Duration = Duration::from_secs(180);
-
-/// A copy keeps the replacement count of the budget it had when it joins another one, and stops the new
-/// main server with it. Fixed in #116 after this base. Until then a person begins there with an empty
-/// folder. Seeds 148 and 354 find it.
-const LEFT_OUT_THE_COUNT_OF_ANOTHER_BUDGET: bool = true;
 
 /// A copy whose `kanz.db` cannot be read any more while it runs says `unable`, and does not download it
 /// again before its next start: #177.
@@ -113,6 +109,8 @@ pub struct World {
     files: tempfile::TempDir,
     /// What a person is about to restore on a machine that is off.
     restoring: [Option<PathBuf>; MACHINES],
+    /// Whether something was in the way of a machine since it started.
+    had_a_block: [bool; MACHINES],
     /// What was in the file that it cannot read any more.
     spoilt: [Option<Vec<u8>>; MACHINES],
     before: [Option<Before>; MACHINES],
@@ -123,12 +121,6 @@ pub struct World {
     /// Goes up with each thing that happens.
     ticks: u32,
     pub writes: u32,
-}
-
-fn writes() -> Vec<&'static Operation> {
-    let all = ALL.iter();
-    all.filter(|one| one.writes() && one.name() != "start_budget")
-        .collect()
 }
 
 /// Where an operation is asked for, with what the path says left out of the body.
@@ -180,6 +172,7 @@ impl World {
             joining: Vec::new(),
             files: folder(),
             restoring: Default::default(),
+            had_a_block: [false; MACHINES],
             spoilt: Default::default(),
             before: Default::default(),
             budget,
@@ -203,7 +196,7 @@ impl World {
             self.net.note(format!("-- {step}"));
             self.does(step).await?;
             sleep(Duration::from_millis(1)).await;
-            self.goes_on().await;
+            self.goes_on().await?;
         }
         self.ends().await
     }
@@ -214,7 +207,7 @@ impl World {
     }
 
     /// Everything that is due between two steps.
-    async fn goes_on(&mut self) {
+    async fn goes_on(&mut self) -> Result<(), Failure> {
         self.takes_the_killed();
         for who in 0..MACHINES {
             match self.back[who] {
@@ -231,6 +224,28 @@ impl World {
             self.has_another_budget(who);
         }
         self.hears_the_answers().await;
+        self.nothing_waits_on_a_main_server()
+    }
+
+    /// R43: a main server has made all that waited there, or set it aside, before it answers anybody.
+    fn nothing_waits_on_a_main_server(&self) -> Result<(), Failure> {
+        for (who, machine) in self.machines.iter().enumerate() {
+            // What cannot be written now waits for the next start.
+            if !machine.runs() || self.had_a_block[who] {
+                continue;
+            }
+            let Some(knows) = machine.knows() else {
+                continue;
+            };
+            if knows.is_copy() || knows.seen > knows.replaced {
+                continue;
+            }
+            if let Some((key, row)) = knows.queue.iter().find(|(_, row)| row.waits()) {
+                let what = format!("{key} is {} on {}", row.state, NAMES[who]);
+                return Err(Failure::of("nothing waits on a main server", what));
+            }
+        }
+        Ok(())
     }
 
     fn takes_the_killed(&mut self) {
@@ -243,6 +258,7 @@ impl World {
     /// Starts a machine that is off. A person first goes on with what they were about to do.
     async fn starts(&mut self, who: usize) {
         self.block(who, None);
+        self.had_a_block[who] = false;
         if let Some(backup) = &self.restoring[who] {
             match self.machines[who].restores(backup) {
                 None => return,
@@ -508,7 +524,7 @@ impl World {
     async fn writes(
         &mut self,
         on: usize,
-        what: u8,
+        what: &'static str,
         rolls: &[u8],
         waits: Waits,
         based_on: Option<u8>,
@@ -517,8 +533,8 @@ impl World {
             self.net.note("nothing to write on");
             return Ok(());
         };
-        let all = writes();
-        let operation = all[usize::from(what) % all.len()];
+        let all = operations();
+        let operation = all.into_iter().find(|one| one.name() == what).unwrap();
         let mut input = Inputs::new(&screen, rolls).of(operation.name());
         let means = named(&input);
         let path = address_of(operation, &mut input);
@@ -643,14 +659,6 @@ impl World {
         if !self.machines[on].runs() || !self.machines[to].runs() {
             return;
         }
-        let (here, there) = (self.machines[on].knows(), self.machines[to].knows());
-        if let (Some(here), Some(there)) = (here, there)
-            && LEFT_OUT_THE_COUNT_OF_ANOTHER_BUDGET
-            && here.budget != there.budget
-            && here.seen > there.replaced
-        {
-            self.is_set_up_anew(on).await;
-        }
         let token = new_device_token();
         let added = json!({"name": NAMES[on], "token_hash": token_hash(&token)});
         let answer = self.machines[to].ask(Method::POST, "/v1/admin/devices", added);
@@ -678,16 +686,6 @@ impl World {
         if !beside {
             self.joins_no_more(on).await;
         }
-    }
-
-    /// A person begins with an empty folder.
-    async fn is_set_up_anew(&mut self, on: usize) {
-        self.net
-            .note(format!("{} begins with an empty folder", NAMES[on]));
-        self.is_about_to(on, By::Choice);
-        self.machines[on].stop().await;
-        self.machines[on].is_new();
-        self.starts(on).await;
     }
 
     async fn leaves(&mut self, on: usize, even_if_queued: bool) {
@@ -774,6 +772,7 @@ impl World {
         if !machine.runs() {
             return;
         }
+        self.had_a_block[on] |= what.is_some();
         match what {
             None => {}
             Some(Block::Coming) if coming.exists() => {}
@@ -908,7 +907,7 @@ impl World {
         self.mends(MAIN);
         self.takes_the_killed();
         self.back = self.back.map(|back| back.map(|_| 0));
-        self.goes_on().await;
+        self.goes_on().await?;
         for on in COPIES {
             self.block(on, None);
         }

@@ -31,6 +31,7 @@ mod machine;
 mod moves;
 mod net;
 mod steps;
+mod stories;
 mod world;
 
 use broken::Without;

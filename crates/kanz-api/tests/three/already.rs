@@ -69,9 +69,9 @@ pub fn instead(asked: &Asked, sql: &Connection, this_month: &str) -> Option<Stri
     }
 }
 
-/// An amount as the file has it.
+/// An amount as the file has it. What a person types is rounded to a hundredth.
 fn milli(amount: f64) -> i64 {
     #[allow(clippy::cast_possible_truncation)]
-    let milli = (amount * 1000.0).round() as i64;
-    milli
+    let hundredths = (amount * 100.0).round() as i64;
+    hundredths * 10
 }

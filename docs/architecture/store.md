@@ -77,6 +77,10 @@ noted only with the name of the join it was asked for, `Machine::joined`. With a
 budget on a copy whose own is gone: it gives the machine without one. `keep_a_copy` puts `queue.db`
 beside a budget that is replaced by another one, without the tokens for other machines.
 
+**The queue** is in `src/queue.rs`: the rows of `queue`, the states they go through, and what of the log
+each one rests on. A row stays for good, so its key does. It has no words for a person. `Debug` of a
+row leaves the input out, since it is private.
+
 ## The change log
 
 | Table | Holds |

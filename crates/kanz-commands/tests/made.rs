@@ -633,7 +633,7 @@ fn the_interest_of_a_month_that_has_not_begun_here_comes_first() {
     assert_eq!(main.interest(), ["2027-01-01", "2027-02-01"]);
 }
 
-/// What somebody else changed since is still in the way.
+/// What was changed since is still in the way. The copy finds out what that was (R26).
 #[test]
 fn a_change_of_the_next_month_is_compared_before_its_interest() {
     let main = Main::on("2026-12-01").with_interest();
@@ -643,8 +643,6 @@ fn a_change_of_the_next_month_is_compared_before_its_interest() {
     let mine = json!({"loan": "Car loan", "payment": 250, "based_on": version});
     let refused = main.later("set_loan", mine, "2027-01-01").unwrap_err();
     assert_eq!(refused.code, Code::Stale);
-    let said: Vec<_> = refused.changes.iter().map(|one| one.did.as_str()).collect();
-    assert_eq!(said, ["Changed the payment of Car loan to 300.00 a month"]);
     assert_eq!(main.interest(), [""; 0]);
 }
 
@@ -667,7 +665,6 @@ fn an_undo_of_the_next_month_is_compared_before_its_interest() {
     main.done("set_loan", json!({"loan": "Car loan", "payment": 350}));
     let refused = main.later("undo", undo, "2027-01-01").unwrap_err();
     assert_eq!(refused.code, Code::Stale);
-    assert_eq!(refused.changes.len(), 1, "{refused:?}");
     assert_eq!(main.interest(), [""; 0]);
 }
 

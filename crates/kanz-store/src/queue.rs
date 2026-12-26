@@ -333,6 +333,11 @@ impl Machine {
         })
     }
 
+    /// Whether a change of this machine ever was in the queue.
+    pub fn has_a_queue(&self) -> Result<bool> {
+        self.with(|sql| Ok(sql.prepare("SELECT 1 FROM queue LIMIT 1")?.exists([])?))
+    }
+
     pub fn how_many_wait(&self) -> Result<Waiting> {
         self.with(|sql| {
             let says = "SELECT count(*) FILTER (WHERE state IN ('queued', 'sent')),
@@ -373,13 +378,20 @@ impl Machine {
     /// Answers whether there is such a row and something about it changed.
     pub fn is_over(&self, key: &str, version: u64, at: i64) -> Result<bool> {
         let changed = self.with(|sql| {
+            let which = "key = ?1 AND (version IS NULL OR version <> ?2)";
+            let found = params![key, number(version)];
+            // Another program may hold up a write to this file, and most changes have no row.
+            let look = format!("SELECT 1 FROM queue WHERE {which}");
+            if !sql.prepare_cached(&look)?.exists(found)? {
+                return Ok(0);
+            }
             Ok(sql
-                .prepare_cached(
+                .prepare_cached(&format!(
                     "UPDATE queue SET state = iif(state IN ('sent', 'saved'), 'saved', 'dropped'),
                          version = ?2, input = NULL, why = NULL, problem = NULL, waits_for = '[]',
                          ended = ?3
-                     WHERE key = ?1 AND (version IS NULL OR version <> ?2)",
-                )?
+                     WHERE {which}"
+                ))?
                 .execute(params![key, number(version), at])?)
         })?;
         if changed > 0 {

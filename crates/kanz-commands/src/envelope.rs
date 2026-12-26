@@ -94,6 +94,10 @@ pub struct WriteResult {
     /// The version of the budget after it.
     pub version: u64,
     pub dry_run: bool,
+    /// Whether it is kept here and not on the main server yet. Then it has no number, and its figures
+    /// are not in the budget here before it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
     /// The record it made or changed.
     pub record: Option<Id>,
     /// What it did to each record, when it was asked for.

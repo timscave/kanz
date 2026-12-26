@@ -1346,6 +1346,8 @@ export interface WriteResult {
   readonly leaves?: string | null;
   /** What it did to each record, when it was asked for. */
   readonly patch?: readonly unknown[] | null;
+  /** Whether it is kept here and not on the main server yet. Then it has no number, and its figures are not in the budget here before it is. */
+  readonly queued?: boolean;
   /** The record it made or changed. */
   readonly record?: number | null;
   /** How to take it back. Nothing for a dry run, or when interest is put back. */

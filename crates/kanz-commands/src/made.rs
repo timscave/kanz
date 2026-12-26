@@ -8,7 +8,7 @@ use kanz_store::Made;
 use crate::{Envelope, Now, Who};
 
 /// Two time zones are never further apart, so a day further off is of a clock that is wrong.
-const DAYS_APART: i32 = 2;
+pub(crate) const DAYS_APART: i32 = 2;
 
 /// Refuses the time a write was made from anyone who makes it only now.
 pub fn may_tell(envelope: &Envelope, who: Who) -> Result<(), Problem> {

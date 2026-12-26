@@ -3,7 +3,7 @@
 
 use std::io::Write;
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,7 @@ use crate::cuts::asked_for;
 use crate::joining::refusal;
 use crate::pc::{Pc, TOKEN, log_of, until};
 use crate::trouble::revoke_all;
-use crate::writing::{ASSIGN, lose, rows, times, two, with_key};
+use crate::writing::{ASSIGN, keys, lose, rows, times, two, with_key};
 
 const LOG: &str = "/v1/copy/log";
 
@@ -468,12 +468,49 @@ fn a_file_that_cannot_be_made_loses_nothing() {
     std::fs::remove_dir_all(&in_the_way).unwrap();
     copy.sync_now();
     until("it is shown", || assigned(&copy) == before + 30);
+    // This computer can write again, whether the main server answers or not.
+    assert_eq!(copy.state(), "offline");
     queues(&copy, "POST", ASSIGN, &with_key(1, "new"));
     assert_eq!(assigned(&copy), before + 31);
     relay.close();
     relay.set([]);
     is_in_sync(&main, &copy, &relay);
     assert_eq!((times(&main, "sent"), times(&main, "new")), (1, 1));
+}
+
+/// A main server that says nothing at a start holds nobody up: not who reads, and not who makes a change. The
+/// first try lasts three seconds then.
+#[test]
+fn nobody_waits_for_the_main_server_at_a_start() {
+    for something_waits in [true, false] {
+        let (main, mut copy, relay) = two();
+        let before = assigned(&copy);
+        goes_away(&copy, &relay);
+        if something_waits {
+            queues(&copy, "POST", ASSIGN, &with_key(5, "before"));
+        }
+        copy.stop();
+        relay.open();
+        relay.hold();
+        let begun = Instant::now();
+        copy.start();
+        // What the page asks for first, and a command.
+        copy.get("/v1/snapshot");
+        copy.get("/v1/overview");
+        let read = begun.elapsed();
+        queues(&copy, "POST", ASSIGN, &with_key(7, "at once"));
+        let made = begun.elapsed();
+        // It is asked how it is, and knows that after the first try.
+        assert_eq!(copy.state(), "offline");
+        let tried = begun.elapsed();
+        eprintln!("read after {read:?}, made after {made:?}, and tried for {tried:?}");
+        assert!(tried > Duration::from_secs(2), "{tried:?}");
+        assert!(made < tried - Duration::from_millis(500), "{made:?}");
+        let all = before + 7 + if something_waits { 5 } else { 0 };
+        assert_eq!(assigned(&copy), all);
+        relay.close();
+        is_in_sync(&main, &copy, &relay);
+    }
 }
 
 /// R4, step 6: the budget is replaced by a whole one from the main server while something waits. The
@@ -512,6 +549,7 @@ fn nothing_is_lost_while_the_connection_comes_and_goes() {
     let (main, copy, relay) = two();
     let before = assigned(&main);
     let is_over = AtomicBool::new(false);
+    let saved = AtomicUsize::new(0);
     let writes = |who: usize| {
         let (mut made, mut refused, mut queued) = (Vec::new(), Vec::new(), 0);
         while !is_over.load(Ordering::Relaxed) {
@@ -520,6 +558,7 @@ fn nothing_is_lost_while_the_connection_comes_and_goes() {
             let is_queued = answer["queued"] == true;
             if status == 200 {
                 queued += usize::from(is_queued);
+                saved.fetch_add(usize::from(!is_queued), Ordering::Relaxed);
                 made.push(key);
             } else {
                 assert_eq!(answer["code"], "busy", "{answer}");
@@ -534,6 +573,10 @@ fn nothing_is_lost_while_the_connection_comes_and_goes() {
     let all: Vec<_> = thread::scope(|scope| {
         let writers: Vec<_> = (0..3).map(|who| scope.spawn(move || writes(who))).collect();
         for round in 0..4_u64 {
+            let so_far = saved.load(Ordering::Relaxed);
+            until("the main server has answered somebody", || {
+                saved.load(Ordering::Relaxed) > so_far
+            });
             // Nobody hears of a short cut, and an answer that is lost is no matter.
             relay.set([Rule::once(ASSIGN, Does::CutsAfter(round * 137))]);
             relay.cut();
@@ -550,15 +593,13 @@ fn nothing_is_lost_while_the_connection_comes_and_goes() {
         writers.into_iter().map(|one| one.join().unwrap()).collect()
     });
     is_in_sync(&main, &copy, &relay);
+    let keys = keys(&main);
+    let times = |key: &String| keys.iter().filter(|one| *one == key).count();
     let mut count = 0;
     for (made, refused, _) in &all {
         count += made.len();
-        for key in made {
-            assert_eq!(times(&main, key), 1, "{key}");
-        }
-        for key in refused {
-            assert_eq!(times(&main, key), 0, "{key}");
-        }
+        assert!(made.iter().all(|key| times(key) == 1), "{made:?}");
+        assert!(refused.iter().all(|key| times(key) == 0), "{refused:?}");
     }
     assert_eq!(assigned(&main), before + i64::try_from(count).unwrap());
     let queued: usize = all.iter().map(|one| one.2).sum();

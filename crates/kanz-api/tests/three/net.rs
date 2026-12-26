@@ -581,7 +581,10 @@ impl Net {
                 shown.files[at].is_offline = Some(is_temporary(version));
             }
             let later = shown.is_after(at, before.files.len());
-            if later.is_some() || shown.took_its_name(at).is_some() {
+            // What a person chooses from says which file it was read from, also when another one took its place
+            // before the answer went (R49).
+            let is_a_list = what.contains("/v1/sync/conflicts");
+            if later.is_some() || (!is_a_list && shown.took_its_name(at).is_some()) {
                 wrong = Some(format!(
                     "{} answered {what} with a file that another one took the place of",
                     NAMES[who]

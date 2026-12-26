@@ -56,7 +56,7 @@ impl Two {
     }
 
     /// The queue, for what another issue does to it.
-    fn queue_file(&self) -> Connection {
+    pub(crate) fn queue_file(&self) -> Connection {
         Connection::open(self.path.with_file_name("queue.db")).unwrap()
     }
 

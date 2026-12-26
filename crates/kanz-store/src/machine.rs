@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use kanz_core::Id;
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
-use crate::apart::{Apart, goes_apart};
+use crate::apart::{self, Apart, goes_apart};
 use crate::connections::numbers_of;
 use crate::error::twice;
 use crate::log;
@@ -1166,12 +1166,9 @@ impl Machine {
             return Ok(None);
         }
         let read = || {
-            Apart::read(
-                &open_reader(path)?,
-                there,
-                last.as_ref(),
-                by.follows.is_none(),
-            )
+            let here = open_reader(path)?;
+            let apart = Apart::read(&here, there, last.as_ref(), by.follows.is_none())?;
+            Ok(apart.map(|apart| (apart, here)))
         };
         let read = twice(read);
         // It may have come there in the middle of that.
@@ -1179,9 +1176,29 @@ impl Machine {
             return another();
         }
         match read {
-            Err(error) if may_be_damaged && error.is_damage() => Ok(None),
-            read => read,
+            Ok(None) => Ok(None),
+            Ok(Some((apart, here))) => {
+                self.ends_what_is_there(&here, by.at)?;
+                Ok(Some(apart))
+            }
+            Err(error) if error.is_damage() => match may_be_damaged {
+                true => Ok(None),
+                false => Err(StoreError::HistoryUnread(Box::new(error))),
+            },
+            Err(error) => Err(error),
         }
+    }
+
+    /// R14: a change that the file here has does not wait any more, whatever its row says. Kanz may have been
+    /// ended between the two files, or could not write this one. After the file is gone nobody could tell, and it
+    /// would be made again.
+    fn ends_what_is_there(&self, here: &Connection, at: i64) -> Result<()> {
+        for key in self.keys_without_a_version()? {
+            if let Some(version) = apart::version_of(here, &key)? {
+                self.is_over(here, &key, version, at)?;
+            }
+        }
+        Ok(())
     }
 
     /// Does what is left of a replacement that was decided, and removes a new file of one that was

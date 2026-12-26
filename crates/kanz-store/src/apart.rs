@@ -156,7 +156,7 @@ fn last_version(sql: &Connection) -> Result<u64> {
 }
 
 /// The version at which a file has a key.
-fn version_of(sql: &Connection, key: &str) -> Result<Option<u64>> {
+pub(crate) fn version_of(sql: &Connection, key: &str) -> Result<Option<u64>> {
     Ok(sql
         .prepare_cached("SELECT version FROM applications WHERE idempotency_key = ?1")?
         .query_row([key], |row| read_version(row, 0))

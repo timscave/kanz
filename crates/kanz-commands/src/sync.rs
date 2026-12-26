@@ -186,7 +186,8 @@ pub struct Connected {
     /// Where the list is kept of what waited for that budget. It is there also when the file of the
     /// budget was lost.
     pub kept_queue: Option<String>,
-    /// How many changes came into the list of conflicts with it. Only this computer had them.
+    /// How many changes came into the list of conflicts with it. Only this computer had them. One that needs
+    /// another of them is listed with that one, and is not counted.
     pub only_here: u32,
     pub sync: SyncView,
 }
@@ -234,7 +235,7 @@ pub static SYNC: LazyLock<Vec<Syncing>> = LazyLock::new(|| {
             Destructive, "Connect to a main server",
             "Makes this computer a copy of the budget on a main server, with the file that `kanz \
              devices add` wrote there. What only this computer has of the same budget comes into the \
-             list of conflicts, and `only_here` counts it. When another budget is here, it is refused \
+             list of conflicts, and `only_here` counts the choices there. When another budget is here, it is refused \
              with what would happen to that one, and `replace` goes on. The budget that was here is kept \
              in `backups/`."),
         sync!(DisconnectMain "disconnect_main"(DisconnectMainInput) -> Connected,

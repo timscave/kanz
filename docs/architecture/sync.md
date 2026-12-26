@@ -1383,9 +1383,11 @@ finds what only it has.
     `dropped`, with the version it has there (R14), and one that has none here gets one when something that was
     made after it waits. So nobody is asked about it, and it covers nothing (R25).
 - **R45.** A restored backup takes the later changes away on that machine. A row that was `saved` and whose
-  key the backup does not have becomes `dropped` in the same transaction, without a version and with that as
-  its `problem`, so nothing undoes a backup by itself. It is taken out of the budget here, so its `until` is
-  set (R25). What waits there stays. The copies that are further offer the rest when they connect again. A
+  key the backup does not have becomes `dropped` in the same transaction, without a version, so nothing undoes
+  a backup by itself. It is taken out of the budget here, so its `until` is set (R25). What waits there stays.
+  A row can say that it waits though its change is in the file that goes: Kanz was ended between the two files,
+  or could not write `queue.db`. So each is looked for there first, and is over when it is found (R14). The same
+  goes for a machine that joins (R44). The copies that are further offer the rest when they connect again. A
   backup without an identity, from before `0004`, takes the one in `queue.db` when its first version has the
   same stamp as that of the budget here. When the budget here is lost or cannot be read, there is nothing to
   compare, and it takes it too. One of another budget is refused on a machine that has a budget. A budget

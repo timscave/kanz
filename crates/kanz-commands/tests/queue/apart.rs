@@ -530,9 +530,19 @@ fn a_main_server_that_cannot_say_what_it_has_is_not_replaced() {
         let after = two.here().machine().standing().unwrap();
         assert_eq!(failed.is_some(), !is_copy, "{failed:?}");
         assert_eq!(before == after, !is_copy);
-        if let Some(failed) = failed {
-            assert!(failed.message.contains("the budget file"), "{failed}");
-        }
+        let Some(failed) = failed else { continue };
+        let says = "The History on this computer cannot be read, and it may have changes that no other computer has.";
+        assert!(failed.message.starts_with(says), "{failed}");
+        // What it says to do then leads out of it.
+        let next = failed.next.unwrap();
+        assert!(next.contains("`kanz backups restore`"), "{next}");
+        let backup = two.path.with_file_name("sample.db");
+        copy_file(&two._seed.path().join("kanz.db"), &backup).unwrap();
+        drop(two.here.take());
+        restore(&two.path, &backup, Clock::fixed(TimeZone::UTC, NOW).now()).unwrap();
+        two.here = Some(Arc::new(open(&two.path, two.limits)));
+        two.comes_back();
+        two.are_the_same();
     }
 }
 
@@ -691,6 +701,70 @@ fn another_file_is_not_what_only_a_copy_had() {
             };
             let mut kept = kept.map(|one| one.unwrap().path());
             assert!(kept.any(|one| one.extension().is_some_and(|end| end == "db") && has_it(&one)));
+            two.are_the_same();
+        }
+    }
+}
+
+/// R14: a change that waited is in `kanz.db`, and `queue.db` could not be written after that, so its row says that it
+/// waits. It was made once. A backup takes it away, and what an old main server has goes into its list. Nobody makes
+/// it again by themselves. What needs it goes with it.
+#[test]
+fn what_was_made_and_still_says_that_it_waits_is_not_made_again() {
+    for is_restored in [true, false] {
+        let mut two = Two::new();
+        let backup = two.path.with_file_name("backup.db");
+        copy_file(&two.path, &backup).unwrap();
+        two.away();
+        let fuel = two.adds("assign", json!({"category": "Fuel", "add": 7}));
+        let add =
+            json!({"action": "add", "what": "category", "name": "Sports", "group": "Everyday"});
+        let sports = two.adds("manage_setup", add);
+        two.back();
+        let fails =
+            "CREATE TRIGGER fails BEFORE UPDATE OF version ON queue WHEN new.version IS NOT NULL
+             BEGIN SELECT RAISE(ABORT, 'the disk fails'); END";
+        two.queue_file().execute_batch(fails).unwrap();
+        // Both are made by this.
+        drop(two.here().take_over(0, "Became the main server"));
+        two.queue_file()
+            .execute_batch("DROP TRIGGER fails")
+            .unwrap();
+        let made = |two: &Two, id| {
+            let key = two.row(id).key;
+            log(two.here(), 0)
+                .iter()
+                .filter(|one| one.key.as_ref() == Some(&key))
+                .count()
+        };
+        for id in [fuel, sports] {
+            assert_eq!(made(&two, id), 1, "or this test is about nothing");
+            assert!(two.row(id).state.waits());
+        }
+
+        if is_restored {
+            let limits = two.limits;
+            drop(two.here.take());
+            let now = Clock::fixed(TimeZone::UTC, NOW).now();
+            restore(&two.path, &backup, now).unwrap();
+            two.here = Some(Arc::new(open(&two.path, limits)));
+            two.here().make_what_waits().unwrap();
+            for id in [fuel, sports] {
+                assert_eq!(two.is(id), (RowState::Dropped, None));
+                assert_eq!(made(&two, id), 0);
+            }
+            assert_eq!(two.list(), []);
+        } else {
+            two.there("assign", json!({"category": "Groceries", "add": 1}));
+            two.comes_back();
+            assert_eq!(two.waits().queued, 0);
+            assert_eq!(two.listed().len(), 2, "{:?}", two.listed());
+            assert_eq!(two.is(fuel), (RowState::Conflict, Some(Why::OnlyHere)));
+            let before = two.assigned("Fuel").as_i64().unwrap();
+            two.keeps_mine(fuel);
+            two.sends_all();
+            assert_eq!(two.assigned("Fuel"), before + 7000);
+            two.keeps_theirs(sports);
             two.are_the_same();
         }
     }

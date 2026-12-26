@@ -339,7 +339,8 @@ pub(crate) fn put(
             .collect();
         let budget = closed.machine().replace(path, &replacement, &when)?;
         let mut new = closed.machine().aside()?;
-        new.retain(|row| !aside.contains(&row.id));
+        // As the list counts them. What waits for another one is a part of that choice.
+        new.retain(|row| !aside.contains(&row.id) && row.waits_for.is_empty());
         Ok(Kept {
             only_here: u32::try_from(new.len()).unwrap_or(u32::MAX),
             budget: budget.filter(|_| is_missed),

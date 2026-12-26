@@ -97,6 +97,18 @@ pub fn problem(error: StoreError) -> Problem {
             "Look at which budget is here now, then try again. What was here before may be in the \
              backups folder.",
         ),
+        StoreError::HistoryUnread(error) => Problem::new(
+            Code::Internal,
+            format!(
+                "The History on this computer cannot be read, and it may have changes that no other computer \
+                 has. So nothing was replaced: {error}."
+            ),
+        )
+        .next(
+            "Stop Kanz, and bring in the newest backup of this computer with `kanz backups restore`. Then \
+             start Kanz and connect again. What was changed after that backup is only in the file that is \
+             kept in the backups folder then.",
+        ),
         StoreError::Decided(error) => Problem::new(
             Code::Internal,
             format!(

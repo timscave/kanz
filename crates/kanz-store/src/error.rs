@@ -31,6 +31,8 @@ pub enum StoreError {
     /// Another file came to the place of the budget while that was about to be replaced. What only this machine
     /// had is not in it.
     NotTheSame,
+    /// The log of a main server cannot be read, so nobody can say what only that one has. It is not replaced.
+    HistoryUnread(Box<StoreError>),
     /// The change does not fit the budget.
     Broken(Broken),
     /// Something the write touches changed since the version it was based on.
@@ -90,6 +92,7 @@ impl fmt::Display for StoreError {
                 log.display()
             ),
             Self::NotTheSame => write!(f, "another file came to the place of the budget"),
+            Self::HistoryUnread(error) => write!(f, "the History here cannot be read: {error}"),
             Self::Broken(broken) => write!(f, "the change does not fit the budget: {broken}"),
             Self::Stale(_) => write!(f, "it changed in the meantime"),
             Self::Depends(_) => write!(f, "later changes depend on it"),

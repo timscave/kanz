@@ -299,6 +299,35 @@ fn is_whole(kanz: &Kanz, step: &str) {
     assert_eq!(kanz.ask(&["check"])["fine"], true, "{step}");
 }
 
+/// R14, R45: the program is killed right after a change that waited was made, before its row says so. A backup takes
+/// that change away, and nobody makes it again.
+#[test]
+fn a_backup_after_a_promotion_that_was_killed_brings_nothing_back() {
+    let main = Main::new();
+    main.kanz.ask(&["backups", "make"]);
+    let backup = main.kanz.file("backups/kanz-2026-12-15.db");
+    let copy = Kanz::empty();
+    copy.ask(&["connect", main.file()]);
+    let kept = copy.file("of-the-main-server.db");
+    std::fs::copy(backup, &kept).unwrap();
+    drop(main);
+    assert_eq!(copy.ask(&assign("--add", "7", "waits"))["queued"], true);
+    let step = "the change that waited is saved";
+    assert!(cut(&copy, &["promote", "--yes"], step));
+    assert_eq!(
+        (times(&copy, "waits"), states(&copy)),
+        (1, vec![("sent".to_owned(), 1)])
+    );
+
+    copy.ask(&["backups", "restore", kept.to_str().unwrap()]);
+    assert_eq!(states(&copy), [("dropped".to_owned(), 1)]);
+    let before = copy.ask(&["log", "--limit", "1"]);
+    assert_eq!(times(&copy, "waits"), 0, "{before}");
+    assert_eq!(set_aside(&copy), 0);
+    assert_eq!(copy.ask(&["sync", "status"])["queued"], 0);
+    assert_eq!(copy.ask(&["check"])["fine"], true);
+}
+
 /// A second copy goes on with the new main server, and what waits on it is sent there. The old one stops
 /// once it is back, and can be a copy too.
 #[test]

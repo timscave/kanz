@@ -225,7 +225,8 @@ Conflicts    2
 ```
 
 Choose about each in [the list](#when-both-changed-the-same-thing): `mine` makes the change in the budget that both
-have, and `theirs` leaves it out. `Kept` is the budget as it was on this computer.
+have, and `theirs` leaves it out. `Kept` is the budget as it was on this computer. A change that needs another one of
+them, such as an amount for a category that is new, is listed under that one and is not counted by itself.
 
 **It says that this computer has another budget:** that one is not the budget of the main server. The message says what
 is in it. To have the one of the main server in its place, type the same with `--replace`. The other one is kept in

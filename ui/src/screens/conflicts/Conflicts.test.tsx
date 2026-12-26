@@ -140,6 +140,22 @@ test("Ctrl Z after keep theirs keeps mine, and undoes nothing else", async () =>
   ]);
 });
 
+test("Ctrl Z works as soon as the notice is there", async () => {
+  const { server, user } = await open(7, "/conflicts?open=16");
+  await waitFor(() => button("Keep theirs"));
+  const { call } = server;
+  const sent = vi.spyOn(server, "call").mockImplementation(async (name, input) => {
+    if (name === "list_conflicts") await new Promise((done) => setTimeout(done, 200));
+    return call(name, input);
+  });
+  await user.click(button("Keep theirs"));
+  await screen.findByText("Kept theirs. 1 change was left out.", {}, { interval: 5 });
+  await user.keyboard("{Control>}z{/Control}");
+  await waitFor(() => expect(notice()?.textContent).toMatch(/Groceries.*Undo/));
+  const choices = sent.mock.calls.filter(([name]) => name === "settle_conflict");
+  expect(choices.map(([, { keep }]) => keep)).toEqual(["theirs", "mine"]);
+});
+
 test("the notice of a choice that cannot be taken back lets Ctrl Z do nothing", async () => {
   const { server, user } = await open(7, "/conflicts?open=9");
   await user.click(await waitFor(() => button("Keep theirs")));

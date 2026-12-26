@@ -324,6 +324,14 @@ fn a_copy_without_its_budget_stays_one() {
         let refused = refusal(&copy, &["promote", "--yes", "--even-if-it-answers"]);
         assert_eq!(refused["code"], "no_budget", "{damage}: {refused}");
         assert_eq!(counts(&copy), (0, 0, false), "{damage}");
+        let next = refused["next"].as_str().unwrap();
+        let is = if damage == "missing" {
+            "gone"
+        } else {
+            "damaged"
+        };
+        assert!(next.contains(&format!("this computer is {is}. ")), "{next}");
+        assert!(next.contains("promote another copy"), "{next}");
     }
     relay.open();
     wait(|| copy.ask(&["sync", "now"])["state"] == "connected");

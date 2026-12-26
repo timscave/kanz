@@ -101,7 +101,7 @@ pub async fn promote(
         return is_already(commands, around).await.map(Promotion::Done);
     }
     if !holds.is_here {
-        return Err(not_here(&holds));
+        return Err(not_here(commands, &holds)?);
     }
     let hello = match &holds.follows {
         Some(follows) => {
@@ -194,19 +194,21 @@ async fn is_already(commands: &Commands, around: Arc<dyn Around>) -> Result<Prom
     })
 }
 
-fn not_here(holds: &Holds) -> Problem {
+fn not_here(commands: &Commands, holds: &Holds) -> Result<Problem, Problem> {
     let problem = Problem::new(
         Code::NoBudget,
         "The budget is not on this computer, so it cannot be the main server.",
     );
-    match holds.follows {
-        Some(_) => problem.next(
-            "It comes again by itself once the main server answers. If that one is lost, look in \
-             `backups/` for the newest budget, and put it back with `kanz --data-dir <a new folder> backups \
-             restore <file>`.",
-        ),
-        None => problem.next("Restore a backup on the computer that is the main server now."),
+    if holds.follows.is_none() {
+        return Ok(problem.next("Restore a backup on the computer that is the main server now."));
     }
+    let lost = commands
+        .lost()?
+        .map_or(String::new(), |lost| format!("{} ", lost.says()));
+    Ok(problem.next(format!(
+        "{lost}If the main server is lost, promote another copy, or restore a backup of it in an empty folder \
+         with `kanz --data-dir <folder> backups restore <file>`."
+    )))
 }
 
 fn how_it_is(holds: &Holds, hello: &Result<Hello, Trouble>) -> There {
@@ -304,9 +306,13 @@ fn asks(asked: &About, there: &There) -> Problem {
             "To make this computer the main server, run `kanz promote --yes`. The old one stops once this one \
              reaches it."
         }
-        There::Has(_) | There::Other(_) => {
+        There::Has(_) => {
             "There can be one main server. To make it this computer all the same, run `kanz promote --yes \
              --even-if-it-answers`. The other one stops then, and what only it has stays there."
+        }
+        There::Other(_) => {
+            "To make this computer the main server all the same, run `kanz promote --yes \
+             --even-if-it-answers`. What only the other one has stays there."
         }
     };
     Problem::new(Code::NeedsChoice, format!("{synced} {there_is}{waits}")).next(next)

@@ -462,6 +462,71 @@ fn a_change_that_was_left_out_can_be_kept_later() {
     two.are_the_same();
 }
 
+/// A change that is kept is made last, whatever number it has. So it is the first in History, and what an undo
+/// takes back that names none. It is the same while the main server is away and once it has the change.
+#[test]
+fn what_is_kept_is_the_last_change_that_was_made() {
+    for is_away in [true, false] {
+        let mut two = Two::new();
+        two.away();
+        let taxi = two.transaction("Taxi");
+        let edit = two.adds("edit_transaction", title(taxi, "Cab"));
+        two.there("edit_transaction", title(taxi, "Minicab"));
+        two.away_again();
+        for amount in [1, 2] {
+            two.adds("assign", json!({"category": "Fuel", "add": amount}));
+        }
+        let mut kept = two.row(edit).did.did;
+        let version = two.here().list_conflicts().unwrap().version;
+        if is_away {
+            let input = SettleConflictInput {
+                conflict: edit,
+                keep: Keep::Mine,
+                based_on: Some(version),
+            };
+            let here = two.here();
+            here.settle(here.history(), &input, Who::Owner).unwrap();
+            two.away_again();
+        } else {
+            kept = two.keeps_mine(edit).did;
+            two.back();
+        }
+        let does = |name: &str, input: Value| match is_away {
+            true => two.makes(name, input),
+            false => two.there(name, input),
+        };
+        let list = |more: Value| {
+            let mut input = json!({"limit": 3});
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            let all = does("list_changes", input);
+            let all = all["changes"].as_array().unwrap().clone();
+            all.into_iter()
+                .map(|one| one["did"].clone())
+                .collect::<Vec<_>>()
+        };
+        let [two_more, one_more] = [2, 1].map(|one| json!(format!("Assigned {one}.00 to Fuel")));
+        let expected = [json!(kept), two_more.clone(), one_more.clone()];
+        assert_eq!(list(json!({})), expected, "{is_away}");
+        assert_eq!(list(json!({"offset": 1}))[..2], expected[1..]);
+        assert_eq!(list(json!({"area": "budget"}))[..2], expected[1..]);
+        assert_eq!(list(json!({"text": "assigned"}))[..2], expected[1..]);
+        assert_eq!(list(json!({"text": "cab"}))[0], expected[0]);
+        // Each page has the next ones, over the end of what is only here.
+        let pages = [0, 2, 4].map(|offset| list(json!({"limit": 2, "offset": offset})));
+        assert_eq!(pages.concat(), list(json!({"limit": 6})));
+
+        let undone = does("undo", json!({}));
+        assert_eq!(undone["did"], format!("Undone: {kept}"));
+        assert_eq!(
+            does("undo", json!({}))["did"],
+            format!("Undone: {}", two_more.as_str().unwrap())
+        );
+    }
+}
+
 /// R27: the budget may have a change already, whoever made it.
 #[test]
 fn a_change_that_the_budget_has_already_is_kept_without_an_error() {

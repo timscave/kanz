@@ -1506,7 +1506,10 @@ Each was walked through the table above.
   the real number (R21). Both are in History, as they would be on one machine. When the change is
   set aside, its undo waits with it, and `theirs` drops the two.
 - **Undo with no number.** It takes the change that was the latest on the machine where it was
-  asked, whatever came to the main server since (R18). When someone else changed what it would give
+  asked, whatever came to the main server since (R18). The latest is the one that was made last, and not the
+  one with the highest number: a change that a person keeps is made again on `offline.db`, last of all and with
+  the number that it had (R20, R29). So an undo right after `mine` takes back what was kept, there and on the
+  main server, and History has it first. When someone else changed what it would give
   back, or what it would take with it, that is a conflict (R24, R25).
 - **`based_on` for what adds and what replaces.** Adding 50 to a category on both machines adds
   both. Setting it to 300 on one and 450 on the other is a conflict. Setting it on one and adding on

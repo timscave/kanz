@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::numbers::REAL_NUMBERS_END;
 use crate::schema::{WITH_IDENTITY, file_version};
 use crate::{Result, StoreError, Subject};
 
@@ -600,6 +601,35 @@ impl Words {
     }
 }
 
+/// Where a change was made first.
+const FIRST: &str =
+    "(SELECT f.version FROM applications f WHERE f.change_id = c.id ORDER BY f.version LIMIT 1)";
+
+/// The changes that only an `offline.db` has, the last one first, and none in `kanz.db`. They go by the order in
+/// which they are made there: one that a person kept is made last, and has the number that it had before (R20 in
+/// `docs/architecture/sync.md`). Every other change has a number that is higher than all before it.
+fn made_here(sql: &Connection, area: Option<Area>, (from, to): (i64, i64)) -> Result<Vec<Id>> {
+    let ids = sql
+        .prepare_cached(&format!(
+            "SELECT c.id FROM changes c
+             WHERE c.id > ?1 AND (?2 IS NULL OR c.area = ?2) AND c.at >= ?3 AND c.at < ?4
+             ORDER BY {FIRST} DESC"
+        ))?
+        .query_map(
+            params![REAL_NUMBERS_END, area.map(Area::word), from, to],
+            |row| row.get(0),
+        )?
+        .collect::<Result<_, _>>()?;
+    Ok(ids)
+}
+
+/// These changes, in this order.
+fn in_order(sql: &Connection, ids: &[Id]) -> Result<Vec<ChangeHead>> {
+    let ids = serde_json::to_string(ids).unwrap_or_default();
+    let rest = "JOIN json_each(?1) j ON j.value = c.id ORDER BY j.key";
+    heads(sql, rest, [ids])
+}
+
 /// Changes, newest first, with how many of each area the rest of the listing leaves.
 pub fn list(
     sql: &Connection,
@@ -623,25 +653,41 @@ pub fn list(
             let area = Area::read(row.get_ref(0)?.as_str().unwrap_or_default())?;
             counts.add(area, row.get(1)?);
         }
-        let found = heads(
+        let here = made_here(sql, listing.area, (from, to))?;
+        let of_here = here.iter().skip(listing.offset as usize);
+        let of_here: Vec<_> = of_here.take(listing.limit as usize).copied().collect();
+        let mut found = match of_here.is_empty() {
+            true => Vec::new(),
+            false => in_order(sql, &of_here)?,
+        };
+        let skipped = u32::try_from(here.len()).unwrap_or(u32::MAX);
+        found.extend(heads(
             sql,
-            "WHERE (?1 IS NULL OR c.area = ?1) AND c.at >= ?4 AND c.at < ?5
+            "WHERE (?1 IS NULL OR c.area = ?1) AND c.at >= ?4 AND c.at < ?5 AND c.id <= ?6
              ORDER BY c.id DESC LIMIT ?2 OFFSET ?3",
             params![
                 listing.area.map(Area::word),
-                listing.limit,
-                listing.offset,
+                listing.limit - u32::try_from(of_here.len()).unwrap_or(listing.limit),
+                listing.offset.saturating_sub(skipped),
                 from,
-                to
+                to,
+                REAL_NUMBERS_END
             ],
-        )?;
+        )?);
         return Ok((found, counts));
     }
     // Once over the words, for the counts and the page together.
     let looked_for = memchr::memmem::Finder::new(&text);
     let shown = listing.offset..listing.offset.saturating_add(listing.limit);
     let (mut seen, mut page) = (0, Vec::<Id>::new());
-    for word in words.of(sql)?.iter().rev() {
+    let here = made_here(sql, None, (i64::MIN, i64::MAX))?;
+    let words = words.of(sql)?;
+    let (before, _) = words.split_at(words.partition_point(|word| word.id <= REAL_NUMBERS_END));
+    let of_here = here.iter().filter_map(|id| {
+        let at = words.binary_search_by_key(id, |word| word.id);
+        at.ok().map(|at| &words[at])
+    });
+    for word in of_here.chain(before.iter().rev()) {
         let within = word.at >= from && word.at < to;
         if !within || looked_for.find(word.search.as_bytes()).is_none() {
             continue;
@@ -654,13 +700,7 @@ pub fn list(
             seen += 1;
         }
     }
-    let page = serde_json::to_string(&page).unwrap_or_default();
-    let found = heads(
-        sql,
-        "WHERE c.id IN (SELECT value FROM json_each(?1)) ORDER BY c.id DESC",
-        [page],
-    )?;
-    Ok((found, counts))
+    Ok((in_order(sql, &page)?, counts))
 }
 
 /// When the first change was made.
@@ -679,8 +719,18 @@ pub fn last_saved(sql: &Connection) -> Result<Option<i64>> {
         .optional()?)
 }
 
-/// The change an undo takes back when none is named, or the one a redo puts back.
+/// The change an undo takes back when none is named, or the one a redo puts back. An undo takes back what was
+/// made last: see [`made_here`].
 pub fn latest(sql: &Connection, applied: bool) -> Result<Option<ChangeHead>> {
+    if applied {
+        let rest = format!(
+            "WHERE c.id > ?1 AND c.applied = 1 AND c.automatic = 0 ORDER BY {FIRST} DESC LIMIT 1"
+        );
+        let here = heads(sql, &rest, [REAL_NUMBERS_END])?.pop();
+        if here.is_some() {
+            return Ok(here);
+        }
+    }
     let rest = if applied {
         "WHERE c.applied = 1 AND c.automatic = 0 ORDER BY c.id DESC LIMIT 1"
     } else {

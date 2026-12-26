@@ -287,13 +287,16 @@ fn what_both_changed_is_settled_by_an_assistant_and_by_a_command() {
         "{settled}"
     );
     assert_eq!(found(&main.kanz, "Parking").1, 48);
-    let undo = json!({"change": settled["changes"][0]});
-    session.call("undo", undo).unwrap();
+    // The same without its number.
+    let undone = session.call("undo", json!({})).unwrap();
+    assert_eq!(undone["change"], settled["changes"][0]);
     assert_eq!(found(&main.kanz, "Parking").1, 45);
     drop(session);
 
     // No server runs here now, and the main server is away.
     relay.close();
+    let later = ["assign", "--category", "Fuel", "--add", "3"];
+    assert_eq!(copy.ask(&later)["queued"], true);
     let taxi = taxi.to_string();
     let settle = |keep| copy.run(&["conflicts", "settle", &taxi, "--keep", keep]);
     let said = settle("theirs");
@@ -311,6 +314,17 @@ fn what_both_changed_is_settled_by_an_assistant_and_by_a_command() {
     );
     let said = copy.run(&["conflicts", "list"]);
     assert_eq!(said.out, "There are no conflicts.\n", "{said:?}");
+    // It was made last, though something else was queued before that choice. An undo that names nothing takes
+    // it back, whoever asks.
+    let undone = json!(format!("Undone: {did}"));
+    assert_eq!(copy.ask(&["undo"])["did"], undone);
+    copy.ask(&["redo"]);
+    let mut session = Session::start(&copy);
+    let listed = session.call("list_changes", json!({"limit": 1})).unwrap();
+    assert_eq!(listed["changes"][0]["did"], did);
+    assert_eq!(session.call("undo", json!({})).unwrap()["did"], undone);
+    session.call("redo", json!({})).unwrap();
+    drop(session);
     assert_eq!(
         (found(&copy, "Taxi").1, found(&main.kanz, "Taxi").1),
         (48, 45)

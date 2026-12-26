@@ -8,14 +8,15 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::body::{Body, Bytes, to_bytes};
-use axum::extract::{FromRequest, MatchedPath, Request, State as Extract};
+use axum::extract::{MatchedPath, Request, State as Extract};
 use axum::http::header::Entry;
 use axum::http::header::{AUTHORIZATION, CONNECTION};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
 use kanz_commands::admin::ADMIN;
-use kanz_commands::{Caller, Door, Who, is_device_token, token_hash};
+use kanz_commands::{Caller, Door, LARGEST_BODY, Who, is_device_token, token_hash, too_large};
 use kanz_ops::{Code, OPENED, Problem, history};
 use subtle::ConstantTimeEq;
 
@@ -79,6 +80,44 @@ async fn refuse(request: Request, refusal: impl IntoResponse, listener: Listener
         response.headers_mut().insert(CONNECTION, close);
     }
     response
+}
+
+/// What is read and thrown away of a body that is too large, and how long the next part of it may take.
+const THROWN_AWAY: usize = 64 << 20;
+const NEXT_PART: Duration = Duration::from_secs(10);
+
+/// The whole body of a request that was let in, or why it is not taken.
+async fn whole(body: Body) -> Result<Bytes, Response> {
+    let mut parts = body.into_data_stream();
+    let mut all = Vec::new();
+    while let Some(part) = parts.next().await {
+        // Whoever sent it is gone.
+        let Ok(part) = part else {
+            return Err(StatusCode::BAD_REQUEST.into_response());
+        };
+        if all.len() + part.len() <= LARGEST_BODY {
+            all.extend_from_slice(&part);
+            continue;
+        }
+        drop(all);
+        // A client that is still sending when the connection is closed never gets to the answer, and
+        // would send the same again.
+        let mut thrown_away = 0;
+        let is_read = loop {
+            match tokio::time::timeout(NEXT_PART, parts.next()).await {
+                Ok(None) => break true,
+                Ok(Some(Ok(part))) if thrown_away <= THROWN_AWAY => thrown_away += part.len(),
+                _ => break false,
+            }
+        };
+        let mut refused = (StatusCode::PAYLOAD_TOO_LARGE, Json(too_large())).into_response();
+        if !is_read {
+            let close = HeaderValue::from_static("close");
+            refused.headers_mut().insert(CONNECTION, close);
+        }
+        return Err(refused);
+    }
+    Ok(all.into())
 }
 
 /// Every answer says which file it is of, a refusal too (R49). Only somebody without a token is not
@@ -316,10 +355,14 @@ pub(crate) async fn check(
     // The whole request is here before it takes the file: a client that is slow to send one would
     // hold up a swap, and every write behind it.
     let (parts, body) = request.into_parts();
-    let head = Request::from_parts(parts.clone(), body);
-    let body = match Bytes::from_request(head, &()).await {
+    let body = match whole(body).await {
         Ok(body) => body,
-        Err(unread) => return unread.into_response(),
+        Err(refused) => {
+            return match state.host.file.now() {
+                Some(file) => of_the_file(refused, &file.opened),
+                None => refused,
+            };
+        }
     };
     let mut request = Request::from_parts(parts, Body::from(body));
     // Before a turn is waited for: what waits has a place too.

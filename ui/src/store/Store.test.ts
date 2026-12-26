@@ -413,6 +413,11 @@ test("a change that is larger than the main server takes is refused in its own w
   await step("answer");
   expect(store.notice()).toMatchObject({ text: `${message} ${next}`, refused: true });
   expect(store.read("get_category", { category: "Groceries" })).toEqual(before);
+  // It is not sent again, and the next one goes.
+  expect(store.waiting()).toBe(0);
+  const after = store.run("assign", { category: "Groceries", amount: 5 });
+  await step("arrive", "answer");
+  expect((await after).result?.did).toMatch(/Groceries to 5\.00$/);
 });
 
 test("a list of another history is gone at once, and one of the same stays meanwhile (R52)", async () => {

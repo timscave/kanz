@@ -27,6 +27,8 @@ Every release, newest first. The notes are for the person who uses the app.
 - **Revoking an app stops what it had asked already.** A change that was still waiting when you revoked
   a script or the assistant could be made after it. Now nothing of it is written any more. And an app
   that was following your changes as they happen went on getting them. It gets no more of them now.
+- **A change that is too large is refused.** One of more than 2 MB, such as a very long text that was pasted,
+  was sent again and again, and nothing after it was saved. Now the app says so and goes on.
 - **The limits in `kanz.toml` are for scripts.** The assistant on your computer has none any more,
   since each of its changes can be undone. If you had set limits for it, write them under
   `[assistant]`.

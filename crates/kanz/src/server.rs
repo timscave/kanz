@@ -64,6 +64,11 @@ pub(crate) fn open(
     runtime: &Runtime,
 ) -> Result<Opened, Problem> {
     let commands = Commands::open(&place.budget(), clock()?, limits)?;
+    // R43, before anybody is answered. What cannot be made now is still in the queue. A log has nothing
+    // of what is in it.
+    if commands.make_what_waits().is_err() {
+        eprintln!("A change that is queued here could not be made. The next start tries it again.");
+    }
     let token = new_token();
     let at = |error| failed(format!("Port {port} cannot be used"), error);
     let listener = runtime

@@ -144,7 +144,7 @@ fn write(operation: &'static Operation) -> MethodRouter<State> {
         };
         for _ in 0..TIMES {
             let write = asked.clone();
-            let here = file.run(move |commands| here(commands, write)).await?;
+            let here = file.run(move |commands| here(commands, &write)).await?;
             let found = match here {
                 Here::Done(answer) => return Ok(of(&file, answer)),
                 Here::Goes(found) => found,
@@ -188,22 +188,27 @@ fn of(file: &Taken, mut answer: Response) -> Response {
     answer
 }
 
-fn here(commands: &Commands, asked: Asked) -> Result<Here, Problem> {
-    if commands.goes_to_the_main_server(asked.operation, &asked.input) {
-        return Ok(match commands.find(&asked)? {
-            Some(Found::Answered(answered)) => Here::Done(written(&answered, &asked.history)?),
-            Some(Found::Queued(row)) => Here::Goes(Some(row)),
-            None => Here::Goes(None),
-        });
-    }
+fn here(commands: &Commands, asked: &Asked) -> Result<Here, Problem> {
     let Asked {
         history,
         operation,
         input,
         caller,
     } = asked;
-    let answered = commands.call_for(&history, operation.name(), input, caller)?;
-    written(&answered, &history).map(Here::Done)
+    let goes = || commands.goes_to_the_main_server(operation, input);
+    if !goes() {
+        match commands.call_for(history, operation.name(), input.clone(), *caller) {
+            Ok(answered) => return written(&answered, history).map(Here::Done),
+            // It became a copy a moment ago, and nothing was done.
+            Err(_) if goes() => {}
+            Err(problem) => return Err(problem),
+        }
+    }
+    Ok(match commands.find(asked)? {
+        Some(Found::Answered(answered)) => Here::Done(written(&answered, history)?),
+        Some(Found::Queued(row)) => Here::Goes(Some(row)),
+        None => Here::Goes(None),
+    })
 }
 
 /// `auth::check` has made sure that who asks may do it. What these change belongs to the machine, so

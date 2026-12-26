@@ -9,10 +9,10 @@ use std::collections::VecDeque;
 use std::future::pending;
 use std::time::Duration;
 
-use kanz_commands::Commands;
 use kanz_commands::queue::{Asked, Found, Main, Next, ThatDay, is_of_the_machine};
 use kanz_commands::sync::Sending;
-use kanz_core::Id;
+use kanz_commands::{Clock, Commands};
+use kanz_core::{Date, Id};
 use kanz_ops::Problem;
 use kanz_store::step;
 use tokio::sync::oneshot;
@@ -170,16 +170,29 @@ pub(crate) async fn heard(writes: &mut Writes) -> Heard {
 }
 
 /// The main server, with what it has for a clock now. Hello said it a while ago.
-fn as_of_now(there: &There, slept: Duration) -> Main {
-    let since = there.said.ago(slept).as_secs();
-    let days = i32::try_from(since / 86_400).unwrap_or(0);
-    let today = there.hello.today;
+fn as_of_now(there: &There, clock: &Clock) -> Main {
+    let since = there.said.ago(clock.slept()).as_secs();
     Main {
         joined: there.joined.clone(),
-        day: ThatDay {
-            at: there.hello.at + i64::try_from(since).unwrap_or(0),
-            today: today.plus_days(days).unwrap_or(today),
-        },
+        day: later(
+            ThatDay {
+                at: there.hello.at,
+                today: there.hello.today,
+            },
+            i64::try_from(since).unwrap_or(0),
+            |at| clock.date(at),
+        ),
+    }
+}
+
+/// What a clock says so many seconds later. Its day begins when the day begins here: `date` is that of a
+/// moment on this computer. The day itself is another one there when the zone is.
+fn later(then: ThatDay, seconds: i64, date: impl Fn(i64) -> Date) -> ThatDay {
+    let at = then.at.saturating_add(seconds);
+    let days = date(at).days_since_epoch() - date(then.at).days_since_epoch();
+    ThatDay {
+        at,
+        today: then.today.plus_days(days).unwrap_or(then.today),
     }
 }
 
@@ -297,8 +310,8 @@ impl<S: Server> Follower<S> {
             }
         }
         self.raise(Event::Write).await;
-        let slept = self.server.clock().slept();
-        let main = self.there.as_ref().map(|there| as_of_now(there, slept));
+        let clock = self.server.clock();
+        let main = self.there.as_ref().map(|there| as_of_now(there, clock));
         let asked = writer.asked.clone();
         let found = self
             .server
@@ -367,7 +380,7 @@ impl<S: Server> Follower<S> {
         let id = one.id;
         // A caller that is gone would never hear of a refusal. It is compared like one that waited.
         let asked = one.asked.clone().filter(|_| one.somebody_waits());
-        let main = as_of_now(there, self.server.clock().slept());
+        let main = as_of_now(there, self.server.clock());
         let next = self
             .server
             .run(move |commands| commands.next(id, asked.as_ref(), Some(&main)));
@@ -546,5 +559,45 @@ impl<S: Server> Follower<S> {
         let problem = Problem::refused("Kanz stops, so nothing was changed.")
             .next("Make the change again once it runs.");
         self.end_the_turns(&problem);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::tz::TimeZone;
+
+    use super::*;
+
+    /// R19: the day of the main server and its moment are of one clock.
+    #[test]
+    fn the_day_of_the_main_server_begins_at_midnight() {
+        let clock = Clock::fixed(TimeZone::UTC, 0);
+        let day = |day| Date::new(2026, 12, day).unwrap();
+        // Hello was at 23:30.
+        let then = ThatDay {
+            at: 1_797_377_400,
+            today: day(15),
+        };
+        assert_eq!(clock.date(then.at), day(15));
+        let after = |seconds| later(then, seconds, |at| clock.date(at));
+        for (seconds, today) in [
+            (0, 15),
+            (29 * 60, 15),
+            (30 * 60, 16),
+            (24 * 3600, 16),
+            (25 * 3600, 17),
+        ] {
+            let expected = ThatDay {
+                at: then.at + seconds,
+                today: day(today),
+            };
+            assert_eq!(after(seconds), expected);
+        }
+        // It is the next day there already.
+        let further = ThatDay {
+            today: day(16),
+            ..then
+        };
+        assert_eq!(later(further, 3600, |at| clock.date(at)).today, day(17));
     }
 }

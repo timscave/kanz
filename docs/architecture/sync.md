@@ -848,7 +848,8 @@ finds what only it has.
   it, so a change made on 31 December and sent on 2 January is in December. Only a day that the main
   server would refuse is corrected. There are two: one that is more than two days after its own day,
   and one that is more than two days before the day of version 1. The clock of the copy is wrong then,
-  and the change is sent with `at` and `today` of hello. The copy knows both before it sends.
+  and the change is sent with `at` and `today` of hello, both as they are by then: the day of the main
+  server begins when the day begins here. The copy knows both before it sends.
   - The main server cannot hold it to more. `based_on` is the version the change was compared at
     last (R26), and that can be one of today for a change that waited for months.
   - The copy can, when the change is made. It has not made it before the last version it has. So when

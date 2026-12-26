@@ -17,6 +17,32 @@ pub struct Kanz {
     pub program: PathBuf,
 }
 
+impl Drop for Kanz {
+    /// Ends the server that a command such as `kanz mcp` left in the background. It would stay for ten minutes,
+    /// for a folder that is gone.
+    fn drop(&mut self) {
+        let address = std::fs::read(self.file("server.json")).unwrap_or_default();
+        let address: Value = serde_json::from_slice(&address).unwrap_or_default();
+        let Some(pid) = address["pid"].as_u64() else {
+            return;
+        };
+        // The file may be a copy of another one's, and the number that of some other program by now.
+        let process = PathBuf::from(format!("/proc/{pid}"));
+        let runs = std::fs::read_to_string(process.join("cmdline")).unwrap_or_default();
+        let is_of_here = runs.split('\0').any(|part| Path::new(part) == self.data());
+        if !is_of_here || !runs.contains("--quit-when-unused") {
+            return;
+        }
+        let _ = Command::new("kill")
+            .args(["-s", "TERM", &pid.to_string()])
+            .status();
+        let start = Instant::now();
+        while process.exists() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
 /// What a command answered.
 #[derive(Debug)]
 pub struct Said {

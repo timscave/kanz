@@ -33,9 +33,7 @@
   color: var(--slate);
 }
 .band:has(> .about-server) {
-  grid-template-columns:
-    clamp(210px, 20vw, 256px) minmax(0, 1fr)
-    clamp(240px, 23vw, 296px);
+  --band-columns: clamp(210px, 24.62cqi, 256px) minmax(0, 1fr) clamp(240px, 28.3077cqi, 296px);
 }
 .about-server .band-title .band-name {
   white-space: normal;
@@ -81,16 +79,7 @@
   font-size: 16px;
   line-height: 1.35;
 }
-/* Beside each other they would leave the words no room. */
-@media (max-width: 1060px) {
-  .band:has(> .about-server) {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
-    max-height: 70vh;
-    overflow-y: auto;
-  }
-}
-@media (max-width: 970px) {
+@container page (max-width: 700px) {
   .main-server .setting {
     grid-template-columns: minmax(0, 1fr);
     gap: 3px;

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { alive, kanz, place, quit, stop, until } from "./app.mjs";
 import { assistant } from "./assistant.mjs";
 import { getReady, goThroughAll, press } from "./keyboard.mjs";
+import { atEachWidth } from "./widths.mjs";
 
 /** The day of the sample budget. */
 const TODAY = "2026-12-15";
@@ -98,7 +99,7 @@ const isOpen = (page, title) =>
     return tag === "SECTION" && name.startsWith(title);
   });
 
-async function settleThem(page, session) {
+async function settleThem(app, page, session) {
   const sides = async (did) => {
     const { conflicts } = await session.call("list_conflicts");
     const one = conflicts.find(({ mine }) => mine.did.includes(did));
@@ -112,6 +113,8 @@ async function settleThem(page, session) {
   const twice = "The same thing was changed twice.";
   await getReady(page);
   assert.deepEqual(await goThroughAll(page, SCREENS), []);
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await goThroughAll(page, SCREENS, atEachWidth(app)), []);
   await page.keyboard.press("Escape");
   await press(page, "Tab to Changed what is assigned to Groceries");
   await page.keyboard.press("Enter");
@@ -164,7 +167,7 @@ export async function conflicts() {
       await serve(main, port);
       await session.call("sync_now");
       await page.getByRole("link", { name: "3 conflicts" }).waitFor();
-      await settleThem(page, session);
+      await settleThem(app, page, session);
     } catch (error) {
       console.error(await page.locator("body").ariaSnapshot());
       throw error;

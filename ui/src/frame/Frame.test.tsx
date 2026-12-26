@@ -98,3 +98,49 @@ test("a notice shows what was done, with Undo", async () => {
   await press(user, within(notice).getByRole("button", { name: "Undo" }));
   expect(onUndo).toHaveBeenCalledOnce();
 });
+
+/** The sidebar of a narrow window. The button is there in every window here, as there are no styles. */
+async function openSidebar(frame: Partial<FrameData> = {}) {
+  const user = userEvent.setup();
+  await open("/", { onAddAccount: vi.fn(), ...frame });
+  await title("Tuesday 15 December");
+  const button = screen.getByRole("button", { name: "Accounts" });
+  await user.click(button);
+  const isOpen = () => button.getAttribute("aria-expanded") === "true";
+  expect(isOpen()).toBe(true);
+  return { user, button, isOpen };
+}
+
+test("the strip of a narrow window opens the sidebar at its accounts, and Esc closes it", async () => {
+  const { user, button, isOpen } = await openSidebar();
+  expect(document.activeElement?.textContent).toMatch(/^Cash/);
+  await user.keyboard("{Escape}");
+  expect(isOpen()).toBe(false);
+  expect(document.activeElement).toBe(button);
+});
+
+test("an account closes the sidebar that is open, and its button is the one lit", async () => {
+  const { user, button, isOpen } = await openSidebar();
+  await user.keyboard("{Enter}");
+  await title("Cash");
+  expect(isOpen()).toBe(false);
+  expect(document.activeElement).toBe(button);
+  expect(button.getAttribute("aria-current")).toBe("true");
+});
+
+test("Add account closes it first, so the focus has a place to come back to", async () => {
+  const onAddAccount = vi.fn(() => document.activeElement?.textContent);
+  const { user, isOpen } = await openSidebar({ onAddAccount });
+  await user.click(screen.getByRole("button", { name: "Add account" }));
+  expect(isOpen()).toBe(false);
+  expect(onAddAccount).toHaveReturnedWith("Accounts");
+});
+
+test("a press outside of it closes it, and so does the focus that leaves", async () => {
+  const { user, button, isOpen } = await openSidebar();
+  await user.click(screen.getByRole("heading", { level: 1 }));
+  expect(isOpen()).toBe(false);
+  await user.click(button);
+  act(() => screen.getByRole("button", { name: "Add transaction" }).focus());
+  expect(isOpen()).toBe(false);
+});

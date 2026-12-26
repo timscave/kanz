@@ -14,7 +14,7 @@ import {
 } from "../../store";
 import { Delete, Rename } from "./Edit";
 
-const COLUMNS = "clamp(250px, 23.44vw, 300px) minmax(0, 1fr) clamp(250px, 23.44vw, 300px)";
+const COLUMNS = "clamp(250px, 28.85cqi, 300px) minmax(0, 1fr) clamp(250px, 28.85cqi, 300px)";
 
 interface MovesProps {
   readonly what: "group" | "category";

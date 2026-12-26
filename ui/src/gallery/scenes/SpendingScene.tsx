@@ -178,7 +178,7 @@ export function TransactionForm({ onClose }: { readonly onClose: () => void }) {
   return (
     <Band
       label="New transaction"
-      columns="clamp(224px, 18.44vw, 236px) minmax(0, 1fr) clamp(150px, 15.32vw, 196px)"
+      columns="clamp(224px, 22.7cqi, 236px) minmax(0, 1fr) clamp(150px, 18.86cqi, 196px)"
       onClose={onClose}
     >
       <div>
@@ -252,7 +252,7 @@ export function ReconcileForm({ onClose }: { readonly onClose: () => void }) {
   return (
     <Band
       label="Reconcile Cash"
-      columns="clamp(224px, 27vw, 340px) minmax(0, 1fr)"
+      columns="clamp(224px, 33.3cqi, 340px) minmax(0, 1fr)"
       onClose={onClose}
     >
       <div>

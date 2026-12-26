@@ -40,7 +40,7 @@ export function ChangeBand({ id, onFound, onOpen, onTakeBack, onClose }: ChangeB
   return (
     <Band
       label={data?.change.did ?? "Change"}
-      columns="clamp(200px, 22.66vw, 290px) minmax(0, 1fr) clamp(200px, 19.54vw, 250px)"
+      columns="clamp(200px, 27.9cqi, 290px) minmax(0, 1fr) clamp(200px, 24.05cqi, 250px)"
       onClose={onClose}
     >
       {data ? (

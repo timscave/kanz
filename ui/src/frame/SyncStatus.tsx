@@ -9,28 +9,32 @@ type Following = Pick<FrameData, "sync" | "conflicts">;
 interface SyncStatusProps extends Following {
   /** The address of what the page shows. */
   readonly path?: string;
+  /** The sidebar may be open over the page, and closes. */
+  readonly onGo?: () => void;
 }
 
 const conflictsIn = (count: number) => `${count} ${count === 1 ? "conflict" : "conflicts"}`;
 
 /** The lines above Settings: the conflicts, and how the budget here follows its main server. */
-export function SyncStatus({ sync, conflicts, path = "" }: SyncStatusProps) {
+export function SyncStatus({ sync, conflicts, path = "", onGo }: SyncStatusProps) {
   return (
     <>
       {conflicts > 0 && (
         <Link
           to={conflictsAt()}
           className="place"
+          data-count={conflicts}
           aria-current={isAt(path, conflictsAt()) ? "page" : undefined}
+          onClick={onGo}
         >
           <Icon name="split" />
-          {conflictsIn(conflicts)}
+          <span className="place-name">{conflictsIn(conflicts)}</span>
         </Link>
       )}
       {sync && (
-        <Link to={mainServerAt()} className={`sync-status ${sync.state}`}>
+        <Link to={mainServerAt()} className={`sync-status ${sync.state}`} onClick={onGo}>
           <i />
-          <span>
+          <span className="place-name">
             {sync.state === "needs_attention" && <b>Needs attention</b>} {sync.text}
           </span>
         </Link>

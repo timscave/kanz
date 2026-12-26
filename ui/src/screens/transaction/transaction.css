@@ -1,5 +1,5 @@
 :root {
-  --transaction-band: clamp(224px, 18.44vw, 236px) minmax(0, 1fr) clamp(142px, 15.32vw, 196px);
+  --transaction-band: clamp(224px, 22.7cqi, 236px) minmax(0, 1fr) clamp(142px, 18.86cqi, 196px);
 }
 .transactions {
   --transaction-columns: 64px minmax(0, 1fr) 236px 136px 92px;
@@ -7,7 +7,7 @@
 .transactions.of-account {
   --transaction-columns: 64px minmax(0, 1fr) 236px 92px 96px;
 }
-@media (max-width: 1220px) {
+@container page (max-width: 1000px) {
   .transactions {
     --transaction-columns: 64px minmax(0, 1fr) 190px 116px 84px;
   }
@@ -157,7 +157,7 @@ button.transaction-category:hover .icon {
 .transaction-form.of-transfer > :first-child {
   grid-column: 1 / -1;
 }
-@media (max-width: 1100px) {
+@container page (max-width: 1000px) {
   .band:has(.transaction-form) {
     column-gap: 20px;
   }
@@ -202,4 +202,20 @@ button.transaction-category:hover .icon {
   white-space: nowrap;
   font-size: 14.5px;
   color: var(--slate);
+}
+@container page (max-width: 700px) {
+  .transactions {
+    --transaction-columns: 58px minmax(0, 1fr) 138px 100px 76px;
+  }
+  .transactions.of-account {
+    --transaction-columns: 58px minmax(0, 1fr) 150px 76px 76px;
+  }
+}
+@container page (max-width: 840px) {
+  .band:has(.transaction-form) > :nth-child(3) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 9px 14px;
+  }
 }

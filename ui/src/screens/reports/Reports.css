@@ -309,7 +309,7 @@ button.month-column:hover :is(.month-figure, .month-name) {
 .report-key .key-spent {
   background: var(--blue);
 }
-@media (max-width: 1240px) {
+@container page (max-width: 1000px) {
   .report {
     --report-average: 76px;
     --report-month: 84px;
@@ -319,5 +319,20 @@ button.month-column:hover :is(.month-figure, .month-name) {
     --income-column: 78px;
     grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr);
     gap: 0 24px;
+  }
+}
+/* The figure and its months over the list, so that both are in view. */
+@container page (max-width: 700px) {
+  .report {
+    --report-average: 86px;
+    --report-month: 92px;
+    --report-day: 62px;
+    --report-place: 124px;
+    --report-entry: 86px;
+    --income-column: 96px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .report > :nth-child(2) {
+    order: -1;
   }
 }

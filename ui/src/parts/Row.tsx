@@ -64,7 +64,7 @@ export function Row(props: RowProps) {
         className="row-cells"
         // The button's name is these cells, so a screen reader does not read them again.
         aria-hidden={(opens && !holds) || undefined}
-        style={{ gridTemplateColumns: columns, gap: gap ?? (columns && 14) }}
+        style={{ gridTemplateColumns: columns, gap: gap ?? (columns && "var(--list-gap)") }}
       >
         {children}
       </div>

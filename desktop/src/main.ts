@@ -17,7 +17,7 @@ import { dataDir, type Install, pageDir, serverBinary, windowIcon } from "./path
 import { APP_URL, handle, isApp } from "./protocol.ts";
 import { ensureServer, healthy } from "./server.ts";
 import { RETRY_URL, statusPage } from "./status-page.ts";
-import { MINIMUM, restore } from "./window-state.ts";
+import { restore } from "./window-state.ts";
 
 const CHECK_EVERY = 2000;
 /** A page slower than this is shown before it has drawn anything. */
@@ -122,8 +122,6 @@ function createWindow(): void {
   );
   const created = new BrowserWindow({
     ...bounds,
-    minWidth: MINIMUM.width,
-    minHeight: MINIMUM.height,
     title: "Kanz",
     icon: windowIcon(install),
     backgroundColor: "#ffffff",

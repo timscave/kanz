@@ -16,7 +16,7 @@ import {
 import { unsigned } from "../transaction/fields";
 import { Refusal } from "../transaction/TransactionForm";
 
-const COLUMNS = "clamp(224px, 27vw, 340px) minmax(0, 1fr)";
+const COLUMNS = "clamp(224px, 33.3cqi, 340px) minmax(0, 1fr)";
 
 /** Compares what is really in an account with its balance here. `onDone` when it is reconciled. */
 export function useReconcile(account: AccountView, onDone: () => void) {

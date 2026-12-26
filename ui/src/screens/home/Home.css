@@ -149,3 +149,33 @@
 .home-pane .conflict-about p {
   font-size: 16px;
 }
+@container page (max-width: 700px) {
+  .home {
+    column-gap: 18px;
+  }
+  .home-pane {
+    padding-left: 18px;
+  }
+  .home-fact {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+  }
+}
+/* The bar of a goal needs the room of its words. */
+@container page (max-width: 840px) {
+  .home-list {
+    --track-zoom: 0.6;
+  }
+  .home-list .track-words {
+    display: none;
+  }
+}
+/* Too narrow for bars that compare. What is available is there. */
+@container page (max-width: 700px) {
+  .home-list .track {
+    display: none;
+  }
+  .home-list .track + .row-figure {
+    grid-column: 3;
+  }
+}

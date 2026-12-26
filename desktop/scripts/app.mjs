@@ -53,7 +53,9 @@ export function place(more = {}) {
   const args = [
     ...(packaged ? [] : [desktop]),
     `--user-data-dir=${profile}`,
-    ...(process.env.KANZ_SMOKE_DISPLAY ? [] : ["--ozone-platform=headless"]),
+    ...(process.env.KANZ_SMOKE_DISPLAY
+      ? []
+      : ["--ozone-platform=headless", "--ozone-override-screen-size=1280,800"]),
     ...(process.env.KANZ_APP_ARGS?.split(" ").filter(Boolean) ?? []),
   ];
   const serverInfo = () => JSON.parse(readFileSync(join(data, "server.json"), "utf8"));

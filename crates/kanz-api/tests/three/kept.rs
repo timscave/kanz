@@ -318,3 +318,15 @@ fn a_server_can_be_stopped_while_it_joins() {
         loses(2, Loss::Gone),
     ]);
 }
+
+/// R19: a copy whose clock is wrong by more than a year plans on the day of its main server, also when it says
+/// that there is nothing to do.
+#[test]
+fn a_copy_with_a_wrong_clock_plans_on_the_day_of_its_main_server() {
+    let trace = holds(vec![
+        write(1, "fund_targets", &[], None),
+        Step::Clock { who: 1, days: 400 },
+        write(1, "fund_targets", &[], None),
+    ]);
+    assert!(trace.contains("w1: NothingToDo"), "{trace}");
+}

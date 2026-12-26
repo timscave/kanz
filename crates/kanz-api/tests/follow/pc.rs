@@ -12,6 +12,7 @@ use kanz_api::Api;
 use kanz_commands::{Clock, Commands, Limits, new_device_token, restore, sample, token_hash};
 use kanz_relay::Relay;
 use kanz_store::{Logged, copy_file, open_reader, whole_after};
+use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
@@ -248,6 +249,20 @@ impl Pc {
     /// The version of the budget that is served.
     pub fn version(&self) -> u64 {
         self.get("/v1/snapshot")["version"].as_u64().unwrap()
+    }
+
+    /// Waits until its last changes are in `kanz.db` itself. They are only in the log for 2 seconds at most,
+    /// and an older file that has the very bytes of this one cannot be known for that long.
+    pub fn has_put_them_in(&self) {
+        let version = self.version();
+        let file = format!("file:{}?immutable=1", self.budget().display());
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
+        until("the changes are in the file", || {
+            let last = "SELECT max(version) FROM applications";
+            let alone = Connection::open_with_flags(&file, flags)
+                .and_then(|file| file.query_row(last, [], |row| row.get::<_, i64>(0)));
+            alone.is_ok_and(|alone| alone.unsigned_abs() == version)
+        });
     }
 
     /// The state, and the reason when a person has to look.

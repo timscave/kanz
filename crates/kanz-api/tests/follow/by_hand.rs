@@ -43,6 +43,7 @@ fn a_main_server_says_what_happened_and_changes_nothing() {
         let before = main.version();
         let backup = backup_of(&main);
         main.assign(5);
+        main.has_put_them_in();
         let events = main.events();
         put(&backup, &main.budget());
         let there = fs::read(main.budget()).ok();
@@ -126,6 +127,44 @@ fn a_main_server_goes_on_when_the_file_was_only_touched() {
     main.adds_up();
 }
 
+/// Somebody made a copy of `kanz.db` by hand, and wants it back after a change. The file that is open and that
+/// copy are of the same budget, and with the log of Kanz the two would even add up to all of it.
+#[test]
+fn an_older_copy_of_the_file_is_not_taken_for_a_touch() {
+    let made: [(&str, &dyn Fn(&mut Pc)); 2] = [
+        ("while Kanz was stopped", &|main| {
+            main.stop();
+            fs::copy(main.budget(), main.file("older.db")).unwrap();
+            main.start();
+        }),
+        ("while Kanz runs", &|main| {
+            main.has_put_them_in();
+            fs::copy(main.budget(), main.file("older.db")).unwrap();
+        }),
+    ];
+    for (when, copies) in made {
+        let mut main = Pc::with_another();
+        main.assign(5);
+        let version = main.version();
+        copies(&mut main);
+        main.assign(6);
+        main.has_put_them_in();
+        let events = main.events();
+        fs::copy(main.file("older.db"), main.budget()).unwrap();
+        assert_eq!(events.last().unwrap().0, "restart", "{when}");
+        for (method, path) in [("GET", "/v1/snapshot"), ("POST", "/v1/undo")] {
+            let (status, answer) = main.ask(method, path, &json!({}));
+            assert_eq!((status, &answer["code"]), (503, &json!("no_budget")));
+        }
+        main.stop();
+        let there = fs::read(main.budget()).unwrap();
+        assert!(fs::read(main.file("older.db")).unwrap() == there, "{when}");
+        main.start();
+        assert_eq!(main.version(), version, "{when}");
+        main.adds_up();
+    }
+}
+
 /// It has the budget that it had, and waits.
 #[test]
 fn a_copy_waits_for_a_main_server_without_its_budget() {
@@ -150,6 +189,7 @@ fn a_copy_gets_its_budget_again_and_keeps_what_was_put_there() {
         let content = fs::read(&backup).unwrap();
         main.assign(5);
         copy.gets_all_of(&main);
+        copy.has_put_them_in();
         put(&backup, &copy.budget());
         until("the budget is here again", || {
             let sync = copy.sync();
@@ -181,6 +221,7 @@ fn a_change_that_meets_another_file_waits_for_the_budget() {
         let backup = backup_of(&copy);
         main.assign(5);
         copy.gets_all_of(&main);
+        copy.has_put_them_in();
         let version = main.version();
         put(&backup, &copy.budget());
         let add = json!({"category": "Groceries", "add": 1, "idempotency_key": "meets"});
@@ -216,6 +257,7 @@ fn a_file_that_is_put_there_while_a_main_server_joins_is_not_replaced() {
         let file = main.device_for(relay.address());
         let backup = backup_of(&joins);
         joins.assign(5);
+        joins.has_put_them_in();
         comes_slowly(&relay);
         let (status, answer) = thread::scope(|scope| {
             let joined = scope.spawn(|| joins.connect_with(&file, true));
@@ -252,6 +294,7 @@ fn a_file_that_is_put_there_while_a_copy_takes_another_budget_is_kept() {
         let (older, backup) = (backup_of(&main), backup_of(&copy));
         main.assign(5);
         copy.gets_all_of(&main);
+        copy.has_put_them_in();
         main.stop();
         restore(&main.budget(), &older, main.clock.now()).unwrap();
         main.start();

@@ -524,7 +524,8 @@ admin log. `get_status` has the reason in `no_budget`.
 
 **A main server answers the same** once somebody put another file in the place of its `kanz.db`, or removed
 it, while Kanz was running ([why](sync.md#the-files)). There `get_sync` and `connect_main` are refused too.
-The server looks at the file every 2 seconds, also when nobody asks. The event streams end with `restart`,
+The server looks at the file every 2 seconds, also when nobody asks, and puts the last changes into it: that
+is how it knows an older copy of the file ([why](store.md)). The event streams end with `restart`,
 and the page then shows the reason in place of the budget until it can load one.
 
 ## The file and who may connect

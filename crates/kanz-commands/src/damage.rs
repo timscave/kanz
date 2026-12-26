@@ -160,6 +160,13 @@ impl Commands {
         self.is_in_place(&mut held(&self.store))
     }
 
+    /// What is due every few seconds, also when nobody asks for anything. The file is looked at, and the last
+    /// changes are put into it, so that an older copy of it is known for one.
+    pub fn looks_after_the_file(&self) -> Result<(), Problem> {
+        self.opened()?.puts_the_log_in();
+        Ok(())
+    }
+
     /// The store with the budget in it. Another file may have been found while this waited for it.
     pub(crate) fn opened(&self) -> Result<MutexGuard<'_, Store>, Problem> {
         let mut store = held(&self.store);

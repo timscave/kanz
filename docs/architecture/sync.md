@@ -140,6 +140,8 @@ main server, also one that never heard of syncing.
   - *A file that was only touched is the same budget.* A program changed its date, or wrote the same into
     it. It is compared, which takes about half a second, and Kanz goes on. Whoever asks meanwhile waits.
     Nobody is told, and a copy does not get its budget again for it.
+  - *An older file of the same budget is another file*, also when it lacks nothing but what is in Kanz's log.
+    It is known by its last version, which is older than the one that Kanz left in the file.
   - *Nothing is written there any more* otherwise. A write that was about to be saved is refused. The file
     that somebody put there stays as it is, also when Kanz stops: `kanz.db-wal` is taken away from it first.
   - *What was open is kept.* When the file has lost its name, the budget goes to
@@ -162,16 +164,14 @@ main server, also one that never heard of syncing.
     it. Whatever needs the budget gets 503 with the code `no_budget`, what happened and what to do, until
     Kanz starts again. A copy of it is `offline` meanwhile. `kanz backups restore` is the way that also
     raises the count, so that the copies take the older budget (R42).
-  - *What is not noticed.* A commit is written to `kanz.db-wal`, and only about every 1000 pages is that put
-    into `kanz.db`, right after a look. A `cp` that begins and ends while it is put there is taken for what
-    Kanz writes. That is a few milliseconds each time, and once more when Kanz stops. A `cp` makes the file
+  - *What is not noticed.* A commit is written to `kanz.db-wal`. That is put into `kanz.db` within 2 seconds,
+    or once it has 1000 pages, right after a look. A `cp` that begins and ends while it is put there is taken
+    for what Kanz writes. That is a few milliseconds each time, and once more when Kanz stops. A `cp` makes the file
     empty first. A read in that very moment ends the program with SIGBUS, since the file is mapped, and a
     `kanz.db-wal` that is left then is of another file.
-    A plain `cp` of `kanz.db` that was made while Kanz ran, without its `kanz.db-wal`, has the very bytes of
-    a file that was only touched. When it is copied back before the log was put into the file, the budget
-    stays as it is today, with no word. A backup of Kanz does not have this, and neither has a copy that was
-    made while Kanz was stopped. And a `cp` that stands still for longer than 0.3 seconds is judged by what
-    it has written by then.
+    An older file with the very bytes that `kanz.db` has now cannot be told from a touch. It lacks only what
+    was changed in the last 2 seconds, and the budget goes on with that, with no word. And a `cp` that stands
+    still for longer than 0.3 seconds is judged by what it has written by then.
 - **A `kanz.db` that is damaged while it is served** comes again on a copy in the same way. All of the file
   is read to find out, once and after a read of the budget failed. On the large sample that takes about
   100 ms. A disk that loses something says so nowhere, so it is noticed after the first read that fails. A

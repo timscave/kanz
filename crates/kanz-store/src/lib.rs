@@ -52,8 +52,8 @@ pub use machine::{
     coming_file, is_there, new_file, open_here, open_to_replace, remove_whole, take_the_place,
 };
 pub use numbers::{Numbers, REAL_NUMBERS_END};
+use place::{Alone, Log, What};
 pub use place::{Found, Place};
-use place::{Log, What};
 pub use queue::{Did, QueueRow, Queued, RowState, Touch, Waiting, Why};
 pub use readable::can_be_read;
 pub use records::{TRANSACTION, read_transactions, transaction};
@@ -401,9 +401,34 @@ impl Store {
         {
             return Ok(false);
         }
-        self.place.holds_the_log(|| {
-            Ok(schema::says_it_has_a_log(&self.path)? && self.is_whole_in(&self.path)?)
-        })
+        self.place
+            .holds_the_log(|| Ok(!self.is_an_older_one()? && self.is_whole_in(&self.path)?))
+    }
+
+    /// Whether somebody put an older file of this budget there. The log here has what that one lacks, so the
+    /// two together can be the very budget that is open, and still somebody wants the older one.
+    ///
+    /// A file that was only touched has what was put into it here last, and one that another program put the
+    /// log into has all of it. When only a part of the log is in it, it cannot be read alone, and what the two
+    /// are together decides.
+    fn is_an_older_one(&self) -> Result<bool> {
+        match twice(|| Alone::of(&self.path)) {
+            Ok(alone) => {
+                // From memory: what this connection reads may be of the other file already.
+                let has_all = alone.identity == self.identity
+                    && alone.replaced == self.replaced
+                    && alone.last.as_ref().map_or(0, |last| last.version) == self.budget.version;
+                Ok(!has_all && !self.place.has_left(&alone))
+            }
+            Err(error) if error.is_damage() => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Puts the last changes into the file, when nobody asks for anything. A write does so only when the log is
+    /// long, since that would make it slower.
+    pub fn puts_the_log_in(&self) {
+        self.place.puts_in_what_waits(&self.connection);
     }
 
     /// Whether a file has this very budget and adds up. It is read by a connection of its own: what this one

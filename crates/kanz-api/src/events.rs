@@ -296,7 +296,7 @@ pub(crate) async fn looks_at_the_file(state: State) {
 pub(crate) async fn looks_once(state: &State) {
     // The file is let go again at once, or a swap would wait for it.
     if let Some(file) = state.host.file.now() {
-        let _ = Taken::of(file).run(Commands::needs_a_budget).await;
+        let _ = Taken::of(file).run(Commands::looks_after_the_file).await;
     }
 }
 

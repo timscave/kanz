@@ -1853,6 +1853,7 @@ their queues.
   pull request.
 - `crates/kanz/tests/journal.rs` leaves a file as a power cut does in the middle of a write, and goes
   through every command with it. It also kills the program at that moment as it joins.
+- `scripts/two-machines.sh` tries it on two real computers: see [below](#on-two-computers).
 - `crates/kanz-api/tests/three` has a main server, two copies and the main server of another budget in
   one process, with a connection that is cut, is slow, loses answers and brings a request twice or long
   after. The test takes the place of `Around` in `kanz-sync`: the network, and the threads for files. A
@@ -1923,3 +1924,56 @@ These rules are held by other tests, and the random runs do not look at them, or
 | R35 | `a_refusal_goes_to_the_caller_and_the_row_goes` in `crates/kanz-api/tests/follow/writing.rs` |
 | R36 | `crates/kanz-commands/tests/data_format.rs` |
 | R39 | No test yet. It comes with the first migration that it is about |
+
+### On two computers
+
+`scripts/two-machines.sh <main> <copy>` runs release programs on two computers, over ssh and their private
+network. The relay is in front of the main server, so nothing else of the network is touched. It works in
+a folder of its own with the sample budget, and refuses the usual data folder. CI has no two computers, so
+a person runs it.
+
+| Case | What |
+|---|---|
+| `t00` | Nothing goes wrong: each door, and changes on both |
+| `t01` | Cut while a change is sent: at a byte of the request, each time, and at any moment |
+| `t02` | The answer is lost, and then the log with it. The key is found, and the change is not sent again |
+| `t03` | The main server is killed while both are changed. Each caller was told what is so |
+| `t04` | The copy is killed at many moments of a change. It says in which state the change was on the disk |
+| `t05` | A server that is paused, and a network that holds what both say |
+| `t06` | The access is taken away, while the copy is connected and while it is offline |
+| `t07` | `kanz.db` of the copy is lost, also with a change on its way and a download that stops |
+| `t08` | `queue.db` of the copy is lost |
+| `t09` | A backup is restored on the main server |
+| `t10` | Two time zones, the end of a month, and a clock that is wrong |
+| `t11` | Random trouble for `MINUTES`, while both machines make changes of every kind: cuts, silence, late and lost answers, pauses, and kills of one server or both. It stops every 5 minutes and compares everything |
+| `t12` | Lines are imported on the main server at several speeds: how long a change on the copy waits |
+| `t13` | `kanz.db` of the copy is damaged or removed while its server runs, and `offline.db` too |
+| `t14` | Both change the budget with no network, also the same things, and meet again: what fits is on both once, and the rest is set aside with its reason |
+| `t15` | The disk of the copy is full, connected and alone, and then the one of the main server. The real disk is left alone: `crates/kanz/tests/files/faults.c` answers for it |
+| `t16`, `t17` | An older version on both, with changes that wait. The copy is updated first, or the main server. `OLDER` says where the older `kanz` is |
+| `t18` | The page in a browser on the copy, while the main server is off and after it is back. The pictures of the notice, History and Settings are for somebody to look at |
+| `t19` | The connection is cut again while the queue is being sent, in three ways: the rest stays queued, in its order, and a new change goes behind it |
+| `t20` | Conflicts are settled on the copy: in the page, by command, over MCP and at the API, both ways, connected and with the main server away. Every door has the same list. Also another mind, an old list, and somebody who was quicker. An assistant adds and undoes as the app does |
+| `t21` | The same on a main server: a copy that left with its conflicts |
+| `t22` | Conflicts that cannot be kept as they are: deleted there, a name that is taken, and what waited when a backup was restored |
+
+**After each case** both budget files are compared row by row, with the stamps, then both Histories as
+`kanz log` has them, and `kanz check` on both. The changes are made at the app's API, with `kanz mcp` and
+with `kanz` in turn. Each has a text of its own as its key and as its reason, so it can be counted in History.
+
+**What a caller was told has to be so.** A change that was told as saved is there once, with the number that
+was told. One that was `queued` is there once, or was set aside. One that was refused is nowhere, and one
+without an answer is there once at most. `t03` and `t11` hold every answer of both machines against that.
+`SEED` gives the same trouble and the same changes again, as far as the network allows it.
+
+**A case is a file** in `scripts/two-machines/cases`. Its first line says what it is about, and its function
+`the_case` begins with `two`, which makes the two machines, and ends with `the_same`. `on main …` and `on
+copy …` call the functions of `scripts/two-machines/there.sh` there, and `tell …` gives the relay a line.
+A case that needs more, such as another version of Kanz, brings it in the same way.
+
+**The cases are for a copy that works alone** ([#119](https://github.com/timscave/kanz/issues/119)): a change
+without a main server is expected to be `queued`. To try a case while writing it, `here here` runs both on
+one computer, each with a folder of its own.
+
+**What it says at the end** is a table of the cases, the states the copy was in, and its moves. They come
+from `event: sync`, so a state that is over at once is not among them.

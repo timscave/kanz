@@ -7,7 +7,6 @@ use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::thread;
-use std::time::Duration;
 
 use common::{Server, TOKEN, device};
 use kanz_commands::admin::ADMIN;
@@ -439,19 +438,20 @@ fn a_refused_write_leaves_its_connection_open() {
     let mut status = |body: &str| {
         let head = format!(
             "POST /v1/undo HTTP/1.1\r\nhost: kanz\r\nauthorization: Bearer none\r\n\
-             content-length: {}\r\n\r\n",
+             expect: 100-continue\r\ncontent-length: {}\r\n\r\n",
             body.len()
         );
         connection.write_all(head.as_bytes()).unwrap();
-        // The body comes after the server has seen that the token is no good.
-        thread::sleep(Duration::from_millis(50));
-        connection.write_all(body.as_bytes()).unwrap();
         let mut line = || {
             let mut line = String::new();
             let read = answers.read_line(&mut line).unwrap();
             assert!(read > 0, "the server closed the connection");
             line.trim_end().to_owned()
         };
+        // The body comes after the server has seen that the token is no good. It asks for it then.
+        assert_eq!(line(), "HTTP/1.1 100 Continue");
+        assert_eq!(line(), "");
+        connection.write_all(body.as_bytes()).unwrap();
         let status = line();
         let mut length = 0;
         loop {

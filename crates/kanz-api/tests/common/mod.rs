@@ -1,6 +1,8 @@
 //! A server on a budget of its own, and a plain client for it.
 #![allow(dead_code, unreachable_pub)]
 
+pub mod over;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::path::PathBuf;

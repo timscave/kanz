@@ -7,7 +7,7 @@ use kanz_commands::queue::Found;
 use kanz_commands::{Caller, Door, Limit, Limits, Who};
 use kanz_core::{Id, Money};
 use kanz_ops::{Code, Problem};
-use kanz_store::{Numbers, REAL_NUMBERS_END, RowState};
+use kanz_store::{Numbers, REAL_NUMBERS_END, RowState, can_be_read};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -19,13 +19,13 @@ const NO_ROOM: &str = "CREATE TRIGGER no_room BEFORE INSERT ON applications
 
 impl Two {
     /// The main server does not answer any more. What waits is in the budget from here on.
-    fn away(&mut self) {
+    pub(crate) fn away(&mut self) {
         let offline = self.here.as_ref().unwrap().go_offline().unwrap();
         self.here = Some(Arc::new(offline));
     }
 
     /// Nothing waits any more, so the copy is back on the budget of the main server.
-    fn back(&mut self) {
+    pub(crate) fn back(&mut self) {
         let offline = self.here.take().unwrap();
         self.here = Some(Arc::into_inner(offline).unwrap().leave_offline());
     }
@@ -39,7 +39,7 @@ impl Two {
         self.here().call(name, input, Caller::OWNER)
     }
 
-    fn makes(&self, name: &str, input: Value) -> Value {
+    pub(crate) fn makes(&self, name: &str, input: Value) -> Value {
         self.does(name, input)
             .unwrap_or_else(|problem| panic!("{name}: {problem}"))
     }
@@ -52,7 +52,7 @@ impl Two {
     }
 
     /// Sends everything that waits.
-    fn sends_all(&self) {
+    pub(crate) fn sends_all(&self) {
         self.bring();
         for id in self.here().waiting().unwrap() {
             if let Some(sent) = self.send(id, None) {
@@ -63,7 +63,7 @@ impl Two {
     }
 
     /// What is assigned to a category in the budget that is shown here.
-    fn assigned_here(&self, category: &str) -> i64 {
+    pub(crate) fn assigned_here(&self, category: &str) -> i64 {
         let found = self.makes("get_category", json!({"category": category}));
         found["category"]["assigned"]["milli"].as_i64().unwrap()
     }
@@ -241,6 +241,39 @@ fn a_retry_is_known_from_the_log_alone_under_an_offline_file() {
     assert_eq!(two.assigned_here("Groceries"), 77_000);
 }
 
+/// Somebody put an older `kanz.db` on the copy while changes waited (R13). They are not compared with that one,
+/// and are made once the log has brought the rest.
+#[test]
+fn what_waits_is_not_set_aside_on_an_older_file() {
+    let mut two = Two::new();
+    let older = two.path.with_file_name("older.db");
+    kanz_store::copy_file(&two.path, &older).unwrap();
+    let made = two.there(
+        "add_transaction",
+        json!({"amount": 12, "title": "Bakery", "category": "Groceries", "account": "Cash"}),
+    );
+    two.bring();
+    two.away();
+    let deletes = json!({"transaction": made["record"], "idempotency_key": "deletes"});
+    assert_eq!(two.makes("delete_transaction", deletes)["queued"], true);
+    // It is about what one before it made.
+    let adds = json!({"amount": 3, "title": "Tea", "category": "Groceries", "account": "Cash"});
+    let added = two.makes("add_transaction", adds);
+    let edits = json!({"transaction": added["record"], "amount": 4});
+    assert_eq!(two.makes("edit_transaction", edits)["queued"], true);
+
+    two.here = None;
+    kanz_store::remove_whole(&two.path).unwrap();
+    std::fs::rename(&older, &two.path).unwrap();
+    two.start_again();
+    two.away();
+    assert_eq!((two.waits().queued, two.waits().conflicts), (3, 0));
+    two.sends_all();
+    assert_eq!((two.waits().queued, two.waits().conflicts), (0, 0));
+    two.back();
+    assert_eq!(two.times("Deleted −12.00 for Bakery in Groceries"), 1);
+}
+
 /// R22, R49: somebody still has the temporary numbers after the main server gave the real ones.
 #[test]
 fn a_temporary_number_stands_for_the_same_record_later() {
@@ -389,26 +422,32 @@ fn what_others_changed_meanwhile_sets_a_change_aside() {
     assert_eq!(row.state, RowState::Conflict);
     let why: Problem = serde_json::from_str(row.problem.as_deref().unwrap()).unwrap();
     assert_eq!((why.code, why.changes.len()), (Code::Stale, 1));
-    assert_eq!(two.assigned_here("Groceries"), 901_000);
+    // R29: what was added to the amount that was set waits with it.
+    assert_eq!(two.assigned_here("Groceries"), 900_000);
     assert_eq!(two.assigned_here("Fuel"), fuel + 2_000);
-    assert_eq!((two.waits().queued, two.waits().conflicts), (2, 1));
+    assert_eq!((two.waits().queued, two.waits().conflicts), (1, 1));
     // Whoever asks again hears of it, and where it is.
     let again = two.refuses("assign", keyed("Groceries", "amount", 5, "set"));
     let kept = format!(
-        "It is kept under Conflicts, with the number {set}. {}",
-        why.next.as_deref().unwrap()
+        "It is kept under Conflicts, with the number {set}. Keep mine to make your change on top of the \
+         budget as it is, or keep theirs to go on without it."
     );
     let told = Problem {
+        message: "The same thing was changed twice.".to_owned(),
         next: Some(kept),
         ..why
     };
     assert_eq!(again, told);
 
     // What this machine did itself is nobody else's, also once it is saved there (R25).
+    two.makes("assign", json!({"category": "Groceries", "add": 3}));
     two.makes("assign", json!({"category": "Groceries", "amount": 950}));
     let waiting = two.here().waiting().unwrap();
-    assert!(two.send(waiting[0], None).unwrap().is_ok());
-    two.bring();
+    assert_eq!(waiting.len(), 3);
+    for id in &waiting[..2] {
+        assert!(two.send(*id, None).unwrap().is_ok());
+        two.bring();
+    }
     two.start_again();
     two.away();
     assert_eq!(two.waits().conflicts, 1);
@@ -832,9 +871,10 @@ fn a_change_after_interest_that_could_not_be_saved_is_queued() {
     assert_eq!(loan[0]["date"], "2027-01-01", "{loan}");
     two.back();
     two.away();
+    // The change was made after the interest, as it will be on the main server, though its number is lower.
     let [again, same] = two.shown();
-    assert_eq!((&again[0], &same), (&changes[0], &loan));
-    assert_eq!(again[1]["queued"], true, "{again}");
+    assert_eq!((&again[1], &same), (&changes[0], &loan));
+    assert_eq!(again[0]["queued"], true, "{again}");
 }
 
 /// R20: a number that was given once is used up, whatever becomes of what it was for. The interest of a new month
@@ -992,5 +1032,74 @@ fn a_key_that_was_refused_is_free_again() {
         let times = |answer: &Value| two.times(answer["did"].as_str().unwrap());
         assert_eq!((times(&first), times(&again)), (0, 1), "{made_again_on}");
         two.are_the_same();
+    }
+}
+
+/// R12: the first read of a damaged `offline.db` fails as it opens the file. Whoever looks after that finds the
+/// damage, so the file is made again and nobody is told to look after the disk.
+#[test]
+fn a_file_that_cannot_be_opened_is_looked_at() {
+    let mut two = Two::new();
+    two.away();
+    two.makes("assign", json!({"category": "Groceries", "amount": 77}));
+    assert!(!two.here().has_to_be_made_again().unwrap());
+    let offline = two.path.with_file_name("offline.db");
+    let length = std::fs::metadata(&offline).unwrap().len();
+    for name in ["offline.db", "offline.db-wal"] {
+        let bytes = vec![0x55; usize::try_from(length).unwrap()];
+        std::fs::write(two.path.with_file_name(name), bytes).unwrap();
+    }
+    assert_eq!(
+        two.refuses("find_transactions", json!({})).code,
+        Code::Internal
+    );
+    assert!(two.here().has_to_be_made_again().unwrap());
+}
+
+/// R2: SQLite finds nothing wrong with a page where one letter went bad, and Kanz cannot start with it.
+/// So the budget is lost, whoever looks: a start, one that leaves the `offline.db`, and whoever asks while it is
+/// served. The last whole budget is kept each time.
+#[test]
+fn a_budget_that_only_kanz_cannot_read_is_lost() {
+    for (what, spoils) in [
+        (
+            "a word of History",
+            "UPDATE changes SET search = CAST(x'ff41' AS TEXT) WHERE id = 20",
+        ),
+        (
+            "a title",
+            "UPDATE transactions SET title = CAST(x'ff41' AS TEXT) WHERE id = (SELECT min(id) FROM transactions)",
+        ),
+        (
+            "a month",
+            "UPDATE category_months SET month = '2026-1x' WHERE (category_id, month) = (SELECT category_id, month FROM category_months LIMIT 1)",
+        ),
+    ] {
+        for is_started_again in [true, false] {
+            let about = format!("{what}, started again: {is_started_again}");
+            let mut two = Two::new();
+            two.away();
+            two.makes("assign", json!({"category": "Groceries", "amount": 77}));
+            let spoiled = Connection::open(&two.path)
+                .unwrap()
+                .execute(spoils, [])
+                .unwrap();
+            assert_eq!(spoiled, 1, "{about}");
+            if is_started_again {
+                two.start_again();
+                assert!(!two.here().has_a_budget(), "{about}");
+            } else {
+                assert!(two.here().confirmed().has_lost_its_file(), "{about}");
+                let kept = two.here().lost().unwrap().unwrap().kept.unwrap();
+                assert_eq!(kept.file_name().unwrap(), "offline.db", "{about}");
+                two.back();
+            }
+            let lost = two.here().lost().unwrap().unwrap();
+            assert_eq!((lost.is_gone, lost.queued), (false, 1), "{about}");
+            let kept = lost.kept.expect(&about);
+            assert_ne!(kept.file_name().unwrap(), "offline.db", "{about}");
+            assert!(!kept.with_file_name("offline.db").exists(), "{about}");
+            assert!(can_be_read(&kept).unwrap(), "{about}");
+        }
     }
 }

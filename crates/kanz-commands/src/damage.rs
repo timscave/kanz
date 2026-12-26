@@ -298,6 +298,13 @@ impl Commands {
             return Ok(());
         }
         if self.is_offline() {
+            // Without `kanz.db` there is nothing to make it of, and it is the last whole budget. So it goes on
+            // when it was only touched.
+            let is_the_last = || self.confirmed().has_lost_its_file();
+            if found == Found::Written && is_the_last() && store.goes_on_as_it_is().unwrap_or(false)
+            {
+                return Ok(());
+            }
             self.has_found_damage();
             return Err(is_made_again());
         }

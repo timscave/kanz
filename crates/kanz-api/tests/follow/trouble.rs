@@ -260,7 +260,8 @@ fn a_fault_on_this_computer_says_so_and_what_to_do() {
             &json!(format!(
                 "Look that the folder {folder} and all that is in it are yours, that you may write \
                  there, and that the disk works. Then sync now. No change can be made here until the budget is \
-                 here."
+                 here. The budget file on this computer is gone. A new one comes by itself once this computer \
+                 syncs again."
             )),
         )
     );

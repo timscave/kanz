@@ -12,6 +12,8 @@ pub mod admin;
 mod backups;
 mod clock;
 mod commands;
+mod compare;
+pub mod conflicts;
 mod copy;
 mod damage;
 mod details;
@@ -20,9 +22,11 @@ mod error;
 pub mod export;
 mod follow;
 pub mod formats;
+mod gone;
 mod ledger;
 mod limits;
 mod log;
+mod lost;
 mod made;
 mod numbers;
 mod offline;
@@ -44,7 +48,7 @@ pub use copy::{CopySays, DATA_FORMAT, Hello, LARGEST_BODY, LogPart, ROOM, is_pos
 pub use details::Detail;
 pub use envelope::{Envelope, NextStep, WriteEffect, WriteMoved, WriteResult};
 pub use error::problem;
-pub use follow::{Contents, Holds, not_here};
+pub use follow::{Contents, Holds, TOGETHER, not_here};
 pub use kanz_ops::Door;
 pub use kanz_store::Last;
 pub use ledger::SqlLedger;
@@ -53,6 +57,7 @@ pub use log::{
     ChangeDetail, ChangeList, ChangeMonth, ChangeView, Choice, ChoiceView, ExplainInput, Explained,
     GetChangeInput, ListChangesInput, Part, RedoInput, UndoInput,
 };
+pub use lost::Lost;
 pub use numbers::{Numbered, fields_with_numbers, renumber, temporary_numbers};
 pub use registry::{ALL, Operation, Run, operation};
 pub use token::{is_device_token, new_device_token, new_token, token_hash};

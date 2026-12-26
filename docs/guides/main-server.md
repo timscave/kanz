@@ -213,7 +213,9 @@ copy comes back by itself, so there is nothing to do.
 
 **It says that the budget here has changes that the main server does not have:** something was changed
 on the first computer after the backup. To follow the main server without those changes, type this. The
-budget that was here is kept in `backups/`, and the answer says where:
+budget that was here is kept in `backups/`, and the answer says where. When changes still wait to be sent, it
+says how many. They are not sent then, and stay in [the list of conflicts](#when-both-changed-the-same-thing),
+so that you can make them again:
 
 ```
 $ kanz connect laptop.kanz --replace
@@ -250,11 +252,67 @@ Changes that wait  1
   one goes on meaning the same change on this computer.
 - Interest of a loan is shown and not final until the main server has added it, so it cannot be changed before.
 - **Only `kanz` on that computer, with no window and no service:** a command that changes something also sends
-  what waited before it, and one that only looks sends nothing. `kanz sync now` sends it.
-- When somebody changed the same thing on the main server meanwhile, the change of this computer is set aside.
-  `kanz sync status` counts it under Conflicts.
+  what waited before it. So do `kanz sync status` and `kanz sync now`. A command that only looks at the budget,
+  such as `kanz log`, sends nothing.
 - When the disk of this computer is full, what you changed meanwhile may be missing in the figures until there is
   room again. Nothing is lost: it still waits, and the main server gets it.
+
+**When the budget file on this computer is damaged meanwhile,** Kanz tells you, in the app, with `kanz status` and
+with `kanz sync status`:
+
+```
+$ kanz sync status
+Offline, 2 changes queued, and the budget file here is damaged
+The budget file on this computer is damaged. The 2 changes that wait are safe, and a new file comes by itself once this computer syncs again. A whole one is kept in /home/you/.local/share/kanz/offline-2026-12-15-1797325920.db.
+```
+
+You need not do anything. While Kanz runs it goes on with the whole budget that it shows, called `offline.db` then.
+After a start there is no budget on this computer until the main server is back, and no change can be made here. Then
+the new file comes, and what waited is sent.
+
+The file that is kept is for the day on which the main server never comes back. It is no backup, and Kanz cannot open it
+by itself yet: that comes with [#214](https://github.com/timscave/kanz/issues/214). Do not put it in the place of
+`kanz.db`. Nothing deletes it. Once `kanz sync status` says "Up to date" you can.
+
+### When both changed the same thing
+
+New transactions, and money that you add to a category, never get in each other's way: both computers have all
+of it in the end. When the same transaction, goal or name was changed on both, Kanz asks you. The change of this
+computer is set aside, with the later ones that need it. The budget is what the main server has, and all other
+changes are sent.
+
+In the app, Home has them as the first things to do, and the sidebar says how many there are and opens the
+whole list. Each shows what you did, what was done on the other computer, and what the budget has after each
+choice. **Keep mine** and **Keep theirs** are under the two sides. The notice after it has **Undo**, or **Keep
+mine after all** when you kept theirs, and Ctrl Z does the same.
+
+In a terminal, `kanz sync status` counts them under Conflicts, and this shows both sides:
+
+```
+$ kanz conflicts list
+12  Changed twice
+The same thing was changed twice.
+Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it.
+  Mine    today at 09:11  Changed −48.00 for Pharmacie du centre in Pharmacy, it was −95.00
+          Leaves 102.00 in Pharmacy.
+  Theirs  today at 09:10  Changed −45.00 for Pharmacie du centre in Pharmacy, it was −95.00
+          Leaves 105.00 in Pharmacy.
+To keep mine: kanz conflicts settle 12 --keep mine --based-on 670
+To keep theirs: kanz conflicts settle 12 --keep theirs
+```
+
+- **Mine** is the change that was set aside. It is in no budget until you keep it. **Theirs** is what the
+  budget has now.
+- You can choose while the main server is away. What you keep is sent like any other change.
+- **You can change your mind.** What you left out is kept with the same number: `kanz conflicts settle 12 --keep
+  mine`. What you kept is a change in History, with Undo.
+- The number after `--based-on` stands for the budget that you looked at. When somebody changed the same thing
+  again since, nothing is done, and you look once more.
+- Sometimes mine cannot be kept, and the app and the list say why. When a transaction was deleted on the main
+  server, for example, restore it first. Then the choice is there again.
+- An assistant that is connected to Kanz can list and settle them too. Tell it which one to keep.
+- **After a backup is restored on the main server,** what still waited on this computer cannot be sent any
+  more. It is in this list, so that you see what it was and can make it again.
 
 ### Not there yet: changes you made too late
 
@@ -287,8 +345,55 @@ again with the new AppImage.
 ```
 $ systemctl --user stop kanz
 $ kanz backups restore 2026-12-14
+Put back /home/you/.local/share/kanz/backups/kanz-2026-12-14.db
+Replaced  /home/you/.local/share/kanz/backups/replaced-2026-12-15-1797325920.db
 $ systemctl --user start kanz
 ```
+
+What was changed after that backup is not in the budget any more. `Replaced` is where the budget with those
+changes is kept.
+
+Then type this **on each of your other computers**:
+
+```
+$ kanz sync status
+```
+
+**It says `Up to date`:** that computer had nothing newer than the backup. It goes on by itself, and what waited
+there is sent.
+
+**It says `The main server has changed`:** that computer has changes that the backup does not have, and it follows
+no more. Have it follow again like this:
+
+1. **There,** look at the newest changes, and note the ones you want to have again:
+
+   ```
+   $ kanz log --limit 50
+   ```
+
+2. **On the main server,** make a new file, and bring it over as in step 4:
+
+   ```
+   $ kanz devices add laptop --to laptop.kanz
+   ```
+
+3. **On the other computer,** connect with it. In the app it is Settings, "Where the budget lives", Connect again.
+
+   ```
+   $ kanz connect laptop.kanz --replace
+   Connected to the main server at http://100.64.0.10:4765. This computer has a copy of its budget.
+   Kept  /home/you/.local/share/kanz/backups/replaced-2026-12-15-1797325980.db
+   Up to date
+   Main server  http://100.64.0.10:4765
+   Last synced  today at 09:13
+   ```
+
+4. Delete the file on both computers, and make the changes that you noted again. Once is enough, on any of them.
+
+**What only that computer had is not sent to the main server.** The budget with it is kept, and `Kept` says where.
+Changes that still waited are not in that file: they are set aside, and `Conflicts` counts them. `kanz conflicts
+list` shows them. They cannot be sent any more, so make those again that you still want, and take each off
+[the list](#when-both-changed-the-same-thing) with its number, as in `kanz conflicts settle 12 --keep theirs`.
 
 A copy of `kanz.db` alone that you make by hand while Kanz runs is no backup: `kanz backups make` makes one.
 

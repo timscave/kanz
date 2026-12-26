@@ -55,6 +55,9 @@ pub const STEPS_OF_A_CHANGE: [&str; 6] = [
 /// to see for itself that this is right. No test ends the program here.
 pub const STEPS_OF_AN_END: [&str; 2] = ["it had nothing to do", "it is set aside"];
 
+/// What a person chose about a change that was set aside is on the disk: it is in the queue again, or left out.
+pub const STEPS_OF_A_CHOICE: [&str; 2] = ["it is kept", "it is left out"];
+
 /// Those of a copy that works without its main server, in their order: a new `offline.db`, a change that is
 /// made on it, and the way back.
 pub const STEPS_OFFLINE: [&str; 5] = [
@@ -64,6 +67,9 @@ pub const STEPS_OFFLINE: [&str; 5] = [
     "the change is in offline.db",
     "offline.db is left",
 ];
+
+/// Those of a copy whose `kanz.db` is lost, and whose `offline.db` is kept for that.
+pub const STEPS_OF_A_LOSS: [&str; 2] = ["offline.db is one file", "the whole budget is kept"];
 
 /// Comes to a step in the next commit of a connection, once SQLite has begun it. With no name it does
 /// not any more.
@@ -103,7 +109,9 @@ pub fn step(name: &str) {
             &STEPS_OF_A_COPY,
             &STEPS_OF_A_CHANGE,
             &STEPS_OF_AN_END,
-            &STEPS_OFFLINE
+            &STEPS_OF_A_CHOICE,
+            &STEPS_OFFLINE,
+            &STEPS_OF_A_LOSS
         ]
         .iter()
         .any(|steps| steps.contains(&name)),

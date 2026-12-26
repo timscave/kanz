@@ -1,13 +1,14 @@
 //! What waits in the queue is brought to the data format of this version (R38 in
 //! `docs/architecture/sync.md`). The formats here are made up.
 
+use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use kanz_core::{Category, Change, Entity};
 use kanz_store::{
-    Asks, Did, Follows, Last, MACHINE_FILE, Machine, MainServer, Queued, RowState, Told, Touch,
-    Why, copy_before_format, file_version, open_here, open_reader,
+    Asks, Did, Does, Follows, Last, MACHINE_FILE, Machine, MainServer, QueueRow, Queued, RowState,
+    Subject, Told, Touch, Why, copy_before_format, file_version, open_here, open_reader,
 };
 use rusqlite::Connection;
 
@@ -117,10 +118,15 @@ fn queue(machine: &Machine, key: &str, format: i64, input: &str) -> i64 {
                 based_on: 849,
                 did: "Spent 5.00 at Marjane".into(),
                 effect: "{}".into(),
-                touches: vec![Touch::of(&groceries, true)],
+                touches: vec![Touch::of(&groceries, Does::Adds)],
             },
         })
         .unwrap()
+}
+
+/// No input here has a temporary number.
+fn uses_none(_: &QueueRow) -> BTreeSet<i64> {
+    BTreeSet::new()
 }
 
 /// From format 1 to 2: `payee` is `title`. Anything else means nothing there.
@@ -145,7 +151,12 @@ fn every_change_that_has_its_input_is_brought_along() {
     add("m/queued");
     machine.mark_sent(add("m/sent")).unwrap();
     machine
-        .set_aside(add("m/aside"), Why::Changed, r#"{"code":"stale"}"#)
+        .set_aside(
+            add("m/aside"),
+            Why::Changed,
+            r#"{"code":"stale"}"#,
+            &uses_none,
+        )
         .unwrap();
     add("m/dropped");
     machine.mark_sent(add("m/saved")).unwrap();
@@ -171,7 +182,7 @@ fn every_change_that_has_its_input_is_brought_along() {
     )
     .unwrap();
     let before = folder.rows();
-    machine.bring_to(2, TOLD, bring).unwrap();
+    machine.bring_to(2, TOLD, bring, &uses_none).unwrap();
 
     let after = folder.rows();
     let short: Vec<_> = after
@@ -224,7 +235,7 @@ fn every_change_that_has_its_input_is_brought_along() {
     // There is nothing left to do, so nothing is copied again.
     drop(copied);
     std::fs::remove_file(&copy).unwrap();
-    machine.bring_to(2, TOLD, bring).unwrap();
+    machine.bring_to(2, TOLD, bring, &uses_none).unwrap();
     assert!(!copy.exists());
     assert_eq!(folder.rows(), after);
 }
@@ -246,7 +257,7 @@ fn a_change_that_cannot_be_brought_along_is_kept_for_a_person() {
         [],
     )
     .unwrap();
-    machine.bring_to(2, TOLD, bring).unwrap();
+    machine.bring_to(2, TOLD, bring, &uses_none).unwrap();
     let aside = |state: &str, format: &str, input: &str| {
         let all = [
             state,
@@ -274,7 +285,7 @@ fn a_change_that_cannot_be_brought_along_is_kept_for_a_person() {
 
     // The next start knows it, and copies nothing.
     std::fs::remove_file(folder.copy(1)).unwrap();
-    machine.bring_to(2, TOLD, bring).unwrap();
+    machine.bring_to(2, TOLD, bring, &uses_none).unwrap();
     assert!(!folder.copy(1).exists());
     assert_eq!(folder.rows(), after);
 
@@ -295,20 +306,24 @@ fn a_change_that_can_be_read_again_can_be_kept_again() {
     let lost = queue(&machine, "m/numbers", 1, OLD);
     // R44: it names records that are others by now, and no format changes that.
     machine
-        .set_aside(lost, Why::Unreadable, r#"{"message":"the numbers"}"#)
+        .set_aside(
+            lost,
+            Why::Unreadable,
+            r#"{"message":"the numbers"}"#,
+            &uses_none,
+        )
         .unwrap();
     let nothing = |_: &Asks| None;
-    machine.bring_to(1, TOLD, nothing).unwrap();
+    machine.bring_to(1, TOLD, nothing, &uses_none).unwrap();
     assert_eq!(folder.rows()[0][4..], ["unreadable", TOLD.unreadable]);
 
-    machine
-        .bring_to(3, TOLD, |asks| {
-            Some(Asks {
-                format: 3,
-                ..asks.clone()
-            })
+    let bring = |asks: &Asks| {
+        Some(Asks {
+            format: 3,
+            ..asks.clone()
         })
-        .unwrap();
+    };
+    machine.bring_to(3, TOLD, bring, &uses_none).unwrap();
     let rows = folder.rows();
     assert_eq!(rows[0][..2], ["conflict", "3"]);
     assert_eq!(rows[0][4..], ["refused", TOLD.readable_again]);
@@ -337,16 +352,16 @@ fn going_back_and_forth_loses_nothing_that_was_asked() {
     let (first, second) = (r#"{"payee":"Marjane"}"#, r#"{"payee":"Atlas"}"#);
     let asked = |key: &str, input: &str| (key.to_owned(), input.to_owned());
     queue(&machine, "m/first", 1, first);
-    machine.bring_to(2, TOLD, bring_on).unwrap();
+    machine.bring_to(2, TOLD, bring_on, &uses_none).unwrap();
     assert_eq!(folder.copies(), ["queue.db.format-1"]);
 
-    machine.bring_to(1, TOLD, bring_back).unwrap();
+    machine.bring_to(1, TOLD, bring_back, &uses_none).unwrap();
     assert_eq!(folder.rows()[0][..2], ["conflict", "2"]);
     // It is named by what is in it.
     assert_eq!(folder.copies(), ["queue.db.format-1", "queue.db.format-2"]);
     queue(&machine, "m/second", 1, second);
 
-    machine.bring_to(2, TOLD, bring_on).unwrap();
+    machine.bring_to(2, TOLD, bring_on, &uses_none).unwrap();
     let rows = folder.rows();
     assert_eq!(rows[0][..4], ["conflict", "2", "add_one", NEW]);
     assert_eq!(rows[0][4..], ["refused", TOLD.readable_again]);
@@ -361,8 +376,8 @@ fn going_back_and_forth_loses_nothing_that_was_asked() {
 
     // From here on every copy that is needed is there.
     let once_more = || {
-        machine.bring_to(1, TOLD, bring_back).unwrap();
-        machine.bring_to(2, TOLD, bring_on).unwrap();
+        machine.bring_to(1, TOLD, bring_back, &uses_none).unwrap();
+        machine.bring_to(2, TOLD, bring_on, &uses_none).unwrap();
         folder.copies()
     };
     let copies = once_more();
@@ -405,7 +420,7 @@ fn a_queue_is_never_in_two_formats_after_a_failure() {
     // One that cannot be read is no copy, and is left alone.
     std::fs::write(folder.copy(1), "damaged").unwrap();
     for _ in 0..3 {
-        assert!(machine.bring_to(2, TOLD, bring).is_err());
+        assert!(machine.bring_to(2, TOLD, bring, &uses_none).is_err());
         assert_eq!(folder.rows(), before);
         // Each start uses the copy of the first one.
         assert_eq!(
@@ -415,7 +430,7 @@ fn a_queue_is_never_in_two_formats_after_a_failure() {
     }
     assert_eq!(std::fs::read(folder.copy(1)).unwrap(), b"damaged");
     folder.sql().execute_batch("DROP TRIGGER fails").unwrap();
-    machine.bring_to(2, TOLD, bring).unwrap();
+    machine.bring_to(2, TOLD, bring, &uses_none).unwrap();
     assert!(folder.rows().iter().all(|row| row[1] == "2"));
 }
 
@@ -432,9 +447,11 @@ fn a_record_of_a_kind_that_is_gone_is_no_matter() {
         machine.queued(id)
     };
     let row = touches(r#"[["payee", 3, "replaces"], ["category", 14, "adds"]]"#);
-    let kinds: Vec<_> = row.unwrap().unwrap().did.touches;
-    let kinds: Vec<_> = kinds.iter().map(|one| (one.entity, one.record)).collect();
-    assert_eq!(kinds, [(Entity::Category, 14)]);
+    let left = Touch {
+        on: Subject::Record(Entity::Category, 14),
+        does: Does::Adds,
+    };
+    assert_eq!(row.unwrap().unwrap().did.touches, [left]);
     for damaged in [
         "x",
         r#"[["category", 14]]"#,

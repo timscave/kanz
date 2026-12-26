@@ -372,7 +372,7 @@ pub(crate) fn run(
         ("tokens" | "connections", Some(("revoke", given))) => revoke(&near()?, given)?,
         ("devices", _) => return Ok(devices::run(place, given)?.map(Some)),
         ("service", _) => return Ok(service::run(place, given)?.map(Some)),
-        ("connect" | "disconnect" | "sync", _) => {
+        ("connect" | "disconnect" | "sync" | "conflicts", _) => {
             return Ok(sync::run(place, name, given)?.map(Some));
         }
         ("connections", Some(("assistant", _))) => ask(&near()?, "connect_assistant", Value::Null)?,

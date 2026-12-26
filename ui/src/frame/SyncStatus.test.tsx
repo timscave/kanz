@@ -51,6 +51,21 @@ test("a screen reader hears what is news, and nothing of syncing or of each chan
   expect(after(SYNCS.connected, 2)).toBe("2 conflicts");
 });
 
+test("a screen reader hears once that the budget file is lost", async () => {
+  const { server } = await openApp("/");
+  const after = async (sync: SyncView) => {
+    act(() => server.follows.is(sync));
+    await screen.findByRole("link", { name: sync.text }, { timeout: LASTS * 2 });
+    return told();
+  };
+  expect(await after(SYNCS["offline-queue"])).toBe("Offline, 3 changes queued");
+  const lost: SyncView = SYNCS["offline-lost"];
+  expect(await after(lost)).toBe(lost.text);
+  const another = { ...lost, text: lost.text.replace("3", "4"), queued: 4 };
+  expect(await after(another)).toBe(lost.text);
+  expect(await after(SYNCS.connected)).toBe("Up to date");
+});
+
 test("going offline changes one line, and keeps what was typed", async () => {
   const user = userEvent.setup();
   const { server } = await openApp("/spending");

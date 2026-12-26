@@ -153,8 +153,12 @@ pub struct Status {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_budget: Option<WhyNoBudget>,
     pub file: String,
+    /// What became of the file when it is damaged or gone and comes again from the main server, and where a
+    /// whole one is kept. Nothing while all is well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damage: Option<String>,
     pub bytes: u64,
-    /// Of the file's tables. 0 while there is no budget.
+    /// Of the file's tables. 0 while there is no budget, or it cannot be read.
     pub file_version: u32,
     /// How many times the budget changed.
     pub changes: u64,
@@ -481,6 +485,8 @@ fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Probl
             kanz_store::log::latest(reading.sql, true).map_err(problem)?,
         ))
     });
+    // After the read, which finds out.
+    let lost = commands.lost()?;
     // Without its budget it has all the rest, such as the apps that somebody wants to cut off.
     let ((file_version, last_change), no_budget) = match read {
         Ok(read) => (read, None),
@@ -488,6 +494,7 @@ fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Probl
             let Problem { message, next, .. } = why;
             ((0, None), Some(WhyNoBudget { message, next }))
         }
+        Err(_) if lost.is_some() => ((0, None), None),
         Err(why) => return Err(why),
     };
     // An `offline.db` is only for as long as something waits. The budget is in the other file.
@@ -502,6 +509,7 @@ fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Probl
         version: env!("CARGO_PKG_VERSION").to_owned(),
         no_budget,
         file: file.display().to_string(),
+        damage: lost.map(|lost| lost.says()),
         bytes: std::fs::metadata(file).map_or(0, |file| file.len()),
         file_version: u32::try_from(file_version).unwrap_or(u32::MAX),
         changes: commands.how_many_changes(),

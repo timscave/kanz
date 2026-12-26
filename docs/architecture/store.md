@@ -174,13 +174,25 @@ format of this version, in one transaction and after a copy of the file:
 [R38](sync.md#two-versions-of-kanz). What a step does is in
 [`kanz-commands`](commands.md#the-data-format).
 
-**The queue** is in `src/queue.rs`: the rows of `queue`, the states they go through, and what of the log
-each one rests on. A row stays for good, so its key does. It has no words for a person. `Debug` of a
-row leaves the input out, since it is private.
+**The queue** is in `src/queue.rs`: the rows of `queue` and the states they go through. A row stays for good,
+so its key does. It has no words for a person. `Debug` of a row leaves the input out, since it is private.
+
+**What depends on what** is in `src/touches.rs` and `src/conflicts.rs`. A `Touch` says what a change does to a
+record, to an assigned amount, or to the transactions of an account. `set_aside` takes a change out of the
+budget with all that depends on it, `keep` puts it at the end of the queue again, `leave_out` drops it, and
+`counts_as` ends the one that made a category which somebody else made too
+([R28 to R31](sync.md#conflicts)). Each is one transaction. The store does not know what an input means, so
+whoever calls says which temporary numbers it has. `src/log.rs` finds what was done to something since a
+version.
 
 **`offline.db`** is in `src/offline.rs`. `Store::go_offline` copies the budget with what is in its log, and gives a
-`Store` for the copy that nobody waits for: it is not brought to the disk, since nothing is only in it. It asks
-for the room first. What is made in it gets numbers from ranges of its own. `src/numbers.rs` has these, and
+`Store` for the copy that nobody waits for: it is not brought to the disk, since no change is only in it. It asks
+for the room first, and an older one goes only once all of `kanz.db` could be read. `leave_offline` decides
+about one that nobody has open any more: it reads all of `kanz.db` with `can_be_read`, the pages and what a
+start needs of them, and removes the `offline.db` or keeps it as `offline-<day>-<seconds>.db`, the last whole
+budget of this computer (R2). A start and `Machine::replace` do that too, before anything takes the place of the budget. `last_whole` finds it again, for a person.
+
+What is made in an `offline.db` gets numbers from ranges of its own. `src/numbers.rs` has these, and
 `Machine::given`, `give_to_a_file` and `queue_with` note in `queue.db` which ones each change had. When the
 main server has saved a change, `is_over` pairs them with the real ones, and `real` finds those. Before
 numbers are noted, `Store::given_until` says that they are given, so nothing else in the file gets them.
@@ -201,7 +213,8 @@ another machine because it cannot be read.
 `src/whole.rs` has one application with everything that is kept of it, as another machine gets it.
 `whole_after` reads them a page at a time, and `Store::accept` writes the next one with the numbers, the
 stamp and the texts it has. It refuses a version that is not the next, a record that is not as the
-application found it, and a budget that does not add up. **What is in `Logged` belongs to the data
+application found it, and a budget that does not add up. `Store::accept_all` writes several in one
+transaction, each in a savepoint of its own, and stops before the first that does not fit. **What is in `Logged` belongs to the data
 format,** as every record does: see [the operations](commands.md#the-data-format).
 
 `src/sending.rs` makes the file that another machine gets, and `src/room.rs` asks whether the disk has

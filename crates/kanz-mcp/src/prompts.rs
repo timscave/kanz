@@ -38,8 +38,9 @@ with a dry run, and make none of them before I say yes.",
 
 Read get_overview, and find_transactions for the last seven days. Tell me what I spent and on what, \
 in two or three sentences. Then go through what needs attention, one thing at a time: transactions \
-without a category, overspent categories, accounts to reconcile. Suggest an answer for each, and \
-make a change only when I agree with it.",
+without a category, overspent categories, accounts to reconcile, conflicts to settle. Suggest an \
+answer for each, and make a change only when I agree with it. For a conflict only ask: list_conflicts \
+says what was done on both sides and what each choice leaves.",
     },
     Written {
         name: "clear-to-dos",
@@ -48,10 +49,12 @@ make a change only when I agree with it.",
         asks: &[],
         text: "Clear the to-dos of my budget with me.
 
-get_overview lists them. For a transaction without a category, look with list_titles at how I \
-filed that title before and suggest that category. For an overspent category, suggest where the money can come from. For \
-targets, say what they still need and whether Ready to assign covers it. For an account to \
-reconcile, ask me for its real balance.
+get_overview lists them, and counts the conflicts that list_conflicts has. For a transaction \
+without a category, look with list_titles at how I filed that title before and suggest that \
+category. For an overspent category, suggest where the money can come from. For targets, say what \
+they still need and whether Ready to assign covers it. For an account to reconcile, ask me for its \
+real balance. For a conflict, tell me both sides and what each choice leaves, and ask me which one \
+to keep.
 
 Take similar ones together and ask me once for the lot. Make the changes I agree to, and end with \
 what is left.",

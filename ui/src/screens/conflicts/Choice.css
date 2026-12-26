@@ -1,0 +1,166 @@
+/* The two sides of a conflict, in the band and on Home. Their buttons are on one line, right under the
+   longer one of the two: a long list of later changes beside them does not push them down. */
+.band:has(> .conflict-about) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto auto 1fr;
+  max-height: 62vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.band:has(> .conflict-later) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) clamp(210px, 19.54vw, 250px);
+}
+.conflict-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0 24px;
+  margin-top: 20px;
+}
+.conflict-about {
+  grid-column: 1 / -1;
+}
+.band > .conflict-about {
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.conflict-about h2 {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.band > .conflict-about h2 {
+  padding-right: 24px;
+}
+.conflict-about p {
+  font-size: 15px;
+  line-height: 1.35;
+  color: var(--slate);
+  overflow-wrap: anywhere;
+}
+.conflict-about .conflict-changed {
+  font-weight: 600;
+  color: var(--needs);
+}
+.band > .conflict-side,
+.conflict-side {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  align-self: stretch;
+  gap: 9px;
+  min-width: 0;
+}
+.conflict-side > div:first-child {
+  display: grid;
+  gap: 9px;
+  align-content: start;
+}
+.conflict-side + .conflict-side,
+.band > .conflict-later {
+  padding-left: 28px;
+  border-left: 1px solid var(--line);
+}
+.conflict-sides .conflict-side + .conflict-side {
+  padding-left: 24px;
+}
+.band > .conflict-later {
+  grid-row: span 3;
+}
+/* Under the two sides, where there is no room for a third column. */
+.conflict-sides .conflict-later {
+  grid-column: 1 / -1;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.conflict-later,
+.conflict-later ul,
+.conflict-later li {
+  display: grid;
+  align-content: start;
+}
+.conflict-later {
+  gap: 9px;
+}
+.conflict-later ul {
+  gap: 12px;
+}
+.conflict-later li {
+  gap: 3px;
+}
+.conflict-did,
+.conflict-nothing {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.conflict-did span {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 400;
+  color: var(--slate);
+}
+.conflict-nothing {
+  font-weight: 400;
+  color: var(--slate);
+}
+.conflict-leaves {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.conflict-side .hint,
+.conflict-later .hint {
+  line-height: 1.35;
+}
+/* What waits for the main server keeps its room, so that the words of the button move nothing. */
+.conflict-side .button {
+  min-width: 104px;
+  justify-content: center;
+}
+@media (max-width: 1060px) {
+  .band:has(> .conflict-later) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .band > .conflict-later {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    margin-top: 14px;
+    padding: 12px 0 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+/* One under the other: each side with its own button. The pane of Home is the narrow one. */
+@media (max-width: 1160px) {
+  .conflict-sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .conflict-sides .conflict-side {
+    grid-row: auto;
+    grid-template-rows: none;
+  }
+  .conflict-sides .conflict-side + .conflict-side {
+    margin-top: 14px;
+    padding: 12px 0 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+@media (max-width: 820px) {
+  .band:has(> .conflict-about) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+  }
+  .band > .conflict-side {
+    grid-row: auto;
+    grid-template-rows: none;
+  }
+  .band > .conflict-side + .conflict-side {
+    margin-top: 14px;
+    padding: 12px 0 0;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}

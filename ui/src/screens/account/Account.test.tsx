@@ -1,14 +1,14 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
-import { openApp } from "../../test/page";
+import { openApp, press } from "../../test/page";
 
 const header = () => screen.getByRole("banner").textContent;
 const said = (text: string) =>
   waitFor(() => expect(screen.getByRole("status").textContent).toContain(text));
 const balance = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Real balance" });
 const undo = (did: string) => async (user: ReturnType<typeof userEvent.setup>) => {
-  await user.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
+  await press(user, within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
   await said(`Undone: ${did}`);
 };
 
@@ -49,10 +49,10 @@ test("a balance that differs says by how much and offers an adjustment", async (
   expect(screen.getByText(/^You have/).textContent).toBe(
     "You have 1\u202f920.00. The budget has 1\u202f750.00.",
   );
-  await user.click(screen.getByRole("button", { name: "Check again" }));
+  await press(user, screen.getByRole("button", { name: "Check again" }));
   expect(balance().value).toBe("1920");
   await user.type(balance(), "{Enter}");
-  await user.click(await screen.findByRole("button", { name: "Add an adjustment, 170.00" }));
+  await press(user, await screen.findByRole("button", { name: "Add an adjustment, 170.00" }));
   const did = "Reconciled Cash at 1\u202f920.00";
   await said(did);
   expect(header()).toContain("1\u202f920.00 balance");

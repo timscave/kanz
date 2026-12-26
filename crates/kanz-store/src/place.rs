@@ -449,6 +449,11 @@ impl Place {
         })
     }
 
+    /// Takes a file as it is that somebody else wrote and that has the same budget.
+    pub(crate) fn takes(&self, now: Written) {
+        self.left().file = Some(now);
+    }
+
     /// How often the file was written by somebody else, had the same budget and was opened again. What is
     /// read while this changes may be of a file that was half there.
     pub fn touches(&self) -> u64 {

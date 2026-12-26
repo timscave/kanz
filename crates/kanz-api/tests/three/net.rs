@@ -33,6 +33,7 @@ use crate::judge::{
 use crate::ledger::Failure;
 use crate::machine::{Answer, Knows};
 use crate::runs::How;
+use crate::settles::Record;
 use crate::steps::{Dice, Fate, Kind, MACHINES, Way};
 
 pub const NAMES: [&str; MACHINES] = ["main", "one", "two", "other"];
@@ -167,20 +168,78 @@ pub const NONE: &str = "none";
 /// `offline.db` go up from one to the next, and on the way back it is a real one again.
 #[derive(Clone, Default)]
 pub struct Shown {
-    /// `Kanz-Opened`, in the order that they were first heard, and which of them are an `offline.db`.
-    files: Vec<String>,
-    offline: BTreeSet<String>,
+    /// By their `Kanz-Opened`, in the order that they were first heard. Two of them can be heard the other way
+    /// round than they were opened.
+    files: Vec<File>,
+    /// Each pair of which it is known that the second one was opened later.
+    pairs: BTreeSet<(usize, usize)>,
     versions: BTreeMap<(String, bool), u64>,
+    /// How often an `offline.db` was made here.
+    swaps: u32,
+}
+
+#[derive(Clone)]
+struct File {
+    opened: String,
+    /// Whether it is an `offline.db`, once something of it says so.
+    is_offline: Option<bool>,
+    /// How often one was made by the time that it was first heard.
+    swaps: u32,
 }
 
 impl Shown {
-    /// Whether somebody who asked when `last` was the last file may still have the one at `at`. A swap leaves
-    /// them on it, and that is from a `kanz.db` to its `offline.db` or back. While a file takes the name of
-    /// another one nothing is served, and nobody has the old one after that.
-    fn may_still_have(&self, at: usize, last: usize) -> bool {
-        let is_offline = |at: usize| self.offline.contains(&self.files[at]);
-        at >= last
-            && (at + 1..self.files.len()).all(|next| is_offline(next - 1) != is_offline(next))
+    fn at(&self, opened: &str) -> Option<usize> {
+        self.files.iter().position(|one| one.opened == opened)
+    }
+
+    /// Whether a file was opened after another one, as far as that is known.
+    fn is_later(&self, one: usize, other: usize) -> bool {
+        let mut later = BTreeSet::from([other]);
+        let mut next = vec![other];
+        while let Some(at) = next.pop() {
+            let after = self.pairs.iter().filter(|(before, _)| *before == at);
+            next.extend(
+                after
+                    .map(|(_, after)| *after)
+                    .filter(|after| later.insert(*after)),
+            );
+        }
+        one != other && later.contains(&one)
+    }
+
+    /// Somebody who asked when others were heard got this file, so it is later than each of those. Says which one
+    /// was opened after it all the same.
+    fn is_after(&mut self, at: usize, heard: usize) -> Option<usize> {
+        let others = (0..heard).filter(|other| *other != at);
+        let wrong = others.clone().find(|other| self.is_later(*other, at));
+        if wrong.is_none() {
+            self.pairs.extend(others.map(|other| (other, at)));
+        }
+        wrong
+    }
+
+    /// Somebody who asked a while ago got a file. A swap leaves them on it, and that is from a `kanz.db` to its
+    /// `offline.db` or back. While a file takes the name of another one nothing is served, and nobody has the old
+    /// one after that. Gives that other one.
+    fn took_its_name(&self, at: usize) -> Option<usize> {
+        let later: Vec<_> = (0..self.files.len())
+            .filter(|other| self.is_later(*other, at))
+            .collect();
+        // The one that came next. Which of them that is may not be known.
+        let mut first = later.iter().filter(|one| {
+            let mut others = later.iter().filter(|other| other != one);
+            others.all(|other| self.is_later(*other, **one))
+        });
+        // Without it nobody can tell.
+        let next = first.next().copied()?;
+        let (one, other) = (&self.files[at], &self.files[next]);
+        match (one.is_offline, other.is_offline) {
+            (Some(one), Some(other)) if one != other => self.took_its_name(next),
+            (Some(false), Some(false)) if one.swaps == other.swaps => Some(next),
+            (Some(true), Some(true)) => Some(next),
+            // There may have been an `offline.db` in between that nobody heard of.
+            _ => None,
+        }
     }
 }
 
@@ -196,6 +255,10 @@ struct Inner {
     reasons: BTreeMap<String, u32>,
     /// Which version each change was made on that went to a queue, by its key.
     made_on: BTreeMap<String, u64>,
+    /// The rows of the queues that were noted, by their machine, key and number.
+    rows: BTreeSet<(usize, String, i64)>,
+    /// What was in front of whoever made each of them, and what a person chose about it.
+    noted: Record,
     /// Whose next change cannot be read any more.
     damages: Option<usize>,
     /// What a main server cannot read any more: the version and what was there.
@@ -493,20 +556,25 @@ impl Net {
         let is_temporary = |version: u64| version >= Numbers::TEMPORARY.version;
         let version = &answer.body["snapshot"]["version"];
         let version = version.as_u64().or(answer.body["version"].as_u64());
-        if version.is_some_and(is_temporary) {
-            shown.offline.insert(opened.clone());
-        }
-        let last = before.files.len().saturating_sub(1);
-        match shown.files.iter().position(|one| one == opened) {
-            // The answer to a retry, which `kanz.db` has under the `offline.db` that is shown. It names no file.
-            _ if opened.ends_with("-before") => {}
-            None => shown.files.push(opened.clone()),
-            Some(at) if at + 1 == shown.files.len() => {}
-            Some(at) if shown.may_still_have(at, last) => {}
-            Some(at) => {
-                let more = shown.files.len() - 1 - at;
+        // The answer to a retry, which `kanz.db` has under the `offline.db` that is shown. It names no file.
+        if !opened.ends_with("-before") {
+            let at = shown.at(opened).unwrap_or_else(|| {
+                shown.files.push(File {
+                    opened: opened.clone(),
+                    is_offline: None,
+                    swaps: shown.swaps,
+                });
+                shown.files.len() - 1
+            });
+            // A change that is saved there can have a real version while an `offline.db` is shown.
+            let looked = answer.body["snapshot"]["version"].is_u64();
+            if let Some(version) = version.filter(|version| looked || is_temporary(*version)) {
+                shown.files[at].is_offline = Some(is_temporary(version));
+            }
+            let later = shown.is_after(at, before.files.len());
+            if later.is_some() || shown.took_its_name(at).is_some() {
                 wrong = Some(format!(
-                    "{} answered {what} with a file that {more} others took the place of",
+                    "{} answered {what} with a file that another one took the place of",
                     NAMES[who]
                 ));
             }
@@ -736,6 +804,18 @@ impl Net {
         self.inner().made_on.clone()
     }
 
+    /// What was noted of the changes in the queues.
+    pub fn noted(&self) -> Record {
+        self.inner().noted.clone()
+    }
+
+    /// Notes more of them, at a moment when no machine does anything.
+    pub fn record(&self, notes: impl FnOnce(&mut Record)) {
+        let mut noted = std::mem::take(&mut self.inner().noted);
+        nobodys(|| notes(&mut noted));
+        self.inner().noted = noted;
+    }
+
     pub fn killed(&self) -> Vec<(usize, tempfile::TempDir)> {
         std::mem::take(&mut self.inner().killed)
     }
@@ -764,19 +844,42 @@ impl Net {
         if life.is_over() {
             return;
         }
-        if step == "the change is queued" {
+        // One that goes at once is `sent` from the start. When an older one is marked, the last row is known
+        // already, and what was in front of its maker is not what is there now.
+        if ["the change is queued", "the change is marked as sent"].contains(&step) {
             let sql = kanz_store::open_reader(&life.folder.join("queue.db")).unwrap();
-            let last = "SELECT key, based_on FROM queue ORDER BY id DESC LIMIT 1";
-            let last = sql.query_row(last, [], |row| Ok((row.get(0)?, row.get::<_, i64>(1)?)));
-            let (key, version) = last.unwrap();
+            let last = "SELECT id, key, based_on FROM queue ORDER BY id DESC LIMIT 1";
+            let last = sql.query_row(last, [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get::<_, i64>(2)?))
+            });
+            let (id, key, version): (i64, String, i64) = last.unwrap();
             let version = u64::try_from(version).unwrap();
-            self.inner().made_on.entry(key).or_insert(version);
+            let is_new = self.inner().rows.insert((life.who, key.clone(), id));
+            if is_new {
+                let mut noted = std::mem::take(&mut self.inner().noted);
+                let waits = nobodys(|| noted.is_queued(&life.folder, &key));
+                let mut inner = self.inner();
+                inner.noted = noted;
+                inner.made_on.entry(key).or_insert(version);
+                drop(inner);
+                if waits > 0 {
+                    self.is_done("a change waits behind another one");
+                }
+            }
+        }
+        if let Some(at) = (kanz_store::STEPS_OF_A_CHOICE.iter()).position(|one| *one == step) {
+            let mut noted = std::mem::take(&mut self.inner().noted);
+            let anew = nobodys(|| noted.is_settled(life.who, &life.folder, at == 0));
+            let mut inner = self.inner();
+            inner.noted = noted;
+            inner.known.retain(|(key, ..)| !anew.contains(key));
         }
         if step == "offline.db is copied" {
             life.makes_another.store(true, Ordering::Relaxed);
         }
         if step == "offline.db is made" {
             life.makes_another.store(false, Ordering::Relaxed);
+            self.inner().shown.entry(life.who).or_default().swaps += 1;
         }
         if ["offline.db is made", "offline.db is left"].contains(&step) {
             let mut inner = self.inner();
@@ -786,15 +889,21 @@ impl Net {
             }
         }
         if kanz_store::STEPS_OF_AN_END.contains(&step) {
-            let mut known = std::mem::take(&mut self.inner().known);
+            let mut inner = self.inner();
+            let mut known = std::mem::take(&mut inner.known);
+            let mut noted = std::mem::take(&mut inner.noted);
+            drop(inner);
             let file = match life.makes_another.load(Ordering::Relaxed) {
                 true => OFFLINE_FILE,
                 false => "kanz.db",
             };
             // The copy of the budget comes to steps of its own, which are nobody's.
-            let ended = nobodys(|| Ended::new_ones(&life.folder, file, life.who, &mut known));
+            let ended = nobodys(|| {
+                noted.is_set_aside(&life.folder);
+                Ended::new_ones(&life.folder, file, life.who, &mut known, &noted.fronts)
+            });
             let mut inner = self.inner();
-            inner.known = known;
+            (inner.known, inner.noted) = (known, noted);
             for one in ended {
                 match inner.by_main.remove(&one.key) {
                     true => drop(inner.settled.insert((one.key, one.why))),
@@ -827,6 +936,7 @@ impl Net {
                     .wrong
                     .get_or_insert(Failure::of("what is not made is not to be made", what));
             }
+            inner.noted.was_aside.extend(without.iter().cloned());
             let settled = without.into_iter().map(|key| (key, Why::Unreadable));
             inner.settled.extend(settled);
         }
@@ -1497,5 +1607,49 @@ impl Around for Computer {
             });
             *inner.reasons.entry(format!("{reason:?}")).or_default() += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Files with these kinds, in the order that they were heard: `k` for a `kanz.db`, `o` for an `offline.db`.
+    /// An `offline.db` was made for each `o`.
+    fn heard(kinds: &str) -> Shown {
+        let mut shown = Shown::default();
+        for kind in kinds.chars() {
+            shown.swaps += u32::from(kind == 'o');
+            shown.files.push(File {
+                opened: String::new(),
+                is_offline: Some(kind == 'o'),
+                swaps: shown.swaps,
+            });
+        }
+        shown
+    }
+
+    #[test]
+    fn a_file_may_be_heard_after_the_one_that_came_later() {
+        // The first `kanz.db` is heard after the `offline.db` that was made of it.
+        let mut shown = heard("ok");
+        assert_eq!(shown.is_after(0, 2), None);
+        assert_eq!(shown.took_its_name(1), None);
+        // Now it is known which of the two is the later one, and nobody who asks gets the first one.
+        assert_eq!(shown.is_after(1, 2), Some(0));
+    }
+
+    #[test]
+    fn nobody_has_a_file_that_another_one_took_the_name_of() {
+        // Somebody asked before anything was heard. A swap leaves them on their file.
+        let mut shown = heard("kok");
+        assert_eq!((shown.is_after(1, 1), shown.is_after(2, 2)), (None, None));
+        assert_eq!(shown.took_its_name(0), None);
+        let mut shown = heard("kk");
+        assert_eq!(shown.is_after(1, 1), None);
+        assert_eq!(shown.took_its_name(0), Some(1));
+        // An `offline.db` came and went, and nobody heard of it.
+        shown.files[1].swaps += 1;
+        assert_eq!(shown.took_its_name(0), None);
     }
 }

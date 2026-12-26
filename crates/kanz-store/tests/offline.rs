@@ -1,6 +1,7 @@
 //! `offline.db`, and the numbers of what is made in it. The rules are those of
 //! `docs/architecture/sync.md`.
 
+use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
@@ -9,9 +10,9 @@ use kanz_core::{
     TransactionKind, Transfer, made,
 };
 use kanz_store::{
-    Act, Applied, Area, Did, Entry, Given, How, Kept, Machine, Numbered, Numbers, OFFLINE_FILE,
-    Queued, REAL_NUMBERS_END, Real, Replacement, Store, Touch, copy_file, log, new_file, open_here,
-    open_reader, open_to_replace,
+    Act, Applied, Area, Did, Does, Entry, Given, How, Kept, Machine, MadeOn, Numbered, Numbers,
+    OFFLINE_FILE, Queued, REAL_NUMBERS_END, Real, Replacement, Store, Touch, copy_file,
+    in_the_numbers_of, leave_offline, log, new_file, open_here, open_reader, open_to_replace,
 };
 use rusqlite::Connection;
 
@@ -49,6 +50,12 @@ impl Folder {
         names
     }
 }
+
+/// An `offline.db` that shows nothing which was set aside.
+const NEW_FILE: MadeOn<'_> = MadeOn {
+    shows: &|_| Ok(false),
+    uses: &|_| BTreeSet::new(),
+};
 
 /// An account, a group and a category of the budget.
 fn some(store: &Store) -> (Id, Id, Id) {
@@ -189,7 +196,8 @@ fn offline_db_goes_on_from_the_budget_with_numbers_of_its_own() {
     assert!(folder.offline().len() > 1, "its log is left beside it");
     let away = store.go_offline(next).unwrap();
     assert_eq!(facts(&away), facts(&store));
-    away.discard().unwrap();
+    away.close_offline();
+    assert!(leave_offline(store.path(), WHEN, true).unwrap());
     assert_eq!(folder.offline(), Vec::<String>::new());
 
     // And a start removes it.
@@ -319,9 +327,10 @@ fn the_numbers_of_a_change_are_queued_with_it() {
         change: FIRST.change + 1,
         version: FIRST.version + 2,
     };
-    machine.queue_with(&queued("m/one"), &one, next).unwrap();
+    let queue_with = |key, given, next| machine.queue_with(&queued(key), given, next, &NEW_FILE);
+    queue_with("m/one", &one, next).unwrap();
     // A number is given once, so nothing of this one is there.
-    assert!(machine.queue_with(&queued("m/two"), &one, next).is_err());
+    assert!(queue_with("m/two", &one, next).is_err());
     drop((machine, store));
 
     let (machine, _store) = folder.open();
@@ -366,7 +375,7 @@ fn a_temporary_number_stands_for_the_one_that_the_main_server_gave() {
     numbers.give(Numbered::Record(Entity::Transaction), 2, id(9));
     let next = away.next_numbers().unwrap();
     machine
-        .queue_with(&queued("m/one"), &numbers, next)
+        .queue_with(&queued("m/one"), &numbers, next, &NEW_FILE)
         .unwrap();
     assert_eq!(machine.real(id(1)).unwrap(), None);
 
@@ -380,12 +389,14 @@ fn a_temporary_number_stands_for_the_one_that_the_main_server_gave() {
         machine
             .is_over(store.connection(), "m/one", version, 9)
             .unwrap()
+            .is_some()
     );
     let real = |temporary| machine.real(temporary).unwrap();
     for (at, is) in [(0, 3), (1, 2), (2, 1), (3, 0)] {
         let expected = Real {
             number: first + is,
             since: version,
+            is_of_another: false,
         };
         assert_eq!(real(id(at)), Some(expected), "{at}");
     }
@@ -415,7 +426,7 @@ fn an_undo_has_no_number_and_its_balance_has() {
     assert_eq!(numbers.numbers().collect::<Vec<_>>(), [FIRST.record]);
     let next = away.next_numbers().unwrap();
     machine
-        .queue_with(&queued("m/undo"), &numbers, next)
+        .queue_with(&queued("m/undo"), &numbers, next, &NEW_FILE)
         .unwrap();
 
     let there = store.undo(bought.change, how, &act).unwrap().remove(0);
@@ -465,7 +476,7 @@ fn another_history_undoes_the_pairs() {
     let mut numbers = Given::default();
     numbers.give(Numbered::Record(Entity::Transaction), 0, FIRST.record);
     machine
-        .queue_with(&queued("m/one"), &numbers, FIRST)
+        .queue_with(&queued("m/one"), &numbers, FIRST, &NEW_FILE)
         .unwrap();
     machine
         .give_to_a_file(FIRST.version, 849, &[], FIRST)
@@ -503,26 +514,30 @@ fn another_history_undoes_the_pairs() {
 #[test]
 fn what_a_change_touches_is_found_in_another_file() {
     let known = |id: Id| (id == FIRST.record).then_some(14);
+    let there = |one: Touch| in_the_numbers_of(&[one], known);
     let assigned = |category| {
-        Touch::of(
-            &Change::new(Assignment {
-                category,
-                month: "2026-12".parse().unwrap(),
-                amount: Money::units(5),
-            }),
-            false,
-        )
+        let one = Assignment {
+            category,
+            month: "2026-12".parse().unwrap(),
+            amount: Money::units(5),
+        };
+        Touch::of(&Change::new(one), Does::Adds)
     };
-    let one = |id| Touch::of(&Change::new(spent(id, 3, 14, 5)), true);
-    assert_eq!(assigned(FIRST.record).in_another(known), Some(assigned(14)));
-    assert_eq!(assigned(7).in_another(known), Some(assigned(7)));
-    assert_eq!(assigned(FIRST.record + 1).in_another(known), None);
-    assert_eq!(one(FIRST.record).in_another(known), Some(one(14)));
-    assert_eq!(one(FIRST.record + 1).in_another(known), None);
-    assert_eq!(
-        one(REAL_NUMBERS_END).in_another(known),
-        Some(one(REAL_NUMBERS_END))
-    );
+    let one = |id| Touch::of(&Change::new(spent(id, 3, 14, 5)), Does::Replaces);
+    assert_eq!(there(assigned(FIRST.record)), [assigned(14)]);
+    assert_eq!(there(assigned(7)), [assigned(7)]);
+    assert_eq!(there(assigned(FIRST.record + 1)), []);
+    assert_eq!(there(one(FIRST.record)), [one(14)]);
+    assert_eq!(there(one(FIRST.record + 1)), []);
+    assert_eq!(there(one(REAL_NUMBERS_END)), [one(REAL_NUMBERS_END)]);
+
+    // What it makes on `kanz.db` has a number that this machine guessed. The main server may give that one
+    // to something else.
+    let new = |id| Touch::of(&Change::new(category(id, 1, "Sports")), Does::Makes);
+    let guessed = [new(57), assigned(57), one(512)];
+    assert_eq!(in_the_numbers_of(&guessed, known), [one(512)]);
+    let given = [new(FIRST.record), assigned(FIRST.record)];
+    assert_eq!(in_the_numbers_of(&given, known), [new(14), assigned(14)]);
 }
 
 /// The two sides of a transfer are found by their places, whatever their old numbers are.
@@ -557,7 +572,7 @@ fn both_sides_of_a_balanced_transfer_keep_their_numbers() {
             transactions: kept,
         });
         let applied = away.undo(moved, how, &act).unwrap().remove(0).changes;
-        away.discard().unwrap();
+        away.close_offline();
         applied
     };
     let one = made_once(FIRST, Vec::new());

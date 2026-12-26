@@ -509,10 +509,10 @@ soon as something waits for the main server, and `kanz.db` otherwise (R2, R46 an
 
 | Function | When | What it does |
 |---|---|---|
-| `to_show` | A budget is about to be served: at a start, after a replacement, and when it could be opened again | Gives an `offline.db` when something waits. When it cannot be made it gives the budget itself |
-| `go_offline` | The follower has a change for which there is no main server | A swap. The file is made while the writes are stopped, so all that they queued before is in it. One that lacks a change is made again, in a pause, since the next one has its name |
+| `to_show` | A budget is about to be served: at a start, after a replacement, and when it could be opened again | Gives an `offline.db` when something waits. When it cannot be made it gives the budget itself, and the one from before goes or is kept (R2) |
+| `go_offline` | The follower has a change for which there is no main server | A swap. The file is made while the writes are stopped, so all that they queued before is in it. One that lacks a change is made again, in a pause, since the next one has its name. When it is the last whole budget it stays, and this is refused |
 | `show_what_waits` | The connection went, or a try came to nothing | The same, only when something waits that is not shown |
-| `come_back` | The queue is empty | A swap to `kanz.db`, unless something is queued by the time the writes are stopped. `offline.db` is removed |
+| `come_back` | The queue is empty | A swap to `kanz.db`, unless something is queued by the time the writes are stopped. `offline.db` is removed once `kanz.db` could be read |
 
 A request that finds something wrong while an `offline.db` is served tells the follower, with the name of the
 file that it had. When that one is damaged, another one is made before the state says anything. Several requests
@@ -549,7 +549,8 @@ It begins again, five times at most, when the machine is no copy any more or ano
 time the write has its turn. After that it is refused with `busy`. A dry run is answered from the budget here.
 
 A copy whose `kanz.db` is lost or damaged has nothing to serve until it comes again. What asks for the
-budget gets a 503 with the code `no_budget` and what to do. What belongs to the machine is answered:
+budget gets a 503 with the code `no_budget`, what became of the file, and where a whole one is kept. While an
+`offline.db` is served that one goes on (R4). What belongs to the machine is answered:
 `get_sync`, `connect_main`, letting an app in, cutting one off, `get_status` with the apps, and the
 admin log. So is whoever asks again, with its key, for a change that is in the queue. `get_status` has the
 reason in `no_budget`.

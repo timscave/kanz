@@ -2,6 +2,7 @@
 //! each other come to these orders once in many thousand runs, and they are the ones that a rule of
 //! `docs/architecture/sync.md` is there for.
 
+use crate::settles::{Keeps, Looked};
 use crate::steps::{
     Brought, COPIES, Dice, Fate, Kind, Loss, MAIN, Step, Waits, Way, operations, rolls, usual,
 };
@@ -325,10 +326,81 @@ fn two_change_one_place(dice: &mut Dice, on: usize) -> Vec<Step> {
     ]
 }
 
+/// A change of a copy is set aside, and with it a later one that needs it: that one is about the same thing, or
+/// about what the first one made (R29). Then something is changed there without the two. Whoever chooses has it
+/// in front of them, and whoever made the later one had not (R25).
+fn one_needs_another_that_is_set_aside(dice: &mut Dice, on: usize) -> Vec<Step> {
+    let here = Waits::ToTheEnd;
+    let any = u8::try_from(dice.below(3)).unwrap();
+    // An amount, in a place where a category is or for a transaction.
+    let assigns = |amount: u8| ("assign", vec![3, 0, amount, 0, any, 0]);
+    let edits = |which: u8, amount: u8| {
+        let only_the_amount = [0; 6];
+        let first = [&[0, which, 1, 0, amount][..], &only_the_amount].concat();
+        ("edit_transaction", first)
+    };
+    let adds_an_account = ("manage_setup", vec![1, 0, 0, 0, 0, any, 0, 0, 0, 0]);
+    let [first, second, there, later] = match dice.below(5) {
+        0 => [assigns(0), assigns(1), assigns(3), assigns(4)],
+        // The second one is about another transaction too, and that is the one that is changed later.
+        1 | 2 => {
+            let puts = ("set_category", vec![0, 0, 0, 1, 0, 0, any]);
+            let there = match dice.rarely(3) {
+                true => ("delete_transaction", vec![0, 0]),
+                false => edits(0, 3),
+            };
+            [edits(0, 0), puts, there, edits(1, 4)]
+        }
+        // Its name is taken there. The new account is the last of four.
+        _ => {
+            let about_it = match dice.rarely(2) {
+                true => ("add_transaction", vec![0, 0, 0, 3]),
+                false => ("manage_setup", vec![1, 0, 3, 4, 0, any + 1]),
+            };
+            let same = adds_an_account.clone();
+            [adds_an_account, about_it, same, assigns(1)]
+        }
+    };
+    let mut writes =
+        |on, (what, rolls): (&'static str, Vec<u8>)| write(dice, on, what, &rolls, here);
+    let mut all = vec![
+        writes(MAIN, ("add_transaction", vec![0, 0, 0, 0, 0, 0, 0, 0])),
+        writes(MAIN, ("add_transaction", vec![0, 1, 0, 0, 0, 0, 0, 0])),
+        Step::Wait(700),
+        Step::Way { on, way: Way::Down },
+        writes(on, first),
+        writes(on, second),
+        writes(MAIN, there),
+        Step::Way { on, way: Way::Open },
+        Step::Wait(6000),
+        writes(on, later),
+    ];
+    match dice.below(6) {
+        0 => all.push(Step::Stop { who: on, back: 0 }),
+        1 => all.push(Step::Kill { who: on, back: 0 }),
+        2 => all.push(Step::Way { on, way: Way::Down }),
+        _ => {}
+    }
+    let chooses = |keeps| Step::Settle {
+        on,
+        which: 0,
+        keeps,
+        looked: Looked::Now,
+        beside: false,
+    };
+    match dice.rarely(2) {
+        true => all.extend([chooses(Keeps::Theirs), chooses(Keeps::MineAfterAll)]),
+        false => all.push(chooses(Keeps::Mine)),
+    }
+    all.push(Step::Way { on, way: Way::Open });
+    all.push(Step::Wait(dice.one_of(&[700, 6000])));
+    all
+}
+
 /// One of them, now and then with something else in the middle.
 pub fn story(dice: &mut Dice) -> Vec<Step> {
     let on = dice.one_of(&COPIES);
-    let all = match dice.below(24) {
+    let all = match dice.below(32) {
         0 => a_change_is_missing(dice, on),
         1 => it_is_changed_while_it_joins(dice, on),
         2 => one_of_several_is_split(dice, on),
@@ -339,6 +411,7 @@ pub fn story(dice: &mut Dice) -> Vec<Step> {
         14 | 15 => another_takes_its_place(dice, on),
         16 | 17 => it_joins_again_with_what_waits(dice, on),
         18..=21 => it_works_on_what_waits(dice, on),
+        22..=30 => one_needs_another_that_is_set_aside(dice, on),
         _ => a_number_is_given_again(dice, on),
     };
     let mut with_more = Vec::new();

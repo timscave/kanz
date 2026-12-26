@@ -2,16 +2,14 @@
 //! the log has brought it (R12 to R31 in `docs/architecture/sync.md`). `kanz-sync` sends it and says
 //! what came of that.
 
-use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 use std::sync::atomic::Ordering;
 
-use kanz_core::{Change, Date, Entity, Id};
+use kanz_core::{Date, Id};
 use kanz_ops::{Code, Door, Problem, is_a_version};
 use kanz_store::{
-    ChangeHead, Did, Given, Made, QueueRow, Queued, REAL_NUMBERS_END, RowState, Store, StoreError,
-    Touch, Why, log,
+    Did, Given, Made, QueueRow, Queued, RowState, Store, StoreError, Why, guessed, log,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -19,6 +17,8 @@ use serde_json::{Value, json};
 use crate::commands::{
     Before, Caller, Role, Wanted, Who, Worked, Write, first_answer, held, kept, to_value,
 };
+use crate::compare::{Compared, Tried, touches, uses};
+use crate::conflicts::{CANNOT_FIND, MAKE_IT_AGAIN};
 use crate::error::not_queued;
 use crate::registry::operation;
 use crate::{
@@ -53,6 +53,13 @@ pub enum Found {
     Queued(Id),
 }
 
+/// What there is of a write that has its turn.
+pub enum Begun {
+    Found(Found),
+    /// It is new, and this goes to the main server now.
+    Sends(Id, Box<ToSend>),
+}
+
 /// A change on its way.
 #[derive(Clone)]
 pub struct ToSend {
@@ -64,6 +71,16 @@ pub struct ToSend {
     pub door: String,
     /// The version it was compared at, which it is sent with (R26).
     pub based_on: u64,
+}
+
+/// What an undo or a redo is about, when that has no number in the budget.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TakesBack {
+    /// A change that had nothing to do.
+    Nothing,
+    /// The same as far as it is known now: that one still waits.
+    NothingYet,
+    Something,
 }
 
 /// What is to be done with a change of the queue.
@@ -101,31 +118,12 @@ fn as_there(made: Made, main: Option<ThatDay>, began: Option<Date>) -> Made {
     }
 }
 
-/// How a change touches each record (R23).
-fn touches(operation: &Operation, exact: &Value, changes: &[Change]) -> Vec<Touch> {
-    let sets = operation.name() == "assign" && {
-        let given = |field: &str| exact.get(field).is_some_and(|value| !value.is_null());
-        given("amount") || given("like")
-    };
-    let touch = |change: &Change| {
-        let adds = change.makes_a_record() || (change.entity() == Entity::Assignment && !sets);
-        Touch::of(change, !adds)
-    };
-    changes.iter().map(touch).collect()
-}
-
-/// The account whose transactions a change was worked out from (R24).
-fn worked_out_from(operation: &Operation, exact: &Value) -> Option<Id> {
-    let adjusts = operation.name() == "reconcile" && exact["adjust"] == json!(true);
-    exact["account"].as_i64().filter(|_| adjusts)
-}
-
 fn did(operation: &Operation, worked: &Worked, based_on: u64) -> Result<Did, Problem> {
     Ok(Did {
         based_on,
         did: worked.did.clone(),
         effect: kept(&worked.effect)?,
-        touches: touches(operation, &worked.exact, &worked.changes),
+        touches: touches(operation, worked),
     })
 }
 
@@ -158,10 +156,9 @@ fn is_gone() -> Problem {
     )
 }
 
-/// A row that this version of Kanz cannot send as it is.
+/// A row with a number that means nothing, or that this version of Kanz cannot read.
 pub(crate) fn unreadable() -> Problem {
-    Problem::refused("This change cannot be sent as it is.")
-        .next("Make it again on the budget as it is now.")
+    Problem::refused(CANNOT_FIND).next(MAKE_IT_AGAIN)
 }
 
 pub(crate) fn as_json(problem: &Problem) -> Result<String, Problem> {
@@ -218,12 +215,32 @@ impl Commands {
         }
     }
 
+    /// The same as [`Self::begin`] for one that is sent later. A copy that has no connection makes its changes
+    /// on an `offline.db`, and they are queued with their numbers there. So only tests come here.
+    pub fn queue(&self, asked: &Asked, main: Option<&Main>) -> Result<Option<Found>, Problem> {
+        let begun = self.begin_as(RowState::Queued, asked, main)?;
+        Ok(begun.map(|begun| match begun {
+            Begun::Found(found) => found,
+            Begun::Sends(id, _) => Found::Queued(id),
+        }))
+    }
+
     /// Checks a write on the budget of the copy, makes it exact and puts it into the queue. It has its
-    /// turn: every change before it is in the budget here or was refused (R47).
+    /// turn: every change before it is in the budget here or was refused (R47). So it goes to the main server
+    /// right away, and is on the disk as `sent` when this returns (R12).
     ///
     /// Nothing when this machine does not follow `main` any more, or not by that join (R54). It is
     /// compared while nobody can join or leave: what is made for one main server never goes to another.
-    pub fn queue(&self, asked: &Asked, main: Option<&Main>) -> Result<Option<Found>, Problem> {
+    pub fn begin(&self, asked: &Asked, main: Option<&Main>) -> Result<Option<Begun>, Problem> {
+        self.begin_as(RowState::Sent, asked, main)
+    }
+
+    fn begin_as(
+        &self,
+        state: RowState,
+        asked: &Asked,
+        main: Option<&Main>,
+    ) -> Result<Option<Begun>, Problem> {
         let mut input = asked.input.clone();
         let envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, asked.caller.who)?;
@@ -231,17 +248,23 @@ impl Commands {
         let row = self.steadily(&mut store, |store| {
             self.to_queue(store, asked, &envelope, &input, main)
         })?;
-        let row = match row {
-            ControlFlow::Break(found) => return Ok(found),
+        let (row, sends) = match row {
+            ControlFlow::Break(found) => return Ok(found.map(Begun::Found)),
             ControlFlow::Continue(row) => row,
         };
         // Nothing asks for this again, whatever becomes of the budget file.
-        let id = held(&self.machine).queue(&row).map_err(not_queued)?;
+        let machine = held(&self.machine);
+        let id = match state {
+            RowState::Sent => machine.queue_as_sent(&row),
+            _ => machine.queue(&row),
+        };
+        let id = id.map_err(not_queued)?;
         self.has_a_queue.store(true, Ordering::Release);
-        Ok(Some(Found::Queued(id)))
+        Ok(Some(Begun::Sends(id, sends)))
     }
 
-    /// The row that a write gets in the queue. Or what there is to say of it without one.
+    /// The row that a write gets in the queue, and what goes to the main server of it. Or what there is to say of
+    /// it without one.
     fn to_queue(
         &self,
         store: &Store,
@@ -249,7 +272,7 @@ impl Commands {
         envelope: &Envelope,
         input: &Value,
         main: Option<&Main>,
-    ) -> Result<ControlFlow<Option<Found>, Queued>, Problem> {
+    ) -> Result<ControlFlow<Option<Found>, (Queued, Box<ToSend>)>, Problem> {
         let wanted = Wanted::new(asked.operation, input);
         if let Some(before) = self.before(store, envelope, &wanted, true)? {
             return Ok(ControlFlow::Break(Some(before.into())));
@@ -262,9 +285,9 @@ impl Commands {
         }
         self.is_for_this(&asked.history)?;
         let request = wanted.request;
-        let input = self.in_numbers_here(asked.operation, input.clone())?;
         let mut envelope = envelope.clone();
-        envelope.based_on = self.version_here(envelope.based_on)?;
+        let (input, of_others) =
+            self.as_it_is_here(asked.operation, input.clone(), &mut envelope)?;
         let version = store.budget().version;
         is_a_version(envelope.based_on, version)?;
         let write = Write {
@@ -278,10 +301,24 @@ impl Commands {
             is_counted: false,
             names_it: true,
             had: Given::default(),
+            of_others,
         };
         let worked = self.work_out(store, version, &write, input)?;
-        self.row_of(&write, &worked, version)
-            .map(ControlFlow::Continue)
+        let row = self.row_of(&write, &worked, version)?;
+        let sends = Box::new(ToSend {
+            operation: asked.operation,
+            body: body(
+                worked.exact,
+                &row.key,
+                row.reason.as_deref(),
+                version,
+                write.made,
+            ),
+            key: row.key.clone(),
+            door: row.door.clone(),
+            based_on: version,
+        });
+        Ok(ControlFlow::Continue((row, sends)))
     }
 
     /// What the queue keeps of a write. `based_on` is the version of `kanz.db` that others are compared
@@ -345,7 +382,7 @@ impl Commands {
         self.made_there(store, made, main)
     }
 
-    fn made_there(
+    pub(crate) fn made_there(
         &self,
         store: &Store,
         made: Made,
@@ -388,8 +425,7 @@ impl Commands {
         if !self.still_follows(main)? {
             return Ok(Next::Another);
         }
-        let machine = || held(&self.machine);
-        let Some(row) = machine().queued(id).map_err(problem)? else {
+        let Some(row) = held(&self.machine).queued(id).map_err(problem)? else {
             return Ok(Next::Over);
         };
         if !row.state.waits() || self.is_here(store, &row)? {
@@ -397,11 +433,8 @@ impl Commands {
         }
         let version = store.budget().version;
         // R21: what was made on an `offline.db` is sent with the numbers that it has by now.
-        let Some((operation, input)) = self.asks(&row, &BTreeSet::new())? else {
-            let why = as_json(&unreadable())?;
-            machine()
-                .set_aside(id, Why::Unreadable, &why)
-                .map_err(problem)?;
+        let Some((operation, input)) = self.asks(&row)? else {
+            self.cannot_be_read(store, &row)?;
             return Ok(Next::Over);
         };
         let made = Made {
@@ -416,7 +449,7 @@ impl Commands {
         } else if !self.still_fits(store, &row, operation, made, input.clone())? {
             return Ok(Next::Over);
         }
-        machine().mark_sent(id).map_err(problem)?;
+        held(&self.machine).mark_sent(id).map_err(problem)?;
         Ok(Next::Send(Box::new(ToSend {
             operation,
             body: body(input, &row.key, row.reason.as_deref(), version, made),
@@ -451,8 +484,7 @@ impl Commands {
     ) -> Result<(), Problem> {
         let mut input = asked.input.clone();
         let mut envelope = Envelope::take(&mut input)?;
-        let input = self.in_numbers_here(asked.operation, input)?;
-        envelope.based_on = self.version_here(envelope.based_on)?;
+        let (input, of_others) = self.as_it_is_here(asked.operation, input, &mut envelope)?;
         let write = Write {
             operation: asked.operation,
             request: row.request.clone(),
@@ -464,6 +496,7 @@ impl Commands {
             is_counted: true,
             names_it: !input["change"].is_null(),
             had: Given::default(),
+            of_others,
         };
         let version = store.budget().version;
         let worked = match self.work_out(store, version, &write, exact) {
@@ -544,6 +577,7 @@ impl Commands {
             is_counted: false,
             names_it: true,
             had: Given::default(),
+            of_others: BTreeSet::new(),
         }
     }
 
@@ -557,89 +591,86 @@ impl Commands {
         made: Made,
         input: Value,
     ) -> Result<bool, Problem> {
-        let machine = || held(&self.machine);
-        let version = store.budget().version;
         let write = self.write_of(row, operation, made);
-        let worked = match self.work_out(store, version, &write, input) {
-            Ok(worked) => worked,
-            Err(refused) if refused.code == Code::NothingToDo => {
-                let at = self.clock().now().at;
-                machine().had_nothing_to_do(row.id, at).map_err(problem)?;
-                return Ok(false);
-            }
-            Err(refused) if is_of_the_machine(&refused) => return Err(refused),
-            Err(refused) => {
-                let why = as_json(&refused)?;
-                machine()
-                    .set_aside(row.id, Why::Refused, &why)
+        let compared = self.compare(store, row, &write, input, &Tried::default())?;
+        self.decide(row.id, compared, store.budget().version)
+    }
+
+    /// Writes down what became of a change that nobody waits for, and answers whether it is to be made.
+    /// `version` is that of `kanz.db`, on which it was decided.
+    pub(crate) fn decide(&self, id: Id, compared: Compared, version: u64) -> Result<bool, Problem> {
+        // Nothing is noted of what was read from another file.
+        self.confirmed().was_in_place()?;
+        let at = self.clock().now().at;
+        match compared {
+            Compared::Fits(_) => return Ok(true),
+            Compared::NothingToDo => {
+                held(&self.machine)
+                    .had_nothing_to_do(id, at)
                     .map_err(problem)?;
-                return Ok(false);
             }
-        };
-        let others = self.done_by_others(store.connection(), row, operation, &worked)?;
-        if others.is_empty() {
-            return Ok(true);
+            Compared::CountsAs(that_one) => {
+                let counts = held(&self.machine).counts_as(id, that_one, version, at);
+                self.let_go(&counts.map_err(problem)?);
+            }
+            Compared::Refused(refused) => self.set_aside(id, Why::Refused, &refused)?,
+            Compared::Changed(others) => {
+                self.set_aside(id, Why::Changed, &problem(StoreError::Stale(others)))?;
+            }
         }
-        let why = as_json(&problem(StoreError::Stale(others)))?;
-        machine()
-            .set_aside(row.id, Why::Changed, &why)
-            .map_err(problem)?;
         Ok(false)
     }
 
-    /// What others did, since the version a change was made from, to what it rests on (R25): to what it
-    /// replaced when it was made, and to what it would replace now (R24). `sql` is `kanz.db`.
-    pub(crate) fn done_by_others(
-        &self,
-        sql: &Connection,
-        row: &QueueRow,
-        operation: &Operation,
-        worked: &Worked,
-    ) -> Result<Vec<ChangeHead>, Problem> {
-        let failed = Cell::new(None);
-        // Nobody there can have changed what `kanz.db` does not have.
-        let known = |id| {
-            let real = held(&self.machine).real(id);
-            real.map_err(|error| failed.set(Some(error)))
-                .ok()
-                .flatten()
-                .map(|real| real.number)
-        };
-        let now = touches(operation, &worked.exact, &worked.changes);
-        let rests_on: BTreeMap<_, _> = (row.did.touches.iter().chain(&now))
-            .filter(|touch| touch.replaces)
-            .filter_map(|touch| touch.in_another(known))
-            .map(|touch| ((touch.entity, touch.record), ()))
-            .collect();
-        let account = worked_out_from(operation, &worked.exact);
-        let account = account.and_then(|id| match id > REAL_NUMBERS_END {
-            true => known(id),
-            false => Some(id),
-        });
-        if let Some(error) = failed.take() {
-            return Err(problem(error));
-        }
-        let since = row.did.based_on;
-        let mut later = Vec::new();
-        for &(entity, record) in rests_on.keys() {
-            later.extend(log::done_to(sql, entity, record, since).map_err(problem)?);
-        }
-        if let Some(account) = account {
-            later.extend(log::done_in(sql, account, since).map_err(problem)?);
-        }
-        let mut of_others = Vec::new();
-        for one in later {
-            let is_own = match &one.key {
-                Some(key) => held(&self.machine).sent_itself(key).map_err(problem)?,
-                None => false,
-            };
-            if !is_own {
-                of_others.push(one.change);
+    /// A row has a number that stands for nothing. It is set aside, but for one that takes back nothing.
+    pub(crate) fn cannot_be_read(&self, store: &Store, row: &QueueRow) -> Result<(), Problem> {
+        match self.takes_back(store, row, &Tried::default())? {
+            // What it is about can still be made, so it goes on waiting like that one.
+            TakesBack::NothingYet if self.is_offline() => Ok(()),
+            TakesBack::Nothing => {
+                let version = self.confirmed().budget().version;
+                self.decide(row.id, Compared::NothingToDo, version)?;
+                Ok(())
+            }
+            TakesBack::NothingYet | TakesBack::Something => {
+                self.set_aside(row.id, Why::Unreadable, &unreadable())
             }
         }
-        // Nothing is noted of what was read from another file.
-        self.confirmed().was_in_place()?;
-        log::newest_first(sql, of_others).map_err(problem)
+    }
+
+    /// Whether an undo or a redo is about a change of this machine that had nothing to do, since somebody else
+    /// did the same. Then nothing is left to do of it either, and what the other one did stands. One that says
+    /// what becomes of later changes is about those too.
+    pub(crate) fn takes_back(
+        &self,
+        store: &Store,
+        row: &QueueRow,
+        tried: &Tried,
+    ) -> Result<TakesBack, Problem> {
+        let Some((operation, input)) = asks(row) else {
+            return Ok(TakesBack::Something);
+        };
+        let is_plain = ["undo", "redo"].contains(&operation.name()) && input["choice"].is_null();
+        let Some(change) = input["change"].as_i64().filter(|_| is_plain) else {
+            return Ok(TakesBack::Something);
+        };
+        let made = held(&self.machine).queued_with(change).map_err(problem)?;
+        let Some(made) = made else {
+            return Ok(TakesBack::Something);
+        };
+        let made = self.own(Some(&made.key), tried)?.unwrap_or(made);
+        let is_here = log::by_key(store.connection(), &made.key).map_err(problem)?;
+        Ok(match (made.state, made.version, is_here) {
+            (RowState::Saved, None, None) => TakesBack::Nothing,
+            (RowState::Queued | RowState::Sent, None, None) => TakesBack::NothingYet,
+            _ => TakesBack::Something,
+        })
+    }
+
+    /// Sets a change aside with all that depends on it (R29).
+    pub(crate) fn set_aside(&self, id: Id, why: Why, refused: &Problem) -> Result<(), Problem> {
+        let refused = as_json(refused)?;
+        let machine = held(&self.machine);
+        machine.set_aside(id, why, &refused, &uses).map_err(problem)
     }
 
     /// Whether the queue has a row with this number, whatever became of it.
@@ -667,7 +698,7 @@ impl Commands {
         } else if refused.code == Code::NothingToDo {
             machine.had_nothing_to_do(id, self.clock().now().at)
         } else {
-            machine.set_aside(id, Why::Refused, &as_json(refused)?)
+            machine.set_aside(id, Why::Refused, &as_json(refused)?, &uses)
         };
         done.map_err(problem)?;
         Ok(true)
@@ -743,20 +774,7 @@ impl Commands {
                 "This change was made, and the budget that is here now does not have it.",
             )
             .next("Make it again with another key."),
-            (state, _) => {
-                let refused = row.problem.as_deref();
-                let refused = refused.and_then(|text| serde_json::from_str(text).ok());
-                let mut refused = refused.unwrap_or_else(unreadable);
-                if state == RowState::Conflict {
-                    let is_kept =
-                        format!("It is kept under Conflicts, with the number {}.", row.id);
-                    refused.next = Some(match refused.next {
-                        Some(next) => format!("{is_kept} {next}"),
-                        None => is_kept,
-                    });
-                }
-                refused
-            }
+            _ => self.why_it_waits(row)?,
         })
     }
 
@@ -801,26 +819,22 @@ impl Commands {
                     ..first
                 }
             }
-            None => self.only_queued(&row.operation, &row.did)?,
+            None => self.only_queued(&row.did)?,
         };
         to_value(&answer).map(Answered::here)
     }
 
     /// The answer to a change that is in the queue and in no budget here. It has no number.
-    pub(crate) fn only_queued(&self, operation: &str, did: &Did) -> Result<WriteResult, Problem> {
+    pub(crate) fn only_queued(&self, did: &Did) -> Result<WriteResult, Problem> {
         let effect: kanz_ops::Effect = serde_json::from_str(&did.effect)
             .map_err(|_| Problem::new(Code::Internal, "The first result cannot be read."))?;
         let leaves = effect.leaves();
         let mut effect = WriteEffect::from(effect);
         // What it adds has a number that this machine guessed. By the time the main server has the
         // change that may be the number of something else.
-        for (entity, all) in [
-            (Entity::Account, &mut effect.accounts),
-            (Entity::Category, &mut effect.categories),
-        ] {
-            for one in all {
-                one.id = (one.id).filter(|id| !is_guessed(operation, did, entity, *id));
-            }
+        let guessed = guessed(&did.touches);
+        for one in (effect.accounts.iter_mut()).chain(&mut effect.categories) {
+            one.id = one.id.filter(|id| !guessed.contains(id));
         }
         Ok(WriteResult {
             did: did.did.clone(),
@@ -852,8 +866,8 @@ impl Commands {
         Ok(())
     }
 
-    /// Makes what waits here on a main server, in its order and with its keys (R43): it was a copy
-    /// before. A change that does not fit any more is set aside. It is done before anybody is answered.
+    /// Makes what waits here on a main server that was a copy before (R43). It is done before anybody is
+    /// answered.
     pub fn make_what_waits(&self) -> Result<(), Problem> {
         if self.role() != Role::Main || !self.has_a_budget() {
             return Ok(());
@@ -862,19 +876,43 @@ impl Commands {
         self.make_all(&mut store)
     }
 
+    /// The same for one who has the store: in the order of the queue and with the keys that the changes
+    /// have. One that does not fit any more is set aside. It goes on until nothing waits, since a change that
+    /// is made can let go of others. What cannot be made now, as on a full disk, is tried again before the next
+    /// write and by the next start.
     pub(crate) fn make_all(&self, store: &mut Store) -> Result<(), Problem> {
-        let waiting = held(&self.machine).waiting().map_err(problem)?;
-        if !waiting.is_empty() {
+        let made = self.make_each(store);
+        self.is_unmade.store(made.is_err(), Ordering::Release);
+        made
+    }
+
+    fn make_each(&self, store: &mut Store) -> Result<(), Problem> {
+        let waiting = || held(&self.machine).waiting().map_err(problem);
+        let mut rows = waiting()?;
+        if !rows.is_empty() {
             // The interest of the months that began since comes first, whatever waits (R32).
             let now = self.clock().now();
             self.add_all_interest(store, now, now.today)?;
         }
-        for row in waiting {
-            let write = self.steadily(store, |store| self.write_that_waits(store, &row))?;
-            if let Some((write, input)) = write {
-                // It says that the row is over too.
-                self.make_in(store, &write, input, |_, _| Ok(()))?;
+        while !rows.is_empty() {
+            for row in rows {
+                // One before it may have taken it out of the queue (R29).
+                let row = held(&self.machine).queued(row.id).map_err(problem)?;
+                if let Some(row) = row.filter(|row| row.state.waits()) {
+                    self.make_what_waited(store, &row)?;
+                }
             }
+            rows = waiting()?;
+        }
+        Ok(())
+    }
+
+    /// Makes one change that waits on this main server, or says what became of it.
+    fn make_what_waited(&self, store: &mut Store, row: &QueueRow) -> Result<(), Problem> {
+        let write = self.steadily(store, |store| self.write_that_waits(store, row))?;
+        if let Some((write, input)) = write {
+            let answer = self.make_in(store, &write, input, |_, _| Ok(()))?;
+            self.ends_its_row(store, &write, &answer);
         }
         Ok(())
     }
@@ -888,11 +926,8 @@ impl Commands {
         if self.is_here(store, row)? {
             return Ok(None);
         }
-        let Some((operation, input)) = self.asks(row, &BTreeSet::new())? else {
-            let why = as_json(&unreadable())?;
-            held(&self.machine)
-                .set_aside(row.id, Why::Unreadable, &why)
-                .map_err(problem)?;
+        let Some((operation, input)) = self.asks(row)? else {
+            self.cannot_be_read(store, row)?;
             return Ok(None);
         };
         let now = self.clock().now();
@@ -912,13 +947,6 @@ impl Commands {
         held(&self.machine).mark_sent(row.id).map_err(problem)?;
         Ok(Some((self.write_of(row, operation, made), input)))
     }
-}
-
-/// Whether a change that waits adds a record, and this machine gave it its number. Undo and Redo bring
-/// back what the main server has numbered already.
-fn is_guessed(operation: &str, did: &Did, entity: Entity, id: Id) -> bool {
-    let is_new = |touch: &Touch| (touch.entity, touch.record) == (entity, id) && !touch.replaces;
-    !["undo", "redo"].contains(&operation) && did.touches.iter().any(is_new)
 }
 
 /// Adds the notes that the caller was to get of the first effect. The main server plans from the exact

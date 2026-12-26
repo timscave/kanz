@@ -51,6 +51,9 @@ export const reportsAt = (place: ReportsPlace = {}) => withQuery("/reports", { .
 /** History, with a change open in it. */
 export const historyAt = (open?: number) => withQuery("/history", { open });
 
+/** The conflicts, with one of them open. */
+export const conflictsAt = (open?: number) => withQuery("/conflicts", { open });
+
 /** An account, with a transaction or its reconciling open in it. */
 export const accountAt = (id: number, open?: number | "reconcile") =>
   withQuery(`/accounts/${id}`, { open });

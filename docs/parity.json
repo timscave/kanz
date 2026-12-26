@@ -389,6 +389,26 @@
       "mcp",
       "cli"
     ],
+    "kind": "read",
+    "name": "list_conflicts",
+    "route": "GET /v1/sync/conflicts"
+  },
+  {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
+    "kind": "write",
+    "name": "settle_conflict",
+    "route": "POST /v1/sync/conflicts/{conflict}"
+  },
+  {
+    "doors": [
+      "app",
+      "mcp",
+      "cli"
+    ],
     "kind": "destructive",
     "name": "connect_main",
     "route": "PUT /v1/sync/main"

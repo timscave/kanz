@@ -5,12 +5,18 @@ mod alone;
 mod another;
 mod asleep;
 mod by_hand;
+mod conflicts;
 mod cuts;
 mod damaged;
+mod disk;
 mod formats;
 mod joining;
+mod lost;
+#[path = "../common/over.rs"]
+mod over;
 mod pc;
 mod trouble;
+mod waits;
 mod writing;
 
 use std::time::{Duration, Instant};

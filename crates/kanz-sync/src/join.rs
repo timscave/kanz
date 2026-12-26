@@ -184,15 +184,13 @@ fn which_one(holds: &Holds, contents: &Contents, is_the_same: bool) -> Problem {
     let is_here = holds.last.is_some() && holds.is_here;
     let is_kept = "The one that is here is kept in `backups/`";
     let replace = format!(
-        "To put the one of the main server in its place, connect with `replace`. {is_kept}."
+        "To put the one of the main server in its place, connect with `replace`. {is_kept}"
     );
-    if is_the_same {
-        // Its changes come up as conflicts with https://github.com/timscave/kanz/issues/126, and
-        // nothing is asked then. What waits stays in the queue.
-        let message = "The budget here has changes that the main server does not have.";
-        return asks(message.to_owned(), replace);
-    }
-    let here = if is_here {
+    let here = if is_the_same {
+        // They come up as conflicts with https://github.com/timscave/kanz/issues/126, and nothing is asked
+        // then.
+        "The budget here has changes that the main server does not have.".to_owned()
+    } else if is_here {
         let accounts = many(contents.accounts, "account");
         let changes = many(usize::try_from(contents.changes).unwrap_or(0), "change");
         let changed = contents.changed.as_ref();
@@ -215,19 +213,31 @@ fn which_one(holds: &Holds, contents: &Contents, is_the_same: bool) -> Problem {
         ),
     ];
     let which = match (queued, conflicts) {
-        (0, 0) => return asks(here, replace),
+        (0, 0) => return asks(here, format!("{replace}.")),
         (_, 0) => &waits[..1],
         (0, _) => &waits[1..],
         _ => &waits[..],
     };
-    let (they, leave, them) = match queued + conflicts {
-        1 => ("it", "is never sent and leaves", "it"),
-        _ => ("they", "are never sent and leave", "them"),
+    let message = format!("{here} {}. If you replace the budget,", which.join(" and "));
+    let is_one = queued + conflicts == 1;
+    let them = if is_one { "it" } else { "them" };
+    if is_the_same {
+        // The numbers in them mean nothing in the history that comes (R44).
+        let become_conflicts = match is_one {
+            true => "it is set aside and never sent. It stays",
+            false => "they are set aside and never sent. They stay",
+        };
+        let message = format!(
+            "{message} {become_conflicts} in the list of conflicts, so that you can make {them} again \
+             yourself."
+        );
+        return asks(message, format!("{replace}, without {them}."));
+    }
+    let leave = match is_one {
+        true => "it is never sent and leaves",
+        false => "they are never sent and leave",
     };
-    let message = format!(
-        "{here} {}. If you replace the budget, {they} {leave} the list.",
-        which.join(" and ")
-    );
+    let message = format!("{message} {leave} the list.");
     let next = if is_here {
         let first = match queued {
             0 => String::new(),
@@ -514,5 +524,51 @@ mod tests {
         assert!(next.starts_with("To replace it, "));
         assert!(still_queued(1).message == "1 change is still queued.");
         assert!(still_queued(3).message == "3 changes are still queued.");
+    }
+
+    /// The same budget keeps what waits, but its numbers mean nothing in another history (R44).
+    #[test]
+    fn what_waits_is_counted_before_its_numbers_are_lost() {
+        let there = Hello {
+            known: false,
+            ..hello()
+        };
+        let refused = |queued, conflicts| {
+            let contents = Contents {
+                waiting: Waiting { queued, conflicts },
+                ..contents()
+            };
+            let refused = compare(&there, &holds(), &contents, false).unwrap_err();
+            assert_eq!(refused.code, Code::NeedsChoice);
+            (refused.message, refused.next.unwrap())
+        };
+        assert_eq!(
+            refused(0, 0),
+            (
+                "The budget here has changes that the main server does not have.".to_owned(),
+                "To put the one of the main server in its place, connect with `replace`. The one that \
+                 is here is kept in `backups/`."
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            refused(3, 2),
+            (
+                "The budget here has changes that the main server does not have. 3 changes are queued \
+                 and 2 conflicts are not settled. If you replace the budget, they are set aside and \
+                 never sent. They stay in the list of conflicts, so that you can make them again \
+                 yourself."
+                    .to_owned(),
+                "To put the one of the main server in its place, connect with `replace`. The one that \
+                 is here is kept in `backups/`, without them."
+                    .to_owned()
+            )
+        );
+        let (message, next) = refused(1, 0);
+        assert!(message.ends_with(
+            " 1 change is queued. If you replace the budget, it is set aside and never sent. It stays \
+             in the list of conflicts, so that you can make it again yourself."
+        ));
+        assert!(next.ends_with("without it."));
     }
 }

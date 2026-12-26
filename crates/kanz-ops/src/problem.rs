@@ -1,6 +1,6 @@
 //! The one shape of an error, whichever door it comes out of: a code, a message, what to do next.
 
-use kanz_core::Id;
+use kanz_core::{Entity, Id};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +63,20 @@ pub struct Problem {
     /// The changes that stand in the way.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<LaterChange>,
+    /// For the list of conflicts, and said by no door.
+    #[serde(skip)]
+    pub clue: Option<Box<Clue>>,
+}
+
+/// What a refusal is about, for somebody who has to choose what becomes of the change later.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Clue {
+    /// What has to be done before the same change can be made. Without it the change has to be another one.
+    pub first: Option<String>,
+    /// What has the name that is taken.
+    pub has_the_name: Option<(Entity, Id)>,
+    /// What is not there any more, or is closed.
+    pub about: Option<(Entity, Id)>,
 }
 
 /// Something a name may have meant.
@@ -90,6 +104,7 @@ impl Problem {
             next: None,
             candidates: Vec::new(),
             changes: Vec::new(),
+            clue: None,
         }
     }
 
@@ -110,6 +125,28 @@ impl Problem {
     #[must_use]
     pub fn next(mut self, next: impl Into<String>) -> Self {
         self.next = Some(next.into());
+        self
+    }
+
+    /// The same change can be made once this is done. It is also what to do next, unless that was said.
+    #[must_use]
+    pub fn first(mut self, first: &str) -> Self {
+        self.next.get_or_insert_with(|| first.to_owned());
+        self.clue.get_or_insert_default().first = Some(first.to_owned());
+        self
+    }
+
+    /// The name is taken by this one.
+    #[must_use]
+    pub fn taken_by(mut self, entity: Entity, id: Id) -> Self {
+        self.clue.get_or_insert_default().has_the_name = Some((entity, id));
+        self
+    }
+
+    /// This one is not there, or it is closed.
+    #[must_use]
+    pub fn about(mut self, entity: Entity, id: Id) -> Self {
+        self.clue.get_or_insert_default().about = Some((entity, id));
         self
     }
 }

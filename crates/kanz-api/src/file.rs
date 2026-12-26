@@ -119,7 +119,7 @@ enum Slot {
     /// waits for it. It has the history that was served last.
     Nothing(String),
     /// The budget could not be opened again. It is tried once more now and then.
-    Unopened(Problem, Again, String),
+    Unopened(Box<Unopened>, String),
 }
 
 impl Slot {
@@ -127,7 +127,7 @@ impl Slot {
     fn history(&self) -> &str {
         match self {
             Self::File(file) => file.commands.history(),
-            Self::Nothing(history) | Self::Unopened(_, _, history) => history,
+            Self::Nothing(history) | Self::Unopened(_, history) => history,
         }
     }
 }
@@ -169,12 +169,17 @@ fn another(next: &Commands, current: &File) -> Result<(), Problem> {
 /// What is served of a budget: an `offline.db` once something waits (R2). Where none can be made, as on a
 /// full disk, it is the budget as the main server has it, and what waits is only in the queue.
 fn to_show(commands: Arc<Commands>) -> Arc<Commands> {
-    let lacks_something =
-        !commands.is_offline() && commands.has_what_waits().is_ok_and(|waits| waits);
-    match lacks_something.then(|| commands.go_offline()) {
-        Some(Ok(offline)) => Arc::new(offline),
-        Some(Err(_)) | None => commands,
+    if commands.is_offline() {
+        return commands;
     }
+    if commands.has_what_waits().is_ok_and(|waits| waits)
+        && let Ok(offline) = commands.go_offline()
+    {
+        return Arc::new(offline);
+    }
+    // There may be one from before, which was left for as long as nobody knew what comes.
+    commands.forget_offline();
+    commands
 }
 
 /// Closes a file that is not served any more. An `offline.db` is removed with that, and the budget it was
@@ -194,7 +199,11 @@ impl Drop for Pause<'_> {
             let Slot::Nothing(history) = slot else {
                 return false;
             };
-            *slot = Slot::Unopened(stopped(), self.1.clone(), std::mem::take(history));
+            let failed = Unopened {
+                problem: stopped(),
+                again: self.1.clone(),
+            };
+            *slot = Slot::Unopened(Box::new(failed), std::mem::take(history));
             true
         });
     }
@@ -255,7 +264,7 @@ impl Served {
         let there = slot.wait_for(|slot| !matches!(slot, Slot::Nothing(_)));
         match &*there.await.map_err(|_| stopped())? {
             Slot::File(file) => Ok(Arc::clone(file)),
-            Slot::Unopened(problem, ..) => Err(problem.clone()),
+            Slot::Unopened(failed, _) => Err(failed.problem.clone()),
             Slot::Nothing(_) => Err(stopped()),
         }
     }
@@ -331,6 +340,10 @@ impl Served {
     pub(crate) async fn go_offline(self: &Arc<Self>) -> Result<bool, Problem> {
         let is_behind = (self.now()).is_some_and(|file| file.commands.is_behind());
         if is_behind {
+            // It is the last whole budget when `kanz.db` is lost, and is served for as long as that is so.
+            let file = self.to_read().await?;
+            file.run(Commands::may_be_made_again).await?;
+            drop(file);
             // It has the name of the next one, which is made of what waits once this is gone.
             self.replace(|commands| ((), Ok(commands))).await?;
         }
@@ -345,7 +358,7 @@ impl Served {
     pub(crate) async fn show_what_waits(self: &Arc<Self>) -> Result<bool, Problem> {
         let file = self.to_read().await?;
         let has_all = file.run(|commands| match commands.is_offline() {
-            true => Ok(!commands.has_to_be_made_again()),
+            true => Ok(!commands.has_to_be_made_again()?),
             false => Ok(!commands.has_what_waits()?),
         });
         let has_all = has_all.await?;
@@ -405,11 +418,11 @@ impl Served {
         let commands = Arc::clone(&old.commands);
         drop(old);
         gone.await;
-        // An `offline.db` that is served goes first, and is made again of what comes.
+        // An `offline.db` that is served goes first, and is made again of what comes. Until then its file stays.
         let commands =
             away(&*self.around, move || {
                 Ok(Arc::try_unwrap(commands)
-                    .and_then(|served| Arc::try_unwrap(served.leave_offline())))
+                    .and_then(|served| Arc::try_unwrap(served.close_offline())))
             });
         let commands = match commands.await? {
             Ok(commands) => commands,
@@ -429,13 +442,10 @@ impl Served {
     async fn put(&self, next: Result<Commands, Box<Unopened>>) -> Result<(), Problem> {
         match next {
             Ok(next) => self.serve(away(&*self.around, move || Ok(to_show(Arc::new(next)))).await?),
-            Err(failed) => {
-                let Unopened { problem, again } = *failed;
-                self.slot.send_modify(|slot| {
-                    let history = slot.history().to_owned();
-                    *slot = Slot::Unopened(problem, again, history);
-                });
-            }
+            Err(failed) => self.slot.send_modify(|slot| {
+                let history = slot.history().to_owned();
+                *slot = Slot::Unopened(failed, history);
+            }),
         }
         Ok(())
     }
@@ -448,7 +458,7 @@ impl Served {
         let _one = self.changes.lock().await;
         let _alone = self.turns.write().await;
         let again = match &*self.slot.borrow() {
-            Slot::Unopened(_, again, _) => again.clone(),
+            Slot::Unopened(failed, _) => failed.again.clone(),
             _ => return,
         };
         if let Ok(next) = away(&*self.around, move || Ok(again.open())).await {

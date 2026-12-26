@@ -104,6 +104,7 @@ the state. Settings shows both.
 | `syncing`, the file is downloaded | Getting the whole budget | |
 | `offline` | Offline | |
 | `offline`, with a queue | Offline, 3 changes queued | |
+| `offline`, and `kanz.db` of the copy is damaged | Offline, 3 changes queued, and the budget file here is damaged | The budget file on this computer is damaged. The 3 changes that wait are safe, and a new file comes by itself once this computer syncs again. A whole one is kept in `<folder>`/offline.db. |
 | `other_format`, older here | Kanz is older here than on the main server | Update Kanz on this computer. What you change meanwhile is kept here. |
 | `other_format`, older there | Kanz is older on the main server than here | Update Kanz on the main server. What you change meanwhile is kept here. |
 | `other_budget` | The main server has another budget | Make a file there with `kanz devices add`, connect again with it, and choose which budget to keep. What you change meanwhile is kept here. |
@@ -117,7 +118,13 @@ the state. Settings shows both.
 
 - One of them is "1 change queued".
 - **On a copy without a budget** `next` has "No change can be made here until the budget is here." in
-  the place of "What you change meanwhile is kept here.".
+  the place of "What you change meanwhile is kept here.". An `offline.db` that is served is a budget.
+- **A budget file here that is damaged** is told until another one takes its place. One that is not there
+  any more "is gone". When nothing waits it is "Offline, and the budget file here is damaged" and "A new
+  one comes by itself once this computer syncs again.". With one change, "The change that waits is safe".
+  The last sentence is left out when nothing whole is left. With "Needs attention" all of `next` comes
+  after what a person has to do. The same sentences are `damage` in `get_status`, and the end of the refusal
+  to disconnect. A copy without a budget has them in the refusal of whatever needs one.
 - "Sync now" is the button, `sync_now` and `kanz sync now`. After `damaged` Kanz goes on by itself only
   once the main server has something else, such as a restored backup. A repair that changes nothing else
   is not seen from here, so the sentence asks for it.
@@ -125,8 +132,9 @@ the state. Settings shows both.
   hears whether it was kept. `disk_full` here and `unable` are over as soon as this computer can write again,
   whether the main server answers or not: it is `offline` then.
 - Words of Settings alone: while `offline`, under `text`, "The main server does not answer. Go on as
-  usual: what you change is kept here until it is back." and "Last synced today at 09:12." With a
-  queue and "Needs attention", "3 changes queued." comes before `next`.
+  usual: what you change is kept here until it is back." and "Last synced today at 09:12.", with `next`
+  between the two when there is one. With a queue and "Needs attention", "3 changes queued." comes
+  before `next`.
 - Disconnect says "What is changed here from then on is not on the main server. You can connect again
   with a new file. Kanz then asks which budget stays here." With
   [#126](https://github.com/timscave/kanz/issues/126) such changes come up under Conflicts and nothing is
@@ -144,21 +152,28 @@ What is said of a change on a copy:
 | The same | The first line of the command. An assistant is told by `queued` | Queued until the main server answers: Assigned 25.00 to Groceries |
 | The same | Its line in History, and what a screen reader says after it | Queued. The main server has not confirmed it yet. The line shows the first word |
 | The same | Its band in History | Queued. It is saved on this computer. The main server has not confirmed it yet. |
+| It is in the queue, and another computer did the same by now, so nothing is left to do of it | Nowhere but in the count of what is queued | Nothing of its own: the budget is as it would leave it, and History has the change of the other computer. It leaves the count once it was sent. |
 | It is in the queue and could not be put into the budget here, as on a full disk. It has no number yet | The notice in the app, without Undo, and the first line of the command | Queued until the main server answers: Assigned 25.00 to Groceries |
 | Undo was pressed in the app before it was known that the change is only queued | The notice | The change is still queued, so it cannot be taken back yet. Do it in History once the main server has answered. |
 | The connection comes and goes, so that the change never has its turn. `busy` | The refusal | The connection to the main server comes and goes, so nothing was changed. Try again in a moment. |
 | Kanz is told to stop before the change had its turn | The refusal | Kanz stops, so nothing was changed. Make the change again once it runs. |
 | The budget is already as the change would leave it, `nothing_to_do` | The refusal | The one it always was, such as: It is deleted already. |
 | Its key was used before, the queue does not have it any more, and it cannot be told to be the same, `key_reused` | The refusal | This key was used before, and this was done with it: Assigned 155.50 to Groceries. If that is what you meant, it is done. For another write, choose a new key. |
+| It was set aside, and is sent again with its key | The refusal | The same thing was changed twice. It is kept under Conflicts, with the number 12. Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it. After a refusal of the main server it has that one's words around the middle sentence |
+| The same, and it waits for another one | The refusal | This change waits for another one that was set aside: “Added the category Sports in Everyday”. Choose for that one first. It is under Conflicts, with the number 12. |
+| The same, and it waits for several | The refusal | This change waits for others that were set aside: “Added the category Sports in Everyday” and 1 more. Choose for that one first. It is under Conflicts, with the number 12. |
+| It was left out, and is sent again with its key | The refusal | Theirs was kept, so this change was left out. To make it after all, keep mine for the number 12. |
 
-`message` and `next` of `list_conflicts`, and the short words for it in the list:
+`message` and `next` of `list_conflicts`, and the short words for it in the list, `short`:
 
 | `why` | In the list | `message` | `next` |
 |---|---|---|---|
 | `changed` | Changed twice | The same thing was changed twice. | Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it. |
-| `refused`, it would work now | Not in the budget | This change could not be made before. | Keep mine to try again, or keep theirs to go on without it. |
+| `changed`, and nothing is left in `theirs` | Not in the budget | This change could not be made before. | Keep mine to try again, or keep theirs to go on without it. |
+| `refused`, it would work now | Not in the budget | The same | The same |
 | `only_here`, `theirs` is empty | Not in the budget | The budget does not have this change. | Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it. |
 | `only_here`, with `theirs` | Changed twice | The budget does not have this change, and the same thing was changed there too. | Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it. |
+| `only_here`, and all of `theirs` was done on this computer | Changed twice | The budget does not have this change, and the same thing was changed since. | The same |
 | `unreadable`, a number that means nothing | Cannot be kept | What this change was about cannot be found any more. | If you still want it, make it again yourself. Then keep theirs to take it off this list. |
 | `unreadable`, the format | Cannot be kept | This version of Kanz cannot read this change. | The same |
 | `unreadable`, the input is gone | Cannot be kept | The budget does not have this change any more, and this computer did not keep what it needs to make it again. | The same |
@@ -169,6 +184,7 @@ What is said of a change on a copy:
 | When | In the list | `message` | `next` | `cannot_keep` |
 |---|---|---|---|---|
 | It is refused, and something else has to be done first | Not possible now | The refusal: This transaction is deleted. | What to do, and the choice: Restore it first. Then keep mine, or keep theirs to go on without it. | It cannot be kept as the budget is now. When that changes, the choice is there again. |
+| It needs something that is not in the budget any more | Not possible now | There is no category Outings any more. For a transaction without a title: The transaction is not in the budget any more. `theirs` has what took it away | Make it again the way you want it. Then keep theirs to take this one off the list. | The same |
 | The name is taken | Not possible now | There is one called Travel card already. | Rename that one first. Then keep mine, or keep theirs to go on without it. | The same |
 | It is refused, and its `next` asks for something else to be typed | Not possible now | The refusal | Make it again the way you want it. Then keep theirs to take this one off the list. | The same |
 | This main server was replaced | Not possible now | This computer is not the main server any more. | Connect it with the new main server, then choose. Or keep theirs to go on without it. | It can be kept again once this computer is connected. |
@@ -180,19 +196,34 @@ What is said of a change on a copy:
 |---|---|
 | It waits for this one alone | It is made with mine, and dropped with theirs. |
 | It waits for another one too | It also needs “Added the category Sports in Everyday”. It is made once you keep mine in both, and dropped once you keep theirs in one of them. |
+| It waits for several others | It also needs “Added the category Sports in Everyday” and 1 more. It is made once you keep mine in all of them, and dropped once you keep theirs in one of them. |
 | The other one cannot be kept now | It also needs “Added the account Travel card, with 0.00”, which cannot be kept as the budget is now. It waits for that one after you keep mine, and is dropped once you keep theirs in one of them. |
 | The other one is `unreadable` | It also needs “Put −38.00 for Boulangerie in Eating out”, which cannot be kept. So it is not made, whatever you choose here. |
 | It has a reason of its own | It has a reason of its own to wait: The same thing was changed twice. It comes into this list after you keep mine, and is dropped with theirs. |
+| The same, and it waits for another one too | It has a reason of its own to wait: The same thing was changed twice. It also needs “Added the category Sports in Everyday”. It comes into this list once you keep mine in both, and is dropped once you keep theirs in one of them. |
 | This one cannot be kept | It is dropped with theirs. |
+
+The one that is named is the first in the order of the queue.
 
 The answers and refusals of `settle_conflict`:
 
 | When | `message`, or `did` | `next` |
 |---|---|---|
+| Keep mine | What the change did, on top of the budget as it is: Changed −48.00 for Taxi in Outings, it was −45.00 | |
 | Keep mine, and nothing is left to do | The budget has this already. Nothing was changed. | |
-| `stale`: something was changed there since the list was read | This conflict has changed. | Look at it again, then choose. |
+| The same, and something waited for it | The budget has this already. What waited for it was made. | |
+| Keep theirs | Kept theirs. 1 change was left out. With several: Kept theirs. 2 changes were left out. | |
+| Keep theirs, for one that was left out before | This change was left out before. Nothing was changed. | |
+| `stale`: something was changed there since the list was read, or before it could be made | This conflict has changed. | Look at it again, then choose. |
+| Keep mine, and it cannot be kept as the budget is | The `message` of the list | The `next` of the list |
+| Keep mine, and it waits for another one | This change needs another one that is not in the budget: “Added the category Sports in Everyday”. | Keep mine for that one first. It has the number 12. |
+| The same, and it waits for several | This change needs others that are not in the budget: “Added the category Sports in Everyday” and 1 more. | The same |
 | It is settled already, and the change is in the budget | This conflict is settled already. | To take the change back, undo it in History. |
 | It came with the log, or is not a conflict | There is no such conflict any more. | Look at the list again. |
+
+In a terminal `kanz conflicts list` has "Mine", "Theirs" and "Later" beside what was done and what each choice
+leaves, "The budget as it is, without this change." where the other side did nothing, and the command for each
+choice. Without conflicts it says "There are no conflicts."
 
 The refusals of `connect_main`. Nothing has changed on this computer after any of them.
 
@@ -220,9 +251,13 @@ The name of the kept file is not known before it is made, so `needs_choice` says
 `backups/`", and the answer of a `connect_main` that did it has the whole path in `kept`. When something
 waited, `kept_queue` has the path of its list.
 
-**Until [#126](https://github.com/timscave/kanz/issues/126)** one more is refused with `needs_choice`: the
-same budget with changes that the main server does not have. "The budget here has changes that the main
-server does not have." `next` is that of another budget.
+**Until [#126](https://github.com/timscave/kanz/issues/126)** the same budget is refused with `needs_choice`
+too, when it has changes that the main server does not have:
+
+| When | `message` | `next` |
+|---|---|---|
+| Nothing waits | The budget here has changes that the main server does not have. | To put the one of the main server in its place, connect with `replace`. The one that is here is kept in `backups/`. |
+| Changes or conflicts wait | The same, and: 3 changes are queued and 2 conflicts are not settled. If you replace the budget, they are set aside and never sent. They stay in the list of conflicts, so that you can make them again yourself. | The same, with: is kept in `backups/`, without them. |
 
 The refusals of `disconnect_main`:
 
@@ -237,7 +272,8 @@ The refusals of any other write that come from syncing:
 |---|---|---|
 | `disk_full`: the disk here is full | The disk of this computer is full, so nothing was changed. | Make room on it, then try again. |
 | `replaced`: this main server was replaced | This computer is not the main server any more, so nothing was changed. | Make a file with `kanz devices add` on the new main server, and connect with it. |
-| `no_budget`: a copy without its budget | The budget is not on this computer yet. | It comes by itself once the main server answers. When something is asked, the `next` of `get_sync`. |
+| `no_budget`: a copy without its budget | The budget is not on this computer yet. | The `next` of `get_sync`. Where that one has none: It comes by itself once the main server answers. |
+| `no_budget`: a change is queued that the `offline.db` could not take, and `kanz.db` is lost, so no other one can be made | The budget on this computer does not have your last change yet, so nothing was changed. | `damage` of `get_status` |
 | `no_budget`: on a main server, somebody put another file in the place of `kanz.db` | Another file was put in the place of kanz.db while Kanz was running. Nothing can be looked at or changed until Kanz starts again. | To use that file, start Kanz again. It is better to stop Kanz and to bring the file in with `kanz backups restore`: then your other computers know of it too. |
 | Interest that the main server has not added yet (R33) | This interest is not final until the main server has added it. | Change it once this computer is up to date again. |
 | A write for a budget that is not here any more (R49) | The budget was replaced by another one in the meantime. | Look at it again, then make the change again. A number may stand for something else now. |

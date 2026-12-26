@@ -13,7 +13,7 @@ use std::time::Duration;
 use kanz_commands::sync::{ConnectMainInput, DisconnectMainInput, SyncView};
 use kanz_commands::{Commands, Contents, DATA_FORMAT, Hello, Holds, ROOM, is_possible};
 use kanz_ops::{Code, Problem};
-use kanz_store::{FILE_VERSION, Follows, Last, Logged, MainServer, StoreError, Waiting, has_room};
+use kanz_store::{FILE_VERSION, Follows, Last, Logged, MainServer, StoreError, has_room};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
 
@@ -31,6 +31,9 @@ use crate::{Server, device};
 pub(crate) const SOON: Duration = Duration::from_millis(250);
 /// How long after the start a change waits for the first try, on a server that stays.
 const A_MOMENT: Duration = Duration::from_millis(500);
+/// How long nothing happens before what was put off is written. Whoever got an answer has read it by then,
+/// and a change that comes right after another one waits for nothing of that one.
+const REST: Duration = Duration::from_millis(100);
 /// How often it looks whether the computer slept.
 const LOOK: Duration = Duration::from_secs(2);
 /// A budget that is changed all the time while it joins.
@@ -61,6 +64,10 @@ pub(crate) enum Order {
     Lacks,
     /// A request found something wrong with this machine, while the file with this name was served.
     Failed(Event, String),
+    /// Somebody kept a change that was set aside. It is answered once it is known what comes of it now.
+    Kept(oneshot::Sender<()>),
+    /// The same, and they go on without it.
+    LeftOut,
     Connect(ConnectMainInput, oneshot::Sender<Result<Did, Problem>>),
     Disconnect(DisconnectMainInput, oneshot::Sender<Result<Did, Problem>>),
     /// A change of a copy.
@@ -189,6 +196,8 @@ pub(crate) struct Follower<S> {
     /// Whether something may wait that is not shown, as when there was no room for an `offline.db`. It is
     /// looked at after each try.
     pub(crate) may_lack: bool,
+    /// Whether something may be put off that belongs into `queue.db`.
+    is_behind: bool,
     /// Whether nothing of the log was written since the file was downloaded.
     is_fresh: bool,
     /// The version and the count of the main server when what came from it did not add up.
@@ -203,6 +212,8 @@ pub(crate) struct Follower<S> {
     alone: Alone,
     seen: watch::Sender<Seen>,
     waiting: Vec<oneshot::Sender<()>>,
+    /// Those who kept a change that was set aside.
+    choosing: Vec<oneshot::Sender<()>>,
     /// What was told last.
     pub(crate) told: Option<SyncView>,
     /// How long the computer has slept since it was started.
@@ -331,6 +342,7 @@ impl<S: Server> Follower<S> {
             was_tried: false,
             is_known: false,
             may_lack: false,
+            is_behind: false,
             is_fresh: false,
             broken: None,
             is_lost: false,
@@ -339,6 +351,7 @@ impl<S: Server> Follower<S> {
             alone: Alone::default(),
             seen,
             waiting: Vec::new(),
+            choosing: Vec::new(),
             told: None,
             slept,
             stopped,
@@ -358,6 +371,7 @@ impl<S: Server> Follower<S> {
         loop {
             self.send_next().await;
             self.show().await;
+            self.answer_the_choices();
             let looks = self.is_unknown || self.machine.state().is_some();
             // A server that was stopped in the middle of joining has nothing to wait for.
             debug_assert!(
@@ -379,12 +393,14 @@ impl<S: Server> Follower<S> {
                 came = came(&mut self.doing, self.machine.next_try().map(|at| self.began + at)) => {
                     self.on(came).await;
                 }
+                () = sleep(REST), if self.is_behind => self.catch_up().await,
             }
         }
         self.stops();
         if self.machine.state() == Some(State::Connected) {
             self.was_synced().await;
         }
+        self.catch_up().await;
     }
 
     /// Whether a try is under way, or the first one was not made yet.
@@ -525,8 +541,9 @@ impl<S: Server> Follower<S> {
     }
 
     async fn tell(&mut self, shown: Shown) {
+        let is_offline = self.server.is_offline();
         let view = self.server.run(move |commands| {
-            let view = view(commands, &shown)?;
+            let view = view(commands, &shown, is_offline)?;
             // What a request gets that needs the budget before it is here.
             commands.waits_for(view.next.as_deref());
             Ok(view)
@@ -546,6 +563,8 @@ impl<S: Server> Follower<S> {
             self.begin().await;
             return;
         }
+        // The log may never rest.
+        self.catch_up().await;
         let now = self.server.clock().slept();
         let woke = has_slept(self.slept, now);
         self.slept = now;
@@ -559,6 +578,18 @@ impl<S: Server> Follower<S> {
             self.greet_after_a_cut(Duration::ZERO);
         } else {
             self.raise(Event::Try { asked: true }).await;
+        }
+    }
+
+    /// Writes what was put off. What fails now stays put off, and is no trouble before something fails that
+    /// somebody waits for. It is written with what comes next, or as the server stops.
+    async fn catch_up(&mut self) {
+        if std::mem::take(&mut self.is_behind) {
+            let write = |commands: &Commands| {
+                let written = commands.machine().catch_up();
+                written.map_err(kanz_commands::problem)
+            };
+            let _ = self.server.run(write).await;
         }
     }
 
@@ -604,6 +635,11 @@ impl<S: Server> Follower<S> {
                 self.raise(Event::Able).await;
             }
             Order::Lacks => (self.told, self.may_lack) = (None, true),
+            Order::Kept(answer) => {
+                self.was_settled(Event::Mine).await;
+                self.choosing.push(answer);
+            }
+            Order::LeftOut => self.was_settled(Event::Theirs).await,
             // Several can find at once that the file is damaged. It is made again for the first one, and what the
             // others say is of a file that is gone.
             Order::Failed(_, opened) if !self.server.serves(&opened) => {}
@@ -626,6 +662,36 @@ impl<S: Server> Follower<S> {
                 self.begin_anew().await;
                 self.show().await;
                 let _ = answer.send(answered);
+            }
+        }
+    }
+
+    /// Something that was set aside is queued again, or left out. What is served shows that, also while the
+    /// queue is being sent.
+    async fn was_settled(&mut self, event: Event) {
+        (self.told, self.may_lack) = (None, true);
+        self.raise(event).await;
+        let is_sending = matches!(
+            self.machine.state(),
+            Some(State::Connected | State::Syncing)
+        );
+        if is_sending && self.server.is_offline() {
+            let made = self.server.show_what_waits().await;
+            self.could_be_made(made.map(|_| ())).await;
+        }
+    }
+
+    /// Tells those who kept a change once nothing more comes of it now: it is on the main server, or a
+    /// conflict again, or it waits with the rest of the queue.
+    fn answer_the_choices(&mut self) {
+        let goes_on = match self.machine.state() {
+            Some(State::Syncing) => true,
+            Some(State::Offline | State::NeedsAttention(_)) => self.is_held_back(),
+            Some(State::Connected) | None => false,
+        };
+        if !goes_on {
+            for one in self.choosing.drain(..) {
+                let _ = one.send(());
             }
         }
     }
@@ -942,12 +1008,13 @@ impl<S: Server> Follower<S> {
             stamp: last.stamp.clone(),
         });
         let keys: Vec<_> = changes.iter().filter_map(|one| one.key.clone()).collect();
+        self.is_behind = true;
         let written = self.server.run(move |commands| {
             let at = commands.clock().now().at;
             Ok(commands.accept(&joined, &changes, is_synced.then_some(at)))
         });
-        match written.await {
-            Ok(Ok(())) => {}
+        let has_let_go = match written.await {
+            Ok(Ok(has_let_go)) => has_let_go,
             Ok(Err(StoreError::NotFollowed)) => return Err(Stop::Another),
             Ok(Err(error)) if error.is_full() => {
                 return Err(Stop::Event(Event::Full(Side::Here)));
@@ -964,13 +1031,17 @@ impl<S: Server> Follower<S> {
                 }));
             }
             Ok(Err(_)) | Err(_) => return Err(Stop::Event(Event::Unable)),
-        }
+        };
         self.is_fresh = false;
         if let Some(there) = &mut self.there {
             there.last = last;
         }
         self.brought(&keys);
         self.raise(Event::Record).await;
+        if has_let_go {
+            // What waited for a change that came is in the queue again (R29).
+            self.was_settled(Event::Mine).await;
+        }
         if is_synced {
             // The version in it is another one.
             self.told = None;
@@ -986,9 +1057,14 @@ impl<S: Server> Follower<S> {
         there.is_some_and(|there| there.version_here() >= there.hello.version)
     }
 
-    /// Whether the log is open, and the budget here has what hello named. A change can go then.
+    /// Whether the log is open, and the budget here has what hello named and all that was heard since. A
+    /// change can go then. Before that the main server would call it `stale`, since it has more (R26).
     pub(crate) fn is_open(&self) -> bool {
-        matches!(self.doing, Doing::Log(_)) && self.cut.is_none() && self.has_all()
+        let has_heard_all = match &self.doing {
+            Doing::Log(log) => !log.has_more(),
+            _ => false,
+        };
+        has_heard_all && self.cut.is_none() && self.has_all()
     }
 
     /// Says hello again when the log is open, as after a cut.
@@ -1025,7 +1101,9 @@ impl<S: Server> Follower<S> {
         let ago = i64::try_from(ago.as_secs()).unwrap_or(0);
         let noted = self.server.run(move |commands| {
             let at = commands.clock().now().at - ago;
-            (commands.machine().set_synced_at(&joined, at)).map_err(kanz_commands::problem)
+            let machine = commands.machine();
+            machine.is_synced_at(&joined, at);
+            machine.catch_up().map_err(kanz_commands::problem)
         });
         // It is only for the eye. A disk that is full is noticed by what comes next.
         let _ = noted.await;
@@ -1106,15 +1184,11 @@ impl<S: Server> Follower<S> {
                 compared: (!input.replace).then_some(holds.last),
                 did: did.clone(),
             };
-            let mut kept = self
+            let kept = self
                 .server
                 .replace(move |commands| put(commands, &coming, &by))
                 .await??;
             self.is_fresh = true;
-            // Nobody misses a budget that was never started.
-            (kept.budget).take_if(|_| holds.is_here && !holds.is_started);
-            // Nor a list that had nothing in it.
-            (kept.queue).take_if(|_| contents.waiting == Waiting::default());
             return Ok(done(kept));
         }
         Err(changed())
@@ -1130,11 +1204,13 @@ fn may_leave(commands: &Commands, even_if_queued: bool) -> Result<(), Problem> {
         ));
     }
     if !holds.is_here {
+        let lost = commands.lost()?.map(|lost| format!(" {}", lost.says()));
+        let next = "Disconnect once the budget is here.";
         return Err(Problem::new(
             Code::NoBudget,
             "The budget is not on this computer yet, so it cannot go on by itself.",
         )
-        .next("Disconnect once the budget is here."));
+        .next(format!("{next}{}", lost.unwrap_or_default())));
     }
     let waiting = commands.waiting()?.len();
     if waiting > 0 && !even_if_queued {
@@ -1289,6 +1365,13 @@ mod tests {
 
     impl Server for Nobody {
         async fn run<T: Send + 'static>(
+            &self,
+            _: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
+        ) -> Result<T, Problem> {
+            unreachable!()
+        }
+
+        async fn run_as_served<T: Send + 'static>(
             &self,
             _: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
         ) -> Result<T, Problem> {

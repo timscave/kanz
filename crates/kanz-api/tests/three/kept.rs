@@ -289,6 +289,25 @@ fn a_retry_gets_its_answer_from_the_log_alone() {
     ]);
 }
 
+/// Somebody puts an older `kanz.db` on a copy while a change waits there. The change is not compared with that one,
+/// and is made once the log has brought the rest.
+#[test]
+fn what_waits_is_not_set_aside_on_an_older_file() {
+    let way = |way| Step::Way { on: 1, way };
+    let trace = holds(vec![
+        Step::BackUp { who: MAIN },
+        write(MAIN, "add_transaction", &[], None),
+        Step::Wait(700),
+        way(Way::Down),
+        Step::Wait(700),
+        write(1, "delete_transaction", &[0, 0], None),
+        loses(1, Loss::Older),
+        way(Way::Open),
+        Step::Wait(6000),
+    ]);
+    assert!(trace.contains("w1: Queued"), "{trace}");
+}
+
 /// The budget is damaged while a change is on its way, for the second time that day.
 #[test]
 fn nobody_hears_that_a_change_could_not_be_done_when_it_was() {
@@ -317,4 +336,16 @@ fn a_server_can_be_stopped_while_it_joins() {
         joins,
         loses(2, Loss::Gone),
     ]);
+}
+
+/// R19: a copy whose clock is wrong by more than a year plans on the day of its main server, also when it says
+/// that there is nothing to do.
+#[test]
+fn a_copy_with_a_wrong_clock_plans_on_the_day_of_its_main_server() {
+    let trace = holds(vec![
+        write(1, "fund_targets", &[], None),
+        Step::Clock { who: 1, days: 400 },
+        write(1, "fund_targets", &[], None),
+    ]);
+    assert!(trace.contains("w1: NothingToDo"), "{trace}");
 }

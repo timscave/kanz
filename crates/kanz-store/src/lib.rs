@@ -17,6 +17,7 @@ use step::step_in_the_commit;
 use together::Together;
 
 mod check;
+mod conflicts;
 mod connections;
 mod error;
 mod formats;
@@ -35,10 +36,12 @@ mod schema;
 mod sending;
 mod step;
 mod together;
+mod touches;
 mod undo;
 mod whole;
 
 pub use check::Report;
+pub use conflicts::{MadeOn, Uses};
 pub use connections::{
     AdminEntry, Connected, admin_log, connections, device_hashes, find_connection, is_connected,
 };
@@ -53,10 +56,10 @@ pub use machine::{
     coming_file, is_there, new_file, open_here, open_to_replace, remove_whole, take_the_place,
 };
 pub use numbers::{Given, Kept, Numbered, Numbers, REAL_NUMBERS_END, Real};
-pub use offline::{OFFLINE_FILE, offline_file};
+pub use offline::{OFFLINE_FILE, last_whole, leave_offline, offline_file};
 pub use place::{Found, Place};
 use place::{Log, Says, What};
-pub use queue::{Did, QueueRow, Queued, RowState, Touch, Waiting, Why};
+pub use queue::{Did, QueueRow, Queued, RowState, Waiting, Why};
 pub use readable::can_be_read;
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use room::has_room;
@@ -70,10 +73,12 @@ pub use sending::{ToSend, sending_file, to_send};
 #[cfg(debug_assertions)]
 pub use step::at_each_step;
 pub use step::{
-    Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, STEPS_OF_AN_END, STEPS_OFFLINE, step,
+    Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_CHOICE, STEPS_OF_A_COPY, STEPS_OF_A_LOSS,
+    STEPS_OF_AN_END, STEPS_OFFLINE, step,
 };
+pub use touches::{Does, Subject, Touch, guessed, in_the_numbers_of};
 pub use undo::{How, Outcome};
-pub use whole::{Logged, LoggedChange, LoggedRow, whole_after};
+pub use whole::{Accepted, Logged, LoggedChange, LoggedRow, whole_after};
 
 pub struct Store {
     connection: Connection,
@@ -421,6 +426,15 @@ impl Store {
         // It is not the last one, so it writes nothing as it closes.
         Place::watches_no_more(&mut before)?;
         Ok(true)
+    }
+
+    /// Goes on with an `offline.db` that somebody wrote to, when it still has this very budget.
+    pub fn goes_on_as_it_is(&self) -> Result<bool> {
+        let (is_the_same, now) = self.place.at_rest(|| self.is_whole_in(&self.path))?;
+        if is_the_same {
+            self.place.takes(now);
+        }
+        Ok(is_the_same)
     }
 
     /// Whether the file, with the log beside it, has this very budget and adds up: that is what the next

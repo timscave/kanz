@@ -1,9 +1,11 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useLayoutEffect, useState } from "react";
 import { Actions, Band, BandTitle, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { AmountField } from "../../parts/Fields";
+import { useMeant } from "../../parts/useMeant";
 import {
   type AccountView,
+  type Amount,
   type Problem,
   type Sent,
   useAmount,
@@ -87,6 +89,34 @@ export function ReconcileWords({ check }: CheckProps) {
   );
 }
 
+/**
+ * What can be done when it differs. It comes where Check was, so a second click there is not for the
+ * adjustment.
+ */
+function Differs({ check, by }: CheckProps & { readonly by: Amount }) {
+  const { account, sending, send } = check;
+  const { begins, guard } = useMeant();
+  useLayoutEffect(begins, [begins]);
+  return (
+    <div {...guard}>
+      <Hint>Find the missing or wrong transaction, or add an adjustment.</Hint>
+      <Actions>
+        <Button disabled={sending} onClick={() => send(true)}>
+          Add an adjustment, {by.text}
+        </Button>
+        <Button onClick={check.checkAgain}>Check again</Button>
+      </Actions>
+      <Hint>
+        {!account.on_budget
+          ? `${account.name} is beside the budget, so an adjustment changes no category.`
+          : by.milli < 0
+            ? "An adjustment comes out of Ready to assign."
+            : "An adjustment goes to Ready to assign."}
+      </Hint>
+    </div>
+  );
+}
+
 interface ReconcileFormProps extends CheckProps {
   readonly autoFocus?: boolean;
   /** Where the form can be left, it has Cancel. */
@@ -95,28 +125,9 @@ interface ReconcileFormProps extends CheckProps {
 
 /** The field for the real balance, and what can be done when it differs. */
 export function ReconcileForm({ check, autoFocus, onCancel }: ReconcileFormProps) {
-  const { account, differs, problem, sending, send } = check;
+  const { differs, problem, sending, send } = check;
   const { currency } = useSettings();
-  if (differs) {
-    return (
-      <div>
-        <Hint>Find the missing or wrong transaction, or add an adjustment.</Hint>
-        <Actions>
-          <Button disabled={sending} onClick={() => send(true)}>
-            Add an adjustment, {differs.by.text}
-          </Button>
-          <Button onClick={check.checkAgain}>Check again</Button>
-        </Actions>
-        <Hint>
-          {!account.on_budget
-            ? `${account.name} is beside the budget, so an adjustment changes no category.`
-            : differs.by.milli < 0
-              ? "An adjustment comes out of Ready to assign."
-              : "An adjustment goes to Ready to assign."}
-        </Hint>
-      </div>
-    );
-  }
+  if (differs) return <Differs check={check} by={differs.by} />;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     send(false);

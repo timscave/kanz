@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::Method;
-use kanz_commands::{Operation, new_device_token, token_hash};
+use kanz_commands::{Now, Operation, new_device_token, token_hash};
 use kanz_core::{Budget, Date, Id, Snapshot};
 use kanz_ops::Code;
 use kanz_store::{Logged, OFFLINE_FILE, offline_file, open_reader};
@@ -18,17 +18,18 @@ use tokio::time::{Instant, sleep};
 
 use crate::inputs::{Inputs, Seen};
 use crate::judge::{Ended, Why, shown_by};
-use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, named};
+use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, days, named};
 use crate::machine::{Answer, Knows, Machine, has};
 use crate::net::{NAMES, Net, address, damage, folder, write_effect};
 use crate::runs::How;
+use crate::settles::Settlers;
 use crate::steps::{
     Block, Brought, COPIES, Damage, Loss, MACHINES, MAIN, OTHER, Step, Waits, needs_the_other,
     operations,
 };
 
 /// How long anything may take once all is well again.
-const LONGEST: Duration = Duration::from_secs(180);
+pub const LONGEST: Duration = Duration::from_secs(180);
 
 /// A retry is told that its key was used for another write. The change is in the log only, which has the
 /// request in the words of the main server, and not in those of the caller. Against R13.
@@ -107,7 +108,7 @@ struct Joins {
 pub struct World {
     pub net: Arc<Net>,
     copies: &'static [usize],
-    machines: Vec<Machine>,
+    pub machines: Vec<Machine>,
     /// After how many steps each one that is off starts again.
     back: [Option<u8>; MACHINES],
     /// The same for the one that is killed at a step.
@@ -118,6 +119,7 @@ pub struct World {
     ledger: Ledger,
     waiting: Vec<Waiting>,
     joining: Vec<Joins>,
+    pub settlers: Settlers,
     /// Which budget each history is of.
     histories: BTreeMap<String, String>,
     /// What gives a copy a reason to call for a person, and when it was so.
@@ -201,6 +203,7 @@ impl World {
             ledger: Ledger::default(),
             waiting: Vec::new(),
             joining: Vec::new(),
+            settlers: Settlers::default(),
             histories: BTreeMap::new(),
             causes: Vec::new(),
             joined: Vec::new(),
@@ -269,6 +272,7 @@ impl World {
             self.has_another_budget(who);
         }
         self.hears_the_answers().await;
+        self.hears_of_choices(None).await?;
         match self.net.is_wrong() {
             Some(failure) => return Err(failure),
             None => self.nothing_waits_on_a_main_server()?,
@@ -296,6 +300,10 @@ impl World {
                 Why::Unreadable => "a change is not made, nor what it is about".to_owned(),
                 why => format!("a change is not made, {why:?}"),
             });
+            if one.is_about_what_waits {
+                self.net
+                    .is_done("a change waits for the one that made what it is about");
+            }
             self.ledger.judged.insert((one.key, one.why));
         }
         for alarm in self.net.alarms() {
@@ -403,9 +411,12 @@ impl World {
         if self.before[who].is_some() {
             return;
         }
-        let all = self.machines.iter().filter_map(Machine::knows);
-        let waiting = all.flat_map(|one| one.queue);
-        let waiting = waiting.filter(|(_, row)| row.waits());
+        // R14: one that the budget has is over, though its row may say so a moment later.
+        let waiting = self.machines.iter().flat_map(|one| {
+            let (queue, made) = (one.knows().map(|knows| knows.queue), one.keys());
+            let queue = queue.unwrap_or_default().into_iter();
+            queue.filter(move |(key, row)| row.waits() && !made.contains(key))
+        });
         let waiting = waiting.map(|(key, _)| key).collect();
         self.before[who] = Some(Before {
             knows,
@@ -683,6 +694,13 @@ impl World {
                 even_if_queued,
                 beside,
             } => self.leaves(on, even_if_queued, beside).await,
+            Step::Settle {
+                on,
+                which,
+                keeps,
+                looked,
+                beside,
+            } => self.settles(on, which, keeps, looked, beside).await?,
             Step::Look { on } => {
                 let looks = self.machines[on].asks(
                     Method::GET,
@@ -925,8 +943,21 @@ impl World {
             // Another file took the place of the one that said so.
             return Ok(());
         }
-        let ended = Ended::at_once(folder, asked.who, machine.clock.now(), asked);
-        match ended.and_then(|ended| ended.is_wrong(asked)) {
+        let now = machine.clock.now();
+        // R19: a copy whose clock is far from the one of its main server plans on the day of that one.
+        let heard = self.net.heard_days();
+        let heard = heard.iter().rfind(|(who, ..)| *who == asked.who);
+        let heard = heard.map(|(.., day)| *day);
+        let heard = heard.filter(|day| days(*day, now.today) > 2);
+        let mut wrong = None;
+        for today in std::iter::once(now.today).chain(heard) {
+            let ended = Ended::at_once(folder, asked.who, Now { today, ..now }, asked);
+            wrong = ended.and_then(|ended| ended.is_wrong(asked));
+            if wrong.is_none() {
+                break;
+            }
+        }
+        match wrong {
             None => Ok(()),
             Some(wrong) => {
                 let what = format!("{asked} {wrong}");
@@ -1239,6 +1270,11 @@ impl World {
         }
         self.counts_are_given()?;
         let main = self.main_in_the_end().await;
+        // Somebody looks at it. The interest of the months that a clock went on by comes with that, and nobody else
+        // may have asked for anything since.
+        self.machines[main].get("/v1/snapshot").await;
+        // It makes what is kept at once. The others settle once they have all of it.
+        while self.settles_the_next(main).await? {}
         for on in self.all() {
             if on != main {
                 self.has_it_all(on, main).await?;
@@ -1286,6 +1322,7 @@ impl World {
         }
         let knows: Vec<_> = self.machines.iter().map(Machine::knows).collect();
         self.ledger.made_on = self.net.made_on();
+        self.ledger.noted = self.net.noted();
         self.ledger.heard_days = self.net.heard_days();
         for who in [main, OTHER] {
             if self.machines[who].runs() {
@@ -1390,7 +1427,11 @@ impl World {
                 continue;
             }
             if sync["state"] == "connected" && sync["queued"] == 0 && here == there {
-                return Ok(());
+                // What is kept goes to the queue again.
+                match self.settles_the_next(on).await? {
+                    true => continue,
+                    false => return Ok(()),
+                }
             }
             if begun.elapsed() > LONGEST {
                 let (here, there) = (here.len(), there.len());

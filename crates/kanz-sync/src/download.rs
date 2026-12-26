@@ -12,8 +12,8 @@ use hyper::body::Bytes;
 use kanz_commands::{Commands, Holds, Unopened, problem};
 use kanz_ops::{Code, Problem};
 use kanz_store::{
-    Follows, Last, MainServer, Replacement, Store, StoreError, coming_file, new_file, remove_whole,
-    step,
+    Follows, Last, MainServer, Replacement, Store, StoreError, Waiting, coming_file, new_file,
+    remove_whole, step,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
@@ -264,9 +264,9 @@ pub(crate) fn changed() -> Problem {
 /// Where in `backups/` it is, what was here before.
 #[derive(Debug, Default)]
 pub(crate) struct Kept {
-    /// The budget. Nothing when its file was gone.
+    /// The budget. Nothing when its file was gone, or when it was never started: nobody misses that one.
     pub(crate) budget: Option<PathBuf>,
-    /// `queue.db`, when it was about that one.
+    /// `queue.db`, when it was about that one and something waited in it.
     pub(crate) queue: Option<PathBuf>,
 }
 
@@ -285,16 +285,18 @@ pub(crate) fn put(
         let is_the_same = is_the_same || kanz_store::is_left_out(kanz_store::Rule::ComparedAgain);
         holds.joined == by.joined && is_the_same
     };
-    match commands.holds() {
-        Ok(holds) if is_as_it_was(&holds) => {}
+    let is_missed = match commands.holds() {
+        Ok(holds) if is_as_it_was(&holds) => holds.is_started || !holds.is_here,
         Ok(_) => return (Err(changed()), Ok(commands)),
         Err(problem) => return (Err(problem), Ok(commands)),
-    }
+    };
     let now = commands.clock().now();
     let closed = commands.close();
     let path = &closed.again.path;
     let replace = || {
         let when = now.name();
+        // Somebody may have changed something here while the budget was on its way. Nobody can any more.
+        let waiting = closed.machine().how_many_wait()?;
         let queue = match by.keeps_the_queue {
             true => Some(closed.machine().keep_a_copy(path, &when)?),
             false => None,
@@ -314,7 +316,10 @@ pub(crate) fn put(
             did: &by.did,
         };
         let budget = closed.machine().replace(path, &replacement, &when)?;
-        Ok(Kept { budget, queue })
+        Ok(Kept {
+            budget: budget.filter(|_| is_missed),
+            queue: queue.filter(|_| waiting != Waiting::default()),
+        })
     };
     let replaced = replace();
     let next = closed.open();

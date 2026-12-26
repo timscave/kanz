@@ -28,6 +28,7 @@ const MACHINE_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/queue/0001_machine.sql"),
     include_str!("../migrations/queue/0002_joined.sql"),
     include_str!("../migrations/queue/0003_queue.sql"),
+    include_str!("../migrations/queue/0004_conflicts.sql"),
 ];
 
 /// The version of the file this program writes.
@@ -310,6 +311,21 @@ fn vacuum_into(connection: &Connection, to: &Path) -> Result<()> {
         .open(to)?;
     connection.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
     Ok(())
+}
+
+/// Puts the log of a file that nobody has open into it, and waits until all of it is on the disk. When it cannot
+/// be done, as on a full disk, the file and its log are what they were.
+pub(crate) fn in_one_file(path: &Path) -> Result<()> {
+    let connection = Connection::open(path)?;
+    connection.pragma_update(None, "synchronous", "full")?;
+    let mode = connection.pragma_update_and_check(None, "journal_mode", "delete", |row| {
+        row.get::<_, String>(0)
+    })?;
+    connection.close().map_err(|(_, error)| error)?;
+    if mode != "delete" {
+        return Err(std::io::Error::other("another program has the file open").into());
+    }
+    on_the_disk(path)
 }
 
 /// Waits until a file is on the disk, and its name in its folder.

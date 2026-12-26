@@ -19,8 +19,8 @@ pub(crate) enum Known {
     Nothing,
     /// All of it could be read.
     Whole,
-    /// It is damaged. Nothing repairs it but another file in its place.
-    Damaged,
+    /// It is damaged, or it is not here any more. Nothing repairs it but another file in its place.
+    Lost,
 }
 
 /// For a main server whose file is not the one that was opened. `kept` is what became of that one.
@@ -98,7 +98,10 @@ impl Commands {
         }
         let left = store.leave(&self.clock().now().name());
         let why = match self.is_copy() {
-            true => not_here(None),
+            true => {
+                self.has_found_damage();
+                not_here(None)
+            }
             false => is_another(found, &kept(left.as_ref().map(Option::as_deref))),
         };
         // What could not be kept stays open. It is tried again as it closes.
@@ -159,12 +162,12 @@ impl Commands {
         if *known == Known::Nothing {
             *known = match can_be_read(self.path()) {
                 Ok(true) => Known::Whole,
-                Ok(false) => Known::Damaged,
+                Ok(false) => Known::Lost,
                 // The disk does not answer. That says nothing of what is in the file.
                 Err(_) => Known::Nothing,
             };
         }
-        *known == Known::Damaged
+        *known == Known::Lost
     }
 
     /// Notes that something could not be read. Whether it was the fault of the file is looked at when
@@ -176,14 +179,15 @@ impl Commands {
         }
     }
 
-    /// Whether the budget of this copy is damaged or gone, for somebody who could not read something.
+    /// Whether the budget of this copy was here and is damaged or gone now, for somebody who could not read
+    /// something.
     pub fn has_lost_its_file(&self) -> bool {
         self.doubts_its_file();
-        self.is_damaged()
+        self.is_damaged() || (self.is_copy() && *held(&self.known) == Known::Lost)
     }
 
     pub(crate) fn has_found_damage(&self) {
-        *held(&self.known) = Known::Damaged;
+        *held(&self.known) = Known::Lost;
     }
 
     /// Whether a change of the log could not be written for something that is wrong with the file here: it

@@ -134,3 +134,28 @@ fn a_copy_gets_its_budget_again_and_keeps_what_was_put_there() {
         copy.adds_up();
     }
 }
+
+/// Somebody makes a change right after it. With a key it waits for the budget and is made once, whoever
+/// noticed the file first.
+#[test]
+fn a_change_that_meets_another_file_waits_for_the_budget() {
+    for (way, put) in WAYS {
+        let (main, copy) = (Pc::with_another(), Pc::empty());
+        let _relay = copy.follow(&main);
+        let backup = backup_of(&copy);
+        main.assign(5);
+        copy.gets_all_of(&main);
+        let version = main.version();
+        put(&backup, &copy.budget());
+        let add = json!({"category": "Groceries", "add": 1, "idempotency_key": "meets"});
+        for _ in 0..2 {
+            let (status, answer) = copy.ask("POST", "/v1/assign", &add);
+            assert_eq!(status, 200, "{way}: {answer}");
+            assert!(answer["change"].is_i64(), "{way}: {answer}");
+        }
+        assert_eq!(main.version(), version + 1, "{way}");
+        copy.gets_all_of(&main);
+        copy.is_like(&main);
+        copy.adds_up();
+    }
+}

@@ -72,8 +72,10 @@ fn three_servers_have_the_same_in_the_end() {
         &all,
         &[
             ("a copy says: Saved", 80),
-            ("a copy says: Queued", 10),
+            ("a copy says: Queued", 40),
             ("a main server says: Saved", 70),
+            ("somebody looks at an offline.db", 50),
+            ("a change is made for what had a temporary number", 3),
         ],
     );
     // Some are rare, so only many runs come to all of them.

@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
 use crate::inputs::{Inputs, Seen};
-use crate::judge::{Ended, shown_by};
+use crate::judge::{Ended, Why, shown_by};
 use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, named};
 use crate::machine::{Answer, Knows, Machine, has};
 use crate::net::{NAMES, Net, address, damage, folder, write_effect};
@@ -291,8 +291,11 @@ impl World {
                 let what = format!("{asked} {wrong}, as {} has it", NAMES[one.who]);
                 return Err(Failure::of("what is not made is not to be made", what));
             }
-            self.net
-                .is_true(format!("a change is not made, {:?}", one.why));
+            self.net.is_true(match one.why {
+                // The others of these lost their numbers with their history.
+                Why::Unreadable => "a change is not made, nor what it is about".to_owned(),
+                why => format!("a change is not made, {why:?}"),
+            });
             self.ledger.judged.insert((one.key, one.why));
         }
         for alarm in self.net.alarms() {

@@ -271,12 +271,13 @@ pub struct Net {
 }
 
 /// Two things that go on at the same time. The runs in any order are there for these.
-pub const MEETS: [&str; 5] = [
+pub const MEETS: [&str; 6] = [
     TWO_HERE,
     TWO_THERE,
     A_RETRY,
     A_FILE_AND_A_READ,
     A_FILE_AND_A_WRITE,
+    A_SWAP_AND_A_READ,
 ];
 const TWO_HERE: &str = "two changes of one machine";
 const TWO_THERE: &str = "a change of the main server and one of a copy";
@@ -284,6 +285,8 @@ const A_RETRY: &str = "a retry and its first try";
 const A_FILE_AND_A_READ: &str =
     "a file that takes the place of another one, and somebody who looks";
 const A_FILE_AND_A_WRITE: &str = "a file that takes the place of another one, and a change";
+/// A change always waits for the first of these.
+const A_SWAP_AND_A_READ: &str = "an `offline.db` that is made or left, and somebody who looks";
 
 /// What somebody asks a machine for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -774,6 +777,13 @@ impl Net {
         }
         if step == "offline.db is made" {
             life.makes_another.store(false, Ordering::Relaxed);
+        }
+        if ["offline.db is made", "offline.db is left"].contains(&step) {
+            let mut inner = self.inner();
+            let mut asks = inner.asks.values();
+            if asks.any(|(who, what)| *who == life.who && *what == What::Look) {
+                *inner.meets.entry(A_SWAP_AND_A_READ).or_default() += 1;
+            }
         }
         if kanz_store::STEPS_OF_AN_END.contains(&step) {
             let mut known = std::mem::take(&mut self.inner().known);

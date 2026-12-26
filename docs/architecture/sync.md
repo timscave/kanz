@@ -1591,22 +1591,26 @@ their queues.
   after. The test takes the place of `Around` in `kanz-sync`: the network, and the threads for files. A
   run is made from a number: writes and retries on every machine, kills at each step of a write or of
   a download, lost and damaged files, restored backups, a new main server from a backup or from a budget
-  that was brought, joining, leaving, revoked devices and wrong clocks. Then all is well again and
-  everybody connects. At the end all have the same budget and the same stamps, `check` finds nothing,
-  and these hold:
+  that was brought, joining, leaving, revoked devices and wrong clocks. A copy that is away goes on with its
+  `offline.db`, and works on what it made there. Then all is well again and everybody connects. At the end all
+  have the same budget and the same stamps, `check` finds nothing, no `offline.db` is left (R48), and these
+  hold:
   - every change someone made is in History once, had nothing left to do, was taken away by a
     restored backup, or was dropped by a person. One that a person dropped was not made after that;
   - no change replaced what its maker had not seen, or left out a part of what it was made for,
     unless a person chose it. This goes for the changes of its own machine too. A part is what the
     change had something to do for when it was made. It counts as left out only when that happened while
     the change was in the queue: whoever waits for the answer reads it in the note there;
-  - every change touched the record its maker meant, whatever its number is now;
+  - every change touched the record its maker meant, whatever its number is now. For one that had a temporary
+    number on the screen, that is what the same change made at the main server (R21);
   - a change that had nothing left to do left the budget as it would have;
   - a retry got the first answer;
   - a list of changes that left with its budget was named in the answer to the person who joined;
   - a change that was told `queued` and is not in History has a row that says why, and the test found it to
-    be so on the budget of that moment: nothing was left to do, somebody else had changed the same, it
-    could not be done, or the machine took a budget with another history (R44);
+    be so on the budget of that moment, which is the new `offline.db` for one that is made again there: nothing
+    was left to do, somebody else had changed the same, it could not be done, the machine took a budget with
+    another history (R44), or what it is about was made by a change that ended in this way itself. The last
+    one is until [#122](https://github.com/timscave/kanz/issues/122);
   - nobody was told to look after a main server for `revoked`, `replaced` or `other_budget` without
     somebody having revoked, restored or replaced something, and a copy that can go on by itself does so
     without being told;
@@ -1618,9 +1622,9 @@ their queues.
 - A second kind of run has one copy. Its requests, retries, joins, the work on its files and the connection
   go on step by step, and what goes first is random. Nothing waits for ever, two changes at once
   see each other, a retry gets the first answer, and no answer is of a file that another one took the
-  place of. It counts how often two changes, a retry and its first try, or a new file and somebody who
-  asks came at the same time, and 100 runs have to come to each of these. Swaps between `kanz.db` and
-  `offline.db` come with [#119](https://github.com/timscave/kanz/issues/119).
+  place of. After a swap between `kanz.db` and `offline.db` only somebody who had asked before may still have the
+  other file. It counts how often two changes, a retry and its first try, a new file and somebody who
+  asks, or a swap and somebody who looks came at the same time, and 100 runs have to come to each of these.
 - A run goes the same way each time. Names, stamps, tokens and histories are random in it, and no order
   depends on them. A run that fails is made as short as it can be and printed, one of the second kind with
   its order and with all that happened. One that found something becomes a test in `kept.rs`. A number
@@ -1629,10 +1633,9 @@ their queues.
   R24, R43 and R44. Most are broken from the outside, by the connection or by a trigger in `queue.db`. For
   R4 and R10 `kanz-store` has a switch that only a test can call. A release has none, and
   does not compile with one (`crates/kanz-api/tests/timing.rs`).
-- Two faults are known and left out by a switch in `world.rs`, each only where it can be the cause, with its
-  steps in `kept.rs`: `LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER` until
-  [#199](https://github.com/timscave/kanz/issues/199), and `LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ` until
-  [#119](https://github.com/timscave/kanz/issues/119). Whoever closes one of them takes its switch away.
+- One fault is known and left out by a switch in `world.rs`, only where it can be the cause, with its steps in
+  `kept.rs`: `LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER` until
+  [#199](https://github.com/timscave/kanz/issues/199). Whoever closes that takes the switch away.
 - The runs count how often each row of the table was taken, and fail when the table says that it cannot
   happen. 10 000 runs have to come to every row. `moves.rs` names the rows that wait for an issue.
 

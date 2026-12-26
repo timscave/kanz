@@ -70,7 +70,10 @@ fn last_end(
         let ends = |change: &Change| {
             (change.entity(), change.id()) == (entity, id)
                 && match change {
-                    Change::Account(delta) => delta.after.as_ref().is_none_or(|one| one.closed),
+                    Change::Account(delta) => delta.after.as_ref().is_none_or(|after| {
+                        // It can be changed after it was closed.
+                        after.closed && delta.before.as_ref().is_some_and(|before| !before.closed)
+                    }),
                     Change::Group(delta) => delta.after.is_none(),
                     Change::Category(delta) => delta.after.is_none(),
                     Change::Transaction(delta) => delta.after.is_none(),

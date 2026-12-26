@@ -14,7 +14,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use kanz_api::ForDevices;
-use kanz_sync::states::{Event, State};
+use kanz_ops::Code;
+use kanz_sync::states::{Event, Reason, State};
 use kanz_sync::{Address, Around, Connects, Stream};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, DuplexStream, duplex, split};
 use tokio::sync::{Notify, watch};
@@ -22,8 +23,9 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::broken::Without;
+use crate::judge::{Ended, RowId};
 use crate::ledger::Failure;
-use crate::machine::Answer;
+use crate::machine::{Answer, Knows};
 use crate::runs::How;
 use crate::steps::{Dice, Fate, Kind, MACHINES, Way};
 
@@ -117,6 +119,14 @@ async fn lets_others_go(mut dice: Dice) {
     }
 }
 
+/// Does something on files that belong to no machine.
+fn nobodys<T>(work: impl FnOnce() -> T) -> T {
+    let before = WORKS.replace(None);
+    let done = work();
+    WORKS.set(before);
+    done
+}
+
 /// Does something on the files of a machine.
 pub fn as_one<T>(life: &Arc<Life>, work: impl FnOnce() -> T) -> T {
     let before = WORKS.replace(Some(Arc::clone(life)));
@@ -169,8 +179,21 @@ struct Inner {
     /// What each machine has shown so far.
     shown: BTreeMap<usize, Shown>,
     wrong: Option<Failure>,
-    /// What somebody asks for just now and has no answer to: which machine, and the key of a write.
-    asks: BTreeMap<u32, (usize, Option<String>)>,
+    /// What somebody asks for just now and has no answer to, and of which machine.
+    asks: BTreeMap<u32, (usize, What)>,
+    /// The changes that were not made since the last step, with the budget as it was just then.
+    ended: Vec<Ended>,
+    /// The rows that were looked at.
+    known: BTreeSet<RowId>,
+    /// The changes that a main server refused, as their copy was told, and nobody has to look at again.
+    by_main: BTreeSet<String>,
+    settled: BTreeSet<String>,
+    /// Each time that somebody was told to look after the main server.
+    alarms: Vec<Alarm>,
+    /// Who looks while a machine does something by itself, and how often still.
+    lookers: BTreeMap<usize, (Looker, u32)>,
+    /// Those who opened the budget and have no answer yet.
+    looking: Vec<JoinHandle<Option<Answer>>>,
     /// What went on at the same time.
     meets: BTreeMap<&'static str, u32>,
     /// When the last of the late requests arrives.
@@ -212,6 +235,30 @@ const A_RETRY: &str = "a retry and its first try";
 const A_FILE_AND_A_READ: &str =
     "a file that takes the place of another one, and somebody who looks";
 const A_FILE_AND_A_WRITE: &str = "a file that takes the place of another one, and a change";
+
+/// What somebody asks a machine for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum What {
+    /// The budget.
+    Look,
+    /// A write, with its key.
+    Write(String),
+    /// To join, how it is, and what else there is.
+    Else,
+}
+
+/// Asks a machine for its budget.
+pub type Looker = Box<dyn Fn() -> ByTurns<Option<Answer>> + Send>;
+
+/// A copy says that a person has to look, for a reason that lies with the main server.
+#[derive(Clone, Debug)]
+pub struct Alarm {
+    pub who: usize,
+    pub reason: Reason,
+    /// The address of the main server that it follows.
+    pub main: Option<String>,
+    pub at: u32,
+}
 
 /// Somebody waits for an answer.
 pub struct Asks {
@@ -321,12 +368,13 @@ impl Net {
     }
 
     /// Somebody asks a machine for something, until they let go of what this gives.
-    pub fn is_asked(self: &Arc<Self>, who: usize, key: Option<String>) -> Asks {
+    pub fn is_asked(self: &Arc<Self>, who: usize, what: What) -> Asks {
         let which = self.tick();
         let mut inner = self.inner();
-        if key.is_some() {
-            let writes = inner.asks.values().filter(|(_, key)| key.is_some());
-            let meets = writes.map(|(other, first)| match (*other == who, *first == key) {
+        let is_write = |what: &What| matches!(what, What::Write(_));
+        if is_write(&what) {
+            let writes = inner.asks.values().filter(|(_, what)| is_write(what));
+            let meets = writes.map(|(other, first)| match (*other == who, *first == what) {
                 (true, true) => A_RETRY,
                 (true, false) => TWO_HERE,
                 (false, _) => TWO_THERE,
@@ -336,10 +384,21 @@ impl Net {
                 *inner.meets.entry(one).or_default() += 1;
             }
         }
-        inner.asks.insert(which, (who, key));
+        inner.asks.insert(which, (who, what));
         drop(inner);
         let net = Arc::clone(self);
         Asks { net, which }
+    }
+
+    fn has_somebody_look(&self, who: usize) {
+        let mut inner = self.inner();
+        let Some((looker, times)) = inner.lookers.get_mut(&who).filter(|(_, times)| *times > 0)
+        else {
+            return;
+        };
+        *times -= 1;
+        let looks = tokio::spawn(looker());
+        inner.looking.push(looks);
     }
 
     pub fn is_in_any_order(&self) -> bool {
@@ -455,16 +514,47 @@ impl Net {
     /// The run is over. The machines have the network and it has them, so nobody would let go.
     pub fn is_over(&self) {
         let mut inner = self.inner();
-        let (here, killed) = (
+        let all = (
             std::mem::take(&mut inner.here),
             std::mem::take(&mut inner.killed),
+            std::mem::take(&mut inner.lookers),
         );
         drop(inner);
-        drop((here, killed));
+        drop(all);
     }
 
     pub fn is_gone(&self, who: usize) {
-        self.inner().here.remove(&who);
+        let mut inner = self.inner();
+        let gone = (inner.here.remove(&who), inner.lookers.remove(&who));
+        drop(inner);
+        drop(gone);
+    }
+
+    /// Somebody looks each time that a machine does something on its files by itself, so many times. What
+    /// it does by itself is to join, and to put another file in the place of the one before.
+    pub fn looks_along(&self, who: usize, looker: Looker, times: u32) {
+        self.inner().lookers.insert(who, (looker, times));
+    }
+
+    pub fn is_looking(&self, one: JoinHandle<Option<Answer>>) {
+        self.inner().looking.push(one);
+    }
+
+    pub fn looking(&self) -> Vec<JoinHandle<Option<Answer>>> {
+        std::mem::take(&mut self.inner().looking)
+    }
+
+    /// The changes that were not made since somebody asked, and the keys of those that a main server
+    /// refused.
+    pub fn ended(&self) -> (Vec<Ended>, BTreeSet<String>) {
+        let mut inner = self.inner();
+        let (ended, settled) = (&mut inner.ended, BTreeSet::new());
+        let ended = std::mem::take(ended);
+        (ended, std::mem::replace(&mut inner.settled, settled))
+    }
+
+    pub fn alarms(&self) -> Vec<Alarm> {
+        std::mem::take(&mut self.inner().alarms)
     }
 
     pub fn fault(&self, on: usize, kind: Kind, fate: Fate) {
@@ -541,8 +631,13 @@ impl Net {
         life.ends();
         self.note(format!("{} is killed", NAMES[life.who]));
         let mut inner = self.inner();
-        inner.here.remove(&life.who);
         inner.killed.push((life.who, folder));
+        let gone = (
+            inner.here.remove(&life.who),
+            inner.lookers.remove(&life.who),
+        );
+        drop(inner);
+        drop(gone);
     }
 
     /// The work of a machine comes to a step.
@@ -558,6 +653,19 @@ impl Net {
             let version = u64::try_from(version).unwrap();
             self.inner().made_on.entry(key).or_insert(version);
         }
+        if kanz_store::STEPS_OF_AN_END.contains(&step) {
+            let mut known = std::mem::take(&mut self.inner().known);
+            // The copy of the budget comes to steps of its own, which are nobody's.
+            let ended = nobodys(|| Ended::new_ones(&life.folder, life.who, &mut known));
+            let mut inner = self.inner();
+            inner.known = known;
+            for one in ended {
+                match inner.by_main.remove(&one.key) {
+                    true => drop(inner.settled.insert(one.key)),
+                    false => inner.ended.push(one),
+                }
+            }
+        }
         if step == "the change of a device is saved" && self.inner().damages == Some(life.who) {
             self.note(format!("{} cannot read what it saved", NAMES[life.who]));
             let damaged = damage(&life.folder.join("kanz.db"));
@@ -567,12 +675,13 @@ impl Net {
         if step == "the new file is in its place" {
             let mut inner = self.inner();
             let asks = inner.asks.values().filter(|(who, _)| *who == life.who);
-            let meets: BTreeSet<_> = asks
-                .map(|(_, key)| match key {
-                    Some(_) => A_FILE_AND_A_WRITE,
-                    None => A_FILE_AND_A_READ,
-                })
-                .collect();
+            // One who looks and began before has let go of the old file, so these wait for the new one.
+            let meets = asks.filter_map(|(_, what)| match what {
+                What::Write(_) => Some(A_FILE_AND_A_WRITE),
+                What::Look => Some(A_FILE_AND_A_READ),
+                What::Else => None,
+            });
+            let meets: BTreeSet<_> = meets.collect();
             for one in meets {
                 *inner.meets.entry(one).or_default() += 1;
             }
@@ -619,6 +728,28 @@ impl Net {
         let task = tokio::spawn(with(self.dice(), door.answer(far, ip(from))));
         life.tasks.lock().unwrap().push(task);
         Some((life, near))
+    }
+
+    /// The key of a change that a main server refuses, once the whole answer is there. Whether it is right
+    /// is looked at later, with the budget that it has now.
+    fn is_refused(&self, there: &Life, request: &[u8], answer: &[u8]) -> Option<String> {
+        let code = serde_json::from_value(body_of(answer)["code"].clone()).ok()?;
+        // These say nothing of the change.
+        let of_the_machine = [
+            Code::Stale,
+            Code::Busy,
+            Code::Internal,
+            Code::DiskFull,
+            Code::Replaced,
+            Code::Unauthorized,
+        ];
+        if of_the_machine.contains(&code) {
+            return None;
+        }
+        let body = body_of(request);
+        let ended = nobodys(|| Ended::by_a_main_server(&there.folder, there.who, &body, code));
+        self.inner().ended.extend(ended);
+        body["idempotency_key"].as_str().map(str::to_owned)
     }
 
     /// Has a request arrive later, whose answer nobody hears.
@@ -716,6 +847,13 @@ fn forget_what_waits(queue: &Path) {
     let sql = rusqlite::Connection::open(queue).unwrap();
     sql.execute("DELETE FROM queue WHERE state IN ('queued', 'sent')", [])
         .unwrap();
+}
+
+/// What is in a request or in an answer. Nothing before it is whole.
+fn body_of(all: &[u8]) -> serde_json::Value {
+    let end = all.windows(4).position(|four| four == b"\r\n\r\n");
+    let body = end.and_then(|end| serde_json::from_slice(&all[end + 4..]).ok());
+    body.unwrap_or_default()
 }
 
 /// A change as it is without its key.
@@ -897,6 +1035,12 @@ impl Connection {
                     status => status,
                 };
                 let _ = near.write_all(&refusal(status)).await;
+                if status == 409 && kind == Kind::Change {
+                    let key = body_of(&request)["idempotency_key"]
+                        .as_str()
+                        .map(str::to_owned);
+                    self.net.inner().by_main.extend(key);
+                }
                 return Ok(());
             }
             _ => {}
@@ -920,6 +1064,7 @@ impl Connection {
         };
         let (mut asks, mut hears) = split(near);
         let (mut part, mut nobody) = (vec![0; 1 << 16], [0; 64]);
+        let mut answer = Vec::new();
         loop {
             let read = tokio::select! {
                 biased;
@@ -937,6 +1082,11 @@ impl Connection {
             if matches!(fate, Some(Fate::AnswerLost)) {
                 return Err(Cut);
             }
+            let mut refused = None;
+            if kind == Kind::Change {
+                answer.extend(&part[..read]);
+                refused = self.net.is_refused(&there, &request, &answer);
+            }
             self.passes(takes).await?;
             if let Some(skips) = &mut skips {
                 if hears.write_all(&skips.takes(&part[..read])).await.is_err() {
@@ -949,7 +1099,9 @@ impl Connection {
             if hears.write_all(&part[..sent]).await.is_err() {
                 return Ok(());
             }
-            if sent < read {
+            if sent == read {
+                self.net.inner().by_main.extend(refused);
+            } else {
                 if matches!(fate, Some(Fate::SilentAt(_))) {
                     // The main server does not know either.
                     self.is_silent(&mut asks).await;
@@ -1047,6 +1199,10 @@ impl Around for Computer {
 
     fn works(&self, work: Box<dyn FnOnce() + Send>) {
         self.net.works();
+        // Those who ask have dice of their own, so this is what the machine does by itself.
+        if self.dice.is_none() || DICE.try_with(|_| ()).is_err() {
+            self.net.has_somebody_look(self.life.who);
+        }
         let Some(dice) = self.dice.as_ref().map(the_next) else {
             as_one(&self.life, work);
             return;
@@ -1072,6 +1228,14 @@ impl Around for Computer {
         let mut inner = self.net.inner();
         *inner.moves.entry(one).or_default() += 1;
         if let Some(State::NeedsAttention(reason)) = to.filter(|_| from != to) {
+            let at = self.net.ticks.fetch_add(1, Ordering::Relaxed);
+            let knows = Knows::read(&self.life.folder.join("queue.db"));
+            inner.alarms.push(Alarm {
+                who: self.life.who,
+                reason,
+                main: knows.and_then(|knows| knows.main),
+                at,
+            });
             *inner.reasons.entry(format!("{reason:?}")).or_default() += 1;
         }
     }

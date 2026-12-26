@@ -8,7 +8,7 @@ use kanz_ops::Code;
 use kanz_store::{ApplicationKind, Logged, LoggedRow, Touch};
 use serde_json::Value;
 
-use crate::machine::{Answer, Knows, Row};
+use crate::machine::{Answer, Knows, Row, Says};
 use crate::net::NAMES;
 
 /// Something that may never be so. Its name stands in "Tests" of `docs/architecture/sync.md`.
@@ -208,6 +208,10 @@ pub struct Ledger {
     pub back: Vec<Back>,
     /// The budgets and the keys of all that was ever gone from one, also when it came back.
     pub was_gone: BTreeSet<(String, String)>,
+    /// The changes that were not made, and rightly.
+    pub judged: BTreeSet<String>,
+    /// Which budget was replaced by an older one, and when.
+    pub replaced: Vec<(String, u32)>,
     /// Which version each change was made on that went to a queue, by its key.
     pub made_on: BTreeMap<String, u64>,
 }
@@ -215,7 +219,7 @@ pub struct Ledger {
 /// A record, as it is told apart from every other one.
 type Record = (Entity, Id, String);
 
-fn record(row: &LoggedRow) -> Record {
+pub fn record(row: &LoggedRow) -> Record {
     let change = row.change().unwrap();
     let touch = Touch::of(&change, false);
     // The category and the month of an assigned amount are not said by themselves.
@@ -412,9 +416,21 @@ impl Ledger {
             return Err(Failure::of("saved is there", what));
         }
         if was_told(&Told::Queued) {
-            let state = row.map(|row| row.state.as_str());
-            if !matches!(state, Some("saved" | "conflict" | "dropped")) {
-                let what = format!("{asked} is nowhere. Its row: {state:?}");
+            let which = (end.budget.clone(), asked.full.clone());
+            let first = sent.iter().map(|one| one.at).min();
+            let is_so = match row.map(Row::says) {
+                // Whoever says so was not believed.
+                Some(Says::Compared) => self.judged.contains(&asked.full),
+                Some(Says::WasThere) => self.was_gone.contains(&which),
+                Some(Says::OfAnotherHistory) => {
+                    let is_it =
+                        |(budget, at): &(String, u32)| *budget == end.budget && Some(*at) > first;
+                    self.replaced.iter().any(is_it)
+                }
+                Some(Says::Waits) | None => false,
+            };
+            if !is_so {
+                let what = format!("{asked} is nowhere, and nothing says why. Its row: {row:?}");
                 return Err(Failure::of("queued is not lost", what));
             }
         }

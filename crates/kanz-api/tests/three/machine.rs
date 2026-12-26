@@ -22,7 +22,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::net::{ByTurns, Computer, Life, NAMES, Net, as_one, folder};
+use crate::net::{ByTurns, Computer, Life, Looker, NAMES, Net, What, as_one, folder};
 use crate::steps::{MAIN, OTHER};
 
 /// 15 December 2026, at 09:12 in London.
@@ -97,6 +97,34 @@ async fn ask(
     })
 }
 
+/// A request that is under way, to a machine that runs.
+fn asks(
+    net: &Arc<Net>,
+    at: Option<(Arc<Life>, Router)>,
+    method: Method,
+    path: String,
+    opened: Option<String>,
+    body: Value,
+) -> ByTurns<Option<Answer>> {
+    let now = Arc::clone(net);
+    ByTurns::new(net, async move {
+        let (life, router) = at?;
+        let (net, who) = (now, life.who);
+        let before = net.has_shown(who);
+        let what = match body["idempotency_key"].as_str() {
+            Some(key) => What::Write(key.to_owned()),
+            None if path == "/v1/snapshot" => What::Look,
+            None => What::Else,
+        };
+        let _asks = net.is_asked(who, what);
+        let what = format!("{method} {path}");
+        let mut answer = ask(life, router, method, path, opened, body).await?;
+        answer.at = net.tick();
+        net.shows(who, &before, &what, &answer);
+        Some(answer)
+    })
+}
+
 /// The two files of a data folder.
 type Files = Vec<(String, Vec<u8>)>;
 
@@ -153,9 +181,35 @@ fn made([current, cash, daily, food, fun, debt, car]: [&str; 7]) -> Files {
 pub struct Row {
     pub state: String,
     pub based_on: u64,
+    /// The version it has in the budget.
+    version: Option<i64>,
+    /// Why it is a conflict.
+    why: Option<String>,
+}
+
+/// What a row says of a change that is not in the budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Says {
+    /// It was compared with the budget and not made.
+    Compared,
+    /// It was in the budget once.
+    WasThere,
+    /// The history that it was made for was replaced.
+    OfAnotherHistory,
+    /// It is not over.
+    Waits,
 }
 
 impl Row {
+    pub fn says(&self) -> Says {
+        match (&*self.state, self.version, self.why.as_deref()) {
+            ("saved", None, _) | ("conflict", _, Some("changed" | "refused")) => Says::Compared,
+            ("saved", Some(_), _) | ("dropped", ..) => Says::WasThere,
+            ("conflict", _, Some("unreadable")) => Says::OfAnotherHistory,
+            _ => Says::Waits,
+        }
+    }
+
     /// Whether it is still going to be made.
     pub fn waits(&self) -> bool {
         matches!(self.state.as_str(), "queued" | "sent")
@@ -183,7 +237,7 @@ impl Knows {
         self.main.is_some()
     }
 
-    fn read(path: &Path) -> Option<Self> {
+    pub fn read(path: &Path) -> Option<Self> {
         let sql = open_reader(path).ok()?;
         let read = |table: &str| {
             let what = "name, budget, history, replaced, seen, main_address";
@@ -203,13 +257,20 @@ impl Knows {
         // It may be hidden from the machine just now.
         let mut knows = read("machine").or_else(|| read("hidden_machine"))?;
         let mut rows = sql
-            .prepare("SELECT key, state, based_on FROM queue")
+            .prepare("SELECT key, state, based_on, version, why FROM queue")
             .unwrap();
         let rows = rows.query_map([], |row| {
             let based_on: i64 = row.get(2)?;
             let state = row.get(1)?;
             let based_on = u64::try_from(based_on).unwrap();
-            Ok((row.get(0)?, Row { state, based_on }))
+            let (version, why) = (row.get(3)?, row.get(4)?);
+            let row_of_it = Row {
+                state,
+                based_on,
+                version,
+                why,
+            };
+            Ok((row.get(0)?, row_of_it))
         });
         knows.queue = rows.unwrap().collect::<Result<_, _>>().unwrap();
         Some(knows)
@@ -414,20 +475,22 @@ impl Machine {
         path: String,
         opened: Option<String>,
         body: Value,
-    ) -> impl Future<Output = Option<Answer>> + Send + use<> {
+    ) -> ByTurns<Option<Answer>> {
+        asks(&self.net, self.at(), method, path, opened, body)
+    }
+
+    /// Its life, and what answers there.
+    fn at(&self) -> Option<(Arc<Life>, Router)> {
         let running = self.running.as_ref().filter(|one| !one.life.is_over());
-        let running = running.map(|one| (Arc::clone(&one.life), one.router.clone()));
-        let (net, who) = (Arc::clone(&self.net), self.who);
-        let before = net.has_shown(who);
-        let key = body["idempotency_key"].as_str().map(str::to_owned);
-        let what = format!("{method} {path}");
-        ByTurns::new(&self.net, async move {
-            let (life, router) = running?;
-            let _asks = net.is_asked(who, key);
-            let mut answer = ask(life, router, method, path, opened, body).await?;
-            answer.at = net.tick();
-            net.shows(who, &before, &what, &answer);
-            Some(answer)
+        running.map(|one| (Arc::clone(&one.life), one.router.clone()))
+    }
+
+    /// Looks at the budget each time that it is called, up to the end of this life.
+    pub fn looker(&self) -> Looker {
+        let (net, at) = (Arc::clone(&self.net), self.at());
+        Box::new(move || {
+            let path = "/v1/snapshot".to_owned();
+            asks(&net, at.clone(), Method::GET, path, None, Value::Null)
         })
     }
 
@@ -478,7 +541,7 @@ impl Machine {
 }
 
 /// Nothing when something in it cannot be read.
-fn log_of(path: &Path) -> Option<Vec<Logged>> {
+pub fn log_of(path: &Path) -> Option<Vec<Logged>> {
     let mut all: Vec<Logged> = Vec::new();
     let sql = open_reader(path).ok()?;
     loop {

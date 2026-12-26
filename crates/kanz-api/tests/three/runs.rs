@@ -178,10 +178,20 @@ fn adds<K: Ord + Clone>(to: &mut BTreeMap<K, u32>, more: &BTreeMap<K, u32>) {
     }
 }
 
-fn says(seed: u64, steps: &[Step], failure: &Failure) -> String {
+/// What went wrong, and all that it takes to go through it again.
+fn says(seed: u64, steps: &[Step], how: How, failure: &Failure, trace: &[String]) -> String {
     let mut text = format!("seed {seed}: {}\n  {}\n", failure.rule, failure.what);
     for step in steps {
         text.push_str(&format!("    Step::{step:?},\n"));
+    }
+    if let Some(order) = how.order {
+        text.push_str(&format!(
+            "  These steps with `How::in_any_order({order})`. The runtime wakes several who wait for one \
+             thing in an order of its own, so if it goes another way then, this is what happened:\n"
+        ));
+        for line in trace {
+            text.push_str(&format!("  {line}\n"));
+        }
     }
     text
 }
@@ -243,8 +253,11 @@ pub fn many(usual: u64, makes: Makes<'_>) -> Option<All> {
         let ran = run(&steps, how);
         let failed = ran.failure.map(|failure| {
             let short = shortest(&steps, how, failure.rule);
-            let failure = run(&short, how).failure.unwrap_or(failure);
-            let text = says(seed, &short, &failure);
+            let again = run(&short, how);
+            let text = match again.failure {
+                Some(failure) => says(seed, &short, how, &failure, &again.trace),
+                None => says(seed, &steps, how, &failure, &ran.trace),
+            };
             println!("{text}");
             text
         });
@@ -281,24 +294,17 @@ pub fn many(usual: u64, makes: Makes<'_>) -> Option<All> {
     Some(all)
 }
 
-/// Where two runs of the same steps go apart, for each seed that does not bring its first run back in so
-/// many goes.
-pub fn apart(seeds: Range<u64>, goes: u32, makes: Makes<'_>) -> Vec<String> {
+/// Where two runs of the same steps go apart, for each seed where they do.
+pub fn apart(seeds: Range<u64>, makes: Makes<'_>) -> Vec<String> {
     notes_the_panics();
     let all = Mutex::new(Vec::new());
     beside(seeds, |seed| {
         let (steps, how) = makes(seed);
-        let first = run(&steps, how).trace;
-        let mut others = (0..goes).map(|_| run(&steps, how).trace);
-        let Some(second) = others.next().filter(|second| *second != first) else {
+        let (first, second) = (run(&steps, how).trace, run(&steps, how).trace);
+        let longest = first.len().max(second.len());
+        let Some(at) = (0..longest).find(|at| first.get(*at) != second.get(*at)) else {
             return;
         };
-        if others.any(|other| other == first) {
-            return;
-        }
-        let longest = first.len().max(second.len());
-        let at = (0..longest).find(|at| first.get(*at) != second.get(*at));
-        let at = at.unwrap_or(longest);
         let around = |all: &[String]| {
             let end = (at + 3).min(all.len());
             all[at.saturating_sub(4).min(end)..end].join("\n")

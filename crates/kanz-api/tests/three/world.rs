@@ -10,6 +10,7 @@ use kanz_commands::{Operation, new_device_token, token_hash};
 use kanz_core::{Budget, Date, Id, Snapshot};
 use kanz_ops::Code;
 use kanz_store::{Logged, open_reader};
+use kanz_sync::states::Reason;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
@@ -68,6 +69,17 @@ struct Before {
     at: u32,
 }
 
+/// What a person did to a main server, or what happened to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cause {
+    /// A backup took the place of its budget.
+    Restored(usize),
+    /// It is another computer, which knows of no device.
+    IsNew(usize),
+    /// A copy may not follow it any more.
+    Revoked(usize),
+}
+
 /// Why a machine gets another budget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum By {
@@ -86,6 +98,8 @@ struct Joins {
     what: String,
     /// The lists of changes in `backups/` before that.
     lists: BTreeSet<PathBuf>,
+    /// When the token was made that it gets, if it joins.
+    since: Option<u32>,
     answer: JoinHandle<Option<Answer>>,
 }
 
@@ -103,8 +117,10 @@ pub struct World {
     ledger: Ledger,
     waiting: Vec<Waiting>,
     joining: Vec<Joins>,
-    /// Those who opened the budget and have no answer yet.
-    looking: Vec<JoinHandle<Option<Answer>>>,
+    /// What gives a copy a reason to call for a person, and when it was so.
+    causes: Vec<(Cause, u32)>,
+    /// When each machine got the token that it has.
+    joined: [u32; MACHINES],
     /// The files with which a machine joins, and the backups that are brought somewhere.
     files: tempfile::TempDir,
     /// What a person is about to restore on a machine that is off.
@@ -176,7 +192,8 @@ impl World {
             ledger: Ledger::default(),
             waiting: Vec::new(),
             joining: Vec::new(),
-            looking: Vec::new(),
+            causes: Vec::new(),
+            joined: [0; MACHINES],
             files: folder(),
             restoring: Default::default(),
             had_a_block: [false; MACHINES],
@@ -239,9 +256,54 @@ impl World {
         }
         self.hears_the_answers().await;
         match self.net.is_wrong() {
-            Some(failure) => Err(failure),
-            None => self.nothing_waits_on_a_main_server(),
+            Some(failure) => return Err(failure),
+            None => self.nothing_waits_on_a_main_server()?,
         }
+        self.judges()
+    }
+
+    /// Looks at what the machines said by themselves since the last step: that a change is not to be made,
+    /// and that a person has to do something.
+    fn judges(&mut self) -> Result<(), Failure> {
+        let (ended, by_main) = self.net.ended();
+        self.ledger.judged.extend(by_main);
+        for one in ended {
+            let asked = self.ledger.asked.iter().find(|asked| asked.full == one.key);
+            let asked = asked.unwrap_or_else(|| panic!("nobody asked for {}", one.key));
+            if let Some(wrong) = one.is_wrong(asked) {
+                let what = format!("{asked} {wrong}, as {} has it", NAMES[one.who]);
+                return Err(Failure::of("what is not made is not to be made", what));
+            }
+            self.ledger.judged.insert(one.key);
+        }
+        for alarm in self.net.alarms() {
+            let main = (0..MACHINES).find(|who| alarm.main == Some(address(*who)));
+            let was = |cause: &dyn Fn(Cause) -> bool| {
+                let since = self.joined[alarm.who];
+                let mut later = self
+                    .causes
+                    .iter()
+                    .filter(|(_, at)| *at > since && *at < alarm.at);
+                later.any(|(one, _)| cause(*one))
+            };
+            let is_new = |cause| matches!(cause, Cause::IsNew(who) if Some(who) == main);
+            let is_restored = |cause| matches!(cause, Cause::Restored(who) if Some(who) == main);
+            let is_true = match alarm.reason {
+                Reason::Revoked => {
+                    was(&|cause| cause == Cause::Revoked(alarm.who) || is_new(cause))
+                }
+                Reason::Replaced => was(&|cause| is_restored(cause) || is_new(cause)),
+                // No main server here ever gets another budget.
+                Reason::OtherBudget | Reason::OtherFormat(_) => false,
+                _ => true,
+            };
+            if !is_true {
+                let who = NAMES[alarm.who];
+                let what = format!("{who} says {:?}, and nothing of it is so", alarm.reason);
+                return Err(Failure::of("nobody is called for nothing", what));
+            }
+        }
+        Ok(())
     }
 
     /// R43: a main server has made all that waited there, or set it aside, before it answers anybody.
@@ -371,6 +433,7 @@ impl World {
                 at,
                 replaced: after.replaced,
             });
+            self.ledger.replaced.push((budget.clone(), at));
             self.ledger.back.extend(back);
         }
         // What a copy had is on its main server.
@@ -419,6 +482,7 @@ impl World {
     async fn has_joined(&mut self, one: Joins) {
         let answer = one.answer.await.unwrap_or(None);
         if let Some(answer) = answer.as_ref().filter(|answer| answer.status == 200) {
+            self.joined[one.on] = one.since.unwrap_or(self.joined[one.on]);
             let lists = self.machines[one.on].lists();
             let new = lists.difference(&one.lists);
             let new = new.filter(|list| has_something_to_do(list));
@@ -528,7 +592,11 @@ impl World {
                     None,
                     Value::Null,
                 );
-                self.looking.push(tokio::spawn(looks));
+                self.net.is_looking(tokio::spawn(looks));
+            }
+            Step::LookAlong { on, times } => {
+                let looker = self.machines[on].looker();
+                self.net.looks_along(on, looker, times);
             }
             Step::Connect {
                 on,
@@ -741,6 +809,7 @@ impl World {
         if !self.machines[on].runs() || !self.machines[to].runs() {
             return;
         }
+        let since = self.tick();
         let token = new_device_token();
         let added = json!({"name": NAMES[on], "token_hash": token_hash(&token)});
         let answer = self.machines[to].ask(Method::POST, "/v1/admin/devices", added);
@@ -762,6 +831,7 @@ impl World {
         let answer = self.machines[on].asks(Method::PUT, path, None, input);
         self.joining.push(Joins {
             on,
+            since: Some(since),
             what: format!("{} joins {}", NAMES[on], NAMES[to]),
             lists: self.machines[on].lists(),
             answer: tokio::spawn(answer),
@@ -778,6 +848,7 @@ impl World {
         let answer = self.machines[on].asks(Method::DELETE, path, None, input);
         self.joining.push(Joins {
             on,
+            since: None,
             what: format!("{} leaves", NAMES[on]),
             lists: self.machines[on].lists(),
             answer: tokio::spawn(answer),
@@ -794,6 +865,7 @@ impl World {
     }
 
     async fn revokes(&mut self, on: usize) {
+        self.causes.push((Cause::Revoked(on), self.tick()));
         for main in [MAIN, OTHER] {
             let machine = &self.machines[main];
             let Some(all) = machine.get("/v1/admin/devices").await else {
@@ -921,6 +993,7 @@ impl World {
             return;
         };
         self.machines[who].stop().await;
+        self.causes.push((Cause::Restored(who), self.tick()));
         self.is_about_to(who, By::Backup);
         let knows = self.machines[who].knows().unwrap();
         // It is refused then, and the budget has to be there still.
@@ -955,6 +1028,7 @@ impl World {
         let Some(backup) = self.brings(&from) else {
             return;
         };
+        self.causes.push((Cause::IsNew(MAIN), self.tick()));
         self.is_about_to(MAIN, By::Backup);
         self.net.note("the main server is lost for good");
         self.machines[MAIN].kill();
@@ -1034,6 +1108,7 @@ impl World {
         if let Some(failure) = self.net.is_wrong() {
             return Err(failure);
         }
+        self.judges()?;
         let logs: Vec<_> = self.machines.iter().map(Machine::log).collect();
         for on in 0..MACHINES {
             let machine = &self.machines[on];
@@ -1117,7 +1192,7 @@ impl World {
                 Err(_) => return Err(self.nobody_answers(one.asked)),
             }
         }
-        for mut one in std::mem::take(&mut self.looking) {
+        for mut one in self.net.looking() {
             if tokio::time::timeout(LONGEST, &mut one).await.is_err() {
                 return Err(Failure::of(
                     "nobody waits for ever",
@@ -1135,6 +1210,7 @@ impl World {
         let mut joins = 0;
         loop {
             let sync = self.machines[on].get("/v1/sync").await.unwrap().body;
+            self.judges()?;
             let follows = self.machines[on].knows().and_then(|knows| knows.main);
             let asks = ["revoked", "replaced", "other_budget"].map(Value::from);
             let (here, there) = (self.machines[on].stamps(), self.machines[main].stamps());

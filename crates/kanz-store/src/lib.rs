@@ -61,7 +61,7 @@ pub use schema::{
 pub use sending::{ToSend, sending_file, to_send};
 #[cfg(debug_assertions)]
 pub use step::at_each_step;
-pub use step::{Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, step};
+pub use step::{Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, STEPS_OF_AN_END, step};
 pub use undo::{How, Outcome};
 pub use whole::{Logged, LoggedChange, LoggedRow, whole_after};
 

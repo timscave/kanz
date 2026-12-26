@@ -19,6 +19,7 @@ mod broken;
 #[path = "../../../kanz-commands/tests/lifecycles/inputs.rs"]
 #[allow(dead_code)]
 mod inputs;
+mod judge;
 mod kept;
 mod ledger;
 mod machine;
@@ -62,15 +63,13 @@ fn one_copy_goes_on_in_any_order() {
     assert!(all.runs < 100 || never.is_empty(), "never: {never:?}");
 }
 
-/// Without this a seed would say nothing. Where one copy goes on in any order, the runtime has a part in it
-/// that nobody can repeat: it wakes several who wait for one thing in an order of its own. That is rare, and
-/// the first run comes back in another go.
+/// Without this a seed would say nothing.
 #[test]
 fn a_run_goes_the_same_way_each_time() {
     let runs = number("KANZ_RUNS").unwrap_or(10);
     let all = [
-        apart(0..runs, 1, &|seed| (steps(seed), How::default())),
-        apart(0..runs, 3, &|seed| (at_once(seed), How::in_any_order(seed))),
+        apart(0..runs, &|seed| (steps(seed), How::default())),
+        apart(0..runs, &|seed| (at_once(seed), How::in_any_order(seed))),
     ]
     .concat();
     assert!(

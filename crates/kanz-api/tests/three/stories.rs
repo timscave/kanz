@@ -61,11 +61,14 @@ fn a_change_is_missing(dice: &mut Dice, on: usize) -> Vec<Step> {
 fn it_is_changed_while_it_joins(dice: &mut Dice, on: usize) -> Vec<Step> {
     let slow = Fate::Slow(dice.one_of(&[1, 10, 200]));
     let kind = dice.one_of(&[Kind::Hello, Kind::File]);
-    let mut all = vec![Step::Disconnect {
-        on,
-        even_if_queued: true,
-        beside: false,
-    }];
+    let mut all = vec![
+        Step::Disconnect {
+            on,
+            even_if_queued: true,
+            beside: false,
+        },
+        Step::LookAlong { on, times: 8 },
+    ];
     if dice.rarely(2) {
         all.push(some(dice, MAIN));
     }

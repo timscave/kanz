@@ -155,6 +155,12 @@ pub enum Step {
         before: u8,
         waits: Waits,
     },
+    /// Somebody looks each time that a machine does something on its files by itself, so many times. So
+    /// they come at the moment when another file takes the place of the one before.
+    LookAlong {
+        on: usize,
+        times: u32,
+    },
     /// The next connection of a copy for this ends in this way.
     Fault {
         on: usize,
@@ -615,13 +621,14 @@ fn some_that_meet(dice: &mut Dice) -> Vec<Step> {
                 };
                 (0..3).map(one).collect()
             };
+            let looks = Step::LookAlong { on, times: 8 };
             let joins = Step::Connect {
                 on,
                 to: dice.one_of(&[MAIN, OTHER, OTHER]),
                 replace: true,
                 beside: true,
             };
-            [some(dice), vec![joins], some(dice)].concat()
+            [some(dice), vec![looks, joins], some(dice)].concat()
         }
     }
 }

@@ -173,6 +173,9 @@ pub fn is_of_the_machine(problem: &Problem) -> bool {
     )
 }
 
+/// A row that is not in the queue yet, and what goes to the main server of it.
+type Prepared = (Queued, Box<ToSend>);
+
 /// What a row asks, when this version of Kanz can read it. It has the numbers of the file that it was made
 /// on: see [`Commands::asks`].
 pub(crate) fn asks(row: &QueueRow) -> Option<(&'static Operation, Value)> {
@@ -272,7 +275,7 @@ impl Commands {
         envelope: &Envelope,
         input: &Value,
         main: Option<&Main>,
-    ) -> Result<ControlFlow<Option<Found>, (Queued, Box<ToSend>)>, Problem> {
+    ) -> Result<ControlFlow<Option<Found>, Prepared>, Problem> {
         let wanted = Wanted::new(asked.operation, input);
         if let Some(before) = self.before(store, envelope, &wanted, true)? {
             return Ok(ControlFlow::Break(Some(before.into())));

@@ -206,7 +206,7 @@ impl Two {
             return Err(refused);
         }
         let patch = asked.input["patch"] == json!(true);
-        let answer = self.here().answer(id, patch)?;
+        let answer = self.here().answer(id, patch, true)?;
         Ok(answer.expect("the log has brought it").value)
     }
 
@@ -282,7 +282,7 @@ fn a_change_is_queued_and_sent_and_answered_from_the_log() {
 
     let there = two.send(id, Some(&asked)).unwrap().unwrap();
     assert!(
-        two.here().answer(id, true).unwrap().is_none(),
+        two.here().answer(id, true, true).unwrap().is_none(),
         "it is not here"
     );
     two.bring();
@@ -292,7 +292,7 @@ fn a_change_is_queued_and_sent_and_answered_from_the_log() {
         (RowState::Saved, Some(before + 1))
     );
     assert_eq!(row.input, None);
-    let answer = two.here().answer(id, true).unwrap().unwrap();
+    let answer = two.here().answer(id, true, true).unwrap().unwrap();
     assert!(answer.of_this_file);
     assert_eq!(answer.value["change"], there["change"]);
     assert_eq!(answer.value["patch"].as_array().unwrap().len(), 1);
@@ -387,6 +387,53 @@ fn a_retry_gets_the_first_answer() {
     ));
     late.input["idempotency_key"] = json!("new");
     assert_eq!(two.here().queue(&late, None).unwrap_err().code, Code::Stale);
+    assert_eq!(two.times(first["did"].as_str().unwrap()), 1);
+}
+
+/// R13: somebody put an older `kanz.db` on the copy. The log brings the change again, so nobody is told to
+/// make it with another key. Only a copy that has everything knows that a backup took it away.
+#[test]
+fn a_change_that_an_older_file_lacks_is_waited_for() {
+    let mut two = Two::new();
+    let older = two.path.with_file_name("older.db");
+    kanz_store::copy_file(&two.path, &older).unwrap();
+    let asks = two.asks(
+        "assign",
+        json!({"category": "Groceries", "add": 1, "idempotency_key": "once"}),
+    );
+    two.there("assign", json!({"category": "Groceries", "amount": 5}));
+    let first = two.write(&asks).unwrap();
+    drop(two.here.take());
+    std::fs::remove_file(&two.path).unwrap();
+    std::fs::rename(&older, &two.path).unwrap();
+    two.start_again();
+
+    let after = two.here().budget().version;
+    let all = log(&two.there, after);
+    assert_eq!(all.len(), 2);
+    for one in &all {
+        let Ok(Some(Found::Queued(id))) = two.here().find(&asks) else {
+            panic!("the log has not brought it yet");
+        };
+        assert!(two.here().answer(id, false, false).unwrap().is_none());
+        let queued = two.here().is_queued(id).unwrap().value;
+        assert_eq!(
+            (&queued["queued"], &queued["did"]),
+            (&json!(true), &first["did"])
+        );
+        let gone = two.here().answer(id, false, true).unwrap_err();
+        assert_eq!(
+            gone.message,
+            "This change was made, and a backup that was restored since does not have it."
+        );
+        let joined = two.here().holds().unwrap().joined.unwrap();
+        let brings = std::slice::from_ref(one);
+        two.here().accept(&joined, brings, Some(NOW)).unwrap();
+    }
+    let Ok(Some(Found::Answered(answer))) = two.here().find(&asks) else {
+        panic!("the log has brought it");
+    };
+    assert_eq!(answer.value, first);
     assert_eq!(two.times(first["did"].as_str().unwrap()), 1);
 }
 
@@ -945,7 +992,7 @@ fn what_was_looked_up_is_told() {
     two.bring();
     two.send(id, Some(&asks)).unwrap().unwrap();
     two.bring();
-    let answer = two.here().answer(id, false).unwrap().unwrap().value;
+    let answer = two.here().answer(id, false, true).unwrap().unwrap().value;
     assert!(answer["effect"]["notes"].as_array().unwrap().len() >= notes.as_array().unwrap().len());
 }
 

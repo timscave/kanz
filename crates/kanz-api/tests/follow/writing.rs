@@ -297,6 +297,70 @@ fn a_change_whose_answer_never_comes_is_queued_and_saved_once() {
     }
 }
 
+/// R13: an older file is put in the place of the copy's `kanz.db` by hand. A change that was saved is told
+/// as one that is not known yet, until the log has brought it again. When a backup took it away on the main
+/// server too, that is said, once the copy has everything.
+#[test]
+fn a_change_that_is_not_here_yet_is_not_taken_for_a_lost_one() {
+    let (mut main, mut copy, relay) = two();
+    let [older, before] = [copy.file("older.db"), main.file("before.db")];
+    kanz_store::copy_file(&copy.budget(), &older).unwrap();
+    kanz_store::copy_file(&main.budget(), &before).unwrap();
+    let add = with_key(30, "once");
+    let (status, first) = copy.ask("POST", ASSIGN, &add);
+    assert_eq!(status, 200, "{first}");
+
+    copy.stop();
+    std::fs::remove_file(copy.budget()).unwrap();
+    std::fs::rename(&older, copy.budget()).unwrap();
+    relay.close();
+    copy.start();
+    until("it is offline", || copy.state() == "offline");
+    let (status, answer) = copy.ask("POST", ASSIGN, &add);
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(
+        (&answer["queued"], &answer["did"]),
+        (&json!(true), &first["did"])
+    );
+    relay.open();
+    // It waits for the log now.
+    let (status, answer) = until_it_is_known(&copy, &add);
+    assert_eq!(
+        (status, &answer["change"]),
+        (200, &first["change"]),
+        "{answer}"
+    );
+    assert_eq!(times(&main, "once"), 1);
+    copy.is_like(&main);
+
+    main.stop();
+    kanz_commands::restore(&main.budget(), &before, main.clock.now()).unwrap();
+    main.start();
+    drop(relay);
+    let again = Relay::start(main.network()).unwrap();
+    let file = main.device_for(again.address());
+    let (status, answer) = copy.connect_with(&file, true);
+    assert_eq!(status, 200, "{answer}");
+    copy.gets_all_of(&main);
+    let gone = copy.ask("POST", ASSIGN, &add);
+    assert_eq!(
+        refusal(&gone).1,
+        "This change was made, and a backup that was restored since does not have it."
+    );
+    assert_eq!((times(&main, "once"), times(&copy, "once")), (0, 0));
+}
+
+/// Asks with the same key until the answer is no `queued` any more.
+fn until_it_is_known(pc: &Pc, asks: &Value) -> (u16, Value) {
+    let mut last = (0, Value::Null);
+    until("it is known", || {
+        last = pc.ask("POST", ASSIGN, asks);
+        assert_eq!(last.0, 200, "{}", last.1);
+        last.1.get("queued").is_none()
+    });
+    last
+}
+
 /// R17, R26: the main server saves something of its own before the change comes there. The copy
 /// compares it again by itself, whether the log or the answer is first, with no other change there.
 #[test]
@@ -545,6 +609,41 @@ fn whoever_waits_while_a_copy_leaves_is_answered() {
     }
     assert_eq!((times(&copy, "first"), times(&copy, "second")), (1, 1));
     assert_eq!((times(&main, "first"), times(&main, "second")), (0, 0));
+}
+
+/// Its caller still waits when another budget takes the place of this one. The main server from before may
+/// have made the change, so it is not asked for as if it had not.
+#[test]
+fn whoever_waits_while_another_budget_comes_is_told_where_it_may_be() {
+    let (main, copy, relay) = two();
+    let another = Pc::with_another();
+    let file = another.device_for(another.network());
+    // It gets there, and nothing of it comes back.
+    relay.set([Rule::always(LOG, Does::Waits(Duration::from_secs(2)))]);
+    let logs = asked_for(&relay, LOG);
+    relay.cut();
+    until("the log is open again", || asked_for(&relay, LOG) > logs);
+    until("it is connected", || copy.state() == "connected");
+    let told = thread::scope(|scope| {
+        let asks = scope.spawn(|| copy.ask("POST", ASSIGN, &with_key(1, "waits")));
+        until("it is saved there", || times(&main, "waits") == 1);
+        let (status, answer) = copy.connect_with(&file, true);
+        assert_eq!(status, 200, "{answer}");
+        asks.join().unwrap()
+    });
+    let (code, message, next) = refusal(&told);
+    assert_eq!(
+        (code, message),
+        (
+            "stale",
+            "The budget was replaced by another one in the meantime."
+        )
+    );
+    assert_eq!(
+        next,
+        "The main server from before may have your change. Look at the budget here before you make it again."
+    );
+    assert_eq!((times(&another, "waits"), rows(&copy).len()), (0, 0));
 }
 
 /// A row belongs to the main server it was made for. Another budget takes its queue along, and says so

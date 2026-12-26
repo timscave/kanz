@@ -779,6 +779,8 @@ finds what only it has.
   | `queued` or `sent`, and the copy reaches the main server or tries to | It waits until the queue is sent, and gets what the row is then |
   | `queued` or `sent`, without a connection | The first answer, with `queued` |
   | A row with a `version`, or in `kanz.db` alone | The first answer, with the numbers of the main server |
+  | A row with a `version` that `kanz.db` has not reached, as when somebody put an older file there | It waits for the log like one that is `sent`. Without a connection the answer is the first one, with `queued` |
+  | A row with a `version`, and a copy that has everything has not got the change | A backup that was restored took it away. It is refused, and `next` says to make it again with another key |
   | `saved` without a version | `nothing_to_do` |
   | `conflict`, or `dropped` without a version | The refusal in `problem`. `next` names the conflict |
   | Nowhere | It is a new change |

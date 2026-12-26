@@ -133,6 +133,14 @@ fn no_main_server() -> Problem {
     )
 }
 
+/// The row of a change that somebody waits for is gone. Nothing takes it but another budget in the place
+/// of this one, and the main server from before may have made the change.
+fn is_gone() -> Problem {
+    kanz_ops::replaced().next(
+        "The main server from before may have your change. Look at the budget here before you make it again.",
+    )
+}
+
 /// A row that this version of Kanz cannot send as it is.
 fn unreadable() -> Problem {
     Problem::refused("This change cannot be sent as it is.")
@@ -172,7 +180,7 @@ impl Commands {
         if envelope.key().is_some() {
             let store = self.store_for(asked.caller.who)?;
             let request = request(asked.operation.name(), &input);
-            if let Some(before) = self.before(&store, &envelope, &request)? {
+            if let Some(before) = self.before(&store, &envelope, &request, false)? {
                 return Ok(Some(before.into()));
             }
         }
@@ -194,7 +202,7 @@ impl Commands {
         made::may_tell(&envelope, asked.caller.who)?;
         let request = request(asked.operation.name(), &input);
         let store = self.store_for(asked.caller.who)?;
-        if let Some(before) = self.before(&store, &envelope, &request)? {
+        if let Some(before) = self.before(&store, &envelope, &request, true)? {
             return Ok(Some(before.into()));
         }
         if asked.caller.who.is_a_device() {
@@ -513,24 +521,24 @@ impl Commands {
     }
 
     /// The answer to a write whose row is over: what the log brought (R15). Nothing for one that still
-    /// waits.
-    pub fn answer(&self, id: Id, patch: bool) -> Result<Option<Answered>, Problem> {
+    /// waits. `has_all` is whether the budget here has everything that the main server has.
+    pub fn answer(&self, id: Id, patch: bool, has_all: bool) -> Result<Option<Answered>, Problem> {
         let store = held(&self.store);
         let row = held(&self.machine).queued(id).map_err(problem)?;
-        // Nothing takes a row that somebody waits for but another budget in the place of this one.
-        let row = row.ok_or_else(kanz_ops::replaced)?;
-        match self.became(&store, &row, patch)? {
+        match self.became(&store, &row.ok_or_else(is_gone)?, patch, has_all)? {
             Before::Done(answer) => Ok(Some(*answer)),
             Before::Waits(_) => Ok(None),
         }
     }
 
-    /// What became of a change, for somebody who asks with its key (R13).
+    /// What became of a change, for somebody who asks with its key (R13). With `has_all` a copy has
+    /// everything that its main server has.
     pub(crate) fn became(
         &self,
         store: &Store,
         row: &QueueRow,
         patch: bool,
+        has_all: bool,
     ) -> Result<Before, Problem> {
         if row.state.waits() && !self.is_here(store, row)? {
             return Ok(Before::Waits(row.id));
@@ -544,6 +552,12 @@ impl Commands {
                 value: to_value(&answer.value)?,
                 of_this_file: answer.of_this_file,
             })));
+        }
+        // Somebody put an older file here. The log brings the change again, unless a backup took it away
+        // there too, and only a copy that has everything can tell the one from the other.
+        let is_behind = row.version > Some(store.budget().version);
+        if is_behind && !has_all && self.role() == Role::Copy {
+            return Ok(Before::Waits(row.id));
         }
         Err(match (row.state, row.version) {
             (RowState::Saved, None) => {
@@ -565,7 +579,7 @@ impl Commands {
     /// main server gets it (R13).
     pub fn is_queued(&self, id: Id) -> Result<Answered, Problem> {
         let row = held(&self.machine).queued(id).map_err(problem)?;
-        let row = row.ok_or_else(kanz_ops::replaced)?;
+        let row = row.ok_or_else(is_gone)?;
         let unreadable = |_| Problem::new(Code::Internal, "The first result cannot be read.");
         let effect: kanz_ops::Effect = serde_json::from_str(&row.did.effect).map_err(unreadable)?;
         let answer = WriteResult {

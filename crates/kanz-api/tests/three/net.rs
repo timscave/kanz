@@ -285,10 +285,11 @@ impl Net {
         }
     }
 
-    /// Whether something else goes first now.
-    fn waits_its_turn(&self) -> bool {
-        let order = self.order.as_ref();
-        order.is_some_and(|dice| dice.lock().unwrap().rarely(2))
+    /// The dice of one who goes on in any order. Each has their own, since those who wait for one thing
+    /// are woken in an order that nobody can repeat.
+    fn dice(&self) -> Option<Dice> {
+        let order = self.order.as_ref()?;
+        Some(Dice::new(order.lock().unwrap().next()))
     }
 
     /// Somebody asks a machine for something, until they let go of what this gives.
@@ -380,16 +381,12 @@ impl Net {
 
     /// Waits as long as others go first, and now and then for a moment more.
     pub async fn turn(&self) {
-        while self.waits_its_turn() {
+        let Some(mut dice) = self.dice() else { return };
+        while dice.rarely(2) {
             tokio::task::yield_now().await;
         }
-        let Some(order) = &self.order else { return };
-        let more = {
-            let mut dice = order.lock().unwrap();
-            dice.rarely(6).then(|| dice.one_of(&[1, 4, 11]))
-        };
-        if let Some(more) = more {
-            sleep(Duration::from_millis(more)).await;
+        if dice.rarely(6) {
+            sleep(Duration::from_millis(dice.one_of(&[1, 4, 11]))).await;
         }
     }
 
@@ -936,14 +933,14 @@ impl Connection {
 
 /// Something that goes on now and then, and lets others go first in between.
 pub struct ByTurns<F> {
-    net: Arc<Net>,
+    dice: Option<Dice>,
     inner: Pin<Box<F>>,
 }
 
 impl<F: Future> ByTurns<F> {
     pub fn new(net: &Arc<Net>, inner: F) -> Self {
         Self {
-            net: Arc::clone(net),
+            dice: net.dice(),
             inner: Box::pin(inner),
         }
     }
@@ -953,7 +950,7 @@ impl<F: Future> Future for ByTurns<F> {
     type Output = F::Output;
 
     fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<F::Output> {
-        if self.net.waits_its_turn() {
+        if self.dice.as_mut().is_some_and(|dice| dice.rarely(2)) {
             context.waker().wake_by_ref();
             return Poll::Pending;
         }

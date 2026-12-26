@@ -14,8 +14,8 @@ use std::time::{Duration, SystemTime};
 
 use kanz_core::{Change, Group};
 use kanz_store::{Act, Area, Entry, Found, How, Kept, Store, StoreError, open_reader, whole_after};
-use rusqlite::Connection;
 use rusqlite::config::DbConfig;
+use rusqlite::{Connection, OpenFlags};
 use tempfile::TempDir;
 
 struct Open {
@@ -947,32 +947,53 @@ fn a_part_of_the_log_that_another_program_put_in_is_no_older_file() {
     }
 }
 
-/// The same, and Kanz stops while the third one still reads. The next start has all that was saved.
+/// The last version in the file when it is read without its log. Nothing when it cannot be read so.
+fn alone(path: &Path) -> Option<u64> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
+    let file = Connection::open_with_flags(format!("file:{}?immutable=1", path.display()), flags);
+    let last = "SELECT max(version) FROM applications";
+    let last = file.and_then(|file| file.query_row(last, [], |row| row.get::<_, i64>(0)));
+    last.ok().map(i64::unsigned_abs)
+}
+
+/// The same, and Kanz stops while the third one still reads. The file alone says a version in between, and the next
+/// start has all that was saved.
+///
+/// SQLite leaves out each page that was changed again after what the reader sees. So the change after that has to
+/// begin a new page of the table, and the last version that the reader saw is on the one before.
 #[test]
 fn nothing_is_missing_when_it_stops_with_a_part_of_the_log_in_the_file() {
+    let pages = |store: &Store| -> i64 {
+        let count = "SELECT count(*) FROM dbstat WHERE name = 'applications' AND pagetype = 'leaf'";
+        (store.connection().query_row(count, [], |row| row.get(0))).unwrap()
+    };
     for asks in [true, false] {
         let mut open = Open::new();
-        open.store.puts_the_log_in();
         let path = open.path();
-        for _ in 0..2 {
-            add(&mut open.store).unwrap();
-        }
-        let reads = reads(&path);
-        for _ in 0..2 {
-            add(&mut open.store).unwrap();
-        }
-        fill(&open.store, 5).unwrap();
+        let mut tries = 0..300;
+        let (reads, saved) = loop {
+            tries.next().expect("no change ever began a page");
+            open.store.puts_the_log_in();
+            let seen = add(&mut open.store).unwrap();
+            let (reads, before) = (reads(&path), pages(&open.store));
+            let saved = add(&mut open.store).unwrap();
+            assert_eq!(alone(&path), Some(seen - 1));
+            if before > 1 && pages(&open.store) > before {
+                break (reads, saved);
+            }
+        };
         let other = Connection::open(&path).unwrap();
         let puts_in = "PRAGMA wal_checkpoint(PASSIVE)";
         other.query_row(puts_in, [], |_| Ok(())).unwrap();
         drop(other);
+        assert_eq!(alone(&path), Some(saved - 1));
         if asks {
             let _ = open.store.leave("today");
         }
         drop(open.store);
         assert_eq!(in_backups(&path), Vec::<PathBuf>::new(), "{asks}");
         let after = Store::open(&path).unwrap();
-        assert_eq!(after.budget().version, 7, "{asks}");
+        assert_eq!(after.budget().version, saved, "{asks}");
         assert_eq!(after.check().unwrap().problems, Vec::<String>::new());
         drop((after, reads));
     }

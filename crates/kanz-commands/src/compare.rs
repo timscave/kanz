@@ -43,6 +43,8 @@ pub(crate) struct Tried {
     pub(crate) rows: BTreeMap<String, QueueRow>,
     /// The numbers that its changes got there, and the temporary ones that they had before, if any.
     pub(crate) changes: BTreeMap<Id, Option<Id>>,
+    /// The last place in the queue when it was read for this. Nothing when the budget has all that waits.
+    pub(crate) last: Option<i64>,
 }
 
 /// How whoever made a change knew something that it rests on.

@@ -34,6 +34,13 @@ fn last_place(sql: &Connection) -> Result<i64> {
 }
 
 impl QueueRow {
+    /// Whether this one was in the budget here when `last` was the last place that was given. One that was taken
+    /// out by then was not, and gets a new place when it is queued again.
+    pub fn was_there_at(&self, last: i64) -> bool {
+        let is_out = (self.until).is_some_and(|until| (self.position..=last).contains(&until));
+        self.position <= last && !is_out
+    }
+
     /// How it is once a person keeps it at a place, which is the last one: see [`Machine::keep`].
     #[must_use]
     pub fn if_kept(mut self, place: i64, based_on: u64) -> Self {
@@ -251,6 +258,11 @@ fn bring_back(sql: &Connection, id: Id) -> Result<()> {
 }
 
 impl Machine {
+    /// The last place in the queue that was given.
+    pub fn last_place(&self) -> Result<i64> {
+        self.with(last_place)
+    }
+
     /// Sets a change aside, for a person to choose, with all that depends on it (R29). `problem` is the
     /// refusal, as JSON. One that was dropped is in the list again then, with what was dropped with it.
     pub fn set_aside(&self, id: Id, why: Why, problem: &str, uses: Uses<'_>) -> Result<()> {

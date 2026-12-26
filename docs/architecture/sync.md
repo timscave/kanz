@@ -767,6 +767,11 @@ it is `kanz.db` with all that is queued. What would come of a choice is tried th
 thrown away. `version` is the version of that budget, and `settle_conflict` takes it as `based_on`. It is a
 temporary one while an `offline.db` is served, like every other version then (R22).
 
+That file is not always the one to choose on: it may still show what was set aside a moment ago. Then the list is
+made on `kanz.db`, and what waits is only tried there, so it has no version that stays. `version` is a larger
+number then, which says both the version of `kanz.db` and the last place in the queue. So what waited when the
+list was made was seen, and what was queued after it was not.
+
 What is sent is compared on `kanz.db` alone (R25). So a change that nothing is in the way of in this list
 can be set aside again when it is sent: somebody was quicker, or a queued change that it was kept on top of
 does not fit any more.

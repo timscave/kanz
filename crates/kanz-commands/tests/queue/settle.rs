@@ -888,3 +888,74 @@ fn what_a_choice_leaves_in_another_month_names_it() {
         );
     }
 }
+
+/// R25, R30: a change was set aside a moment ago, and the `offline.db` still shows it. So the list is made on
+/// `kanz.db`, with what waits. What this machine did since is in that list, and so it was seen by whoever chooses.
+/// What it did after the list was not.
+#[test]
+fn a_conflict_that_was_just_listed_can_be_settled_with_an_own_change_since() {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Then {
+        Nothing,
+        /// What waited is sent before the choice.
+        IsSent,
+        /// The file is made again before the choice.
+        IsMadeAgain,
+        /// This machine does something to the same thing.
+        IsChangedHere,
+        /// The main server brings something that others did to it.
+        IsChangedThere,
+    }
+    for then in [
+        Then::Nothing,
+        Then::IsSent,
+        Then::IsMadeAgain,
+        Then::IsChangedHere,
+        Then::IsChangedThere,
+    ] {
+        let mut two = Two::new();
+        two.away();
+        let [taxi, parking] = ["Taxi", "Parking"].map(|title| two.transaction(title));
+        let name = "Parking and tolls";
+        assert_eq!(two.categories_of(parking), [name]);
+        let both = two.adds("set_category", put(&[taxi, parking], name));
+        two.there("set_category", put(&[taxi], "Groceries"));
+        two.sends_all();
+        assert_eq!(two.is(both), CHANGED);
+        two.adds("set_category", put(&[parking], "Outings"));
+        let list = two.here().list_conflicts().unwrap();
+        let theirs = [
+            "Put −50.00 for Taxi in Groceries",
+            "Put −14.00 for Parking in Outings",
+        ];
+        assert_eq!(did(&list.conflicts[0].theirs), theirs);
+
+        let last = "Put −14.00 for Parking in Groceries";
+        match then {
+            Then::Nothing => {}
+            Then::IsSent => two.sends_all(),
+            Then::IsMadeAgain => two.away_again(),
+            Then::IsChangedHere => {
+                two.adds("set_category", put(&[parking], "Groceries"));
+            }
+            Then::IsChangedThere => {
+                two.there("set_category", put(&[parking], "Groceries"));
+                two.bring();
+            }
+        }
+        let chosen = two.settles(both, Keep::Mine, Some(list.version));
+        if matches!(then, Then::IsChangedHere | Then::IsChangedThere) {
+            let refused = chosen.unwrap_err();
+            assert_eq!(refused.code, Code::Stale, "{then:?}");
+            let later: Vec<_> = refused.changes.iter().map(|one| &*one.did).collect();
+            assert_eq!(later, [last], "{then:?}");
+            // The next list has it.
+            two.keeps_mine(both);
+        } else {
+            chosen.unwrap_or_else(|refused| panic!("{then:?}: {refused:?}"));
+        }
+        assert_eq!(two.categories_of(parking), [name], "{then:?}");
+        two.back();
+        two.are_the_same();
+    }
+}

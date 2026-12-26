@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use jiff::tz::TimeZone;
 use kanz_commands::admin::admin;
-use kanz_commands::{Caller, Clock, Commands, Contents, Limits, Unopened, Who, sample};
+use kanz_commands::{Caller, Clock, Commands, Contents, Limits, TOGETHER, Unopened, Who, sample};
 use kanz_ops::{Code, Problem};
 use kanz_store::{Follows, Logged, MainServer, StoreError, can_be_read, open_reader, whole_after};
 use rusqlite::Connection;
@@ -161,6 +161,101 @@ fn a_log_that_comes_late_writes_nothing_into_the_budget_of_another() {
     here.leave_main("Disconnected").unwrap();
     refused(&here, &of_b);
     assign(&here, false).unwrap();
+}
+
+/// Has the file refuse something, for the next that is written.
+fn refuse(here: &Commands, what: &str) {
+    let cut = format!("CREATE TEMP TRIGGER cut BEFORE INSERT ON applications {what}; END");
+    here.store().connection().execute_batch(&cut).unwrap();
+}
+
+fn refuse_no_more(here: &Commands) {
+    let again = "DROP TRIGGER cut";
+    here.store().connection().execute_batch(again).unwrap();
+}
+
+/// R10: those that come together are written together. Everybody reads all of them at once, and is told of
+/// one after the other.
+#[test]
+fn changes_that_come_together_are_seen_at_once_and_told_in_their_order() {
+    let (_folder, here, there) = two();
+    let here = Arc::new(here);
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let before = here.budget().version;
+    let many = TOGETHER as u64 + 5;
+    for _ in 0..many {
+        assign(&there, false).unwrap();
+    }
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let (hears, reads) = (Arc::clone(&told), Arc::downgrade(&here));
+    here.follow(move |change| {
+        let now = reads.upgrade().unwrap().budget().version;
+        hears.lock().unwrap().push((change.version, now));
+    });
+    here.accept(&joined(&here), &log(&there, before), Some(NOW))
+        .unwrap();
+    let last = before + many;
+    // It is more than what goes together at most.
+    let first = before + TOGETHER as u64;
+    let seen = |version| if version > first { last } else { first };
+    let expected: Vec<_> = (before + 1..=last).map(|one| (one, seen(one))).collect();
+    assert_eq!(*told.lock().unwrap(), expected);
+    assert_eq!(json!(log(&here, 0)), json!(log(&there, 0)));
+    assert_eq!(here.check().unwrap(), Vec::<String>::new());
+}
+
+/// R10: one that does not follow, or that cannot be written, leaves those before it and nothing of its own.
+/// What did not get to the disk at all is no part of the budget, and nobody hears of it.
+#[test]
+fn only_what_is_on_the_disk_is_seen_and_told() {
+    let (_folder, here, there) = two();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let before = here.budget().version;
+    for _ in 0..5 {
+        assign(&there, false).unwrap();
+    }
+    let all = log(&there, before);
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let hears = Arc::clone(&told);
+    here.follow(move |change| hears.lock().unwrap().push(change.version));
+    let is_at = |version: u64| {
+        assert_eq!(here.budget().version, version);
+        assert_eq!(log(&here, 0).len() as u64, version, "in the file");
+        let expected: Vec<_> = (before + 1..=version).collect();
+        assert_eq!(*told.lock().unwrap(), expected);
+        assert_eq!(here.check().unwrap(), Vec::<String>::new());
+    };
+
+    // SQLite goes back by itself, as on a full disk.
+    let third = before + 3;
+    refuse(
+        &here,
+        &format!("WHEN new.version = {third} BEGIN SELECT RAISE(ROLLBACK, 'no room')"),
+    );
+    let failed = here.accept(&joined(&here), &all, Some(NOW)).unwrap_err();
+    assert!(failed.to_string().contains("no room"), "{failed}");
+    is_at(before);
+    let known = here.machine().follows().unwrap().unwrap().last.unwrap();
+    assert_eq!(known.version, before + 5, "R10: queue.db knows it first");
+    refuse_no_more(&here);
+
+    refuse(
+        &here,
+        &format!("WHEN new.version = {third} BEGIN SELECT RAISE(ABORT, 'cut')"),
+    );
+    let failed = here.accept(&joined(&here), &all, Some(NOW)).unwrap_err();
+    assert!(failed.to_string().contains("cut"), "{failed}");
+    is_at(before + 2);
+    refuse_no_more(&here);
+
+    let gap = [all[2].clone(), all[4].clone()];
+    let failed = here.accept(&joined(&here), &gap, Some(NOW)).unwrap_err();
+    assert!(matches!(failed, StoreError::NotNext { .. }), "{failed}");
+    is_at(before + 3);
+    assert_eq!(here.holds().unwrap().synced_at, None, "it never had all");
+    here.accept(&joined(&here), &all[3..], Some(NOW)).unwrap();
+    is_at(before + 5);
+    assert_eq!(here.holds().unwrap().synced_at, Some(NOW));
 }
 
 /// It is compared before, and nobody holds up a write for that.

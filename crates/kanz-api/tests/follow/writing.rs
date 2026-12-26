@@ -56,9 +56,29 @@ pub fn times(pc: &Pc, key: &str) -> usize {
     keys(pc).iter().filter(|one| *one == key).count()
 }
 
-/// The states of the queue, in its order, and that no row that is over keeps its input.
+/// The states of the queue, in its order, and that no row that is over keeps its input. That one is over is
+/// written a moment after the budget has it, and this waits for that.
 pub fn rows(pc: &Pc) -> Vec<String> {
     let sql = rusqlite::Connection::open(pc.file("queue.db")).unwrap();
+    let mut is_over = sql
+        .prepare("SELECT key FROM queue WHERE state = 'sent'")
+        .unwrap();
+    until("what is in the budget is over in the queue", || {
+        let sent = is_over.query_map([], |row| row.get(0)).unwrap();
+        let sent: Vec<String> = sent.map(Result::unwrap).collect();
+        // Without its budget nobody knows.
+        let budget = kanz_store::open_reader(&pc.budget());
+        sent.is_empty()
+            || budget.is_err()
+            || !sent.iter().any(|key| {
+                let has = "SELECT count(*) FROM applications WHERE idempotency_key = ?1";
+                let many = budget
+                    .as_ref()
+                    .unwrap()
+                    .query_row(has, [key], |row| row.get(0));
+                many.unwrap_or(0_i64) > 0
+            })
+    });
     let says = "SELECT state, version, input FROM queue ORDER BY position";
     let mut read = sql.prepare(says).unwrap();
     let all = read.query_map([], |row| {
@@ -725,7 +745,7 @@ fn a_retry_of_a_change_on_its_way_is_refused_with_it() {
 }
 
 /// The log is behind from now on, so that the copy does not know what the main server does.
-fn log_is_behind(relay: &Relay, copy: &Pc, by: Duration) {
+pub fn log_is_behind(relay: &Relay, copy: &Pc, by: Duration) {
     let logs = asked_for(relay, LOG);
     relay.set([Rule::always(LOG, Does::Waits(by))]);
     relay.cut();

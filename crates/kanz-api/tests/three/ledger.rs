@@ -433,9 +433,12 @@ impl Ledger {
                     let row = machine.and_then(|machine| machine.queue.get(key));
                     row.is_some_and(|row| row.state == "saved")
                 };
-                asked.replaced_nothing_unseen(one, row, front, &is_own, end)?;
-                asked.took_nothing_unseen_back(one, front, end)?;
                 let made_on = self.made_on.get(&asked.full).copied();
+                asked.is_noted(made_on, front)?;
+                let is_gone = |one: &Gone| one.key == asked.full && one.who == asked.who;
+                let went = machine.is_none() || self.gone.iter().any(is_gone);
+                asked.replaced_nothing_unseen(one, (row, went), front, &is_own, end)?;
+                asked.took_nothing_unseen_back(one, front, end)?;
                 asked.left_nothing_out(one, made_on, &made, front, end)?;
             }
         }
@@ -769,11 +772,31 @@ impl Asked {
         Ok(())
     }
 
-    /// What its maker had not seen, whoever did it. `is_own` says of a change whether this machine sent it.
+    /// Whether it was only ever asked for at a main server. That one makes it at once, and it is in no
+    /// queue.
+    fn was_in_no_queue(&self) -> bool {
+        self.sent.iter().all(|one| !one.is_copy)
+    }
+
+    /// The test itself knows which version a change was made on that went to a queue, and what was in front of
+    /// its maker. Without these the three judges below would hold nothing, and nobody would hear of that.
+    fn is_noted(&self, made_on: Option<u64>, front: Option<&Front>) -> Result<(), Failure> {
+        if self.was_in_no_queue() || (made_on.is_some() && front.is_some()) {
+            return Ok(());
+        }
+        let what = format!(
+            "no version noted for {self}: {made_on:?}, {}",
+            front.is_some()
+        );
+        Err(Failure::of("the test knows what it was made on", what))
+    }
+
+    /// What its maker had not seen, whoever did it. Its row comes with whether that went with a budget that
+    /// its machine left, or with the machine. `is_own` says of a change whether this machine sent it.
     fn replaced_nothing_unseen(
         &self,
         made: &Logged,
-        row: Option<&Row>,
+        (row, went): (Option<&Row>, bool),
         front: Option<&Front>,
         is_own: &dyn Fn(&str) -> bool,
         end: &Final<'_>,
@@ -783,11 +806,19 @@ impl Asked {
         let is_kept = front.is_some_and(|front| front.is_kept);
         // One who said what they saw is held to that. For one who did not and who did not wait, the
         // machine has to know what the budget was. Whoever chose it later had more in front of them.
-        let seen = match (self.says_it, self.waited(), row, front) {
-            (_, _, _, Some(front)) if is_kept => front.has_seen(log),
+        let seen = match (self.says_it, row, front) {
+            (_, _, Some(front)) if is_kept => front.has_seen(log),
             (true, ..) => seen,
-            (false, false, Some(row), _) if seen == self.look.from() => row.based_on,
-            _ => return Ok(()),
+            // Whoever waited was told all that it did.
+            (false, ..) if self.waited() => return Ok(()),
+            // They saw another history, and its versions say nothing about this one.
+            (false, ..) if seen != self.look.from() => return Ok(()),
+            (false, Some(row), _) => row.based_on,
+            (false, None, _) if went || self.was_in_no_queue() => return Ok(()),
+            (false, None, _) => {
+                let what = format!("no row for {self}");
+                return Err(Failure::of("the test knows what it was made on", what));
+            }
         };
         let was_in_front = |key: &str| front.is_some_and(|front| front.has(Some(key)));
         let was_seen = |key: &str| match self.says_it && !is_kept {
@@ -925,17 +956,20 @@ impl Asked {
         end: &Final<'_>,
     ) -> Result<(), Failure> {
         let log = end.log;
-        let is_of_this_log = self.screen.has_seen(log) == self.screen.from();
-        let kept = front.filter(|front| front.is_kept);
-        // Whoever chose it later knew what was left out by then.
-        let seen = match kept {
-            Some(front) => Some(front.has_seen(log)),
-            None => made_on.filter(|_| is_of_this_log),
-        };
-        let Some(seen) = seen else { return Ok(()) };
         if self.name != "set_category" || self.waited() {
             return Ok(());
         }
+        let seen = match front.filter(|front| front.is_kept) {
+            // Whoever chose it later knew what was left out by then.
+            Some(front) => front.has_seen(log),
+            // They saw another history, and its versions say nothing about this one.
+            None if self.screen.has_seen(log) != self.screen.from() => return Ok(()),
+            // One that was in no queue did not wait: see `is_noted`.
+            None => match made_on {
+                Some(made_on) => made_on,
+                None => return Ok(()),
+            },
+        };
         let whole = whole(log, one);
         let first = whole.first().map_or(one.version, |first| first.version);
         let touched: BTreeSet<_> = (whole.iter())

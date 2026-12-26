@@ -593,10 +593,16 @@ their own to read in, so they take none of the 16 for requests. A log has one on
 read from the disk, and none while it is sent or waits. Whoever has waited longest gets the next. So a
 device with many logs can make the others wait for a moment, and keeps no place from them.
 
-- **R10.** A copy writes the log to `kanz.db` in order, each application in one transaction, with
-  every number as the main server gave it, after proving the balance identity. A version that is not
-  the next one is refused. The version and the stamp go to `queue.db` first, once for all that came
-  together.
+- **R10.** A copy writes the log to `kanz.db` in order, with every number as the main server gave it, after
+  proving the balance identity of each application. A version that is not the next one is refused. What came
+  together is written together: all that is there by then, up to 64, in one transaction, and nothing waits
+  to see whether more comes. The version and the stamp of the last one go to `queue.db` first. So the disk
+  is waited for twice, for one application as for 64.
+
+  One that does not fit leaves those before it, and nothing of its own. Everybody reads the budget of the
+  last one once all of them are on the disk, and is told of each in its order. When they do not get there
+  the budget is the one of before, and nobody hears of it. After a crash `queue.db` can be up to 64 versions
+  ahead of `kanz.db`: the log goes on after the version that `kanz.db` has.
 - **R11.** A budget made from the log alone is the one the file has, and so is every other table. The
   connected app that asked is in neither. This goes for a budget that began with 0.1.0 or 0.2.0 too.
   `Store::accept` writes an application as R10 says.
@@ -882,9 +888,10 @@ finds what only it has.
 ### A change is saved once
 
 - **R12. Queue first.** A change is in `queue.db`, on the disk, before its first byte is sent and
-  before its caller is told `queued`. A row is `sent` on the disk before the bytes go. A change that
-  would be larger than the 2 MB that a server takes is refused before it is queued: one that never gets
-  there would hold up every other one.
+  before its caller is told `queued`. A row is `sent` on the disk before the bytes go. A new one is written
+  when it has its turn, as `sent` from the start, so the disk is waited for once. One that is made without a
+  connection is `queued`, and becomes `sent` when it goes. A change that would be larger than the 2 MB that a
+  server takes is refused before it is queued: one that never gets there would hold up every other one.
 
   Once it is there, nothing that is wrong with a budget file here is an error of the change. Its caller is
   told `queued`, without a number when no file here has one, and the file is made again. Whoever asks again
@@ -933,6 +940,21 @@ finds what only it has.
   another machine sent that change. What waited for it alone is queued again, at the end of the
   queue (R29), unless it has a reason of its own. This is looked at when a change comes with the
   log, when a main server saves one, and for every row at each start.
+
+  Nobody waits for the disk because of a row that was `sent` and is over: the caller is answered from
+  `kanz.db` (R15), and the row is written once nothing happened for a tenth of a second, after two seconds at
+  the latest, or as the server stops. Until then the server that has the file knows it, and says so to
+  everyone who asks: `get_sync` counts it no more, and a retry gets the first answer. A crash in between
+  leaves a row that is `sent`, and the next start finds its key in `kanz.db`. A row that was never sent from
+  here is written at once, and so is one with temporary numbers, since what comes after it needs the real
+  ones (R21).
+
+  Whatever sets a change aside or lets others go (R29) reads the rows of the file, so what was put off is
+  written before that, in the same turn. Otherwise a change that is saved could be set aside with another one.
+  When that write fails, nothing else of it is done. When the one after a tenth of a second fails, it is tried
+  again with the next change, or as the server stops.
+
+  When a copy last had everything (`synced_at`) is written with it. It is for the eye alone.
 - **R15. The log, never the answer.** What the main server answers to a write is not applied to
   anything. The caller's answer is read from `kanz.db`, by the key, once the log has brought it.
 - **R16. One at a time.** Changes are sent in the order of `position`. The next one goes when
@@ -1487,10 +1509,13 @@ happen are in the table with what is done should they come all the same.
 
 ## When something fails
 
-The steps of a write that waits for the main server: **1** check and make exact, **2** queue, **3**
-mark as sent and send, **4** the main server saves and answers, **5** the log brings it to
-`kanz.db`, **6** the row is saved, **7** the caller is answered. Offline they are 1 and 2, then
-**3** make it on `offline.db` and **4** answer.
+The steps of a write that waits for the main server: **1** check and make exact, **2** queue it as
+sent, **3** send, **4** the main server saves and answers, **5** the log brings it to `kanz.db`, **6** the
+caller is answered, **7** the row is saved. One that had to wait is queued in 2, and marked as sent in 3
+before it goes. Offline they are 1 and 2, then **3** make it on `offline.db` and **4** answer.
+
+The disk is waited for four times before 6: for the row, for the main server, for the version that
+`queue.db` knows first (R10), and for `kanz.db`.
 
 | Failure | What is on the disks | What happens |
 |---|---|---|
@@ -1499,8 +1524,9 @@ mark as sent and send, **4** the main server saves and answers, **5** the log br
 | Cut while sending | `sent`, nothing on the main server | The same. It is sent again with the same key |
 | Cut before the answer | `sent`, saved on the main server | The log brings the key and the row is saved. If it is sent again first, the main server answers with the first result and writes nothing |
 | Crash between 3 and 5 | `sent` | At the start it is as after a cut |
-| Crash after the answer, between 5 and 6 | `sent`, and `kanz.db` has it | At the start its key is found in `kanz.db` and the row is saved |
-| Crash between 6 and 7 | `saved` | The caller asks again with its key and gets the answer |
+| Crash while several changes of the log are written | `queue.db` knows the last version, and `kanz.db` has all of them or none | The log goes on after what `kanz.db` has |
+| Crash between 5 and 7, before the caller was answered or after it | `sent`, and `kanz.db` has it | At the start its key is found in `kanz.db` and the row is saved. The caller asks again with its key and gets the answer |
+| 7 cannot be written, as on a full disk | `sent`, and `kanz.db` has it | Nobody hears of it. It is written with what comes next, or found at the next start |
 | Crash offline, between 2 and 4 | `queued` | `offline.db` is made again with it |
 | No room for `offline.db`, or it cannot be made | `queued` or `sent`, or nothing of a new change | Whoever waits for a change that is in the queue is told `queued`, without a number. A new one is refused. The file is looked at again after each try, and then what waits is shown |
 | Offline, the change is queued and cannot be made on `offline.db`, or cannot be read there | `queued` | The same (R12). The file is made again before the next change |
@@ -1528,7 +1554,16 @@ Each was walked through the table above.
   made all the same, the log takes it out of the list (R14).
 - **The main server is changed all the time,** by an import or an assistant. Each `stale` means that
   another change was saved there, and the next try has that one. The queue goes slower and nothing
-  is wrong.
+  is wrong. A copy follows as fast as it can work the changes out, since it writes those that came together
+  at once (R10). A change of its own is only sent when nothing of the log waits to be read, because it would
+  be `stale` for sure. So the queue goes on once the changes there come more slowly than one round to the
+  main server takes: from `kanz.db` to the main server, which compares it, and back.
+
+  Measured on a copy where one wait for the disk takes 19 ms: it takes in 1 000 changes that came together
+  in about a second. With 40 changes a second on the main server it stays a fifteenth of a second behind. One
+  round takes about as long there, since the disk is waited for twice for the log and once for what the
+  change does now. So with 10 changes a second a change of its own is saved after about a tenth of a second,
+  and with 15 it waits until they come more slowly.
 - **An update between sending and the answer.** The row is brought to the new format and sent with
   the same key. A main server that has it answers `key_reused`, and the log brings it (R17).
 - **A change made while the queue is sent.** It is made on `offline.db`, with the `based_on` that
@@ -1734,9 +1769,12 @@ their queues.
   a machine joins, a join that is decided and cannot be finished, a sleep, and each reason of
   `needs_attention`. `writing.rs` there has the changes of a copy: an answer that is cut at any byte, one
   that never comes and its retry a restart later, a main server that saves something of its own first,
-  many changes at once, and a copy that leaves or joins another budget while one waits.
+  many changes at once, and a copy that leaves or joins another budget while one waits. `waits.rs` counts how
+  often the disk is waited for, by the file: for 3 000 changes that come together, for one of the main server
+  and for one of the copy. There a disk is slow or fails too.
 - `crates/kanz/tests/sync.rs` kills the program at every step of joining and of leaving, the copy at every
-  step of a change, and the main server when it has saved one and told nobody.
+  step of a change and while it writes many of the log together, and the main server when it has saved one and
+  told nobody.
 - `alone.rs` in the same folder has a copy that works without its main server: a day of changes and a
   restart in it, first changes at the same moment, a change on its way when the connection goes, retries in
   either file, a budget that comes again while something waits, and writers that go on while the connection

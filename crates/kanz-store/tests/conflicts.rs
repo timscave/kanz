@@ -714,3 +714,53 @@ proptest! {
         }
     }
 }
+
+/// R14, R29: the file says for a moment longer that a change is `sent` which the budget has. It is not looked
+/// at with those that can still be made, and it does not go with one that is set aside.
+#[test]
+fn a_change_that_the_budget_has_is_not_set_aside_with_another() {
+    let queue = Queue::new();
+    let goes = queue.add("m/goes", &[], vec![replaces(7)]);
+    let made = Queued {
+        key: "m/made".into(),
+        format: 1,
+        operation: "test".into(),
+        input: "m/made".into(),
+        request: "test".into(),
+        reason: None,
+        made_at: 1_797_325_918,
+        made_on: "2026-12-15".parse().unwrap(),
+        door: "app".into(),
+        connection: None,
+        did: Did {
+            based_on: 849,
+            did: "Did something".into(),
+            effect: "{}".into(),
+            touches: vec![replaces(7)],
+        },
+    };
+    let made = queue.machine.queue_as_sent(&made).unwrap();
+    assert!(queue.machine.is_over_soon("m/made", 850, 9).unwrap());
+    let state = |id: Id| -> String {
+        let says = "SELECT state FROM queue WHERE id = ?1";
+        queue.sql().query_row(says, [id], |row| row.get(0)).unwrap()
+    };
+    assert_eq!(state(made), "sent", "in the file");
+    let ids = |rows: Vec<QueueRow>| -> Vec<Id> { rows.iter().map(|row| row.id).collect() };
+    let can_be_made = queue.machine.not_over().unwrap();
+    assert_eq!(ids(can_be_made), [goes]);
+    let kept = queue.machine.kept_without_a_version(0).unwrap();
+    assert_eq!(ids(kept), [goes]);
+
+    queue.set_aside(goes, Why::Changed);
+    assert_eq!(state(made), "saved", "in the file");
+    assert_eq!(ids(queue.machine.aside().unwrap()), [goes]);
+    let queue = queue.again();
+    assert_eq!(queue.is(goes), aside(&[]));
+    assert_eq!(queue.is(made), (RowState::Saved, None, Vec::new()));
+    let counted = Waiting {
+        queued: 0,
+        conflicts: 1,
+    };
+    assert_eq!(queue.machine.how_many_wait().unwrap(), counted);
+}

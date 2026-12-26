@@ -302,7 +302,7 @@ impl Machine {
 
     /// Every change that can still be made, whatever became of it, for [`Self::put_back`].
     pub fn not_over(&self) -> Result<Vec<QueueRow>> {
-        self.with(|sql| read_rows(sql, NOT_OVER, &[]))
+        self.rows_not_over(NOT_OVER, &[])
     }
 
     /// A change that was kept could not be made, for something that is wrong with this machine. It is in the

@@ -31,6 +31,9 @@ use crate::{Server, device};
 pub(crate) const SOON: Duration = Duration::from_millis(250);
 /// How long after the start a change waits for the first try, on a server that stays.
 const A_MOMENT: Duration = Duration::from_millis(500);
+/// How long nothing happens before what was put off is written. Whoever got an answer has read it by then,
+/// and a change that comes right after another one waits for nothing of that one.
+const REST: Duration = Duration::from_millis(100);
 /// How often it looks whether the computer slept.
 const LOOK: Duration = Duration::from_secs(2);
 /// A budget that is changed all the time while it joins.
@@ -193,6 +196,8 @@ pub(crate) struct Follower<S> {
     /// Whether something may wait that is not shown, as when there was no room for an `offline.db`. It is
     /// looked at after each try.
     pub(crate) may_lack: bool,
+    /// Whether something may be put off that belongs into `queue.db`.
+    is_behind: bool,
     /// Whether nothing of the log was written since the file was downloaded.
     is_fresh: bool,
     /// The version and the count of the main server when what came from it did not add up.
@@ -337,6 +342,7 @@ impl<S: Server> Follower<S> {
             was_tried: false,
             is_known: false,
             may_lack: false,
+            is_behind: false,
             is_fresh: false,
             broken: None,
             is_lost: false,
@@ -387,12 +393,14 @@ impl<S: Server> Follower<S> {
                 came = came(&mut self.doing, self.machine.next_try().map(|at| self.began + at)) => {
                     self.on(came).await;
                 }
+                () = sleep(REST), if self.is_behind => self.catch_up().await,
             }
         }
         self.stops();
         if self.machine.state() == Some(State::Connected) {
             self.was_synced().await;
         }
+        self.catch_up().await;
     }
 
     /// Whether a try is under way, or the first one was not made yet.
@@ -555,6 +563,8 @@ impl<S: Server> Follower<S> {
             self.begin().await;
             return;
         }
+        // The log may never rest.
+        self.catch_up().await;
         let now = self.server.clock().slept();
         let woke = has_slept(self.slept, now);
         self.slept = now;
@@ -568,6 +578,18 @@ impl<S: Server> Follower<S> {
             self.greet_after_a_cut(Duration::ZERO);
         } else {
             self.raise(Event::Try { asked: true }).await;
+        }
+    }
+
+    /// Writes what was put off. What fails now stays put off, and is no trouble before something fails that
+    /// somebody waits for. It is written with what comes next, or as the server stops.
+    async fn catch_up(&mut self) {
+        if std::mem::take(&mut self.is_behind) {
+            let write = |commands: &Commands| {
+                let written = commands.machine().catch_up();
+                written.map_err(kanz_commands::problem)
+            };
+            let _ = self.server.run(write).await;
         }
     }
 
@@ -986,6 +1008,7 @@ impl<S: Server> Follower<S> {
             stamp: last.stamp.clone(),
         });
         let keys: Vec<_> = changes.iter().filter_map(|one| one.key.clone()).collect();
+        self.is_behind = true;
         let written = self.server.run(move |commands| {
             let at = commands.clock().now().at;
             Ok(commands.accept(&joined, &changes, is_synced.then_some(at)))
@@ -1034,9 +1057,14 @@ impl<S: Server> Follower<S> {
         there.is_some_and(|there| there.version_here() >= there.hello.version)
     }
 
-    /// Whether the log is open, and the budget here has what hello named. A change can go then.
+    /// Whether the log is open, and the budget here has what hello named and all that was heard since. A
+    /// change can go then. Before that the main server would call it `stale`, since it has more (R26).
     pub(crate) fn is_open(&self) -> bool {
-        matches!(self.doing, Doing::Log(_)) && self.cut.is_none() && self.has_all()
+        let has_heard_all = match &self.doing {
+            Doing::Log(log) => !log.has_more(),
+            _ => false,
+        };
+        has_heard_all && self.cut.is_none() && self.has_all()
     }
 
     /// Says hello again when the log is open, as after a cut.
@@ -1073,7 +1101,9 @@ impl<S: Server> Follower<S> {
         let ago = i64::try_from(ago.as_secs()).unwrap_or(0);
         let noted = self.server.run(move |commands| {
             let at = commands.clock().now().at - ago;
-            (commands.machine().set_synced_at(&joined, at)).map_err(kanz_commands::problem)
+            let machine = commands.machine();
+            machine.is_synced_at(&joined, at);
+            machine.catch_up().map_err(kanz_commands::problem)
         });
         // It is only for the eye. A disk that is full is noticed by what comes next.
         let _ = noted.await;

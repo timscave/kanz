@@ -3,12 +3,21 @@
 
 use std::sync::PoisonError;
 
+use kanz_core::Id;
 use kanz_ops::{Code, Problem};
-use kanz_store::{Follows, Last, Logged, Standing, StoreError, Waiting, step, twice};
+use kanz_store::{
+    Accepted, Follows, Last, Logged, Standing, Store, StoreError, Waiting, step, twice,
+};
 
 use crate::admin::Moment;
 use crate::commands::{Role, held, said};
 use crate::{Commands, problem};
+
+/// How many changes of the log are written together at most. Nobody else gets the budget meanwhile. With a small
+/// budget all of them are worked out in less than a single wait for a slow disk. With 30 000 transactions each
+/// took about half a millisecond, and 64 of them 37 ms, on a computer that was busy (#228). A copy takes in many
+/// hundreds a second that way, and an import on the main server saves less than a hundred.
+pub const TOGETHER: usize = 64;
 
 /// What this machine has, for a main server to be compared with.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,7 +135,8 @@ impl Commands {
     /// that is none of this machine any more, writes nothing.
     ///
     /// It stops at the first that does not follow the budget here or does not fit it. Those before it
-    /// stay.
+    /// stay. Those that are written together are on the disk before anybody sees one of them, and when
+    /// they do not get there the budget is the one from before.
     ///
     /// Answers whether changes of this machine are queued again: they waited for one that was set aside, and
     /// that one came from another machine (R29).
@@ -136,6 +146,17 @@ impl Commands {
         all: &[Logged],
         synced: Option<i64>,
     ) -> Result<bool, StoreError> {
+        let mut are_queued_again = false;
+        for part in all.chunks(TOGETHER) {
+            are_queued_again |= self.accept_together(joined, part)?;
+        }
+        if let Some(at) = synced.filter(|_| !all.is_empty()) {
+            held(&self.machine).is_synced_at(joined, at);
+        }
+        Ok(are_queued_again)
+    }
+
+    fn accept_together(&self, joined: &str, all: &[Logged]) -> Result<bool, StoreError> {
         let (Some(first), Some(last)) = (all.first(), all.last()) else {
             return Ok(false);
         };
@@ -162,26 +183,42 @@ impl Commands {
         };
         held(&self.machine).comes_to(joined, &last)?;
         let waiting = held(&self.machine).keys_without_a_version()?;
-        let mut are_queued_again = false;
-        for logged in all {
-            let applied = store.accept(logged)?;
-            step("the log is in kanz.db");
-            // R14: whoever waits for it is answered from here on, and finds it in the budget.
-            let own = logged.key.as_ref().filter(|key| waiting.contains(key));
-            let over = own.map_or(Ok(None), |key| {
-                let at = self.clock().now().at;
-                let budget = store.connection();
-                held(&self.machine).is_over(budget, key, logged.version, at)
-            });
-            // It is in the budget, whatever became of the row. That is looked for again (R14).
-            let did = said(logged.kind, &logged.change.did);
-            self.publish(store.connection(), vec![applied], &did);
-            are_queued_again |= over?.is_some_and(|released| self.let_go(&released));
+        let Accepted { applied, stopped } = store.accept_all(all)?;
+        step("the log is in kanz.db");
+        // R14: whoever waits for one of these is answered from here on, and finds it in the budget.
+        let at = self.clock().now().at;
+        let (mut over, mut released) = (Ok(()), Vec::new());
+        for logged in &all[..applied.len()] {
+            if let Some(key) = logged.key.as_ref().filter(|key| waiting.contains(key)) {
+                match self.is_over(&store, key, logged.version, at) {
+                    Ok(waited) => released.extend(waited),
+                    Err(error) => over = over.and(Err(error)),
+                }
+            }
         }
-        if let Some(at) = synced {
-            held(&self.machine).set_synced_at(joined, at)?;
+        // They are in the budget, whatever became of the rows. Those are looked for again (R14).
+        let said = all.iter().map(|one| said(one.kind, &one.change.did));
+        self.publish_all(store.connection(), applied.into_iter().zip(said).collect());
+        let are_queued_again = self.let_go(&released);
+        over?;
+        stopped.map_or(Ok(are_queued_again), Err)
+    }
+
+    /// `kanz.db` has a change of this machine. Its row says so soon, or at once where something may need it.
+    /// Answers with those that waited for it alone.
+    fn is_over(
+        &self,
+        store: &Store,
+        key: &str,
+        version: u64,
+        at: i64,
+    ) -> Result<Vec<Id>, StoreError> {
+        let machine = held(&self.machine);
+        if machine.is_over_soon(key, version, at)? {
+            return Ok(Vec::new());
         }
-        Ok(are_queued_again)
+        let released = machine.is_over(store.connection(), key, version, at)?;
+        Ok(released.unwrap_or_default())
     }
 
     /// Makes this machine a copy, with the budget as it is: the main server has all of its history.

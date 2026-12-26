@@ -411,9 +411,12 @@ impl World {
         if self.before[who].is_some() {
             return;
         }
-        let all = self.machines.iter().filter_map(Machine::knows);
-        let waiting = all.flat_map(|one| one.queue);
-        let waiting = waiting.filter(|(_, row)| row.waits());
+        // R14: one that the budget has is over, though its row may say so a moment later.
+        let waiting = self.machines.iter().flat_map(|one| {
+            let (queue, made) = (one.knows().map(|knows| knows.queue), one.keys());
+            let queue = queue.unwrap_or_default().into_iter();
+            queue.filter(move |(key, row)| row.waits() && !made.contains(key))
+        });
         let waiting = waiting.map(|(key, _)| key).collect();
         self.before[who] = Some(Before {
             knows,

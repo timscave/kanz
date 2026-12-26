@@ -5,6 +5,7 @@
 mod conflicts;
 mod gone;
 mod offline;
+mod put_off;
 mod settle;
 
 use std::path::{Path, PathBuf};

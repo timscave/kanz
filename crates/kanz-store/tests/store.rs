@@ -12,7 +12,8 @@ use kanz_core::{
 };
 use kanz_store::log::{self, AreaCounts, Listing, Words};
 use kanz_store::{
-    Act, Area, Entry, How, Numbers, Outcome, Store, StoreError, copy_file, open_reader, to_send,
+    Act, Area, Entry, How, Logged, Numbers, Outcome, Store, StoreError, copy_file, open_reader,
+    to_send, whole_after,
 };
 use proptest::prelude::*;
 
@@ -885,4 +886,119 @@ fn what_came_after_a_version_is_not_in_the_way() {
     assert_eq!(since(seen, u64::MAX), ["Assigned 200", "Assigned 300"]);
     assert_eq!(since(seen, own), ["Assigned 300"]);
     assert!(since(own, own).is_empty());
+}
+
+/// What the budget of `one` came by, for another machine.
+fn log_of(one: &Budgeted) -> Vec<Logged> {
+    whole_after(&open_reader(one.store.path()).unwrap(), 0).unwrap()
+}
+
+/// A budget with some changes, and an empty one that has the first of its log.
+fn two() -> (Budgeted, Vec<Logged>, Budgeted) {
+    let mut there = Budgeted::new();
+    for amount in 1..=5 {
+        there.assign(FOOD, amount);
+    }
+    let log = log_of(&there);
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::open(&folder.path().join("budget.db")).unwrap();
+    let mut here = Budgeted {
+        store,
+        _folder: folder,
+    };
+    assert_eq!(here.store.accept_all(&log[..1]).unwrap().applied.len(), 1);
+    (there, log, here)
+}
+
+/// What is in memory is what another program reads in the file.
+fn is_in_the_file(one: &Budgeted, version: u64) {
+    assert_eq!(one.budget().version, version);
+    assert!(one.store.connection().is_autocommit(), "it is all over");
+    assert_eq!(log_of(one).len() as u64, version);
+    let read = Store::open(one.store.path()).unwrap();
+    assert_eq!(read.budget().snapshot(), one.budget().snapshot());
+    one.sound();
+}
+
+#[test]
+fn applications_that_come_together_are_like_those_that_come_alone() {
+    let (there, log, mut here) = two();
+    let accepted = here.store.accept_all(&log[1..]).unwrap();
+    assert!(accepted.stopped.is_none());
+    let versions: Vec<_> = accepted.applied.iter().map(|one| one.version).collect();
+    assert_eq!(versions, [2, 3, 4, 5, 6]);
+    assert!(accepted.applied.iter().all(|one| one.budget.version == 6));
+    is_in_the_file(&here, 6);
+    assert_eq!(serde_json::json!(log_of(&here)), serde_json::json!(log));
+    assert_eq!(facts(&here.budget()), facts(&there.budget()));
+    assert!(here.store.accept_all(&[]).unwrap().applied.is_empty());
+    is_in_the_file(&here, 6);
+}
+
+/// What is wrong with a log.
+type Spoils = fn(&mut Vec<Logged>);
+
+/// One that does not follow, one that finds another record than it says, and one that SQLite refuses in the
+/// middle.
+#[test]
+fn what_does_not_fit_leaves_those_before_it_and_nothing_of_its_own() {
+    let refuse = "CREATE TEMP TRIGGER refuse BEFORE INSERT ON application_rows WHEN new.version = 4
+                  BEGIN SELECT RAISE(ABORT, 'refused'); END";
+    let gap: Spoils = |log| drop(log.remove(3));
+    let other: Spoils = |log| {
+        let right = serde_json::to_string(&log[3]).unwrap();
+        let wrong = right.replace("2000", "2001");
+        assert_ne!(wrong, right);
+        log[3] = serde_json::from_str(&wrong).unwrap();
+    };
+    let none: Spoils = |_| {};
+    let ways = [
+        ("a gap", gap, ""),
+        ("another record", other, ""),
+        ("refused", none, refuse),
+    ];
+    for (what, spoil, sql) in ways {
+        let (_there, whole, mut here) = two();
+        let mut log = whole.clone();
+        spoil(&mut log);
+        here.store.connection().execute_batch(sql).unwrap();
+        let accepted = here.store.accept_all(&log[1..]).unwrap();
+        assert!(accepted.stopped.is_some(), "{what}");
+        let versions: Vec<_> = accepted.applied.iter().map(|one| one.version).collect();
+        assert_eq!(versions, [2, 3], "{what}");
+        assert!(accepted.applied.iter().all(|one| one.budget.version == 3));
+        is_in_the_file(&here, 3);
+        // What it should have been goes on from there.
+        let again = "DROP TRIGGER IF EXISTS refuse";
+        here.store.connection().execute_batch(again).unwrap();
+        let rest = here.store.accept_all(&whole[3..]).unwrap();
+        assert!(rest.stopped.is_none(), "{what}");
+        is_in_the_file(&here, 6);
+    }
+}
+
+/// SQLite goes back by itself in the middle of it, or refuses the commit. Then none of them is there, in the
+/// file or in memory.
+#[test]
+fn what_does_not_get_to_the_disk_leaves_the_budget_of_before() {
+    let in_the_middle = "CREATE TEMP TRIGGER cut BEFORE INSERT ON applications WHEN new.version = 4
+                         BEGIN SELECT RAISE(ROLLBACK, 'no room'); END";
+    let at_the_end = "CREATE TEMP TRIGGER cut AFTER INSERT ON applications WHEN new.version = 3
+                      BEGIN UPDATE categories SET group_id = 900; END";
+    for sql in [in_the_middle, at_the_end] {
+        let (_there, log, mut here) = two();
+        let before = here.budget();
+        here.store.connection().execute_batch(sql).unwrap();
+        let failed = here.store.accept_all(&log[1..]);
+        assert!(failed.is_err(), "{failed:?}");
+        assert!(Arc::ptr_eq(&here.budget(), &before) || here.budget().version == 1);
+        is_in_the_file(&here, 1);
+        here.store
+            .connection()
+            .execute_batch("DROP TRIGGER cut")
+            .unwrap();
+        let again = here.store.accept_all(&log[1..]).unwrap();
+        assert_eq!((again.applied.len(), again.stopped.is_none()), (5, true));
+        is_in_the_file(&here, 6);
+    }
 }

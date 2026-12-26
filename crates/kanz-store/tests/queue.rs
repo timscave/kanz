@@ -155,6 +155,62 @@ fn a_row_is_over_when_the_budget_has_its_change() {
     );
 }
 
+/// R14: only a row that was sent and that nothing else needs is written later. Until then this machine says of
+/// it what the file will say.
+#[test]
+fn a_row_that_nothing_needs_is_over_before_the_file_has_it() {
+    let folder = Folder::new();
+    let (machine, store) = folder.open();
+    let add = |key| machine.queue(&change(key)).unwrap();
+    machine.mark_sent(add("m/first")).unwrap();
+    machine.queue_as_sent(&change("m/sent")).unwrap();
+    add("m/queued");
+    machine
+        .set_aside(add("m/aside"), Why::Changed, r#"{"code":"stale"}"#, &|_| {
+            BTreeSet::new()
+        })
+        .unwrap();
+    machine.had_nothing_to_do(add("m/nothing"), 5).unwrap();
+    let in_the_file = |key: &str| {
+        let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+        let state = "SELECT state FROM queue WHERE key = ?1";
+        let state: String = queue.query_row(state, [key], |row| row.get(0)).unwrap();
+        state
+    };
+    let queued = || machine.how_many_wait().unwrap().queued;
+    assert_eq!(queued(), 3);
+    for key in ["m/queued", "m/aside", "m/nothing", "m/of somebody else"] {
+        assert!(!machine.is_over_soon(key, 852, 9).unwrap(), "{key}");
+    }
+    assert_eq!(queued(), 3);
+    for (key, version) in [("m/first", 850), ("m/sent", 851)] {
+        for _ in 0..2 {
+            assert!(machine.is_over_soon(key, version, 9).unwrap());
+        }
+        assert_eq!(
+            state(&machine, key),
+            (RowState::Saved, Some(version), false)
+        );
+        assert_eq!(in_the_file(key), "sent");
+    }
+    assert_eq!(queued(), 1);
+    machine.catch_up().unwrap();
+    for key in ["m/first", "m/sent"] {
+        assert_eq!((queued(), &*in_the_file(key)), (1, "saved"));
+    }
+    assert_eq!(
+        state(&machine, "m/sent"),
+        (RowState::Saved, Some(851), false)
+    );
+    // What is written at once has the others written before it.
+    machine.queue_as_sent(&change("m/last")).unwrap();
+    assert!(machine.is_over_soon("m/last", 852, 9).unwrap());
+    let released = machine.is_over(store.connection(), "m/queued", 853, 9);
+    assert_eq!(released.unwrap(), Some(Vec::new()));
+    assert_eq!((queued(), &*in_the_file("m/last")), (0, "saved"));
+    machine.catch_up().unwrap();
+}
+
 /// R23, R24.
 #[test]
 fn a_row_knows_what_it_touches() {

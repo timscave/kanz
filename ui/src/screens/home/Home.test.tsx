@@ -222,6 +222,21 @@ test("one that was settled elsewhere stays on Home until somebody goes on", asyn
   hasFocus(await pane(NOT_THERE));
 });
 
+test("the first conflict stays too when it is settled elsewhere, however it was opened", async () => {
+  const { router, settledElsewhere } = await withConflicts(7, "/?open=conflict-17");
+  await pane(/^There is one called Travel card/);
+  await settledElsewhere(17);
+  await pane(/^This conflict was settled elsewhere\./);
+  // The next one is the first one by now. Back opens it from its address.
+  await act(() => router.navigate("/?open=conflict-16"));
+  await pane(TWICE);
+  await act(() => router.navigate("/budget"));
+  await act(() => router.navigate(-1));
+  await pane(TWICE);
+  await settledElsewhere(16);
+  await pane(/^This conflict was settled elsewhere\./);
+});
+
 test("a conflict that changed on Home says so, and has no button with the focus", async () => {
   const { server } = await withConflicts(7, "/?open=conflict-16");
   await pane(TWICE);

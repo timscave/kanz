@@ -211,6 +211,36 @@ fn a_retry_gets_the_first_answer_whichever_file_is_shown() {
     assert_eq!(two.times(first["did"].as_str().unwrap()), 1);
 }
 
+/// R13: no row has the key any more, and an `offline.db` is shown. The log of `kanz.db` knows the change, also
+/// when the budget that is shown has all of it already.
+#[test]
+fn a_retry_is_known_from_the_log_alone_under_an_offline_file() {
+    let mut two = Two::new();
+    let adds = json!({"category": "Groceries", "add": "120+35.50", "idempotency_key": "adds"});
+    let sets = json!({"category": "Eating out", "amount": "1,200", "idempotency_key": "sets"});
+    let asks = [adds, sets];
+    let first = asks.clone().map(|asks| two.done("assign", asks));
+    two.forget();
+    let waits = json!({"category": "Groceries", "amount": 77, "idempotency_key": "waits"});
+    two.queued(&two.asks("assign", waits));
+    two.away();
+    for (asks, first) in asks.iter().zip(&first) {
+        let again = two.makes("assign", asks.clone());
+        assert_eq!(again["change"], first["change"]);
+        assert_eq!(again["queued"], Value::Null);
+    }
+    let mut other = asks[0].clone();
+    other["add"] = json!("120+35.51");
+    let refused = two.refuses("assign", other);
+    assert_eq!(refused.code, Code::KeyReused);
+    assert_eq!(
+        refused.message,
+        "This key was used before, and this was done with it: Assigned 155.50 to Groceries."
+    );
+    assert_eq!(two.waits().queued, 1);
+    assert_eq!(two.assigned_here("Groceries"), 77_000);
+}
+
 /// R22, R49: somebody still has the temporary numbers after the main server gave the real ones.
 #[test]
 fn a_temporary_number_stands_for_the_same_record_later() {

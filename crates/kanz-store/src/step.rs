@@ -48,6 +48,16 @@ pub const STEPS_OF_A_CHANGE: [&str; 6] = [
     "the row is saved",
 ];
 
+/// Those of a copy that works without its main server, in their order: a new `offline.db`, a change that is
+/// made on it, and the way back.
+pub const STEPS_OFFLINE: [&str; 5] = [
+    "offline.db is copied",
+    "the numbers are given",
+    "offline.db is made",
+    "the change is in offline.db",
+    "offline.db is left",
+];
+
 /// Comes to a step in the next commit of a connection, once SQLite has begun it. With no name it does
 /// not any more.
 pub(crate) fn step_in_the_commit(sql: &mut Connection, name: Option<&'static str>) -> Result<()> {
@@ -67,9 +77,14 @@ pub(crate) fn step_in_the_commit(sql: &mut Connection, name: Option<&'static str
 /// The work comes to a step. The crates above this one have some of their own.
 pub fn step(name: &str) {
     debug_assert!(
-        [&STEPS[..], &STEPS_OF_A_COPY, &STEPS_OF_A_CHANGE]
-            .iter()
-            .any(|steps| steps.contains(&name)),
+        [
+            &STEPS[..],
+            &STEPS_OF_A_COPY,
+            &STEPS_OF_A_CHANGE,
+            &STEPS_OFFLINE
+        ]
+        .iter()
+        .any(|steps| steps.contains(&name)),
         "{name} is no step"
     );
     #[cfg(debug_assertions)]

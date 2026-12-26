@@ -21,6 +21,7 @@ mod formats;
 pub mod log;
 mod machine;
 mod numbers;
+mod offline;
 mod queue;
 mod readable;
 mod records;
@@ -45,7 +46,8 @@ pub use machine::{
     BUDGET_FILE, Follows, Here, Last, MACHINE_FILE, Machine, MainServer, Replacement, Standing,
     coming_file, is_there, new_file, open_here, open_to_replace, remove_whole, take_the_place,
 };
-pub use numbers::{Numbers, REAL_NUMBERS_END};
+pub use numbers::{Given, Kept, Numbered, Numbers, REAL_NUMBERS_END, Real};
+pub use offline::{OFFLINE_FILE, offline_file};
 pub use queue::{Did, QueueRow, Queued, RowState, Touch, Waiting, Why};
 pub use readable::{Written, can_be_read, written};
 pub use records::{TRANSACTION, read_transactions, transaction};
@@ -55,7 +57,7 @@ pub use schema::{
     open_reader,
 };
 pub use sending::{ToSend, sending_file, to_send};
-pub use step::{STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, step};
+pub use step::{STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, STEPS_OFFLINE, step};
 pub use undo::{How, Outcome};
 pub use whole::{Logged, LoggedChange, LoggedRow, whole_after};
 
@@ -68,26 +70,29 @@ pub struct Store {
     next_id: Id,
     /// The number the next change gets. SQLite gives it the one after the highest without it.
     next_change: Option<Id>,
+    /// What the next change gets before new ones.
+    kept: Kept,
 }
 
 /// What [`Store::attempt`] goes back to when it is dropped before it is kept, after a panic too.
 struct Attempt<'a> {
     store: &'a mut Store,
-    before: (Arc<Budget>, Id, Option<Id>),
-    kept: bool,
+    before: (Arc<Budget>, Id, Option<Id>, Kept),
+    stays: bool,
 }
 
 impl Drop for Attempt<'_> {
     fn drop(&mut self) {
-        if self.kept {
+        if self.stays {
             return;
         }
         // It fails when SQLite went back by itself, as on a full disk, and nothing is left to do.
         let _ = (self.store.connection).execute_batch("ROLLBACK TO attempt; RELEASE attempt");
-        let (budget, next_id, next_change) = &self.before;
+        let (budget, next_id, next_change, kept) = &mut self.before;
         self.store.budget = Arc::clone(budget);
         self.store.next_id = *next_id;
         self.store.next_change = *next_change;
+        self.store.kept = std::mem::take(kept);
     }
 }
 
@@ -162,6 +167,7 @@ impl Store {
             budget,
             next_id,
             next_change: None,
+            kept: Kept::default(),
         })
     }
 
@@ -175,6 +181,7 @@ impl Store {
             budget: Arc::default(),
             next_id: 1,
             next_change: None,
+            kept: Kept::default(),
         })
     }
 
@@ -282,17 +289,22 @@ impl Store {
         keep: bool,
         run: impl FnOnce(&mut Self) -> Result<T, E>,
     ) -> Result<Result<T, E>> {
-        let before = (self.budget(), self.next_id, self.next_change);
+        let before = (
+            self.budget(),
+            self.next_id,
+            self.next_change,
+            self.kept.clone(),
+        );
         self.connection.execute_batch("SAVEPOINT attempt")?;
         let mut attempt = Attempt {
             store: self,
             before,
-            kept: false,
+            stays: false,
         };
         let done = run(attempt.store);
         if keep && done.is_ok() {
             (attempt.store.connection).execute_batch("RELEASE attempt")?;
-            attempt.kept = true;
+            attempt.stays = true;
         }
         Ok(done)
     }
@@ -332,13 +344,15 @@ impl Store {
         budget.version = version;
 
         let sql = self.connection.savepoint()?;
-        let change = log::write_entry(&sql, entry, act, version, self.next_change)?;
+        let number = self.kept.change.or(self.next_change);
+        let change = log::write_entry(&sql, entry, act, version, number)?;
         log::write_application(&sql, version, change, ApplicationKind::Do, act, &changes)?;
         write_all(&sql, &budget, &changes, &touched)?;
         sql.commit()?;
 
         self.take(Arc::new(budget), &changes);
-        self.next_change = self.next_change.map(|_| change + 1);
+        self.next_change = self.next_change.map(|next| next.max(change + 1));
+        self.kept = Kept::default();
         let budget = self.budget();
         Ok(Applied {
             change,
@@ -352,18 +366,8 @@ impl Store {
     /// Makes a budget that was written the current one.
     fn take(&mut self, budget: Arc<Budget>, changes: &[Change]) {
         self.budget = budget;
-        let own_number = |change: &&Change| {
-            matches!(
-                change.entity(),
-                Entity::Account | Entity::Group | Entity::Category | Entity::Transaction
-            )
-        };
-        let highest = changes
-            .iter()
-            .filter(own_number)
-            .map(Change::id)
-            .max()
-            .unwrap_or(0);
+        let new = changes.iter().filter(|change| change.makes_a_record());
+        let highest = new.map(Change::id).max().unwrap_or(0);
         self.next_id = self.next_id.max(highest + 1);
     }
 

@@ -57,8 +57,8 @@ fn one_copy_goes_on_in_any_order() {
     let Some(all) = many(&|seed| (at_once(seed), How::in_any_order(seed))) else {
         return;
     };
-    let never = |one: &&str| !all.reached.meets.contains_key(*one);
-    let never: Vec<_> = net::MEETS.into_iter().filter(|one| never(&one)).collect();
+    let mut never = net::MEETS.to_vec();
+    never.retain(|one| !all.reached.meets.contains_key(one));
     assert!(all.runs < 200 || never.is_empty(), "never: {never:?}");
 }
 

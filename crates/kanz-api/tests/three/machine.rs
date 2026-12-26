@@ -265,17 +265,26 @@ impl Machine {
         sql.query_row(says, [], |row| row.get(0)).ok()
     }
 
+    /// The lists of changes that were kept with a budget that another one took the place of.
+    pub fn lists(&self) -> BTreeSet<PathBuf> {
+        let is_one = |path: &PathBuf| path.to_string_lossy().ends_with(".queue.db");
+        self.kept().filter(is_one).collect()
+    }
+
+    fn kept(&self) -> impl Iterator<Item = PathBuf> + use<> {
+        let all = std::fs::read_dir(self.folder.path().join("backups"));
+        all.into_iter().flatten().flatten().map(|one| one.path())
+    }
+
     /// The backups and the budgets that were replaced, the newest first.
     pub fn backups(&self) -> Vec<PathBuf> {
-        let all = std::fs::read_dir(self.folder.path().join("backups"));
-        let all = all.into_iter().flatten().flatten().map(|one| one.path());
         let is_one = |path: &PathBuf| {
             let name = path.file_name().unwrap().to_string_lossy();
             name.ends_with(".db") && !name.ends_with(".queue.db")
         };
         // One that has what cannot be read is of no use to anybody.
         let can_be_read = |path: &PathBuf| log_of(path).is_some();
-        let mut all: Vec<_> = all.filter(is_one).filter(can_be_read).collect();
+        let mut all: Vec<_> = self.kept().filter(is_one).filter(can_be_read).collect();
         all.sort();
         all.reverse();
         all

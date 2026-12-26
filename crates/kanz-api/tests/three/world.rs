@@ -18,7 +18,7 @@ use tokio::time::{Instant, sleep};
 use crate::already::instead;
 use crate::inputs::{Inputs, Seen};
 use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, named};
-use crate::machine::{Answer, Knows, Machine, Row};
+use crate::machine::{Answer, Knows, Machine};
 use crate::net::{NAMES, Net, address, damage, folder, write_effect};
 use crate::runs::How;
 use crate::steps::{
@@ -28,19 +28,6 @@ use crate::steps::{
 
 /// How long anything may take once all is well again.
 const LONGEST: Duration = Duration::from_secs(180);
-
-/// A copy whose `kanz.db` cannot be read any more while it runs says `unable`, and does not download it
-/// again before its next start: #177.
-const LEFT_OUT_A_FILE_SPOILT_WHILE_IT_RUNS: bool = true;
-
-/// A retry came while its first try still waited for its turn, and has no row of its own. When the
-/// connection goes or the server stops, it is told that nothing was changed, though the first one is in
-/// the queue by then and is made. Against R13.
-pub const LEFT_OUT_A_RETRY_BEFORE_ITS_FIRST_TRY_HAS_A_ROW: bool = true;
-
-/// A copy whose `kanz.db` is lost joins another budget, and nobody is asked about the changes that wait
-/// in its queue. They leave it, and nobody is told.
-pub const LEFT_OUT_A_QUEUE_WHOSE_BUDGET_IS_LOST: bool = true;
 
 /// The budget of a machine as its owner sees it now.
 struct Screen {
@@ -97,6 +84,8 @@ struct Joins {
     on: usize,
     /// For the notes.
     what: String,
+    /// The lists of changes in `backups/` before that.
+    lists: BTreeSet<PathBuf>,
     answer: JoinHandle<Option<Answer>>,
 }
 
@@ -429,6 +418,18 @@ impl World {
 
     async fn has_joined(&mut self, one: Joins) {
         let answer = one.answer.await.unwrap_or(None);
+        if let Some(answer) = answer.as_ref().filter(|answer| answer.status == 200) {
+            let lists = self.machines[one.on].lists();
+            let new = lists.difference(&one.lists);
+            let new = new.filter(|list| has_something_to_do(list));
+            let new = new.map(|list| list.to_str()).next().flatten();
+            let named = answer.body["kept_queue"].as_str();
+            if named != new {
+                let what = format!("{} was told {named:?}. It has {new:?}", one.what);
+                self.net
+                    .fails(Failure::of("a list that leaves is named", what));
+            }
+        }
         let told = answer.map(|one| (one.status, one.body["code"].clone()));
         self.net.note(format!("{}: {told:?}", one.what));
         self.has_another_budget(one.on);
@@ -456,14 +457,6 @@ impl World {
             budget.is_some_and(|budget| budget != one.budget) || self.left.iter().any(was_left);
         if is_another && matches!(told, Told::Refused(Code::Stale, _)) {
             // It was on its way to a main server that this machine has left, and nobody can know.
-            told = Told::Nothing;
-        }
-        let is_first = |one: &Sent| matches!(one.told, None | Some((_, Told::Queued)));
-        let was_asked_before = asked.sent[..sent].iter().any(is_first);
-        if LEFT_OUT_A_RETRY_BEFORE_ITS_FIRST_TRY_HAS_A_ROW
-            && was_asked_before
-            && matches!(&told, Told::Refused(Code::Refused, why) if why.contains("so nothing was changed"))
-        {
             told = Told::Nothing;
         }
         let did = answer.map(|one| one.body["did"].clone());
@@ -748,9 +741,6 @@ impl World {
         if !self.machines[on].runs() || !self.machines[to].runs() {
             return;
         }
-        if LEFT_OUT_A_QUEUE_WHOSE_BUDGET_IS_LOST && !replace && self.would_lose_its_queue(on, to) {
-            return;
-        }
         let token = new_device_token();
         let added = json!({"name": NAMES[on], "token_hash": token_hash(&token)});
         let answer = self.machines[to].ask(Method::POST, "/v1/admin/devices", added);
@@ -773,21 +763,12 @@ impl World {
         self.joining.push(Joins {
             on,
             what: format!("{} joins {}", NAMES[on], NAMES[to]),
+            lists: self.machines[on].lists(),
             answer: tokio::spawn(answer),
         });
         if !beside {
             self.joins_no_more(on).await;
         }
-    }
-
-    /// Whether changes wait on a machine for a budget that it lost, and the other one has another budget.
-    fn would_lose_its_queue(&self, on: usize, to: usize) -> bool {
-        let (machine, main) = (&self.machines[on], &self.machines[to]);
-        let (Some(knows), Some(main)) = (machine.knows(), main.knows()) else {
-            return false;
-        };
-        let waits = knows.queue.values().any(Row::waits);
-        waits && knows.budget != main.budget && machine.stamps().is_empty()
     }
 
     async fn leaves(&mut self, on: usize, even_if_queued: bool, beside: bool) {
@@ -798,6 +779,7 @@ impl World {
         self.joining.push(Joins {
             on,
             what: format!("{} leaves", NAMES[on]),
+            lists: self.machines[on].lists(),
             answer: tokio::spawn(answer),
         });
         if !beside {
@@ -837,7 +819,7 @@ impl World {
             return;
         }
         let was_on = machine.runs();
-        if how != (Loss::Spoilt { live: true }) || LEFT_OUT_A_FILE_SPOILT_WHILE_IT_RUNS {
+        if how != (Loss::Spoilt { live: true }) {
             self.machines[on].stop().await;
         }
         self.net.note(format!("{} loses kanz.db", NAMES[on]));
@@ -994,6 +976,13 @@ const BLOCKED: &str = "
 const UNBLOCKED: &str = "
     DROP TRIGGER IF EXISTS blocked_machine;
     DROP TRIGGER IF EXISTS blocked_queue;";
+
+/// Whether a list of changes has one that waits or that is not settled.
+fn has_something_to_do(list: &std::path::Path) -> bool {
+    let sql = open_reader(list).unwrap();
+    let says = "SELECT count(*) FROM queue WHERE state IN ('queued', 'sent', 'conflict')";
+    sql.query_row(says, [], |row| row.get::<_, i64>(0)).unwrap() > 0
+}
 
 /// Nothing of the file can be read any more.
 fn spoil(path: &std::path::Path) {

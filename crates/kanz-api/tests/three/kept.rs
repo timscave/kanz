@@ -3,17 +3,15 @@
 use crate::runs::{How, alone};
 use crate::steps::Waits::{Beside, ToTheEnd};
 use crate::steps::{Fate, Kind, Loss, MAIN, OTHER, Step, Way};
-use crate::world::{
-    LEFT_OUT_A_QUEUE_WHOSE_BUDGET_IS_LOST, LEFT_OUT_A_RETRY_BEFORE_ITS_FIRST_TRY_HAS_A_ROW,
-};
 
-/// Goes through some steps and says what went wrong, with all that happened.
-fn holds(steps: Vec<Step>) {
+/// Goes through some steps and says what went wrong, with all that happened. Gives what happened.
+fn holds(steps: Vec<Step>) -> String {
     let ran = alone(steps, How::default());
+    let trace = ran.trace.join("\n");
     if let Some(failure) = ran.failure {
-        let trace = ran.trace.join("\n");
         panic!("{trace}\n{}: {}", failure.rule, failure.what);
     }
+    trace
 }
 
 pub fn write(on: usize, what: &'static str, some: &[u8], based_on: Option<u8>) -> Step {
@@ -74,24 +72,23 @@ fn beside(mut step: Step) -> Step {
 /// when the file of the first one is gone.
 #[test]
 fn a_queue_whose_budget_is_lost_is_asked_about() {
-    if LEFT_OUT_A_QUEUE_WHOSE_BUDGET_IS_LOST {
-        return;
-    }
-    let joins = Step::Connect {
+    let waits = beside(write(1, "fund_targets", &[], None));
+    let joins = |replace| Step::Connect {
         on: 1,
         to: OTHER,
-        replace: false,
+        replace,
         beside: false,
     };
-    let loses = Step::LoseBudget {
-        on: 1,
-        how: Loss::Gone,
-    };
-    holds(vec![
-        beside(write(1, "fund_targets", &[], None)),
-        loses,
-        joins,
-    ]);
+    for how in [Loss::Gone, Loss::Spoilt { live: false }] {
+        let loses = Step::LoseBudget { on: 1, how };
+        let trace = holds(vec![waits.clone(), loses.clone(), joins(false)]);
+        assert!(trace.contains("one joins other: Some((409, String(\"needs_choice\")))"));
+        let trace = holds(vec![waits.clone(), loses.clone(), joins(true)]);
+        assert!(trace.contains("one joins other: Some((200, Null))"));
+        // Nothing waits, and what is lost is no reason to ask.
+        let trace = holds(vec![loses, joins(false)]);
+        assert!(trace.contains("one joins other: Some((200, Null))"));
+    }
 }
 
 /// A backup is one more way to take back what another backup took away, whatever was told in between.
@@ -138,9 +135,6 @@ fn a_retry_before_its_first_try_has_its_turn() -> Vec<Step> {
 /// R13: the retry gets what the first try gets, also when that one has its turn first.
 #[test]
 fn a_retry_is_told_that_its_first_try_waits() {
-    if LEFT_OUT_A_RETRY_BEFORE_ITS_FIRST_TRY_HAS_A_ROW {
-        return;
-    }
     let ends = [
         vec![
             Step::Way {

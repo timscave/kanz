@@ -375,6 +375,11 @@ impl Net {
         }
     }
 
+    /// Something is wrong that is found where nobody can end the run.
+    pub fn fails(&self, failure: Failure) {
+        self.inner().wrong.get_or_insert(failure);
+    }
+
     pub fn is_wrong(&self) -> Option<Failure> {
         self.inner().wrong.take()
     }

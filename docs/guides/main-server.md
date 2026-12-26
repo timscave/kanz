@@ -395,6 +395,71 @@ Changes that still waited are not in that file: they are set aside, and `Conflic
 list` shows them. They cannot be sent any more, so make those again that you still want, and take each off
 [the list](#when-both-changed-the-same-thing) with its number, as in `kanz conflicts settle 12 --keep theirs`.
 
+## When the main server is lost
+
+It is broken, stolen or gone for good. One of your other computers takes its place, with the budget as it has
+it. When the main server is only off for some days, do nothing: go on as usual, and everything is sent once it
+is back.
+
+**On the computer that is going to be the main server,** close the app. If the service runs there, stop it:
+
+```
+$ systemctl --user stop kanz
+```
+
+Then ask what would happen. This changes nothing yet:
+
+```
+$ kanz promote
+This copy was last synced today at 09:12. The main server at http://100.64.0.10:4765 does not answer. What was changed there since is not here. 1 change is queued, and is made here.
+To make this computer the main server, run `kanz promote --yes`. The old one stops once this one reaches it.
+```
+
+If you have more than one copy, look at each, and take the one that was synced last. When it says that changes
+are not in the budget here `as after a power cut`, another copy may have them. When you agree:
+
+```
+$ kanz promote --yes
+This computer is the main server now. 1 change that was queued is in the budget.
+The budget from right before is in /home/you/.local/share/kanz/backups/kanz-2026-12-15.db
+1. Give this computer an address on your private network, …
+2. For each other computer, make a file here with `kanz devices add <name> --to <file>`, …
+3. The old main server at http://100.64.0.10:4765 does not know it yet. …
+```
+
+- **The address:** do [step 2](#2-have-it-run-by-itself) and [step 3](#3-give-it-an-address-on-your-network)
+  of this guide on this computer.
+- **Your other computers:** do [step 4](#4-let-the-first-computer-in) for each. Their old files do not work any
+  more. What waits on them is sent to the new main server. One that had more of the budget than the new main
+  server asks you first, and what waits there stays in its list of conflicts for you to make again.
+
+**Promote only one of them.** Two computers that are both the main server go apart: what you change on one is not
+on the other. Kanz does not always notice that there are two.
+
+| It says | What to do |
+|---|---|
+| `The main server at … answers` | It is not lost. `kanz sync now` gets what is missing. To have this computer in its place all the same, add `--even-if-it-answers` beside `--yes`. The other one stops then |
+| `… answers, and does not take this computer any more` | It cannot be told, so it does not stop by itself. Turn it off, or connect it to this one afterwards |
+| `A server has, process …, the budget` | Close the app or stop the service, as above |
+| `The budget is not on this computer, so it cannot be the main server.` | Take another copy. If there is none, restore a backup as in [step 1](#1-bring-the-budget-to-the-main-server) |
+
+**The old main server comes back.** The new one tells it as soon as it reaches it, and looks for it every five
+minutes. The old one then shows its budget and changes nothing any more. Do not change anything on it before
+that: no other computer gets it. When you connect that computer later and it has changes of its own, its whole
+budget is replaced by the one of the new main server. Kanz asks you first, and what you changed only there is then
+in the file that it keeps in `backups/`. To go on using that computer, connect it to the new main server like the
+others. To have it as the main server once more, connect it first, let it get everything, and then run `kanz
+promote` on it.
+
+**It says that another computer is a main server of this budget too.** Look at both, and choose the one that
+stays. To keep the one that says so, close Kanz there and run `kanz promote --yes` once more: the other one stops
+then. To keep the other one, make a file there with `kanz devices add`, and connect this one with it. The budget
+of the one that you connect is replaced, and kept in its `backups/`.
+
+**It says that the old main server cannot be told.** That computer answers, and does not take this one any more,
+such as after `kanz devices revoke` there. It may go on as a main server. Make a file on the new main server and
+connect it like the others, or turn it off.
+
 **To take the service away:**
 
 ```

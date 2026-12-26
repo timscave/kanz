@@ -12,7 +12,10 @@ use std::time::{Duration, SystemTime};
 
 use jiff::tz::TimeZone;
 use kanz_commands::admin::admin;
-use kanz_commands::{Caller, Clock, Commands, Contents, Limits, TOGETHER, Unopened, Who, sample};
+use kanz_commands::{
+    Caller, Clock, Commands, Contents, CopySays, Heard, Hello, Limits, TOGETHER, Unopened, Who,
+    sample,
+};
 use kanz_ops::{Code, Problem};
 use kanz_store::{Follows, Logged, MainServer, StoreError, can_be_read, open_reader, whole_after};
 use rusqlite::Connection;
@@ -307,6 +310,53 @@ fn a_copy_that_leaves_is_none_though_the_rest_fails() {
     drop(here);
     let here = open(&path);
     assert_eq!(here.store().replaced(), 3);
+}
+
+/// R41: which of two main servers stops, by what the old one heard of before it was one again.
+#[test]
+fn the_one_that_a_person_made_the_main_server_last_stays() {
+    let (_folder, here, there) = two();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let hello = there.hello(&CopySays::default(), None, || ()).unwrap();
+    let join = joined(&here);
+    let named = here.machine().main_is_named(&join, &hello.name);
+    named.unwrap();
+    here.take_over(0, "Became the main server").unwrap();
+    let count = || here.standing().unwrap().count();
+    let says = |replaced, heard, name: &str| {
+        let hello = Hello {
+            replaced,
+            heard,
+            name: name.to_owned(),
+            ..hello.clone()
+        };
+        let told = here.whom_to_tell().unwrap().unwrap();
+        here.old_main_said(&told, &hello).unwrap()
+    };
+    let old = &*hello.name;
+    for (replaced, heard, name, means) in [
+        (0, Some(0), old, Heard::NotYet),
+        (9_000, Some(0), old, Heard::NotYet),
+        // Nobody can know what whoever made it the main server knew of.
+        (1, None, old, Heard::Two),
+        (4, None, old, Heard::Two),
+        // It joined this one, and left again.
+        (1, Some(1), old, Heard::Two),
+        (1, Some(0), "another", Heard::Two),
+        (4, Some(0), "another", Heard::Two),
+    ] {
+        let about = format!("{replaced} {heard:?} {name}");
+        assert_eq!(says(replaced, heard, name), means, "{about}");
+        assert_eq!(count(), 1, "{about}");
+        assert!(assign(&here, false).is_ok(), "{about}");
+    }
+    assert_eq!(says(1, Some(0), old), Heard::Raised);
+    assert_eq!(count(), 2);
+    assert_eq!(says(5, Some(1), old), Heard::Raised);
+    assert_eq!(count(), 6);
+    assert_eq!(says(7, Some(6), "another"), Heard::Stopped);
+    assert_eq!(assign(&here, false).unwrap_err().code, Code::Replaced);
+    assert_eq!(here.whom_to_tell().unwrap(), None);
 }
 
 /// R10: `queue.db` has the version first. The other way round, a file that is lost a moment later was

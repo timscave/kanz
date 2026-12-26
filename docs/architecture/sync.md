@@ -287,14 +287,20 @@ CREATE TABLE machine (
     -- alone, and start again with another one (R40).
     replaced INTEGER NOT NULL,
     seen INTEGER NOT NULL,
+    -- The highest count of the budget here that another machine told this one, 0 for none (R41).
+    heard INTEGER NOT NULL,
     -- On a copy, the main server it follows. Both are there or none.
     main_address TEXT,
     main_token TEXT,
+    -- Its name, once it said hello.
+    main_name TEXT,
     -- On a copy, the name of the join: random, another one each time (R54).
     joined TEXT,
-    -- The main server this machine took the place of, until that one knows it.
+    -- The main server this machine took the place of, until that one knows it (R41). An address can belong to
+    -- another machine by then, so its name is there too, where it is known.
     old_address TEXT,
     old_token TEXT,
+    old_name TEXT,
     -- On a copy, the last version of `kanz.db` and its stamp. Written before `kanz.db` gets it, so
     -- that it is known when `kanz.db` is lost.
     version INTEGER NOT NULL,
@@ -467,6 +473,8 @@ out:
 | `Kanz-Budget` | The identity of its budget |
 | `Kanz-Format` | The number of its data format |
 | `Kanz-Replaced` | The replacement count it knows |
+| `Kanz-Name` | For the log: the name of the machine that follows (R41) |
+| `Kanz-Joins` | For hello: 1 from a main server that a person makes a copy of this one (R41) |
 | `Kanz-Door` | For a write: `app`, `api`, `mcp` or `cli`, as it was on the copy |
 
 They count only on the network listener, with the token of a device. Anywhere else they are left
@@ -509,13 +517,15 @@ is closed. It is sent again like one that was not answered, and never counts as 
 ### `GET /v1/copy/hello?version=849&stamp=9d41…`
 
 ```json
-{ "budget": "b7f0c3…", "name": "c41d…", "replaced": 0, "current": true, "known": true,
-  "version": 852, "format": 1, "file": 4, "kanz": "0.3.0", "at": 1797325920,
+{ "budget": "b7f0c3…", "name": "c41d…", "replaced": 0, "heard": 0, "current": true,
+  "known": true, "version": 852, "format": 1, "file": 4, "kanz": "0.3.0", "at": 1797325920,
   "today": "2026-12-15" }
 ```
 
 - `name` is the name of the main server. A copy never has the same one (see
   [Joining](#joining-a-main-server)).
+- `heard` is the highest count that another machine told it, 0 for none. It says what whoever made it the main
+  server could know of (R41).
 - `current` is false on a machine that knows it was replaced, and on one that is itself a copy.
 - `known` says whether this machine has that stamp at that version, so whether its history begins
   with the one of the copy (R6). The copy sends the version and the stamp of its `kanz.db`. When
@@ -694,7 +704,7 @@ them either.
 ```
 
 `event: sync` on `/v1/events` has the same body, each time something in it changes. It has no `id`. A
-stream begins with it on a copy, on a main server that was replaced, and on one that has conflicts from when
+stream begins with it on a copy, on a main server that has a reason, and on one that has conflicts from when
 it was a copy. `sync_now` answers with it too, once the try it started is over or after 10 seconds.
 
 Right after the start of a server nobody knows how it is. `get_sync` waits for the end of the first try
@@ -704,12 +714,14 @@ then, up to 4 seconds. After that it never waits: while a copy tries again it sa
 this table are for the owner and the assistant. A device on the network has none of them.
 
 - `role` is `main` or `copy`. On a main server `state` is null, and `reason` is `replaced` once it
-  was told that it was replaced.
+  was told that it was replaced, `two_main_servers` when another machine is one of the same budget and a
+  person has to say which one stays, or `old_main_server_refuses` when the machine whose place it took does
+  not take its token any more (R41).
 - `reason` is there with `needs_attention`, and `next` then says what to do. Otherwise there is
-  nothing to do and `next` is null, except on a main server that was replaced and on a copy whose
-  `kanz.db` is lost (R4). There it says so with `offline` too. On a copy that serves no budget `next` does
-  not say that changes are kept here, since none can be made. The sentences of each state and reason are in
-  [`../plan.md`](../plan.md#the-words-of-syncing).
+  nothing to do and `next` is null, except on a main server that has a reason, as above, and on a copy
+  whose `kanz.db` is lost (R4). There it says so with `offline` too. On a copy that serves no budget `next`
+  does not say that changes are kept here, since none can be made. The sentences of each state and reason are
+  in [`../plan.md`](../plan.md#the-words-of-syncing).
 - `main` has the version of Kanz there once it was heard. `synced.when` is the last moment at which
   this copy had all that the main server has: when the main server was last heard. The time that the
   computer slept since is counted.
@@ -1220,17 +1232,47 @@ finds what only it has.
 ### One main server
 
 - **R40.** The replacement count goes up when a copy is promoted and when a backup is restored: to
-  one above every count the machine knows of that budget, the backup's and `seen` included. It is
-  written in `queue.db` first. At each start a main server takes the higher one of `queue.db` and
+  one above every count the machine knows of that budget, the backup's and `seen` included. It also goes
+  above the count of the old main server when that one comes back with one as high or higher (R41). It is written in `queue.db` first. At each start a main server takes the higher one of `queue.db` and
   `kanz.db` and writes it to both.
   - A count is about one budget. When another budget takes the place of the one here, by joining, by
     restoring or by hand, `replaced` and `seen` both become the count of the new one. The same budget
-    keeps the higher `seen`. A count that stayed from the old budget would be told to the main server
+    keeps the higher `seen`, and `heard`. A count that stayed from the old budget would be told to the main server
     of the new one, and that one would stop for good (R41).
 - **R41.** A main server that was told of a higher count makes no change any more, for anyone, also
   after a restart. It answers `replaced` and still reads. It restores no backup of that budget,
   since that would make it a second main server by accident. It becomes a copy with `kanz connect`,
   or the main server again with `kanz promote`.
+  - **The machine that took its place tells it.** It says hello to `old_address` with its count as it starts
+    and every five minutes, in whatever role it is by then, until the answer is not `current` or is of
+    another budget. Then `old_address`, `old_token` and `old_name` are emptied.
+  - They are emptied too when one of the two follows the other: when this machine joins that address or a
+    main server with that name, and when a machine with that name opens the log here. Two machines that were
+    promoted one after the other would otherwise keep each other's address, and stop the wrong one. And when
+    another budget takes the place of this one, since a count is about one budget (R40).
+  - **It has a count as high or higher,** such as after somebody tried two backups on it before it was given
+    up. A count alone does not say who was made the main server last. So `queue.db` keeps in `heard` the
+    highest count that another machine told this one, and hello says it. A backup that is restored does not
+    raise it. When the answer is `current` and of the same budget:
+
+    | `heard` there | The machine of `old_name` | Another one, or `old_name` is not known |
+    |---|---|---|
+    | Lower than the count here: it never heard of this machine | The count here goes above the one there, first in `queue.db` and then in `kanz.db`, and it is told at once. So it stops | `two_main_servers` |
+    | As high as the count here, and its own count is higher: a person made it the main server after that | This machine stops | This machine stops |
+    | As high, and its own count is the same: it joined this one and left again | `two_main_servers` | `two_main_servers` |
+    | Not said, by another version of Kanz | `two_main_servers` | `two_main_servers` |
+
+  - **`two_main_servers`:** neither stops, and only a person can say which one stays. `get_sync` says so until
+    it is over, and there are two ways out. `kanz promote --yes` once more, on the machine that says so, puts its
+    count above both, and the other one stops. Or one of the two joins the other one.
+  - **A main server that joins another one of the same budget** may have the higher count. It says hello without
+    a count first, since that would stop the other one before anybody chose. When the person has said which
+    budget goes, it says hello with `Kanz-Joins`, and the one that stays goes above the count it is told. A
+    machine that was made the main server after the other one is refused, as in
+    [Joining](#joining-a-main-server): its `heard` is as high as the count there.
+  - **It refuses the token:** nobody can tell it, and it may go on as a main server, or be a copy by now.
+    `get_sync` says `old_main_server_refuses` for as long as it answers so. It is asked again like one that is
+    silent, and forgotten when it joins this machine.
 - **R42.** A copy goes on when hello says `known`, and takes over a higher count. Otherwise it needs
   attention, also when the count is the same. Hello names the version of `kanz.db`, and the one of `queue.db`
   when that is later (R10). **The main server has to know both.** It may have taken the later one back and
@@ -1249,8 +1291,9 @@ finds what only it has.
   - A row that is `sent` may have never arrived: the main server was lost while the change was on its
     way, which is the usual moment to promote. If it did arrive there, both have it under one key
     (R7), and nobody is asked about it when that machine joins.
-  - The mark is for a crash after the change is saved. Without it R14 would take the change for one
-    of another machine, and the next change to that record would be a conflict with it.
+  - The mark is for a crash after the change is saved. Without it R14 would take the change for one that
+    another machine sent. It would count as left out here, and a later change to that record could become a
+    conflict with it.
   - **What cannot be made, as on a full disk,** still waits. It is tried again before the next write, so that it
     comes before that one, and at the next start.
   - One that a person just kept does not wait. It is in the list again as it was, with what waited for it, and
@@ -1428,7 +1471,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 |---|---|
 | `try` | It is time to try again, the computer woke up, or `sync_now` was asked |
 | `fits` | hello was answered: this budget, this format, `current` and `known` |
-| `unfit` | hello was answered, and one of these is not so. When the log or a write is refused for one of them, the connection counts as broken, and hello says what it is. A log that is refused with `replaced` twice in a row is `unfit` too, whatever hello said (R42), and so is a file that is refused with it |
+| `unfit` | hello was answered, and one of these is not so. When the log or a write is refused for one of them, the connection counts as broken, and hello says what it is. A log or a file that is refused with `replaced` twice in a row is `unfit` too, whatever hello said (R42) |
 | `unauthorized` | Anything was answered with 401, in the words of Kanz |
 | `silent` | For 3 seconds nothing came: no beat, or no answer to hello or to a change, or hello was answered with something else than Kanz answers, or anything was answered with `busy`. A connection that broke is made again within them, with hello first, and nobody is told of it. It waits a quarter of a second before each. The fourth log in a row that ends before it said anything whole, a change or a beat, counts as `silent` too |
 | `record` | The log brought a change, and it is the next one |
@@ -1669,7 +1712,8 @@ Each was walked through the table above.
   back by hand and the count is the same, since its last stamp is not there. Connecting again puts
   the changes that only it has in the list of conflicts. What was queued stays queued as long as it names
   nothing that was made after the backup. The rest is in the list too, and has to be made again by hand (R44).
-- **An old main server comes back.** The new one keeps its address and tells it, so it stops (R41).
+- **An old main server comes back.** The new one keeps its address and tells it, so it stops (R41), also when
+  a backup was restored there and it counts more. Until then both make changes: who promotes a copy is told to change nothing there.
   Its copies hear of it from its hello, where `current` is false. When it joins, what only it has
   becomes conflicts, and what a copy had sent to it without an answer is known by its key.
 - **One lost change in two lists.** A copy of the old main server has its changes too, so both
@@ -1680,7 +1724,9 @@ Each was walked through the table above.
   transaction. A change that waited for the old 512 has a temporary number by then, and never
   touches the new one (R44).
 - **Two copies are promoted.** Both have the same count, and their stamps differ. No copy goes from
-  one to the other unnoticed. A person connects one of them to the other.
+  one to the other unnoticed. When one of them gets to the other at the address of the old main server it
+  leaves it alone, and says `two_main_servers` (R41). A person says which one stays. When none of them gets to the
+  other nobody notices.
 - **The disk is full.** On the copy, a change is refused before anyone is told that it is safe. One
   that is on its way is in the queue already, so its caller is told `queued`. On the main server,
   the change stays in the queue.
@@ -1717,7 +1763,8 @@ machines would have one name.
    changes. So is a main server with the name of this machine: it is this very machine, or its data
    folder was copied. `next` says to begin on one of the two with an empty data folder, and to keep
    the old one. When the count here is the higher one, the other machine stops (R41), and it is
-   refused too. This machine can be a copy that heard of a newer main server, so `next` never says to
+   refused too. It is not when this machine is a main server that never heard of the count there: the person
+   chooses between the two then (R41). This machine can be a copy that heard of a newer main server, so `next` never says to
    run `kanz promote`: it says to make the file on the machine that is the main server now.
 2. What is on this machine:
    - **No budget, or one that was not started:** nothing to ask.
@@ -1786,23 +1833,45 @@ versions of an `offline.db` too, so a form that was opened there is compared fro
 
 1. It finishes a replacement that was not finished (R4). A copy without a `kanz.db` that can be read
    cannot be promoted. The refusal says where a whole budget is kept, when there is one (R2).
-2. It asks. It says when the copy last synced, how many changes are queued, and that later changes
-   on the main server are not here. When the main server answers, it is refused without
-   `--even-if-it-answers`.
+2. It says hello to the main server, and says when the copy last synced, how many changes are queued and
+   how many conflicts there are, and what the main server has that is not here. **Without `--yes` it ends
+   here** with the code `needs_choice` and nothing changed. When the main server answers, `--yes` is not
+   enough: it needs `--even-if-it-answers` beside it. With `--json` the refusal has all of this in `about`, so
+   that an assistant can show it to the person. An answer is anything but silence, also a refused token, a 503
+   and what is not of Kanz. It says when the token is refused: that machine cannot be told then.
+   After a power cut `queue.db` can know of versions that `kanz.db` does not have (R10). It says how many
+   are missing for that, since the copy was synced and does not have them.
 3. `kanz.db` is copied to `backups/`.
-4. One transaction in `queue.db`: the count goes up (R40), and the address and the token of the main
-   server become `old_address` and `old_token`. **With this the machine is the main server.**
+4. One transaction in `queue.db`: the count goes up (R40), the count of a main server that answers
+   included, and the address, the token and the name of the main server become `old_address`, `old_token`
+   and `old_name`. What was made on a later version than `kanz.db` has is set aside, and its pairs in
+   `numbers` are undone, as when a copy [leaves](#connect_main-and-disconnect_main). **With this the machine is the main
+   server.**
 5. It writes the count to `kanz.db`, and makes what is `queued` or `sent` (R43). Conflicts stay in
    the list.
-6. It says hello to `old_address` every five minutes, with the new count, until the answer is not
-   `current` any more. Then the two are emptied.
+6. It tells the old main server (R41), at once and from then on as a server runs here, and says what to do
+   next.
 
-After a crash before 4 it is still a copy, and tells no one of a higher count. After it the server
-goes on with 5 at its start, before it answers anyone. Nothing moves with the role: the name, the
-connected apps and the queue are where they were. On a main server that was stopped (R41) `kanz
-promote` does the same, without an old address. The other copies need a file of `kanz devices add`
-from the new main server each: tokens never go from one machine to another. They connect and keep
-their queues.
+| Killed | What the next start finds |
+|---|---|
+| Before 3 | A copy, and nothing changed |
+| Between 3 and 4 | A copy, with one more backup. It tells no one of a higher count |
+| After 4 | The main server. It does 5 before it answers anyone, and then goes on with 6 |
+
+`kanz promote` once more does what is left too, and says what to do next. On a main server that has nothing
+left it changes nothing and says so. The count goes up once. Only with `two_main_servers` and `--yes` it goes up
+again (R41). When it hears that a person made the old one the main server again, this machine stops (R41). It
+says that, and how to connect here or to take the place once more.
+
+Nothing moves with the role: the name, the connected apps and the queue are where they were. On a main server
+that was stopped (R41) `kanz promote` does the same, without an old address. It does not know where the one
+is that took its place, so it says that this one has to be connected here. The other copies need a file of
+`kanz devices add` from the new main server each: tokens never go from one machine to another. They connect
+and keep their queues.
+
+It is a command and nothing else: no route, no tool of an assistant and no button. It works on the files while
+no server has them, and no token may make a second main server. An assistant that may use the command line on
+that computer can run it, and has the same numbers to show and the same two yeses to be given.
 
 ## Tests
 
@@ -1823,7 +1892,14 @@ their queues.
 - `crates/kanz/tests/sync.rs` kills the program at every step of joining and of leaving, the copy at every
   step of a change and while it writes many of the log together, and the main server when it has saved one and
   told nobody.
-- `alone.rs` in the same folder has a copy that works without its main server: a day of changes and a
+- `crates/kanz/tests/promote.rs` kills `kanz promote` at every step. What was queued and what was on its way
+  is in History once, and running it again finishes. It has the two yeses, a second copy that keeps its queue
+  with the new main server, and the old one that comes back. `follow/promoted.rs` has two and three servers
+  for R40 and R41: the old one with a lower, with the same and with a higher count, one that was promoted after
+  it heard, another machine at its address with each way out of `two_main_servers`, one that does not say what it
+  heard, one whose name is not known, one that refuses the token, one machine promoted after the other and back,
+  and one that joined and left again.
+- `alone.rs` in the `follow` folder has a copy that works without its main server: a day of changes and a
   restart in it, first changes at the same moment, a change on its way when the connection goes, retries in
   either file, a budget that comes again while something waits, and writers that go on while the connection
   comes and goes. `crates/kanz/tests/alone.rs` has the same as programs: killed at every step, a disk that is
@@ -1865,7 +1941,7 @@ their queues.
   that was brought, joining, leaving, revoked devices and wrong clocks. A copy that is away goes on with its
   `offline.db`, and works on what it made there. Then all is well again and everybody connects. At the end all
   have the same budget and the same stamps, `check` finds nothing, no `offline.db` is left (R48), and these
-  hold:
+  hold. The machine that knows of the most replacements is promoted for that, when it is a copy or was stopped.
   - every change someone made is in History once, had nothing left to do, was taken away by a
     restored backup, or was dropped by a person. One that a person dropped was not made after that;
   - no change replaced what its maker had not seen, or left out a part of what it was made for,
@@ -1928,6 +2004,9 @@ These rules are held by other tests, and the random runs do not look at them, or
 | R35 | `a_refusal_goes_to_the_caller_and_the_row_goes` in `crates/kanz-api/tests/follow/writing.rs` |
 | R36 | `crates/kanz-commands/tests/data_format.rs` |
 | R39 | No test yet. It comes with the first migration that it is about |
+| R40, a count as high or higher | `an_old_main_server_with_the_same_count_stops_too`, `an_old_main_server_that_counts_more_stops_when_it_never_heard_of_this_one`, `another_machine_that_is_a_main_server_is_left_alone_until_a_person_chooses` and `an_old_main_server_without_a_name_is_left_alone_when_it_counts_the_same`, all in `crates/kanz-api/tests/follow/promoted.rs` |
+| R41, what it heard of | `the_one_that_a_person_made_the_main_server_last_stays` in `crates/kanz-commands/tests/follow.rs`, `an_old_main_server_that_is_promoted_after_it_heard_stays` and `an_old_main_server_that_does_not_say_what_it_heard_is_left_alone` in `promoted.rs` |
+| R41, who tells whom | `an_old_main_server_that_comes_back_stops`, `the_last_one_that_was_promoted_stays_the_main_server` and `an_old_main_server_that_joined_and_left_again_goes_on` in the same file |
 
 ### On two computers
 

@@ -76,6 +76,10 @@ pub(crate) enum Reply {
 pub(crate) struct Says {
     /// The identity of its budget and the replacement count it knows. Nothing where there is none.
     pub(crate) budget: Option<(String, i64)>,
+    /// The name of this machine, for a main server that it follows.
+    pub(crate) name: Option<String>,
+    /// Whether it is a main server that a person makes a copy of the other one.
+    pub(crate) joins: bool,
 }
 
 /// A main server, and the token for it.
@@ -230,6 +234,14 @@ impl Client {
                 .header("kanz-replaced", *replaced),
             None => request,
         };
+        let request = match &says.name {
+            Some(name) => request.header("kanz-name", name),
+            None => request,
+        };
+        let request = match says.joins {
+            true => request.header("kanz-joins", 1),
+            false => request,
+        };
         let request = request
             .body(Full::new(Bytes::from(body)))
             .map_err(|_| Trouble::Silent)?;
@@ -254,8 +266,20 @@ impl Client {
 
     /// Asks one of the routes of a copy. A refusal is read and told.
     async fn ask(&self, path: &str, says: &Says, patience: Duration) -> Result<Answer, Trouble> {
+        self.asks(path, says, patience, &mut false).await
+    }
+
+    /// The same. `answers` says whether anything was answered, also when it is of no use.
+    async fn asks(
+        &self,
+        path: &str,
+        says: &Says,
+        patience: Duration,
+        answers: &mut bool,
+    ) -> Result<Answer, Trouble> {
         let request = Request::get(path).header(ACCEPT_ENCODING, "gzip");
         let (status, answer) = self.send(request, Vec::new(), says, patience).await?;
+        *answers = true;
         if status == StatusCode::OK {
             return Ok(answer);
         }
@@ -308,13 +332,34 @@ impl Client {
         last: Option<&Last>,
         known: Option<&Last>,
     ) -> Result<Hello, Trouble> {
+        self.hello_of_anything(says, last, known).await.0
+    }
+
+    /// The same, with whether there was an answer at all: of Kanz or of anything else.
+    pub(crate) async fn hello_of_anything(
+        &self,
+        says: &Says,
+        last: Option<&Last>,
+        known: Option<&Last>,
+    ) -> (Result<Hello, Trouble>, bool) {
         let had = match query("version", last, known) {
             none if none.is_empty() => none,
             had => format!("?{had}"),
         };
         let path = format!("/v1/copy/hello{had}");
+        let mut answers = false;
+        let hello = self.says_hello(&path, says, &mut answers).await;
+        (hello, answers)
+    }
+
+    async fn says_hello(
+        &self,
+        path: &str,
+        says: &Says,
+        answers: &mut bool,
+    ) -> Result<Hello, Trouble> {
         let whole = async {
-            let answer = self.ask(&path, says, SILENCE).await?;
+            let answer = self.asks(path, says, SILENCE, answers).await?;
             let body = small(answer.body, SMALL).await?;
             serde_json::from_slice(&body).map_err(|_| Trouble::Silent)
         };
@@ -626,6 +671,8 @@ mod tests {
         };
         let says = Says {
             budget: Some(("b7f0c3".into(), 2)),
+            name: Some("c41d".into()),
+            joins: false,
         };
         let (client, asked) = answers(answer("200 OK", "", "")).await;
         assert!(!format!("{client:?}").contains(TOKEN));
@@ -653,6 +700,7 @@ mod tests {
         let authorization = format!("authorization: Bearer {TOKEN}");
         for line in [
             "kanz-budget: b7f0c3",
+            "kanz-name: c41d",
             "kanz-replaced: 2",
             &format!("kanz-format: {DATA_FORMAT}"),
             &authorization,

@@ -211,6 +211,26 @@ fn a_row_that_nothing_needs_is_over_before_the_file_has_it() {
     machine.catch_up().unwrap();
 }
 
+/// R14, R43: what the main server has is written before a copy takes its place, or a crash right after that
+/// would make it once more.
+#[test]
+fn what_was_put_off_is_written_before_a_copy_is_the_main_server() {
+    let folder = Folder::new();
+    let (machine, mut store) = folder.open();
+    machine.queue_as_sent(&change("m/sent")).unwrap();
+    assert!(machine.is_over_soon("m/sent", 850, 9).unwrap());
+    let in_the_file = || {
+        let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+        let state = "SELECT state FROM queue";
+        queue.query_row(state, [], |row| row.get::<_, String>(0))
+    };
+    assert_eq!(in_the_file().unwrap(), "sent");
+    machine
+        .take_over(&mut store, 0, 11, "Became the main server")
+        .unwrap();
+    assert_eq!(in_the_file().unwrap(), "saved");
+}
+
 /// R23, R24.
 #[test]
 fn a_row_knows_what_it_touches() {
@@ -399,7 +419,13 @@ fn a_machine_without_a_queue_gets_one() {
     drop((machine, store));
     let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
     queue
-        .execute_batch("DROP TABLE queue; DROP TABLE numbers; PRAGMA user_version = 2;")
+        .execute_batch(
+            "DROP TABLE queue; DROP TABLE numbers;
+             ALTER TABLE machine DROP COLUMN main_name;
+             ALTER TABLE machine DROP COLUMN old_name;
+             ALTER TABLE machine DROP COLUMN heard;
+             PRAGMA user_version = 2;",
+        )
         .unwrap();
     drop(queue);
     let (machine, _store) = folder.open();

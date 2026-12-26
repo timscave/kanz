@@ -17,6 +17,7 @@ mod operations;
 mod place;
 mod print;
 mod program;
+mod promote;
 mod reach;
 mod server;
 mod service;
@@ -134,6 +135,13 @@ fn main() -> ExitCode {
             match stop {
                 Stop::Problem(problem) if as_json => eprintln!("{}", pretty(&json!(problem))),
                 Stop::Problem(problem) => eprint!("{}", print::problem(&problem)),
+                Stop::Asks(asks) if as_json => {
+                    let (problem, about) = *asks;
+                    let mut said = json!(problem);
+                    said["about"] = about;
+                    eprintln!("{}", pretty(&said));
+                }
+                Stop::Asks(asks) => eprint!("{}", print::problem(&asks.0)),
                 Stop::InUse(who) if as_json => {
                     eprintln!("{}", pretty(&json!({"code": "in_use", "message": who})));
                 }

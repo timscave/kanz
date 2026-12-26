@@ -22,7 +22,7 @@ Both ask for [the service](server.md#the-service) where it is installed: `kanz m
 place of a server of its own, and an older one is started again by systemd. A single command that finds
 no server still does 2.
 
-`init`, `migrate`, `seed` and `backups restore` work on the file itself, under the lock.
+`init`, `migrate`, `seed`, `backups restore` and `promote` work on the files themselves, under the lock.
 
 `connect`, `disconnect`, `sync` and `conflicts` are clients like the others. `connect` may be the first
 thing Kanz does on a computer, so it makes the data directory. A server that is only there for one command
@@ -54,6 +54,7 @@ says what one takes.
 | `connections list\|revoke\|assistant` | The apps that may connect; `assistant` lets `kanz mcp` in again |
 | `devices add NAME --to FILE`, `list`, `revoke` | Your other machines. `add` writes the file that lets one in, and prints nothing secret |
 | `connect FILE [--replace]`, `disconnect` | Makes this computer [a copy](sync.md) of the main server that wrote the file, and ends that |
+| `promote [--yes] [--even-if-it-answers]` | Makes this copy [the main server](sync.md#making-a-copy-the-main-server), in the place of one that is lost. Without `--yes` it changes nothing and says what would be missing. The second option is for a main server that still answers |
 | `sync status\|now` | How the copy is, and a try at once |
 | `conflicts list`, `conflicts settle NUMBER --keep mine\|theirs [--based-on VERSION]` | [What was set aside](sync.md#conflicts) since both computers changed the same thing, and the choice about each |
 | `service install\|status\|remove` | [The service](server.md#the-service): the server with no window and nobody signed in |
@@ -91,7 +92,7 @@ command.
   and cannot be undone. `export_budget` writes a file in `exports/` beside the budget and answers with
   where it is, so the budget does not go through the conversation.
 - **What it does not have**: `connect_assistant`, because one that was cut off must not let itself in
-  again, what only the command line has, like `backups restore` and `service`, and the devices: an assistant is not
+  again, what only the command line has, like `backups restore`, `promote` and `service`, and the devices: an assistant is not
   told that there are any.
 - **Syncing** is there too: `get_sync`, `sync_now`, `connect_main`, `disconnect_main`, `list_conflicts` and
   `settle_conflict`. `connect_main` takes the path of the file and never a token. Which side of a conflict is

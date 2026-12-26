@@ -14,6 +14,8 @@ pub(crate) mod exit {
 pub(crate) enum Stop {
     /// The budget refused, or something failed.
     Problem(Problem),
+    /// A person has to say yes to it first, and what they have to know for that.
+    Asks(Box<(Problem, serde_json::Value)>),
     /// Another server has the data directory.
     InUse(String),
     /// The books do not add up: the answer of the check.
@@ -24,7 +26,7 @@ impl Stop {
     pub(crate) fn code(&self) -> u8 {
         match self {
             Self::Problem(problem) if problem.code == Code::InvalidInput => exit::USAGE,
-            Self::Problem(_) => exit::REFUSED,
+            Self::Problem(_) | Self::Asks(_) => exit::REFUSED,
             Self::InUse(_) => exit::IN_USE,
             Self::BooksWrong(_) => exit::BOOKS_WRONG,
         }

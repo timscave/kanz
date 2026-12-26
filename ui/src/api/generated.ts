@@ -1252,7 +1252,7 @@ export interface StripPart {
 
 export type SyncNowInput = Readonly<Record<string, never>>;
 
-export type SyncReason = "revoked" | "other_budget" | "other_format" | "replaced" | "disk_full" | "damaged" | "unable";
+export type SyncReason = "revoked" | "other_budget" | "other_format" | "replaced" | "two_main_servers" | "old_main_server_refuses" | "disk_full" | "damaged" | "unable";
 
 export type SyncState = "connected" | "syncing" | "offline" | "needs_attention";
 
@@ -1266,7 +1266,7 @@ export interface SyncView {
   readonly next?: string | null;
   /** How many changes are not on the main server yet. */
   readonly queued: number;
-  /** Why a person has to do something. A main server has one when another machine took its place. */
+  /** Why a person has to do something. A main server has one when another machine took its place, or is one too or may be. */
   readonly reason?: SyncReason | null;
   readonly role: Role;
   readonly sending?: Sending | null;

@@ -10,7 +10,7 @@ use kanz_core::{Date, Id};
 use kanz_ops::{Code, Door, Problem, is_a_version};
 use kanz_store::{
     Did, Given, Made, Numbered, QueueRow, Queued, RowState, Store, StoreError, Why, guessed, log,
-    row_beside,
+    row_beside, step,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -927,6 +927,7 @@ impl Commands {
         held(&self.machine).mark_sent(row.id).map_err(problem)?;
         let write = self.write_of(row, operation, made);
         let answer = self.make_in(store, &write, input, |_, _| Ok(()))?;
+        step("the change that waited is saved");
         self.ends_its_row(store, &write, &answer);
         Ok(())
     }

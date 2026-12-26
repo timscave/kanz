@@ -303,6 +303,7 @@ fn hello_says_who_this_is() {
         budget: server.commands.store().identity().to_owned(),
         name: standing.name,
         replaced: 0,
+        heard: Some(0),
         current: true,
         known: true,
         version,

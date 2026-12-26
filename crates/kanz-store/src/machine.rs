@@ -69,6 +69,9 @@ pub struct Standing {
     /// The highest count it was told of. Both counts are of the budget here, and start again with
     /// another one.
     pub seen: i64,
+    /// The highest count that another machine told this one, 0 for none. So it says what whoever made this
+    /// machine the main server knew of (R40).
+    pub heard: i64,
     /// Whether it follows a main server.
     pub is_copy: bool,
 }
@@ -88,6 +91,15 @@ impl fmt::Debug for MainServer {
             .field("address", &self.address)
             .finish_non_exhaustive()
     }
+}
+
+/// The main server that this machine took the place of, for as long as that one may not know it (R41).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OldMain {
+    pub main: MainServer,
+    /// The name of that machine. Nothing when it never said hello to this one: another machine may have
+    /// the address by now, and nobody could tell.
+    pub name: Option<String>,
 }
 
 /// A version of a budget and its stamp. Two files that have the same stamp at a version have the same
@@ -111,6 +123,11 @@ impl Standing {
     /// Whether another machine took the place of this main server (R41).
     pub fn was_replaced(&self) -> bool {
         !self.is_copy && self.seen > self.replaced
+    }
+
+    /// The highest count that is known here, whoever told it.
+    pub fn count(&self) -> i64 {
+        self.replaced.max(self.seen)
     }
 }
 
@@ -663,7 +680,8 @@ impl Machine {
     pub fn standing(&self) -> Result<Standing> {
         self.with(|sql| {
             Ok(sql.query_row(
-                "SELECT name, budget, history, replaced, seen, main_address IS NOT NULL
+                "SELECT name, budget, history, replaced, seen, main_address IS NOT NULL,
+                     heard
                  FROM machine",
                 [],
                 |row| {
@@ -673,6 +691,7 @@ impl Machine {
                         history: row.get(2)?,
                         replaced: row.get(3)?,
                         seen: row.get(4)?,
+                        heard: row.get(6)?,
                         is_copy: row.get(5)?,
                     })
                 },
@@ -683,7 +702,7 @@ impl Machine {
     /// Notes that another machine has this replacement count for the budget here. The highest one is
     /// kept: once it is above the count of a main server, that one was replaced (R41).
     pub fn heard_of(&self, count: i64) -> Result<()> {
-        self.set("seen = max(seen, ?1)", &[&count])
+        self.set("seen = max(seen, ?1), heard = max(heard, ?1)", &[&count])
     }
 
     /// What a copy knows of its main server. Nothing on a machine that is no copy.
@@ -743,6 +762,26 @@ impl Machine {
         }
     }
 
+    /// Notes the name of the main server that said hello. When it is the one that this machine once took the
+    /// place of, there is nothing left to tell it.
+    pub fn main_is_named(&self, joined: &str, name: &str) -> Result<()> {
+        let is_known = self.with(|sql| {
+            let same = "SELECT 1 FROM machine WHERE joined = ?1 AND main_name = ?2";
+            Ok(sql.query_row(same, [joined, name], |_| Ok(())).optional()?)
+        })?;
+        if is_known.is_some() {
+            return Ok(());
+        }
+        self.set_for(
+            joined,
+            "main_name = ?1,
+             old_address = iif(old_name IS ?1, NULL, old_address),
+             old_token = iif(old_name IS ?1, NULL, old_token),
+             old_name = iif(old_name IS ?1, NULL, old_name)",
+            &[&name],
+        )
+    }
+
     pub fn set_synced_at(&self, joined: &str, at: i64) -> Result<()> {
         self.set_for(joined, "synced_at = ?1", &[&at])
     }
@@ -769,7 +808,7 @@ impl Machine {
     pub fn takes_the_count(&self, joined: &str, count: i64) -> Result<()> {
         self.set_for(
             joined,
-            "replaced = max(replaced, ?1), seen = max(seen, ?1)",
+            "replaced = max(replaced, ?1), seen = max(seen, ?1), heard = max(heard, ?1)",
             &[&count],
         )
     }
@@ -781,7 +820,8 @@ impl Machine {
         self.with(|sql| {
             let all = sql.unchecked_transaction()?;
             all.execute(
-                "UPDATE machine SET replaced = max(replaced, ?1), seen = max(seen, ?1)",
+                "UPDATE machine SET replaced = max(replaced, ?1), seen = max(seen, ?1),
+                     heard = max(heard, ?1)",
                 [count],
             )?;
             write_follows(&all, follows)?;
@@ -804,7 +844,7 @@ impl Machine {
             undo_the_pairs(&all, version)?;
             all.execute(
                 "UPDATE machine SET main_address = NULL, main_token = NULL, joined = NULL,
-                     version = 0, stamp = NULL, synced_at = NULL",
+                     main_name = NULL, version = 0, stamp = NULL, synced_at = NULL",
                 [],
             )?;
             write_line(&all, at, did)?;
@@ -812,6 +852,100 @@ impl Machine {
         })?;
         step("the machine is no copy");
         self.settle(store)
+    }
+
+    /// Makes this machine the main server of the budget it has, in one transaction. The count goes to one
+    /// above every count that is known of this budget, `above` included (R40). The main server that a copy
+    /// followed is the old one from then on. Nothing may write a change meanwhile. What was made on a later
+    /// version than the budget has is set aside, as in [`Self::leave`].
+    pub fn take_over(&self, store: &mut Store, above: i64, at: i64, did: &str) -> Result<()> {
+        self.catch_up()?;
+        let version = log::number(store.budget().version);
+        let above = above.max(store.replaced());
+        self.with(|sql| {
+            let all = sql.unchecked_transaction()?;
+            let known: i64 =
+                all.query_row("SELECT max(replaced, seen) FROM machine", [], |row| {
+                    row.get(0)
+                })?;
+            queue::lose_the_numbers(&all, version)?;
+            undo_the_pairs(&all, version)?;
+            // The right sides see the row from before. One that followed nobody keeps the old one it has.
+            all.execute(
+                "UPDATE machine SET replaced = ?1, seen = ?1, heard = max(heard, ?2),
+                     old_address = coalesce(main_address, old_address),
+                     old_token = coalesce(main_token, old_token),
+                     old_name = iif(main_address IS NULL, old_name, main_name),
+                     main_address = NULL, main_token = NULL, main_name = NULL, joined = NULL,
+                     version = 0, stamp = NULL, synced_at = NULL",
+                [known.max(above).saturating_add(1), above],
+            )?;
+            write_line(&all, at, did)?;
+            Ok(all.commit()?)
+        })?;
+        step("the machine is the main server");
+        self.settle(store)
+    }
+
+    /// Gives a main server a count that is one above its own and above the one that another machine has, since
+    /// it is the one that stays (R40).
+    pub fn raise(&self, store: &mut Store, above: i64, at: i64, did: &str) -> Result<()> {
+        self.with(|sql| {
+            let all = sql.unchecked_transaction()?;
+            all.execute(
+                "UPDATE machine SET replaced = max(replaced, seen, ?1) + 1,
+                     seen = max(replaced, seen, ?1) + 1, heard = max(heard, ?1)",
+                [above],
+            )?;
+            write_line(&all, at, did)?;
+            Ok(all.commit()?)
+        })?;
+        self.settle(store)
+    }
+
+    /// The main server that this machine took the place of, when it may not know it yet.
+    pub fn old_main(&self) -> Result<Option<OldMain>> {
+        let row = "SELECT old_address, old_token, old_name FROM machine";
+        self.with(|sql| {
+            Ok(sql.query_row(row, [], |row| {
+                let main = Option::zip(row.get(0)?, row.get(1)?);
+                let name = row.get(2)?;
+                Ok(main.map(|(address, token)| OldMain {
+                    main: MainServer { address, token },
+                    name,
+                }))
+            })?)
+        })
+    }
+
+    /// The old main server knows it, or is nobody's any more. Another one that was noted since stays.
+    pub fn forget_the_old_main(&self, old: &OldMain) -> Result<()> {
+        self.with(|sql| {
+            sql.execute(
+                "UPDATE machine SET old_address = NULL, old_token = NULL, old_name = NULL
+                 WHERE old_address = ?1 AND old_token = ?2",
+                [&old.main.address, &old.main.token],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The machine with this name follows this one now. If it is the old main server, it knows.
+    pub fn is_followed_by(&self, name: &str) -> Result<()> {
+        if self
+            .old_main()?
+            .is_none_or(|old| old.name.as_deref() != Some(name))
+        {
+            return Ok(());
+        }
+        self.with(|sql| {
+            sql.execute(
+                "UPDATE machine SET old_address = NULL, old_token = NULL, old_name = NULL
+                 WHERE old_name = ?1",
+                [name],
+            )?;
+            Ok(())
+        })
     }
 
     /// Copies this file into `backups/` beside a budget that is about to be replaced by another one,
@@ -843,7 +977,7 @@ impl Machine {
                 copy.pragma_update_and_check(None, "journal_mode", "off", |_| Ok(()))?;
                 copy.execute(
                     "UPDATE machine SET main_address = NULL, main_token = NULL, joined = NULL,
-                     old_address = NULL, old_token = NULL",
+                     main_name = NULL, old_address = NULL, old_token = NULL, old_name = NULL",
                     [],
                 )?;
                 copy.execute_batch(more)?;
@@ -921,7 +1055,8 @@ impl Machine {
         }
         self.set(
             "history = iif(budget IS NULL, history, lower(hex(randomblob(16)))),
-             budget = ?1, replaced = ?2, seen = ?2",
+             budget = ?1, replaced = ?2, seen = ?2, heard = 0,
+             old_address = NULL, old_token = NULL, old_name = NULL",
             &[&store.identity(), &store.replaced()],
         )
     }
@@ -960,12 +1095,18 @@ impl Machine {
                 queue::lose_the_numbers(&all, NOTHING)?;
                 undo_the_pairs(&all, NOTHING)?;
             }
+            // Without a main server it is a backup, whose count nobody told.
+            let told = by.follows.map_or(0, |_| by.replaced);
             // The right sides see the row from before: `budget` there is the one that goes.
             all.execute(
                 "UPDATE machine SET budget = ?1, replaced = ?2,
                      seen = iif(budget IS ?1, max(seen, ?2), ?2),
+                     heard = max(iif(budget IS ?1, heard, 0), ?4),
+                     old_address = iif(budget IS ?1, old_address, NULL),
+                     old_token = iif(budget IS ?1, old_token, NULL),
+                     old_name = iif(budget IS ?1, old_name, NULL),
                      history = iif(?3, history, lower(hex(randomblob(16)))), incoming = 1",
-                params![by.identity, by.replaced, by.same_history],
+                params![by.identity, by.replaced, by.same_history, told],
             )?;
             if let Some(follows) = by.follows {
                 write_follows(&all, follows)?;
@@ -1011,9 +1152,15 @@ impl Machine {
 
 fn write_follows(sql: &Connection, follows: &Follows) -> Result<()> {
     let last = follows.last.as_ref();
+    // The right sides see the row from before. Whoever joins the machine it took the place of has nothing to
+    // tell it any more.
     sql.execute(
         "UPDATE machine SET main_address = ?1, main_token = ?2, version = ?3, stamp = ?4,
-             synced_at = NULL, joined = lower(hex(randomblob(16)))",
+             synced_at = NULL, joined = lower(hex(randomblob(16))),
+             main_name = iif(main_address IS ?1 AND main_token IS ?2, main_name, NULL),
+             old_address = iif(old_address IS ?1, NULL, old_address),
+             old_token = iif(old_address IS ?1, NULL, old_token),
+             old_name = iif(old_address IS ?1, NULL, old_name)",
         params![
             follows.main.address,
             follows.main.token,

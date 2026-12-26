@@ -17,6 +17,7 @@ kanz-core.workspace = true
 kanz-mcp.workspace = true
 kanz-ops.workspace = true
 kanz-store.workspace = true
+kanz-sync.workspace = true
 rustix.workspace = true
 semver.workspace = true
 serde.workspace = true

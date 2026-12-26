@@ -338,7 +338,7 @@ fn the_daily_files_are_called_backups() {
         // The budget of another computer has a copy here, and that is what it is called.
         let is_of_syncing = |line: &&str| {
             let name = line.split_whitespace().next();
-            name.is_some_and(|name| ["connect", "sync"].contains(&name))
+            name.is_some_and(|name| ["connect", "promote", "sync"].contains(&name))
         };
         let lines: Vec<_> = help
             .out

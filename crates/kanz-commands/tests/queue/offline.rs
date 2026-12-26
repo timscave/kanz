@@ -285,6 +285,16 @@ fn why(two: &Two, id: Id) -> Option<Reason> {
 /// after that file go to something else here. What was made on them, or with one of them, is asked about.
 #[test]
 fn what_an_older_file_does_not_have_is_not_changed_by_its_number() {
+    goes_on_alone(|here| here.leave_main("Disconnected").unwrap());
+}
+
+/// The same for one that takes the place of its main server.
+#[test]
+fn a_promoted_older_file_does_not_change_what_has_the_number_now() {
+    goes_on_alone(|here| drop(here.take_over(0, "Became the main server").unwrap()));
+}
+
+fn goes_on_alone(goes: impl Fn(&Commands)) {
     let mut two = Two::new();
     let older = two.path.with_file_name("older.db");
     kanz_store::copy_file(&two.path, &older).unwrap();
@@ -319,7 +329,7 @@ fn what_an_older_file_does_not_have_is_not_changed_by_its_number() {
     kanz_store::remove_whole(&two.path).unwrap();
     std::fs::rename(&older, &two.path).unwrap();
     two.start_again();
-    two.here().leave_main("Disconnected").unwrap();
+    goes(two.here());
     let version = two.here().budget().version;
     let all = log(two.here(), version - 3);
     let did: Vec<_> = all.iter().map(|one| &*one.change.did).collect();

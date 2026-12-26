@@ -24,7 +24,7 @@ use crate::events::{Heard, Said};
 use crate::join::{self, Way, compare, count, says};
 use crate::sending::{self, Writer, Writes};
 use crate::states::{Do, Event, Machine, Reason, Side, State, Unfit};
-use crate::view::{Shown, view};
+use crate::view::{OldIs, Shown, view};
 use crate::{Server, device};
 
 /// How long after a short cut it says hello, and says it again when nobody answered.
@@ -35,7 +35,7 @@ const A_MOMENT: Duration = Duration::from_millis(500);
 /// and a change that comes right after another one waits for nothing of that one.
 const REST: Duration = Duration::from_millis(100);
 /// How often it looks whether the computer slept.
-const LOOK: Duration = Duration::from_secs(2);
+pub(crate) const LOOK: Duration = Duration::from_secs(2);
 /// A budget that is changed all the time while it joins.
 const TIMES: usize = 3;
 /// How long after a budget came again it is no chance that the file here is damaged once more.
@@ -58,6 +58,8 @@ pub(crate) enum Order {
     Now(oneshot::Sender<()>),
     /// Something changed about this machine that the task did not do.
     Look,
+    /// What a person has to know of the main server that this one took the place of.
+    OldIs(Option<OldIs>),
     /// A change was made here, on an `offline.db`.
     Made,
     /// One is in the queue, and not in the `offline.db`.
@@ -118,6 +120,8 @@ enum Came {
 pub(crate) struct There {
     pub(crate) client: Client,
     main: MainServer,
+    /// The name of this machine.
+    name: String,
     /// The join it was asked for. Nothing it says is written for another one.
     pub(crate) joined: String,
     pub(crate) hello: Hello,
@@ -139,6 +143,8 @@ impl There {
     pub(crate) fn says(&self) -> crate::client::Says {
         crate::client::Says {
             budget: Some((self.hello.budget.clone(), self.hello.replaced)),
+            name: Some(self.name.clone()),
+            joins: false,
         }
     }
 }
@@ -200,6 +206,8 @@ pub(crate) struct Follower<S> {
     pub(crate) may_lack: bool,
     /// Whether something may be put off that belongs into `queue.db`.
     is_behind: bool,
+    /// The join and the name of the main server that said hello, until they are written.
+    named: Option<(String, String)>,
     /// Whether nothing of the log was written since the file was downloaded.
     is_fresh: bool,
     /// The version and the count of the main server when what came from it did not add up.
@@ -211,13 +219,15 @@ pub(crate) struct Follower<S> {
     /// Whether the budget came for nothing, for something on this machine. The main server makes the
     /// whole file for each one that asks, so it is asked again when somebody here says so.
     was_unable: bool,
-    /// Whether the log was refused, though hello said that it fits.
+    /// Whether the log or the file was refused, though hello said that it fits.
     was_refused: bool,
     alone: Alone,
     seen: watch::Sender<Seen>,
     waiting: Vec<oneshot::Sender<()>>,
     /// Those who kept a change that was set aside.
     choosing: Vec<oneshot::Sender<()>>,
+    /// What a person has to know of the main server that this one took the place of.
+    old: Option<OldIs>,
     /// What was told last.
     pub(crate) told: Option<SyncView>,
     /// How long the computer has slept since it was started.
@@ -319,7 +329,7 @@ async fn greet<S: Server>(
 }
 
 /// It was a private address when it was written down. One that is none now is never connected to.
-fn client(around: Arc<dyn Around>, main: &MainServer) -> Result<Client, Trouble> {
+pub(crate) fn client(around: Arc<dyn Around>, main: &MainServer) -> Result<Client, Trouble> {
     let address = crate::Address::read(&main.address).ok_or(Trouble::Silent)?;
     Ok(Client::new(around, address, main.token.clone()))
 }
@@ -352,6 +362,7 @@ impl<S: Server> Follower<S> {
             is_known: false,
             may_lack: false,
             is_behind: false,
+            named: None,
             is_fresh: false,
             broken: None,
             is_lost: false,
@@ -362,6 +373,7 @@ impl<S: Server> Follower<S> {
             seen,
             waiting: Vec::new(),
             choosing: Vec::new(),
+            old: None,
             told: None,
             slept,
             stopped,
@@ -528,6 +540,7 @@ impl<S: Server> Follower<S> {
             downloads: matches!(self.doing, Doing::Download(_)),
             kanz: self.kanz.clone(),
             sending: self.writes.sending(),
+            old: self.old.clone(),
         };
         let is_trying = self.is_trying();
         self.is_known |= !is_trying;
@@ -596,8 +609,14 @@ impl<S: Server> Follower<S> {
     /// somebody waits for. It is written with what comes next, or as the server stops.
     async fn catch_up(&mut self) {
         if std::mem::take(&mut self.is_behind) {
-            let write = |commands: &Commands| {
-                let written = commands.machine().catch_up();
+            let named = self.named.take();
+            let write = move |commands: &Commands| {
+                let machine = commands.machine();
+                if let Some((joined, name)) = named {
+                    // When that fails, the next hello has it again.
+                    let _ = machine.main_is_named(&joined, &name);
+                }
+                let written = machine.catch_up();
                 written.map_err(kanz_commands::problem)
             };
             let _ = self.server.run(write).await;
@@ -640,6 +659,7 @@ impl<S: Server> Follower<S> {
                 self.waiting.push(answer);
             }
             Order::Look => self.told = None,
+            Order::OldIs(old) => self.old = old,
             Order::Made => {
                 self.told = None;
                 self.raise(Event::Write).await;
@@ -848,6 +868,11 @@ impl<S: Server> Follower<S> {
             self.raise(Event::Silent).await;
             return;
         };
+        if matches!(event, Event::Fits { .. }) {
+            // Nobody waits for the disk before the log.
+            self.named = Some((joined.clone(), hello.name.clone()));
+            self.is_behind = true;
+        }
         if matches!(event, Event::Fits { .. }) && hello.replaced > holds.standing.replaced {
             let (higher, joined) = (hello.replaced, joined.clone());
             let taken = self.server.run(move |commands| {
@@ -863,6 +888,7 @@ impl<S: Server> Follower<S> {
         self.there = Some(There {
             client,
             main,
+            name: holds.standing.name,
             joined,
             hello,
             said: self.heard,
@@ -913,6 +939,11 @@ impl<S: Server> Follower<S> {
 
     fn did_not_come(&mut self, failed: Failed) -> Event {
         match failed {
+            // It was another history or no main server since hello. The next hello says how it is now.
+            Failed::Trouble(Trouble::Replaced) if !self.was_refused => {
+                self.was_refused = true;
+                Event::Silent
+            }
             Failed::Trouble(trouble) => event_of(trouble),
             Failed::Damaged => self.broke(),
             Failed::Full => Event::Full(Side::Here),
@@ -1167,15 +1198,27 @@ impl<S: Server> Follower<S> {
             if !has_room {
                 return Err(join::full_here());
             }
-            let hello = client
-                .hello(
-                    &says(&holds),
-                    holds.last.as_ref(),
-                    holds.last_known().as_ref(),
-                )
-                .await;
-            let hello = hello.map_err(join::no_hello)?;
-            let of_another = match compare(&hello, &holds, &contents, input.replace)? {
+            let (last, known) = (holds.last.as_ref(), holds.last_known());
+            let mut asks = says(&holds);
+            if join::is_a_main_server(&holds) {
+                // A higher count would stop the other one, before anybody chose between the two.
+                asks.budget = None;
+            }
+            let hello = client.hello(&asks, last, known.as_ref()).await;
+            let mut hello = hello.map_err(join::no_hello)?;
+            let mut way = compare(&hello, &holds, &contents, input.replace)?;
+            let is_the_same = holds.standing.budget.as_deref() == Some(&*hello.budget);
+            if is_the_same && join::count(&holds) > hello.replaced {
+                // The other one stays, so it goes above the count here.
+                asks = crate::client::Says {
+                    joins: true,
+                    ..says(&holds)
+                };
+                let above = client.hello(&asks, last, known.as_ref()).await;
+                hello = above.map_err(join::no_hello)?;
+                way = compare(&hello, &holds, &contents, input.replace)?;
+            }
+            let of_another = match way {
                 Way::Stays => {
                     let follows = Follows {
                         main: main.clone(),
@@ -1194,8 +1237,10 @@ impl<S: Server> Follower<S> {
             };
             let asks = crate::client::Says {
                 budget: Some((hello.budget.clone(), hello.replaced)),
+                name: None,
+                joins: false,
             };
-            let had = holds.last.clone().into_iter().chain(holds.last_known());
+            let had = holds.last.iter().chain(&known).cloned();
             let expected = Expected {
                 budget: hello.budget,
                 count: hello.replaced,
@@ -1278,7 +1323,7 @@ fn what_is_here(commands: &Commands) -> Result<(Holds, Contents, PathBuf, bool),
 }
 
 /// Ends once the server is told to stop.
-async fn is_true(stopped: &mut watch::Receiver<bool>) {
+pub(crate) async fn is_true(stopped: &mut watch::Receiver<bool>) {
     let _ = stopped.wait_for(|stopped| *stopped).await;
 }
 
@@ -1322,6 +1367,7 @@ mod tests {
                 history: "h".into(),
                 replaced: 2,
                 seen: 2,
+                heard: 2,
                 is_copy: true,
             },
             follows: None,
@@ -1462,6 +1508,7 @@ mod tests {
         follower.there = Some(There {
             client: client(crate::computer(), &main).unwrap(),
             main,
+            name: "laptop".into(),
             joined: "this join".into(),
             hello: hello(),
             said: follower.heard,

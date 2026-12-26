@@ -160,6 +160,29 @@ fn a_log_that_is_refused_as_replaced_is_no_silence() {
     copy.is_like(&main);
 }
 
+/// The main server restored a backup after its hello and before it was asked for the file, so it refuses that.
+/// The next hello says the count of now, and nobody has to do anything.
+#[test]
+fn a_file_that_is_refused_once_is_asked_for_again() {
+    let (mut main, mut copy) = (Pc::with_another(), Pc::empty());
+    let relay = copy.follow(&main);
+    copy.is_like(&main);
+    copy.stop();
+    kanz_store::remove_whole(&copy.budget()).unwrap();
+    main.restores_itself();
+    let as_before = Does::Says("\"replaced\":1", "\"replaced\":0");
+    relay.set([Rule::once("/v1/copy/hello", as_before)]);
+    relay.leads_to(main.network());
+    copy.start();
+    until("it has the budget again", || {
+        let state = copy.state();
+        assert!(!state.starts_with("needs_attention"), "{state}");
+        state == "connected"
+    });
+    assert!(asked_for(&relay, "/v1/copy/file") >= 2);
+    copy.is_like(&main);
+}
+
 /// Another budget is served there, such as when its data folder was put back.
 #[test]
 fn a_main_server_with_another_budget_needs_a_person() {

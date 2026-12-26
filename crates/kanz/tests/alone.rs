@@ -620,6 +620,26 @@ fn a_lost_budget_is_told_by_every_program_in_the_same_words() {
     drop(serving);
 }
 
+/// R2: `kanz promote` finds the damage too. It keeps what is whole, says where, and the copy stays one.
+#[test]
+fn a_copy_that_lost_its_budget_is_not_promoted_and_says_where_a_whole_one_is() {
+    let (_main, copy, _relay, serving) = with_two_that_wait();
+    drop(serving);
+    let _ = std::fs::remove_file(copy.file("server.json"));
+    spoil(&copy);
+    for time in ["first", "again"] {
+        let refused = copy.run(&["promote", "--yes"]);
+        assert_eq!(refused.code, 1, "{time}: {refused:?}");
+        let (kept, keys) = last_whole(&copy);
+        assert_eq!(keys, ["first", "second"], "{time}");
+        assert!(
+            refused.err.contains(&lost(&copy, &kept)),
+            "{time}: {refused:?}"
+        );
+        assert_eq!(copy.ask(&["sync", "status"])["role"], "copy", "{time}");
+    }
+}
+
 /// R2: a start finds the damage and keeps what is whole. It is killed at each step of that, and the disk is full from
 /// the first write on, from the second on, and so on. There is always one whole budget with both changes, and the
 /// next start says where.

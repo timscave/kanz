@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
 use crate::inputs::{Inputs, Seen};
-use crate::judge::{Ended, Why, shown_by};
+use crate::judge::{Ended, Why, shown_by, version_of};
 use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, days, named};
 use crate::machine::{Answer, Knows, Machine, has};
 use crate::net::{MADE_UP, NAMES, Net, address, damage, folder, write_effect};
@@ -281,6 +281,19 @@ impl World {
         self.judges()
     }
 
+    /// Whether the one that refused it, which is the machine itself or its main server, has a clock that is far from
+    /// the day it was made on. That one planned it on a day of its own (R19).
+    fn was_refused_for_its_day(&self, one: &Ended) -> bool {
+        let main = self.machines[one.who].knows().and_then(|knows| knows.main);
+        let is_it = |who: usize| who == one.who || main.as_deref() == Some(&*address(who));
+        one.why == Why::Refused
+            && one.there.is_none()
+            && (0..MACHINES).filter(|who| is_it(*who)).any(|who| {
+                let there = self.machines[who].clock.now().today;
+                one.is_of_a_wrong_day_at(there)
+            })
+    }
+
     /// Looks at what the machines said by themselves since the last step: that a change is not to be made,
     /// and that a person has to do something.
     fn judges(&mut self) -> Result<(), Failure> {
@@ -293,6 +306,10 @@ impl World {
             let asked = self.ledger.asked.iter().find(|asked| asked.full == one.key);
             let asked = asked.unwrap_or_else(|| panic!("nobody asked for {}", one.key));
             if let Some(wrong) = one.is_wrong(asked) {
+                if self.was_refused_for_its_day(&one) {
+                    holds_nothing("a change of a wrong day was refused");
+                    continue;
+                }
                 let what = format!("{asked} {wrong}, as {} has it", NAMES[one.who]);
                 return Err(Failure::of("what is not made is not to be made", what));
             }
@@ -469,9 +486,6 @@ impl World {
             let given = self.counts.entry(budget.clone()).or_default();
             *given = after.replaced.max(*given);
         }
-        if before.by == By::Joining {
-            return;
-        }
         let gone = |key: &String, is_restored| Gone {
             key: key.clone(),
             budget: budget.clone(),
@@ -483,6 +497,17 @@ impl World {
         // What waits stays when a machine gets the same budget again. It goes with a budget that somebody
         // left, and with a computer that is gone.
         let is_left = after.budget.as_ref() != Some(&budget) || after.name != before.knows.name;
+        if before.by == By::Joining {
+            // Nobody said that anything may go. But the file of the budget was lost, and what is over goes with that
+            // one: its main server has it. What waits does not (R44).
+            let over = before
+                .knows
+                .queue
+                .iter()
+                .filter(|(_, row)| is_left && ["saved", "dropped"].contains(&&*row.state));
+            self.ledger.is_gone(over.map(|(key, _)| gone(key, false)));
+            return;
+        }
         // The queue of another budget can have the same key for another change.
         let waits = |key: &String| !is_left && after.queue.contains_key(key);
         let rows = before.knows.queue.keys().filter(|_| is_left);
@@ -930,6 +955,7 @@ impl World {
         all.push(Sent {
             at,
             budget: knows.budget,
+            came_to: knows.history.clone(),
             history: knows.history,
             replaced: knows.replaced,
             had_it,
@@ -989,6 +1015,21 @@ impl World {
                 if why.contains("The clock of one of the two is wrong") =>
             {
                 holds_nothing("a change of a wrong day was refused");
+                return Ok(());
+            }
+            // The file is older than the one that they had in front of them, and that is what it says.
+            Some((_, Told::Refused(Code::InvalidInput, why)))
+                if why.contains("based_on is")
+                    && asked.body["based_on"].as_u64()
+                        > Some(version_of(self.machines[asked.who].folder.path())) =>
+            {
+                return Ok(());
+            }
+            // Its main server has another day than this machine, and the interest since that one is left out (R32).
+            Some((_, Told::Refused(Code::Differs, why)))
+                if why.contains("without the interest added since") =>
+            {
+                holds_nothing("a balance without the interest that was added since");
                 return Ok(());
             }
             // The others say something of the machine, of the key or of another version.
@@ -1398,6 +1439,10 @@ impl World {
             return Err(failure);
         }
         self.judges()?;
+        // As above, for the main server of the other budget.
+        for machine in self.machines.iter().filter(|machine| machine.runs()) {
+            machine.get("/v1/snapshot").await;
+        }
         let logs: Vec<_> = self.machines.iter().map(Machine::log).collect();
         for on in 0..MACHINES {
             let machine = &self.machines[on];
@@ -1472,7 +1517,8 @@ impl World {
     }
 
     /// The machine that the others connect to in the end: the one with the highest count, as a person
-    /// would find out. A copy that has it leaves its main server.
+    /// would find out. A copy that has it takes the place of its main server, and so does one that was
+    /// stopped when nobody else has the budget.
     async fn main_in_the_end(&mut self) -> usize {
         let count = |who: &usize| {
             let machine = &self.machines[*who];
@@ -1480,16 +1526,19 @@ impl World {
             let is_it = knows.budget.as_ref() == Some(&self.budget) && !machine.stamps().is_empty();
             // One that was told of a higher count makes no change any more.
             let is_current = knows.is_copy() || knows.seen <= knows.replaced;
-            (is_it && is_current).then_some((knows.seen, !knows.is_copy(), MACHINES - who))
+            is_it.then_some((is_current, knows.seen, !knows.is_copy(), MACHINES - who))
         };
         let best = self.all().filter(|who| count(who).is_some());
         let Some(main) = best.max_by_key(count) else {
-            // `kanz promote` would do it, with #125.
             self.has_a_new_main(Brought::Budget).await;
             return MAIN;
         };
-        if self.machines[main].knows().unwrap().is_copy() {
-            self.leaves(main, true, false).await;
+        let (is_current, _, is_a_main, _) = count(&main).unwrap();
+        if !(is_current && is_a_main) {
+            self.net.is_done("a machine is promoted");
+            self.machines[main].stop().await;
+            self.machines[main].takes_over();
+            self.starts(main).await;
         }
         self.net
             .note(format!("{} is the main server in the end", NAMES[main]));
@@ -1537,6 +1586,10 @@ impl World {
                 if joins > 3 {
                     let what = format!("{} cannot join: {sync}", NAMES[on]);
                     return Err(Failure::of("it ends", what));
+                }
+                if joins > 1 {
+                    // A budget that could not be opened is tried again every 20 seconds, and nothing joins before.
+                    tokio::time::sleep(Duration::from_secs(21)).await;
                 }
                 self.connects(on, main, true, false).await;
                 begun = Instant::now();

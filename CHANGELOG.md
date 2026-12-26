@@ -30,6 +30,10 @@ Every release, newest first. The notes are for the person who uses the app.
   Kanz or turned the computer off meanwhile. Interest that a loan gets in that time is final once the main
   server has added it. When the budget file on this computer is damaged in that time, Kanz tells you, goes on
   with what it shows, and keeps that whole budget. The app, `kanz status` and an assistant say where it is.
+- **When the main server is lost,** another computer takes its place. `kanz promote` there says first when it
+  was last synced and what is missing, and with `--yes` makes it the main server, with what you changed
+  meanwhile. It says what to do on your other computers. If the old main server comes back, it stops by itself.
+  `docs/guides/main-server.md` goes through it.
 - **When both computers changed the same thing, you choose.** New transactions and money for a category never
   get in each other's way. When the main server has another change to the same thing by the time yours is sent,
   yours is set aside with what needs it, and nothing is overwritten. `kanz conflicts list` shows what you did,

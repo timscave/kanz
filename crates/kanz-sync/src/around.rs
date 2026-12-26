@@ -5,6 +5,7 @@
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::oneshot;
@@ -27,6 +28,11 @@ pub trait Around: Send + Sync + 'static {
     /// Has work done that may touch a file. Nothing waits for it here, and it goes on to its end.
     fn works(&self, work: Box<dyn FnOnce() + Send>) {
         tokio::task::spawn_blocking(work);
+    }
+
+    /// How often a main server that this machine took the place of is told so, until it knows.
+    fn tells_every(&self) -> Duration {
+        Duration::from_secs(300)
     }
 
     /// An event took the copy from one state to another, or left it as it is. Nothing is a machine that

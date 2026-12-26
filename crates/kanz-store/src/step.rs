@@ -58,6 +58,15 @@ pub const STEPS_OF_AN_END: [&str; 2] = ["it had nothing to do", "it is set aside
 /// What a person chose about a change that was set aside is on the disk: it is in the queue again, or left out.
 pub const STEPS_OF_A_CHOICE: [&str; 2] = ["it is kept", "it is left out"];
 
+/// Those of a copy that becomes the main server, in their order. The count is in both files between the
+/// second and the third, which comes for each change that waited. The others of those are in
+/// [`STEPS_OF_A_CHANGE`].
+pub const STEPS_OF_A_PROMOTION: [&str; 3] = [
+    "the copy is backed up",
+    "the machine is the main server",
+    "the change that waited is saved",
+];
+
 /// Those of a copy that works without its main server, in their order: a new `offline.db`, a change that is
 /// made on it, and the way back.
 pub const STEPS_OFFLINE: [&str; 5] = [
@@ -110,8 +119,9 @@ pub fn step(name: &str) {
             &STEPS_OF_A_CHANGE,
             &STEPS_OF_AN_END,
             &STEPS_OF_A_CHOICE,
-            &STEPS_OFFLINE,
-            &STEPS_OF_A_LOSS
+            &STEPS_OF_A_LOSS,
+            &STEPS_OF_A_PROMOTION,
+            &STEPS_OFFLINE
         ]
         .iter()
         .any(|steps| steps.contains(&name)),

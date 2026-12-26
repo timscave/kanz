@@ -2,7 +2,7 @@
 //! `docs/architecture/sync.md`). Nothing is answered as saved that the next start does not have, nobody
 //! waits for ever, and the file that was put there is as it was put there.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs::{self, Permissions};
 use std::io::Write;
@@ -17,7 +17,8 @@ use jiff::tz::TimeZone;
 use kanz_commands::admin::admin;
 use kanz_commands::queue::{self, Asked};
 use kanz_commands::{
-    Caller, Clock, Commands, Limits, LogPart, Operation, Run, Who, operation, sample,
+    Caller, Clock, Commands, CopySays, Heard, Hello, Limits, LogPart, Operation, Run, Who,
+    operation, sample,
 };
 use kanz_ops::{Code, Problem};
 use kanz_store::{Follows, MainServer, RowState, admin_log, open_reader};
@@ -760,6 +761,178 @@ fn nothing_is_noted_of_a_change_with_another_file() {
         let row = here.machine().queued(id).unwrap().unwrap();
         assert_eq!(row.state, RowState::Queued, "{way:?}");
         assert!(here.answer(id, false, true).unwrap().is_none(), "{way:?}");
+    }
+}
+
+/// Has something happen once, as the work on this thread comes to a step.
+#[cfg(debug_assertions)]
+fn at_the_step<T>(
+    name: &'static str,
+    happens: impl FnOnce() + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    let happens = Cell::new(Some(happens));
+    kanz_store::at_each_step(Some(Box::new(move |step| {
+        if step == name
+            && let Some(happens) = happens.take()
+        {
+            happens();
+        }
+    })));
+    let done = run();
+    kanz_store::at_each_step(None);
+    done
+}
+
+/// A copy that a change waits on.
+#[cfg(debug_assertions)]
+fn a_copy_with_a_change() -> Machine {
+    let machine = Machine::new();
+    machine.follows();
+    let here = &machine.commands;
+    let asked = Asked {
+        history: here.history().to_owned(),
+        operation: operation("assign").unwrap(),
+        input: json!({"category": "Groceries", "add": 1}),
+        caller: Caller::OWNER,
+    };
+    assert!(here.queue(&asked, None).unwrap().is_some());
+    machine
+}
+
+/// `kanz promote` with another file in the place of the budget. Until `queue.db` has it the machine stays a copy.
+/// After that it is the main server, and the change waits on. The file is left alone either way.
+#[test]
+#[cfg(debug_assertions)]
+fn a_copy_takes_over_nothing_with_another_file() {
+    for way in WAYS {
+        for step in [
+            None,
+            Some("the copy is backed up"),
+            Some("the machine is the main server"),
+        ] {
+            let about = format!("{way:?}, {step:?}");
+            let machine = a_copy_with_a_change();
+            let here = &machine.commands;
+            let (path, older) = (machine.path().to_owned(), machine.older());
+            let expected = (way != Way::Removed).then(|| fs::read(&older).unwrap());
+            let takes_over = || here.take_over(0, "Became the main server");
+            let refused = match step {
+                None => {
+                    put(way, &older, &path);
+                    takes_over()
+                }
+                Some(step) => {
+                    let path = path.clone();
+                    at_the_step(step, move || put(way, &older, &path), takes_over)
+                }
+            };
+            assert!(refused.is_err(), "{about}");
+            assert_eq!(
+                here.needs_a_budget().unwrap_err().code,
+                Code::NoBudget,
+                "{about}"
+            );
+            let standing = here.standing().unwrap();
+            let is_main = step == Some("the machine is the main server");
+            assert_eq!(
+                (standing.is_copy, standing.replaced),
+                (!is_main, i64::from(is_main)),
+                "{about}"
+            );
+            assert_eq!(here.machine().how_many_wait().unwrap().queued, 1, "{about}");
+            let _folder = machine.close();
+            assert_eq!(fs::read(&path).ok(), expected, "{about}");
+        }
+    }
+}
+
+/// A touch in the middle of it is no reason to stop, and the change that waited is made once.
+#[test]
+#[cfg(debug_assertions)]
+fn a_copy_takes_over_after_a_touch() {
+    for step in ["the copy is backed up", "the change is marked as sent"] {
+        let machine = a_copy_with_a_change();
+        let here = &machine.commands;
+        let (path, before) = (machine.path().to_owned(), here.budget().version);
+        let takes_over = || here.take_over(0, "Became the main server");
+        at_the_step(step, move || touch(&path), takes_over).unwrap();
+        assert_eq!(here.standing().unwrap().replaced, 1, "{step}");
+        assert_eq!(here.machine().how_many_wait().unwrap().queued, 0, "{step}");
+        assert_eq!(here.budget().version, before + 1, "{step}");
+        let path = machine.path().to_owned();
+        let _folder = machine.close();
+        assert_eq!(found(&path, &[]).0, before + 1, "{step}");
+    }
+}
+
+/// A main server that stays goes above the count of another one, in both files. With another file it does not, and
+/// the count that is in `queue.db` stays too. After a touch it goes up once.
+#[test]
+fn no_count_is_written_into_another_file() {
+    type Raises = fn(&Commands, &Hello) -> Result<(), Problem>;
+    let old_one_said = |here: &Commands, hello: &Hello| {
+        let told = here.whom_to_tell()?.unwrap();
+        here.old_main_said(&told, hello)
+            .map(|heard| assert_eq!(heard, Heard::Raised))
+    };
+    let stays = |here: &Commands, hello: &Hello| {
+        here.stays_the_main_server(hello)
+            .map(|stays| assert!(stays))
+    };
+    let another_joins = |here: &Commands, hello: &Hello| {
+        let says = CopySays {
+            budget: Some(hello.budget.clone()),
+            replaced: Some(hello.replaced),
+            joins: true,
+            ..CopySays::default()
+        };
+        here.hello(&says, None, || ()).map(drop)
+    };
+    let all: [(&str, Raises); 3] = [
+        ("the old one said", old_one_said),
+        ("it stays", stays),
+        ("another joins", another_joins),
+    ];
+    for (name, raises) in all {
+        for way in WAYS.map(Some).into_iter().chain([None]) {
+            let about = format!("{name}, {way:?}");
+            let machine = Machine::new();
+            let here = &machine.commands;
+            let hello = here.hello(&CopySays::default(), None, || ()).unwrap();
+            machine.follows();
+            let joined = here.holds().unwrap().joined.unwrap();
+            here.machine().main_is_named(&joined, &hello.name).unwrap();
+            here.take_over(0, "Became the main server").unwrap();
+            here.looks_after_the_file().unwrap();
+            let hello = Hello {
+                replaced: 4,
+                heard: Some(0),
+                ..hello
+            };
+            let count = || here.standing().unwrap().count();
+            let Some(way) = way else {
+                touch(machine.path());
+                raises(here, &hello).unwrap();
+                assert_eq!((count(), here.store().replaced()), (5, 5), "{about}");
+                continue;
+            };
+            let expected = (way != Way::Removed).then(|| fs::read(machine.older()).unwrap());
+            machine.put(way, true);
+            is_refused(&raises(here, &hello).unwrap_err(), way);
+            assert_eq!(count(), 1, "{about}");
+            // It hears all the same that a person chose the other one.
+            let told = here.whom_to_tell().unwrap().unwrap();
+            let chosen = Hello {
+                heard: Some(1),
+                ..hello
+            };
+            let heard = here.old_main_said(&told, &chosen).unwrap();
+            assert_eq!(heard, Heard::Stopped, "{about}");
+            let path = machine.path().to_owned();
+            let _folder = machine.close();
+            assert_eq!(fs::read(&path).ok(), expected, "{about}");
+        }
     }
 }
 

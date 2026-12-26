@@ -39,6 +39,12 @@ const REPLACED: &str = "kanz-replaced";
 /// The version a file is at.
 const VERSION: &str = "kanz-version";
 
+/// Whether a person makes the main server that asks a copy of this one.
+const JOINS: &str = "kanz-joins";
+
+/// The name of the machine that follows the log.
+const NAME: &str = "kanz-name";
+
 /// The one route that no header closes: a copy finds out there what is wrong.
 pub(crate) const HELLO: &str = "/v1/copy/hello";
 
@@ -83,6 +89,8 @@ fn says(headers: &HeaderMap) -> Result<CopySays, Problem> {
         budget: header(headers, BUDGET)?.map(str::to_owned),
         format: number(headers, FORMAT)?,
         replaced: number(headers, REPLACED)?,
+        // Only hello is of one that joins.
+        joins: false,
     })
 }
 
@@ -93,6 +101,7 @@ fn says_at_least(headers: &HeaderMap) -> CopySays {
         budget: header(headers, BUDGET).ok().flatten().map(str::to_owned),
         format: number(FORMAT),
         replaced: number(REPLACED),
+        joins: number(JOINS) == Some(1),
     }
 }
 
@@ -329,8 +338,10 @@ impl Follows {
 pub(crate) async fn log(
     Extract(state): Extract<State>,
     Extension(taken): Extension<Taken>,
+    headers: HeaderMap,
     RawQuery(query): RawQuery,
 ) -> Result<Response, Refusal> {
+    let name = header(&headers, NAME)?.map(str::to_owned);
     let query = query.as_deref();
     let after = field(query, "after")
         .ok_or_else(|| Problem::invalid("Say after which version, with after and stamp."))?;
@@ -352,7 +363,10 @@ pub(crate) async fn log(
         },
     };
     taken
-        .run(move |commands| commands.may_follow(last.as_ref().into_iter().chain(&known)))
+        .run(move |commands| {
+            let had = last.as_ref().into_iter().chain(&known);
+            commands.may_follow(had, name.as_deref())
+        })
         .await?;
     let events = futures_util::stream::unfold(follows, Follows::next);
     Ok(Sse::new(events)

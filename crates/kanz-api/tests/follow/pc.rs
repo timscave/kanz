@@ -12,6 +12,8 @@ use kanz_api::Api;
 use kanz_commands::{Clock, Commands, Limits, new_device_token, restore, sample, token_hash};
 use kanz_relay::Relay;
 use kanz_store::{Logged, copy_file, open_reader, whole_after};
+use kanz_sync::promote::{Promoted, Promotion, Yes, promote};
+use kanz_sync::{Address, Around, Connects};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -28,6 +30,20 @@ pub struct Pc {
     pub folder: tempfile::TempDir,
     pub clock: Arc<Clock>,
     running: Option<Running>,
+}
+
+/// The computer that the tests run on. It tells an old main server more often, since no test waits for five
+/// minutes.
+struct Hurried;
+
+impl Around for Hurried {
+    fn connect(&self, address: &Address) -> Connects {
+        kanz_sync::computer().connect(address)
+    }
+
+    fn tells_every(&self) -> Duration {
+        Duration::from_millis(200)
+    }
 }
 
 struct Running {
@@ -148,7 +164,7 @@ impl Pc {
         // As `kanz serve` does.
         let _ = commands.make_what_waits();
         let runtime = Runtime::new().unwrap();
-        let api = Api::new(Arc::new(commands), TOKEN.to_owned());
+        let api = Api::within(Arc::new(commands), TOKEN.to_owned(), Arc::new(Hurried));
         let listen = || runtime.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
         let (here, network) = (listen(), listen());
         let url = format!("http://{}", here.local_addr().unwrap());
@@ -189,6 +205,27 @@ impl Pc {
         restore(&self.budget(), &backup, self.clock.now()).unwrap();
         std::fs::remove_file(backup).unwrap();
         self.start();
+    }
+
+    /// Makes this copy the main server, as `kanz promote` does with both yeses.
+    pub fn is_promoted(&mut self) -> Promoted {
+        if self.running.is_some() {
+            self.stop();
+        }
+        let commands = Commands::open(&self.budget(), Arc::clone(&self.clock), Limits::default());
+        let yes = Yes {
+            yes: true,
+            even_if_it_answers: true,
+        };
+        let done =
+            Runtime::new()
+                .unwrap()
+                .block_on(promote(&commands.unwrap(), Arc::new(Hurried), yes));
+        self.start();
+        match done.unwrap() {
+            Promotion::Done(promoted) => promoted,
+            Promotion::Asks(_, problem) => panic!("{problem:?}"),
+        }
     }
 
     /// How many times the budget was replaced, as `queue.db` knows it, and the most that it heard of.

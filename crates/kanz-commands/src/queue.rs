@@ -11,7 +11,7 @@ use kanz_core::{Date, Id};
 use kanz_ops::{Code, Door, Problem, is_a_version};
 use kanz_store::{
     Did, Given, Made, Numbered, QueueRow, Queued, RowState, Store, StoreError, Why, guessed, log,
-    row_beside,
+    row_beside, step,
 };
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -188,15 +188,25 @@ pub(crate) fn only_queued(did: &Did, version: u64) -> Result<WriteResult, Proble
 /// The answer to a change that is in the queue beside the budget at `path`, when `failed` keeps everybody from
 /// that budget. Its caller is never told of that alone: whoever hears that it went wrong makes the change
 /// once more (R12). One that the main server has by now counts as queued, as for any budget that is lost.
+///
+/// Without a row the queue left with its budget, as when another main server is followed since. The change may
+/// have been made by the one before.
 pub fn answer_without_a_budget(
     path: &Path,
     id: Id,
     version: u64,
     failed: Problem,
 ) -> Result<Answered, Problem> {
-    let row = row_beside(path, id).ok().flatten();
+    let row = row_beside(path, id);
+    if matches!(row, Ok(None)) {
+        return Err(failed.next(
+            "Your change may have gone with the budget that was here before. Look on its main server before \
+             you make it again.",
+        ));
+    }
     let is_kept = |row: &QueueRow| row.state.waits() || row.state == RowState::Saved;
-    let answer = (row.filter(is_kept)).and_then(|row| only_queued(&row.did, version).ok());
+    let answer =
+        (row.ok().flatten().filter(is_kept)).and_then(|row| only_queued(&row.did, version).ok());
     match answer {
         Some(answer) => to_value(&answer).map(Answered::here),
         None => Err(failed.next(
@@ -464,41 +474,29 @@ impl Commands {
     ) -> Result<Next, Problem> {
         let who = asked.map_or(Who::Owner, |asked| asked.caller.who);
         let mut store = self.store_for(who)?;
-        self.steadily(&mut store, |store| self.next_in(store, id, asked, main))
-    }
-
-    fn next_in(
-        &self,
-        store: &Store,
-        id: Id,
-        asked: Option<&Asked>,
-        main: Option<&Main>,
-    ) -> Result<Next, Problem> {
         if !self.still_follows(main)? {
             return Ok(Next::Another);
         }
         let Some(row) = held(&self.machine).queued(id).map_err(problem)? else {
             return Ok(Next::Over);
         };
-        if !row.state.waits() || self.is_here(store, &row)? {
+        if !row.state.waits() {
             return Ok(Next::Over);
         }
-        let version = store.budget().version;
-        // R21: what was made on an `offline.db` is sent with the numbers that it has by now.
-        let Some((operation, input)) = self.asks(&row)? else {
-            self.cannot_be_read(store, &row)?;
+        let day = main.map(|main| main.day);
+        let asks = self.steadily(&mut store, |store| self.asks_here(store, &row, day))?;
+        let Some((operation, input, made)) = asks else {
             return Ok(Next::Over);
         };
-        let made = Made {
-            at: Some(row.made_at),
-            on: row.made_on,
-        };
-        let made = self.made_there(store, made, main.map(|main| main.day))?;
+        let version = store.budget().version;
+        let today = day.map_or(self.clock().now().today, |day| day.today);
         if let Some(asked) = asked {
             if row.did.based_on != version {
-                self.check_again(store, &row, asked, made, input.clone())?;
+                self.as_it_is_made_on(&mut store, made, today, |store| {
+                    self.check_again(store, &row, asked, (made, version), input.clone())
+                })?;
             }
-        } else if !self.still_fits(store, &row, operation, made, input.clone())? {
+        } else if !self.still_fits(&mut store, &row, operation, (made, today), input.clone())? {
             return Ok(Next::Over);
         }
         held(&self.machine).mark_sent(id).map_err(problem)?;
@@ -509,6 +507,28 @@ impl Commands {
             door: row.door,
             based_on: version,
         })))
+    }
+
+    /// What a row that waits asks for, and when it counts as made where it is `day`. Nothing when it is over.
+    fn asks_here(
+        &self,
+        store: &Store,
+        row: &QueueRow,
+        day: Option<ThatDay>,
+    ) -> Result<Option<(&'static Operation, Value, Made)>, Problem> {
+        if self.is_here(store, row)? {
+            return Ok(None);
+        }
+        // R21: what was made on an `offline.db` is sent with the numbers that it has by now.
+        let Some((operation, input)) = self.asks(row)? else {
+            self.cannot_be_read(store, row)?;
+            return Ok(None);
+        };
+        let made = Made {
+            at: Some(row.made_at),
+            on: row.made_on,
+        };
+        Ok(Some((operation, input, self.made_there(store, made, day)?)))
     }
 
     /// Whether `kanz.db` has the change of a row. Then the row is over (R14).
@@ -531,7 +551,7 @@ impl Commands {
         store: &Store,
         row: &QueueRow,
         asked: &Asked,
-        made: Made,
+        (made, version): (Made, u64),
         exact: Value,
     ) -> Result<(), Problem> {
         let mut input = asked.input.clone();
@@ -550,7 +570,6 @@ impl Commands {
             had: Given::default(),
             of_others,
         };
-        let version = store.budget().version;
         let worked = match self.work_out(store, version, &write, exact) {
             Err(refused) if !is_of_the_machine(&refused) => {
                 return Err(self.in_its_words(store, &write, input, &row.did.did, refused));
@@ -634,17 +653,19 @@ impl Commands {
     }
 
     /// Compares a change that nobody waits for (R25). One that does not fit any more is set aside, and
-    /// one that has nothing left to do is over (R27).
+    /// one that has nothing left to do is over (R27). `today` is the day at the main server.
     fn still_fits(
         &self,
-        store: &Store,
+        store: &mut Store,
         row: &QueueRow,
         operation: &'static Operation,
-        made: Made,
+        (made, today): (Made, Date),
         input: Value,
     ) -> Result<bool, Problem> {
         let write = self.write_of(row, operation, made);
-        let compared = self.compare(store, row, &write, input, &Tried::default())?;
+        let compared = self.as_it_is_made_on(store, made, today, |store| {
+            self.compare(store, row, &write, input.clone(), &Tried::default())
+        })?;
         self.decide(row.id, compared, store.budget().version)
     }
 
@@ -940,43 +961,25 @@ impl Commands {
 
     /// Makes one change that waits on this main server, or says what became of it.
     fn make_what_waited(&self, store: &mut Store, row: &QueueRow) -> Result<(), Problem> {
-        let write = self.steadily(store, |store| self.write_that_waits(store, row))?;
-        if let Some((write, input)) = write {
-            let answer = self.make_in(store, &write, input, |_, _| Ok(()))?;
-            self.ends_its_row(store, &write, &answer);
-        }
-        Ok(())
-    }
-
-    /// The write of a row that waits, when it can still be made here.
-    fn write_that_waits(
-        &self,
-        store: &Store,
-        row: &QueueRow,
-    ) -> Result<Option<(Write<'static>, Value)>, Problem> {
-        if self.is_here(store, row)? {
-            return Ok(None);
-        }
-        let Some((operation, input)) = self.asks(row)? else {
-            self.cannot_be_read(store, row)?;
-            return Ok(None);
-        };
         let now = self.clock().now();
-        let made = Made {
-            at: Some(row.made_at),
-            on: row.made_on,
-        };
-        let today = ThatDay {
+        let day = ThatDay {
             at: now.at,
             today: now.today,
         };
-        let made = self.made_there(store, made, Some(today))?;
-        if !self.still_fits(store, row, operation, made, input.clone())? {
-            return Ok(None);
+        let asks = self.steadily(store, |store| self.asks_here(store, row, Some(day)))?;
+        let Some((operation, input, made)) = asks else {
+            return Ok(());
+        };
+        if !self.still_fits(store, row, operation, (made, now.today), input.clone())? {
+            return Ok(());
         }
         // First, or after a crash R14 would take it for the change of another machine.
         held(&self.machine).mark_sent(row.id).map_err(problem)?;
-        Ok(Some((self.write_of(row, operation, made), input)))
+        let write = self.write_of(row, operation, made);
+        let answer = self.make_in(store, &write, input, |_, _| Ok(()))?;
+        step("the change that waited is saved");
+        self.ends_its_row(store, &write, &answer);
+        Ok(())
     }
 }
 

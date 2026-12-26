@@ -23,7 +23,7 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::judge::Why;
+use crate::judge::{Why, named};
 use crate::ledger::More;
 use crate::net::{ByTurns, Computer, Life, Looker, NAMES, Net, What, as_one, folder};
 use crate::steps::{MAIN, OTHER};
@@ -194,6 +194,8 @@ pub struct Row {
     pub id: i64,
     pub state: String,
     pub based_on: u64,
+    /// The records that it replaces, by their names.
+    pub replaces: BTreeSet<String>,
     /// The version it has in the budget.
     version: Option<i64>,
     /// Why it is a conflict.
@@ -225,6 +227,11 @@ impl Row {
 
     pub fn is_left_out(&self) -> bool {
         self.says() == Says::LeftOut
+    }
+
+    /// The budget was already as it would have left it.
+    pub fn had_nothing_to_do(&self) -> bool {
+        self.state == "saved" && self.version.is_none()
     }
 
     /// Whether it is still going to be made.
@@ -274,14 +281,22 @@ impl Knows {
         // It may be hidden from the machine just now.
         let mut knows = read("machine").or_else(|| read("hidden_machine"))?;
         let mut rows = sql
-            .prepare("SELECT key, state, based_on, version, why, id FROM queue")
+            .prepare("SELECT key, state, based_on, version, why, id, touches FROM queue")
             .unwrap();
         let rows = rows.query_map([], |row| {
             let based_on: i64 = row.get(2)?;
             let state = row.get(1)?;
             let based_on = u64::try_from(based_on).unwrap();
             let (version, why) = (row.get(3)?, row.get(4)?);
+            let touches: String = row.get(6)?;
+            let touches: Vec<Vec<Value>> = serde_json::from_str(&touches).unwrap();
+            let replaces = |one: &&Vec<Value>| one.last() == Some(&Value::from("replaces"));
             let row_of_it = Row {
+                replaces: touches
+                    .iter()
+                    .filter(replaces)
+                    .map(|one| named(one))
+                    .collect(),
                 id: row.get(5)?,
                 state,
                 based_on,
@@ -379,6 +394,18 @@ impl Machine {
         let now = self.clock.now();
         let restored = as_one(&life, || kanz_commands::restore(&self.path(), backup, now));
         (!life.is_over()).then(|| restored.map(drop))
+    }
+
+    /// As `kanz promote` does on the files. Whom it has to tell is told once it runs again.
+    pub fn takes_over(&self) {
+        assert!(self.running.is_none());
+        self.looks_at_the_clock();
+        let life = Life::new(self.who, self.folder.path(), &self.clock);
+        as_one(&life, || {
+            let commands = Commands::open(&self.path(), Arc::clone(&self.clock), Limits::default());
+            let commands = commands.unwrap_or_else(|problem| panic!("{}: {problem}", self.name()));
+            commands.take_over(0, "Became the main server").unwrap();
+        });
     }
 
     pub fn name(&self) -> &'static str {

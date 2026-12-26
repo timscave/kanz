@@ -52,8 +52,9 @@ pub use log::{
     Made, first_stamp,
 };
 pub use machine::{
-    BUDGET_FILE, Follows, Here, Last, MACHINE_FILE, Machine, MainServer, Replacement, Standing,
-    coming_file, is_there, new_file, open_here, open_to_replace, remove_whole, take_the_place,
+    BUDGET_FILE, Follows, Here, Last, MACHINE_FILE, Machine, MainServer, OldMain, Replacement,
+    Standing, coming_file, is_there, new_file, open_here, open_to_replace, remove_whole,
+    take_the_place,
 };
 pub use numbers::{Given, Kept, Numbered, Numbers, REAL_NUMBERS_END, Real};
 pub use offline::{OFFLINE_FILE, last_whole, leave_offline, offline_file};
@@ -74,7 +75,7 @@ pub use sending::{ToSend, sending_file, to_send};
 pub use step::at_each_step;
 pub use step::{
     Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_CHOICE, STEPS_OF_A_COPY, STEPS_OF_A_LOSS,
-    STEPS_OF_AN_END, STEPS_OFFLINE, step,
+    STEPS_OF_A_PROMOTION, STEPS_OF_AN_END, STEPS_OFFLINE, step,
 };
 pub use touches::{Does, Subject, Touch, guessed, in_the_numbers_of};
 pub use undo::{How, Outcome};

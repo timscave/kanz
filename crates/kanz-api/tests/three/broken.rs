@@ -310,8 +310,8 @@ fn leaving_out_all_that_the_same_machine_did() {
     is_noticed(Without::InFront, steps, "nothing unseen is replaced");
 }
 
-/// What was on its way to a main server that this machine has left. With `kanz promote` this comes when
-/// that one is lost: #125.
+/// What was on its way to a main server that this machine has left. `kanz promote` makes it too, once that one is
+/// lost.
 #[test]
 fn making_only_what_is_queued_when_a_copy_goes_on_alone() {
     let steps = vec![

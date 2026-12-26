@@ -1737,6 +1737,28 @@ impl Commands {
         }))
     }
 
+    /// Runs something on the budget that a change is made on by a main server where it is `today`. When the change
+    /// is of a month that has not begun there, that is with the interest up to that month (R32), as in
+    /// [`Self::make_in`]. Nothing of it stays, so it runs again when the file was only touched.
+    pub(crate) fn as_it_is_made_on<T>(
+        &self,
+        store: &mut Store,
+        made: Made,
+        today: Date,
+        mut run: impl FnMut(&Store) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
+        if made.on.month() <= today.month() {
+            return self.steadily(store, run);
+        }
+        let now = self.clock.now();
+        self.tries(store, |store| {
+            while let Some(due) = self.interest_due(store, made.on)? {
+                self.add_interest(store, now, &due)?;
+            }
+            run(store)
+        })
+    }
+
     /// Adds the interest of one month to one loan, and says what it did.
     fn add_interest(
         &self,

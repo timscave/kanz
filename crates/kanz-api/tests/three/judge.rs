@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::already::instead;
 use crate::ledger::{Asked, Made, Maker, record, replaced};
 use crate::machine::{Knows, has, log_of};
-use crate::net::folder;
+use crate::net::{MADE_UP, folder};
 use crate::settles::Front;
 use crate::unknown::holds_nothing;
 
@@ -177,6 +177,8 @@ pub struct Ended {
     pub why: Why,
     /// What the refusal said, if it was one.
     code: Option<Code>,
+    /// The network said it in the place of a main server, three times (R17).
+    is_made_up: bool,
     /// The version it was made on.
     based_on: u64,
     made_on: String,
@@ -193,7 +195,7 @@ pub struct Ended {
     others: BTreeSet<Id>,
     made_at: i64,
     /// The day it was at the main server that said so.
-    there: Option<Date>,
+    pub there: Option<Date>,
     /// Whether that one had another version than the one that the change was compared with, before it
     /// answered and after.
     is_at_another_version: bool,
@@ -216,10 +218,14 @@ pub struct Ended {
 /// was set aside, and then its history was replaced.
 pub type End = (String, i64, Why);
 
-fn copied(from: &Path) -> tempfile::TempDir {
+/// Nothing when it cannot be read.
+fn copied(from: &Path) -> Option<tempfile::TempDir> {
     let folder = folder();
-    kanz_store::copy_file(from, &folder.path().join("kanz.db")).unwrap();
-    folder
+    let copied = kanz_store::copy_file(from, &folder.path().join("kanz.db"));
+    if copied.is_err() {
+        holds_nothing("the budget that a change was compared with cannot be read any more");
+    }
+    copied.ok().map(|()| folder)
 }
 
 /// The numbers that a budget has for the temporary ones that are not in it. What each was given for is in
@@ -432,6 +438,9 @@ impl Ended {
                     key,
                     who,
                     why,
+                    is_made_up: refused
+                        .as_ref()
+                        .is_some_and(|problem| problem.message.contains(MADE_UP)),
                     code: refused.map(|problem| problem.code),
                     based_on: u64::try_from(based_on).unwrap(),
                     made_on: row.get(4)?,
@@ -451,12 +460,16 @@ impl Ended {
                 touches,
             ))
         });
+        let is_copy = Knows::read(&from.join("queue.db")).is_some_and(|knows| knows.is_copy());
         let mut new = Vec::new();
         for (id, one, touches) in rows.unwrap().map(Result::unwrap) {
-            if is_it((one.key.clone(), id, one.why)) {
+            if is_it((one.key.clone(), id, one.why))
+                && let Some(budget) = copied(&from.join(file))
+            {
                 let one = Self {
-                    budget: copied(&from.join(file)),
-                    is_on_an_older_file: version_of(from) < one.based_on,
+                    budget,
+                    // Once it follows nobody, what it has is the budget, and nothing more comes.
+                    is_on_an_older_file: is_copy && version_of(from) < one.based_on,
                     ..one
                 };
                 new.push(one.in_its_numbers(touches, &sql));
@@ -511,6 +524,7 @@ impl Ended {
             holds_nothing("a main server had another version by the time that it was looked at");
             return None;
         }
+        let budget = copied(&from.join("kanz.db"))?;
         Some(Self {
             key: body["idempotency_key"]
                 .as_str()
@@ -522,6 +536,7 @@ impl Ended {
                 _ => Why::Refused,
             },
             code: Some(code),
+            is_made_up: false,
             based_on,
             made_on: body["made_on"].as_str().unwrap_or_default().to_owned(),
             input: body.clone(),
@@ -537,7 +552,7 @@ impl Ended {
             is_about_nothing: false,
             waits_for_nothing: Vec::new(),
             is_about_what_waits: false,
-            budget: copied(&from.join("kanz.db")),
+            budget,
         })
     }
 
@@ -556,6 +571,7 @@ impl Ended {
                 _ => Why::Refused,
             },
             code: Some(code),
+            is_made_up: false,
             based_on: 0,
             made_on: now.today.to_string(),
             input: Value::Null,
@@ -578,8 +594,13 @@ impl Ended {
     /// Whether it was made on a day that has not come yet at the main server, or before the budget began. Two
     /// days apart are no wonder.
     fn is_of_a_wrong_day(&self) -> bool {
-        let made_on: Option<Date> = self.made_on.parse().ok();
-        let (Some(there), Some(made_on)) = (self.there, made_on) else {
+        self.there
+            .is_some_and(|there| self.is_of_a_wrong_day_at(there))
+    }
+
+    /// The same for a machine that has this day.
+    pub fn is_of_a_wrong_day_at(&self, there: Date) -> bool {
+        let Ok(made_on) = self.made_on.parse::<Date>() else {
             return false;
         };
         let sql = open_reader(&self.budget.path().join("kanz.db")).unwrap();
@@ -733,10 +754,27 @@ impl Ended {
                     }
                     _ => false,
                 };
+                // An undo takes with it what was done later to what it takes back, whatever that was (R24).
+                let takes_all = self.input["choice"] == json!("undo_later");
+                let all: Vec<_> = self.replaces.union(&now).collect();
+                let goes_with_it = |row: &LoggedRow| {
+                    let is_there = |id: Id| {
+                        let of = |word| all.contains(&&format!("{} {id}", json!(word)));
+                        of(Entity::Group) || of(Entity::Category) || of(Entity::Account)
+                    };
+                    let sides = row.before.iter().chain(&row.after);
+                    let sides = sides.map(|side| serde_json::from_str(side.get()).unwrap());
+                    let mut about = sides.flat_map(|side: Value| {
+                        ["group", "category", "account"].map(|field| side[field].as_i64())
+                    });
+                    takes_all && about.any(|id| id.is_some_and(is_there))
+                };
                 let is_it = |(one, row): (&Logged, &LoggedRow)| {
                     let name = name_of(row);
+                    // The change that covers it may have done more by then than its maker had seen (R24).
+                    let is_known = self.replaces.contains(&name) && is_covered(one, &name);
                     let is_its = self.replaces.contains(&name) || now.contains(&name);
-                    (is_its && !is_covered(one, &name)) || is_in_it(row)
+                    (is_its && !is_known) || is_in_it(row) || goes_with_it(row)
                 };
                 let is_true = rows.any(is_it);
                 (!is_true).then(|| {
@@ -746,6 +784,10 @@ impl Ended {
                         self.based_on, self.replaces
                     )
                 })
+            }
+            Why::Refused if self.is_made_up => {
+                holds_nothing("the network refused a change in the place of its main server");
+                None
             }
             Why::Refused if self.is_of_a_wrong_day() => {
                 holds_nothing("a change of a wrong day was refused");
@@ -781,7 +823,7 @@ fn name_of_a_change(change: &Change) -> String {
 }
 
 /// A record as `touches` has it.
-fn named(touch: &[Value]) -> String {
+pub fn named(touch: &[Value]) -> String {
     match touch {
         [entity, category, month, _] => format!("{entity} {category} {month}"),
         [entity, record, ..] => format!("{entity} {record}"),
@@ -791,7 +833,10 @@ fn named(touch: &[Value]) -> String {
 
 /// The same for a row of the log.
 fn name_of(row: &LoggedRow) -> String {
-    let (entity, id, assigned) = record(row);
+    name_of_record(&record(row))
+}
+
+pub fn name_of_record((entity, id, assigned): &(Entity, Id, String)) -> String {
     let word = json!(entity);
     match entity {
         Entity::Assignment => format!("{word} {assigned}"),

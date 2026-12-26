@@ -42,8 +42,11 @@ CREATE TABLE queue (
     ended INTEGER
 ) STRICT;
 
--- Few of them wait, and every start asks which.
+-- The queue never gets smaller, and few of its rows wait, are a conflict or have no version. Every state
+-- that is shown counts them, and every start asks which.
 CREATE INDEX queue_waiting ON queue (position) WHERE state IN ('queued', 'sent');
+CREATE INDEX queue_conflicts ON queue (position) WHERE state = 'conflict';
+CREATE INDEX queue_without_a_version ON queue (position) WHERE version IS NULL;
 CREATE INDEX queue_of_a_connection ON queue (connection_id, made_at) WHERE connection_id IS NOT NULL;
 
 -- Every temporary number that was given for a change, and the real one once it is known.

@@ -231,6 +231,12 @@ const ROW: &str =
     "SELECT id, key, format, operation, input, request, reason, made_at, made_on, door,
      based_on, did, effect, touches, state, version, problem FROM queue";
 
+// Each has an index of its own in `0003_queue.sql`, with the same condition.
+const WAIT: &str = "WHERE state IN ('queued', 'sent') ORDER BY position";
+const HOW_MANY: &str = "SELECT (SELECT count(*) FROM queue WHERE state IN ('queued', 'sent')),
+     (SELECT count(*) FROM queue WHERE state = 'conflict')";
+const WITHOUT_A_VERSION: &str = "SELECT key FROM queue WHERE version IS NULL ORDER BY position";
+
 fn read_row(row: &Row<'_>) -> rusqlite::Result<QueueRow> {
     // Never with what is in it.
     let unreadable = |index| {
@@ -325,9 +331,8 @@ impl Machine {
     /// What still has to get to the main server, in its order.
     pub fn waiting(&self) -> Result<Vec<QueueRow>> {
         self.with(|sql| {
-            let rest = "WHERE state IN ('queued', 'sent') ORDER BY position";
             Ok(sql
-                .prepare_cached(&format!("{ROW} {rest}"))?
+                .prepare_cached(&format!("{ROW} {WAIT}"))?
                 .query_map([], read_row)?
                 .collect::<Result<_, _>>()?)
         })
@@ -340,9 +345,7 @@ impl Machine {
 
     pub fn how_many_wait(&self) -> Result<Waiting> {
         self.with(|sql| {
-            let says = "SELECT count(*) FILTER (WHERE state IN ('queued', 'sent')),
-                 count(*) FILTER (WHERE state = 'conflict') FROM queue";
-            Ok(sql.prepare_cached(says)?.query_row([], |row| {
+            Ok(sql.prepare_cached(HOW_MANY)?.query_row([], |row| {
                 Ok(Waiting {
                     queued: row.get(0)?,
                     conflicts: row.get(1)?,
@@ -459,9 +462,8 @@ impl Machine {
     /// The keys of every row that `kanz.db` may have by now: at a start each is looked for there (R14).
     pub fn keys_without_a_version(&self) -> Result<Vec<String>> {
         self.with(|sql| {
-            let says = "SELECT key FROM queue WHERE version IS NULL ORDER BY position";
             Ok(sql
-                .prepare(says)?
+                .prepare(WITHOUT_A_VERSION)?
                 .query_map([], |row| row.get(0))?
                 .collect::<Result<_, _>>()?)
         })
@@ -484,4 +486,39 @@ pub(crate) fn empty(sql: &Connection) -> Result<()> {
     sql.execute("DELETE FROM queue", [])?;
     sql.execute("DELETE FROM numbers", [])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rows are never deleted once they were saved. What is asked with every change and every state that
+    /// is shown reads those that wait, and none of the rest.
+    #[test]
+    fn nothing_reads_the_whole_queue() {
+        let folder = tempfile::tempdir().unwrap();
+        let budget = folder.path().join("kanz.db");
+        drop(crate::open_here(&budget, "2026-12-15").unwrap());
+        let sql = Connection::open(folder.path().join(crate::MACHINE_FILE)).unwrap();
+        for (says, indexes) in [
+            (format!("{ROW} {WAIT}"), vec!["queue_waiting"]),
+            (
+                HOW_MANY.to_owned(),
+                vec!["queue_waiting", "queue_conflicts"],
+            ),
+            (
+                WITHOUT_A_VERSION.to_owned(),
+                vec!["queue_without_a_version"],
+            ),
+        ] {
+            let mut plan = sql.prepare(&format!("EXPLAIN QUERY PLAN {says}")).unwrap();
+            let plan = plan.query_map([], |row| row.get("detail")).unwrap();
+            let plan: Vec<String> = plan.map(Result::unwrap).collect();
+            let reads: Vec<_> = plan.iter().filter(|one| one.contains(" queue")).collect();
+            assert_eq!(reads.len(), indexes.len(), "{plan:?}");
+            for (one, index) in reads.iter().zip(indexes) {
+                assert!(one.contains(index), "{one}");
+            }
+        }
+    }
 }

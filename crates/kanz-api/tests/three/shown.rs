@@ -16,10 +16,18 @@ use crate::unknown::holds_nothing;
 /// the file, and none of them takes that long.
 const SOON: Duration = Duration::from_secs(5);
 
-/// An `offline.db` has all that waits, but for what has nothing left to do there. Says what is wrong.
-pub fn lacks_nothing(folder: &Path, who: usize, look: &Look, asked: &[Asked]) -> Option<String> {
+/// An `offline.db` has all that waits, but for what has nothing left to do there. Says what is wrong. `over` are
+/// the keys in `kanz.db`: a row can say so a moment later (R14).
+pub fn lacks_nothing(
+    folder: &Path,
+    who: usize,
+    look: &Look,
+    over: &BTreeSet<String>,
+    asked: &[Asked],
+) -> Option<String> {
     let more = &look.more;
     let mut left: BTreeSet<_> = more.waited.difference(&more.keys).collect();
+    left.retain(|key| !over.contains(*key));
     if left.is_empty() {
         return None;
     }
@@ -51,16 +59,21 @@ pub struct Lacks(Option<(BTreeSet<String>, Instant)>);
 
 impl Lacks {
     /// The same for a look at `kanz.db`, on a copy that is alone since then. Says what is wrong.
-    pub fn is_too_long(&mut self, since: Option<Instant>, look: &Look) -> Option<String> {
-        let waits = &look.more.waited;
+    pub fn is_too_long(
+        &mut self,
+        since: Option<Instant>,
+        look: &Look,
+        over: &BTreeSet<String>,
+    ) -> Option<String> {
+        let waits: BTreeSet<_> = look.more.waited.difference(over).cloned().collect();
         let Some(since) = since.filter(|_| !waits.is_empty()) else {
             self.0 = None;
             return None;
         };
         let before = self.0.take().filter(|(_, at)| *at >= since);
         let (keys, at) = match before {
-            Some((keys, at)) => (keys.intersection(waits).cloned().collect(), at),
-            None => (waits.clone(), Instant::now()),
+            Some((keys, at)) => (keys.intersection(&waits).cloned().collect(), at),
+            None => (waits, Instant::now()),
         };
         let is_wrong = !keys.is_empty() && at.elapsed() > SOON;
         let what = is_wrong.then(|| format!("{keys:?} wait since {:?}", at.elapsed()));

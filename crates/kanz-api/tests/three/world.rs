@@ -820,14 +820,15 @@ impl World {
             self.machines[on].folder.path(),
             self.looks[on].last().unwrap(),
         );
+        let over = self.machines[on].keys();
         let wrong = match is_of_an_offline_file {
             true => {
                 self.lacks[on] = Lacks::default();
-                lacks_nothing(folder, on, look, &self.ledger.asked)
+                lacks_nothing(folder, on, look, &over, &self.ledger.asked)
             }
             false => {
                 let since = self.net.is_alone_since(on);
-                self.lacks[on].is_too_long(since, look)
+                self.lacks[on].is_too_long(since, look, &over)
             }
         };
         let Some(wrong) = wrong else { return };

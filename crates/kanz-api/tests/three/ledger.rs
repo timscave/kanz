@@ -848,9 +848,16 @@ impl Asked {
             // Whoever waited was told all that it did.
             (false, ..) if self.waited() => return Ok(()),
             // They saw another history, and its versions say nothing about this one.
-            (false, ..) if seen != self.look.from() => return Ok(()),
+            (false, ..) if seen != self.look.from() => {
+                holds_nothing("what its maker had not seen, since they saw another history");
+                return Ok(());
+            }
             (false, Some(row), _) => row.based_on,
-            (false, None, _) if went || self.was_in_no_queue() => return Ok(()),
+            (false, None, _) if self.was_in_no_queue() => return Ok(()),
+            (false, None, _) if went => {
+                holds_nothing("what its maker had not seen, since its row went with a budget");
+                return Ok(());
+            }
             (false, None, _) => {
                 let what = format!("no row for {self}");
                 return Err(Failure::of("the test knows what it was made on", what));
@@ -999,7 +1006,10 @@ impl Asked {
             // Whoever chose it later knew what was left out by then.
             Some(front) => front.has_seen(log),
             // They saw another history, and its versions say nothing about this one.
-            None if self.screen.has_seen(log) != self.screen.from() => return Ok(()),
+            None if self.screen.has_seen(log) != self.screen.from() => {
+                holds_nothing("what was left out, since its maker saw another history");
+                return Ok(());
+            }
             // One that was in no queue did not wait: see `is_noted`.
             None => match made_on {
                 Some(made_on) => made_on,

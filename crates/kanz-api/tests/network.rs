@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use common::over::SetsAtTheEnd;
 use common::{Server, TOKEN, device, last_answer, request};
 use jiff::tz::TimeZone;
 use kanz_commands::{Clock, Commands, Limits, new_device_token, new_token, sample, token_hash};
@@ -995,6 +996,7 @@ fn a_flood_of_wrong_tokens_does_not_slow_a_device_at_the_same_address() {
     let wrong = new_device_token();
     let refused = AtomicU32::new(0);
     thread::scope(|scope| {
+        let end = SetsAtTheEnd(&over);
         for _ in 0..12 {
             scope.spawn(|| {
                 while !over.load(Ordering::Relaxed) {
@@ -1014,7 +1016,7 @@ fn a_flood_of_wrong_tokens_does_not_slow_a_device_at_the_same_address() {
             assert_eq!(Open(server.connect(from, network)).ask(&get), Some(200));
             assert!(asked.elapsed() < SECOND, "{:?}", asked.elapsed());
         }
-        over.store(true, Ordering::Relaxed);
+        drop(end);
         drop(silent);
     });
     // Each of the twelve waited, so there were few. Without the wait it is thousands.

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::alone::{goes_away, queues};
 use crate::cuts::asked_for;
+use crate::over::SetsAtTheEnd;
 use crate::pc::{Pc, until};
 use crate::writing::{ASSIGN, two, with_key};
 
@@ -228,11 +229,12 @@ fn a_write_while_it_joins_is_kept_or_refused() {
         (saved, refused)
     };
     let (saved, refused, answer) = thread::scope(|scope| {
+        let end = SetsAtTheEnd(&is_over);
         let writers: Vec<_> = (0..4).map(|who| scope.spawn(move || write(who))).collect();
         until("somebody wrote", || copy.version() > 10);
         let answer = copy.connect_with(&file, true);
         thread::sleep(Duration::from_millis(50));
-        is_over.store(true, Ordering::Relaxed);
+        drop(end);
         let (mut saved, mut refused) = (Vec::new(), Vec::new());
         for one in writers {
             let (its_saved, its_refused) = one.join().unwrap();

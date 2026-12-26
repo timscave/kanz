@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use common::over::SetsAtTheEnd;
 use common::{Server, TOKEN, device, request};
 use flate2::read::GzDecoder;
 use jiff::tz::TimeZone;
@@ -987,6 +988,7 @@ fn no_write_waits_until_the_file_is_made() {
     let mine = tempfile::tempdir().unwrap();
     let over = AtomicBool::new(false);
     let slowest = thread::scope(|scope| {
+        let end = SetsAtTheEnd(&over);
         let writes = scope.spawn(|| {
             let mut slowest = Duration::ZERO;
             while !over.load(Ordering::Relaxed) {
@@ -1003,7 +1005,7 @@ fn no_write_waits_until_the_file_is_made() {
             assert_eq!(store.budget().version, version);
             assert_eq!(store.check().unwrap().problems, Vec::<String>::new());
         }
-        over.store(true, Ordering::Relaxed);
+        drop(end);
         writes.join().unwrap()
     });
     // Far more than a disk takes, and far less than a lock that is waited for.
@@ -1082,6 +1084,7 @@ fn one_device_cannot_keep_the_places_of_the_logs() {
     let over = AtomicBool::new(false);
     let read = AtomicU32::new(0);
     let mut waited = thread::scope(|scope| {
+        let _end = SetsAtTheEnd(&over);
         for _ in 0..8 {
             scope.spawn(|| {
                 let is_over = || over.load(Ordering::Relaxed);
@@ -1095,9 +1098,7 @@ fn one_device_cannot_keep_the_places_of_the_logs() {
             });
         }
         let in_time = (1..=20).map(waits).take_while(|took| *took <= patience);
-        let waited: Vec<_> = in_time.collect();
-        over.store(true, Ordering::Relaxed);
-        waited
+        in_time.collect::<Vec<_>>()
     });
     assert_eq!(waited.len(), 20, "one waits too long, after {waited:?}");
     waited.sort();

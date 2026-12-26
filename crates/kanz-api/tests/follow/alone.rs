@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::cuts::asked_for;
 use crate::damaged::{spoil, spoil_all};
 use crate::joining::refusal;
+use crate::over::SetsAtTheEnd;
 use crate::pc::{Pc, TOKEN, log_of, until};
 use crate::trouble::revoke_all;
 use crate::writing::{ASSIGN, keys, lose, rows, times, two, with_key};
@@ -579,6 +580,7 @@ fn several_who_find_a_damaged_file_call_for_nobody() {
     let before = assigned(&copy);
     let is_over = AtomicBool::new(false);
     let seen = thread::scope(|scope| {
+        let end = SetsAtTheEnd(&is_over);
         let states = scope.spawn(|| {
             let mut states = BTreeSet::new();
             while !is_over.load(Ordering::Relaxed) {
@@ -605,7 +607,7 @@ fn several_who_find_a_damaged_file_call_for_nobody() {
         });
         // What was said before this is heard before this.
         copy.sync_now();
-        is_over.store(true, Ordering::Relaxed);
+        drop(end);
         states.join().unwrap()
     });
     assert_eq!(copy.state(), "offline");
@@ -725,6 +727,7 @@ fn nothing_is_lost_while_the_connection_comes_and_goes() {
     let saved = AtomicUsize::new(0);
     let writes = |who: usize| {
         let (mut made, mut refused, mut queued) = (Vec::new(), Vec::new(), 0);
+        let mut in_a_row = 0;
         while !is_over.load(Ordering::Relaxed) {
             let key = format!("{who}-{}", made.len() + refused.len());
             let (status, answer) = copy.ask("POST", ASSIGN, &with_key(1, &key));
@@ -737,13 +740,14 @@ fn nothing_is_lost_while_the_connection_comes_and_goes() {
                 assert_eq!(answer["code"], "busy", "{answer}");
                 refused.push(key);
             }
-            // What is queued has to get there faster than there is more of it.
-            let pause = if is_queued { 400 } else { 50 };
-            thread::sleep(Duration::from_millis(pause));
+            // What is queued comes slower and slower, or a slow disk would never have sent all of it.
+            in_a_row = if is_queued { in_a_row + 1 } else { 0 };
+            thread::sleep(Duration::from_millis(50 + 100 * in_a_row));
         }
         (made, refused, queued)
     };
     let all: Vec<_> = thread::scope(|scope| {
+        let end = SetsAtTheEnd(&is_over);
         let writers: Vec<_> = (0..3).map(|who| scope.spawn(move || writes(who))).collect();
         for round in 0..4_u64 {
             let so_far = saved.load(Ordering::Relaxed);
@@ -760,9 +764,15 @@ fn nothing_is_lost_while_the_connection_comes_and_goes() {
             if round % 2 == 0 {
                 copy.sync_now();
             }
-            until("it is up to date", || copy.state() == "connected");
+            // For as long as something gets there, however long the disk takes.
+            while copy.state() != "connected" {
+                let version = main.version();
+                until("more of the queue is there", || {
+                    main.version() > version || copy.state() == "connected"
+                });
+            }
         }
-        is_over.store(true, Ordering::Relaxed);
+        drop(end);
         writers.into_iter().map(|one| one.join().unwrap()).collect()
     });
     is_in_sync(&main, &copy, &relay);

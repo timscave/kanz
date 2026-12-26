@@ -365,7 +365,9 @@ fn a_swap_waits_for_the_write_before_it_and_no_read_waits() {
         // One that is given up while it waits changes nothing, and lets go of the writes.
         let api = server.api.clone();
         let next = Arc::clone(&two);
-        let given_up = server.runtime.spawn(async move { api.swap(next).await });
+        let given_up = server
+            .runtime
+            .spawn(async move { api.swap(|_| Ok(next)).await });
         thread::sleep(Duration::from_millis(100));
         given_up.abort();
         assert!(
@@ -378,7 +380,7 @@ fn a_swap_waits_for_the_write_before_it_and_no_read_waits() {
 
         let (api, next, told) = (server.api.clone(), Arc::clone(&two), Arc::clone(&swapped));
         let swap = server.runtime.spawn(async move {
-            api.swap(next).await.unwrap();
+            api.swap(|_| Ok(next)).await.unwrap();
             told.store(true, Ordering::Relaxed);
         });
         thread::sleep(Duration::from_millis(100));
@@ -410,7 +412,7 @@ fn swap_beside(server: &Server, next: &Arc<Commands>) -> (JoinHandle<()>, Arc<At
     let returned = Arc::new(AtomicBool::new(false));
     let (api, next, told) = (server.api.clone(), Arc::clone(next), Arc::clone(&returned));
     let swap = server.runtime.spawn(async move {
-        api.swap(next).await.unwrap();
+        api.swap(|_| Ok(next)).await.unwrap();
         told.store(true, Ordering::Relaxed);
     });
     (swap, returned)
@@ -487,7 +489,8 @@ async fn the_daily_work_is_done_for_the_new_file_too() {
     assert!(backup(&one).exists());
 
     // It is the same day, and the work of the first file is done.
-    api.swap(Arc::new(small(&two))).await.unwrap();
+    let next = Arc::new(small(&two));
+    api.swap(|_| Ok(next)).await.unwrap();
     a_while().await;
     assert!(backup(&two).exists());
     serving.abort();
@@ -515,7 +518,7 @@ fn slow(
     let api = server.api.clone();
     let next = Arc::clone(next);
     server.runtime.block_on(async move {
-        let swap = api.swap(next);
+        let swap = api.swap(|_| Ok(next));
         tokio::time::timeout(Duration::from_secs(10), swap)
             .await
             .expect("the swap waits for a body")

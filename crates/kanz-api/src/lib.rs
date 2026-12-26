@@ -152,12 +152,14 @@ impl Api {
         }
     }
 
-    /// Serves another budget file from now on, while clients go on asking.
+    /// Serves another budget file from now on, while clients go on asking. A copy does it by itself when
+    /// its main server is away, and when it is back.
     ///
-    /// - Open `next` first. It must be another file than the one that is served.
-    /// - The writes that run end on the old file, and those that come meanwhile wait and go to
-    ///   `next`. There a write is refused with `stale` when `next` is of another history than it was
-    ///   made for. A read goes on with the file it began with.
+    /// - The writes that run end on the old file. Then `make` gets that one and gives the next, which
+    ///   must be another file. So it may be made of what those writes left.
+    /// - The writes that come meanwhile wait and go to the new file. There a write is refused with
+    ///   `stale` when that is of another history than it was made for. A read goes on with the file it
+    ///   began with.
     /// - Every client that follows is told to load the budget again, and gets nothing of the old
     ///   file after that.
     /// - It returns when nobody uses the old file any more and it is closed, unless the caller kept
@@ -166,8 +168,12 @@ impl Api {
     ///   true when it is given up before the change. Given up after, the change stays.
     ///
     /// Never wait for it inside a request: it waits for the requests on the old file to end.
-    pub async fn swap(&self, next: Arc<Commands>) -> Result<(), Problem> {
-        self.state.host.file.swap(next).await
+    pub async fn swap(
+        &self,
+        make: impl FnOnce(&Arc<Commands>) -> Result<Arc<Commands>, Problem> + Send + 'static,
+    ) -> Result<(), Problem> {
+        let file = &self.state.host.file;
+        file.swap(|current| make(current).map(Some)).await
     }
 
     /// Has another file take the very place of the budget here, while clients go on asking (R4 in

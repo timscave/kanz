@@ -428,10 +428,10 @@ impl Commands {
         Ok(opened)
     }
 
-    /// What it takes to open the budget here once more.
+    /// What it takes to open the budget here once more. An `offline.db` is made of it again (R2).
     pub fn to_open_again(&self) -> Again {
         Again {
-            path: self.path.clone(),
+            path: self.confirmed().path.clone(),
             clock: Arc::clone(&self.clock),
             limits: self.limits(),
         }

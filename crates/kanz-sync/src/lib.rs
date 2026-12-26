@@ -37,8 +37,9 @@ use sending::Writer;
 
 /// The server whose budget follows another one. A clone is of the same.
 pub trait Server: Clone + Send + Sync + 'static {
-    /// Runs something on the budget that is served. The budget is let go of when that is over, whether
-    /// or not anybody waits for this: [`Self::replace`] waits until nobody has it.
+    /// Runs something on the budget as the main server has it, `kanz.db`, whichever file is served. The
+    /// budget is let go of when that is over, whether or not anybody waits for this: [`Self::replace`]
+    /// waits until nobody has it.
     fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
@@ -50,6 +51,20 @@ pub trait Server: Clone + Send + Sync + 'static {
         &self,
         work: impl FnOnce(Commands) -> (T, Result<Commands, Box<Unopened>>) + Send + 'static,
     ) -> impl Future<Output = Result<T, Problem>> + Send;
+
+    /// Serves an `offline.db` from now on: the budget with all that is in the queue made on it (R2, R46).
+    /// Nothing is done where one is served that has it all.
+    fn go_offline(&self) -> impl Future<Output = Result<(), Problem>> + Send;
+
+    /// The same when something waits that the file does not have which is served, as when there was no
+    /// room for it.
+    fn show_what_waits(&self) -> impl Future<Output = Result<(), Problem>> + Send;
+
+    /// Serves the budget as the main server has it again, unless something waits (R48).
+    fn come_back(&self) -> impl Future<Output = Result<(), Problem>> + Send;
+
+    /// Whether an `offline.db` is served.
+    fn is_offline(&self) -> bool;
 
     /// The clock of the budget, also while none is served.
     fn clock(&self) -> &Clock;
@@ -150,6 +165,12 @@ impl<S: Server> Following<S> {
                 self.done(answered.await.map_err(|_| stopped())??).await
             }
         }
+    }
+
+    /// Whether the first try after the start is not over. A write waits for it, since the main server may be
+    /// there.
+    pub fn is_first_try(&self) -> bool {
+        self.seen.borrow().is_first
     }
 
     /// Hands a write of a copy to the main server, and says what came of it. `found` is its row, when it

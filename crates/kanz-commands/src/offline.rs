@@ -20,7 +20,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::commands::{Caller, Way, Worked, Write, held, to_value};
-use crate::error::not_queued;
+use crate::error::{not_changed, not_queued};
 use crate::numbers::{renumber, temporary_numbers};
 use crate::queue::{as_json, is_of_the_machine, no_main_server, unreadable};
 use crate::{Answered, Commands, Envelope, Now, Operation, problem};
@@ -155,9 +155,22 @@ impl Commands {
         }
     }
 
+    /// Whether something waits for the main server, so that the budget to be shown is an `offline.db`.
+    pub fn has_what_waits(&self) -> Result<bool, Problem> {
+        if !self.is_copy() || !self.confirmed().has_a_budget() {
+            return Ok(false);
+        }
+        let waiting = held(&self.machine).how_many_wait().map_err(problem)?;
+        Ok(waiting.queued > 0)
+    }
+
     /// Makes `offline.db` of the budget here and of all that waits, in its order (R2, R46). It is what is
     /// served from then on, until [`Self::leave_offline`]. Nobody may have an older one.
     pub fn go_offline(self: &Arc<Self>) -> Result<Self, Problem> {
+        self.make_offline().map_err(not_changed)
+    }
+
+    fn make_offline(self: &Arc<Self>) -> Result<Self, Problem> {
         self.needs_a_budget()?;
         // The log writes nothing meanwhile, and nobody joins or leaves.
         let store = held(&self.store);

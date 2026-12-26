@@ -45,6 +45,7 @@ first change.**
 | `KANZ_REAL_SYSTEMD=1 cargo test -p kanz --test service` | The tests of `kanz service` with your own systemd, under names of their own |
 | `scripts/service-smoke.sh [binary]` | The service on a computer that starts again with nobody signed in, in a container (needs docker) |
 | `scripts/between-versions.sh` | A copy and its main server with two versions of Kanz: the last release that can sync, or develop before this branch, and this one |
+| `scripts/two-machines.sh <main> <copy> [case]` | Syncing on two real computers, over ssh, with the sample budget in a folder of its own. It needs `cargo build --release -p kanz -p kanz-relay` first |
 | `cargo run -p kanz-relay -- 127.0.0.1:4777 100.64.0.10:4765` | A bad network between a copy and its main server, for trying: it cuts, waits and is silent. `crates/kanz-relay/src/main.rs` has its lines |
 | `KANZ_REQUIRE_TIME_BUDGETS=1 cargo test --workspace --release --test timing` | The strict time budgets |
 | `KANZ_LONG=1 cargo test -p kanz-api --test three -- --nocapture` | 10 000 random runs of a main server and its copies in place of 200, and of one copy in place of 100. `KANZ_SEED=17` goes through one and says all that happens in it; `crates/kanz-api/tests/three/main.rs` has the other variables |

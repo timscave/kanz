@@ -439,6 +439,31 @@ fn undo_and_redo_work_on_what_is_queued() {
     two.are_the_same();
 }
 
+/// What was last done with a change says whether the main server has it, also for one that it had before.
+#[test]
+fn history_says_which_changes_are_queued() {
+    let mut two = Two::new();
+    let old = two.there("assign", json!({"category": "Fuel", "add": 1}));
+    two.bring();
+    let queued = |two: &Two| {
+        let list = two.makes("list_changes", json!({}));
+        let all = list["changes"].as_array().unwrap().clone();
+        let queued = all.into_iter().filter(|one| one["queued"] == true);
+        queued.map(|one| one["id"].clone()).collect::<Vec<_>>()
+    };
+    two.away();
+    assert!(queued(&two).is_empty());
+    let new = two.makes("assign", json!({"category": "Groceries", "add": 1}));
+    assert_eq!(queued(&two), [new["change"].clone()]);
+    two.makes("undo", json!({"change": old["change"]}));
+    assert_eq!(queued(&two), [new["change"].clone(), old["change"].clone()]);
+    let detail = two.makes("get_change", json!({"change": old["change"]}));
+    assert_eq!(detail["change"]["queued"], true);
+    two.sends_all();
+    two.back();
+    assert!(queued(&two).is_empty());
+}
+
 /// R5: a backup has only its day for a name.
 #[test]
 fn a_backup_and_a_check_are_of_the_budget_of_the_main_server() {

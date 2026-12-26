@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -15,7 +15,7 @@ use kanz_api::ForDevices;
 use kanz_sync::states::{Event, State};
 use kanz_sync::{Address, Around, Connects, Stream};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, DuplexStream, duplex, split};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until};
 
@@ -116,9 +116,18 @@ struct Inner {
     connections: u32,
 }
 
+/// More than any run has to do. The clock stands still while somebody works, so one that goes round and
+/// round would never come to the end of any time.
+const MOST: u32 = 60_000;
+
 pub struct Net {
     began: Instant,
     inner: Mutex<Inner>,
+    /// How often a machine worked on its files or asked for something.
+    works: AtomicU32,
+    too_much: Notify,
+    /// Whether each note is printed at once.
+    is_told: bool,
 }
 
 /// What a run has reached.
@@ -178,6 +187,9 @@ impl Net {
         };
         Arc::new(Self {
             began: Instant::now(),
+            works: AtomicU32::new(0),
+            too_much: Notify::new(),
+            is_told: std::env::var_os("KANZ_SEED").is_some(),
             inner: Mutex::new(Inner {
                 lines: (0..MACHINES).map(|_| line()).collect(),
                 ..Inner::default()
@@ -189,6 +201,17 @@ impl Net {
         self.inner.lock().unwrap()
     }
 
+    fn works(&self) {
+        if self.works.fetch_add(1, Ordering::Relaxed) == MOST {
+            self.too_much.notify_one();
+        }
+    }
+
+    /// Ends when the machines have done more than any run needs.
+    pub async fn is_too_much(&self) {
+        self.too_much.notified().await;
+    }
+
     pub fn elapsed(&self) -> Duration {
         self.began.elapsed()
     }
@@ -196,9 +219,11 @@ impl Net {
     /// Notes what happened. Two runs of one seed have the same notes, so nothing random is in them.
     pub fn note(&self, what: impl AsRef<str>) {
         let at = self.elapsed().as_millis();
-        self.inner()
-            .trace
-            .push(format!("{at:>8} {}", what.as_ref()));
+        let line = format!("{at:>8} {}", what.as_ref());
+        if self.is_told {
+            println!("{line}");
+        }
+        self.inner().trace.push(line);
     }
 
     pub fn trace(&self) -> Vec<String> {
@@ -217,6 +242,17 @@ impl Net {
 
     pub fn is_at(&self, life: &Arc<Life>, door: ForDevices) {
         self.inner().here.insert(life.who, (Arc::clone(life), door));
+    }
+
+    /// The run is over. The machines have the network and it has them, so nobody would let go.
+    pub fn is_over(&self) {
+        let mut inner = self.inner();
+        let (here, killed) = (
+            std::mem::take(&mut inner.here),
+            std::mem::take(&mut inner.killed),
+        );
+        drop(inner);
+        drop((here, killed));
     }
 
     pub fn is_gone(&self, who: usize) {
@@ -565,6 +601,7 @@ impl Around for Computer {
     }
 
     fn works_here(&self, work: &mut dyn FnMut()) -> bool {
+        self.net.works();
         as_one(&self.life, work);
         true
     }

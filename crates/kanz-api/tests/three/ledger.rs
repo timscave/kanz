@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use kanz_core::{Entity, Id};
 use kanz_ops::Code;
-use kanz_store::{Logged, Touch};
+use kanz_store::{ApplicationKind, Logged, Touch};
 use serde_json::Value;
 
 use crate::machine::Answer;
@@ -37,6 +37,18 @@ pub enum Told {
 }
 
 impl Told {
+    /// Whether it says what became of the change. A machine that cannot answer just now says nothing of
+    /// a change that was asked for before.
+    fn says_it(&self) -> bool {
+        let of_the_machine = |code: &Code| {
+            matches!(
+                code,
+                Code::Internal | Code::DiskFull | Code::NoBudget | Code::Busy
+            )
+        };
+        !matches!(self, Self::Refused(code, _) if of_the_machine(code))
+    }
+
     pub fn by(answer: Option<&Answer>) -> Self {
         let Some(answer) = answer else {
             return Self::Nothing;
@@ -113,12 +125,23 @@ fn replaced(one: &Logged) -> BTreeSet<(Entity, Id, String)> {
     });
     let sets = one.change.operation == "assign"
         && (!input["amount"].is_null() || !input["like"].is_null());
-    let of_an_undo = one.kind != kanz_store::ApplicationKind::Do;
+    let of_an_undo = one.kind != ApplicationKind::Do;
     let is_replaced = |row: &&kanz_store::LoggedRow| match row.entity {
         Entity::Assignment => sets || of_an_undo,
         _ => row.before.is_some(),
     };
     one.rows.iter().filter(is_replaced).map(record).collect()
+}
+
+/// All that one write did. An undo that takes the later changes with it is several applications, and
+/// the last one has the key.
+fn whole<'a>(log: &'a [Logged], made: &Logged) -> &'a [Logged] {
+    let end = log.partition_point(|one| one.version <= made.version);
+    let is_part = |one: &&Logged| {
+        one.key.is_none() && one.kind != ApplicationKind::Do && !one.change.automatic
+    };
+    let more = log[..end - 1].iter().rev().take_while(is_part).count();
+    &log[end - 1 - more..end]
 }
 
 impl Ledger {
@@ -130,8 +153,7 @@ impl Ledger {
             .collect();
         for asked in &self.asked {
             let made = |one: &&Logged| {
-                one.kind == kanz_store::ApplicationKind::Do
-                    && one.change.reason.as_ref() == Some(&asked.key)
+                one.kind == ApplicationKind::Do && one.change.reason.as_ref() == Some(&asked.key)
             };
             let times = log.iter().filter(made).count();
             if times > 1 {
@@ -166,7 +188,10 @@ impl Ledger {
         let was = |told: &Told| asked.told.contains(told);
         let was_left = self.left.contains(key);
         if made.is_some() {
-            if let Some(Told::Refused(..) | Told::NothingToDo) = asked.told.last() {
+            let last = asked.told.iter().rfind(|told| told.says_it());
+            let was_refused = matches!(last, Some(Told::Refused(..) | Told::NothingToDo));
+            // Nobody ever said more than that it cannot be done now.
+            if was_refused || (last.is_none() && !asked.told.is_empty()) {
                 let what = format!("{} was made", self.says(asked));
                 return Err(Failure::of("refused is not made", what));
             }
@@ -206,10 +231,12 @@ impl Ledger {
             (None, false, Some(row)) => row.based_on,
             _ => return Ok(()),
         };
-        let replaces = replaced(made);
+        let whole = whole(log, made);
+        let first = whole.first().map_or(made.version, |first| first.version);
+        let replaces: BTreeSet<_> = whole.iter().flat_map(replaced).collect();
         let own: Option<Id> = asked.body["change"].as_i64();
         for between in log {
-            let is_between = between.version > seen && between.version < made.version;
+            let is_between = between.version > seen && between.version < first;
             if !is_between || between.change.automatic || Some(between.change.id) == own {
                 continue;
             }

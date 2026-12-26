@@ -157,6 +157,75 @@ pub enum Step {
     },
 }
 
+impl Step {
+    /// The same with something plainer in it, to see whether a run still fails.
+    pub fn plainer(&self) -> Vec<Self> {
+        let mut all = Vec::new();
+        let mut with = |change: &dyn Fn(&mut Self)| {
+            let mut one = self.clone();
+            change(&mut one);
+            if one != *self {
+                all.push(one);
+            }
+        };
+        match self {
+            Self::Write { rolls, .. } => {
+                with(&|one| {
+                    if let Self::Write { waits, .. } = one {
+                        *waits = Waits::ToTheEnd;
+                    }
+                });
+                with(&|one| {
+                    if let Self::Write { based_on, .. } = one {
+                        *based_on = None;
+                    }
+                });
+                with(&|one| {
+                    if let Self::Write { based_on, .. } = one {
+                        *based_on = based_on.map(|_| 0);
+                    }
+                });
+                for at in 0..rolls.len() {
+                    with(&|one| {
+                        if let Self::Write { rolls, .. } = one {
+                            rolls[at] = 0;
+                        }
+                    });
+                }
+            }
+            Self::Again { before, .. } => {
+                with(&|one| {
+                    if let Self::Again { waits, .. } = one {
+                        *waits = Waits::ToTheEnd;
+                    }
+                });
+                for fewer in 0..*before {
+                    with(&|one| {
+                        if let Self::Again { before, .. } = one {
+                            *before = fewer;
+                        }
+                    });
+                }
+            }
+            Self::Kill { .. } | Self::KillAt { .. } | Self::Stop { .. } => with(&|one| {
+                if let Self::Kill { back, .. }
+                | Self::KillAt { back, .. }
+                | Self::Stop { back, .. } = one
+                {
+                    *back = 0;
+                }
+            }),
+            Self::Days { .. } => with(&|one| {
+                if let Self::Days { days, .. } = one {
+                    *days = 1;
+                }
+            }),
+            _ => {}
+        }
+        all
+    }
+}
+
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{self:?}")

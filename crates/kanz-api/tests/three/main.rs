@@ -71,12 +71,20 @@ fn run(steps: &[Step]) -> Ran {
         runtime.block_on(async {
             let mut world = World::new().await;
             kept.replace(Some(world.net.clone()));
-            let ended = world.goes(steps).await;
+            let net = world.net.clone();
+            let ended = tokio::select! {
+                biased;
+                () = net.is_too_much() => Err(Failure::of("it ends", "it goes round and round")),
+                ended = world.goes(steps) => ended,
+            };
             (ended, world.writes)
         })
     }));
     drop(runtime);
     kanz_store::at_each_step(None);
+    if let Some(net) = &*kept.borrow() {
+        net.is_over();
+    }
     let (ended, writes) = ended.unwrap_or((Ok(()), 0));
     let panics = PANICS.take();
     let failure = match panics.first() {
@@ -92,28 +100,40 @@ fn run(steps: &[Step]) -> Ran {
     }
 }
 
-/// Leaves steps out for as long as the rest fails by the same rule.
+/// Leaves steps out for as long as the rest fails by the same rule, and then makes plainer what is left.
 fn shortest(steps: &[Step], rule: &str) -> Vec<Step> {
+    let fails = |steps: &[Step]| run(steps).failure.is_some_and(|one| one.rule == rule);
     let mut steps = steps.to_vec();
-    let mut size = steps.len().div_ceil(2);
-    while size > 0 {
-        let mut at = 0;
-        let mut is_shorter = false;
-        while at < steps.len() {
-            let mut without = steps.clone();
-            without.drain(at..(at + size).min(steps.len()));
-            if run(&without).failure.is_some_and(|one| one.rule == rule) {
-                steps = without;
-                is_shorter = true;
-            } else {
-                at += size;
+    loop {
+        let before = steps.clone();
+        let mut size = steps.len().div_ceil(2);
+        while size > 0 {
+            let mut at = 0;
+            while at < steps.len() {
+                let mut without = steps.clone();
+                without.drain(at..(at + size).min(steps.len()));
+                if fails(&without) {
+                    steps = without;
+                } else {
+                    at += size;
+                }
             }
-        }
-        if !is_shorter || size > 1 {
             size /= 2;
         }
+        for at in 0..steps.len() {
+            // Each is made from the one before, so this comes to an end.
+            while let Some(with) = steps[at].plainer().into_iter().find_map(|plainer| {
+                let mut with = steps.clone();
+                with[at] = plainer;
+                fails(&with).then_some(with)
+            }) {
+                steps = with;
+            }
+        }
+        if steps == before {
+            return steps;
+        }
     }
-    steps
 }
 
 /// What all runs have reached.
@@ -178,7 +198,6 @@ fn three_servers_have_the_same_in_the_end() {
             .unwrap()
             .join()
             .unwrap();
-        println!("{}", ran.trace.join("\n"));
         if let Some(failure) = ran.failure {
             panic!("{}: {}", failure.rule, failure.what);
         }
@@ -198,7 +217,11 @@ fn three_servers_have_the_same_in_the_end() {
         let failed = ran.failure.map(|failure| {
             let short = shortest(&steps, failure.rule);
             let failure = run(&short).failure.unwrap_or(failure);
-            (seed, says(seed, &short, &failure))
+            {
+                let text = says(seed, &short, &failure);
+                println!("{text}");
+                (seed, text)
+            }
         });
         let mut all = all.lock().unwrap();
         all.writes += u64::from(ran.writes);

@@ -42,9 +42,18 @@ corrects this file where the code turned out otherwise.
 A machine is a copy when its `queue.db` has the address of a main server. Every other machine is a
 main server, also one that never heard of syncing.
 
-**Until [#117](https://github.com/timscave/kanz/issues/117) a copy is for reading.** It has no queue
-and no `offline.db`, so what this file says of them is not built yet. A change on a copy is refused,
-with a sentence that says where to make it. A dry run is answered (R35).
+**Until [#119](https://github.com/timscave/kanz/issues/119) a copy cannot work alone.** There is no
+`offline.db`, so what this file says of it is not built yet:
+
+- A change is made while the main server answers. One that comes during a try waits for it. Otherwise it
+  is refused with the reason, and nothing is queued: "The main server does not answer, so nothing was
+  changed."
+- When the connection goes while a change is on its way, the change stays in the queue. Its caller is
+  told `queued`, and the copy goes on serving `kanz.db`, which does not have the change yet.
+- What is in the queue is sent on `kanz.db`, before any new change. One that does not fit any more is set
+  aside, and is counted in `conflicts`. The list of them comes with
+  [#122](https://github.com/timscave/kanz/issues/122) and
+  [#126](https://github.com/timscave/kanz/issues/126).
 
 ## The files
 
@@ -544,10 +553,29 @@ the main server puts its own name before it.
 
 The main server looks at a write of a device in this order: the headers above, the key (R13),
 `based_on` (R26), and then the operation. A `based_on` that is later than its version is refused with
-`invalid_input`, from anyone. `made_on` may be two days after the day of the main server at most, and
+`invalid_input`, from anyone. `Kanz-Door` is believed of a device, and goes into the log: a script or an
+assistant may only say `cli` or `mcp`. `made_on` may be two days after the day of the main server at most, and
 two days before the day the budget began: that is as far as two time zones can be apart (R19).
 
 `nothing_to_do` (R27) and the three codes above are answered with 409, and `disk_full` with 507.
+
+What the copy makes of the answer:
+
+| The answer | What it is |
+|---|---|
+| 200 with `Kanz-Opened` | Saved. What is in it is not looked at (R15) |
+| 200 without it | Nobody of Kanz answered: silence |
+| `key_reused` | Saved: it is the copy's own key (R17) |
+| `stale` | It is compared again |
+| `busy`, `no_budget` | Nothing was done: silence |
+| `other_budget`, `other_format`, `replaced` | Nothing was done, and hello says what it is |
+| A 5xx with `internal` | It failed, and is sent again |
+| Any other refusal in the words of Kanz | Refused |
+
+**How long it waits.** An answer has 3 seconds, and a second more for each 16 KB of the change, since an
+import can be large. When none comes the copy says hello and sends the change again. After 3 seconds in
+which nothing was heard about it, it is `silent`. What the main server says it has saved, the log has to
+bring within 10 seconds, or it is `silent` too.
 
 ## For the app, an assistant and a script
 
@@ -1425,12 +1453,18 @@ their queues.
   state and what to do. A test reads the table above, holds the machine against it, and fails for a
   pair that is missing.
 - `crates/kanz-relay` is a bad network. It stands between two servers and cuts at any byte, waits, is
-  silent or drops an answer. The tests start it in their own process, and it is a program too, for two
+  silent, or loses a request or an answer. The tests start it in their own process, and it is a program too, for two
   computers.
 - `crates/kanz-api/tests/follow` has a copy and its main server in one process, with the relay between
   them: the log within a second, a cut at any byte of the download, of hello and of the log, writes while
   a machine joins, a join that is decided and cannot be finished, a sleep, and each reason of
-  `needs_attention`. `crates/kanz/tests/sync.rs` kills the program at every step of joining and of leaving.
+  `needs_attention`. `writing.rs` there has the changes of a copy: an answer that is cut at any byte, one
+  that never comes and its retry a restart later, a main server that saves something of its own first,
+  many changes at once, and a copy that leaves or joins another budget while one waits.
+- `crates/kanz/tests/sync.rs` kills the program at every step of joining and of leaving, the copy at every
+  step of a change, and the main server when it has saved one and told nobody.
+- `crates/kanz-commands/tests/queue.rs` has the rules of the queue without a network, and `exact.rs` holds
+  R18 for every operation.
 - `crates/kanz/tests/journal.rs` leaves a file as a power cut does in the middle of a write, and goes
   through every command with it. It also kills the program at that moment as it joins.
 - Still to come, with [#118](https://github.com/timscave/kanz/issues/118): `kanz-sync` runs a main

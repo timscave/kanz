@@ -221,3 +221,46 @@ fn of_a_main_server(holds: &Holds) -> SyncView {
         conflicts: 0,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_says_what_waits_and_what_is_sent() {
+        let says = |state, sending, queued| {
+            let shown = Shown {
+                state: Some(state),
+                sending,
+                ..Shown::default()
+            };
+            of_a_copy(&shown, true, queued, Path::new("/data")).2
+        };
+        let sending = |number, of| Some(Sending { number, of });
+        for (state, sending, queued, text) in [
+            (State::Connected, None, 0, "Up to date"),
+            // The change of somebody who waits for it is not told.
+            (State::Connected, None, 1, "Up to date"),
+            (State::Syncing, None, 0, "Getting the latest changes"),
+            (State::Syncing, None, 3, "Syncing, 3 changes queued"),
+            (State::Syncing, sending(1, 1), 1, "Sending 1 change"),
+            (State::Syncing, sending(2, 3), 2, "Sending 2 of 3 changes"),
+            (State::Offline, None, 0, "Offline"),
+            (State::Offline, None, 1, "Offline, 1 change queued"),
+        ] {
+            assert_eq!(says(state, sending, queued), text);
+        }
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_made_now_is_refused_with_the_reason() {
+        let folder = Path::new("/data");
+        let refused = not_now(Some(State::Offline), folder);
+        let says = "The main server does not answer, so nothing was changed.";
+        assert_eq!(refused.message, says);
+        let refused = not_now(Some(State::NeedsAttention(Reason::Unable)), folder);
+        let says = "This computer cannot write the budget, so nothing was changed.";
+        assert_eq!(refused.message, says);
+        assert!(refused.next.unwrap().contains("/data"));
+    }
+}

@@ -56,7 +56,8 @@ pub fn until(what: &str, mut is_so: impl FnMut() -> bool) -> Duration {
 }
 
 impl Pc {
-    fn on(folder: tempfile::TempDir) -> Self {
+    /// One with this data folder.
+    pub fn on(folder: tempfile::TempDir) -> Self {
         let clock = Arc::new(Clock::fixed(TimeZone::UTC, NOW));
         let mut pc = Self {
             folder,

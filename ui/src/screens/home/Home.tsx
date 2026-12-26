@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { homeAt } from "../../frame/addresses";
 import { useFrame } from "../../frame/FrameData";
 import { Page, PageHeader } from "../../frame/Page";
@@ -46,24 +46,35 @@ function Today({ view }: { readonly view: Overview }) {
   const pane = useRef<HTMLDivElement>(null);
   const onChoose = useCallback(({ key }: Thing) => navigate(homeAt(key)), [navigate]);
 
+  // What comes in the place of what was settled has its buttons there too.
+  const { begins, guard } = useMeant();
   /** Settles what is open. The next one takes its place, and the focus stays beside the list. */
   const settle = (write: () => void) => {
     flushSync(write);
+    begins();
     if (document.activeElement === document.body) pane.current?.focus({ preventScroll: true });
   };
 
   // What came of a choice, or of what somebody else did, comes later than the key that was pressed.
   const shown = open && `${conflict} ${open.turn}`;
   const before = useRef(shown);
-  // Another thing to do can come in the place of the last conflict, with its buttons there too.
-  const { begins, guard } = useMeant();
   useLayoutEffect(() => {
     if (before.current !== undefined && before.current !== shown) {
-      begins();
       if (document.activeElement === document.body) pane.current?.focus({ preventScroll: true });
     }
     before.current = shown;
-  }, [shown, begins]);
+  }, [shown]);
+
+  // Another thing can also come later than the press, or by what somebody else did. Not so one that was
+  // chosen in the list, which has another address.
+  const asked = useSearchParams()[0].get("open");
+  const key = chosen?.key;
+  const last = useRef({ asked, key });
+  useLayoutEffect(() => {
+    const { current: had } = last;
+    if (had.key !== undefined && had.key !== key && had.asked === asked) begins();
+    last.current = { asked, key };
+  }, [asked, key, begins]);
   const next = open && nextTo(open, list ?? []);
 
   return (

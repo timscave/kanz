@@ -308,6 +308,9 @@ typed is not.
 - `ToSettle.tsx` has the forms, which are those of the other screens: Cover, Fund and Move money are
   Budget's, and the real balance is the one of an account.
 - The focus goes to the part beside the list when the button that was pressed goes away.
+- What comes in the place of a thing that was settled takes no click of the pointer in its first half second
+  (`parts/useMeant.ts`), so a double click on Fund funds one target. One that was chosen in the list has no
+  such wait. "Add an adjustment" has it too, as it comes where Check was.
 - The conflicts come first. They are no part of the budget in the page, so `conflicts` of `to_do` is 0 there,
   and the page counts them by `get_sync`. The part beside the list waits for `list_conflicts` before it opens
   the first thing, on a main server too. Ten are in the list, and "All of them" leads to their own screen.
@@ -402,7 +405,7 @@ letter by letter.
 - One that was settled in this page gives its place to the next one. One that left by itself stays.
 - The next conflict has its buttons where those of the one before were. So a click of the pointer counts only
   when it began once the button had been there for half a second: `parts/useMeant.ts`. On Home that holds for
-  the thing that comes after the last conflict too, and every notice has it, as it can come down where the
+  every thing that comes in the place of another, and every notice has it, as it can come down where the
   button was. The time is that of the press (`event.timeStamp`), since a busy page can get to it later. The
   keyboard has no such wait: the focus is on no button then, and a click that is not taken does not bring it.
 - While the server answers `list_conflicts` with a problem, Home has its message in the place of the conflict

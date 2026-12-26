@@ -308,11 +308,11 @@ fn a_change_that_finds_no_room_is_queued_and_sent_once_there_is() {
     assert_eq!(sync["text"], "The disk of this computer is full", "{sync}");
     assert_eq!(sync["queued"], 1);
     let refused = copy.run(&assign("9", "new"));
-    assert_eq!(refused.code, 1, "{refused:?}");
-    assert_eq!(
-        refused.err,
-        "The disk of this computer is full, so nothing was changed.\nMake room on it, then try again.\n"
-    );
+    let told =
+        "The disk of this computer is full, so nothing was changed.\nMake room on it, then try \
+                again.\n"
+            .to_owned();
+    assert_eq!((refused.code, &refused.err), (1, &told));
     assert_eq!(queue(&copy).len(), 2, "nothing is left of it");
 
     // The main server is still silent, and this computer can write again.
@@ -321,10 +321,20 @@ fn a_change_that_finds_no_room_is_queued_and_sent_once_there_is() {
     assert_eq!(new["queued"], true, "{new}");
     assert_eq!(assigned(&copy), before + 5 + 7 + 9);
     wait(|| status()["text"] == "Offline, 2 changes queued");
+
+    // The file is there by now, and the queue has no room for one more.
+    here.is_full();
+    let refused = copy.run(&assign("1", "full"));
+    assert_eq!((refused.code, &refused.err), (1, &told));
+    wait(|| status()["text"] == "The disk of this computer is full");
+    assert_eq!(assigned(&copy), before + 5 + 7 + 9);
+    here.has_room();
+    assert_eq!(copy.ask(&assign("1", "full"))["queued"], true);
+    wait(|| status()["text"] == "Offline, 3 changes queued");
     relay.set([]);
     relay.open();
     wait(is_connected);
-    for key in ["there", "here", "new"] {
+    for key in ["there", "here", "new", "full"] {
         assert_eq!(times(&main.kanz, key), 1, "{key}");
     }
     assert_eq!(history(&copy), history(&main.kanz));

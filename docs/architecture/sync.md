@@ -1547,10 +1547,18 @@ a person runs it.
 | `t08` | `queue.db` of the copy is lost |
 | `t09` | A backup is restored on the main server |
 | `t10` | Two time zones, the end of a month, and a clock that is wrong |
+| `t11` | Random trouble for `MINUTES`, while both machines make changes of every kind: cuts, silence, late and lost answers, pauses, and kills of one server or both. It stops every 5 minutes and compares everything |
+| `t12` | Lines are imported on the main server at several speeds: how long a change on the copy waits |
+| `t13` | `kanz.db` of the copy is damaged or removed while its server runs |
 
 **After each case** both budget files are compared row by row, with the stamps, then both Histories as
 `kanz log` has them, and `kanz check` on both. The changes are made at the app's API, with `kanz mcp` and
 with `kanz` in turn. Each has a text of its own as its key and as its reason, so it can be counted in History.
+
+**What a caller was told has to be so.** A change that was told as saved is there once, with the number that
+was told. One that was `queued` is there once, or was set aside. One that was refused is nowhere, and one
+without an answer is there once at most. `t03` and `t11` hold every answer of both machines against that.
+`SEED` gives the same trouble and the same changes again, as far as the network allows it.
 
 **A case is a file** in `scripts/two-machines/cases`. Its first line says what it is about, and its function
 `the_case` begins with `two`, which makes the two machines, and ends with `the_same`. `on main …` and `on

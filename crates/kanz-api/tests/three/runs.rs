@@ -6,7 +6,9 @@ use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, Once};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use tokio::time::sleep;
 
 use crate::broken::Without;
 use crate::ledger::Failure;
@@ -33,6 +35,10 @@ fn notes_the_panics() {
         }));
     });
 }
+
+/// More time than all steps of a run take together, on the clock of the runtime. It goes on while
+/// everybody waits, so this is over in a moment.
+const LONGEST_RUN: Duration = Duration::from_secs(3 * 3600);
 
 /// So many runs with `KANZ_LONG`.
 pub const LONG: u64 = 10_000;
@@ -80,6 +86,10 @@ fn run(steps: &[Step], how: How) -> Ran {
             let ended = tokio::select! {
                 biased;
                 () = net.is_too_much() => Err(Failure::of("it ends", "it goes round and round")),
+                () = sleep(LONGEST_RUN) => {
+                    let what = format!("the steps are not over after {LONGEST_RUN:?}");
+                    Err(Failure::of("nobody waits for ever", what))
+                }
                 ended = world.goes(steps) => ended,
             };
             (ended, world.writes)

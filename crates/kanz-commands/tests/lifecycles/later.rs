@@ -7,14 +7,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use kanz_commands::queue::{Main, Next, ThatDay};
-use kanz_commands::{ALL, Numbered, Operation, Published, SqlLedger, operation};
-use kanz_core::{Change, Id};
+use kanz_commands::{ALL, Operation, Published, SqlLedger, operation};
+use kanz_core::Id;
 use kanz_ops::{Code, Context};
 use kanz_store::{Logged, REAL_NUMBERS_END, RowState, Waiting, open_reader, whole_after};
 use proptest::prelude::*;
 use proptest::sample::Index;
 use serde_json::{Value, json};
 
+use crate::common::{made_by, pair, with_real};
 use crate::diagram::walk_until;
 use crate::everything::busy;
 use crate::inputs::{Inputs, Rolls};
@@ -50,36 +51,6 @@ struct Two {
     ahead: i32,
     /// How often something was made again.
     times: usize,
-}
-
-fn made_by(patch: &[Change]) -> Vec<Id> {
-    let new = patch.iter().filter(|one| one.makes_a_record());
-    new.map(Change::id).collect()
-}
-
-/// Notes that what has a temporary number here has a real one there.
-fn pair(real: &mut BTreeMap<Id, Id>, here: Id, there: Id) {
-    if Numbered::temporary(here).is_none() {
-        assert_eq!(here, there, "both had it before");
-        return;
-    }
-    assert!(there <= REAL_NUMBERS_END, "{there} is no real number");
-    let before = real.insert(here, there);
-    assert!(before.is_none_or(|before| before == there), "{here} is two");
-}
-
-/// The same with the real numbers, wherever they stand.
-fn with_real(value: &mut Value, real: &BTreeMap<Id, Id>) {
-    match value {
-        Value::Number(number) => {
-            if let Some(real) = number.as_i64().and_then(|one| real.get(&one)) {
-                *value = json!(real);
-            }
-        }
-        Value::Array(all) => all.iter_mut().for_each(|one| with_real(one, real)),
-        Value::Object(fields) => fields.values_mut().for_each(|one| with_real(one, real)),
-        _ => {}
-    }
 }
 
 /// No whole number is a temporary one, wherever it stands.

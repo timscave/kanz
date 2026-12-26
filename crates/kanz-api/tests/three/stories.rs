@@ -388,7 +388,7 @@ fn one_needs_another_that_is_set_aside(dice: &mut Dice, on: usize) -> Vec<Step> 
         looked: Looked::Now,
         beside: false,
     };
-    match dice.rarely(4) {
+    match dice.rarely(2) {
         true => all.extend([chooses(Keeps::Theirs), chooses(Keeps::MineAfterAll)]),
         false => all.push(chooses(Keeps::Mine)),
     }

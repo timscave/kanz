@@ -221,17 +221,19 @@ impl World {
         let Some(knows) = self.machines[on].knows() else {
             return Ok(());
         };
-        let mut numbers: Vec<i64> = match keeps {
-            Keeps::MineAfterAll => {
-                let rows = knows.queue.values();
-                rows.filter(|row| row.is_left_out())
-                    .map(|row| row.id)
-                    .collect()
-            }
-            Keeps::Mine | Keeps::Theirs => {
-                let all = list["conflicts"].as_array().unwrap().iter();
-                all.map(|one| one["conflict"].as_i64().unwrap()).collect()
-            }
+        let left_out = knows.queue.values().filter(|row| row.is_left_out());
+        let left_out: Vec<i64> = left_out.map(|row| row.id).collect();
+        let aside = list["conflicts"].as_array().unwrap().iter();
+        let aside: Vec<i64> = aside.map(|one| one["conflict"].as_i64().unwrap()).collect();
+        // Whoever wants something back takes it from where there is something.
+        let keeps = match keeps {
+            Keeps::Mine if aside.is_empty() => Keeps::MineAfterAll,
+            Keeps::MineAfterAll if left_out.is_empty() => Keeps::Mine,
+            keeps => keeps,
+        };
+        let mut numbers = match keeps {
+            Keeps::MineAfterAll => left_out,
+            Keeps::Mine | Keeps::Theirs => aside,
         };
         numbers.sort_unstable_by_key(|number| match keeps {
             // The first one that was left out needs none of the others.
@@ -278,7 +280,9 @@ impl World {
         let folder = machine.folder.path();
         self.net
             .record(|record| record.is_choosing(on, folder, key));
-        let what = format!("{} keeps {keeps:?} for {key}, {body}", NAMES[on]);
+        // The first half of a key is the name of the machine, and that is another one in each run.
+        let (_, name) = key.split_once('/').unwrap_or(("", key));
+        let what = format!("{} keeps {keeps:?} for {name}, {body}", NAMES[on]);
         let path = format!("/v1/sync/conflicts/{number}");
         let opened = list.map(|(_, opened)| opened.clone());
         let answer = tokio::spawn(machine.asks(Method::POST, path, opened, body));
@@ -348,6 +352,13 @@ impl World {
         let number = first["conflict"].as_i64().unwrap();
         self.chooses(on, &knows, number, keeps, Looked::Now).await;
         self.hears_of_choices(Some(on)).await?;
+        if can_be && keeps == Keeps::Theirs && nth.is_multiple_of(2) {
+            // They think again.
+            let after_all = Keeps::MineAfterAll;
+            self.chooses(on, &knows, number, after_all, Looked::Never)
+                .await;
+            self.hears_of_choices(Some(on)).await?;
+        }
         Ok(true)
     }
 }

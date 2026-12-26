@@ -156,3 +156,15 @@ fn it_says_something_else() {
     assert_eq!(ask(&relay, "/hello"), (b"01ABC56789".to_vec(), false));
     assert_eq!(ask(&relay, "/log"), (ANSWER.to_vec(), false));
 }
+
+#[test]
+fn a_request_gets_there_late() {
+    let relay = Relay::start(server()).unwrap();
+    relay.set([Rule::once(
+        "/assign",
+        Does::ComesLate(Duration::from_millis(200)),
+    )]);
+    let begun = Instant::now();
+    assert_eq!(ask(&relay, "/assign"), (ANSWER.to_vec(), false));
+    assert!(begun.elapsed() >= Duration::from_millis(200));
+}

@@ -98,7 +98,7 @@ pub struct WriteEffect {
 /// A category's Available or an account's balance that changed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WriteMoved {
-    /// Nothing for one that a queued change adds: the main server gives it its number.
+    /// Nothing for one that a queued change adds and that is in no budget here yet.
     pub id: Option<Id>,
     pub name: String,
     pub before: Amount,
@@ -138,7 +138,8 @@ pub struct WriteResult {
     pub effect: WriteEffect,
     /// How to take it back. Nothing for a dry run, or when interest is put back.
     pub undo: Option<NextStep>,
-    /// The number of the change in History. Nothing for a dry run.
+    /// The number of the change in History. Nothing for a dry run, and for a queued one that is in no budget
+    /// here yet.
     pub change: Option<Id>,
     /// The version of the budget after it.
     pub version: u64,

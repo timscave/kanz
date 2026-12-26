@@ -21,6 +21,7 @@ use std::time::Instant;
 #[path = "../../../kanz-commands/tests/lifecycles/inputs.rs"]
 #[allow(dead_code)]
 mod inputs;
+mod kept;
 mod ledger;
 mod machine;
 mod net;
@@ -69,7 +70,7 @@ fn run(steps: &[Step]) -> Ran {
     let kept = RefCell::new(None);
     let ended = catch_unwind(AssertUnwindSafe(|| {
         runtime.block_on(async {
-            let mut world = World::new().await;
+            let mut world = World::new(steps).await;
             kept.replace(Some(world.net.clone()));
             let net = world.net.clone();
             let ended = tokio::select! {
@@ -228,6 +229,7 @@ fn three_servers_have_the_same_in_the_end() {
         adds(&mut all.reached.moves, &ran.reached.moves);
         adds(&mut all.reached.faults, &ran.reached.faults);
         adds(&mut all.reached.cut_at, &ran.reached.cut_at);
+        adds(&mut all.reached.reasons, &ran.reached.reasons);
         all.reached.connections += ran.reached.connections;
         all.failures.extend(failed);
     });
@@ -246,7 +248,9 @@ fn three_servers_have_the_same_in_the_end() {
     for ((from, by, to), many) in &all.reached.moves {
         println!("{many:>8} {from} by {by}: {to}");
     }
-    for (what, many) in all.reached.faults.iter().chain(&all.reached.cut_at) {
+    let reached = &all.reached;
+    let more = reached.faults.iter().chain(&reached.cut_at);
+    for (what, many) in more.chain(&reached.reasons) {
         println!("{many:>8} {what}");
     }
     let failures: Vec<_> = all.failures.into_iter().map(|(_, text)| text).collect();

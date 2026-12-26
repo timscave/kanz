@@ -1,6 +1,7 @@
 //! A computer with Kanz on it, which starts, stops and is killed while the others go on.
 
-use std::path::PathBuf;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use jiff::tz::{TimeZone, offset};
 use kanz_api::Api;
 use kanz_commands::{Clock, Commands, Limits};
 use kanz_core::Date;
+use kanz_ops::Problem;
 use kanz_store::{Logged, open_reader, whole_after};
 use serde_json::Value;
 use tokio::net::TcpListener;
@@ -21,6 +23,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::net::{Computer, Life, NAMES, Net, as_one, folder};
+use crate::steps::{MAIN, OTHER};
 
 /// 15 December 2026, at 09:12 in London.
 const NOW: i64 = 1_797_325_920;
@@ -91,9 +94,18 @@ async fn ask(
     })
 }
 
-/// A main server with a small budget: two accounts, a loan, three categories. Every run starts from a
-/// copy of it.
-static BUDGET: LazyLock<Vec<(String, Vec<u8>)>> = LazyLock::new(|| {
+/// The two files of a data folder.
+type Files = Vec<(String, Vec<u8>)>;
+
+/// Two main servers with a small budget each: two accounts, a loan, three categories. The same numbers
+/// stand for other records in the two. Every run starts from a copy of them.
+static BUDGETS: LazyLock<[Files; 2]> = LazyLock::new(|| {
+    let first = ["Current", "Cash", "Daily", "Food", "Fun", "Debt", "Car"];
+    let other = ["Purse", "Joint", "Trip", "Hotel", "Train", "Bills", "House"];
+    [made(first), made(other)]
+});
+
+fn made([current, cash, daily, food, fun, debt, car]: [&str; 7]) -> Files {
     use serde_json::json;
     let folder = folder();
     let path = folder.path().join("kanz.db");
@@ -103,50 +115,115 @@ static BUDGET: LazyLock<Vec<(String, Vec<u8>)>> = LazyLock::new(|| {
     for (name, input) in [
         (
             "start_budget",
-            json!({"currency": "MAD", "account": {"name": "Current", "balance": 10_000}}),
+            json!({"currency": "MAD", "account": {"name": current, "balance": 10_000}}),
         ),
         setup(
-            json!({"action": "add", "what": "account", "kind": "cash", "name": "Cash", "balance": 500}),
+            json!({"action": "add", "what": "account", "kind": "cash", "name": cash, "balance": 500}),
         ),
-        setup(json!({"action": "add", "what": "group", "name": "Daily"})),
-        setup(json!({"action": "add", "what": "category", "name": "Food", "group": "Daily"})),
-        setup(json!({"action": "add", "what": "category", "name": "Fun", "group": "Daily"})),
-        setup(json!({"action": "add", "what": "category", "name": "Debt", "group": "Daily"})),
+        setup(json!({"action": "add", "what": "group", "name": daily})),
+        setup(json!({"action": "add", "what": "category", "name": food, "group": daily})),
+        setup(json!({"action": "add", "what": "category", "name": fun, "group": daily})),
+        setup(json!({"action": "add", "what": "category", "name": debt, "group": daily})),
         setup(
-            json!({"action": "add", "what": "account", "name": "Car", "balance": 5_000,
-            "loan": {"kind": "interest", "rate": 6.5, "payment": 200, "category": "Debt"}}),
+            json!({"action": "add", "what": "account", "name": car, "balance": 5_000,
+            "loan": {"kind": "interest", "rate": 6.5, "payment": 200, "category": debt}}),
         ),
-        ("assign", json!({"category": "Food", "amount": 800})),
+        ("assign", json!({"category": food, "amount": 800})),
         (
             "add_transaction",
-            json!({"amount": 120, "account": "Current", "title": "Shop", "category": "Food"}),
+            json!({"amount": 120, "account": current, "title": "Shop", "category": food}),
         ),
     ] {
         let made = commands.call(name, input.clone(), kanz_commands::Caller::OWNER);
         made.unwrap_or_else(|problem| panic!("{name} {input}: {problem}"));
     }
     drop(commands);
-    ["kanz.db", "queue.db"]
-        .map(|name| {
-            (
-                name.to_owned(),
-                std::fs::read(folder.path().join(name)).unwrap(),
-            )
-        })
-        .into()
-});
+    let read = |name: &str| {
+        let bytes = std::fs::read(folder.path().join(name)).unwrap();
+        (name.to_owned(), bytes)
+    };
+    ["kanz.db", "queue.db"].map(read).into()
+}
+
+/// A change that waits in `queue.db`, or waited there.
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub state: String,
+    pub based_on: u64,
+}
+
+impl Row {
+    /// Whether it is still going to be made.
+    pub fn waits(&self) -> bool {
+        matches!(self.state.as_str(), "queued" | "sent")
+    }
+}
+
+/// What `queue.db` of a machine says.
+#[derive(Clone, Debug)]
+pub struct Knows {
+    /// What its keys begin with.
+    pub name: String,
+    /// Which budget is here.
+    pub budget: Option<String>,
+    /// The first part of `Kanz-Opened`.
+    pub history: String,
+    /// How often the budget here was replaced, and the most that this machine heard of.
+    pub replaced: i64,
+    pub seen: i64,
+    pub main: Option<String>,
+    pub queue: BTreeMap<String, Row>,
+}
+
+impl Knows {
+    pub fn is_copy(&self) -> bool {
+        self.main.is_some()
+    }
+
+    fn read(path: &Path) -> Option<Self> {
+        let sql = open_reader(path).ok()?;
+        let says = "SELECT name, budget, history, replaced, seen, main_address FROM machine";
+        let mut knows = sql
+            .query_row(says, [], |row| {
+                Ok(Self {
+                    name: row.get(0)?,
+                    budget: row.get(1)?,
+                    history: row.get(2)?,
+                    replaced: row.get(3)?,
+                    seen: row.get(4)?,
+                    main: row.get(5)?,
+                    queue: BTreeMap::new(),
+                })
+            })
+            .ok()?;
+        let mut rows = sql
+            .prepare("SELECT key, state, based_on FROM queue")
+            .unwrap();
+        let rows = rows.query_map([], |row| {
+            let based_on: i64 = row.get(2)?;
+            let state = row.get(1)?;
+            let based_on = u64::try_from(based_on).unwrap();
+            Ok((row.get(0)?, Row { state, based_on }))
+        });
+        knows.queue = rows.unwrap().collect::<Result<_, _>>().unwrap();
+        Some(knows)
+    }
+}
 
 impl Machine {
     pub fn new(net: &Arc<Net>, who: usize) -> Self {
         let folder = folder();
-        if who == 0 {
-            for (name, bytes) in &*BUDGET {
-                std::fs::write(folder.path().join(name), bytes).unwrap();
-            }
+        let budget = match who {
+            MAIN => &BUDGETS[0][..],
+            OTHER => &BUDGETS[1],
+            _ => &[],
+        };
+        for (name, bytes) in budget {
+            std::fs::write(folder.path().join(name), bytes).unwrap();
         }
         // One is ahead of the main server and the other behind, so that it is another day there now
         // and then.
-        let zone = TimeZone::fixed(offset([0, 9, -10][who]));
+        let zone = TimeZone::fixed(offset([0, 9, -10, 1][who]));
         Self {
             who,
             folder,
@@ -156,6 +233,47 @@ impl Machine {
             net: Arc::clone(net),
             running: None,
         }
+    }
+
+    /// The clock on the wall goes wrong.
+    pub fn is_wrong_by(&mut self, days: i16) {
+        self.shift += i64::from(days) * 86_400;
+        self.looks_at_the_clock();
+    }
+
+    /// Another computer in its place, with an empty folder.
+    pub fn is_new(&mut self) {
+        assert!(self.running.is_none());
+        self.folder = folder();
+    }
+
+    pub fn knows(&self) -> Option<Knows> {
+        Knows::read(&self.path().with_file_name("queue.db"))
+    }
+
+    /// The backups and the budgets that were replaced, the newest first.
+    pub fn backups(&self) -> Vec<PathBuf> {
+        let all = std::fs::read_dir(self.folder.path().join("backups"));
+        let all = all.into_iter().flatten().flatten().map(|one| one.path());
+        let is_one = |path: &PathBuf| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.ends_with(".db") && !name.ends_with(".queue.db")
+        };
+        let mut all: Vec<_> = all.filter(is_one).collect();
+        all.sort();
+        all.reverse();
+        all
+    }
+
+    /// Restores a backup, as the command does while the server is off. Nothing when it was killed
+    /// meanwhile.
+    pub fn restores(&self, backup: &Path) -> Option<Result<(), Problem>> {
+        assert!(self.running.is_none());
+        self.looks_at_the_clock();
+        let life = Life::new(self.who, self.folder.path());
+        let now = self.clock.now();
+        let restored = as_one(&life, || kanz_commands::restore(&self.path(), backup, now));
+        (!life.is_over()).then(|| restored.map(drop))
     }
 
     pub fn name(&self) -> &'static str {
@@ -198,7 +316,7 @@ impl Machine {
         self.net.note(format!("{} starts", self.name()));
         let commands = as_one(&life, || {
             let commands = Commands::open(&self.path(), Arc::clone(&self.clock), Limits::default());
-            let commands = commands.unwrap_or_else(|problem| panic!("{problem}"));
+            let commands = commands.unwrap_or_else(|problem| panic!("{}: {problem}", self.name()));
             commands.make_what_waits().unwrap();
             commands
         });
@@ -292,6 +410,31 @@ impl Machine {
 
     pub async fn get(&self, path: &str) -> Option<Answer> {
         self.ask(Method::GET, path, Value::Null).await
+    }
+
+    /// The stamps of its log, the first one being that of version 1.
+    pub fn stamps(&self) -> Vec<String> {
+        self.texts("SELECT stamp FROM applications ORDER BY version")
+    }
+
+    /// The keys in its log.
+    pub fn keys(&self) -> BTreeSet<String> {
+        let keys = "SELECT idempotency_key FROM applications WHERE idempotency_key IS NOT NULL";
+        self.texts(keys).into_iter().collect()
+    }
+
+    /// Nothing when the budget is not there or cannot be read.
+    fn texts(&self, says: &str) -> Vec<String> {
+        let read = || {
+            let sql = open_reader(&self.path()).ok()?;
+            let mut sql = sql.prepare(says).ok()?;
+            let all = sql.query_map([], |row| row.get(0)).ok()?;
+            all.collect::<Result<Vec<_>, _>>().ok()
+        };
+        match self.path().exists() {
+            true => read().unwrap_or_default(),
+            false => Vec::new(),
+        }
     }
 
     /// Everything its log has, as it is in the file.

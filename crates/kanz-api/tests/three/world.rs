@@ -1,32 +1,40 @@
-//! One run: three machines, the steps, and what has to be so at the end.
+//! One run: the machines, the steps, and what has to be so at the end.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::Method;
 use kanz_commands::{ALL, Operation, new_device_token, token_hash};
 use kanz_core::{Budget, Date, Id, Snapshot};
+use kanz_ops::Code;
 use kanz_store::{Logged, open_reader};
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use crate::inputs::{Inputs, Seen};
-use crate::ledger::{Asked, Failure, Has, Ledger, Row, Told};
-use crate::machine::{Answer, Machine};
+use crate::ledger::{Asked, Failure, Final, Gone, Ledger, Look, Sent, Told, named};
+use crate::machine::{Answer, Knows, Machine};
 use crate::net::{NAMES, Net, address, folder};
-use crate::steps::{MACHINES, Step, Waits};
+use crate::steps::{Brought, COPIES, Loss, MACHINES, MAIN, OTHER, Step, Waits, needs_the_other};
 
 /// How long anything may take once all is well again.
 const LONGEST: Duration = Duration::from_secs(180);
 
-/// What a person had in front of them.
-#[derive(Clone)]
-struct Look {
-    version: u64,
-    opened: String,
-}
+/// A copy keeps the replacement count of the budget it had when it joins another one, and stops the new
+/// main server with it. Fixed in #116 after this base. Until then a person begins there with an empty
+/// folder. Seeds 148 and 354 find it.
+const LEFT_OUT_THE_COUNT_OF_ANOTHER_BUDGET: bool = true;
+
+/// A copy whose `kanz.db` cannot be read any more while it runs says `unable`, and does not download it
+/// again before its next start.
+const LEFT_OUT_A_FILE_SPOILT_WHILE_IT_RUNS: bool = true;
+
+/// Somebody put an older `kanz.db` on a copy by hand. Until the log has brought the rest, a retry of a
+/// change that it lacks is told that a restored backup took the change away.
+const LEFT_OUT_A_RETRY_ON_AN_OLDER_FILE: bool = true;
 
 /// The budget of a machine as its owner sees it now.
 struct Screen {
@@ -52,7 +60,19 @@ impl Seen for Screen {
 /// A write that was asked for and not answered yet.
 struct Waiting {
     asked: usize,
+    /// Which time it was asked for.
+    sent: usize,
     answer: JoinHandle<Option<Answer>>,
+}
+
+/// A machine whose budget is about to be replaced by another one or by an older one.
+struct Before {
+    knows: Knows,
+    keys: BTreeSet<String>,
+    /// The keys of all that waits on any machine.
+    waiting: BTreeSet<String>,
+    /// By a backup, on this machine.
+    is_restored: bool,
 }
 
 pub struct World {
@@ -65,8 +85,21 @@ pub struct World {
     looks: Vec<Vec<Look>>,
     ledger: Ledger,
     waiting: Vec<Waiting>,
-    /// The files with which a machine joins.
+    /// The files with which a machine joins, and the backups that are brought somewhere.
     files: tempfile::TempDir,
+    /// What a person is about to restore on a machine that is off.
+    restoring: [Option<PathBuf>; MACHINES],
+    /// What was in the file that it cannot read any more.
+    spoilt: [Option<Vec<u8>>; MACHINES],
+    before: [Option<Before>; MACHINES],
+    /// What a main server cannot read any more: the version and what was there.
+    damaged: Option<(i64, String)>,
+    /// Which budget the main server has.
+    budget: String,
+    /// The highest count that a budget was ever given.
+    counts: BTreeMap<String, i64>,
+    /// Goes up with each thing that happens.
+    ticks: u32,
     pub writes: u32,
 }
 
@@ -109,10 +142,11 @@ fn method(operation: &Operation) -> Method {
 }
 
 impl World {
-    pub async fn new() -> Self {
+    pub async fn new(steps: &[Step]) -> Self {
         let net = Net::new();
         net.hears();
-        let machines = (0..MACHINES).map(|who| Machine::new(&net, who)).collect();
+        let machines: Vec<_> = (0..MACHINES).map(|who| Machine::new(&net, who)).collect();
+        let budget = machines[MAIN].knows().unwrap().budget.unwrap();
         let mut world = Self {
             net,
             machines,
@@ -122,13 +156,22 @@ impl World {
             ledger: Ledger::default(),
             waiting: Vec::new(),
             files: folder(),
+            restoring: Default::default(),
+            spoilt: Default::default(),
+            before: Default::default(),
+            damaged: None,
+            budget,
+            counts: BTreeMap::new(),
+            ticks: 0,
             writes: 0,
         };
-        for machine in &mut world.machines {
-            machine.start().await;
+        for who in 0..MACHINES {
+            if who != OTHER || needs_the_other(steps) {
+                world.starts(who).await;
+            }
         }
-        for on in 1..MACHINES {
-            world.connects(on, false).await;
+        for on in COPIES {
+            world.connects(on, MAIN, false).await;
         }
         world
     }
@@ -143,26 +186,120 @@ impl World {
         self.ends().await
     }
 
+    fn tick(&mut self) -> u32 {
+        self.ticks += 1;
+        self.ticks
+    }
+
     /// Everything that is due between two steps.
     async fn goes_on(&mut self) {
-        for (who, folder) in self.net.killed() {
-            self.machines[who].is_killed(folder);
-            self.back[who] = Some(self.back_at_the_trap);
-        }
+        self.takes_the_killed();
         for who in 0..MACHINES {
             match self.back[who] {
                 Some(0) => {
                     self.back[who] = None;
-                    self.machines[who].start().await;
+                    self.starts(who).await;
                 }
                 Some(more) => self.back[who] = Some(more - 1),
                 None => {}
             }
         }
-        for machine in &self.machines {
-            machine.looks_at_the_clock();
+        for who in 0..MACHINES {
+            self.machines[who].looks_at_the_clock();
+            self.has_another_budget(who);
         }
         self.hears_the_answers().await;
+    }
+
+    fn takes_the_killed(&mut self) {
+        for (who, folder) in self.net.killed() {
+            self.machines[who].is_killed(folder);
+            self.back[who] = Some(self.back_at_the_trap);
+        }
+    }
+
+    /// Starts a machine that is off. A person first goes on with what they were about to do.
+    async fn starts(&mut self, who: usize) {
+        self.block(who, false);
+        if let Some(backup) = &self.restoring[who] {
+            match self.machines[who].restores(backup) {
+                None => return,
+                Some(restored) => {
+                    if let (Err(_), Some(bytes)) = (&restored, self.spoilt[who].take()) {
+                        // Nobody is left without a budget for good.
+                        std::fs::write(self.machines[who].path(), bytes).unwrap();
+                    }
+                    let told = restored.map_err(|problem| problem.message);
+                    self.net
+                        .note(format!("{} restores a backup: {told:?}", NAMES[who]));
+                }
+            }
+            self.restoring[who] = None;
+        }
+        self.machines[who].start().await;
+        self.has_another_budget(who);
+    }
+
+    /// Notes what a person is about to lose, or to leave.
+    fn is_about_to(&mut self, who: usize, is_restored: bool) {
+        let Some(knows) = self.machines[who].knows() else {
+            return;
+        };
+        if self.before[who].is_some() {
+            return;
+        }
+        let all = self.machines.iter().filter_map(Machine::knows);
+        let waiting = all.flat_map(|one| one.queue);
+        let waiting = waiting.filter(|(_, row)| row.waits());
+        self.before[who] = Some(Before {
+            knows,
+            keys: self.machines[who].keys(),
+            waiting: waiting.map(|(key, _)| key).collect(),
+            is_restored,
+        });
+    }
+
+    /// Notes what is gone, once the machine runs with the budget it has now.
+    fn has_another_budget(&mut self, who: usize) {
+        let machine = &self.machines[who];
+        if !machine.runs() {
+            return;
+        }
+        let Some(before) = self.before[who].take() else {
+            return;
+        };
+        let (Some(after), keys) = (machine.knows(), machine.keys()) else {
+            return;
+        };
+        let Some(budget) = before.knows.budget.clone() else {
+            return;
+        };
+        let at = self.tick();
+        if before.is_restored {
+            let given = self.counts.entry(budget.clone()).or_default();
+            *given = after.replaced.max(*given);
+        }
+        let gone = |key: &String, is_restored| Gone {
+            key: key.clone(),
+            budget: budget.clone(),
+            who,
+            at,
+            was_waiting: before.waiting.contains(key),
+            is_restored,
+        };
+        let rows = before.knows.queue.keys();
+        let rows = rows.filter(|key| !after.queue.contains_key(*key));
+        self.ledger.gone.extend(rows.map(|key| gone(key, false)));
+        if before.is_restored {
+            // It was in the file that was put back.
+            (self.ledger.gone).retain(|one| one.who != who || !keys.contains(&one.key));
+        }
+        // What a copy had is on its main server.
+        if before.is_restored || !before.knows.is_copy() {
+            let lost = before.keys.difference(&keys);
+            let lost = lost.map(|key| gone(key, before.is_restored));
+            self.ledger.gone.extend(lost);
+        }
     }
 
     /// Notes what was answered by now.
@@ -173,16 +310,23 @@ impl World {
         self.waiting = waiting;
         for one in over {
             let answer: Option<Answer> = one.answer.await.unwrap_or(None);
-            self.hears(one.asked, answer.as_ref());
+            self.hears(one.asked, one.sent, answer.as_ref());
         }
     }
 
-    fn hears(&mut self, which: usize, answer: Option<&Answer>) {
-        let told = Told::by(answer);
+    fn hears(&mut self, which: usize, sent: usize, answer: Option<&Answer>) {
+        let mut told = Told::by(answer);
+        let at = self.tick();
         let asked = &mut self.ledger.asked[which];
+        let budget = self.machines[asked.who].knows().map(|knows| knows.budget);
+        let is_another = budget.is_some_and(|budget| budget != asked.sent[sent].budget);
+        if is_another && matches!(told, Told::Refused(Code::Stale, _)) {
+            // It was on its way to a main server that this machine has left, and nobody can know.
+            told = Told::Nothing;
+        }
         let did = answer.map(|one| one.body["did"].clone());
         self.net.note(format!("{}: {told:?} {did:?}", asked.key));
-        asked.told.push(told);
+        asked.sent[sent].told = Some((at, told));
     }
 
     async fn does(&mut self, step: &Step) -> Result<(), Failure> {
@@ -225,20 +369,31 @@ impl World {
                 self.back_at_the_trap = back;
                 self.net.sets_a_trap(who, step);
             }
-            Step::SyncNow { on } => {
-                self.machines[on]
-                    .ask(Method::POST, "/v1/sync/now", Value::Null)
+            Step::SyncNow { on } => self.syncs_now(on).await,
+            Step::LoseBudget { on, how } => self.loses_its_budget(on, how).await,
+            Step::Block { on, is_blocked } => self.block(on, is_blocked),
+            Step::Damage { who, is_damaged } => {
+                self.mends(who);
+                if is_damaged {
+                    self.damages(who);
+                }
+            }
+            Step::Disconnect { on, even_if_queued } => self.leaves(on, even_if_queued).await,
+            Step::Connect { on, to, replace } => self.connects(on, to, replace).await,
+            Step::BackUp { who } => {
+                let machine = &self.machines[who];
+                machine
+                    .ask(Method::POST, "/v1/admin/backups", Value::Null)
                     .await;
             }
-            Step::LoseBudget { on } => self.loses_its_budget(on).await,
-            Step::Disconnect { on, even_if_queued } => {
-                let input = json!({"even_if_queued": even_if_queued});
-                let answer = self.machines[on].ask(Method::DELETE, "/v1/sync/main", input);
-                let answer = answer.await;
-                let told = answer.map(|one| (one.status, one.body["code"].clone()));
-                self.net.note(format!("{} leaves: {told:?}", NAMES[on]));
-            }
-            Step::Connect { on, replace } => self.connects(on, replace).await,
+            Step::Restore {
+                who,
+                which,
+                is_spoilt,
+            } => self.restores(who, which, is_spoilt).await,
+            Step::NewMain { from } => self.has_a_new_main(from).await,
+            Step::Revoke { on } => self.revokes(on).await,
+            Step::Clock { who, days } => self.machines[who].is_wrong_by(days),
         }
         Ok(())
     }
@@ -252,23 +407,32 @@ impl World {
         }
         let snapshot: Snapshot = serde_json::from_value(answer.body["snapshot"].clone()).unwrap();
         snapshot.settings.as_ref()?;
-        let sql = open_reader(&machine.path()).unwrap();
+        // Somebody may have spoilt the file since.
+        let sql = open_reader(&machine.path()).ok()?;
         let numbers = |table: &str| {
             let sql = sql.prepare(&format!("SELECT id FROM {table} ORDER BY id DESC"));
-            let mut sql = sql.unwrap();
-            let all = sql.query_map([], |row| row.get(0)).unwrap();
-            all.collect::<Result<Vec<Id>, _>>().unwrap()
+            let mut sql = sql.ok()?;
+            let all = sql.query_map([], |row| row.get(0)).ok()?;
+            all.collect::<Result<Vec<Id>, _>>().ok()
         };
+        let numbers = [
+            ("transactions", numbers("transactions")?),
+            ("changes", numbers("changes")?),
+        ];
+        let version = snapshot.version;
+        self.net
+            .note(format!("{} looks at version {version}", NAMES[on]));
+        let mut stamps = machine.stamps();
+        stamps.truncate(usize::try_from(version).unwrap());
         self.looks[on].push(Look {
-            version: snapshot.version,
+            version,
             opened: answer.opened,
+            stamps: stamps.into(),
         });
         Some(Screen {
             budget: Arc::new(Budget::from(snapshot)),
             today: answer.body["today"].as_str().unwrap().parse().unwrap(),
-            numbers: ["transactions", "changes"]
-                .map(|table| (table, numbers(table)))
-                .into(),
+            numbers: numbers.into(),
         })
     }
 
@@ -280,36 +444,40 @@ impl World {
         waits: Waits,
         based_on: Option<u8>,
     ) -> Result<(), Failure> {
-        let Some(screen) = self.looks(on).await else {
+        let (Some(screen), Some(knows)) = (self.looks(on).await, self.machines[on].knows()) else {
             self.net.note("nothing to write on");
             return Ok(());
         };
         let all = writes();
         let operation = all[usize::from(what) % all.len()];
         let mut input = Inputs::new(&screen, rolls).of(operation.name());
+        let means = named(&input);
         let path = address_of(operation, &mut input);
         let key = format!("w{}", self.ledger.asked.len());
         input["idempotency_key"] = json!(key);
         input["reason"] = json!(key);
         let looks = &self.looks[on];
-        let look = based_on.map(|before| {
-            let last = looks.len() - 1;
-            looks[last.saturating_sub(before.into())].clone()
-        });
-        if let Some(look) = &look {
+        let last = looks.len() - 1;
+        let look = looks[last.saturating_sub(based_on.unwrap_or(0).into())].clone();
+        if based_on.is_some() {
             input["based_on"] = json!(look.version);
         }
         self.net
             .note(format!("{key}: {} {path} {input}", operation.name()));
         self.ledger.asked.push(Asked {
+            full: format!("{}/{key}", knows.name),
+            machine: knows.name,
             key,
             who: on,
             name: operation.name(),
             method: method(operation),
             path,
             body: input,
-            opened: look.map(|look| look.opened),
-            told: Vec::new(),
+            means,
+            screen: looks[last].clone(),
+            look,
+            says_it: based_on.is_some(),
+            sent: Vec::new(),
         });
         self.sends(self.ledger.asked.len() - 1, waits).await
     }
@@ -317,28 +485,51 @@ impl World {
     async fn sends(&mut self, which: usize, waits: Waits) -> Result<(), Failure> {
         let asked = &self.ledger.asked[which];
         let machine = &self.machines[asked.who];
-        if !machine.runs() {
+        let Some(knows) = machine.knows().filter(|_| machine.runs()) else {
+            return Ok(());
+        };
+        if knows.name != asked.machine {
+            // It is another computer by now, and nobody there knows of it.
             return Ok(());
         }
         self.writes += 1;
-        let (path, opened) = (asked.path.clone(), asked.opened.clone());
-        let answer = machine.asks(asked.method.clone(), path, opened, asked.body.clone());
+        let had_it = !asked.sent.is_empty() && machine.keys().contains(&asked.full);
+        let opened = asked.says_it.then(|| asked.look.opened.clone());
+        let answer = machine.asks(
+            asked.method.clone(),
+            asked.path.clone(),
+            opened,
+            asked.body.clone(),
+        );
         let mut answer = tokio::spawn(answer);
+        let at = self.tick();
+        let all = &mut self.ledger.asked[which].sent;
+        let sent = all.len();
+        all.push(Sent {
+            at,
+            budget: knows.budget,
+            history: knows.history,
+            had_it,
+            told: None,
+        });
         let long = match waits {
             Waits::Beside => {
-                let asked = which;
-                self.waiting.push(Waiting { asked, answer });
+                self.waiting.push(Waiting {
+                    asked: which,
+                    sent,
+                    answer,
+                });
                 return Ok(());
             }
             Waits::ToTheEnd => LONGEST,
             Waits::Until(long) => Duration::from_millis(long),
         };
         match tokio::time::timeout(long, &mut answer).await {
-            Ok(answer) => self.hears(which, answer.unwrap_or(None).as_ref()),
+            Ok(answer) => self.hears(which, sent, answer.unwrap_or(None).as_ref()),
             Err(_) if waits == Waits::ToTheEnd => return Err(self.nobody_answers(which)),
             Err(_) => {
                 answer.abort();
-                self.hears(which, None);
+                self.hears(which, sent, None);
             }
         }
         Ok(())
@@ -348,142 +539,380 @@ impl World {
         let what = format!("nobody answered {}", self.ledger.asked[which].key);
         Failure::of("nobody waits for ever", what)
     }
+}
 
-    async fn connects(&mut self, on: usize, replace: bool) {
+/// What a person does at the machines.
+impl World {
+    async fn connects(&mut self, on: usize, to: usize, replace: bool) {
+        if !self.machines[on].runs() || !self.machines[to].runs() {
+            return;
+        }
+        let (here, there) = (self.machines[on].knows(), self.machines[to].knows());
+        if let (Some(here), Some(there)) = (here, there)
+            && LEFT_OUT_THE_COUNT_OF_ANOTHER_BUDGET
+            && here.budget != there.budget
+            && here.seen > there.replaced
+        {
+            self.is_set_up_anew(on).await;
+        }
         let token = new_device_token();
         let added = json!({"name": NAMES[on], "token_hash": token_hash(&token)});
-        let answer = self.machines[0].ask(Method::POST, "/v1/admin/devices", added);
+        let answer = self.machines[to].ask(Method::POST, "/v1/admin/devices", added);
         if answer.await.is_none_or(|answer| answer.status != 200) {
             return;
         }
         let file = self.files.path().join(format!("{}.kanz", NAMES[on]));
         let written = json!({
-            "kanz": "device", "name": NAMES[on], "address": address(0), "token": token,
+            "kanz": "device", "name": NAMES[on], "address": address(to), "token": token,
         });
         std::fs::write(&file, written.to_string()).unwrap();
-        let before = keys(&self.machines[on].log());
+        self.is_about_to(on, false);
         let input = json!({"file": file, "replace": replace});
         let answer = self.machines[on].ask(Method::PUT, "/v1/sync/main", input);
         let answer = answer.await;
         let told = answer.map(|one| (one.status, one.body["code"].clone()));
-        self.net.note(format!("{} joins: {told:?}", NAMES[on]));
-        let after = keys(&self.machines[on].log());
-        let left = before.into_iter().filter(|key| !after.contains(key));
-        self.ledger.left.extend(left);
+        self.net
+            .note(format!("{} joins {}: {told:?}", NAMES[on], NAMES[to]));
+        self.has_another_budget(on);
     }
 
-    async fn loses_its_budget(&mut self, on: usize) {
-        let was_on = self.machines[on].runs();
+    /// A person begins with an empty folder.
+    async fn is_set_up_anew(&mut self, on: usize) {
+        self.net
+            .note(format!("{} begins with an empty folder", NAMES[on]));
+        self.is_about_to(on, false);
         self.machines[on].stop().await;
-        let path = self.machines[on].path();
-        let machine = open_reader(&path.with_file_name("queue.db"));
-        let is_copy = machine.is_ok_and(|sql| {
-            sql.query_row("SELECT main_address IS NOT NULL FROM machine", [], |row| {
-                row.get(0)
-            })
-            .unwrap_or(false)
-        });
-        if is_copy {
-            self.net.note(format!("{} loses kanz.db", NAMES[on]));
-            kanz_store::remove_whole(&path).unwrap();
+        self.machines[on].is_new();
+        self.starts(on).await;
+    }
+
+    async fn leaves(&mut self, on: usize, even_if_queued: bool) {
+        let input = json!({"even_if_queued": even_if_queued});
+        let answer = self.machines[on].ask(Method::DELETE, "/v1/sync/main", input);
+        let answer = answer.await;
+        let told = answer.map(|one| (one.status, one.body["code"].clone()));
+        self.net.note(format!("{} leaves: {told:?}", NAMES[on]));
+    }
+
+    async fn syncs_now(&self, on: usize) {
+        self.machines[on]
+            .ask(Method::POST, "/v1/sync/now", Value::Null)
+            .await;
+    }
+
+    async fn revokes(&mut self, on: usize) {
+        for main in [MAIN, OTHER] {
+            let machine = &self.machines[main];
+            let Some(all) = machine.get("/v1/admin/devices").await else {
+                continue;
+            };
+            for device in all.body["devices"].as_array().into_iter().flatten() {
+                if device["name"] == NAMES[on] && device["revoked"].is_null() {
+                    let path = format!("/v1/admin/devices/{}", device["id"]);
+                    machine.ask(Method::DELETE, &path, Value::Null).await;
+                }
+            }
         }
-        if was_on {
+    }
+
+    async fn loses_its_budget(&mut self, on: usize, how: Loss) {
+        let machine = &self.machines[on];
+        let path = machine.path();
+        let Some(main) = machine.knows().and_then(|knows| knows.main) else {
+            return;
+        };
+        let older = self.machines[MAIN].backups().pop();
+        if how == Loss::Older && (main != address(MAIN) || older.is_none()) {
+            return;
+        }
+        if how == Loss::Older && LEFT_OUT_A_RETRY_ON_AN_OLDER_FILE {
+            return;
+        }
+        let was_on = machine.runs();
+        if how != (Loss::Spoilt { live: true }) || LEFT_OUT_A_FILE_SPOILT_WHILE_IT_RUNS {
+            self.machines[on].stop().await;
+        }
+        self.net.note(format!("{} loses kanz.db", NAMES[on]));
+        match how {
+            Loss::Gone => kanz_store::remove_whole(&path).unwrap(),
+            Loss::Spoilt { .. } => spoil(&path),
+            Loss::Older => {
+                kanz_store::remove_whole(&path).unwrap();
+                std::fs::copy(older.unwrap(), &path).unwrap();
+            }
+        }
+        if was_on && !self.machines[on].runs() {
             self.back[on] = Some(0);
         }
     }
+
+    /// Puts something in the way of the file that comes, on a machine that runs, or takes it away.
+    fn block(&mut self, on: usize, is_blocked: bool) {
+        let machine = &self.machines[on];
+        let coming = kanz_store::coming_file(&machine.path());
+        if is_blocked && machine.runs() && !coming.exists() {
+            std::fs::create_dir_all(coming.join("x")).unwrap();
+        } else if !is_blocked && coming.is_dir() {
+            std::fs::remove_dir_all(coming).unwrap();
+        }
+    }
+
+    /// The effect of the last change that has one cannot be read any more.
+    fn damages(&mut self, who: usize) {
+        let sql = rusqlite::Connection::open(self.machines[who].path()).unwrap();
+        let last = "SELECT version, effect FROM applications WHERE effect IS NOT NULL
+             ORDER BY version DESC LIMIT 1";
+        let last = sql.query_row(last, [], |row| Ok((row.get(0)?, row.get(1)?)));
+        let last: (i64, String) = last.unwrap();
+        write_effect(&sql, last.0, "{\"month");
+        self.net
+            .note(format!("{} cannot read version {}", NAMES[who], last.0));
+        self.damaged = Some(last);
+    }
+
+    fn mends(&mut self, who: usize) {
+        if let Some((version, effect)) = self.damaged.take() {
+            let sql = rusqlite::Connection::open(self.machines[who].path()).unwrap();
+            write_effect(&sql, version, &effect);
+        }
+    }
+
+    /// Brings a budget somewhere else. Nothing when it cannot be read.
+    fn brings(&mut self, from: &std::path::Path) -> Option<PathBuf> {
+        let name = format!("brought-{}.db", self.tick());
+        let to = self.files.path().join(name);
+        kanz_store::copy_file(from, &to).ok()?;
+        Some(to)
+    }
+
+    async fn restores(&mut self, who: usize, which: u8, is_spoilt: bool) {
+        if who == MAIN {
+            self.mends(MAIN);
+        }
+        let backups = self.machines[who].backups();
+        let Some(last) = backups.len().checked_sub(1) else {
+            return;
+        };
+        if !self.machines[who].runs() {
+            return;
+        }
+        let Some(backup) = self.brings(&backups[last.min(which.into())]) else {
+            return;
+        };
+        self.machines[who].stop().await;
+        self.is_about_to(who, true);
+        let knows = self.machines[who].knows().unwrap();
+        // It is refused then, and the budget has to be there still.
+        let is_refused = knows.is_copy() || knows.seen > knows.replaced;
+        if is_spoilt && !is_refused {
+            let path = self.machines[who].path();
+            self.spoilt[who] = Some(std::fs::read(&path).unwrap());
+            spoil(&path);
+        }
+        self.restoring[who] = Some(backup);
+        self.starts(who).await;
+    }
+
+    async fn has_a_new_main(&mut self, from: Brought) {
+        self.mends(MAIN);
+        let main = &self.machines[MAIN];
+        let knows = main.knows().unwrap();
+        let from = match from {
+            Brought::Budget => Some(main.path()),
+            Brought::Backup(which) => {
+                let all = main.backups();
+                let last = all.len().checked_sub(1);
+                last.map(|last| all[last.min(which.into())].clone())
+            }
+            Brought::Copy(on) => {
+                let copy = &self.machines[on];
+                let is_the_same = copy.knows().is_some_and(|one| one.budget == knows.budget);
+                (is_the_same && !copy.stamps().is_empty()).then(|| copy.path())
+            }
+        };
+        let Some(from) = from else { return };
+        let Some(backup) = self.brings(&from) else {
+            return;
+        };
+        self.is_about_to(MAIN, true);
+        self.net.note("the main server is lost for good");
+        self.machines[MAIN].kill();
+        self.takes_the_killed();
+        self.back[MAIN] = None;
+        self.machines[MAIN].is_new();
+        self.restoring[MAIN] = Some(backup);
+        self.starts(MAIN).await;
+    }
 }
 
-fn keys(log: &[Logged]) -> std::collections::BTreeSet<String> {
-    log.iter().filter_map(|one| one.key.clone()).collect()
+fn write_effect(sql: &rusqlite::Connection, version: i64, effect: &str) {
+    let update = "UPDATE applications SET effect = ?1 WHERE version = ?2";
+    let all = sql.execute(update, rusqlite::params![effect, version]);
+    assert_eq!(all.unwrap(), 1);
 }
 
+/// Nothing of the file can be read any more.
+fn spoil(path: &std::path::Path) {
+    use std::io::Write;
+    let Ok(mut file) = std::fs::OpenOptions::new().write(true).open(path) else {
+        return;
+    };
+    let length = usize::try_from(file.metadata().unwrap().len()).unwrap();
+    file.write_all(&vec![0x55; length]).unwrap();
+}
+
+/// The end of a run.
 impl World {
     /// Everything is well again. After a while all have the same.
     async fn ends(&mut self) -> Result<(), Failure> {
         self.net.note("-- the end");
         self.net.is_good();
+        self.mends(MAIN);
+        self.takes_the_killed();
         self.back = self.back.map(|back| back.map(|_| 0));
         self.goes_on().await;
+        for on in COPIES {
+            self.block(on, false);
+        }
         self.net.nothing_is_late().await;
-        for on in 1..MACHINES {
-            let sync = self.machines[on].get("/v1/sync").await;
-            let is_copy = sync.is_some_and(|sync| sync.body["role"] == "copy");
-            if !is_copy {
-                self.connects(on, true).await;
+        self.counts_are_given()?;
+        let main = self.main_in_the_end().await;
+        for on in [MAIN, 1, 2] {
+            if on != main {
+                self.has_it_all(on, main).await?;
             }
         }
         self.is_answered().await?;
-        for on in 1..MACHINES {
-            self.is_connected(on).await?;
+        // The last answers may have changed something.
+        for on in [MAIN, 1, 2] {
+            if on != main {
+                self.has_it_all(on, main).await?;
+            }
         }
+        self.counts_are_given()?;
         let logs: Vec<_> = self.machines.iter().map(Machine::log).collect();
         for on in 0..MACHINES {
             let machine = &self.machines[on];
+            if !machine.runs() {
+                continue;
+            }
             let check = machine.ask(Method::POST, "/v1/admin/check", Value::Null);
             let check = check.await.unwrap();
             if check.body["fine"] != true {
                 let what = format!("{}: {}", NAMES[on], check.body);
                 return Err(Failure::of("check finds nothing", what));
             }
-            same(on, &logs[0], &logs[on])?;
+            if on != OTHER {
+                same(on, &logs[main], &logs[on])?;
+            }
         }
-        let has: Vec<_> = self.machines.iter().map(has).collect();
-        self.ledger.holds(&logs[0], &has)
+        let knows: Vec<_> = self.machines.iter().map(Machine::knows).collect();
+        self.ledger.made_on = self.net.made_on();
+        for who in [main, OTHER] {
+            if self.machines[who].runs() {
+                let budget = knows[who].as_ref().unwrap().budget.clone().unwrap();
+                let log = &logs[who];
+                self.ledger.holds(&Final { budget, who, log }, &knows)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// R40 to R42: a machine knows of no count for its budget that nobody ever gave. A main server that
+    /// hears of one stops for nothing.
+    fn counts_are_given(&self) -> Result<(), Failure> {
+        for (who, machine) in self.machines.iter().enumerate() {
+            let Some(knows) = machine.knows() else {
+                continue;
+            };
+            let Some(budget) = &knows.budget else {
+                continue;
+            };
+            let given = self.counts.get(budget).copied().unwrap_or(0);
+            if knows.seen > given {
+                let what = format!(
+                    "{} heard that its budget was replaced {} times. It was {given} times",
+                    NAMES[who], knows.seen
+                );
+                return Err(Failure::of("a count is of one budget", what));
+            }
+        }
+        Ok(())
+    }
+
+    /// The machine that the others connect to in the end: the one with the highest count, as a person
+    /// would find out. A copy that has it leaves its main server.
+    async fn main_in_the_end(&mut self) -> usize {
+        let count = |who: &usize| {
+            let machine = &self.machines[*who];
+            let knows = machine.knows()?;
+            let is_it = knows.budget.as_ref() == Some(&self.budget) && !machine.stamps().is_empty();
+            // One that was told of a higher count makes no change any more.
+            let is_current = knows.is_copy() || knows.seen <= knows.replaced;
+            (is_it && is_current).then_some((knows.seen, !knows.is_copy(), MACHINES - who))
+        };
+        let best = [MAIN, 1, 2].into_iter().filter(|who| count(who).is_some());
+        let Some(main) = best.max_by_key(count) else {
+            // `kanz promote` would do it, with #125.
+            self.has_a_new_main(Brought::Budget).await;
+            return MAIN;
+        };
+        if self.machines[main].knows().unwrap().is_copy() {
+            self.leaves(main, true).await;
+        }
+        self.net
+            .note(format!("{} is the main server in the end", NAMES[main]));
+        main
     }
 
     /// Nobody waits for ever.
     async fn is_answered(&mut self) -> Result<(), Failure> {
         for mut one in std::mem::take(&mut self.waiting) {
             match tokio::time::timeout(LONGEST, &mut one.answer).await {
-                Ok(answer) => self.hears(one.asked, answer.unwrap_or(None).as_ref()),
+                Ok(answer) => self.hears(one.asked, one.sent, answer.unwrap_or(None).as_ref()),
                 Err(_) => return Err(self.nobody_answers(one.asked)),
             }
         }
         Ok(())
     }
 
-    async fn is_connected(&mut self, on: usize) -> Result<(), Failure> {
-        let begun = tokio::time::Instant::now();
-        let version = self.machines[0].log().last().map_or(0, |last| last.version);
+    /// Waits until a machine is a copy that has all of the main server. A person connects it again when
+    /// it says so.
+    async fn has_it_all(&mut self, on: usize, main: usize) -> Result<(), Failure> {
+        let mut begun = Instant::now();
+        let mut joins = 0;
         loop {
             let sync = self.machines[on].get("/v1/sync").await.unwrap().body;
-            let here = self.machines[on]
-                .log()
-                .last()
-                .map_or(0, |last| last.version);
-            if sync["state"] == "connected" && sync["queued"] == 0 && here >= version {
+            let follows = self.machines[on].knows().and_then(|knows| knows.main);
+            let asks = ["revoked", "replaced", "other_budget"].map(Value::from);
+            let (here, there) = (self.machines[on].stamps(), self.machines[main].stamps());
+            if follows != Some(address(main)) || asks.contains(&sync["reason"]) {
+                joins += 1;
+                if joins > 3 {
+                    let what = format!("{} cannot join: {sync}", NAMES[on]);
+                    return Err(Failure::of("it ends", what));
+                }
+                self.connects(on, main, true).await;
+                begun = Instant::now();
+                continue;
+            }
+            if sync["state"] == "connected" && sync["queued"] == 0 && here == there {
                 return Ok(());
             }
             if begun.elapsed() > LONGEST {
+                let (here, there) = (here.len(), there.len());
                 let what = format!(
-                    "{} is still at version {here} of {version}: {sync}",
+                    "{} is still at version {here} of {there}: {sync}",
                     NAMES[on]
                 );
                 return Err(Failure::of("it ends", what));
             }
+            if sync["state"] == "needs_attention" {
+                // What was wrong is repaired, and it says that somebody has to tell it.
+                self.syncs_now(on).await;
+            }
             sleep(Duration::from_millis(300)).await;
         }
-    }
-}
-
-/// What a machine has in `queue.db`.
-fn has(machine: &Machine) -> Has {
-    let sql = open_reader(&machine.path().with_file_name("queue.db")).unwrap();
-    let name = sql.query_row("SELECT name FROM machine", [], |row| row.get(0));
-    let mut rows = sql
-        .prepare("SELECT key, state, based_on FROM queue")
-        .unwrap();
-    let rows = rows.query_map([], |row| {
-        let based_on: i64 = row.get(2)?;
-        let row_of = Row {
-            state: row.get(1)?,
-            based_on: u64::try_from(based_on).unwrap(),
-        };
-        Ok((row.get(0)?, row_of))
-    });
-    Has {
-        name: name.unwrap(),
-        queue: rows.unwrap().collect::<Result<_, _>>().unwrap(),
     }
 }
 

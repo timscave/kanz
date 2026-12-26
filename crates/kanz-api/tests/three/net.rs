@@ -21,7 +21,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::steps::{Fate, Kind, MACHINES, Way};
 
-pub const NAMES: [&str; MACHINES] = ["main", "one", "two"];
+pub const NAMES: [&str; MACHINES] = ["main", "one", "two", "other"];
 
 const PORT: u16 = 4765;
 
@@ -96,8 +96,11 @@ struct Line {
     faults: Vec<(Kind, Fate)>,
 }
 
-/// From a state, by an event, to a state.
-pub type Move = (String, String, String);
+/// From a state, by an event, to a state, in the words of the table. A machine that is no copy has none.
+pub type Move = (&'static str, &'static str, &'static str);
+
+/// The word for a machine that is no copy.
+pub const NONE: &str = "none";
 
 #[derive(Default)]
 struct Inner {
@@ -107,6 +110,10 @@ struct Inner {
     moves: BTreeMap<Move, u32>,
     faults: BTreeMap<String, u32>,
     cut_at: BTreeMap<String, u32>,
+    /// Why a person had to look.
+    reasons: BTreeMap<String, u32>,
+    /// Which version each change was made on that went to a queue, by its key.
+    made_on: BTreeMap<String, u64>,
     /// Who is killed at which step.
     trap: Option<(usize, &'static str)>,
     /// The folders of those that were killed, as they were then.
@@ -136,6 +143,7 @@ pub struct Reached {
     pub moves: BTreeMap<Move, u32>,
     pub faults: BTreeMap<String, u32>,
     pub cut_at: BTreeMap<String, u32>,
+    pub reasons: BTreeMap<String, u32>,
     pub connections: u32,
 }
 
@@ -166,17 +174,8 @@ pub fn copy_folder(from: &Path, to: &Path) {
     }
 }
 
-fn state(state: Option<State>) -> String {
-    let word = |state: State| {
-        let debug = format!("{state:?}");
-        debug.split(['(', ' ', '{']).next().unwrap().to_owned()
-    };
-    state.map_or("Main".to_owned(), word)
-}
-
-fn event(event: Event) -> String {
-    let debug = format!("{event:?}");
-    debug.split(['(', ' ', '{']).next().unwrap().to_owned()
+fn state(state: Option<State>) -> &'static str {
+    state.map_or(NONE, |state| state.place().word())
 }
 
 impl Net {
@@ -236,6 +235,7 @@ impl Net {
             moves: inner.moves.clone(),
             faults: inner.faults.clone(),
             cut_at: inner.cut_at.clone(),
+            reasons: inner.reasons.clone(),
             connections: inner.connections,
         }
     }
@@ -294,6 +294,11 @@ impl Net {
         }
     }
 
+    /// Which version each change was made on that went to a queue, by its key.
+    pub fn made_on(&self) -> BTreeMap<String, u64> {
+        self.inner().made_on.clone()
+    }
+
     pub fn killed(&self) -> Vec<(usize, tempfile::TempDir)> {
         std::mem::take(&mut self.inner().killed)
     }
@@ -313,6 +318,14 @@ impl Net {
     fn comes_to(&self, life: &Life, step: &str) {
         if life.is_over() {
             return;
+        }
+        if step == "the change is queued" {
+            let sql = kanz_store::open_reader(&life.folder.join("queue.db")).unwrap();
+            let last = "SELECT key, based_on FROM queue ORDER BY id DESC LIMIT 1";
+            let last = sql.query_row(last, [], |row| Ok((row.get(0)?, row.get::<_, i64>(1)?)));
+            let (key, version) = last.unwrap();
+            let version = u64::try_from(version).unwrap();
+            self.inner().made_on.entry(key).or_insert(version);
         }
         let is_it = self.inner().trap == Some((life.who, step_of(step)));
         if is_it {
@@ -415,6 +428,19 @@ fn kind(request: &[u8]) -> Kind {
     }
 }
 
+/// The answer of a main server that did nothing.
+fn refusal(status: u16) -> Vec<u8> {
+    let code = match status {
+        503 => "busy",
+        507 => "disk_full",
+        _ => "internal",
+    };
+    let body = format!("{{\"code\":\"{code}\",\"message\":\"Something went wrong here.\"}}");
+    let length = body.len();
+    let head = "content-type: application/json\r\nconnection: close\r\n";
+    format!("HTTP/1.1 {status} So\r\n{head}content-length: {length}\r\n\r\n{body}").into_bytes()
+}
+
 /// Reads one request to its end.
 async fn request(from: &mut DuplexStream) -> Option<Vec<u8>> {
     let mut all = Vec::new();
@@ -510,6 +536,11 @@ impl Connection {
             }
             Some(Fate::Twice(after)) => {
                 (self.net).arrives_later(self.to, self.from.who, request.clone(), after);
+            }
+            Some(Fate::Says(status)) => {
+                self.passes(takes).await?;
+                let _ = near.write_all(&refusal(status)).await;
+                return Ok(());
             }
             _ => {}
         }
@@ -610,12 +641,15 @@ impl Around for Computer {
         if self.life.is_over() {
             return;
         }
-        let one = (state(from), event(by), state(to));
-        if one.0 != one.2 {
-            let (who, before, after) = (NAMES[self.life.who], &one.0, &one.2);
-            self.net
-                .note(format!("{who}: {before} by {}: {after}", one.1));
+        let one = (state(from), by.kind().word(), state(to));
+        if from != to {
+            let (who, (before, by, after)) = (NAMES[self.life.who], one);
+            self.net.note(format!("{who}: {before} by {by}: {after}"));
         }
-        *self.net.inner().moves.entry(one).or_default() += 1;
+        let mut inner = self.net.inner();
+        *inner.moves.entry(one).or_default() += 1;
+        if let Some(State::NeedsAttention(reason)) = to.filter(|_| from != to) {
+            *inner.reasons.entry(format!("{reason:?}")).or_default() += 1;
+        }
     }
 }

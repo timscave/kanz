@@ -3,8 +3,11 @@
 
 use std::fmt;
 
-/// The main server and its two copies.
-pub const MACHINES: usize = 3;
+/// The main server, its two copies, and the main server of another budget that a copy can go to.
+pub const MACHINES: usize = 4;
+pub const MAIN: usize = 0;
+pub const COPIES: [usize; 2] = [1, 2];
+pub const OTHER: usize = 3;
 
 /// Numbers from a seed: the same ones each time, on every computer.
 pub struct Dice(u64);
@@ -63,6 +66,30 @@ pub enum Fate {
     Late(u64),
     /// Every part takes so many milliseconds more.
     Slow(u64),
+    /// The main server answers with this status and did nothing.
+    Says(u16),
+}
+
+/// What becomes of `kanz.db` of a copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loss {
+    /// It is gone, while the copy is off.
+    Gone,
+    /// It cannot be read any more. `live` while Kanz has it open.
+    Spoilt { live: bool },
+    /// Somebody put a backup of the main server there by hand, while the copy is off.
+    Older,
+}
+
+/// What a new computer is made the main server with, after the old one is lost for good.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Brought {
+    /// One of the backups of the old one, the newest being 0.
+    Backup(u8),
+    /// The budget of the old one as it was in the end.
+    Budget,
+    /// The budget of a copy.
+    Copy(usize),
 }
 
 /// The way between a copy and its main server.
@@ -143,9 +170,19 @@ pub enum Step {
     SyncNow {
         on: usize,
     },
-    /// `kanz.db` of a copy is lost while it is off.
     LoseBudget {
         on: usize,
+        how: Loss,
+    },
+    /// Something is in the way of the file that a copy downloads, or is not any more.
+    Block {
+        on: usize,
+        is_blocked: bool,
+    },
+    /// A main server cannot read one of its last changes any more, or can again.
+    Damage {
+        who: usize,
+        is_damaged: bool,
     },
     Disconnect {
         on: usize,
@@ -153,7 +190,32 @@ pub enum Step {
     },
     Connect {
         on: usize,
+        to: usize,
         replace: bool,
+    },
+    /// The backup of the day is made again.
+    BackUp {
+        who: usize,
+    },
+    /// One of the backups takes the place of the budget, the newest being 0. The budget may be one that
+    /// cannot be read any more.
+    Restore {
+        who: usize,
+        which: u8,
+        is_spoilt: bool,
+    },
+    /// The main server is lost for good. Another computer takes its place, at the same address.
+    NewMain {
+        from: Brought,
+    },
+    /// The devices of a copy are revoked on the main server.
+    Revoke {
+        on: usize,
+    },
+    /// The clock of a machine goes wrong by so many days.
+    Clock {
+        who: usize,
+        days: i16,
     },
 }
 
@@ -220,6 +282,28 @@ impl Step {
                     *days = 1;
                 }
             }),
+            Self::LoseBudget { .. } => with(&|one| {
+                if let Self::LoseBudget { how, .. } = one {
+                    *how = Loss::Gone;
+                }
+            }),
+            Self::Restore { .. } => {
+                with(&|one| {
+                    if let Self::Restore { is_spoilt, .. } = one {
+                        *is_spoilt = false;
+                    }
+                });
+                with(&|one| {
+                    if let Self::Restore { which, .. } = one {
+                        *which = 0;
+                    }
+                });
+            }
+            Self::NewMain { .. } => with(&|one| {
+                if let Self::NewMain { from } = one {
+                    *from = Brought::Budget;
+                }
+            }),
             _ => {}
         }
         all
@@ -245,14 +329,15 @@ fn fate(dice: &mut Dice) -> Fate {
         let most = dice.one_of(&[1, 200, 400, 1200, 6000]);
         usize::try_from(dice.below(most)).unwrap()
     };
-    match dice.below(9) {
+    match dice.below(10) {
         0 => Fate::CutBefore,
         1 | 2 => Fate::AnswerLost,
         3 => Fate::CutAt(bytes(dice)),
         4 => Fate::SilentAt(bytes(dice)),
         5 => Fate::Twice(dice.one_of(&[0, 1, 20, 1000, 20_000])),
         6 | 7 => Fate::Late(dice.one_of(&[1, 20, 1000, 5000, 40_000])),
-        _ => Fate::Slow(dice.one_of(&[1, 10, 200, 1500, 4000])),
+        8 => Fate::Slow(dice.one_of(&[1, 10, 200, 1500, 4000])),
+        _ => Fate::Says(dice.one_of(&[500, 500, 503, 507])),
     }
 }
 
@@ -267,10 +352,25 @@ fn steps_of_a_file() -> Vec<&'static str> {
     .concat()
 }
 
-fn step(dice: &mut Dice) -> Step {
-    let copy = |dice: &mut Dice| 1 + usize::from(dice.rarely(2));
-    let any = |dice: &mut Dice| dice.one_of(&[0, 1, 1, 2, 2]);
-    match dice.below(100) {
+fn copy(dice: &mut Dice) -> usize {
+    dice.one_of(&COPIES)
+}
+
+/// Mostly the main server and its copies.
+fn any(dice: &mut Dice) -> usize {
+    match dice.rarely(12) {
+        true => OTHER,
+        false => dice.one_of(&[MAIN, 1, 1, 2, 2]),
+    }
+}
+
+fn back(dice: &mut Dice) -> u8 {
+    dice.one_of(&[0, 1, 4])
+}
+
+/// What happens all the time, on a network that is none too good.
+fn usual(dice: &mut Dice) -> Step {
+    match dice.below(80) {
         0..=39 => Step::Write {
             on: any(dice),
             what: u8::try_from(dice.below(256)).unwrap(),
@@ -298,33 +398,79 @@ fn step(dice: &mut Dice) -> Step {
             way: dice.one_of(&[Way::Open, Way::Open, Way::Down, Way::Silent]),
         },
         68..=71 => Step::Cut { on: copy(dice) },
-        72..=79 => Step::Wait(dice.one_of(&[3, 40, 700, 2500, 12_000, 40_000])),
-        80 | 81 => Step::Days {
+        _ => Step::Wait(dice.one_of(&[3, 40, 700, 2500, 12_000, 40_000])),
+    }
+}
+
+/// What happens now and then.
+fn seldom(dice: &mut Dice) -> Step {
+    match dice.below(26) {
+        0 | 1 => Step::Days {
             days: dice.one_of(&[1, 1, 3, 40]),
             slept: dice.rarely(2),
         },
-        82 | 83 => Step::Stop {
+        2 | 3 => Step::Stop {
             who: any(dice),
-            back: dice.one_of(&[0, 1, 4]),
+            back: back(dice),
         },
-        84..=86 => Step::Kill {
+        4..=6 => Step::Kill {
             who: any(dice),
-            back: dice.one_of(&[0, 1, 4]),
+            back: back(dice),
         },
-        87..=91 => Step::KillAt {
+        7..=11 => Step::KillAt {
             who: any(dice),
             step: dice.one_of(&steps_of_a_file()),
-            back: dice.one_of(&[0, 1, 4]),
+            back: back(dice),
         },
-        92 | 93 => Step::SyncNow { on: copy(dice) },
-        94 | 95 => Step::LoseBudget { on: copy(dice) },
-        96 | 97 => Step::Disconnect {
+        12 | 13 => Step::SyncNow { on: copy(dice) },
+        14 | 15 => Step::LoseBudget {
+            on: copy(dice),
+            how: dice.one_of(&[
+                Loss::Gone,
+                Loss::Gone,
+                Loss::Spoilt { live: false },
+                Loss::Spoilt { live: true },
+                Loss::Older,
+            ]),
+        },
+        16 | 17 => Step::Disconnect {
             on: copy(dice),
             even_if_queued: !dice.rarely(3),
         },
-        _ => Step::Connect {
+        18..=20 => Step::Connect {
             on: copy(dice),
+            to: dice.one_of(&[MAIN, MAIN, MAIN, OTHER]),
             replace: !dice.rarely(4),
+        },
+        21 => Step::BackUp { who: any(dice) },
+        22 | 23 => Step::Restore {
+            who: dice.one_of(&[MAIN, MAIN, 1, 2, OTHER]),
+            which: dice.one_of(&[0, 0, 1, 2]),
+            is_spoilt: dice.rarely(4),
+        },
+        24 => match dice.below(4) {
+            0 => Step::NewMain {
+                from: dice.one_of(&[
+                    Brought::Backup(0),
+                    Brought::Backup(1),
+                    Brought::Budget,
+                    Brought::Copy(1),
+                    Brought::Copy(2),
+                ]),
+            },
+            1 => Step::Clock {
+                who: any(dice),
+                days: dice.one_of(&[-20_000, -3, -1, 1, 3, 400]),
+            },
+            2 => Step::Damage {
+                who: MAIN,
+                is_damaged: !dice.rarely(3),
+            },
+            _ => Step::Revoke { on: copy(dice) },
+        },
+        _ => Step::Block {
+            on: copy(dice),
+            is_blocked: !dice.rarely(3),
         },
     }
 }
@@ -333,5 +479,26 @@ fn step(dice: &mut Dice) -> Step {
 pub fn steps(seed: u64) -> Vec<Step> {
     let mut dice = Dice::new(seed);
     let many = 6 + dice.below(34);
+    let step = |dice: &mut Dice| match dice.rarely(4) {
+        true => seldom(dice),
+        false => usual(dice),
+    };
     (0..many).map(|_| step(&mut dice)).collect()
+}
+
+/// Whether the other main server has anything to do in a run.
+pub fn needs_the_other(steps: &[Step]) -> bool {
+    steps.iter().any(|step| {
+        matches!(
+            step,
+            Step::Connect { to: OTHER, .. }
+                | Step::Write { on: OTHER, .. }
+                | Step::Stop { who: OTHER, .. }
+                | Step::Kill { who: OTHER, .. }
+                | Step::KillAt { who: OTHER, .. }
+                | Step::BackUp { who: OTHER }
+                | Step::Restore { who: OTHER, .. }
+                | Step::Clock { who: OTHER, .. }
+        )
+    })
 }

@@ -195,10 +195,10 @@ numbers still mean the same once a history was replaced (R44). Until then every 
     raises the count, so that the copies take the older budget (R42).
   - *What is not noticed.* A commit is written to `kanz.db-wal`. That is put into `kanz.db` within 2 seconds,
     or once it has 1000 pages, right after a look. A `cp` that begins and ends while it is put there is taken
-    for what Kanz writes. That is a few milliseconds each time, and once more when Kanz stops. An older file that
-    comes right after that is known by its version. A `cp` makes the file
-    empty first. A read in that very moment ends the program with SIGBUS, since the file is mapped, and a
-    `kanz.db-wal` that is left then is of another file.
+    for what Kanz writes, and the changes that were saved before can be missing then, with no word. That is a
+    few milliseconds each time, and once more when Kanz stops. An older file that comes right after that is
+    known by its version. A `cp` makes the file empty first. A read in that very moment ends the program with
+    SIGBUS, since the file is mapped, and a `kanz.db-wal` that is left then is of another file.
     An older file with the very bytes that `kanz.db` has now cannot be told from a touch. It lacks only what
     was changed in the last 2 seconds, and the budget goes on with that, with no word. And a `cp` that stands
     still for longer than 0.3 seconds is judged by what it has written by then.

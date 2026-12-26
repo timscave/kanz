@@ -1,7 +1,10 @@
-/* Loaded before the C library by tests/update.rs and tests/journal.rs, to have a disk that fails.
+/* Loaded before the C library by tests/update.rs, tests/journal.rs and tests/alone.rs, to have a disk that
+ * fails.
  *
  * KANZ_FAULT_READ=3     the third read of the budget file fails, and no other
  * KANZ_FAULT_FULL=3     from the third write in KANZ_FAULT_DIR on, the disk is full
+ * KANZ_FAULT_FULL_WHILE=/tmp/full
+ *                       the disk is full in KANZ_FAULT_DIR for as long as this file is there
  * KANZ_FAULT_UNLINK=3   the program is killed as it removes the -journal of the budget the third time.
  *                       What SQLite wrote is in the file by then, and is taken back at the next start
  */
@@ -46,14 +49,17 @@ static int bad_read(int fd) {
 static int full_at(const char *path) {
     const char *folder = getenv("KANZ_FAULT_DIR");
     if (!folder || strncmp(path, folder, strlen(folder))) return 0;
-    if (!comes("KANZ_FAULT_FULL", &writes, 1)) return 0;
+    const char *file = getenv("KANZ_FAULT_FULL_WHILE");
+    int is_full = file ? !access(file, F_OK) : comes("KANZ_FAULT_FULL", &writes, 1);
+    if (!is_full) return 0;
     errno = ENOSPC;
     return 1;
 }
 
 static int full(int fd) {
     char path[4096];
-    return getenv("KANZ_FAULT_FULL") && full_at(path_of(fd, path, sizeof path));
+    int is_asked = getenv("KANZ_FAULT_FULL") || getenv("KANZ_FAULT_FULL_WHILE");
+    return is_asked && full_at(path_of(fd, path, sizeof path));
 }
 
 ssize_t read(int fd, void *to, size_t size) {

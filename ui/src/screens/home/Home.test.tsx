@@ -75,6 +75,73 @@ test("a target is funded", async () => {
   await pane("Car insurance");
 });
 
+test("a second click in the same place does not settle the next thing on Home", async () => {
+  const user = userEvent.setup();
+  const { store, server } = await openApp("/");
+  const sent = vi.spyOn(server, "call");
+  const writes = (name: string) =>
+    sent.mock.calls.filter(([one, { dry_run }]) => one === name && !dry_run).length;
+  await user.click(toDo().getByRole("button", { name: /New laptop/ }));
+  await press(user, within(await pane("New laptop")).getByRole("button", { name: /^Fund/ }));
+  const fund = within(await pane("Car insurance")).getByRole("button", { name: /^Fund/ });
+  await user.click(fund);
+  await pane("Car insurance");
+  expect(writes("fund_targets")).toBe(1);
+  // It looks as it always does, and is there for the keyboard.
+  expect(fund.hasAttribute("disabled") || fund.hasAttribute("aria-disabled")).toBe(false);
+  act(() => fund.focus());
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(writes("fund_targets")).toBe(2));
+  expect(current()).not.toBe("Car insurance");
+
+  await user.click(toDo().getByRole("button", { name: /^Eating out.*−120\.00/ }));
+  const open = within(await pane("Eating out"));
+  await press(user, open.getByRole("button", { name: "Another category" }));
+  await press(user, open.getByRole("button", { name: "Cancel" }));
+  // Those of the category are where Cancel was.
+  await user.click(open.getByRole("button", { name: /^Vacation/ }));
+  expect(writes("cover_overspending")).toBe(0);
+  await press(user, open.getByRole("button", { name: /^Vacation/ }));
+  await waitFor(() => expect(current()).not.toBe("Eating out"));
+  const [button] = document.querySelectorAll(".home-do button");
+  if (!button) throw new Error("The next thing has no button.");
+  const next = current();
+  await user.click(button);
+  expect(current()).toBe(next);
+  expect([writes("cover_overspending"), writes("fund_targets")]).toEqual([1, 2]);
+  expect(store.notice()?.text).toBe("Covered Eating out with 120.00 from Vacation");
+});
+
+test("a click does not settle what came by itself in the place of another thing", async () => {
+  const user = userEvent.setup();
+  const { store } = await openApp("/");
+  const title = await screen.findByRole("heading", { level: 1 });
+  await user.click(toDo().getByRole("button", { name: /New laptop/ }));
+  await pane("New laptop");
+  await press(user, title);
+  // It is funded somewhere else.
+  await act(() => store.run("fund_targets", { categories: ["New laptop"] }));
+  const fund = within(await pane("Car insurance")).getByRole("button", { name: /^Fund/ });
+  await user.click(fund);
+  expect(current()).toBe("Car insurance");
+  await press(user, fund);
+  await waitFor(() => expect(current()).not.toBe("Car insurance"));
+});
+
+test("a second click on Check does not add the adjustment that comes there", async () => {
+  const user = userEvent.setup();
+  await openApp("/");
+  await user.click(toDo().getByRole("button", { name: /^Cash/ }));
+  const open = within(await pane("Cash"));
+  await user.type(open.getByRole("textbox", { name: "Real balance" }), "1920");
+  await press(user, open.getByRole("button", { name: "Check" }));
+  const adjust = await open.findByRole("button", { name: "Add an adjustment, 170.00" });
+  await user.click(adjust);
+  expect(current()).toBe("Cash");
+  await press(user, adjust);
+  await waitFor(() => expect(current()).not.toBe("Cash"));
+});
+
 test("a transaction gets its category by choosing it", async () => {
   const user = userEvent.setup();
   await openApp("/");
@@ -93,7 +160,7 @@ test("an account is reconciled in place", async () => {
   await user.type(real(), "1920{Enter}");
   await open.findByText("It differs by 170.00");
   open.getByRole("button", { name: "Add an adjustment, 170.00" });
-  await user.click(open.getByRole("button", { name: "Check again" }));
+  await press(user, open.getByRole("button", { name: "Check again" }));
   await user.clear(real());
   await user.type(real(), "1750{Enter}");
   await waitFor(() => expect(toDo().queryByRole("button", { name: /^Cash/ })).toBeNull());

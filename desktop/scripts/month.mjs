@@ -21,6 +21,12 @@ function person(page) {
     page,
     band,
     press: (name, within) => button(name, within).click(),
+    /** For a button that comes in the place of another one: it takes no click in the first half second. */
+    async pressNew(name, within) {
+      await button(name, within).waitFor();
+      await page.waitForTimeout(600);
+      await self.press(name, within);
+    },
     type: (field, text, within = page) =>
       within.getByRole("textbox", { name: field, exact: true }).fill(text),
     /** Typed whole, whatever is suggested. */
@@ -43,7 +49,7 @@ function person(page) {
       const form = band(`Reconcile ${name}`);
       await self.type("Real balance", balance, form);
       await self.press("Check", form);
-      if (adjust) await self.press(adjust, form);
+      if (adjust) await self.pressNew(adjust, form);
       await form.waitFor({ state: "detached" });
     },
     async addAccount(name, kind, fields, paidFrom) {
@@ -172,21 +178,17 @@ async function middle(me) {
   await me.press(/^Kiosk/);
   await me.choose("Category", "Transport");
   await me.press(/^Eating out/);
-  await me.press("Another category");
+  await me.pressNew("Another category");
   await me.choose("The category that gives", "Ready to assign");
-  await me.press("Move");
+  await me.pressNew("Move");
   await me.reads("2 365.00 ready to assign");
   await me.press("Savings");
   await me.type("Real balance", "800", me.band("Savings"));
-  await me.press("Check", me.band("Savings"));
+  await me.pressNew("Check", me.band("Savings"));
   await me.has("Undo: Reconciled Savings at 800.00");
 
   await me.spend("500", { Title: "Landlord", Category: "Rent", ...current });
-  // A notice takes no click in the first half second after it came.
-  const notice = me.page.getByRole("status").filter({ hasText: "Landlord" });
-  await notice.waitFor();
-  await me.page.waitForTimeout(600);
-  await me.press("Undo", notice);
+  await me.pressNew("Undo", me.page.getByRole("status").filter({ hasText: "Landlord" }));
 
   await me.account(/^Current account/);
   await me.reconcile("Current account", "1867.50");

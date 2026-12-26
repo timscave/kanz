@@ -137,7 +137,7 @@ impl Commands {
         })
     }
 
-    /// The same, for somebody who heard that something of it failed. The file is read for that.
+    /// The same, with a look at the file when something of it could not be read since the last one.
     pub fn has_to_be_made_again(&self) -> bool {
         self.is_offline() && (self.is_behind() || self.is_damaged())
     }

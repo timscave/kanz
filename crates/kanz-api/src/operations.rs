@@ -253,7 +253,7 @@ fn here(commands: &Commands, asked: &Asked, waits: bool) -> Result<Here, Problem
             // It lacks a change that waits, or cannot be read any more. Nothing was done, and it is made
             // again first.
             Err(_) if commands.is_behind() => {}
-            Err(problem) if problem.code == Code::Internal && commands.has_to_be_made_again() => {}
+            Err(problem) if problem.code == Code::Internal && commands.has_lost_its_file() => {}
             Err(problem) => return Err(problem),
         }
     }

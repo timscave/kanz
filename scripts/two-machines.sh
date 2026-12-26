@@ -73,15 +73,43 @@ trap 'rm -r "$work"' EXIT
 
 name_of() { case "$1" in main) echo "$main_is" ;; copy) echo "$copy_is" ;; esac; }
 
-# Runs a command line of a shell on a machine.
+# One connection for all commands on a machine. It ends when nothing is heard for a while.
+open_the_way() {
+  ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=4 \
+    -o ControlPath="$work/$1.ssh" -M -N -f "$(name_of "$1")" 2>/dev/null
+}
+
+# How many seconds went by while a machine could not be reached. No patience of a case counts them.
+waited() { cat "$work/waited" 2>/dev/null || echo 0; }
+
+# Runs a command line of a shell on a machine. When the network goes, it waits for up to 20 minutes and does it
+# again: to Kanz that is one more cut, and it is none of the script's business. What is started with it says
+# nothing against a second time.
 shell_on() {
-  local name
+  local name out code begun
   name="$(name_of "$1")"
   if [ "$name" = here ]; then
     (cd && bash -c "$2")
-  else
-    ssh -o BatchMode=yes -o ControlPath="$work/$1.ssh" "$name" "$2"
+    return
   fi
+  out="$(mktemp -p "$work")"
+  while :; do
+    code=0
+    ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlPath="$work/$1.ssh" "$name" "$2" >"$out" || code=$?
+    if [ "$code" != 255 ]; then
+      cat "$out"
+      rm -f "$out"
+      return "$code"
+    fi
+    begun="$(date +%s)"
+    progress "$run: the $1 cannot be reached"
+    until open_the_way "$1"; do
+      [ $(($(date +%s) - begun)) -lt 1200 ] || { rm -f "$out"; return 255; }
+      sleep 5
+    done
+    echo $(($(waited) + $(date +%s) - begun)) >"$work/waited"
+    progress "$run: the $1 is there again, after $(($(date +%s) - begun)) seconds"
+  done
 }
 
 # Runs a function of there.sh on a machine: `on copy change api assign key 5`.
@@ -131,7 +159,7 @@ set_up() {
   for who in main copy; do
     name="$(name_of "$who")" folder_there="$(folder_of "$who")"
     if [ "$name" != here ]; then
-      ssh -o BatchMode=yes -o ControlPath="$work/$who.ssh" -M -N -f "$name"
+      open_the_way "$who" || { echo "ssh does not get in to the machine of the $who." >&2; exit 1; }
     fi
     shell_on "$who" "bash -c $(printf %q "$prepare") prepare $folder_there && mkdir -p $folder_there/$new"
     send "$who" "$here/there.sh"
@@ -216,11 +244,11 @@ is_one_of() {
 until_it_says() {
   local seconds="$1" text="$2" said='' until
   shift 2
-  until=$(($(date +%s) + seconds))
+  until=$(($(date +%s) + seconds - $(waited)))
   while :; do
     said="$("$@" 2>/dev/null)" || true
     [ "$said" != "$text" ] || return 0
-    [ "$(date +%s)" -le "$until" ] || fail "waited $seconds seconds for \"$text\" of \"$*\", and it says \"$said\""
+    [ $(($(date +%s) - $(waited))) -le "$until" ] || fail "waited $seconds seconds for \"$text\" of \"$*\", and it says \"$said\""
     sleep 0.05
   done
 }

@@ -32,6 +32,9 @@ trouble() {
   esac
 }
 
+# It may be dead already, when the network went before anybody heard so.
+kill_it() { on "$1" signal kanz KILL 2>/dev/null || true; }
+
 start() { if [ "$1" = main ]; then serve_main; else on copy serve_again; fi; }
 
 the_case() {
@@ -61,7 +64,7 @@ the_case() {
         [0-5]) trouble "$who" ;;
         [6-8])
           did "the server of the $who killed"
-          on "$who" signal kanz KILL
+          kill_it "$who"
           rest $((RANDOM % 6000))
           start "$who"
           ;;
@@ -70,7 +73,8 @@ the_case() {
           other="${machines[$((RANDOM % 2))]}"
           did "both killed, the $other is back first"
           tell "wait $((RANDOM % 500))"
-          both signal kanz KILL
+          kill_it main
+          kill_it copy
           rest $((RANDOM % 4000))
           start "$other"
           rest $((RANDOM % 4000))

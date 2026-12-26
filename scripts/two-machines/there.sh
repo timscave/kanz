@@ -156,7 +156,9 @@ adopt() {
 # The same while something else uses the budget: a command without a server is one for a moment. On a disk that
 # others keep busy a start can take 20 seconds, since it waits for the disk about ten times.
 serve_again() {
-  local until=$(($(now_ms) + 180000))
+  local until=$(($(now_ms) + 180000)) pid
+  # It was started already, and whoever asked did not hear of it.
+  if pid="$(process kanz)" && is_served_by "$pid"; then return; fi
   while :; do
     adopt
     if serve "$@" 2>/dev/null; then return; fi
@@ -424,6 +426,7 @@ write_small() {
 
 # In the background, so that it goes on whatever becomes of the connection to this machine.
 begin_writing() {
+  if process writer >/dev/null; then return; fi
   rm -f "$run/enough"
   begin writer "$run/writer.log" bash "$base/there.sh" "$(basename "$run")" "$@"
 }

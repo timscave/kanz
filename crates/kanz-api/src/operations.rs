@@ -8,7 +8,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use kanz_commands::admin::Admin;
-use kanz_commands::queue::{Asked, Found};
+use kanz_commands::queue::{Asked, Found, answer_without_a_budget};
 use kanz_commands::{Answered, Caller, Commands, Operation};
 use kanz_core::Id;
 use kanz_ops::{Code, Definition, Method, OPENED, Problem};
@@ -151,14 +151,21 @@ fn write(operation: &'static Operation) -> MethodRouter<State> {
             input,
             caller,
         };
-        let refused = match make(&state, file, asked).await {
+        let opened = file.opened.clone();
+        let problem = match make(&state, file, asked).await {
             Ok(answer) => return Ok(answer),
-            Err(problem) => Refusal(problem).into_response(),
+            Err(problem) => problem,
         };
+        // One that names records or changes was found on the history that the write came to: on another one it
+        // is refused before anything is looked up (R49). So the numbers are of that file.
+        let has_numbers = !problem.changes.is_empty() || !problem.candidates.is_empty();
+        let refused = Refusal(problem).into_response();
         // Another file may be served since the write came. Who was revoked is told of none.
         Ok(match state.host.file.now() {
-            Some(file) if refused.status() != StatusCode::UNAUTHORIZED => of(&file.opened, refused),
-            _ => refused,
+            _ if refused.status() == StatusCode::UNAUTHORIZED => refused,
+            _ if has_numbers => of(&opened, refused),
+            Some(file) => of(&file.opened, refused),
+            None => refused,
         })
     };
     on(operation.definition.method, answer)
@@ -193,6 +200,11 @@ async fn make(state: &State, mut file: Taken, asked: Asked) -> Result<Response, 
             }
             Here::Goes(found) => found,
         };
+        let (path, version) = (
+            file.commands.path().to_owned(),
+            file.commands.budget().version,
+        );
+        let opened = file.opened.clone();
         drop(file);
         let wrote = state.following().write(asked.clone(), found).await?;
         let (row, has_all) = match wrote {
@@ -204,8 +216,18 @@ async fn make(state: &State, mut file: Taken, asked: Asked) -> Result<Response, 
             Wrote::Queued(row) => (row, false),
         };
         // The one that is served now, which the log may have been written to since.
-        file = state.host.file.to_read().await?;
         let history = asked.history;
+        file = match state.host.file.to_read().await {
+            Ok(file) => file,
+            Err(failed) => {
+                // The change is safe, and only the budget is not there.
+                let answer = state.host.file.without_it(move || {
+                    let answered = answer_without_a_budget(&path, row, version, failed)?;
+                    written(&answered, &history)
+                });
+                return Ok(of(&opened, answer.await?));
+            }
+        };
         let answer = file.run(move |commands| {
             let answered = match commands.answer(row, patch, has_all)? {
                 Some(answered) => answered,

@@ -54,7 +54,7 @@ pub use machine::{
 };
 pub use numbers::{Given, Kept, Numbered, Numbers, REAL_NUMBERS_END, Real};
 pub use offline::{OFFLINE_FILE, last_whole, leave_offline, offline_file};
-pub use queue::{Did, QueueRow, Queued, RowState, Waiting, Why};
+pub use queue::{Did, QueueRow, Queued, RowState, Waiting, Why, row_beside};
 pub use readable::{Written, can_be_read, written};
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use room::has_room;

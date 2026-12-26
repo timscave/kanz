@@ -274,6 +274,14 @@ impl Served {
         self.current().await.map(Taken::of)
     }
 
+    /// Runs what needs no budget, and may touch a file.
+    pub(crate) async fn without_it<T: Send + 'static>(
+        &self,
+        work: impl FnOnce() -> Result<T, Problem> + Send + 'static,
+    ) -> Result<T, Problem> {
+        away(&*self.around, work).await
+    }
+
     /// The file, for a write. Waits for a swap that has begun.
     pub(crate) async fn to_write(&self) -> Result<Taken, Problem> {
         let turn = Arc::clone(&self.turns).read_owned().await;

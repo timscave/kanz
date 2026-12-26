@@ -23,7 +23,7 @@ use crate::commands::{Caller, Way, Worked, Write, held, to_value};
 use crate::compare::{Compared, Tried, newest_first, uses};
 use crate::error::{not_changed, not_queued};
 use crate::numbers::{renumber, temporary_numbers};
-use crate::queue::{Asked, no_main_server};
+use crate::queue::{Asked, no_main_server, only_queued};
 use crate::{Answered, Commands, Envelope, Now, Operation, WriteResult, problem};
 
 /// What there is more of an `offline.db` than of the budget of this machine.
@@ -481,7 +481,7 @@ impl Commands {
             let row = self.row_of(&write, worked, offline.made_from)?;
             // What is said when the change cannot be made here after all. Nothing that can fail comes after
             // it is queued.
-            let only_queued = to_value(&self.only_queued(&row.did)?)?;
+            let only_queued = to_value(&only_queued(&row.did, self.budget().version)?)?;
             let made_on = MadeOn {
                 shows: &|key| Ok(log::by_key(store.connection(), key)?.is_some()),
                 uses: &uses,

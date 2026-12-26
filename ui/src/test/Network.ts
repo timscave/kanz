@@ -106,6 +106,15 @@ export class Network implements Server {
     return one !== undefined;
   }
 
+  /** A write gets to a copy that cannot reach its main server any more: it is kept in the queue. */
+  queue(at: number, did: string) {
+    const going = this.#requests.filter((one) => !one.answer);
+    const one = going[at % going.length];
+    const { version } = this.now();
+    const result = { did, version, queued: true, change: null, undo: null, dry_run: false };
+    if (one) one.answer = { value: { opened: this.opened, result } };
+  }
+
   /** An answer gets back to the page. */
   answer(at: number): boolean {
     return this.#end(at, (one) => one.answer !== undefined && one.done(one.answer.value as never));

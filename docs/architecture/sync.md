@@ -763,7 +763,8 @@ finds what only it has.
   | Found | The answer to a retry |
   |---|---|
   | `queued` or `sent`, and its first caller waits | The same as the first caller gets, at the same time |
-  | `queued` or `sent` | The first answer, with `queued` |
+  | `queued` or `sent`, and the copy reaches the main server or tries to | It waits until the queue is sent, and gets what the row is then |
+  | `queued` or `sent`, without a connection | The first answer, with `queued` |
   | A row with a `version`, or in `kanz.db` alone | The first answer, with the numbers of the main server |
   | `saved` without a version | `nothing_to_do` |
   | `conflict`, or `dropped` without a version | The refusal in `problem`. `next` names the conflict |

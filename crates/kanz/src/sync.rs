@@ -59,7 +59,10 @@ fn ask(near: &Near, name: &str, input: Value) -> Result<Value, Stop> {
     // What to say yes to has another name here than in a request.
     near.client.run(&one.definition, input).map_err(|problem| {
         let next = problem.next.as_ref();
-        let next = next.map(|next| next.replace("`replace`", "`--replace`"));
+        let next = next.map(|next| {
+            let next = next.replace("`replace`", "`--replace`");
+            next.replace("`even_if_queued`", "`--even-if-queued`")
+        });
         Problem { next, ..problem }.into()
     })
 }

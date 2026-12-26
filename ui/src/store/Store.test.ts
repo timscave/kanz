@@ -336,6 +336,35 @@ test("a change of somebody else before an own one is not hidden by it (R49)", as
   expect((await third).result?.did).toMatch(/Groceries to 5\.00$/);
 });
 
+test("a write that a copy has queued is told, and hides no change of somebody else", async () => {
+  const { network, store, step } = await openBeforeReplaced();
+  const shown = () => store.read("get_category", { category: "Groceries" });
+  const before = shown();
+  const basedOn = store.seen();
+  const sent = store.run("assign", { category: "Groceries", amount: 90 });
+  expect(shown()).not.toEqual(before);
+  // An Undo that was pressed before the answer has no change to name.
+  store.notice()?.undo?.();
+  network.queue(0, "Changed what is assigned to Groceries to 90.00");
+  await step("answer");
+  expect(store.waiting()).toBe(0);
+  expect((await sent).result?.queued).toBe(true);
+  expect(store.notice()).toMatchObject({
+    text: "Queued until the main server answers: Changed what is assigned to Groceries to 90.00",
+    refused: false,
+    undo: undefined,
+  });
+  expect(shown()).toEqual(before);
+
+  // It comes with the log, like what anybody else does. A form from before has not seen it.
+  network.write("assign", { category: "Groceries", amount: 90 });
+  await step("event", "event");
+  expect(shown()).not.toEqual(before);
+  const form = store.run("assign", { category: "Groceries", amount: 5 }, { basedOn });
+  await step("arrive", "answer");
+  expect((await form).problem).toMatchObject({ code: "stale" });
+});
+
 test("a list of another history is gone at once, and one of the same stays meanwhile (R52)", async () => {
   const { network, store, step, replace } = await openBeforeReplaced();
   store.openLook("undo", {}, { ask: async () => ({ result: "lines", opened: network.opened }) });

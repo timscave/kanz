@@ -685,13 +685,16 @@ export class Store {
   /**
    * The notice of a write. It has Undo, unless it is an undo itself: that one has Redo above. The
    * Undo waits in the queue from when it is pressed, so what is done next is sent after it. The
-   * number of the change is filled in when its turn comes: see `#deliver`.
+   * number of the change is filled in when its turn comes: see `#deliver`. One that is queued on a
+   * copy has no number yet, and no Undo.
    */
   #say(id: number, name: WriteName, result: WriteResult) {
-    const basedOn = { opened: this.#status.opened, version: result.version };
+    const { did, version, queued } = result;
+    const basedOn = { opened: this.#status.opened, version };
     const back = () => void this.run("undo", {}, { basedOn }, id);
-    const undo = name === "undo" || name === "redo" ? undefined : back;
-    this.#notice = { id, text: result.did, refused: false, undo };
+    const undo = name === "undo" || name === "redo" || queued ? undefined : back;
+    const text = queued ? `Queued until the main server answers: ${did}` : did;
+    this.#notice = { id, text, refused: false, undo };
   }
 
   /** Sends what waits, one at a time and in order. */
@@ -758,9 +761,13 @@ export class Store {
         this.#notice = { id: one.number, text: told(problem), refused: true, undo: undefined };
       }
     } else {
-      const { version, patch, change } = result;
+      const { version, patch, change, queued } = result;
       const { number, name } = one;
-      this.#own = [...this.#own.slice(-OWN), { number, name, opened, version, change }];
+      // One that is queued on a copy has no version yet, and the one of the answer may be of somebody
+      // else. The stream brings it like any other.
+      if (!queued) {
+        this.#own = [...this.#own.slice(-OWN), { number, name, opened, version, change }];
+      }
       // Undoing later changes too takes a version for each. The stream has them one by one.
       const several = one.input.choice === "undo_later";
       this.#status = this.#rules.must({

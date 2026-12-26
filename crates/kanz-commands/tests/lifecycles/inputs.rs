@@ -2,31 +2,36 @@
 //! make sense, some that do not.
 
 use std::cell::Cell;
+use std::sync::Arc;
 
-use kanz_core::{Date, Id, Month};
-use proptest::prelude::*;
+use kanz_core::{Budget, Date, Id, Month};
 use serde_json::{Value, json};
 
-use crate::world::World;
+/// The budget that an input is for. The test with three servers in `crates/kanz-api` has these inputs
+/// too, for the budget as it is on one of them.
+pub trait Seen {
+    fn budget(&self) -> Arc<Budget>;
+
+    /// The numbers in a table, highest first.
+    fn numbers(&self, table: &str) -> Vec<Id>;
+
+    fn today(&self) -> Date;
+}
 
 /// The random numbers one input is made from. When a failing walk is made shorter they go to 0,
 /// which is the plainest choice everywhere.
 pub type Rolls = Vec<u8>;
 
-pub fn rolls() -> impl Strategy<Value = Rolls> {
-    prop::collection::vec(any::<u8>(), 16)
-}
-
 pub struct Inputs<'a> {
-    world: &'a World,
+    seen: &'a dyn Seen,
     rolls: &'a [u8],
     next: Cell<usize>,
 }
 
 impl<'a> Inputs<'a> {
-    pub fn new(world: &'a World, rolls: &'a [u8]) -> Self {
+    pub fn new(seen: &'a dyn Seen, rolls: &'a [u8]) -> Self {
         Self {
-            world,
+            seen,
             rolls,
             next: Cell::new(0),
         }
@@ -56,25 +61,25 @@ impl<'a> Inputs<'a> {
     }
 
     fn account(&self) -> Value {
-        let budget = self.world.commands.budget();
+        let budget = self.seen.budget();
         let ids: Vec<_> = budget.accounts().iter().map(|one| one.id).collect();
         self.existing(&ids, "c")
     }
 
     fn loan(&self) -> Value {
-        let budget = self.world.commands.budget();
+        let budget = self.seen.budget();
         let ids: Vec<_> = budget.loans().map(|one| one.account).collect();
         self.existing(&ids, "Current")
     }
 
     fn group(&self) -> Value {
-        let budget = self.world.commands.budget();
+        let budget = self.seen.budget();
         let ids: Vec<_> = budget.groups().iter().map(|one| one.id).collect();
         self.existing(&ids, "d")
     }
 
     fn category(&self) -> Value {
-        let budget = self.world.commands.budget();
+        let budget = self.seen.budget();
         let ids: Vec<_> = budget.categories().iter().map(|one| one.id).collect();
         self.existing(&ids, "f")
     }
@@ -88,20 +93,11 @@ impl<'a> Inputs<'a> {
     }
 
     fn transaction(&self) -> Value {
-        self.existing(&self.all("transactions"), "1")
-    }
-
-    /// The numbers in a table, highest first.
-    fn all(&self, table: &str) -> Vec<Id> {
-        let store = self.world.commands.store();
-        let sql = format!("SELECT id FROM {table} ORDER BY id DESC");
-        let mut ids = store.connection().prepare(&sql).unwrap();
-        let ids = ids.query_map([], |row| row.get(0)).unwrap();
-        ids.collect::<Result<_, _>>().unwrap()
+        self.existing(&self.seen.numbers("transactions"), "1")
     }
 
     fn change(&self) -> Value {
-        self.existing(&self.all("changes"), "1")
+        self.existing(&self.seen.numbers("changes"), "1")
     }
 
     /// Few names, so that some are taken.
@@ -134,11 +130,11 @@ impl<'a> Inputs<'a> {
 
     fn date(&self) -> Date {
         let days = self.one(&[0, -1, -20, -40, 5, 40]);
-        self.world.today().plus_days(days).unwrap()
+        self.seen.today().plus_days(days).unwrap()
     }
 
     fn month(&self) -> Month {
-        self.world.today().month().plus(self.one(&[0, -1, 1, 3]))
+        self.seen.today().month().plus(self.one(&[0, -1, 1, 3]))
     }
 
     fn splits(&self) -> Value {
@@ -258,7 +254,7 @@ impl<'a> Inputs<'a> {
                 }
                 self.some(&mut input, 2, "amount", Self::amount);
                 self.some(&mut input, 2, "by", |s| {
-                    json!(s.world.today().month().plus(s.one(&[6, 0, 1, -1])))
+                    json!(s.seen.today().month().plus(s.one(&[6, 0, 1, -1])))
                 });
                 self.some(&mut input, 3, "kind", |s| {
                     json!(s.one(&["monthly", "refill", "by_date", "pay_off", "payment"]))
@@ -282,7 +278,7 @@ impl<'a> Inputs<'a> {
             }
             "reconcile" => {
                 let account = self.account();
-                let budget = self.world.commands.budget();
+                let budget = self.seen.budget();
                 let has = account.as_i64().map_or(0, |id| budget.balance(id).milli());
                 // What the budget has, or something else.
                 let real = has + self.one(&[0, 0, 12_500, -3_000]);

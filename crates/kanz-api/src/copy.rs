@@ -22,6 +22,7 @@ use kanz_commands::{Commands, CopySays, Last, LogPart};
 use kanz_core::Id;
 use kanz_ops::{Code, Problem};
 use kanz_store::Logged;
+use kanz_sync::Around;
 use tokio::sync::watch;
 
 use crate::State;
@@ -159,10 +160,10 @@ pub(crate) async fn hello(
 type Kept = (Option<Arc<Place>>, watch::Receiver<u64>);
 
 /// A file while it is packed.
-type Packing = (GzEncoder<fs::File>, Kept);
+type Packing = (GzEncoder<fs::File>, Kept, Arc<dyn Around>);
 
 /// The next part of a file. An error ends the connection, so the copy sees that it is not whole.
-async fn pack((mut packed, kept): Packing) -> io::Result<Option<(Bytes, Packing)>> {
+async fn pack((mut packed, kept, around): Packing) -> io::Result<Option<(Bytes, Packing)>> {
     let read = move || {
         let mut part = vec![0; PART];
         let bytes = packed.read(&mut part)?;
@@ -170,8 +171,10 @@ async fn pack((mut packed, kept): Packing) -> io::Result<Option<(Bytes, Packing)
         Ok::<_, io::Error>((part, packed))
     };
     let stopped = || io::Error::other("Kanz stopped in the middle of it.");
-    let (part, packed) = kanz_sync::away(read).await.ok_or_else(stopped)??;
-    Ok((!part.is_empty()).then(|| (part.into(), (packed, kept))))
+    let (part, packed) = kanz_sync::away(&*around, read)
+        .await
+        .ok_or_else(stopped)??;
+    Ok((!part.is_empty()).then(|| (part.into(), (packed, kept, around))))
 }
 
 /// `GET /v1/copy/file`
@@ -180,9 +183,10 @@ pub(crate) async fn file(Extension(taken): Extension<Taken>) -> Result<Response,
     // The budget is let go of before the first byte, so nothing here waits for a slow network. The
     // place is kept until the last one.
     let kept = (taken.place(), taken.events.versions());
+    let around = Arc::clone(&taken.around);
     drop(taken);
     let packed = GzEncoder::new(made.file, Compression::default());
-    let parts = futures_util::stream::try_unfold((packed, kept), pack);
+    let parts = futures_util::stream::try_unfold((packed, kept, around), pack);
     let head = [
         (CONTENT_TYPE.as_str(), "application/vnd.sqlite3".to_owned()),
         (CONTENT_ENCODING.as_str(), "gzip".to_owned()),

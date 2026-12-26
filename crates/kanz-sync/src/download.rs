@@ -17,7 +17,7 @@ use kanz_store::{
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use crate::away::away;
+use crate::around::away;
 use crate::client::{Client, Says, Trouble};
 
 /// The largest budget that is taken, as it is on the disk. What is sent is packed, and little of it
@@ -213,7 +213,8 @@ pub(crate) async fn download(
         _alone: alone.lock_owned().await,
     };
     // First, so that nobody makes a file there that has no place here.
-    let begun = away(move || Making::begin(beside, LARGEST)).await;
+    let around = client.around();
+    let begun = away(&*around, move || Making::begin(beside, LARGEST)).await;
     let mut making = begun.ok_or_else(stopped)?.map_err(|failed| match failed {
         Failed::Here { problem, .. } => Failed::Here {
             problem,
@@ -225,10 +226,10 @@ pub(crate) async fn download(
     // A cut ends this function, and with it the file.
     while let Some(part) = parts.next().await.map_err(Failed::Trouble)? {
         // Each part by itself: nobody waits for the network where the files are worked on.
-        let written = away(move || making.write(&part)).await;
+        let written = away(&*around, move || making.write(&part)).await;
         making = written.ok_or_else(stopped)??;
     }
-    let looked = away(move || look(making.end()?, &expected)).await;
+    let looked = away(&*around, move || look(making.end()?, &expected)).await;
     looked.ok_or_else(stopped)?
 }
 
@@ -424,7 +425,7 @@ mod tests {
             last: None,
         };
         let budget = folder.path().join("kanz.db");
-        let client = Client::new(crate::network(), nobody, "token".into());
+        let client = Client::new(crate::computer(), nobody, "token".into());
         let failed = download(client, Says::default(), budget, expected, Alone::default()).await;
         let failed = failed.map(|_| ()).unwrap_err();
         let was_asked = match &failed {

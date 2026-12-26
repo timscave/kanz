@@ -17,11 +17,11 @@ use kanz_store::{FILE_VERSION, Follows, Last, Logged, MainServer, StoreError, Wa
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
 
+use crate::around::Around;
 use crate::client::{Client, Log, SILENCE, Trouble};
 use crate::download::{Alone, Coming, Expected, Failed, Kept, Put, changed, download, put};
 use crate::events::{Heard, Said};
 use crate::join::{self, Way, compare, count, says};
-use crate::link::Link;
 use crate::sending::{self, Writer, Writes};
 use crate::states::{Do, Event, Machine, Reason, Side, State, Unfit};
 use crate::view::{Shown, view};
@@ -267,10 +267,10 @@ async fn greet<S: Server>(
         })
         .await;
     let (holds, path, has_room) = here?;
-    let link = server.link();
+    let around = server.around();
     let hello = async {
         let main = &holds.follows.as_ref().ok_or(Trouble::Silent)?.main;
-        client(link, main)?
+        client(around, main)?
             .hello(&says(&holds), holds.last.as_ref())
             .await
     };
@@ -286,9 +286,9 @@ async fn greet<S: Server>(
 }
 
 /// It was a private address when it was written down. One that is none now is never connected to.
-fn client(link: Arc<dyn Link>, main: &MainServer) -> Result<Client, Trouble> {
+fn client(around: Arc<dyn Around>, main: &MainServer) -> Result<Client, Trouble> {
     let address = crate::Address::read(&main.address).ok_or(Trouble::Silent)?;
-    Ok(Client::new(link, address, main.token.clone()))
+    Ok(Client::new(around, address, main.token.clone()))
 }
 
 impl<S: Server> Follower<S> {
@@ -633,7 +633,7 @@ impl<S: Server> Follower<S> {
             let before = self.machine.state();
             let all = self.machine.on(event, self.now());
             self.server
-                .link()
+                .around()
                 .moved(before, event, self.machine.state());
             // What is known of another main server says nothing about when this one was heard.
             let is_another = matches!(event, Event::Connect | Event::Disconnect);
@@ -715,7 +715,7 @@ impl<S: Server> Follower<S> {
         );
         let main = holds.follows.map(|follows| follows.main);
         let there = main.and_then(|main| {
-            let client = client(self.server.link(), &main).ok()?;
+            let client = client(self.server.around(), &main).ok()?;
             Some((client, main, holds.joined?))
         });
         let Some((client, main, joined)) = there else {
@@ -1029,7 +1029,7 @@ impl<S: Server> Follower<S> {
         }
         let file = input.file;
         let (address, main) = self.server.run(move |_| device::read(&file)).await?;
-        let client = Client::new(self.server.link(), address, main.token.clone());
+        let client = Client::new(self.server.around(), address, main.token.clone());
         let did = format!("Connected to the main server at {}", main.address);
         let done = |kept| Did {
             did: format!("{did}. This computer has a copy of its budget."),
@@ -1248,6 +1248,10 @@ mod tests {
             &self.0
         }
 
+        fn around(&self) -> Arc<dyn Around> {
+            crate::computer()
+        }
+
         fn tell(&self, _: &SyncView) {}
 
         fn changed_its_role(&self) {}
@@ -1264,7 +1268,7 @@ mod tests {
             token: "token".into(),
         };
         follower.there = Some(There {
-            client: client(crate::network(), &main).unwrap(),
+            client: client(crate::computer(), &main).unwrap(),
             main,
             joined: "this join".into(),
             hello: hello(),

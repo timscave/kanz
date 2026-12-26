@@ -19,21 +19,19 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 mod address;
-mod away;
+mod around;
 mod client;
 mod device;
 mod download;
 mod events;
 mod follower;
 mod join;
-mod link;
 mod sending;
 pub mod states;
 mod view;
 
 pub use address::{Address, is_private};
-pub use away::{away, stay_here};
-pub use link::{Connects, Link, Stream, network};
+pub use around::{Around, Connects, Stream, away, computer};
 pub use sending::Wrote;
 
 use follower::{Did, Follower, Order, Seen};
@@ -58,10 +56,8 @@ pub trait Server: Clone + Send + Sync + 'static {
     /// The clock of the budget, also while none is served.
     fn clock(&self) -> &Clock;
 
-    /// How it gets to its main server.
-    fn link(&self) -> Arc<dyn Link> {
-        network()
-    }
+    /// The network it is on, and the threads for its files.
+    fn around(&self) -> Arc<dyn Around>;
 
     /// Tells those who follow this server that the state is another one.
     fn tell(&self, view: &SyncView);

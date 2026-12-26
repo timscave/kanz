@@ -1,0 +1,584 @@
+//! What is around the three machines: the connections between them, which end as the steps say, and the
+//! work on their files, which can be cut in the middle. Everything is on one thread and on the clock of
+//! the runtime, which stands still while anybody has something to do.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::io;
+use std::net::{IpAddr, Ipv4Addr};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use kanz_api::ForDevices;
+use kanz_sync::states::{Event, State};
+use kanz_sync::{Address, Around, Connects, Stream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt, DuplexStream, duplex, split};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep, sleep_until};
+
+use crate::steps::{Fate, Kind, MACHINES, Way};
+
+pub const NAMES: [&str; MACHINES] = ["main", "one", "two"];
+
+const PORT: u16 = 4765;
+
+/// Where a machine is on the network.
+pub fn ip(who: usize) -> IpAddr {
+    let last = 10 + u8::try_from(who).unwrap();
+    Ipv4Addr::new(100, 64, 0, last).into()
+}
+
+pub fn address(who: usize) -> String {
+    format!("http://{}:{PORT}", ip(who))
+}
+
+/// One start of a machine, up to its end. What belongs to one that was killed does nothing any more that
+/// anybody could see.
+pub struct Life {
+    pub who: usize,
+    folder: PathBuf,
+    is_over: AtomicBool,
+    over: watch::Sender<bool>,
+    /// Its connections, which have its budget open.
+    tasks: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl Life {
+    pub fn new(who: usize, folder: &Path) -> Arc<Self> {
+        Arc::new(Self {
+            who,
+            folder: folder.to_owned(),
+            is_over: AtomicBool::new(false),
+            over: watch::Sender::new(false),
+            tasks: Mutex::default(),
+        })
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.is_over.load(Ordering::Relaxed)
+    }
+
+    pub fn ends(&self) {
+        self.is_over.store(true, Ordering::Relaxed);
+        self.over.send_replace(true);
+    }
+
+    pub fn tasks(&self) -> Vec<JoinHandle<()>> {
+        std::mem::take(&mut *self.tasks.lock().unwrap())
+    }
+
+    async fn has_ended(&self) {
+        let mut over = self.over.subscribe();
+        let _ = over.wait_for(|over| *over).await;
+    }
+}
+
+thread_local! {
+    /// The machine whose files are worked on just now.
+    static WORKS: RefCell<Option<Arc<Life>>> = const { RefCell::new(None) };
+}
+
+/// Does something on the files of a machine.
+pub fn as_one<T>(life: &Arc<Life>, work: impl FnOnce() -> T) -> T {
+    let before = WORKS.replace(Some(Arc::clone(life)));
+    let done = work();
+    WORKS.set(before);
+    done
+}
+
+/// One copy and its way to the main server.
+struct Line {
+    /// The way, and how often all was cut.
+    way: watch::Sender<(Way, u32)>,
+    faults: Vec<(Kind, Fate)>,
+}
+
+/// From a state, by an event, to a state.
+pub type Move = (String, String, String);
+
+#[derive(Default)]
+struct Inner {
+    here: BTreeMap<usize, (Arc<Life>, ForDevices)>,
+    lines: Vec<Line>,
+    trace: Vec<String>,
+    moves: BTreeMap<Move, u32>,
+    faults: BTreeMap<String, u32>,
+    cut_at: BTreeMap<String, u32>,
+    /// Who is killed at which step.
+    trap: Option<(usize, &'static str)>,
+    /// The folders of those that were killed, as they were then.
+    killed: Vec<(usize, tempfile::TempDir)>,
+    /// When the last of the late requests arrives.
+    late: Option<Instant>,
+    connections: u32,
+}
+
+pub struct Net {
+    began: Instant,
+    inner: Mutex<Inner>,
+}
+
+/// What a run has reached.
+#[derive(Debug, Default)]
+pub struct Reached {
+    pub moves: BTreeMap<Move, u32>,
+    pub faults: BTreeMap<String, u32>,
+    pub cut_at: BTreeMap<String, u32>,
+    pub connections: u32,
+}
+
+/// A folder in memory, since each run writes and flushes files all the time.
+pub fn folder() -> tempfile::TempDir {
+    let memory = Path::new("/dev/shm");
+    let made = match memory.is_dir() {
+        true => tempfile::Builder::new()
+            .prefix("kanz-three-")
+            .tempdir_in(memory),
+        false => tempfile::tempdir(),
+    };
+    made.unwrap()
+}
+
+/// Copies what is on the disk. The `-shm` of SQLite is only in memory, so a power cut or a kill leaves
+/// nothing of worth in it.
+pub fn copy_folder(from: &Path, to: &Path) {
+    for one in std::fs::read_dir(from).unwrap() {
+        let one = one.unwrap();
+        let to = to.join(one.file_name());
+        if one.file_type().unwrap().is_dir() {
+            std::fs::create_dir(&to).unwrap();
+            copy_folder(&one.path(), &to);
+        } else if !one.file_name().to_string_lossy().ends_with("-shm") {
+            std::fs::copy(one.path(), &to).unwrap();
+        }
+    }
+}
+
+fn state(state: Option<State>) -> String {
+    let word = |state: State| {
+        let debug = format!("{state:?}");
+        debug.split(['(', ' ', '{']).next().unwrap().to_owned()
+    };
+    state.map_or("Main".to_owned(), word)
+}
+
+fn event(event: Event) -> String {
+    let debug = format!("{event:?}");
+    debug.split(['(', ' ', '{']).next().unwrap().to_owned()
+}
+
+impl Net {
+    pub fn new() -> Arc<Self> {
+        let line = || Line {
+            way: watch::Sender::new((Way::Open, 0)),
+            faults: Vec::new(),
+        };
+        Arc::new(Self {
+            began: Instant::now(),
+            inner: Mutex::new(Inner {
+                lines: (0..MACHINES).map(|_| line()).collect(),
+                ..Inner::default()
+            }),
+        })
+    }
+
+    fn inner(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap()
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.began.elapsed()
+    }
+
+    /// Notes what happened. Two runs of one seed have the same notes, so nothing random is in them.
+    pub fn note(&self, what: impl AsRef<str>) {
+        let at = self.elapsed().as_millis();
+        self.inner()
+            .trace
+            .push(format!("{at:>8} {}", what.as_ref()));
+    }
+
+    pub fn trace(&self) -> Vec<String> {
+        self.inner().trace.clone()
+    }
+
+    pub fn reached(&self) -> Reached {
+        let inner = self.inner();
+        Reached {
+            moves: inner.moves.clone(),
+            faults: inner.faults.clone(),
+            cut_at: inner.cut_at.clone(),
+            connections: inner.connections,
+        }
+    }
+
+    pub fn is_at(&self, life: &Arc<Life>, door: ForDevices) {
+        self.inner().here.insert(life.who, (Arc::clone(life), door));
+    }
+
+    pub fn is_gone(&self, who: usize) {
+        self.inner().here.remove(&who);
+    }
+
+    pub fn fault(&self, on: usize, kind: Kind, fate: Fate) {
+        self.inner().lines[on].faults.push((kind, fate));
+    }
+
+    pub fn way(&self, on: usize, way: Way) {
+        self.inner().lines[on].way.send_modify(|now| now.0 = way);
+    }
+
+    pub fn cut(&self, on: usize) {
+        self.inner().lines[on].way.send_modify(|now| now.1 += 1);
+    }
+
+    pub fn sets_a_trap(&self, who: usize, step: &'static str) {
+        self.inner().trap = Some((who, step));
+    }
+
+    /// From here on everything that is sent arrives, once.
+    pub fn is_good(&self) {
+        let mut inner = self.inner();
+        inner.trap = None;
+        for line in &mut inner.lines {
+            line.faults.clear();
+            line.way.send_modify(|now| now.0 = Way::Open);
+        }
+    }
+
+    /// Waits until no request is on its way any more that was sent long ago.
+    pub async fn nothing_is_late(&self) {
+        loop {
+            let late = self.inner().late.filter(|late| *late > Instant::now());
+            let Some(late) = late else { return };
+            sleep_until(late + Duration::from_secs(1)).await;
+        }
+    }
+
+    pub fn killed(&self) -> Vec<(usize, tempfile::TempDir)> {
+        std::mem::take(&mut self.inner().killed)
+    }
+
+    /// Ends a machine as it is: what is on the disk stays, and nothing else does.
+    pub fn kill(&self, life: &Life) {
+        let folder = folder();
+        copy_folder(&life.folder, folder.path());
+        life.ends();
+        self.note(format!("{} is killed", NAMES[life.who]));
+        let mut inner = self.inner();
+        inner.here.remove(&life.who);
+        inner.killed.push((life.who, folder));
+    }
+
+    /// The work of a machine comes to a step.
+    fn comes_to(&self, life: &Life, step: &str) {
+        if life.is_over() {
+            return;
+        }
+        let is_it = self.inner().trap == Some((life.who, step_of(step)));
+        if is_it {
+            self.inner().trap = None;
+            *self.inner().cut_at.entry(step.to_owned()).or_default() += 1;
+            self.note(format!("{} comes to: {step}", NAMES[life.who]));
+            self.kill(life);
+        }
+    }
+
+    /// Hears of the steps that the work on this thread comes to.
+    pub fn hears(self: &Arc<Self>) {
+        let net = Arc::clone(self);
+        kanz_store::at_each_step(Some(Box::new(move |step| {
+            let life = WORKS.with_borrow(Clone::clone);
+            if let Some(life) = life {
+                net.comes_to(&life, step);
+            }
+        })));
+    }
+
+    fn fate(&self, who: usize, kind: Kind) -> Option<Fate> {
+        let mut inner = self.inner();
+        let faults = &mut inner.lines[who].faults;
+        let at = faults.iter().position(|(of, _)| *of == kind)?;
+        let (_, fate) = faults.remove(at);
+        let name = format!("{fate:?}");
+        let name = name.split('(').next().unwrap();
+        *inner.faults.entry(format!("{kind:?} {name}")).or_default() += 1;
+        Some(fate)
+    }
+
+    fn line(&self, who: usize) -> watch::Receiver<(Way, u32)> {
+        self.inner().lines[who].way.subscribe()
+    }
+
+    /// Hands a request to a machine, if it runs, and gives the other end of the connection.
+    fn hands(&self, to: usize, from: usize) -> Option<(Arc<Life>, DuplexStream)> {
+        let (life, door) = self.inner().here.get(&to).cloned()?;
+        let (near, far) = duplex(1 << 16);
+        let task = tokio::spawn(door.answer(far, ip(from)));
+        life.tasks.lock().unwrap().push(task);
+        Some((life, near))
+    }
+
+    /// Has a request arrive later, whose answer nobody hears.
+    fn arrives_later(self: &Arc<Self>, to: usize, from: usize, request: Vec<u8>, after: u64) {
+        let at = Instant::now() + Duration::from_millis(after);
+        let mut inner = self.inner();
+        inner.late = inner.late.max(Some(at));
+        drop(inner);
+        let net = Arc::clone(self);
+        tokio::spawn(async move {
+            sleep_until(at).await;
+            let Some((_, mut near)) = net.hands(to, from) else {
+                return;
+            };
+            net.note(format!("{} arrives now: {}", NAMES[from], head(&request)));
+            if near.write_all(&request).await.is_ok() {
+                let mut nobody = [0; 4096];
+                let until = sleep(Duration::from_secs(1));
+                tokio::pin!(until);
+                loop {
+                    tokio::select! {
+                        biased;
+                        read = near.read(&mut nobody) => if !matches!(read, Ok(1..)) { return },
+                        () = &mut until => return,
+                    }
+                }
+            }
+        });
+    }
+}
+
+/// The steps are known by their own text.
+fn step_of(step: &str) -> &'static str {
+    let all = [
+        &kanz_store::STEPS[..],
+        &kanz_store::STEPS_OF_A_COPY[..],
+        &kanz_store::STEPS_OF_A_CHANGE[..],
+    ];
+    let known = all.into_iter().flatten().find(|one| **one == step);
+    known.copied().unwrap_or("no step")
+}
+
+fn head(request: &[u8]) -> String {
+    let line = request.split(|one| *one == b'\r').next().unwrap();
+    let line = String::from_utf8_lossy(line).into_owned();
+    // The stamp in it is random.
+    line.split('?').next().unwrap().to_owned()
+}
+
+fn kind(request: &[u8]) -> Kind {
+    let head = head(request);
+    match head.split(' ').nth(1).unwrap_or_default() {
+        "/v1/copy/hello" => Kind::Hello,
+        "/v1/copy/file" => Kind::File,
+        "/v1/copy/log" => Kind::Log,
+        _ => Kind::Change,
+    }
+}
+
+/// Reads one request to its end.
+async fn request(from: &mut DuplexStream) -> Option<Vec<u8>> {
+    let mut all = Vec::new();
+    let mut part = vec![0; 1 << 16];
+    loop {
+        if let Some(end) = all.windows(4).position(|four| four == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&all[..end]).to_lowercase();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "));
+            let length: usize = length.map_or(0, |length| length.trim().parse().unwrap());
+            if all.len() >= end + 4 + length {
+                return Some(all);
+            }
+        }
+        match from.read(&mut part).await {
+            Ok(read @ 1..) => all.extend(&part[..read]),
+            _ => return None,
+        }
+    }
+}
+
+/// One connection of a copy, from its first byte to its end.
+struct Connection {
+    net: Arc<Net>,
+    from: Arc<Life>,
+    to: usize,
+    line: watch::Receiver<(Way, u32)>,
+    cuts: u32,
+    /// How long a part takes. Each way of each copy has its own, so that nothing comes at the very same
+    /// moment as something else.
+    takes: Duration,
+}
+
+/// It is over, for both ends.
+struct Cut;
+
+impl Connection {
+    /// Ends when the connection has to.
+    async fn is_cut(&self) {
+        let mut line = self.line.clone();
+        let cut = |now: &(Way, u32)| now.0 == Way::Down || now.1 != self.cuts;
+        let _ = line.wait_for(cut).await;
+    }
+
+    /// Something is on its way, for as long as that takes.
+    async fn passes(&self, takes: Duration) -> Result<(), Cut> {
+        let mut line = self.line.clone();
+        let there = async {
+            sleep(takes).await;
+            let _ = line.wait_for(|now| now.0 != Way::Silent).await;
+        };
+        tokio::select! {
+            biased;
+            () = self.is_cut() => Err(Cut),
+            () = self.from.has_ended() => Err(Cut),
+            () = there => Ok(()),
+        }
+    }
+
+    /// Nothing comes any more. It ends when the one who asked gives up.
+    async fn is_silent(&self, near: &mut (impl AsyncRead + Unpin)) {
+        let mut nobody = [0; 64];
+        tokio::select! {
+            biased;
+            () = self.is_cut() => {}
+            () = self.from.has_ended() => {}
+            _ = near.read(&mut nobody) => {}
+        }
+    }
+
+    async fn carry(self, near: &mut DuplexStream) -> Result<(), Cut> {
+        let Some(request) = request(near).await else {
+            return Ok(());
+        };
+        let kind = kind(&request);
+        let fate = self.net.fate(self.from.who, kind);
+        let who = NAMES[self.from.who];
+        let how = fate.map_or(String::new(), |fate| format!(", {fate:?}"));
+        self.net
+            .note(format!("{who} asks: {}{how}", head(&request)));
+        let slow = match fate {
+            Some(Fate::Slow(more)) => Duration::from_millis(more),
+            _ => Duration::ZERO,
+        };
+        let takes = self.takes + slow;
+        self.passes(takes).await?;
+        match fate {
+            Some(Fate::CutBefore) => return Err(Cut),
+            Some(Fate::Late(after)) => {
+                (self.net).arrives_later(self.to, self.from.who, request, after);
+                return Err(Cut);
+            }
+            Some(Fate::Twice(after)) => {
+                (self.net).arrives_later(self.to, self.from.who, request.clone(), after);
+            }
+            _ => {}
+        }
+        let (there, mut far) = self.net.hands(self.to, self.from.who).ok_or(Cut)?;
+        if far.write_all(&request).await.is_err() {
+            return Err(Cut);
+        }
+        let mut most = match fate {
+            Some(Fate::CutAt(most) | Fate::SilentAt(most)) => most,
+            _ => usize::MAX,
+        };
+        let (mut asks, mut hears) = split(near);
+        let (mut part, mut nobody) = (vec![0; 1 << 16], [0; 64]);
+        loop {
+            let read = tokio::select! {
+                biased;
+                () = self.is_cut() => return Err(Cut),
+                () = self.from.has_ended() => return Err(Cut),
+                () = there.has_ended() => return Err(Cut),
+                // Whoever asked has gone.
+                _ = asks.read(&mut nobody) => return Ok(()),
+                read = far.read(&mut part) => match read {
+                    Ok(read @ 1..) => read,
+                    _ => return Ok(()),
+                },
+            };
+            if matches!(fate, Some(Fate::AnswerLost)) {
+                return Err(Cut);
+            }
+            self.passes(takes).await?;
+            let sent = read.min(most);
+            most -= sent;
+            if hears.write_all(&part[..sent]).await.is_err() {
+                return Ok(());
+            }
+            if sent < read {
+                if matches!(fate, Some(Fate::SilentAt(_))) {
+                    // The main server does not know either.
+                    self.is_silent(&mut asks).await;
+                }
+                return Err(Cut);
+            }
+        }
+    }
+}
+
+/// One machine, for what Kanz asks of the computer.
+pub struct Computer {
+    pub net: Arc<Net>,
+    pub life: Arc<Life>,
+}
+
+impl Around for Computer {
+    fn connect(&self, address: &Address) -> Connects {
+        let (net, life) = (Arc::clone(&self.net), Arc::clone(&self.life));
+        let address = address.to_string();
+        Box::pin(async move {
+            let refused = || io::Error::from(io::ErrorKind::ConnectionRefused);
+            let to = (0..MACHINES).find(|who| address == crate::net::address(*who));
+            let to = to.ok_or_else(refused)?;
+            let who = u64::try_from(life.who).unwrap();
+            let takes = Duration::from_millis(1 + 2 * who);
+            net.inner().connections += 1;
+            let line = net.line(life.who);
+            let (way, cuts) = *line.borrow();
+            let is_there = net.inner().here.contains_key(&to);
+            if life.is_over() || way == Way::Down || !is_there {
+                sleep(takes).await;
+                return Err(refused());
+            }
+            let connection = Connection {
+                net,
+                from: life,
+                to,
+                line,
+                cuts,
+                takes,
+            };
+            let (near, far) = duplex(1 << 16);
+            tokio::spawn(async move {
+                let mut far = far;
+                let _ = connection.carry(&mut far).await;
+                // The end is on its way as long as a part is. When the main server goes, all hear of
+                // it, and which of them the runtime wakes first is random.
+                sleep(takes).await;
+            });
+            Ok(Box::new(near) as Box<dyn Stream>)
+        })
+    }
+
+    fn works_here(&self, work: &mut dyn FnMut()) -> bool {
+        as_one(&self.life, work);
+        true
+    }
+
+    fn moved(&self, from: Option<State>, by: Event, to: Option<State>) {
+        if self.life.is_over() {
+            return;
+        }
+        let one = (state(from), event(by), state(to));
+        if one.0 != one.2 {
+            let (who, before, after) = (NAMES[self.life.who], &one.0, &one.2);
+            self.net
+                .note(format!("{who}: {before} by {}: {after}", one.1));
+        }
+        *self.net.inner().moves.entry(one).or_default() += 1;
+    }
+}

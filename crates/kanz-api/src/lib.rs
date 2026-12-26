@@ -11,7 +11,7 @@ use axum::Router;
 use kanz_commands::{Commands, Unopened};
 use kanz_core::Id;
 use kanz_ops::Problem;
-use kanz_sync::{Following, Link, Stream};
+use kanz_sync::{Around, Following, Stream};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -100,22 +100,22 @@ pub struct Api {
 impl Api {
     /// `token` is the owner's.
     pub fn new(commands: Arc<Commands>, token: String) -> Self {
-        Self::by_a_link(commands, token, kanz_sync::network())
+        Self::within(commands, token, kanz_sync::computer())
     }
 
-    /// The same, for a machine that gets to its main server by something else than the network. The test
-    /// with three servers has a link of its own.
-    pub fn by_a_link(commands: Arc<Commands>, token: String, link: Arc<dyn Link>) -> Self {
+    /// The same, for a machine that has something else around it than a computer: see
+    /// [`kanz_sync::Around`].
+    pub fn within(commands: Arc<Commands>, token: String, around: Arc<dyn Around>) -> Self {
         let (stop, stopped) = watch::channel(false);
         let (network, revoked) = (Arc::default(), watch::Sender::default());
         let tell = ends_the_revoked(&network, &revoked);
         let state = State(Arc::new(Shared {
             host: sync::Host {
                 clock: commands.to_open_again().clock,
-                file: Arc::new(file::Served::new(commands, tell)),
+                file: Arc::new(file::Served::new(commands, tell, Arc::clone(&around))),
                 network,
                 told: watch::Sender::default(),
-                link,
+                around,
             },
             following: OnceLock::new(),
             token,
@@ -245,10 +245,12 @@ impl Api {
         network::serve(self.state, router, listener).await;
     }
 
-    /// Answers one device whose connection did not come by a listener, as `serve_devices` does.
-    pub async fn serve_device(self, stream: impl Stream, from: IpAddr) {
-        let router = routes::on_the_network(&self.state);
-        network::answer_one(self.state, router, stream, from).await;
+    /// What answers the owner's devices when their connections do not come by a listener.
+    pub fn for_devices(&self) -> ForDevices {
+        ForDevices {
+            state: self.state.clone(),
+            router: routes::on_the_network(&self.state),
+        }
     }
 
     /// Ends when the server is asked to stop.
@@ -257,5 +259,19 @@ impl Api {
         async move {
             let _ = stopped.wait_for(|stopped| *stopped).await;
         }
+    }
+}
+
+/// Answers one connection of a device at a time, as `Api::serve_devices` does.
+#[derive(Clone)]
+pub struct ForDevices {
+    state: State,
+    router: Router,
+}
+
+impl ForDevices {
+    /// `from` is the address that the device is at.
+    pub async fn answer(self, stream: impl Stream, from: IpAddr) {
+        network::answer_one(self.state, self.router, stream, from).await;
     }
 }

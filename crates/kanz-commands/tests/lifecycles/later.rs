@@ -18,8 +18,8 @@ use serde_json::{Value, json};
 
 use crate::diagram::walk_until;
 use crate::everything::busy;
-use crate::inputs::{Inputs, Rolls, rolls};
-use crate::world::{DEVICE, World};
+use crate::inputs::{Inputs, Rolls};
+use crate::world::{DEVICE, World, rolls};
 
 #[derive(Clone, Debug)]
 enum Step {

@@ -365,7 +365,11 @@ CREATE TABLE queue (
     until INTEGER,
     -- The conflicts that a person dropped it with: [12]. One that was dropped by itself has its own
     -- number.
-    dropped_with TEXT NOT NULL DEFAULT '[]'
+    dropped_with TEXT NOT NULL DEFAULT '[]',
+    -- Whether a version of Kanz set it aside because it could not read it, and none could since (R38).
+    for_its_format INTEGER NOT NULL DEFAULT 0,
+    -- Whether it was `sent` when that happened.
+    was_sent INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 -- Every temporary number that was given for a change, and the real one once it is known.
@@ -936,10 +940,11 @@ finds what only it has.
   A key from before `0004` has no name and is looked for as it was given. A change that a restored backup
   took away is in no `kanz.db`: when it was made on the main server it is a new one when it is sent again.
 - **R14. The log wins.** When `kanz.db` has the key of a row, the row is over, whatever its state,
-  and gets the version. One that is `sent` becomes `saved`. Any other one becomes `dropped`, since
-  another machine sent that change. What waited for it alone is queued again, at the end of the
-  queue (R29), unless it has a reason of its own. This is looked at when a change comes with the
-  log, when a main server saves one, and for every row at each start.
+  and gets the version. One that is `sent` becomes `saved`, and so does one that was `sent` when it
+  was set aside for its format (R38). Any other one becomes `dropped`, since another machine sent
+  that change. What waited for it alone is queued again, at the end of the queue (R29), unless it has
+  a reason of its own. This is looked at when a change comes with the log, when a main server saves
+  one, and for every row at each start.
 
   Nobody waits for the disk because of a row that was `sent` and is over: the caller is answered from
   `kanz.db` (R15), and the row is written once nothing happened for a tenth of a second, after two seconds at
@@ -1189,10 +1194,11 @@ finds what only it has.
   what is left of a `.making`, also when it has nothing to convert.
 
   One that cannot be brought along becomes a conflict with `unreadable`, and keeps its input and its
-  format. A row that was dropped stays dropped. When a later version can read it, or the same one
-  after somebody went back to an older one, it becomes a conflict with `refused`: the budget went on
-  without it, so a person says whether it is still wanted. A row that is `unreadable` because its
-  numbers mean nothing any more (R44) stays that.
+  format. A row that was dropped stays dropped. `was_sent` keeps that this machine had sent
+  it, and a later version knows it by `for_its_format`, whatever words the refusal has. When that one can
+  read it, or the same one after somebody went back to an older one, it becomes a conflict with
+  `refused`: the budget went on without it, so a person says whether it is still wanted. A row that is
+  `unreadable` because its numbers mean nothing any more (R44) stays that.
 
   The steps are in `crates/kanz-commands/src/formats.rs`, one for each format after the first, and Kanz
   does not build when one is missing. An input that comes back from `applications` (R44) goes through the
@@ -1802,8 +1808,10 @@ their queues.
   `tests/files/queue-X.Y.Z.sql`, which `scripts/release.sh` writes. `follow/formats.rs` has a relay that
   says another format in hello, in both directions, and a copy that works on meanwhile.
 - `scripts/between-versions.sh` runs `crates/kanz/tests/updated.rs` with an older program and this one:
-  the last release that can sync, or develop before the pull request while there is none. A change waits
-  while both are updated, in either order. CI runs it with every pull request.
+  the last release that can sync, or develop before the pull request while there is none. A change
+  waits while both are updated, in either order: once an `assign`, and once a change of a kind that the
+  newest step converts. The script fails when it cannot find the older version. CI runs it with every
+  pull request.
 - `crates/kanz/tests/journal.rs` leaves a file as a power cut does in the middle of a write, and goes
   through every command with it. It also kills the program at that moment as it joins.
 - `crates/kanz-api/tests/three` has a main server, two copies and the main server of another budget in

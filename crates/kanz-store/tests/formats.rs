@@ -289,11 +289,20 @@ fn a_change_that_cannot_be_brought_along_is_kept_for_a_person() {
     assert!(!folder.copy(1).exists());
     assert_eq!(folder.rows(), after);
 
-    // The log takes it out of the list when the main server had it all the same (R14).
     let budget = folder.budget();
+    // The log takes it out of the list when the main server had it all the same (R14). It is saved,
+    // since this machine sent it.
     machine.is_over(&budget, "m/sent", 850, 9).unwrap();
     let row = machine.queued_as("m/sent").unwrap().unwrap();
-    assert_eq!((row.state, row.version), (RowState::Dropped, Some(850)));
+    assert_eq!((row.state, row.version), (RowState::Saved, Some(850)));
+    // Another machine sent this one.
+    machine.is_over(&budget, "m/lost", 851, 9).unwrap();
+    let row = machine.queued_as("m/lost").unwrap().unwrap();
+    assert_eq!((row.state, row.version), (RowState::Dropped, Some(851)));
+}
+
+fn state(machine: &Machine, key: &str) -> RowState {
+    machine.queued_as(key).unwrap().unwrap().state
 }
 
 /// Somebody went back to an earlier version with a change that it could not read, and updated again. The
@@ -302,7 +311,7 @@ fn a_change_that_cannot_be_brought_along_is_kept_for_a_person() {
 fn a_change_that_can_be_read_again_can_be_kept_again() {
     let folder = Folder::new();
     let machine = folder.open();
-    queue(&machine, "m/new", 2, NEW);
+    let new = queue(&machine, "m/new", 2, NEW);
     let lost = queue(&machine, "m/numbers", 1, OLD);
     // R44: it names records that are others by now, and no format changes that.
     machine
@@ -313,22 +322,54 @@ fn a_change_that_can_be_read_again_can_be_kept_again() {
             &uses_none,
         )
         .unwrap();
+    machine
+        .mark_sent(queue(&machine, "m/sent", 2, NEW))
+        .unwrap();
     let nothing = |_: &Asks| None;
     machine.bring_to(1, TOLD, nothing, &uses_none).unwrap();
     assert_eq!(folder.rows()[0][4..], ["unreadable", TOLD.unreadable]);
 
+    // The version that reads it has other words for both refusals.
+    let told = Told {
+        unreadable: r#"{"message":"other words"}"#,
+        readable_again: r#"{"message":"and again"}"#,
+    };
     let bring = |asks: &Asks| {
         Some(Asks {
             format: 3,
             ..asks.clone()
         })
     };
-    machine.bring_to(3, TOLD, bring, &uses_none).unwrap();
+    machine.bring_to(3, told, bring, &uses_none).unwrap();
     let rows = folder.rows();
     assert_eq!(rows[0][..2], ["conflict", "3"]);
-    assert_eq!(rows[0][4..], ["refused", TOLD.readable_again]);
+    assert_eq!(rows[0][4..], ["refused", told.readable_again]);
     assert_eq!(rows[1][..2], ["conflict", "3"]);
     assert_eq!(rows[1][4..], ["unreadable", r#"{"message":"the numbers"}"#]);
+    assert_eq!(rows[2][4..], rows[0][4..]);
+
+    // The log brings the one that was sent before all of this.
+    let budget = folder.budget();
+    machine.is_over(&budget, "m/sent", 850, 9).unwrap();
+    assert_eq!(state(&machine, "m/sent"), RowState::Saved);
+
+    // A number in the other one stands for nothing by now. That has nothing to do with its format.
+    let numbers = r#"{"message":"the numbers"}"#;
+    machine
+        .set_aside(new, Why::Unreadable, numbers, &uses_none)
+        .unwrap();
+    machine.bring_to(3, told, bring, &uses_none).unwrap();
+    assert_eq!(folder.rows()[0][4..], ["unreadable", numbers]);
+
+    // It is kept and sent, and then it cannot be read a second time.
+    machine.keep(new, 850).unwrap();
+    machine.mark_sent(new).unwrap();
+    machine.bring_to(4, told, nothing, &uses_none).unwrap();
+    // It is the last of the queue since it was kept.
+    let last = folder.rows().pop().unwrap();
+    assert_eq!(last[4..], ["unreadable", told.unreadable]);
+    machine.is_over(&budget, "m/new", 851, 9).unwrap();
+    assert_eq!(state(&machine, "m/new"), RowState::Saved);
 }
 
 /// What a version with the format 1 does: no step leads back to it.

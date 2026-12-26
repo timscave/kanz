@@ -262,7 +262,8 @@ impl Computer {
     /// Whether systemd still has the links that start the service.
     fn has_links(&self) -> bool {
         if !is_real() {
-            return self.fake().join("enabled").exists();
+            let units = self.unit_file().with_file_name("default.target.wants");
+            return units.join(&self.unit).symlink_metadata().is_ok();
         }
         let said = self.systemctl(&["show", "-p", "UnitPath"]).out;
         let folders = said.trim().trim_start_matches("UnitPath=").split(' ');
@@ -1003,12 +1004,14 @@ fn a_copy_of_the_folder_has_no_service() {
     std::fs::rename(&away, &computer.data).unwrap();
 }
 
-/// Its file was deleted by hand, and systemd goes on with the process.
+/// Its file was deleted by hand, and systemd goes on with the process. The link that starts it is still there,
+/// also after systemd was asked to take it away.
 #[test]
 fn a_service_without_its_file_is_seen_and_removed() {
     for is_noted in [true, false] {
         let computer = Computer::new();
         computer.ask(&["service", "install"]);
+        assert!(computer.has_links());
         let address = computer.served();
         std::fs::remove_file(computer.unit_file()).unwrap();
         computer.systemctl(&["daemon-reload"]);
@@ -1031,6 +1034,18 @@ fn a_service_without_its_file_is_seen_and_removed() {
             "not installed"
         );
     }
+}
+
+/// The same, and nobody told systemd: it still says that the unit is loaded, and refuses to disable it.
+#[test]
+fn a_service_whose_file_was_deleted_just_now_is_removed() {
+    let computer = Computer::new();
+    computer.ask(&["service", "install"]);
+    computer.served();
+    std::fs::remove_file(computer.unit_file()).unwrap();
+    computer.ask(&["service", "remove"]);
+    assert_eq!(computer.process(), 0);
+    assert!(computer.address().is_none() && !computer.has_links());
 }
 
 /// `status` says that the installed version comes by itself only when it does.

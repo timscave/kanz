@@ -18,16 +18,9 @@ the_case() {
   for who in main copy; do shell_on "$who" "touch $folder/runs/$run/enough"; done
   wait "$pid_copy" "$pid_main"
   the_same
-  # Each caller was told what became of it.
-  on main all_times >"$work/there"
+  all_is_as_told
   for who in main copy; do
     shell_on "$who" "cat $folder/runs/$run/told" >"$work/$who.told"
-    jq -rs --slurpfile there "$work/there" '
-      .[] | . as $one | ($there[0][.key] // 0) as $times
-      | select(if .told == "saved" or .told == "queued" then $times != 1
-               elif .told == "refused" then $times != 0 else $times > 1 end)
-      | "\(.key) at \(.door) was told \(.told) and is there \($times) times: \(.why)"' "$work/$who.told" >"$work/wrong"
-    [ ! -s "$work/wrong" ] || fail "$(cat "$work/wrong")"
     note "killed $rounds times. The changes on the $who: $(tally "$work/$who.told" told)"
   done
 }

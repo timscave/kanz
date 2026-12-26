@@ -19,6 +19,8 @@
 #   ADDRESS   the address of the main server on the private network: what `tailscale ip -4` says there
 #   PORT      a port for the main server there, and the one after it for the relay: 24650. One below
 #             32768, since the system gives those above to connections that go out
+#   MINUTES   how long the case with random trouble takes: 2
+#   SEED      what that trouble begins with, to have the same again: another one each time
 #   KILLS     how many times a case that kills at many moments does so: 24
 #
 # What it leaves alone: the usual data folder, a Kanz that is installed or runs, its service, the
@@ -45,6 +47,8 @@ binaries="${BINARIES:-target/release}"
 times="${TIMES:-2}"
 port="${PORT:-24650}"
 kills="${KILLS:-24}"
+minutes="${MINUTES:-2}"
+seed="${SEED:-$RANDOM}"
 # The runs of this call. Two calls at once, with another PORT each, leave each other alone.
 began_at="$(date +%Y%m%d-%H%M%S)-$$"
 ends="$began_at"
@@ -192,7 +196,7 @@ sync() { on copy api GET /v1/sync | jq -r ".body | $1"; }
 tell() { on main tell "$@"; }
 
 serve_main() {
-  on main serve --host "$address" --port "$port" --allow-remote
+  on main serve_again --host "$address" --port "$port" --allow-remote
   on main until_true 10 network_is_open
 }
 
@@ -262,6 +266,30 @@ is_as_told() {
     "saved: 1 1" | "queued: 1 1" | "refused: 0 0" | "nothing: 0 0" | "nothing: 1 1") ;;
     *) fail "$key is there $how times, and its caller was told: $1" ;;
   esac
+}
+
+# The same for all that was told on both machines, in the file `told` of each. A key that was asked for
+# twice was saved or queued when one of the two was told so. One that was queued and did not fit any more is
+# set aside, and one that had nothing left to do is over without a version: neither is in the budget.
+all_is_as_told() {
+  on main all_times >"$work/there"
+  on copy all_times >"$work/here"
+  on copy all_rows >"$work/queue"
+  cmp -s "$work/there" "$work/here" || fail "the keys differ"
+  : >"$work/told"
+  local who
+  for who in main copy; do shell_on "$who" "cat $folder/runs/$run/told" >>"$work/told"; done
+  jq -rs --slurpfile there "$work/there" --slurpfile queue "$work/queue" '
+    group_by(.key)[] | .[0].key as $key | [.[].told] as $told
+    | ($there[0][$key] // [0, null]) as [$times, $change] | $queue[0][$key] as $row
+    | ($row != null and ($row[0] == "conflict" or ($row[0] == "saved" and $row[1] == null))) as $is_aside
+    | (if any($told[]; . == "saved") then $times == 1
+       elif any($told[]; . == "queued") then $times == 1 or ($times == 0 and $is_aside)
+       elif any($told[]; . == "nothing") then $times <= 1 else $times == 0 end) as $is_so
+    | select(($is_so | not) or any(.[]; .told == "saved" and .change != $change))
+    | "\($key) is there \($times) times as change \($change), its row is \($row), and its caller was told: \(tojson)"
+    ' "$work/told" >"$work/wrong"
+  [ ! -s "$work/wrong" ] || fail "$(head -c 4000 "$work/wrong")"
 }
 
 # How many were told what, of a file with one on each line.
@@ -344,6 +372,8 @@ for file in "${chosen[@]}"; do
     )
     code=$?
     set -e
+    if [ "$code" != 0 ] && [ -s "$work/did" ]; then printf '    what went wrong before that:\n%s\n' "$(tail -25 "$work/did" | sed 's/^/      /')"; fi
+    rm -f "$work/did"
     # What the copy was in, also when the case failed.
     on copy states >>"$work/states" 2>/dev/null || true
     left="$(both end_all "$run" 2>&1 || true)"

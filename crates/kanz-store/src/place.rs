@@ -13,10 +13,11 @@ use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use rusqlite::hooks::Wal;
+use rusqlite::wal::CheckpointMode;
 
 use crate::machine::{beside, free_for_a_log, remove};
-use crate::schema::on_the_disk;
-use crate::{Result, StoreError};
+use crate::schema::{on_the_disk, open_alone, put_the_log_in};
+use crate::{Last, Result, StoreError, log};
 
 /// Which file is at a path, when it was last written, and how long it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +58,30 @@ const PATIENCE: Duration = Duration::from_secs(2);
 pub(crate) fn still_in_use() -> StoreError {
     let why = "something still uses it";
     std::io::Error::new(ErrorKind::ResourceBusy, why).into()
+}
+
+/// Which budget a file has when it is read alone, without the log beside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Alone {
+    pub(crate) identity: String,
+    pub(crate) replaced: i64,
+    /// Nothing for a budget that was not started.
+    pub(crate) last: Option<Last>,
+}
+
+impl Alone {
+    pub(crate) fn of(path: &Path) -> Result<Self> {
+        let file = open_alone(path)?;
+        let (identity, replaced) =
+            file.query_row("SELECT identity, replaced FROM budget", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+        Ok(Self {
+            identity,
+            replaced,
+            last: log::last(&file)?,
+        })
+    }
 }
 
 /// What became of the file of a budget that is open.
@@ -205,7 +230,7 @@ pub(crate) enum What {
 /// The name of a budget file, and what this program left there.
 ///
 /// **While it is open, one thing alone writes to the file**: the log is put into it here, once it is
-/// long. A commit is written to the log. So the file is as it was left at any other moment, also in the
+/// long or has waited for a moment. A commit is written to the log. So the file is as it was left at any other moment, also in the
 /// middle of a commit, or somebody else wrote to it.
 #[derive(Debug)]
 pub struct Place {
@@ -220,6 +245,10 @@ pub struct Place {
 #[derive(Debug)]
 struct Left {
     file: Option<Written>,
+    /// Which budget is in the file since the log was put into it last. Nothing when that cannot be told.
+    alone: Option<Alone>,
+    /// The log has a commit that is not in the file.
+    is_ahead: bool,
     /// Which file the log is. SQLite goes on with that one, whatever has its name by now.
     log: Option<(u64, u64)>,
     /// Of the log. Nothing while no commit is in it.
@@ -238,6 +267,8 @@ impl Place {
             real,
             left: Mutex::new(Left {
                 file: written(path).unwrap_or_default(),
+                alone: None,
+                is_ahead: false,
                 log: None,
                 mark: None,
                 is_put_in: false,
@@ -269,7 +300,11 @@ impl Place {
             after.has_written(pages);
             if pages >= LONG {
                 // While somebody reads, a part of it stays. The next commit tries again.
-                let _ = after.puts_in(|| log.checkpoint());
+                let _ = after.puts_in(|| {
+                    let (pages, put_in) = log.checkpoint_v2(CheckpointMode::PASSIVE)?;
+                    after.left().is_ahead = pages != put_in;
+                    Ok::<_, rusqlite::Error>(())
+                });
             }
             Ok(())
         }))?;
@@ -318,16 +353,34 @@ impl Place {
             left.is_put_in = true;
         }
         let done = put();
+        let now = written(&self.path);
+        let alone = Alone::of(&self.path);
         let mut left = self.left();
         left.is_put_in = false;
         // When the disk does not answer now, the file is taken for written by somebody else from the next look
         // on. Then what is in it says whose it is, and it is opened again.
-        if let Ok(Some(now)) = written(&self.path)
+        if let Ok(Some(now)) = now
             && left.file.is_some_and(|before| before.file == now.file)
         {
             left.file = Some(now);
         }
+        left.alone = alone.ok();
         Some(done)
+    }
+
+    /// Puts the last changes into the file when some are only in the log, and waits for nobody. A copy of the
+    /// file from before is known by what it does not have, and one that is made from now on has them.
+    pub(crate) fn puts_in_what_waits(&self, connection: &Connection) {
+        if self.left().is_ahead {
+            // What stays in the log is put in later. Nothing is lost when the disk is full.
+            let put_in = self.puts_in(|| put_the_log_in(connection));
+            self.left().is_ahead = !matches!(put_in, Some(Ok(true)));
+        }
+    }
+
+    /// Whether this is what was put into the file here last.
+    pub(crate) fn has_left(&self, alone: &Alone) -> bool {
+        self.left().alone.as_ref() == Some(alone)
     }
 
     /// How often the file was written by somebody else, had the same budget and was opened again. What is
@@ -357,6 +410,7 @@ impl Place {
     /// A commit is in the log, which has so many pages now.
     fn has_written(&self, pages: c_int) {
         let mut left = self.left();
+        left.is_ahead = true;
         // Somebody may have put another log there since. Without a new mark it is still known by the commit
         // before.
         if let Ok(pages) = u32::try_from(pages)

@@ -75,6 +75,8 @@ disk says with what the store left there.
   after each commit. It notes the log, and has it put into the file from 1000 pages on. SQLite does that by
   itself otherwise, and looks at nothing. While somebody reads, a part of the log stays, and the next
   commit tries again.
+- **The last changes are put into the file within 2 seconds**, by `Store::puts_the_log_in`. The server calls
+  it with the look that it takes every 2 seconds. A write does not do it, since it would take longer then.
 - `Store::leave` is asked when the file is not as it was left. `close` and dropping the store ask it too. A
   file that lost its name is let go of, and what was open is kept in `backups/`. A file that was written is
   read first, to see which budget is in it.
@@ -97,11 +99,19 @@ nobody knows how the file was left.
 - **It is opened as a start does it**, by a new connection that puts the log into it. The one from before may
   remember pages that are somewhere else by now. `Place::touches` counts this. A read or a write that met it
   is done again: see [`commands.md`](commands.md#a-file-that-somebody-put-there).
-- **A backup that was copied there is another file**, also when it has the same budget. Together with Kanz's
-  own log it often has: its pages can be those of `kanz.db` before the last changes. A file that Kanz has open
-  says in its bytes 18 and 19 that it has a log. A backup does not, and neither does a copy that was made
-  while Kanz was stopped. A plain copy that was made while Kanz ran cannot be told from a touch: it has the
-  very same bytes.
+- **An older file of the same budget is another file.** Kanz's log has what that one lacks, so the two
+  together often have the very budget that is open. So the file is also read alone, as if it had no log. Each
+  time the log was put into it, the store notes what it has alone: the identity, the count, and the last
+  version with its stamp. A file that was only touched still has that. One that another program put the log
+  into has all of the budget. Any other one was put there by somebody, whatever it was made with: `cp`,
+  `.backup` of SQLite, `kanz backups make`, or a backup of the whole folder.
+- **A backup from after the last change** has all of the budget too, and Kanz goes on with it. One that was
+  never opened says in its header that it has no log. SQLite cannot change that while the file is open here, so
+  such a file is another one. It has everything, and the next start uses it.
+- **What cannot be told:** a copy of `kanz.db` alone that has the very bytes that the file has now. It lacks
+  only what is in the log, which is what was changed in the last 2 seconds. When it is copied back within
+  them, the budget goes on with these changes. Such a copy of `kanz.db` without its log is no backup:
+  `kanz backups make` makes one.
 
 **What becomes of the log** is decided in one place, `Place::settles_the_log`. SQLite puts a log into whatever
 file it is beside, so it may not stay beside a file that it is not of. And it may have changes that are
@@ -127,8 +137,8 @@ nowhere else, so it is never gone without a word.
   `replaced-<day>.db-wal` beside the budget, a name that SQLite does not look for. When that fails as well the
   log stays where it is, and that is told.
 - *Cannot be told*: it is no log, or it cannot be read. With one that is no log, or somebody else's, nothing
-  is compared. SQLite would read it by what it remembers of its own. With one that cannot be read, only a file
-  that was not open says that it is another one.
+  is compared. SQLite would read it by what it remembers of its own. With one that cannot be read, only an
+  older file says by itself that it is another one.
 - When Kanz was ended while the log had only its second name, `kanz.db-wal.held-1`, the next start moves it to
   `backups/` too, and writes that into the admin log.
 - When somebody removed the log, SQLite still has it. Then all of the budget is kept in `backups/`, if it can

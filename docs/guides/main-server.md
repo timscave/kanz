@@ -269,6 +269,8 @@ $ kanz backups restore 2026-12-14
 $ systemctl --user start kanz
 ```
 
+A copy of `kanz.db` alone that you make by hand while Kanz runs is no backup: `kanz backups make` makes one.
+
 **To take the service away:**
 
 ```

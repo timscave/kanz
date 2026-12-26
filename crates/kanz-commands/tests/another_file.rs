@@ -195,9 +195,9 @@ fn is_refused(why: &Problem, way: Way) {
     };
     assert!(why.message.starts_with(says), "{way:?}: {why:?}");
     let next = why.next.as_deref().unwrap();
-    assert!(next.contains("`kanz backups restore`"), "{way:?}: {next}");
+    assert!(next.contains("`kanz backups restore`"), "{way:?}: {why:?}");
     // What is lost is said, and where the rest of it may be.
-    assert_eq!(is_lost(why), way == Way::Copied, "{way:?}: {next}");
+    assert_eq!(is_lost(why), way == Way::Copied, "{way:?}: {why:?}");
 }
 
 fn is_lost(why: &Problem) -> bool {

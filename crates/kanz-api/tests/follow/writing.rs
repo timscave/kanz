@@ -13,7 +13,7 @@ use kanz_relay::{Does, Relay, Rule};
 use serde_json::{Value, json};
 
 use crate::joining::refusal;
-use crate::pc::{Pc, agent, until};
+use crate::pc::{Pc, agent, hear, until};
 
 const ASSIGN: &str = "/v1/assign";
 const LOG: &str = "/v1/copy/log";
@@ -446,6 +446,125 @@ fn changes_that_are_made_at_once_go_one_after_the_other() {
     copy.gets_all_of(&main);
     copy.is_like(&main);
     assert_eq!(rows(&copy), ["saved"; 31]);
+}
+
+/// Asks for a change with one key three times, while another one is on its way. None of the three has a
+/// row by then. Whoever asks is told once the machine at `url` answers, also when that one stops.
+fn three_at_once(url: &str, key: &str) -> Vec<thread::JoinHandle<(u16, Value)>> {
+    let ask = |_| {
+        let (url, body) = (url.to_owned(), with_key(30, key));
+        thread::spawn(move || {
+            let (status, _, answer) = hear(&url, "POST", ASSIGN, &body);
+            (status, answer)
+        })
+    };
+    (0..3).map(ask).collect()
+}
+
+/// What all of them were told, which has to be the same.
+fn told(all: Vec<thread::JoinHandle<(u16, Value)>>) -> (u16, Value) {
+    let mut all: Vec<_> = all.into_iter().map(|one| one.join().unwrap()).collect();
+    let last = all.pop().unwrap();
+    assert!(all.iter().all(|one| *one == last), "{all:?} and {last:?}");
+    last
+}
+
+/// R13: a retry that comes while its first try still waits for its turn, and has no row yet. Whatever ends
+/// it, nobody is told that nothing was changed when the change is in the queue.
+#[test]
+fn a_retry_that_waits_with_its_first_try_is_told_the_same() {
+    thread::scope(|scope| {
+        for ends in ["it is saved", "the server stops", "the connection goes"] {
+            scope.spawn(move || a_retry_until(ends));
+        }
+    });
+}
+
+fn a_retry_until(ends: &str) {
+    let (main, mut copy, relay) = two();
+    let long = Does::Waits(Duration::from_secs(1));
+    let mut rules = vec![Rule::once(ASSIGN, long), Rule::always(LOG, long)];
+    if ends != "it is saved" {
+        // The second one gets nowhere.
+        rules.push(Rule::always(ASSIGN, Does::Loses));
+    }
+    let logs = asked_for(&relay, LOG);
+    relay.set(rules);
+    relay.cut();
+    until("the log is open again", || asked_for(&relay, LOG) > logs);
+    until("it is connected", || copy.state() == "connected");
+    let url = copy.here();
+    let first = {
+        let url = url.clone();
+        thread::spawn(move || hear(&url, "POST", ASSIGN, &with_key(1, "first")))
+    };
+    until("it is on its way", || rows(&copy) == ["sent"]);
+    let all = three_at_once(&url, "retried");
+    until("they have their turn", || rows(&copy).len() == 2);
+    assert_eq!(first.join().unwrap().0, 200, "{ends}");
+    match ends {
+        "the server stops" => copy.stop(),
+        "the connection goes" => relay.close(),
+        _ => {}
+    }
+    let (status, answer) = told(all);
+    assert_eq!(status, 200, "{ends}: {answer}");
+    assert_eq!(answer["did"], "Assigned 30.00 to Groceries");
+    assert_eq!(
+        answer.get("queued").is_some(),
+        ends != "it is saved",
+        "{ends}"
+    );
+    assert_eq!(times(&main, "retried"), usize::from(ends == "it is saved"));
+
+    relay.set([]);
+    match ends {
+        "the server stops" => copy.start(),
+        "the connection goes" => relay.open(),
+        _ => {}
+    }
+    assert_eq!(copy.sync_now()["state"], "connected", "{ends}");
+    until("all is saved", || rows(&copy) == ["saved", "saved"]);
+    let (status, answer) = copy.ask("POST", ASSIGN, &with_key(30, "retried"));
+    assert_eq!(status, 200, "{ends}: {answer}");
+    assert!(answer["change"].is_i64(), "{ends}: {answer}");
+    assert_eq!(times(&main, "retried"), 1, "{ends}");
+    copy.is_like(&main);
+}
+
+/// R13, R31: the same when the main server refuses it. All are told so, and none of them makes it after all.
+#[test]
+fn a_retry_that_waits_with_its_first_try_is_refused_with_it() {
+    let (main, copy, relay) = two();
+    let transaction = copy.get("/v1/transactions?limit=1")["transactions"][0]["id"].clone();
+    let path = format!("/v1/transactions/{transaction}");
+    // The deletion is slow, and the next change fails for good.
+    let (at, asked) = fails(main.network(), 3);
+    relay.leads_to(at);
+    let long = Does::Waits(Duration::from_secs(1));
+    let logs = asked_for(&relay, LOG);
+    relay.set([Rule::always(&path, long), Rule::always(LOG, long)]);
+    relay.cut();
+    until("the log is open again", || asked_for(&relay, LOG) > logs);
+    until("it is connected", || copy.state() == "connected");
+    let url = copy.here();
+    let first = {
+        let url = url.clone();
+        thread::spawn(move || hear(&url, "DELETE", &path, &json!({})))
+    };
+    until("it is on its way", || rows(&copy) == ["sent"]);
+    let all = three_at_once(&url, "retried");
+    assert_eq!(first.join().unwrap().0, 200);
+    let (status, answer) = told(all);
+    assert!(status >= 500, "{answer}");
+    assert_eq!(asked.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        (times(&main, "retried"), rows(&copy)),
+        (0, vec!["saved".to_owned()])
+    );
+    // It is a new change from here on.
+    assert_eq!(copy.ask("POST", ASSIGN, &with_key(30, "retried")).0, 200);
+    assert_eq!(times(&main, "retried"), 1);
 }
 
 /// Something between the two that answers the first changes itself, and leads everything else on.

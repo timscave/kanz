@@ -800,6 +800,10 @@ finds what only it has.
   | `conflict`, or `dropped` without a version | The refusal in `problem`. `next` names the conflict |
   | Nowhere | It is a new change |
 
+  A retry can come while its first try waits for its turn, and has no row yet. When that one gets its row,
+  all who wait with the same key get what it gets, at the same time. And before anybody is refused, the key
+  is looked for once more: nobody is told that nothing was changed when the change is in the queue.
+
   The same key with another `request` is `key_reused`, as ever. A key from before `0004` has no name
   and is looked for as it was given. A change that a restored backup took away is in no `kanz.db`:
   when it was made on the main server it is a new one when it is sent again.

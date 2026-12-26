@@ -45,6 +45,27 @@ pub fn agent() -> ureq::Agent {
     config.build().into()
 }
 
+/// The status, `Kanz-Opened` and the answer of the machine at `url`, for as long as it answers.
+pub fn hear(url: &str, method: &str, path: &str, body: &Value) -> (u16, String, Value) {
+    let request = ureq::http::Request::builder()
+        .method(method)
+        .uri(format!("{url}{path}"))
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .header("content-type", "application/json");
+    let body = if body.is_null() {
+        Vec::new()
+    } else {
+        body.to_string().into_bytes()
+    };
+    let mut answer = agent().run(request.body(body).unwrap()).unwrap();
+    let opened = answer.headers().get("kanz-opened");
+    let opened = opened.map_or(String::new(), |one| one.to_str().unwrap().to_owned());
+    let text = answer.body_mut().with_config().limit(100_000_000);
+    let text = text.read_to_string().unwrap();
+    let answer_as = serde_json::from_str(&text).unwrap_or(Value::String(text));
+    (answer.status().as_u16(), opened, answer_as)
+}
+
 /// Waits until something is so. It says what when it never is.
 pub fn until(what: &str, mut is_so: impl FnMut() -> bool) -> Duration {
     let begun = Instant::now();
@@ -182,25 +203,8 @@ impl Pc {
         self.folder.path().join(name)
     }
 
-    /// The status, `Kanz-Opened` and the answer.
     pub fn hear(&self, method: &str, path: &str, body: &Value) -> (u16, String, Value) {
-        let request = ureq::http::Request::builder()
-            .method(method)
-            .uri(format!("{}{path}", self.running().url))
-            .header("authorization", format!("Bearer {TOKEN}"))
-            .header("content-type", "application/json");
-        let body = if body.is_null() {
-            Vec::new()
-        } else {
-            body.to_string().into_bytes()
-        };
-        let mut answer = agent().run(request.body(body).unwrap()).unwrap();
-        let opened = answer.headers().get("kanz-opened");
-        let opened = opened.map_or(String::new(), |one| one.to_str().unwrap().to_owned());
-        let text = answer.body_mut().with_config().limit(100_000_000);
-        let text = text.read_to_string().unwrap();
-        let answer_as = serde_json::from_str(&text).unwrap_or(Value::String(text));
-        (answer.status().as_u16(), opened, answer_as)
+        hear(&self.running().url, method, path, body)
     }
 
     /// `Kanz-Opened` of the budget that is served.

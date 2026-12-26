@@ -8,7 +8,7 @@ use std::future::Future;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use kanz_commands::queue::Asked;
+use kanz_commands::queue::{Asked, Found, is_of_the_machine};
 use kanz_commands::sync::{Ask, ConnectMainInput, Connected, DisconnectMainInput, SyncView};
 use kanz_commands::{Clock, Commands, Unopened};
 use kanz_core::Id;
@@ -154,7 +154,25 @@ impl<S: Server> Following<S> {
 
     /// Hands a write of a copy to the main server, and says what came of it. `found` is its row, when it
     /// was sent before. Never have the budget while you wait for it (R46).
+    ///
+    /// Whoever is refused may have asked while the first try with its key had no row yet, so it is looked
+    /// for once more. Nobody is told that nothing was changed when the change is in the queue (R13).
     pub async fn write(&self, asked: Asked, found: Option<Id>) -> Result<Wrote, Problem> {
+        let again = asked.clone();
+        let refused = match self.hand_over(asked, found).await {
+            Ok(wrote) => return Ok(wrote),
+            Err(refused) => refused,
+        };
+        match self.server.run(move |commands| commands.find(&again)).await {
+            Ok(Some(Found::Queued(id))) => Ok(Wrote::Queued(id)),
+            Ok(Some(Found::Answered(_))) => Ok(Wrote::Again),
+            // Nobody knows, and so nobody says that nothing was done.
+            Err(problem) if is_of_the_machine(&problem) => Err(problem),
+            Ok(None) | Err(_) => Err(refused),
+        }
+    }
+
+    async fn hand_over(&self, asked: Asked, found: Option<Id>) -> Result<Wrote, Problem> {
         let (answer, answered) = oneshot::channel();
         let writer = Writer {
             asked,

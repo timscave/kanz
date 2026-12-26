@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::future::pending;
 use std::time::Duration;
 
+use kanz_commands::Commands;
 use kanz_commands::queue::{Asked, Found, Main, Next, ThatDay, is_of_the_machine};
 use kanz_commands::sync::Sending;
 use kanz_core::Id;
@@ -65,6 +66,13 @@ enum Step {
         past: Option<u64>,
         until: Instant,
     },
+}
+
+impl Writer {
+    /// Whether it can be one that somebody sent before, and nobody knew of a row for it (R13).
+    fn may_have_a_row(&self) -> bool {
+        self.found.is_none() && self.asked.input["idempotency_key"].is_string()
+    }
 }
 
 /// The change that has its turn.
@@ -177,7 +185,16 @@ fn as_of_now(there: &There, slept: Duration) -> Main {
 
 impl<S: Server> Follower<S> {
     /// Somebody asks for a write.
-    pub(crate) async fn asked(&mut self, writer: Writer) {
+    pub(crate) async fn asked(&mut self, mut writer: Writer) {
+        if self.writes.on_its_way.is_some() && writer.may_have_a_row() {
+            // Its first try may have got one since somebody looked. What else there is of it is found
+            // when it has its turn.
+            let asked = writer.asked.clone();
+            let found = self.server.run(move |commands| commands.find(&asked));
+            if let Ok(Some(Found::Queued(id))) = found.await {
+                writer.found = Some(id);
+            }
+        }
         if let Some(one) = &mut self.writes.on_its_way
             && writer.found == Some(one.id)
             && one.somebody_waits()
@@ -295,8 +312,9 @@ impl<S: Server> Follower<S> {
             }
             Ok(Some(Found::Answered(_))) => drop(writer.answer.send(Ok(Wrote::Again))),
             Ok(Some(Found::Queued(id))) => {
-                let one = OnItsWay::new(id, Some(writer.asked), vec![writer.answer]);
-                self.writes.on_its_way = Some(one);
+                let mut callers = vec![writer.answer];
+                callers.extend(self.others_for(id).await);
+                self.writes.on_its_way = Some(OnItsWay::new(id, Some(writer.asked), callers));
             }
             Err(problem) => {
                 let event = is_of_the_machine(&problem).then(|| of_here(&problem));
@@ -306,6 +324,35 @@ impl<S: Server> Follower<S> {
                 }
             }
         }
+    }
+
+    /// Those who wait for their turn with the change that has got this row. They asked before there was
+    /// one, and get the answer of the first one, at the same time (R13).
+    async fn others_for(&mut self, id: Id) -> Vec<Answer> {
+        let of = |writer: &Writer| writer.may_have_a_row().then(|| writer.asked.clone());
+        let all: Vec<_> = self.writes.turn.iter().map(of).collect();
+        if all.iter().all(Option::is_none) {
+            return Vec::new();
+        }
+        let is_it = move |commands: &Commands, asked: Option<Asked>| {
+            let found = asked.and_then(|asked| commands.find(&asked).ok().flatten());
+            matches!(found, Some(Found::Queued(same)) if same == id)
+        };
+        let found = self
+            .server
+            .run(move |commands| Ok(all.into_iter().map(|one| is_it(commands, one)).collect()));
+        // Without an answer they keep their turn, and it is looked for again before they are refused.
+        let found: Vec<bool> = found.await.unwrap_or_default();
+        let mut found = found.into_iter();
+        let mut others = Vec::new();
+        for writer in std::mem::take(&mut self.writes.turn) {
+            if found.next() == Some(true) {
+                others.push(writer.answer);
+            } else {
+                self.writes.turn.push_back(writer);
+            }
+        }
+        others
     }
 
     /// Compares the change on its way with the budget as it is now, and sends it.

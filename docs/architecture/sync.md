@@ -993,7 +993,8 @@ finds what only it has.
   queues.
 - **R38.** When `queue.db` is opened by a newer version, every row that still has its input is
   brought from format to format, one step for each, whatever its state. It is done in one
-  transaction, before anything of the queue is looked at, and after a copy of the file. The key
+  transaction, before anything of the queue is looked at, and after a copy of the file. So `offline.db`
+  is made of the rows as they are then. The key
   stays. So one that the main server had saved already is not made again: it is refused there with
   `key_reused`, since it is asked in other words now, and the log ends the row (R17).
 
@@ -1560,7 +1561,7 @@ their queues.
   server has the same budget as if they had been made there.
 - `crates/kanz-commands/tests/formats.rs` has a made-up format, and opens the queue of every release:
   `tests/files/queue-X.Y.Z.sql`, which `scripts/release.sh` writes. `follow/formats.rs` has a relay that
-  says another format in hello, in both directions.
+  says another format in hello, in both directions, and a copy that works on meanwhile.
 - `scripts/between-versions.sh` runs `crates/kanz/tests/updated.rs` with an older program and this one:
   the last release that can sync, or develop before the pull request while there is none. A change waits
   while both are updated, in either order. CI runs it with every pull request.

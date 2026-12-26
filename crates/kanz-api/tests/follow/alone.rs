@@ -22,7 +22,7 @@ use crate::writing::{ASSIGN, keys, lose, rows, times, two, with_key};
 const LOG: &str = "/v1/copy/log";
 
 /// Makes a change that the main server does not have yet.
-fn queues(pc: &Pc, method: &str, path: &str, body: &Value) -> Value {
+pub fn queues(pc: &Pc, method: &str, path: &str, body: &Value) -> Value {
     let (status, answer) = pc.ask(method, path, body);
     assert_eq!(status, 200, "{path} {body}: {answer}");
     assert_eq!(answer["queued"], true, "{path} {body}: {answer}");
@@ -36,13 +36,13 @@ fn late(of: &str) -> Rule {
     Rule::always(of, Does::Waits(Duration::from_secs(1)))
 }
 
-fn goes_away(copy: &Pc, relay: &Relay) {
+pub fn goes_away(copy: &Pc, relay: &Relay) {
     relay.close();
     until("it is offline", || copy.state() == "offline");
 }
 
 /// What is assigned to Groceries in the budget that is served.
-fn assigned(pc: &Pc) -> i64 {
+pub fn assigned(pc: &Pc) -> i64 {
     let found = pc.get("/v1/categories/Groceries");
     found["category"]["assigned"]["milli"].as_i64().unwrap() / 1000
 }
@@ -98,7 +98,7 @@ fn has_real_numbers(pc: &Pc) {
 }
 
 /// The main server is there again, and gets everything.
-fn is_in_sync(main: &Pc, copy: &Pc, relay: &Relay) {
+pub fn is_in_sync(main: &Pc, copy: &Pc, relay: &Relay) {
     relay.open();
     copy.sync_now();
     until("it is up to date", || copy.state() == "connected");

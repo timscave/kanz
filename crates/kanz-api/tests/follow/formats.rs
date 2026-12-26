@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 
 use kanz_commands::DATA_FORMAT;
 use kanz_relay::{Does, Relay, Rule};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
+use crate::alone::{assigned, goes_away, is_in_sync, queues};
 use crate::pc::{Pc, until};
-use crate::writing::{asked_for, lose, rows, times, two, with_key};
+use crate::writing::{ASSIGN, asked_for, lose, rows, times, two, with_key};
 
 const HELLO: &str = "/v1/copy/hello";
 
@@ -89,4 +91,86 @@ fn a_copy_sends_what_waits_once_its_main_server_was_updated() {
     relay.leads_to(main.network());
     is_sent(&main, &copy);
     assert_eq!(asked_for(&relay, HELLO), hellos + 1);
+}
+
+/// R37: nothing goes in either direction, whichever of the two is behind, and the copy works on by itself, also
+/// after a start. All of it is sent once they understand each other.
+#[test]
+fn a_copy_works_on_while_the_two_do_not_understand_each_other() {
+    let ways = [
+        (DATA_FORMAT + 1, "Update Kanz on this computer."),
+        (DATA_FORMAT - 1, "Update Kanz on the main server."),
+    ];
+    thread::scope(|scope| {
+        for (format, text) in ways {
+            scope.spawn(move || works_on(format, text));
+        }
+    });
+}
+
+fn works_on(format: i64, text: &str) {
+    let (main, mut copy, relay) = two();
+    waits(&main, &copy, &relay, format, text);
+    let came = relay.passed().len();
+    let (before, there) = (assigned(&copy), main.version());
+    let first = queues(&copy, "POST", ASSIGN, &with_key(5, "first"));
+    queues(&copy, "POST", ASSIGN, &with_key(8, "second"));
+    let back = json!({"change": first["change"]});
+    queues(&copy, "POST", "/v1/undo", &back);
+    assert_eq!(assigned(&copy), before + 8);
+    let next = copy.sync()["next"].to_string();
+    let kept = "What you change meanwhile is kept here.";
+    assert!(next.contains(text) && next.contains(kept), "{next}");
+
+    copy.stop();
+    copy.start();
+    assert_eq!(copy.sync_now()["queued"], 4);
+    assert_eq!(copy.state(), "needs_attention other_format");
+    queues(&copy, "POST", ASSIGN, &with_key(1, "third"));
+    assert_eq!(assigned(&copy), before + 9);
+    let passed = relay.passed();
+    let passed: Vec<_> = passed[came..].iter().map(|one| &one.line).collect();
+    assert!(!passed.is_empty() && passed.iter().all(|line| line.contains(HELLO)));
+    assert_eq!(main.version(), there);
+
+    relay.set([]);
+    is_in_sync(&main, &copy, &relay);
+    // The main server had one of its own that the copy did not see.
+    assert_eq!(assigned(&main), before + 9 + 1);
+    for key in ["waits", "first", "second", "third"] {
+        assert_eq!(times(&main, key), 1, "{key}");
+    }
+}
+
+/// R2, R38: Kanz was updated while changes wait. The queue is brought to the format of this version first, and
+/// `offline.db` is made of what is in it then. Nothing leads here from the format 0, so that change is set aside
+/// before anybody plans it. The other one is in the first budget that is shown.
+#[test]
+fn what_waits_is_converted_before_it_is_shown() {
+    let (main, mut copy, relay) = two();
+    goes_away(&copy, &relay);
+    let before = assigned(&copy);
+    queues(&copy, "POST", ASSIGN, &with_key(5, "older"));
+    queues(&copy, "POST", ASSIGN, &with_key(8, "now"));
+    copy.stop();
+    let queue = || Connection::open(copy.file("queue.db")).unwrap();
+    let older = "UPDATE queue SET format = 0 WHERE key LIKE '%/older'";
+    assert_eq!(queue().execute(older, []).unwrap(), 1);
+    copy.start();
+    assert_eq!(assigned(&copy), before + 8);
+    let sync = copy.sync();
+    let waits = (&sync["queued"], &sync["conflicts"]);
+    assert_eq!(waits, (&json!(1), &json!(1)), "{sync}");
+    let refused = copy.ask("POST", ASSIGN, &with_key(5, "older"));
+    assert_eq!(
+        (refused.0, &refused.1["message"]),
+        (409, &json!("This version of Kanz cannot read this change."))
+    );
+
+    relay.open();
+    copy.sync_now();
+    until("it is connected", || copy.state() == "connected");
+    assert_eq!(rows(&copy), ["conflict", "saved"]);
+    assert_eq!((times(&main, "older"), times(&main, "now")), (0, 1));
+    copy.is_like(&main);
 }

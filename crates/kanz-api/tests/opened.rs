@@ -140,7 +140,7 @@ fn every_answer_says_which_file_it_is_of() {
         assert_eq!(heard.opened.as_ref(), Some(&opened), "{method} {path}");
     }
 
-    let copy = copy(&server, "offline.db");
+    let copy = copy(&server, "copy.db");
     server.swap(copy).unwrap();
     let of_the_copy = server.ask_of(&[], "GET", "/v1/setup", &Value::Null).opened;
     let of_the_copy = of_the_copy.unwrap();
@@ -161,7 +161,9 @@ fn behind_a_swap<T: Send>(
         let before = scope.spawn(|| server.send("POST", "/v1/assign", &assign(1)));
         thread::sleep(Duration::from_millis(100));
         let (api, next) = (server.api.clone(), Arc::clone(next));
-        let swap = server.runtime.spawn(async move { api.swap(next).await });
+        let swap = server
+            .runtime
+            .spawn(async move { api.swap(|_| Ok(next)).await });
         thread::sleep(Duration::from_millis(100));
         let behind = scope.spawn(then);
         thread::sleep(Duration::from_millis(200));
@@ -200,7 +202,7 @@ fn a_write_that_waits_behind_a_swap_to_a_copy_is_made_there() {
     // R49, R52, R53
     for says_which in [false, true] {
         let server = server();
-        let copy = copy(&server, "offline.db");
+        let copy = copy(&server, "copy.db");
         let (_, opened) = server.snapshot();
         let says: Vec<&[u8]> = says_which
             .then_some(opened.as_bytes())
@@ -220,7 +222,7 @@ fn a_file_is_swapped_between_a_form_and_its_write() {
     let server = server();
     let (start, opened) = server.snapshot();
     let form = |input| with(input, json!({"based_on": start["version"]}));
-    let copy = copy(&server, "offline.db");
+    let copy = copy(&server, "copy.db");
     // Somebody changes another category there, which is no reason to refuse.
     done(&copy, "assign", json!({"category": 6, "amount": 9}));
     server.swap(Arc::clone(&copy)).unwrap();
@@ -261,7 +263,7 @@ fn a_retry_after_a_swap_gets_the_first_answer_and_is_saved_once() {
     let server = server();
     let (_, opened) = server.snapshot();
     let once = with(assign(40), json!({"idempotency_key": "a", "patch": true}));
-    let copy = copy(&server, "offline.db");
+    let copy = copy(&server, "copy.db");
     let made = write(&server, &opened, "/v1/assign", &once);
     is_made(&made);
     assert_eq!(made.opened.as_ref(), Some(&opened));
@@ -313,7 +315,9 @@ fn a_retry_that_waits_for_the_first_try_and_a_swap_finds_it() {
         let made = scope.spawn(|| write(&server, &opened, "/v1/assign", &once));
         thread::sleep(Duration::from_millis(100));
         let (api, next) = (server.api.clone(), Arc::clone(&two));
-        let swap = server.runtime.spawn(async move { api.swap(next).await });
+        let swap = server
+            .runtime
+            .spawn(async move { api.swap(|_| Ok(next)).await });
         thread::sleep(Duration::from_millis(100));
         let again = scope.spawn(|| write(&server, &opened, "/v1/assign", &once));
         thread::sleep(Duration::from_millis(100));

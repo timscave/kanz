@@ -15,8 +15,13 @@ fn later(changes: Vec<ChangeHead>) -> Vec<LaterChange> {
 
 /// A change of a copy that is not in the queue is not made anywhere.
 pub(crate) fn not_queued(error: StoreError) -> Problem {
-    if !error.is_full() {
-        return problem(error);
+    not_changed(problem(error))
+}
+
+/// The same for what a change needs before it can be queued.
+pub(crate) fn not_changed(problem: Problem) -> Problem {
+    if problem.code != Code::DiskFull {
+        return problem;
     }
     Problem::new(
         Code::DiskFull,

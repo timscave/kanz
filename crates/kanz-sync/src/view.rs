@@ -31,19 +31,27 @@ pub(crate) struct Shown {
 const NEW_FILE: &str = "Make a new file on the main server with `kanz devices add`, and connect again \
                         with it.";
 
-/// What a person can do meanwhile. What they change is kept here once a copy can work alone:
-/// <https://github.com/timscave/kanz/issues/119>.
-const fn meanwhile(is_here: bool) -> &'static str {
-    if is_here {
-        "You can look at the budget here meanwhile, and change nothing."
-    } else {
-        "No change can be made here until the budget is here."
+/// What a person can do meanwhile. A change that has no room on this disk is not kept.
+const fn meanwhile(reason: Reason, is_here: bool) -> &'static str {
+    match (is_here, reason) {
+        (false, _) => "No change can be made here until the budget is here.",
+        (true, Reason::DiskFull(Side::Here)) => "No change can be made here until then.",
+        (
+            true,
+            Reason::Revoked
+            | Reason::OtherBudget
+            | Reason::OtherFormat(_)
+            | Reason::Replaced
+            | Reason::DiskFull(Side::There)
+            | Reason::Damaged
+            | Reason::Unable,
+        ) => "What you change meanwhile is kept here.",
     }
 }
 
 /// The sentence of a reason, and what to do.
 fn attention(reason: Reason, is_here: bool, folder: &Path) -> (SyncReason, &'static str, String) {
-    let meanwhile = meanwhile(is_here);
+    let meanwhile = meanwhile(reason, is_here);
     let (reason, text, next) = match reason {
         Reason::Revoked => (
             SyncReason::Revoked,
@@ -146,24 +154,8 @@ fn of_a_copy(
     }
 }
 
-/// Why nothing can be changed on a copy just now. Until it can work alone, that is as long as it has no
-/// connection: <https://github.com/timscave/kanz/issues/119>.
-pub(crate) fn not_now(state: Option<State>, folder: &Path) -> Problem {
-    let (why, next) = match state {
-        Some(State::NeedsAttention(reason)) => {
-            let (_, text, next) = attention(reason, true, folder);
-            (text, next)
-        }
-        Some(State::Connected | State::Syncing | State::Offline) | None => (
-            "The main server does not answer",
-            "Try again once it does. `kanz sync status` says how it is.".to_owned(),
-        ),
-    };
-    Problem::refused(format!("{why}, so nothing was changed.")).next(next)
-}
-
 /// The data folder.
-pub(crate) fn folder_of(commands: &Commands) -> &Path {
+fn folder_of(commands: &Commands) -> &Path {
     commands.path().parent().unwrap_or(Path::new("."))
 }
 
@@ -258,14 +250,26 @@ mod tests {
     }
 
     #[test]
-    fn a_change_that_cannot_be_made_now_is_refused_with_the_reason() {
-        let folder = Path::new("/data");
-        let refused = not_now(Some(State::Offline), folder);
-        let says = "The main server does not answer, so nothing was changed.";
-        assert_eq!(refused.message, says);
-        let refused = not_now(Some(State::NeedsAttention(Reason::Unable)), folder);
-        let says = "This computer cannot write the budget, so nothing was changed.";
-        assert_eq!(refused.message, says);
-        assert!(refused.next.unwrap().contains("/data"));
+    fn it_says_whether_a_change_is_kept_meanwhile() {
+        let says = |reason, is_here| attention(reason, is_here, Path::new("/data")).2;
+        for reason in [Reason::Revoked, Reason::DiskFull(Side::There)] {
+            let text = says(reason, true);
+            assert!(
+                text.ends_with(". What you change meanwhile is kept here."),
+                "{text}"
+            );
+        }
+        let unable = says(Reason::Unable, true);
+        assert!(
+            unable.contains("/data") && unable.ends_with("is kept here."),
+            "{unable}"
+        );
+        let full = "Make room on it. No change can be made here until then.";
+        assert_eq!(says(Reason::DiskFull(Side::Here), true), full);
+        let lost = says(Reason::Replaced, false);
+        assert!(
+            lost.ends_with(" No change can be made here until the budget is here."),
+            "{lost}"
+        );
     }
 }

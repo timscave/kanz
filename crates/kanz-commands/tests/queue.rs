@@ -707,6 +707,23 @@ fn a_change_that_waited_never_replaces_what_its_maker_did_not_see() {
     assert_eq!(outcome("reconcile", count, &bought("Current")), saved);
 }
 
+/// R13: nobody waited when it was set aside. Whoever asks again gets the refusal, and where the change is.
+#[test]
+fn a_retry_of_a_conflict_is_told_its_number() {
+    let two = Two::new();
+    let set = json!({"category": "Groceries", "amount": 5, "idempotency_key": "mine"});
+    let asks = two.asks("assign", set);
+    let id = two.queued(&asks);
+    two.there("assign", json!({"category": "Groceries", "amount": 900}));
+    two.bring();
+    assert!(two.send(id, None).is_none());
+    let refused = two.here().find(&asks).unwrap_err();
+    assert_eq!((refused.code, refused.changes.len()), (Code::Stale, 1));
+    let is_kept = format!("It is kept under Conflicts, with the number {id}.");
+    let next = refused.next.unwrap();
+    assert!(next.starts_with(&is_kept), "{next}");
+}
+
 /// R24: one of three was split since, and the change would leave it out.
 #[test]
 fn a_change_that_would_do_less_than_it_did_is_no_small_thing() {

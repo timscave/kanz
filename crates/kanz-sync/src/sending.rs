@@ -197,9 +197,8 @@ impl<S: Server> Follower<S> {
         }
         if let Some(one) = &mut self.writes.on_its_way
             && writer.found == Some(one.id)
-            && one.somebody_waits()
         {
-            // R13: it gets the answer of the first one, at the same time.
+            // R13: it gets the answer of the first one, at the same time. That one may have given up.
             one.callers.push(writer.answer);
         } else {
             self.writes.turn.push_back(writer);

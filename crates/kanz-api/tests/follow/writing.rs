@@ -13,7 +13,7 @@ use kanz_relay::{Does, Relay, Rule};
 use serde_json::{Value, json};
 
 use crate::joining::refusal;
-use crate::pc::{Pc, agent, hear, until};
+use crate::pc::{Pc, TOKEN, agent, hear, until};
 
 const ASSIGN: &str = "/v1/assign";
 const SETUP: &str = "/v1/setup";
@@ -685,6 +685,70 @@ fn a_retry_that_waits_with_its_first_try_is_refused_with_it() {
     // It is a new change from here on.
     assert_eq!(copy.ask("POST", ASSIGN, &with_key(30, "retried")).0, 200);
     assert_eq!(times(&main, "retried"), 1);
+}
+
+/// R13: the change has its row and is on its way when the retry comes. That one is told the same, and is no
+/// new change once the row is gone.
+#[test]
+fn a_retry_of_a_change_on_its_way_is_refused_with_it() {
+    let (main, copy, relay) = two();
+    let (at, asked) = fails(main.network(), 3);
+    relay.leads_to(at);
+    let add = with_key(30, "retried");
+    let (first, retry) = thread::scope(|scope| {
+        let first = scope.spawn(|| copy.ask("POST", ASSIGN, &add));
+        until("it is on its way", || rows(&copy) == ["sent"]);
+        let retry = scope.spawn(|| copy.ask("POST", ASSIGN, &add));
+        (first.join().unwrap(), retry.join().unwrap())
+    });
+    assert!(first.0 >= 500, "{}", first.1);
+    assert_eq!(first, retry);
+    assert_eq!(asked.load(Ordering::SeqCst), 3);
+    assert_eq!((times(&main, "retried"), rows(&copy).len()), (0, 0));
+}
+
+/// The log is behind from now on, so that the copy does not know what the main server does.
+fn log_is_behind(relay: &Relay, copy: &Pc, by: Duration) {
+    let logs = asked_for(relay, LOG);
+    relay.set([Rule::always(LOG, Does::Waits(by))]);
+    relay.cut();
+    until("the log is open again", || asked_for(relay, LOG) > logs);
+    until("it is connected", || copy.state() == "connected");
+}
+
+/// R13, R31: the first caller gives up, and a retry waits when the change is refused. The refusal goes to
+/// that one, and nothing is left of the change.
+#[test]
+fn a_retry_that_waits_when_the_first_try_gave_up_is_told_of_a_refusal() {
+    let (main, copy, relay) = two();
+    let slow = Duration::from_millis(500);
+    log_is_behind(&relay, &copy, slow);
+    let version = copy.version();
+    main.assign(7);
+    relay.set([
+        Rule::always(LOG, Does::Waits(slow)),
+        Rule::once(ASSIGN, Does::Waits(2 * slow)),
+    ]);
+    let set = json!({
+        "category": "Groceries", "amount": 5, "based_on": version, "idempotency_key": "given-up"
+    });
+    let body = set.to_string();
+    let here = copy.here();
+    let at = here.strip_prefix("http://").unwrap();
+    let head = format!(
+        "POST {ASSIGN} HTTP/1.1\r\nhost: {at}\r\nauthorization: Bearer {TOKEN}\r\n\
+         content-type: application/json\r\ncontent-length: {}\r\n\r\n",
+        body.len()
+    );
+    let mut first = TcpStream::connect(at).unwrap();
+    first.write_all((head + &body).as_bytes()).unwrap();
+    until("it is on its way", || rows(&copy) == ["sent"]);
+    drop(first);
+    let refused = copy.ask("POST", ASSIGN, &set);
+    assert_eq!(refusal(&refused).0, "stale");
+    assert_eq!(copy.sync()["conflicts"], 0);
+    assert!(rows(&copy).is_empty());
+    assert_eq!(times(&main, "given-up"), 0);
 }
 
 /// A change that the main server never takes would hold up every other one. It is refused before it is in

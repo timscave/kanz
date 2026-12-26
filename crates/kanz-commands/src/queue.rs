@@ -582,11 +582,20 @@ impl Commands {
                 "This change was made, and a backup that was restored since does not have it.",
             )
             .next("Make it again with another key."),
-            _ => row
-                .problem
-                .as_deref()
-                .and_then(|text| serde_json::from_str(text).ok())
-                .unwrap_or_else(unreadable),
+            (state, _) => {
+                let refused = row.problem.as_deref();
+                let refused = refused.and_then(|text| serde_json::from_str(text).ok());
+                let mut refused = refused.unwrap_or_else(unreadable);
+                if state == RowState::Conflict {
+                    let is_kept =
+                        format!("It is kept under Conflicts, with the number {}.", row.id);
+                    refused.next = Some(match refused.next {
+                        Some(next) => format!("{is_kept} {next}"),
+                        None => is_kept,
+                    });
+                }
+                refused
+            }
         })
     }
 

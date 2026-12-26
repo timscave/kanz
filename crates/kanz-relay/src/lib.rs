@@ -22,6 +22,9 @@ pub enum Does {
     Waits(Duration),
     /// The request gets nowhere, and nobody is told. The connection stays open.
     Loses,
+    /// Passes the second text wherever the first one is, such as another data format in hello. Both are
+    /// as long, so nothing else of the answer changes.
+    Says(&'static str, &'static str),
 }
 
 /// What is done with some connections. The first rule that is for a connection counts.
@@ -272,6 +275,16 @@ fn pass(shared: &Arc<Mutex<Shared>>, mut client: TcpStream) {
     held(shared).open.retain(|(one, _, _)| *one != number);
 }
 
+/// Writes a text in the place of another one of that length.
+fn say(part: &mut [u8], what: &str, instead: &str) {
+    assert_eq!(what.len(), instead.len(), "{what} and {instead}");
+    for at in 0..part.len() {
+        if part[at..].starts_with(what.as_bytes()) {
+            part[at..at + what.len()].copy_from_slice(instead.as_bytes());
+        }
+    }
+}
+
 /// Passes on what the main server says.
 fn answer(
     shared: &Mutex<Shared>,
@@ -282,7 +295,7 @@ fn answer(
 ) -> io::Result<()> {
     let mut left = match does {
         Some(Does::CutsAfter(bytes) | Does::IsSilentAfter(bytes)) => bytes,
-        Some(Does::Waits(_) | Does::Loses) | None => u64::MAX,
+        Some(Does::Waits(_) | Does::Loses | Does::Says(..)) | None => u64::MAX,
     };
     let mut part = [0; 16 * 1024];
     loop {
@@ -292,6 +305,9 @@ fn answer(
         }
         if let Some(Does::Waits(long)) = does {
             thread::sleep(long);
+        }
+        if let Some(Does::Says(what, instead)) = does {
+            say(&mut part[..bytes], what, instead);
         }
         wait(shared);
         let passes = usize::try_from(left).unwrap_or(usize::MAX).min(bytes);

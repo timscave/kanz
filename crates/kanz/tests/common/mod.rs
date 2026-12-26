@@ -12,6 +12,8 @@ use serde_json::Value;
 
 pub struct Kanz {
     folder: tempfile::TempDir,
+    /// The one that is tested, unless a test says another version of it.
+    pub program: PathBuf,
 }
 
 /// What a command answered.
@@ -102,6 +104,7 @@ impl Kanz {
     pub fn empty() -> Self {
         Self {
             folder: tempfile::tempdir().unwrap(),
+            program: env!("CARGO_BIN_EXE_kanz").into(),
         }
     }
 
@@ -128,7 +131,7 @@ impl Kanz {
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_kanz"));
+        let mut command = Command::new(&self.program);
         command
             .args(args)
             .env("KANZ_DATA_DIR", self.data())

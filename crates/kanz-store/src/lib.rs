@@ -17,6 +17,7 @@ use step::step_in_the_commit;
 mod check;
 mod connections;
 mod error;
+mod formats;
 pub mod log;
 mod machine;
 mod numbers;
@@ -35,6 +36,7 @@ pub use connections::{
     AdminEntry, Connected, admin_log, connections, device_hashes, find_connection, is_connected,
 };
 pub use error::{Result, StoreError, twice};
+pub use formats::{Asks, Told};
 pub use log::{
     Act, Application, ApplicationHead, ApplicationKind, Area, Asked, ChangeHead, Entry, Keyed,
     Made, first_stamp,
@@ -48,7 +50,10 @@ pub use queue::{Did, QueueRow, Queued, RowState, Touch, Waiting, Why};
 pub use readable::{Written, can_be_read, written};
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use room::has_room;
-pub use schema::{FILE_VERSION, WITH_IDENTITY, copy_before_migration, file_version, open_reader};
+pub use schema::{
+    FILE_VERSION, WITH_IDENTITY, copy_before_format, copy_before_migration, file_version,
+    open_reader,
+};
 pub use sending::{ToSend, sending_file, to_send};
 pub use step::{STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, step};
 pub use undo::{How, Outcome};

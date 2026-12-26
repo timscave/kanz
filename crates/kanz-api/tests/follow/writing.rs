@@ -19,19 +19,19 @@ const ASSIGN: &str = "/v1/assign";
 const SETUP: &str = "/v1/setup";
 const LOG: &str = "/v1/copy/log";
 
-fn two() -> (Pc, Pc, Relay) {
+pub fn two() -> (Pc, Pc, Relay) {
     let (main, copy) = (Pc::with_the_sample(), Pc::empty());
     let relay = copy.follow(&main);
     (main, copy, relay)
 }
 
 /// How often the main server was asked for something.
-fn asked_for(relay: &Relay, of: &str) -> usize {
+pub fn asked_for(relay: &Relay, of: &str) -> usize {
     let all = relay.passed();
     all.iter().filter(|one| one.line.contains(of)).count()
 }
 
-fn with_key(add: i64, key: &str) -> Value {
+pub fn with_key(add: i64, key: &str) -> Value {
     json!({"category": "Groceries", "add": add, "idempotency_key": key})
 }
 
@@ -44,14 +44,14 @@ fn log(pc: &Pc) -> Vec<Value> {
 }
 
 /// How often a key is in the log of a machine.
-fn times(pc: &Pc, key: &str) -> usize {
+pub fn times(pc: &Pc, key: &str) -> usize {
     let ends = format!("/{key}");
     let is_it = |one: &&Value| one["key"].as_str().is_some_and(|key| key.ends_with(&ends));
     log(pc).iter().filter(is_it).count()
 }
 
 /// The states of the queue, in its order, and that no row that is over keeps its input.
-fn rows(pc: &Pc) -> Vec<String> {
+pub fn rows(pc: &Pc) -> Vec<String> {
     let sql = rusqlite::Connection::open(pc.file("queue.db")).unwrap();
     let says = "SELECT state, version, input FROM queue ORDER BY position";
     let mut read = sql.prepare(says).unwrap();
@@ -224,7 +224,7 @@ fn an_answer_that_is_cut_anywhere_is_no_matter() {
 
 /// Has a change on its way when the network goes, before or after the main server has it. Two ask for it
 /// and are told that it is queued, at the same time (R13).
-fn lose(main: &Pc, copy: &Pc, relay: &Relay, add: &Value, arrives: bool) {
+pub fn lose(main: &Pc, copy: &Pc, relay: &Relay, add: &Value, arrives: bool) {
     let key = add["idempotency_key"].as_str().unwrap();
     if arrives {
         // The log is two seconds behind, so that nothing of it is here when the network goes.

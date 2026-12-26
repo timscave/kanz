@@ -5,6 +5,7 @@ mod another;
 mod asleep;
 mod cuts;
 mod damaged;
+mod formats;
 mod joining;
 mod pc;
 mod trouble;

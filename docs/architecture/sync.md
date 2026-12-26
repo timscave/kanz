@@ -55,11 +55,12 @@ numbers still mean the same once a history was replaced (R44). Until then every 
 | `kanz.db` | The budget and its History, and nothing about the machine | On a main server the ordinary code. On a copy only the log and the download | A copy downloads it again. A main server needs a backup |
 | `queue.db` | What belongs to this machine: its name, its connected apps and devices, the admin log, the main server it follows with the token for it, the queue, the conflicts and the temporary numbers. Every machine has one. Mode 0600 | The server of this machine | The changes that were not sent are lost. The machine gets a new name, and is connected again like a new one |
 | `offline.db` | `kanz.db` with the queued changes made on it. Only a copy has one, and only while changes wait | The ordinary code of the budget | It is made again |
+| `offline-<day>-<seconds>.db` | The last whole budget of a copy whose `kanz.db` was lost: its `offline.db`, kept under this name (R2) | Nobody | A person may remove it |
 
 - **R1.** On a copy only the log and a download write `kanz.db`, and an update of Kanz that migrates
   it. No temporary number is ever in it. The replacement count of a copy is the one in `queue.db`.
 - **R2.** `offline.db` is never trusted: it is made again from `kanz.db` and the queue at each
-  start. Nothing is only in `offline.db`. Each change is compared and planned again then, as before
+  start. No change is only in `offline.db`. Each change is compared and planned again then, as before
   it is sent (R25), and set aside when it does not fit any more.
   - What is in it depends on `kanz.db`, on the queue and on the day, and on nothing else. So it is the same
     whenever it is made, with the same numbers (R20), and only its versions are new.
@@ -71,6 +72,20 @@ numbers still mean the same once a history was replaced (R44). Until then every 
     goes for a start, also of a single `kanz` command, for a budget that was replaced, and for each move to
     `offline` and to `needs_attention`. When the file cannot be made, `kanz.db` is served, and the state
     says why.
+  - **It goes only once all of `kanz.db` could be read.** When that one is damaged or gone, the `offline.db`
+    is the last whole budget on this computer, and the main server may never answer again. So a start, a
+    download and a budget that takes the place of this one read `kanz.db` first. When it is lost they give the
+    `offline.db` the name `offline-<day>-<seconds>.db`, in the same folder. Its log is in it and it is on the
+    disk before that, since a name can change at once and two cannot. No later start, connect or restore
+    touches the file with that name. It has temporary numbers, so it is no backup: it is in no list of them,
+    and `restore` refuses it (R5). An `offline.db` that cannot be read either is removed.
+  - When this fails, as on a full disk, the `offline.db` stays where it is and the next start looks again. So
+    it does when the disk gives no answer for `kanz.db`, which says nothing of what is in that file.
+  - Where another `offline.db` is made while there is one, all of `kanz.db` is read first too. One that lacks
+    a change (R12) is served for as long as `kanz.db` is lost, since no better one can be made. A new change
+    is refused then: it would be planned without the one before it (R47).
+  - *What is not held.* Nobody waits until `offline.db` is on the disk. So a power cut can take what was
+    written to it last, and when `kanz.db` is lost by then too, nothing whole is left.
 - **R3. What belongs to the machine stays on the machine.** Its tokens and the address of its main
   server are in `queue.db` and nowhere else. No budget file, backup or download has one of them, so
   none can arrive with a file. Its name is there too, and a budget file has it in one place only: as
@@ -134,6 +149,12 @@ numbers still mean the same once a history was replaced (R44). Until then every 
   shown. The queue stays, and whoever asks again for a change that is in it is answered (R12). A file of
   another budget that somebody put there counts as missing. A read that failed does not, since the file
   may be whole.
+- **A person hears of a lost `kanz.db`,** from when it is noticed until another one takes its place. `text` and
+  `next` of `get_sync` say it, `damage` in `get_status`, and the refusal of whatever needs the budget. They
+  say that the changes that wait are safe, that a new file comes by itself, and where a whole budget is kept
+  (R2). The words are made at one place, `Commands::lost`. Nobody has to do anything for it, so it is no
+  `needs_attention`. The copy does not go on from the kept file by itself:
+  [#214](https://github.com/timscave/kanz/issues/214) is about that.
 - **The same goes for a `kanz.db` that is damaged or removed while it is served.** The copy gets it
   again with no new start, also when the main server has nothing new. The damaged one is kept in
   `backups/`, as in step 5. `get_sync` answers the whole time.
@@ -156,7 +177,7 @@ numbers still mean the same once a history was replaced (R44). Until then every 
 - **R5. Only a confirmed budget is backed up.** The backup of the day is made by a main server, of
   its `kanz.db`, and by no copy. One that is asked for on a copy is of its `kanz.db`, also while
   `offline.db` is served. `offline.db` and `queue.db` never go to `backups/` under the name of a
-  budget. `kanz backups restore` refuses a file that has a temporary number in it. It is refused on
+  budget, and neither does an `offline.db` that is kept (R2). `kanz backups restore` refuses a file that has a temporary number in it. It is refused on
   a copy, and on a main server that was replaced (R41): a backup is restored on the main server.
 
 ### What `kanz.db` has for syncing
@@ -666,9 +687,10 @@ this table are for the owner and the assistant. A device on the network has none
 - `role` is `main` or `copy`. On a main server `state` is null, and `reason` is `replaced` once it
   was told that it was replaced.
 - `reason` is there with `needs_attention`, and `next` then says what to do. Otherwise there is
-  nothing to do and `next` is null, except on a main server that was replaced. On a copy without a
-  budget (R4) `next` does not say that changes are kept here, since none can be made. The sentences
-  of each state and reason are in [`../plan.md`](../plan.md#the-words-of-syncing).
+  nothing to do and `next` is null, except on a main server that was replaced and on a copy whose
+  `kanz.db` is lost (R4). There it says so with `offline` too. On a copy that serves no budget `next` does
+  not say that changes are kept here, since none can be made. The sentences of each state and reason are in
+  [`../plan.md`](../plan.md#the-words-of-syncing).
 - `main` has the version of Kanz there once it was heard. `synced.when` is the last moment at which
   this copy had all that the main server has: when the main server was last heard. The time that the
   computer slept since is counted.
@@ -1320,8 +1342,8 @@ what it means at each place. `tests/states.rs` reads the tables below and holds 
 
 `offline.db` is made at the first change that needs it, when the connection goes while one waits, or at a
 start with something in the queue. So someone who only looks pays nothing. It goes when nothing waits any more (R48). An `offline.db`
-that is not served any more is over: it is deleted, and the next one is made new. A swap sends
-`restart` to the page, which reads the budget again.
+that is not served any more is over: it is deleted when `kanz.db` can be read (R2), and the next one is made
+new. A swap sends `restart` to the page, which reads the budget again.
 
 | Reason of `needs_attention` | What to do | Tries by itself |
 |---|---|---|
@@ -1477,6 +1499,7 @@ mark as sent and send, **4** the main server saves and answers, **5** the log br
 | Offline, the change is queued and cannot be made on `offline.db`, or cannot be read there | `queued` | The same (R12). The file is made again before the next change |
 | Power cut on the copy | Every row, and every change the log brought: both files are written in full (R8) | As after a crash |
 | `kanz.db` of the copy is lost | `queue.db` has the rows, and the last version with its stamp | It is downloaded again. When the main server does not have that stamp, see [Joining](#joining-a-main-server) |
+| The same while an `offline.db` is served | The same, and the `offline.db` is the last whole budget | It is served on, and changes are made on it. A start keeps it under a name of its own (R2), and has no budget until the main server answers |
 | `queue.db` of the copy is lost | `kanz.db` | What was not sent is lost. The machine is a main server with a new name, and `kanz connect` makes it a copy again |
 | The main server is lost for good, and this copy is promoted | `queued`, and `sent` for the one that was on its way | This machine makes both, in their order and with their keys (R43) |
 | Refused, the caller of a new change waits | The row is removed | The caller gets the refusal |
@@ -1672,7 +1695,7 @@ refused, as `kanz promote` is.
 `kanz promote`, on the copy, on its files and under the lock.
 
 1. It finishes a replacement that was not finished (R4). A copy without a `kanz.db` that can be read
-   cannot be promoted.
+   cannot be promoted. The refusal says where a whole budget is kept, when there is one (R2).
 2. It asks. It says when the copy last synced, how many changes are queued, and that later changes
    on the main server are not here. When the main server answers, it is refused without
    `--even-if-it-answers`.
@@ -1712,6 +1735,10 @@ their queues.
   either file, a budget that comes again while something waits, and writers that go on while the connection
   comes and goes. `crates/kanz/tests/alone.rs` has the same as programs: killed at every step, a disk that is
   full on either side, `kanz mcp` and the command line side by side, and a computer with no server.
+- `lost.rs` in the same folder has a copy whose `kanz.db` is lost while it works on an `offline.db`: what is
+  said, that the last whole budget is kept through starts and through a join, and that it is served until
+  another one can be made. `crates/kanz-store/tests/lost.rs` cuts each step of keeping it, and
+  `crates/kanz/tests/alone.rs` kills the program at each and has the disk full from each write on.
 - `crates/kanz-sync/tests/alone.rs` has a copy that finds no room for `offline.db`, and what it says of itself.
 - `crates/kanz-commands/tests/queue/` has the rules of the queue and of `offline.db` without a network.
   `exact.rs` holds R18 for every operation, and that each one does the same on an `offline.db` as online.

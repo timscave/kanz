@@ -24,7 +24,8 @@ Every release, newest first. The notes are for the person who uses the app.
   computer as always: in the app, with an assistant or with `kanz`. What you change is in the figures at once,
   and Undo works. It is sent by itself, in your order, once the main server is back, also when you closed
   Kanz or turned the computer off meanwhile. Interest that a loan gets in that time is final once the main
-  server has added it.
+  server has added it. When the budget file on this computer is damaged in that time, Kanz tells you, goes on
+  with what it shows, and keeps that whole budget. The app, `kanz status` and an assistant say where it is.
 - **When both computers changed the same thing, you choose.** New transactions and money for a category never
   get in each other's way. When the main server has another change to the same thing by the time yours is sent,
   yours is set aside with what needs it, and nothing is overwritten. `kanz conflicts list` shows what you did,

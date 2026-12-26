@@ -636,12 +636,14 @@ pub fn has(path: &Path) -> Option<(Vec<String>, More)> {
     let stamps = stamps.query_map([first], |row| row.get(0)).ok()?;
     let stamps = stamps.collect::<Result<Vec<_>, _>>().ok()?;
     let mut more = More::default();
-    // What cannot be read any more says nothing of who made what.
-    let real = log_of(path).unwrap_or_default();
-    let real = real
-        .iter()
-        .take_while(|one| one.version <= stamps.len() as u64);
-    real.for_each(|one| more.knows(one));
+    // One that cannot be read any more says nothing of what it made, and those after it do.
+    let (mut after, all) = (0, stamps.len() as u64);
+    while after < all {
+        let page = whole_after(&sql, after).unwrap_or_default();
+        let real = page.iter().take_while(|one| one.version <= all);
+        real.for_each(|one| more.knows(one));
+        after = page.last().map_or(after + 1, |last| last.version);
+    }
     let mut last = Numbers::TEMPORARY.version - 1;
     loop {
         let page = whole_after(&sql, last).ok()?;

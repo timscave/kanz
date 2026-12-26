@@ -603,7 +603,10 @@ impl Net {
         }
         // One that waits has a number when it is in the budget that is shown.
         let is_in_it = answer.body["queued"] != true || answer.body["change"].is_i64();
-        let made = answer.body["version"].as_u64().filter(|_| is_in_it);
+        // The version of a list says more than one of the budget.
+        let is_a_list = what.contains("/v1/sync/conflicts");
+        let made = answer.body["version"].as_u64();
+        let made = made.filter(|_| is_in_it && !is_a_list);
         if let Some(version) = looked.or(made) {
             let last = shown.versions.entry(which(version)).or_default();
             *last = version.max(*last);

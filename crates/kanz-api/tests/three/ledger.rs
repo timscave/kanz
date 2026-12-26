@@ -482,6 +482,12 @@ impl Ledger {
                 let made_on = self.made_on.get(&asked.full).copied();
                 asked.is_noted(made_on, front, self.noted.chosen.contains(&asked.full))?;
                 let is_gone = |one: &Gone| one.key == asked.full && one.who == asked.who;
+                if front.is_some_and(|front| front.is_kept && front.has_seen(end.log) == 0) {
+                    holds_nothing(
+                        "what was seen, since a person kept the same change in another budget",
+                    );
+                    continue;
+                }
                 let went = machine.is_none() || self.gone.iter().any(is_gone);
                 let kept = &kept_for_nothing;
                 let own = (&is_own as &dyn Fn(&str) -> bool, &kept[..]);

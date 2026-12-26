@@ -16,6 +16,7 @@ use crate::joining::refusal;
 use crate::pc::{Pc, agent, hear, until};
 
 const ASSIGN: &str = "/v1/assign";
+const SETUP: &str = "/v1/setup";
 const LOG: &str = "/v1/copy/log";
 
 fn two() -> (Pc, Pc, Relay) {
@@ -295,6 +296,56 @@ fn a_change_whose_answer_never_comes_is_queued_and_saved_once() {
         assert_eq!(last["made_at"], 1_797_325_920);
         copy.is_like(&main);
     }
+}
+
+/// R14: the numbers of what a queued change adds come from the main server. The number that the copy
+/// guessed is another account's by the time the change is saved, so the first answer does not tell it.
+#[test]
+fn a_queued_answer_has_no_number_that_is_a_guess() {
+    let (main, copy, relay) = two();
+    let named = |answer: &Value, name: &str| {
+        let all = answer["effect"]["accounts"].as_array().unwrap();
+        let one = all.iter().find(|one| one["name"] == name);
+        one.unwrap_or_else(|| panic!("{name}: {answer}")).clone()
+    };
+    let add = |name: &str| json!({"action": "add", "what": "account", "kind": "cash", "name": name, "balance": 500});
+    let mut asks = add("Holiday cash");
+    let mut guess = asks.clone();
+    guess["dry_run"] = json!(true);
+    let guess = named(&copy.ask("POST", SETUP, &guess).1, "Holiday cash");
+    assert!(guess["id"].is_i64(), "{guess}");
+
+    asks["idempotency_key"] = json!("waits");
+    relay.set([Rule::once(SETUP, Does::Loses)]);
+    let (status, first) = thread::scope(|scope| {
+        let first = scope.spawn(|| copy.ask("POST", SETUP, &asks));
+        until("it is on its way", || rows(&copy) == ["sent"]);
+        relay.hold();
+        first.join().unwrap()
+    });
+    relay.close();
+    assert_eq!((status, &first["queued"]), (200, &json!(true)), "{first}");
+    assert!(first["record"].is_null() && first["change"].is_null());
+    // Its name and its figures are there.
+    let mut unnumbered = guess.clone();
+    unnumbered["id"] = Value::Null;
+    assert_eq!(named(&first, "Holiday cash"), unnumbered);
+
+    let (status, other) = main.ask("POST", SETUP, &add("Other bank"));
+    assert_eq!(status, 200, "{other}");
+    assert_eq!(named(&other, "Other bank")["id"], guess["id"]);
+
+    relay.open();
+    copy.sync_now();
+    until("it is saved", || rows(&copy) == ["saved"]);
+    let (status, answer) = copy.ask("POST", SETUP, &asks);
+    assert_eq!(status, 200, "{answer}");
+    let made = named(&answer, "Holiday cash");
+    assert_eq!(made["id"], answer["record"]);
+    assert!(made["id"].as_i64() > guess["id"].as_i64(), "{made}");
+    assert_eq!(times(&main, "waits"), 1);
+
+    copy.is_like(&main);
 }
 
 /// R13: an older file is put in the place of the copy's `kanz.db` by hand. A change that was saved is told

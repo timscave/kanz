@@ -40,7 +40,7 @@ pub use commands::{
 };
 pub use copy::{CopySays, DATA_FORMAT, Hello, LogPart, ROOM, is_possible};
 pub use details::Detail;
-pub use envelope::{Envelope, NextStep, WriteResult};
+pub use envelope::{Envelope, NextStep, WriteEffect, WriteMoved, WriteResult};
 pub use error::problem;
 pub use follow::{Contents, Holds, not_here};
 pub use kanz_ops::Door;

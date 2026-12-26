@@ -48,7 +48,7 @@ This computer may have a copy of a budget whose main server is another computer.
 far the copy is and what the person has to do, and `sync_now` tries at once. While it is a copy, a \
 change goes to the main server and is answered once it is saved there. An answer with `queued` is of a \
 change that is kept here and goes there by itself: do not make it again, and say that it is not in the \
-figures yet. While the main server does not answer, a new change is refused and says so, and `dry_run` \
+figures yet. What it adds has no number yet, so its `record` and `id` are null. While the main server does not answer, a new change is refused and says so, and `dry_run` \
 works. \
 `connect_main` makes this computer a copy, with a file that `kanz devices add` wrote on the main \
 server, and `disconnect_main` ends that. Do either only when the person asks for it. When it says that \

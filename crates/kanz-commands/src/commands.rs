@@ -1068,7 +1068,7 @@ impl Commands {
         let answer = WriteResult {
             did: worked.did,
             leaves: worked.effect.leaves(),
-            effect: worked.effect,
+            effect: worked.effect.into(),
             undo,
             change: Some(change),
             version: applied.last().map_or(0, |last| last.version),
@@ -1485,7 +1485,7 @@ fn would(worked: Worked, version: u64, patch: bool) -> WriteResult {
     WriteResult {
         did: worked.did,
         leaves: worked.effect.leaves(),
-        effect: worked.effect,
+        effect: worked.effect.into(),
         undo: None,
         change: None,
         version,
@@ -1593,7 +1593,7 @@ pub(crate) fn first_answer(
     Ok(Some(WriteResult {
         did: said(done.kind, &done.change.did),
         leaves: effect.leaves(),
-        effect,
+        effect: effect.into(),
         undo: back(done.kind, &done.change),
         change: Some(done.change.id),
         version: done.version,

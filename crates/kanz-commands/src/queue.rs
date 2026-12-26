@@ -14,7 +14,9 @@ use crate::commands::{
     Before, Caller, Role, Who, Worked, Write, first_answer, held, kept, request, to_value,
 };
 use crate::registry::operation;
-use crate::{Answered, Commands, DATA_FORMAT, Envelope, Operation, WriteResult, made, problem};
+use crate::{
+    Answered, Commands, DATA_FORMAT, Envelope, Operation, WriteEffect, WriteResult, made, problem,
+};
 
 /// A write on a copy, as its caller sent it.
 #[derive(Clone)]
@@ -544,10 +546,7 @@ impl Commands {
             return Ok(Before::Waits(row.id));
         }
         if let Some(mut answer) = self.in_the_budget(store, row, patch)? {
-            let kept = kept(&answer.value.effect)?;
-            if let Ok(effect) = serde_json::from_str(&with_the_notes(&kept, &row.did.effect)) {
-                answer.value.effect = effect;
-            }
+            add_the_notes(&mut answer.value.effect.notes, &row.did.effect);
             return Ok(Before::Done(Box::new(Answered {
                 value: to_value(&answer.value)?,
                 of_this_file: answer.of_this_file,
@@ -582,9 +581,23 @@ impl Commands {
         let row = row.ok_or_else(is_gone)?;
         let unreadable = |_| Problem::new(Code::Internal, "The first result cannot be read.");
         let effect: kanz_ops::Effect = serde_json::from_str(&row.did.effect).map_err(unreadable)?;
+        let leaves = effect.leaves();
+        let mut effect = WriteEffect::from(effect);
+        // What it adds has a number that this machine guessed. By the time the main server has the change
+        // that may be the number of something else.
+        for (entity, all) in [
+            (Entity::Account, &mut effect.accounts),
+            (Entity::Category, &mut effect.categories),
+        ] {
+            for one in all {
+                if one.id.is_some_and(|id| is_guessed(&row, entity, id)) {
+                    one.id = None;
+                }
+            }
+        }
         let answer = WriteResult {
             did: row.did.did,
-            leaves: effect.leaves(),
+            leaves,
             effect,
             undo: None,
             change: None,
@@ -691,16 +704,29 @@ struct Kept {
     of_this_file: bool,
 }
 
-/// An effect with the notes that the caller was to get of the first one. The main server plans from the
-/// exact input, so it does not know what was looked up here.
-fn with_the_notes(effect: &str, first: &str) -> String {
-    let read = |text: &str| serde_json::from_str::<kanz_ops::Effect>(text).ok();
-    let (Some(mut now), Some(first)) = (read(effect), read(first)) else {
-        return effect.to_owned();
+/// Whether a change that waits adds a record, and this machine gave it its number. Undo and Redo bring
+/// back what the main server has numbered already.
+fn is_guessed(row: &QueueRow, entity: Entity, id: Id) -> bool {
+    let is_new = |touch: &Touch| (touch.entity, touch.record) == (entity, id) && !touch.replaces;
+    !["undo", "redo"].contains(&&*row.operation) && row.did.touches.iter().any(is_new)
+}
+
+/// Adds the notes that the caller was to get of the first effect. The main server plans from the exact
+/// input, so it does not know what was looked up here.
+fn add_the_notes(notes: &mut Vec<String>, first: &str) {
+    let Ok(first) = serde_json::from_str::<kanz_ops::Effect>(first) else {
+        return;
     };
     let more = first.notes.into_iter();
-    let more: Vec<_> = more.filter(|note| !now.notes.contains(note)).collect();
-    now.notes.splice(0..0, more);
+    let more: Vec<_> = more.filter(|note| !notes.contains(note)).collect();
+    notes.splice(0..0, more);
+}
+
+fn with_the_notes(effect: &str, first: &str) -> String {
+    let Ok(mut now) = serde_json::from_str::<kanz_ops::Effect>(effect) else {
+        return effect.to_owned();
+    };
+    add_the_notes(&mut now.notes, first);
     serde_json::to_string(&now).unwrap_or_else(|_| effect.to_owned())
 }
 

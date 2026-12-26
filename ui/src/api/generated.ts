@@ -1335,13 +1335,35 @@ export interface WhatIf {
   readonly text: string;
 }
 
+/** What a write did to the balances. */
+export interface WriteEffect {
+  /** The accounts whose balance changed. */
+  readonly accounts: readonly WriteMoved[];
+  /** The categories whose Available changed. */
+  readonly categories: readonly WriteMoved[];
+  /** The month these figures are of. */
+  readonly month: Month;
+  /** What to know beside the figures. */
+  readonly notes: readonly string[];
+  readonly ready_to_assign: Figures;
+}
+
+/** A category's Available or an account's balance that changed. */
+export interface WriteMoved {
+  readonly after: Amount;
+  readonly before: Amount;
+  /** Nothing for one that a queued change adds: the main server gives it its number. */
+  readonly id?: number | null;
+  readonly name: string;
+}
+
 export interface WriteResult {
   /** The number of the change in History. Nothing for a dry run. */
   readonly change?: number | null;
   /** What it did, in a sentence. History says the same. */
   readonly did: string;
   readonly dry_run: boolean;
-  readonly effect: Effect;
+  readonly effect: WriteEffect;
   /** What is left where it gave and where it took, in a sentence. */
   readonly leaves?: string | null;
   /** What it did to each record, when it was asked for. */

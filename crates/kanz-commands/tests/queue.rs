@@ -340,6 +340,29 @@ fn every_change_has_a_key_with_the_name_of_its_machine() {
     two.are_the_same();
 }
 
+/// Undo and Redo bring back what has its number from the main server, so a queued one tells it, and so does
+/// a change of what is there.
+#[test]
+fn a_queued_answer_tells_the_numbers_that_are_known() {
+    let two = Two::new();
+    let account = json!({"action": "add", "what": "account", "kind": "cash", "name": "Holiday cash", "balance": 500});
+    let made = two.write(&two.asks("manage_setup", account)).unwrap();
+    let id = &made["record"];
+    assert_eq!(&made["effect"]["accounts"][0]["id"], id);
+    for name in ["undo", "redo"] {
+        let asks = two.asks(name, json!({}));
+        let queued = two.here().is_queued(two.queued(&asks)).unwrap().value;
+        assert_eq!(
+            &queued["effect"]["accounts"][0]["id"], id,
+            "{name}: {queued}"
+        );
+        two.write(&asks).unwrap();
+    }
+    let add = two.asks("assign", json!({"category": "Groceries", "add": 1}));
+    let queued = two.here().is_queued(two.queued(&add)).unwrap().value;
+    assert!(queued["effect"]["categories"][0]["id"].is_i64(), "{queued}");
+}
+
 /// R13: an hour later, after a start, and on the main server too.
 #[test]
 fn a_retry_gets_the_first_answer() {

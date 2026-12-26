@@ -641,9 +641,12 @@ the owner and the assistant. A device on the network has none of them.
 - `queued` counts the rows that are `queued` or `sent`. `conflicts` counts the choices there are to
   make: what waits for another conflict is part of it.
 
-A write that is not on the main server yet answers with `"queued": true` beside its usual fields,
-and has temporary numbers. `list_changes` has the same field on a change whose latest version is a
-temporary one.
+A write that is not on the main server yet answers with `"queued": true` beside its usual fields.
+What it adds has temporary numbers from [#119](https://github.com/timscave/kanz/issues/119) on, which
+the copy knows later too (R22). Until then it has none: `record`, and the `id` of a new account or
+category in `effect`, are null. The next free number here can be another record's by the time the
+change is saved. `list_changes` has the same field on a change whose latest version is a temporary
+one.
 
 ### `list_conflicts`
 

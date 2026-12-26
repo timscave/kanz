@@ -8,8 +8,10 @@ use std::future::Future;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use kanz_commands::queue::{Asked, Found, is_of_the_machine};
 use kanz_commands::sync::{Ask, ConnectMainInput, Connected, DisconnectMainInput, SyncView};
 use kanz_commands::{Clock, Commands, Unopened};
+use kanz_core::Id;
 use kanz_ops::{Code, Problem, read_input};
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -23,12 +25,15 @@ mod download;
 mod events;
 mod follower;
 mod join;
+mod sending;
 pub mod states;
 mod view;
 
 pub use address::{Address, is_private};
+pub use sending::Wrote;
 
 use follower::{Did, Follower, Order, Seen};
+use sending::Writer;
 
 /// The server whose budget follows another one. A clone is of the same.
 pub trait Server: Clone + Send + Sync + 'static {
@@ -139,19 +144,50 @@ impl<S: Server> Following<S> {
                 self.done(did).await
             }
             Ask::DisconnectMain => {
-                // What waits comes with https://github.com/timscave/kanz/issues/117.
-                let DisconnectMainInput { even_if_queued: _ } = read_input(input)?;
+                let input: DisconnectMainInput = read_input(input)?;
                 let (answer, answered) = oneshot::channel();
-                self.order(Order::Disconnect(answer)).await?;
+                self.order(Order::Disconnect(input, answer)).await?;
                 self.done(answered.await.map_err(|_| stopped())??).await
             }
         }
     }
 
+    /// Hands a write of a copy to the main server, and says what came of it. `found` is its row, when it
+    /// was sent before. Never have the budget while you wait for it (R46).
+    ///
+    /// Whoever is refused may have asked while the first try with its key had no row yet, so it is looked
+    /// for once more. Nobody is told that nothing was changed when the change is in the queue (R13).
+    pub async fn write(&self, asked: Asked, found: Option<Id>) -> Result<Wrote, Problem> {
+        let again = asked.clone();
+        let refused = match self.hand_over(asked, found).await {
+            Ok(wrote) => return Ok(wrote),
+            Err(refused) => refused,
+        };
+        match self.server.run(move |commands| commands.find(&again)).await {
+            Ok(Some(Found::Queued(id))) => Ok(Wrote::Queued(id)),
+            Ok(Some(Found::Answered(_))) => Ok(Wrote::Again),
+            // Nobody knows, and so nobody says that nothing was done.
+            Err(problem) if is_of_the_machine(&problem) => Err(problem),
+            Ok(None) | Err(_) => Err(refused),
+        }
+    }
+
+    async fn hand_over(&self, asked: Asked, found: Option<Id>) -> Result<Wrote, Problem> {
+        let (answer, answered) = oneshot::channel();
+        let writer = Writer {
+            asked,
+            found,
+            answer,
+        };
+        self.order(Order::Write(Box::new(writer))).await?;
+        answered.await.map_err(|_| stopped())?
+    }
+
     async fn done(&self, did: Did) -> Result<Value, Problem> {
         to_value(&Connected {
             did: did.did,
-            kept: did.kept.map(|kept| kept.display().to_string()),
+            kept: did.kept.budget.map(|kept| kept.display().to_string()),
+            kept_queue: did.kept.queue.map(|kept| kept.display().to_string()),
             sync: self.view().await?,
         })
     }

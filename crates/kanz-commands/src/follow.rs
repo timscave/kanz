@@ -4,7 +4,7 @@
 use std::sync::PoisonError;
 
 use kanz_ops::{Code, Problem};
-use kanz_store::{Follows, Last, Logged, Standing, StoreError, twice};
+use kanz_store::{Follows, Last, Logged, Standing, StoreError, Waiting, step, twice};
 
 use crate::admin::Moment;
 use crate::commands::{Role, held, said};
@@ -37,6 +37,8 @@ pub struct Contents {
     pub changes: i64,
     /// When it was last changed.
     pub changed: Option<Moment>,
+    /// What this machine has that is in no budget file: the changes that wait, and the conflicts.
+    pub waiting: Waiting,
 }
 
 /// A copy whose budget still has to come. `next` is what a person has to do for that, if anything.
@@ -112,6 +114,7 @@ impl Commands {
             accounts: store.budget().accounts().len(),
             changes,
             changed: changed.map(|at| self.moment(at)),
+            waiting: held(&self.machine).how_many_wait().map_err(problem)?,
         })
     }
 
@@ -152,10 +155,20 @@ impl Commands {
             stamp: last.stamp.clone(),
         };
         held(&self.machine).comes_to(joined, &last)?;
+        let waiting = held(&self.machine).keys_without_a_version()?;
         for logged in all {
             let applied = store.accept(logged)?;
+            step("the log is in kanz.db");
+            // R14: whoever waits for it is answered from here on, and finds it in the budget.
+            let own = logged.key.as_ref().filter(|key| waiting.contains(key));
+            let over = own.map_or(Ok(false), |key| {
+                let at = self.clock().now().at;
+                held(&self.machine).is_over(key, logged.version, at)
+            });
+            // It is in the budget, whatever became of the row. That is looked for again (R14).
             let did = said(logged.kind, &logged.change.did);
             self.publish(store.connection(), vec![applied], &did);
+            over?;
         }
         if let Some(at) = synced {
             held(&self.machine).set_synced_at(joined, at)?;
@@ -182,7 +195,8 @@ impl Commands {
         Ok(true)
     }
 
-    /// Makes a copy a main server of its own, with the budget as it is.
+    /// Makes a copy a main server of its own, with the budget as it is, and makes what waits there (R43).
+    /// Nobody gets in between.
     pub fn leave_main(&self, did: &str) -> Result<(), Problem> {
         let mut store = held(&self.store);
         let at = self.clock().now().at;
@@ -190,6 +204,11 @@ impl Commands {
         let left = machine.leave(&mut store, at, did);
         // Also when it failed: `queue.db` may have it already, and then the machine is no copy.
         let known = self.read_role(&machine);
+        drop(machine);
+        if self.role() == Role::Main {
+            // What fails now, as on a full disk, still waits, and is tried again by the next start.
+            let _ = self.make_all(&mut store);
+        }
         left.map_err(problem)?;
         known
     }

@@ -27,6 +27,13 @@ pub fn new_token() -> String {
     hex(&bytes)
 }
 
+/// For the key of a write that has none.
+pub(crate) fn random_text() -> String {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).expect("the system has random numbers");
+    hex(&bytes)
+}
+
 /// A token for another machine of the owner's.
 pub fn new_device_token() -> String {
     format!("{OF_A_DEVICE}{}", new_token())

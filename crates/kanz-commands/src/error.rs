@@ -61,10 +61,10 @@ pub fn problem(error: StoreError) -> Problem {
                 .next("list_changes has the changes with their numbers.")
         }
         StoreError::AlreadyUndone(head) => {
-            Problem::refused(format!("It is undone already: {}.", head.did))
+            Problem::nothing_to_do(format!("It is undone already: {}.", head.did))
         }
         StoreError::NotUndone(head) => {
-            Problem::refused(format!("There is nothing to redo: {} stands.", head.did))
+            Problem::nothing_to_do(format!("There is nothing to redo: {} stands.", head.did))
         }
         StoreError::AppsUnread => Problem::new(
             Code::Internal,

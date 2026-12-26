@@ -211,6 +211,8 @@ fn written(result: &Value) -> String {
     let did = result["did"].as_str().unwrap_or_default();
     let _ = if result["dry_run"] == true {
         writeln!(out, "Would be done, and nothing was changed: {did}")
+    } else if result["queued"] == true {
+        writeln!(out, "Queued until the main server answers: {did}")
     } else {
         writeln!(out, "{did}")
     };

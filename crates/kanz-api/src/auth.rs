@@ -33,7 +33,8 @@ pub(crate) enum Listener {
     Network,
 }
 
-/// A client says with it which door it is, for the change log: `cli` or `mcp`.
+/// A client says with it which door it is, for the change log: `cli` or `mcp`. A copy says it of the one
+/// who made the change there, and has every door.
 const DOOR: &str = "kanz-door";
 
 /// Which history a write was made for.
@@ -132,16 +133,14 @@ async fn caller(
     let Some(token) = token(headers) else {
         return Ok(None);
     };
-    let says = match headers.get(DOOR).and_then(|door| door.to_str().ok()) {
-        Some("cli") => Some(Door::Cli),
-        Some("mcp") => Some(Door::Mcp),
-        _ => None,
-    };
+    let says = headers.get(DOOR).and_then(|door| door.to_str().ok());
+    let says = says.and_then(Door::read);
+    let of_a_client = says.filter(|door| matches!(door, Door::Cli | Door::Mcp));
     match listener {
         Listener::Here => {
             if is_the_owners(state, token) {
                 return Ok(Some(Caller {
-                    door: says.unwrap_or(Door::App),
+                    door: of_a_client.unwrap_or(Door::App),
                     who: Who::Owner,
                 }));
             }
@@ -166,10 +165,11 @@ async fn caller(
         .run(move |commands| commands.connected(&hash, expected))
         .await?;
     Ok(who.map(|who| Caller {
-        door: says.unwrap_or(match who {
-            Who::Assistant(_) => Door::Mcp,
-            _ => Door::Api,
-        }),
+        door: match who {
+            Who::Device(_) => says.unwrap_or(Door::Api),
+            Who::Assistant(_) => of_a_client.unwrap_or(Door::Mcp),
+            _ => of_a_client.unwrap_or(Door::Api),
+        },
         who,
     }))
 }

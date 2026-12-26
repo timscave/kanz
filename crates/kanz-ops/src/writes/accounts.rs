@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::transactions::{Pair, one_line};
-use super::{Ids, define_write, nothing_to_do};
+use super::{Exact, Ids, define_write, exact_account, exact_amount, exact_category, when_given};
 use crate::reads::{ending, schedule};
 use crate::{AmountInput, Area, Code, Context, Named, Plan, Problem, Which, account, category};
 
@@ -32,6 +32,16 @@ define_write!(
      they differ it says by how much and changes nothing, unless `adjust` is set: then the \
      difference is added as an adjustment, to or from Ready to assign."
 );
+
+impl Exact for ReconcileInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            account: exact_account(&self.account, context)?,
+            balance: exact_amount(&self.balance, context)?,
+            ..self
+        })
+    }
+}
 
 fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let account = account(context.budget, &input.account)?;
@@ -92,7 +102,7 @@ fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Probl
         changes.push(Change::replace(account.clone(), after));
     }
     if changes.is_empty() {
-        return Err(nothing_to_do(format!(
+        return Err(Problem::nothing_to_do(format!(
             "{} was reconciled today.",
             account.name
         )));
@@ -155,6 +165,39 @@ define_write!(
      what came back, which goes to Ready to assign. A payment above what is owed is refused."
 );
 
+impl Exact for RecordLoanPaymentInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        let (account, loan) = the_loan(&self.loan, context)?;
+        let left = still_owed(loan, context);
+        if left.is_zero() {
+            // Money was paid, only by another payment than this one.
+            return Err(Problem::refused(format!("{} is paid off.", account.name)));
+        }
+        let amount = match &self.amount {
+            Some(amount) => amount.above_zero(context.format())?,
+            None if loan.payment.is_positive() => loan.payment.min(left),
+            None => return Err(Problem::invalid("Enter an amount above zero.")),
+        };
+        let own = match &self.account {
+            Some(named) => crate::account(context.budget, named)?,
+            None => usual_account(account, context)?,
+        };
+        Ok(Self {
+            loan: account.id.into(),
+            amount: Some(amount.into()),
+            account: Some(own.id.into()),
+            ..self
+        })
+    }
+}
+
+/// What is left to pay on a loan, whoever owes it.
+fn still_owed(loan: &Loan, context: &Context<'_>) -> Money {
+    let balance = context.budget.balance(loan.account);
+    let lent = loan.kind == LoanKind::Lent;
+    if lent { balance } else { -balance }.or_zero()
+}
+
 fn record_loan_payment(
     input: RecordLoanPaymentInput,
     context: &Context<'_>,
@@ -162,25 +205,15 @@ fn record_loan_payment(
     let budget = context.budget;
     let (account, loan) = the_loan(&input.loan, context)?;
     let lent = loan.kind == LoanKind::Lent;
-    let balance = budget.balance(account.id);
-    let left = if lent { balance } else { -balance }.or_zero();
-    if left.is_zero() {
-        return Err(nothing_to_do(format!("{} is paid off.", account.name)));
-    }
-    let amount = match &input.amount {
-        Some(amount) => amount.above_zero(context.format())?,
-        None if loan.payment.is_positive() => loan.payment.min(left),
-        None => return Err(Problem::invalid("Enter an amount above zero.")),
-    };
+    let left = still_owed(loan, context);
+    let given = "an exact input has it";
+    let amount = input.amount.expect(given).read(context.format())?;
     if amount > left {
         let whose = if lent { "you are owed" } else { "you owe" };
         return Err(Problem::refused(format!("That is more than {whose}."))
             .next(format!("Enter {} or less.", context.text(left))));
     }
-    let own = match &input.account {
-        Some(named) => crate::account(budget, named)?,
-        None => usual_account(account, context)?,
-    };
+    let own = crate::account(budget, &input.account.expect(given))?;
     if !own.on_budget {
         return Err(
             Problem::invalid(format!("{} is beside the budget.", own.name))
@@ -280,6 +313,18 @@ pub struct LoanTerms {
     pub who: Option<String>,
 }
 
+impl Exact for LoanTerms {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            original: when_given(self.original.as_ref(), exact_amount, context)?,
+            rate: when_given(self.rate.as_ref(), exact_amount, context)?,
+            payment: when_given(self.payment.as_ref(), exact_amount, context)?,
+            category: when_given(self.category.as_ref(), exact_category, context)?,
+            ..self
+        })
+    }
+}
+
 impl LoanTerms {
     /// These terms over those there are.
     pub(super) fn over(&self, loan: Loan, context: &Context<'_>) -> Result<Loan, Problem> {
@@ -350,6 +395,15 @@ define_write!(
      payoff plan is worked out again. `get_loan` shows what a payment would change before you make it."
 );
 
+impl Exact for SetLoanInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            loan: exact_account(&self.loan, context)?,
+            terms: self.terms.exact(context)?,
+        })
+    }
+}
+
 fn set_loan(input: SetLoanInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let (account, before) = the_loan(&input.loan, context)?;
     let mut after = input.terms.over(before.clone(), context)?;
@@ -366,7 +420,7 @@ fn set_loan(input: SetLoanInput, context: &Context<'_>) -> Result<Plan, Problem>
         after.interest_through = before.interest_through.max(Some(context.this_month()));
     }
     if after == *before {
-        return Err(nothing_to_do("Nothing changes."));
+        return Err(Problem::nothing_to_do("Nothing changes."));
     }
     let name = &account.name;
     let did = if (Loan {

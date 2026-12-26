@@ -121,9 +121,9 @@ the state. Settings shows both.
 - "Sync now" is the button, `sync_now` and `kanz sync now`. After `damaged` Kanz goes on by itself only
   once the main server has something else, such as a restored backup. A repair that changes nothing else
   is not seen from here, so the sentence asks for it.
-- **Until [#117](https://github.com/timscave/kanz/issues/117)** a copy keeps no change, so its sentences
-  have "You can look at the budget here meanwhile, and change nothing." in the place of "What you change
-  meanwhile is kept here.".
+- **Until [#119](https://github.com/timscave/kanz/issues/119)** a copy makes no change without its main
+  server, so its sentences have "You can look at the budget here meanwhile, and change nothing." in the
+  place of "What you change meanwhile is kept here.".
 - Words of Settings alone: while `offline`, under `text`, "The main server does not answer. Go on as
   usual: what you change is kept here until it is back." and "Last synced today at 09:12." With a
   queue and "Needs attention", "3 changes queued." comes before `next`.
@@ -135,6 +135,16 @@ the state. Settings shows both.
   on a main server that was replaced. A computer that is no copy has "This computer is the main
   server", with copies or without. Backups are "One a day, the last 30 are kept" there, and "Made on
   the main server" on a copy.
+
+What is said of a change on a copy:
+
+| When | Where | What |
+|---|---|---|
+| It is in the queue, and the main server has not answered | The notice in the app, without Undo, and the first line of the command | Queued until the main server answers: Assigned 25.00 to Groceries |
+| The main server is not there. Until #119 | The refusal | The main server does not answer, so nothing was changed. Try again once it does. `kanz sync status` says how it is. |
+| The copy needs attention. Until #119 | The refusal | The disk of this computer is full, so nothing was changed. With the `next` of that reason |
+| Kanz is told to stop before the change had its turn | The refusal | Kanz stops, so nothing was changed. Make the change again once it runs. |
+| The budget is already as the change would leave it, `nothing_to_do` | The refusal | The one it always was, such as: It is deleted already. |
 
 `message` and `next` of `list_conflicts`, and the short words for it in the list:
 
@@ -199,9 +209,11 @@ The refusals of `connect_main`. Nothing has changed on this computer after any o
 | The download fails `check` | What came from the main server does not add up. | Run `kanz check` on the main server, then connect again. |
 | `needs_choice`: another budget is here | This computer has another budget: 6 accounts and 668 changes, last changed today at 09:12. | To put the one of the main server in its place, connect with `replace`. The one that is here is kept in `backups/replaced-2026-12-15.db`. |
 | The same, and changes or conflicts wait | The same, and: 3 changes are queued and 2 conflicts are not settled. If you replace the budget, they are never sent and leave the list. | To have the 3 changes in this budget first, keep it and disconnect. To replace it, connect with `replace`. The one that is here is kept in `backups/replaced-2026-12-15.db`, without them. |
+| `needs_choice`: changes or conflicts wait for another budget, whose file here is missing or damaged | This computer has another budget, and the file of it is missing or damaged. 1 change is queued. If you replace the budget, it is never sent and leaves the list. | To keep it, let this computer get its budget from its own main server again first: sync now. To replace the budget, connect with `replace`. The list is kept in `backups/`. |
 
 The name of the kept file is not known before it is made, so `needs_choice` says "is kept in
-`backups/`", and the answer of a `connect_main` that did it has the whole path in `kept`.
+`backups/`", and the answer of a `connect_main` that did it has the whole path in `kept`. When something
+waited, `kept_queue` has the path of its list.
 
 **Until [#126](https://github.com/timscave/kanz/issues/126)** one more is refused with `needs_choice`: the
 same budget with changes that the main server does not have. "The budget here has changes that the main
@@ -223,6 +235,10 @@ The refusals of any other write that come from syncing:
 | `no_budget`: a copy without its budget | The budget is not on this computer yet. | It comes by itself once the main server answers. When something is asked, the `next` of `get_sync`. |
 | Interest that the main server has not added yet (R33) | This interest is not final until the main server has added it. | Change it once this computer is up to date again. |
 | A write for a budget that is not here any more (R49) | The budget was replaced by another one in the meantime. | Look at it again, then make the change again. A number may stand for something else now. |
+| The same, for a change that was in the queue already | The budget was replaced by another one in the meantime. | The main server from before may have your change. Look at the budget here before you make it again. |
+| `invalid_input`: more than 2 MB on its way (R12) | This change is larger than the main server takes. | Make it shorter, or make it in parts. |
+| `stale`: it was checked again, and what was looked up here is something else by now (R26) | The budget was changed in the meantime, so nothing was done. It would have been: Recorded a payment of 450.00 on Car loan. Now it would be: Recorded a payment of 100.00 on Car loan. | Make it again if that is right. |
+| `stale`: a name stands for another record by then | What this change is about was replaced by something else with the same name in the meantime. | Look at it, then make the change again. |
 
 What the page says itself, in the notice, when another budget takes the place of the one it shows
 (R49). It is there from the first answer that tells it and after the new budget is loaded:

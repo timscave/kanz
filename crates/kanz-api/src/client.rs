@@ -2,12 +2,10 @@
 
 use std::time::Duration;
 
-use kanz_ops::{Code, Definition, Method, OPENED, Problem};
+use kanz_ops::{Code, Definition, Method, OPENED, Problem, escape, in_words};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ureq::http::Request;
-
-use crate::input::CURRENT;
 
 /// What `kanz serve` writes in `server.json`: how to reach it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,28 +48,6 @@ struct Heard {
     body: Result<Vec<u8>, Problem>,
     /// Which file it is of, `Kanz-Opened`. Nothing when the server did not say.
     opened: Option<String>,
-}
-
-/// Everything but letters, digits and `-._~`, as `%20`.
-fn escape(text: &str) -> String {
-    use std::fmt::Write;
-    let mut escaped = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            escaped.push(byte.into());
-        } else {
-            let _ = write!(escaped, "%{byte:02X}");
-        }
-    }
-    escaped
-}
-
-fn in_words(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Array(all) => all.iter().map(in_words).collect::<Vec<_>>().join(","),
-        other => other.to_string(),
-    }
 }
 
 fn agent() -> ureq::Agent {
@@ -172,24 +148,7 @@ impl Client {
         definition: &Definition,
         mut input: Map<String, Value>,
     ) -> Result<(Value, Option<String>), Problem> {
-        let mut path = String::from("/v1");
-        for part in definition.path.split('/').skip(1) {
-            path.push('/');
-            match part
-                .strip_prefix('{')
-                .and_then(|name| name.strip_suffix('}'))
-            {
-                Some(name) => {
-                    let value = input.remove(name).map(|value| in_words(&value));
-                    let value = value
-                        .or_else(|| (name == "month").then(|| CURRENT.to_owned()))
-                        .filter(|value| !value.is_empty())
-                        .ok_or_else(|| Problem::invalid(format!("Say which {name}.")))?;
-                    path.push_str(&escape(&value));
-                }
-                None => path.push_str(part),
-            }
-        }
+        let mut path = definition.filled(&mut input)?;
         let body = if definition.method == Method::Get {
             for (at, (name, value)) in input
                 .iter()

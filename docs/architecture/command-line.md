@@ -26,8 +26,11 @@ no server still does 2.
 
 `connect`, `disconnect` and `sync` are clients like the others. `connect` may be the first thing Kanz does
 on a computer, so it makes the data directory. A server that is only there for one command (2) looks at
-the main server when it is asked about it, and not for any other command. A copy follows while a server
-stays: a window, `kanz serve` or the service.
+the main server when it is asked about it or for a change, and not for any other command. A copy follows
+while a server stays: a window, `kanz serve` or the service.
+
+A change that is queued on a copy says so in its first line, and the command ends with 0: it is kept, and
+the next server that runs there sends it.
 
 ## Commands
 
@@ -111,7 +114,8 @@ tasks of the command line, so they are not in it.
 
 `tests/sync.rs` has two servers that are programs of their own: a copy that follows with no window, the
 same answer of `get_sync` over HTTP, MCP and the command line, a copy that is killed at every step of
-joining and of leaving, and one that lost its budget.
+joining, of leaving and of a change, a main server that is killed when it has saved one, and a copy that
+lost its budget.
 
 `tests/journal.rs` leaves the budget as a power cut does in the middle of a write to the file, and goes
 through every command with it.

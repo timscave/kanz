@@ -24,6 +24,7 @@ const MIGRATIONS: &[&str] = &[
 const MACHINE_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/queue/0001_machine.sql"),
     include_str!("../migrations/queue/0002_joined.sql"),
+    include_str!("../migrations/queue/0003_queue.sql"),
 ];
 
 /// The version of the file this program writes.

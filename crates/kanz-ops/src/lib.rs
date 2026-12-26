@@ -17,6 +17,7 @@ mod amount;
 mod effect;
 mod names;
 mod opened;
+mod path;
 mod problem;
 pub mod reads;
 pub mod views;
@@ -26,6 +27,7 @@ pub use amount::{Amount, AmountInput};
 pub use effect::{Effect, Figures, Moved, effect};
 pub use names::{Named, Place, account, category, fit, group, place};
 pub use opened::{OPENED, history, replaced};
+pub use path::{CURRENT, escape, in_words};
 pub use problem::{Candidate, Code, LaterChange, Problem, is_a_version};
 
 /// The transactions an operation needs beside the budget. The server has them all. The page has the
@@ -184,6 +186,12 @@ impl Door {
             Self::Budget => "budget",
         }
     }
+
+    /// One that somebody comes by, by its word.
+    pub fn read(word: &str) -> Option<Self> {
+        let all = [Self::App, Self::Api, Self::Mcp, Self::Cli];
+        all.into_iter().find(|door| door.word() == word)
+    }
 }
 
 /// An operation as every door presents it.
@@ -221,7 +229,19 @@ pub struct Read {
 
 pub struct Write {
     pub definition: Definition,
-    pub plan: fn(Value, &Context<'_>) -> Result<Plan, Problem>,
+    pub plan: fn(Value, &Context<'_>) -> Result<Planned, Problem>,
+}
+
+/// A plan, and the input it was made from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Planned {
+    pub plan: Plan,
+    /// The input with nothing left to look up. It means the same on a budget where the names and the
+    /// formats are others by now.
+    pub exact: Value,
+    /// The one of the notes that tells what was looked up. Whoever plans the exact input again does
+    /// not have it.
+    pub note: Option<String>,
 }
 
 /// Reads the input of an operation, and says what is wrong with it in words.

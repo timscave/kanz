@@ -1,0 +1,363 @@
+//! The queue in `queue.db`. The rules are those of `docs/architecture/sync.md`.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+
+use kanz_core::{Assignment, Category, Change, Entity, Money, Transaction};
+use kanz_store::{
+    Did, MACHINE_FILE, Machine, Queued, Replacement, RowState, Store, Touch, Waiting, Why,
+    copy_file, new_file, open_here, open_to_replace,
+};
+use rusqlite::Connection;
+
+const OF_0_2_0: &str = include_str!("files/budget-0.2.0.sql");
+const WHEN: &str = "2026-12-15-1";
+/// What a person wrote, and nobody else reads.
+const PRIVATE: &str = "A present for Sam";
+
+struct Folder(tempfile::TempDir);
+
+impl Folder {
+    fn new() -> Self {
+        let folder = Self(tempfile::tempdir().unwrap());
+        let old = Connection::open(folder.file("kanz.db")).unwrap();
+        old.execute_batch(OF_0_2_0).unwrap();
+        folder
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+
+    fn open(&self) -> (Machine, Store) {
+        let (machine, store) = open_here(&self.file("kanz.db"), WHEN).unwrap();
+        (machine, store.unwrap())
+    }
+}
+
+fn assigned(amount: i64) -> Change {
+    Change::new(Assignment {
+        category: 14,
+        month: "2026-12".parse().unwrap(),
+        amount: Money::units(amount),
+    })
+}
+
+fn change(key: &str) -> Queued {
+    Queued {
+        key: key.into(),
+        format: 1,
+        operation: "assign".into(),
+        input: format!(r#"{{"add":300,"category":14,"note":"{PRIVATE}"}}"#),
+        request: format!("assign {PRIVATE}"),
+        reason: Some("Why".into()),
+        made_at: 1_797_325_918,
+        made_on: "2026-12-15".parse().unwrap(),
+        door: "mcp".into(),
+        connection: Some(1),
+        did: Did {
+            based_on: 849,
+            did: "Assigned 300.00 to Groceries".into(),
+            effect: "{}".into(),
+            touches: vec![Touch::of(&assigned(300), false)],
+        },
+    }
+}
+
+fn state(machine: &Machine, key: &str) -> (RowState, Option<u64>, bool) {
+    let row = machine.queued_as(key).unwrap().unwrap();
+    (row.state, row.version, row.input.is_some())
+}
+
+/// R12, R16.
+#[test]
+fn what_waits_comes_back_in_its_order_after_a_start() {
+    let folder = Folder::new();
+    let (machine, store) = folder.open();
+    assert_eq!(machine.how_many_wait().unwrap(), Waiting::default());
+    let ids: Vec<_> = ["m/one", "m/two", "m/three"]
+        .map(|key| machine.queue(&change(key)).unwrap())
+        .into();
+    machine.mark_sent(ids[0]).unwrap();
+    assert!(
+        machine.queue(&change("m/two")).is_err(),
+        "a key is there once"
+    );
+    drop((machine, store));
+
+    let (machine, _) = folder.open();
+    let waiting = machine.waiting().unwrap();
+    let found: Vec<_> = waiting.iter().map(|row| (row.id, row.state)).collect();
+    let queued = RowState::Queued;
+    assert_eq!(
+        found,
+        [(ids[0], RowState::Sent), (ids[1], queued), (ids[2], queued)]
+    );
+    let (row, sent) = (&waiting[1], change("m/two"));
+    assert_eq!(row.input.as_deref(), Some(&*sent.input));
+    assert_eq!((&row.request, &row.reason), (&sent.request, &sent.reason));
+    assert_eq!((row.made_at, row.made_on), (sent.made_at, sent.made_on));
+    assert_eq!(
+        (&row.door, &row.did, row.format),
+        (&sent.door, &sent.did, 1)
+    );
+    assert_eq!(machine.how_many_wait().unwrap().queued, 3);
+
+    // The number of one that is gone is never used again (R31).
+    machine.was_refused(ids[2]).unwrap();
+    assert!(machine.queued(ids[2]).unwrap().is_none());
+    assert!(machine.queue(&change("m/three")).unwrap() > ids[2]);
+}
+
+/// R14.
+#[test]
+fn a_row_is_over_when_the_budget_has_its_change() {
+    let folder = Folder::new();
+    let (machine, _) = folder.open();
+    let add = |key| machine.queue(&change(key)).unwrap();
+    machine.mark_sent(add("m/sent")).unwrap();
+    add("m/queued");
+    machine
+        .set_aside(add("m/aside"), Why::Changed, r#"{"code":"stale"}"#)
+        .unwrap();
+    machine.had_nothing_to_do(add("m/nothing"), 5).unwrap();
+    assert_eq!(state(&machine, "m/nothing"), (RowState::Saved, None, false));
+    assert_eq!(
+        machine.how_many_wait().unwrap(),
+        Waiting {
+            queued: 2,
+            conflicts: 1
+        }
+    );
+
+    for (key, becomes) in [
+        ("m/sent", RowState::Saved),
+        ("m/queued", RowState::Dropped),
+        ("m/aside", RowState::Dropped),
+        ("m/nothing", RowState::Saved),
+    ] {
+        assert!(machine.is_over(key, 850, 9).unwrap());
+        assert_eq!(state(&machine, key), (becomes, Some(850), false), "{key}");
+        assert!(!machine.is_over(key, 850, 10).unwrap(), "once is enough");
+        assert_eq!(machine.queued_as(key).unwrap().unwrap().problem, None);
+        // R25: another machine sent the ones that this one never did.
+        let own = machine.sent_itself(key).unwrap();
+        assert_eq!(own, becomes == RowState::Saved, "{key}");
+    }
+    assert!(!machine.is_over("m/of somebody else", 851, 9).unwrap());
+    assert!(!machine.sent_itself("m/of somebody else").unwrap());
+    assert_eq!(
+        machine.keys_without_a_version().unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+/// R23, R24.
+#[test]
+fn a_row_knows_what_it_touches() {
+    let folder = Folder::new();
+    let (machine, store) = folder.open();
+    let categories = store.budget();
+    let category: Category = categories.categories()[0].clone();
+    let mut row = change("m/one");
+    row.did.touches = vec![
+        Touch::of(&assigned(300), false),
+        Touch::of(&Change::remove(category.clone()), true),
+    ];
+    let id = machine.queue(&row).unwrap();
+    assert_eq!(machine.queued(id).unwrap().unwrap().did, row.did);
+    let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+    let text: String = queue
+        .query_row("SELECT touches FROM queue", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        text,
+        format!(
+            r#"[["assignment",14,"2026-12","adds"],["category",{},"replaces"]]"#,
+            category.id
+        )
+    );
+
+    let later = Did {
+        based_on: 850,
+        did: "Assigned 200.00 to Groceries".into(),
+        effect: r#"{"month":"2026-12"}"#.into(),
+        touches: vec![Touch::of(&assigned(200), true)],
+    };
+    machine.compared(id, &later).unwrap();
+    assert_eq!(machine.queued(id).unwrap().unwrap().did, later);
+}
+
+/// R34.
+#[test]
+fn the_changes_of_an_app_are_counted_by_when_they_were_made() {
+    let folder = Folder::new();
+    let (machine, _) = folder.open();
+    for (key, connection, at) in [("m/a", 1, 100), ("m/b", 1, 200), ("m/c", 2, 200)] {
+        let one = Queued {
+            connection: Some(connection),
+            made_at: at,
+            ..change(key)
+        };
+        machine.queue(&one).unwrap();
+    }
+    machine.is_over("m/b", 850, 300).unwrap();
+    let since = |connection, at| machine.queued_since(connection, at).unwrap();
+    assert_eq!((since(1, 0), since(1, 100), since(1, 200)), (2, 1, 0));
+    assert_eq!((since(2, 0), since(3, 0)), (1, 0));
+}
+
+/// A budget with the identity of `folder` or another one takes its place.
+fn replaced(folder: &Folder, same_budget: bool, same_history: bool) {
+    let (machine, here) = open_to_replace(&folder.file("kanz.db"), WHEN).unwrap();
+    drop(here);
+    let new = new_file(&folder.file("kanz.db"));
+    copy_file(&folder.file("kanz.db"), &new).unwrap();
+    let store = Store::open_copy(&new, None).unwrap();
+    let identity = match same_budget {
+        true => store.identity().to_owned(),
+        false => "that of another budget".to_owned(),
+    };
+    store
+        .connection()
+        .execute("UPDATE budget SET identity = ?1", [&identity])
+        .unwrap();
+    store.close().unwrap();
+    let by = Replacement {
+        identity: &identity,
+        replaced: 1,
+        same_history,
+        follows: None,
+        queue: None,
+        at: 1,
+        did: "Restored",
+    };
+    machine.replace(&folder.file("kanz.db"), &by, WHEN).unwrap();
+}
+
+/// R44: a row belongs to the budget and the numbers it was made with.
+#[test]
+fn a_change_is_never_sent_to_another_history() {
+    let with_rows = || {
+        let folder = Folder::new();
+        let (machine, _) = folder.open();
+        for key in ["m/queued", "m/sent", "m/over"] {
+            let id = machine.queue(&change(key)).unwrap();
+            if key != "m/queued" {
+                machine.mark_sent(id).unwrap();
+            }
+        }
+        machine.is_over("m/over", 850, 9).unwrap();
+        folder
+    };
+    let same = with_rows();
+    replaced(&same, true, true);
+    assert_eq!(same.open().0.waiting().unwrap().len(), 2);
+
+    let other_history = with_rows();
+    replaced(&other_history, true, false);
+    let (machine, _) = other_history.open();
+    assert_eq!(machine.waiting().unwrap().len(), 0);
+    assert_eq!(machine.how_many_wait().unwrap().conflicts, 2);
+    for key in ["m/queued", "m/sent"] {
+        assert_eq!(state(&machine, key), (RowState::Conflict, None, true));
+    }
+    assert_eq!(
+        state(&machine, "m/over"),
+        (RowState::Saved, Some(850), false)
+    );
+
+    let other_budget = with_rows();
+    replaced(&other_budget, false, false);
+    let (machine, _) = other_budget.open();
+    assert!(machine.queued_as("m/over").unwrap().is_none());
+    assert_eq!(machine.how_many_wait().unwrap(), Waiting::default());
+}
+
+/// What was asked is private: it is in a file for its owner alone, and in nothing that is printed.
+#[test]
+fn what_was_asked_stays_in_the_file() {
+    let folder = Folder::new();
+    let (machine, _store) = folder.open();
+    let one = change("m/one");
+    let id = machine.queue(&one).unwrap();
+    let row = machine.queued(id).unwrap().unwrap();
+    assert!(!format!("{one:?} {row:?}").contains(PRIVATE));
+    for name in [MACHINE_FILE, "queue.db-wal", "queue.db-shm"] {
+        let mode = std::fs::metadata(folder.file(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
+    let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+    queue.execute("UPDATE queue SET touches = 'x'", []).unwrap();
+    let unreadable = machine.queued(id).unwrap_err();
+    assert!(!format!("{unreadable} {unreadable:?}").contains(PRIVATE));
+}
+
+/// `queue.db` of a machine from before there was a queue.
+#[test]
+fn a_machine_without_a_queue_gets_one() {
+    let folder = Folder::new();
+    let (machine, store) = folder.open();
+    let standing = machine.standing().unwrap();
+    drop((machine, store));
+    let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+    queue
+        .execute_batch("DROP TABLE queue; DROP TABLE numbers; PRAGMA user_version = 2;")
+        .unwrap();
+    drop(queue);
+    let (machine, _store) = folder.open();
+    assert_eq!(machine.standing().unwrap(), standing);
+    machine.queue(&change("m/one")).unwrap();
+    // R3: a copy of it would have the token of the main server.
+    assert!(!folder.file("queue.db.version-2").exists());
+}
+
+/// R24, R25.
+#[test]
+fn the_log_says_what_others_did_to_a_record() {
+    let folder = Folder::new();
+    let (_, store) = folder.open();
+    let sql = store.connection();
+    let (version, transaction): (u64, Transaction) = {
+        let found = "SELECT version, after FROM application_rows
+             WHERE entity = 'transaction' AND after IS NOT NULL ORDER BY version DESC LIMIT 1";
+        sql.query_row(found, [], |row| {
+            let after: String = row.get(1)?;
+            let version: i64 = row.get(0)?;
+            Ok((
+                version.unsigned_abs(),
+                serde_json::from_str(&after).unwrap(),
+            ))
+        })
+        .unwrap()
+    };
+    let done =
+        |after| kanz_store::log::done_to(sql, Entity::Transaction, transaction.id, after).unwrap();
+    assert_eq!(done(version - 1).len(), 1);
+    assert_eq!(done(version).len(), 0);
+    let within = |account, after| kanz_store::log::done_in(sql, account, after).unwrap().len();
+    assert_eq!(within(transaction.account, version - 1), 1);
+    assert_eq!(within(transaction.account, version), 0);
+    assert_eq!(within(999, 0), 0);
+    let key = |key: Option<&str>, version: u64| {
+        let set = "UPDATE applications SET idempotency_key = ?1 WHERE version = ?2";
+        let version = i64::try_from(version).unwrap();
+        sql.execute(set, rusqlite::params![key, version]).unwrap();
+    };
+    key(Some("m/one"), version);
+    assert_eq!(done(version - 1)[0].key.as_deref(), Some("m/one"));
+    // Several that were done at once have the key of the last one.
+    key(None, version);
+    let after = "INSERT INTO applications (version, change_id, kind, at, idempotency_key, stamp)
+         SELECT version + 100, change_id, 'undo', at, 'm/later', 'x' FROM applications
+         WHERE version = ?1";
+    sql.execute(after, [i64::try_from(version).unwrap()])
+        .unwrap();
+    assert_eq!(done(version - 1)[0].key.as_deref(), Some("m/later"));
+    // What the budget does by itself is in nobody's way.
+    sql.execute("UPDATE changes SET automatic = 1", []).unwrap();
+    assert_eq!(done(version - 1).len(), 0);
+}

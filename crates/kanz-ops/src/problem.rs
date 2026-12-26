@@ -16,6 +16,8 @@ pub enum Code {
     Ambiguous,
     /// The budget does not allow it.
     Refused,
+    /// The budget is already as the change would leave it.
+    NothingToDo,
     /// The real balance is not what the budget has.
     Differs,
     /// What it touches changed since the version it was based on.
@@ -96,6 +98,12 @@ impl Problem {
 
     pub fn refused(message: impl Into<String>) -> Self {
         Self::new(Code::Refused, message)
+    }
+
+    /// Every record is already as the change would leave it. A change that cannot do what it was made
+    /// for is [`Self::refused`].
+    pub fn nothing_to_do(message: impl Into<String>) -> Self {
+        Self::new(Code::NothingToDo, message)
     }
 
     #[must_use]

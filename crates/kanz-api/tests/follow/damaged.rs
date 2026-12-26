@@ -239,3 +239,30 @@ fn a_main_server_with_a_damaged_file_says_so() {
         "{kept:?}"
     );
 }
+
+/// Somebody makes a change before anybody noticed. With a key it waits, and its caller gets the answer once
+/// the budget is here again. Without one it may be refused, since nobody could tell it from a second one.
+#[test]
+fn a_change_that_meets_a_damaged_file_waits_for_the_budget() {
+    for has_key in [true, false] {
+        let (main, mut copy) = (Pc::with_another(), Pc::empty());
+        let relay = copy.follow(&main);
+        // What SQLite read before stays in its memory. A start begins without.
+        copy.stop();
+        copy.start();
+        copy.gets_all_of(&main);
+        let version = main.version();
+        let mut add = json!({"category": "Groceries", "add": 5});
+        if has_key {
+            add["idempotency_key"] = json!("meets");
+        }
+        spoil(&copy.budget());
+        let (status, answer) = copy.ask("POST", "/v1/assign", &add);
+        let is_made = answer["change"].is_i64();
+        assert_eq!(status == 200, is_made, "{answer}");
+        assert!(is_made || !has_key, "{answer}");
+        comes_again(&copy, &main);
+        assert_eq!(main.version(), version + u64::from(is_made));
+        assert_eq!(asked_for(&relay, FILE), 2);
+    }
+}

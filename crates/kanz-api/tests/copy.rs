@@ -1187,7 +1187,6 @@ fn neither_the_file_nor_the_log_has_anything_of_this_machine() {
             secret("a name, or a line of the admin log", name);
         }
         let standing = server.commands.machine().standing().unwrap();
-        secret("the name of this machine", &standing.name);
         secret("the history", &standing.history);
         secret("the address of the network", &network.to_string());
         secret("the address of this computer", &server.here().to_string());
@@ -1216,6 +1215,23 @@ fn neither_the_file_nor_the_log_has_anything_of_this_machine() {
         for (what, bytes) in &secrets {
             assert!(!find(&file, bytes), "{what} is in the file");
             assert!(!find(log.said.as_bytes(), bytes), "{what} is in the log");
+        }
+        // R7: the name of this machine is the first part of its keys, and nowhere else.
+        let name = standing.name.as_bytes();
+        // An entry of the index that SQLite moved is left in the page, and its end may be written over. It
+        // still says how long it was: `o` is a text of 49 bytes, the length of a whole key.
+        assert_eq!(name.len() + 1 + 32, 49);
+        let is_left = |bytes: &[u8], at: usize| at >= 3 && bytes[at - 3..at - 1] == *b"\x03o";
+        for (bytes, place) in [(&file[..], "file"), (log.said.as_bytes(), "log")] {
+            let all: Vec<_> = (bytes.windows(name.len()).enumerate())
+                .filter(|(_, part)| *part == name)
+                .collect();
+            assert!(!all.is_empty(), "the {place} has no key of this machine");
+            let of_a_key = |at: usize| bytes.get(at + name.len()) == Some(&b'/');
+            for (at, _) in all {
+                let is_a_key = of_a_key(at) || (place == "file" && is_left(bytes, at));
+                assert!(is_a_key, "in the {place}, at {at}");
+            }
         }
         // The page that was read is the one that is kept.
         let store = server.commands.store();

@@ -8,7 +8,10 @@ use kanz_core::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{Ids, LoanTerms, count, define_write, nothing_to_do};
+use super::{
+    Exact, Ids, LoanTerms, count, define_write, exact_account, exact_amount, exact_category,
+    exact_group, when_given,
+};
 use crate::{
     AmountInput, Area, Code, Context, Named, Plan, Problem, Which, account, category, group,
 };
@@ -102,6 +105,42 @@ define_write!(
      one at a time. Deleting a category moves its transactions and its money to another."
 );
 
+impl Exact for ManageSetupInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        let is_new = self.action == Action::Add;
+        let is_new_account = is_new && self.what == What::Account;
+        let one = match self.what {
+            What::Account => exact_account,
+            What::Group => exact_group,
+            What::Category => exact_category,
+        };
+        let is_put_in_a_group =
+            self.what == What::Category && matches!(self.action, Action::Add | Action::Move);
+        let leaves_something = matches!(self.action, Action::Delete | Action::Merge);
+        let loan = self.loan.filter(|_| is_new_account);
+        Ok(Self {
+            target: when_given(self.target.as_ref().filter(|_| !is_new), one, context)?,
+            group: when_given(
+                self.group.as_ref().filter(|_| is_put_in_a_group),
+                exact_group,
+                context,
+            )?,
+            into: when_given(
+                self.into.as_ref().filter(|_| leaves_something),
+                one,
+                context,
+            )?,
+            balance: when_given(
+                self.balance.as_ref().filter(|_| is_new_account),
+                exact_amount,
+                context,
+            )?,
+            loan: loan.map(|terms| terms.exact(context)).transpose()?,
+            ..self
+        })
+    }
+}
+
 fn manage_setup(input: ManageSetupInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let mut ids = Ids::new(context);
     let (changes, did, record) = match (input.action, input.what) {
@@ -139,7 +178,7 @@ fn manage_setup(input: ManageSetupInput, context: &Context<'_>) -> Result<Plan, 
         }
     };
     if changes.iter().all(Change::changes_nothing) {
-        return Err(nothing_to_do("Nothing changes."));
+        return Err(Problem::nothing_to_do("Nothing changes."));
     }
     Ok(Plan {
         changes,
@@ -787,11 +826,17 @@ define_write!(
      Amounts themselves never change."
 );
 
+impl Exact for UpdateSettingsInput {
+    fn exact(self, _: &Context<'_>) -> Result<Self, Problem> {
+        Ok(self)
+    }
+}
+
 fn update_settings(input: UpdateSettingsInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let before = context.settings()?.clone();
     let after = settings(&input, before.clone())?;
     if before == after {
-        return Err(nothing_to_do("Nothing changes."));
+        return Err(Problem::nothing_to_do("Nothing changes."));
     }
     let parts: Vec<_> = [
         (before.currency != after.currency, "the currency"),
@@ -872,6 +917,44 @@ define_write!(
      anything else."
 );
 
+impl Exact for StartBudgetInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        // Typed in the format that is chosen with it.
+        let format = self.settings(context)?.format();
+        let account = match self.account {
+            Some(first) => Some(FirstAccount {
+                balance: match &first.balance {
+                    Some(balance) => Some(balance.exact(format)?),
+                    None => None,
+                },
+                ..first
+            }),
+            None => None,
+        };
+        Ok(Self { account, ..self })
+    }
+}
+
+impl StartBudgetInput {
+    fn settings(&self, context: &Context<'_>) -> Result<Settings, Problem> {
+        settings(
+            &UpdateSettingsInput {
+                currency: Some(self.currency.clone()),
+                numbers: self.numbers,
+                dates: self.dates,
+                week_starts: self.week_starts,
+            },
+            Settings {
+                currency: String::new(),
+                numbers: NumberFormat::default(),
+                dates: DateFormat::default(),
+                week_starts: Weekday::Monday,
+                began: context.this_month(),
+            },
+        )
+    }
+}
+
 fn start_budget(input: StartBudgetInput, context: &Context<'_>) -> Result<Plan, Problem> {
     if context.budget.settings().is_some() {
         return Err(
@@ -880,21 +963,7 @@ fn start_budget(input: StartBudgetInput, context: &Context<'_>) -> Result<Plan, 
             ),
         );
     }
-    let new = settings(
-        &UpdateSettingsInput {
-            currency: Some(input.currency),
-            numbers: input.numbers,
-            dates: input.dates,
-            week_starts: input.week_starts,
-        },
-        Settings {
-            currency: String::new(),
-            numbers: NumberFormat::default(),
-            dates: DateFormat::default(),
-            week_starts: Weekday::Monday,
-            began: context.this_month(),
-        },
-    )?;
+    let new = input.settings(context)?;
     let format = new.format();
     let mut changes = vec![Change::new(new)];
     let mut ids = Ids::new(context);
@@ -904,7 +973,6 @@ fn start_budget(input: StartBudgetInput, context: &Context<'_>) -> Result<Plan, 
             return Err(Problem::invalid("Start with an account that holds money."));
         }
         let balance = match &first.balance {
-            // Typed in the format that was just chosen.
             Some(balance) => balance.read(format)?,
             None => Money::ZERO,
         };

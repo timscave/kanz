@@ -1,14 +1,18 @@
 //! One route for each operation of the registry, and for each of the owner's own.
 
 use axum::body::{Body, Bytes};
-use axum::extract::{Extension, RawPathParams, RawQuery};
+use axum::extract::{Extension, RawPathParams, RawQuery, State as Extract};
+use axum::handler::Handler;
 use axum::http::HeaderValue;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::header::{CONTENT_TYPE, Entry};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, delete, get, patch, post, put};
 use kanz_commands::admin::Admin;
+use kanz_commands::queue::{Asked, Found};
 use kanz_commands::{Answered, Caller, Commands, Operation};
-use kanz_ops::{Definition, Method, OPENED, Problem};
+use kanz_core::Id;
+use kanz_ops::{Code, Definition, Method, OPENED, Problem};
+use kanz_sync::Wrote;
 use serde_json::Value;
 
 use crate::State;
@@ -32,6 +36,41 @@ fn of_another_file(mut answer: Response, history: &str) -> Response {
     answer
 }
 
+/// What a request asks, by the schema of its operation.
+fn read(
+    fields: &Fields,
+    path: &RawPathParams,
+    query: Option<&str>,
+    body: &Bytes,
+) -> Result<Value, Problem> {
+    let query: Vec<(String, String)> = serde_html_form::from_str(query.unwrap_or_default())
+        .map_err(|error| Problem::invalid(format!("The query cannot be read: {error}.")))?;
+    let path = path
+        .iter()
+        .map(|(name, value)| (name.to_owned(), value.to_owned()));
+    fields.read(body, query.into_iter().chain(path))
+}
+
+fn on<T: 'static>(method: Method, answer: impl Handler<T, State>) -> MethodRouter<State> {
+    match method {
+        Method::Get => get(answer),
+        Method::Post => post(answer),
+        Method::Put => put(answer),
+        Method::Patch => patch(answer),
+        Method::Delete => delete(answer),
+    }
+}
+
+/// The answer on the wire. `history` is the one that the request was made for.
+fn written(answered: &Answered, history: &str) -> Result<Response, Problem> {
+    let answer = json(&answered.value)?;
+    Ok(if answered.of_this_file {
+        answer
+    } else {
+        of_another_file(answer, history)
+    })
+}
+
 /// A route that reads its input by the schema and answers with what `run` does.
 fn made(
     definition: Definition,
@@ -50,35 +89,18 @@ fn made(
                              RawQuery(query): RawQuery,
                              body: Bytes|
                 -> Result<Response, Refusal> {
-        let query: Vec<(String, String)> =
-            serde_html_form::from_str(query.as_deref().unwrap_or_default())
-                .map_err(|error| Problem::invalid(format!("The query cannot be read: {error}.")))?;
-        let path = path
-            .iter()
-            .map(|(name, value)| (name.to_owned(), value.to_owned()));
-        let input = fields.read(&body, query.into_iter().chain(path))?;
-        Ok(file
-            .run(move |commands| {
-                let answered = run(input, commands, caller, &history)?;
-                let answer = json(&answered.value)?;
-                Ok(if answered.of_this_file {
-                    answer
-                } else {
-                    of_another_file(answer, &history)
-                })
-            })
-            .await?)
+        let input = read(&fields, &path, query.as_deref(), &body)?;
+        let run =
+            move |commands: &Commands| written(&run(input, commands, caller, &history)?, &history);
+        Ok(file.run(run).await?)
     };
-    match definition.method {
-        Method::Get => get(answer),
-        Method::Post => post(answer),
-        Method::Put => put(answer),
-        Method::Patch => patch(answer),
-        Method::Delete => delete(answer),
-    }
+    on(definition.method, answer)
 }
 
 pub(crate) fn route(operation: &'static Operation) -> MethodRouter<State> {
+    if operation.writes() {
+        return write(operation);
+    }
     made(
         operation.definition,
         &operation.input_schema(),
@@ -86,6 +108,113 @@ pub(crate) fn route(operation: &'static Operation) -> MethodRouter<State> {
             commands.call_for(history, operation.name(), input, caller)
         },
     )
+}
+
+/// What this machine can do with a write by itself.
+enum Here {
+    /// All of it.
+    Done(Response),
+    /// It goes to the main server. Its row in the queue, when it was sent before.
+    Goes(Option<Id>),
+}
+
+/// How often a write begins again when the budget or the role of this machine is another one by the
+/// time it has its turn.
+const TIMES: usize = 5;
+
+/// A write. On a copy it goes to the main server, and the answer is what came back with the log. The
+/// budget is let go of before that is waited for, since it may be replaced (R46).
+fn write(operation: &'static Operation) -> MethodRouter<State> {
+    let fields = Fields::of(&operation.input_schema());
+    let answer = async move |Extract(state): Extract<State>,
+                             Extension(mut file): Extension<Taken>,
+                             Extension(caller): Extension<Caller>,
+                             Extension(MadeFor(history)): Extension<MadeFor>,
+                             path: RawPathParams,
+                             RawQuery(query): RawQuery,
+                             body: Bytes|
+                -> Result<Response, Refusal> {
+        let input = read(&fields, &path, query.as_deref(), &body)?;
+        let patch = input["patch"] == Value::Bool(true);
+        let asked = Asked {
+            history,
+            operation,
+            input,
+            caller,
+        };
+        for _ in 0..TIMES {
+            let write = asked.clone();
+            let here = file.run(move |commands| here(commands, &write)).await?;
+            let found = match here {
+                Here::Done(answer) => return Ok(of(&file, answer)),
+                Here::Goes(found) => found,
+            };
+            drop(file);
+            let wrote = state.following().write(asked.clone(), found).await?;
+            let (row, has_all) = match wrote {
+                Wrote::Again => {
+                    file = state.host.file.to_write().await?;
+                    continue;
+                }
+                Wrote::Over(row) => (row, true),
+                Wrote::Queued(row) => (row, false),
+            };
+            // The one that is served now, which the log may have been written to since.
+            file = state.host.file.to_read().await?;
+            let history = asked.history;
+            let answer = file.run(move |commands| {
+                let answered = match commands.answer(row, patch, has_all)? {
+                    Some(answered) => answered,
+                    None => commands.is_queued(row)?,
+                };
+                written(&answered, &history)
+            });
+            let answer = answer.await?;
+            return Ok(of(&file, answer));
+        }
+        Err(kanz_ops::replaced().into())
+    };
+    on(operation.definition.method, answer)
+}
+
+/// Says which file an answer is of, unless it is of another one. The request may have come to one that
+/// is not served any more.
+fn of(file: &Taken, mut answer: Response) -> Response {
+    if let (Ok(opened), Entry::Vacant(place)) = (
+        HeaderValue::try_from(&file.opened),
+        answer.headers_mut().entry(OPENED),
+    ) {
+        place.insert(opened);
+    }
+    answer
+}
+
+fn here(commands: &Commands, asked: &Asked) -> Result<Here, Problem> {
+    let Asked {
+        history,
+        operation,
+        input,
+        caller,
+    } = asked;
+    let goes = || commands.goes_to_the_main_server(operation, input);
+    if !goes() {
+        match commands.call_for(history, operation.name(), input.clone(), *caller) {
+            Ok(answered) => return written(&answered, history).map(Here::Done),
+            // It became a copy a moment ago, and nothing was done.
+            Err(_) if goes() => {}
+            Err(problem) => return Err(problem),
+        }
+    }
+    let found = match commands.find(asked) {
+        // The budget comes again, and this waits for it like any other that has its turn.
+        Err(problem) if problem.code == Code::Internal && commands.has_lost_its_file() => None,
+        found => found?,
+    };
+    Ok(match found {
+        Some(Found::Answered(answered)) => Here::Done(written(&answered, history)?),
+        Some(Found::Queued(row)) => Here::Goes(Some(row)),
+        None => Here::Goes(None),
+    })
 }
 
 /// `auth::check` has made sure that who asks may do it. What these change belongs to the machine, so

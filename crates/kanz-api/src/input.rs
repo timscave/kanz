@@ -4,11 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use kanz_ops::Problem;
+use kanz_ops::{CURRENT, Problem};
 use serde_json::{Map, Value};
-
-/// In the place of a month in a path: the month it is.
-pub(crate) const CURRENT: &str = "current";
 
 /// What a text may stand for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -18,6 +18,10 @@ the doors that do not have it and the types of its input and result, whose schem
 - A **write** is a function from the input and the budget to a `Plan`: the records it changes, and
   one sentence that says what it did. History, the notice in the app and every other door show that
   sentence.
+- Before it plans, its input is made **exact** (R18 in [`sync.md`](sync.md)): each name is a number,
+  each amount too, and what it would look up is written out. `Exact` in `writes/mod.rs` does it, and
+  the plan gets nothing else. The log keeps the exact one, so it means the same on a budget where the
+  names are others. `tests/exact.rs` asks for an input of each write.
 
 Neither touches a file or a clock. The page runs the same functions on the budget it holds in memory
 (D13, `crates/kanz-wasm`), so what it shows before the server answers is what the server will answer.
@@ -57,14 +61,18 @@ parts of a split have a note of their own, the `memo` of a line.
    meanwhile is refused, and nothing of theirs is written. `Commands::store_for` does it, and
    `Commands::machine_for` for what changes only `queue.db`, which waits for no write. Where both are
    held, the budget comes first.
-3. A key that was used for the same request answers with the first result. For another request it is
-   refused. When another file than `kanz.db` is served, the key is looked for in `kanz.db` too.
-4. On a copy, and on a main server that was replaced, a write that is no dry run is refused. What the
-   machine is, is kept in memory, since another program may hold up `queue.db`.
+3. The key gets the name of this machine before it, and a write without one gets a random key. Only
+   what a device sends has its whole key already. A key that was used for the same request answers
+   with the first result. For another request it is refused. It is looked for in `queue.db` first,
+   then in `kanz.db` when another file is served, and then in the file that is served.
+4. On a copy a write that is no dry run does not get here: it goes through the queue
+   ([below](#the-queue-of-a-copy)). On a main server that was replaced it is refused. What the machine is, is
+   kept in memory, since another program may hold up `queue.db`.
 5. A write that was made for another history than that of the file is refused with `stale`: its
    numbers may stand for other records here. `Commands::call_for` takes the history. `Commands::call`
    is for a caller that has this file. A `based_on` that is later than the version of the file is
-   refused with `invalid_input`.
+   refused with `invalid_input`. For a device it has to be the very version of the file, or the write
+   is refused with `stale`: only the copy compares what was changed meanwhile.
 6. The write is planned. Today is the day it was made: `made_on`, or the day here. For a script the
    plan is held against its limits: 5 000.00 moved, 50 lines, 120 changes an hour. The owner and a
    device of the owner's have none, and the assistant the ones the owner sets.
@@ -80,7 +88,25 @@ Writes run one at a time. Reads run beside them, on a read-only connection and t
 same version.
 
 A refusal is a `Problem`: a code for programs, a message for people, what to do next, and the
-candidates or changes it is about.
+candidates or changes it is about. `nothing_to_do` says that the budget is as the change would leave it
+already. A change that cannot do what it was made for is `refused`.
+
+## The queue of a copy
+
+`src/queue.rs` has what a copy does with a write in the place of making it. `kanz-sync` calls it, one
+write at a time, and has the network.
+
+| Function | What it does |
+|---|---|
+| `find` | Looks for the key, in every state of the copy |
+| `queue` | Steps 1 to 7 on the budget of the copy, while it still follows the main server of that join (R54). The exact input goes into `queue.db` in the place of the commit. The limits of an assistant and of a script are looked at here, with what waits in the queue |
+| `next` | Looks whether the budget has the change by now, compares it, and marks it as sent. It gives what is sent |
+| `was_refused` | The row goes when somebody waits, and is set aside when nobody does |
+| `answer`, `is_queued` | What the caller gets, from the log or from the row |
+| `make_what_waits` | On a main server: makes what is left from when it was a copy |
+
+`Commands::accept` says that a row is over when the log brings its change. The rules are
+[R12 to R31](sync.md#the-rules).
 
 ## By itself
 

@@ -80,8 +80,8 @@ pub struct Made {
 pub struct Asked {
     /// As JSON.
     pub input: String,
-    /// The data format of the input. 0 while it is as the caller wrote it, with names and amounts
-    /// as texts, and not exact (R18).
+    /// The data format of the input. 0 for one that is as the caller wrote it, with names and amounts
+    /// as texts, and not exact (R18): the log had those once.
     pub format: i64,
 }
 
@@ -321,6 +321,25 @@ pub fn rows(sql: &Connection, version: u64) -> Result<Vec<Change>> {
             row.get_ref(1)?.as_str_or_null().unwrap_or_default(),
             row.get_ref(2)?.as_str_or_null().unwrap_or_default(),
         )?);
+    }
+    Ok(changes)
+}
+
+/// What was done at once with the application at a version, in order. An undo that takes later changes
+/// with it is several applications.
+pub fn rows_of_all(sql: &Connection, version: u64) -> Result<Vec<Change>> {
+    let mut first = version;
+    let mut with_the_next = sql.prepare_cached(
+        "SELECT 1 FROM applications a JOIN applications n ON n.version = a.version + 1
+         WHERE a.version = ?1 AND a.kind = 'undo' AND n.kind = 'undo' AND a.at = n.at
+             AND a.idempotency_key IS NULL",
+    )?;
+    while first > 1 && with_the_next.exists([number(first - 1)])? {
+        first -= 1;
+    }
+    let mut changes = Vec::new();
+    for version in first..=version {
+        changes.extend(rows(sql, version)?);
     }
     Ok(changes)
 }
@@ -645,6 +664,14 @@ pub fn began(sql: &Connection) -> Result<Option<i64>> {
         .optional()?)
 }
 
+/// When the last version was saved.
+pub fn last_saved(sql: &Connection) -> Result<Option<i64>> {
+    Ok(sql
+        .prepare_cached("SELECT at FROM applications ORDER BY version DESC LIMIT 1")?
+        .query_row([], |row| row.get(0))
+        .optional()?)
+}
+
 /// The change an undo takes back when none is named, or the one a redo puts back.
 pub fn latest(sql: &Connection, applied: bool) -> Result<Option<ChangeHead>> {
     let rest = if applied {
@@ -715,6 +742,52 @@ fn touching_between(
         })?
         .collect::<Result<_, _>>()?;
     Ok(changes)
+}
+
+/// One time somebody did something to a record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Later {
+    pub change: Id,
+    /// The key it was sent with. An undo that takes later changes with it is several applications, and
+    /// all have the key of the last one here. Nothing for what is older than the keys of every write.
+    pub key: Option<String>,
+}
+
+/// What was done after a version to records that `which` finds in the rows `r`. What the budget did by
+/// itself is left out (R25).
+fn later(sql: &Connection, which: &str, params: impl rusqlite::Params) -> Result<Vec<Later>> {
+    let later = sql
+        .prepare_cached(&format!(
+            "SELECT DISTINCT a.change_id, coalesce(a.idempotency_key, (
+                 SELECT n.idempotency_key FROM applications n
+                 WHERE n.version > a.version AND n.idempotency_key IS NOT NULL
+                 ORDER BY n.version LIMIT 1))
+             FROM application_rows r
+             JOIN applications a ON a.version = r.version
+             JOIN changes c ON c.id = a.change_id
+             WHERE r.version > ?1 AND {which} AND NOT (c.automatic AND a.kind = 'do')"
+        ))?
+        .query_map(params, |row| {
+            Ok(Later {
+                change: row.get(0)?,
+                key: row.get(1)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(later)
+}
+
+/// What somebody did to a record after a version.
+pub fn done_to(sql: &Connection, entity: Entity, id: Id, after: u64) -> Result<Vec<Later>> {
+    let which = "r.entity = ?2 AND r.record_id = ?3";
+    later(sql, which, params![number(after), entity_word(entity)?, id])
+}
+
+/// What somebody did to any transaction of an account after a version.
+pub fn done_in(sql: &Connection, account: Id, after: u64) -> Result<Vec<Later>> {
+    let which = "r.entity = 'transaction' AND ?2 IN (json_extract(r.before, '$.account'),
+         json_extract(r.after, '$.account'))";
+    later(sql, which, params![number(after), account])
 }
 
 pub fn newest_first(sql: &Connection, mut changes: Vec<Id>) -> Result<Vec<ChangeHead>> {

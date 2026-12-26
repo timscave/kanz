@@ -1,4 +1,5 @@
-//! The three routes of a main server, asked by a copy. Each request has a connection of its own, to the
+//! What a copy asks of a main server: the three routes that are for it alone, and the one of each
+//! change. Each request has a connection of its own, to the
 //! very address that was checked. Nothing here follows a redirect or knows a proxy, and there is a limit
 //! on all that is read and on how long it is waited for.
 
@@ -6,15 +7,17 @@ use std::fmt;
 use std::future::Future;
 use std::time::Duration;
 
-use http_body_util::{BodyExt, Empty};
+use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::client::conn::http1;
-use hyper::header::{ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, HOST};
+use hyper::header::{ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE, HOST};
 use hyper::{HeaderMap, Request, StatusCode};
 use hyper_util::rt::TokioIo;
-use kanz_commands::{DATA_FORMAT, Hello};
-use kanz_ops::{Code, Problem};
+use kanz_commands::queue::ToSend;
+use kanz_commands::{DATA_FORMAT, Hello, too_large};
+use kanz_ops::{Code, OPENED, Problem};
 use kanz_store::Last;
+use serde_json::{Map, Value};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -29,6 +32,11 @@ const MAKING: Duration = Duration::from_secs(30);
 const NEXT_PART: Duration = Duration::from_secs(10);
 /// The most that is read of an answer that is neither the file nor the log.
 const SMALL: usize = 64 * 1024;
+/// The most that is read of a refusal of a change.
+const REFUSAL: usize = 1 << 20;
+/// How many bytes of a change get a second more to be sent and to be made. An import can be large, and
+/// the way to the main server slow.
+const EACH_SECOND: usize = 16 * 1024;
 /// The most that is kept of the head of an answer.
 const HEAD: usize = 32 * 1024;
 /// The largest file that is taken, as it is sent.
@@ -44,6 +52,18 @@ pub(crate) enum Trouble {
     /// Nothing that Kanz would say, or nothing at all. What the log and the file are refused for is
     /// this too: hello says what is wrong.
     Silent,
+}
+
+/// What the main server said to a change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Reply {
+    /// It has the change, and the log brings it. What it answered is not looked at (R15).
+    Saved,
+    /// Its version is another one than the change was compared at (R26).
+    Stale,
+    Refused(Box<Problem>),
+    /// Something in it failed. It may do the next time.
+    Fault(Box<Problem>),
 }
 
 /// What a copy says of itself with each request.
@@ -115,12 +135,47 @@ fn trouble(status: StatusCode, body: &[u8]) -> Trouble {
     }
 }
 
+/// What a refusal of a change is (R17). What has to do with the connection, such as another budget or a
+/// machine that is busy, is no refusal: nothing was done, and hello says what it is.
+fn reply(status: StatusCode, body: &[u8]) -> Result<Reply, Trouble> {
+    if status == StatusCode::PAYLOAD_TOO_LARGE {
+        // Whoever says so says it every time, and it would hold up every other change.
+        return Ok(Reply::Refused(Box::new(too_large())));
+    }
+    let problem: Problem = serde_json::from_slice(body).map_err(|_| Trouble::Silent)?;
+    match problem.code {
+        Code::Unauthorized | Code::DiskFull => match trouble(status, body) {
+            // It is known there, and may not do this.
+            Trouble::Silent if status == StatusCode::FORBIDDEN => {
+                Ok(Reply::Refused(Box::new(problem)))
+            }
+            trouble => Err(trouble),
+        },
+        Code::Busy | Code::NoBudget | Code::Replaced | Code::OtherBudget | Code::OtherFormat => {
+            Err(Trouble::Silent)
+        }
+        // Its own key: the main server has the change, in the words of another version of Kanz.
+        Code::KeyReused => Ok(Reply::Saved),
+        Code::Stale => Ok(Reply::Stale),
+        Code::Internal => Ok(Reply::Fault(Box::new(problem))),
+        Code::InvalidInput
+        | Code::NotFound
+        | Code::Ambiguous
+        | Code::Refused
+        | Code::NothingToDo
+        | Code::Differs
+        | Code::NeedsChoice
+        | Code::OverLimit
+        | Code::NotSetUp => Ok(Reply::Refused(Box::new(problem))),
+    }
+}
+
 /// The rest of a body that has to be small.
-async fn small(mut body: Incoming) -> Result<Vec<u8>, Trouble> {
+async fn small(mut body: Incoming, most: usize) -> Result<Vec<u8>, Trouble> {
     let mut whole = Vec::new();
     while let Some(frame) = body.frame().await {
         if let Ok(part) = frame.map_err(|_| Trouble::Silent)?.into_data() {
-            if whole.len() + part.len() > SMALL {
+            if whole.len() + part.len() > most {
                 return Err(Trouble::Silent);
             }
             whole.extend_from_slice(&part);
@@ -134,12 +189,17 @@ impl Client {
         Self { address, token }
     }
 
-    /// Sends a request and gives the answer once its head is there. A refusal is read and told.
-    async fn ask(&self, path: &str, says: &Says, patience: Duration) -> Result<Answer, Trouble> {
-        let request = Request::get(path)
+    /// Sends a request and gives the answer once its head is there.
+    async fn send(
+        &self,
+        request: hyper::http::request::Builder,
+        body: Vec<u8>,
+        says: &Says,
+        patience: Duration,
+    ) -> Result<(StatusCode, Answer), Trouble> {
+        let request = request
             .header(HOST, self.address.host())
             .header(AUTHORIZATION, format!("Bearer {}", self.token))
-            .header(ACCEPT_ENCODING, "gzip")
             .header("kanz-format", DATA_FORMAT);
         let request = match &says.budget {
             Some((budget, replaced)) => request
@@ -148,7 +208,7 @@ impl Client {
             None => request,
         };
         let request = request
-            .body(Empty::<Bytes>::new())
+            .body(Full::new(Bytes::from(body)))
             .map_err(|_| Trouble::Silent)?;
         let stream = within(SILENCE, self.address.connect()).await?;
         let made = http1::Builder::new()
@@ -161,15 +221,60 @@ impl Client {
         let (head, body) = within(patience, sender.send_request(request))
             .await?
             .into_parts();
-        if head.status == StatusCode::OK {
-            return Ok(Answer {
-                head: head.headers,
-                body,
-                connection,
-            });
+        let answer = Answer {
+            head: head.headers,
+            body,
+            connection,
+        };
+        Ok((head.status, answer))
+    }
+
+    /// Asks one of the routes of a copy. A refusal is read and told.
+    async fn ask(&self, path: &str, says: &Says, patience: Duration) -> Result<Answer, Trouble> {
+        let request = Request::get(path).header(ACCEPT_ENCODING, "gzip");
+        let (status, answer) = self.send(request, Vec::new(), says, patience).await?;
+        if status == StatusCode::OK {
+            return Ok(answer);
         }
-        let body = timeout(SILENCE, small(body)).await;
-        Err(trouble(head.status, &body.map_err(|_| Trouble::Silent)??))
+        let body = timeout(SILENCE, small(answer.body, SMALL)).await;
+        Err(trouble(status, &body.map_err(|_| Trouble::Silent)??))
+    }
+
+    /// Sends a change to the route of its operation.
+    pub(crate) async fn change(&self, says: &Says, change: ToSend) -> Result<Reply, Trouble> {
+        let ToSend {
+            operation,
+            body,
+            door,
+            ..
+        } = change;
+        let definition = &operation.definition;
+        let mut body = match body {
+            Value::Object(body) => body,
+            _ => Map::new(),
+        };
+        // What has no place to go is refused like by the main server.
+        let path = match definition.filled(&mut body) {
+            Ok(path) => path,
+            Err(problem) => return Ok(Reply::Refused(Box::new(problem))),
+        };
+        let body = Value::Object(body).to_string().into_bytes();
+        let more = Duration::from_secs((body.len() / EACH_SECOND) as u64);
+        let request = Request::builder()
+            .method(definition.method.word())
+            .uri(path)
+            .header(CONTENT_TYPE, "application/json")
+            .header("kanz-door", door);
+        let (status, answer) = self.send(request, body, says, SILENCE + more).await?;
+        if status == StatusCode::OK {
+            // Kanz says with each answer which file it is of. Something else on the way does not.
+            return match answer.head.contains_key(OPENED) {
+                true => Ok(Reply::Saved),
+                false => Err(Trouble::Silent),
+            };
+        }
+        let body = timeout(SILENCE, small(answer.body, REFUSAL)).await;
+        reply(status, &body.map_err(|_| Trouble::Silent)??)
     }
 
     /// Who the main server is, and whether its history begins with this version.
@@ -177,7 +282,7 @@ impl Client {
         let path = format!("/v1/copy/hello{}", query("version", last));
         let whole = async {
             let answer = self.ask(&path, says, SILENCE).await?;
-            let body = small(answer.body).await?;
+            let body = small(answer.body, SMALL).await?;
             serde_json::from_slice(&body).map_err(|_| Trouble::Silent)
         };
         // All of it has to be there by then, however slowly it comes.
@@ -328,6 +433,82 @@ mod tests {
             assert_eq!(said, Err(expected), "{status} {body:.60}");
             drop(asked);
         }
+    }
+
+    fn change() -> ToSend {
+        ToSend {
+            operation: kanz_commands::operation("edit_transaction").unwrap(),
+            body: serde_json::json!({"transaction": 7, "amount": 48, "idempotency_key": "m/one"}),
+            key: "m/one".to_owned(),
+            door: "mcp".to_owned(),
+            based_on: 849,
+        }
+    }
+
+    /// R17: what is said to a change is a refusal only when the change was looked at.
+    #[tokio::test]
+    async fn each_answer_to_a_change_has_its_meaning() {
+        let refused = |code| Ok(Reply::Refused(Box::new(Problem::new(code, "No."))));
+        let fault = Reply::Fault(Box::new(Problem::new(Code::Internal, "No.")));
+        for (status, code, expected) in [
+            ("409 No", Code::KeyReused, Ok(Reply::Saved)),
+            ("409 No", Code::Stale, Ok(Reply::Stale)),
+            ("409 No", Code::NothingToDo, refused(Code::NothingToDo)),
+            ("409 No", Code::Refused, refused(Code::Refused)),
+            ("404 No", Code::NotFound, refused(Code::NotFound)),
+            ("400 No", Code::InvalidInput, refused(Code::InvalidInput)),
+            ("403 No", Code::Unauthorized, refused(Code::Unauthorized)),
+            ("500 No", Code::Internal, Ok(fault)),
+            ("401 No", Code::Unauthorized, Err(Trouble::Unauthorized)),
+            ("507 Full", Code::DiskFull, Err(Trouble::Full)),
+            // Nothing was done with it, and hello says why.
+            ("503 No", Code::Busy, Err(Trouble::Silent)),
+            ("503 No", Code::NoBudget, Err(Trouble::Silent)),
+            ("409 No", Code::Replaced, Err(Trouble::Silent)),
+            ("409 No", Code::OtherBudget, Err(Trouble::Silent)),
+            ("409 No", Code::OtherFormat, Err(Trouble::Silent)),
+        ] {
+            let (client, _asked) = answers(answer(status, "", &problem(code))).await;
+            let said = client.change(&Says::default(), change()).await;
+            assert_eq!(said, expected, "{status} {code:?}");
+        }
+        // Also in the words of something else on the way.
+        let (client, _asked) = answers(answer("413 No", "", "length limit exceeded")).await;
+        let said = client.change(&Says::default(), change()).await;
+        assert_eq!(said, Ok(Reply::Refused(Box::new(too_large()))));
+        // Something on the way says yes to everything.
+        let opened = "kanz-opened: h-1\r\n";
+        for (more, body, expected) in [
+            (opened, "{}", Ok(Reply::Saved)),
+            ("", "{}", Err(Trouble::Silent)),
+            (
+                "",
+                "<html>Sign in to this network</html>",
+                Err(Trouble::Silent),
+            ),
+        ] {
+            let (client, _asked) = answers(answer("200 OK", more, body)).await;
+            let said = client.change(&Says::default(), change()).await;
+            assert_eq!(said, expected, "{more} {body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_goes_to_the_route_of_its_operation() {
+        let (client, asked) = answers(answer("200 OK", "", "")).await;
+        let _ = client.change(&Says::default(), change()).await;
+        let asked = asked.await.unwrap();
+        assert!(
+            asked.starts_with("PATCH /v1/transactions/7 HTTP/1.1\r\n"),
+            "{asked}"
+        );
+        assert!(asked.contains("\r\nkanz-door: mcp\r\n"), "{asked}");
+        let body = asked.split_once("\r\n\r\n").unwrap().1;
+        let body: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"amount": 48, "idempotency_key": "m/one"})
+        );
     }
 
     /// The token goes to the address that was checked and to no other.

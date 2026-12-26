@@ -308,7 +308,9 @@ fn it_says_how_much_there_is_before_it_goes() {
         accounts,
         changes,
         changed,
+        waiting,
     } = here.contents().unwrap();
+    assert_eq!((waiting.queued, waiting.conflicts), (0, 0));
     assert_eq!(accounts, here.budget().accounts().len());
     // One that was taken back is one change, and was written twice.
     let all: BTreeSet<_> = log(&here, 0).iter().map(|one| one.change.id).collect();

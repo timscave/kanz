@@ -1,6 +1,7 @@
 //! A machine becomes a copy, with a budget on it or without, and stops to be one.
 
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -13,10 +14,9 @@ use crate::cuts::asked_for;
 use crate::pc::{Pc, until};
 
 const ANOTHER: &str = "The budget was replaced by another one in the meantime.";
-const A_COPY: &str = "This computer has a copy of the budget, so nothing was changed.";
 
 /// The code, the message and what to do next.
-fn refusal(answer: &(u16, Value)) -> (&str, &str, &str) {
+pub fn refusal(answer: &(u16, Value)) -> (&str, &str, &str) {
     let (status, problem) = answer;
     assert!(*status >= 400, "{problem}");
     let text = |name: &str| problem[name].as_str().unwrap_or_default();
@@ -60,11 +60,9 @@ fn another_budget_goes_only_when_somebody_says_so_and_is_kept() {
         .map(|one| serde_json::to_string(one).unwrap())
         .collect();
     assert_eq!(old, before);
-    let queue = kept.with_extension("").with_extension("queue.db");
-    let queue = [queue, kept.with_extension("queue.db")]
-        .into_iter()
-        .find(|one| one.is_file())
-        .unwrap_or_else(|| panic!("{:?}", copy.names("backups")));
+    // It is there under the same name. Nothing waited, so there is nothing to say of it.
+    assert_eq!(answer["kept_queue"], Value::Null);
+    let queue = kept.with_extension("queue.db");
     let mode = queue.metadata().unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
     main.assign(1);
@@ -139,31 +137,6 @@ fn a_copy_that_went_its_own_way_is_asked() {
     assert_eq!(whole_after(&kept, 0).unwrap().len(), own.len());
 }
 
-/// R3, R10 and R35: nothing but the log changes a copy, and what changes nothing is answered.
-#[test]
-fn a_copy_is_read_only_and_says_so() {
-    let (main, copy) = (Pc::with_the_sample(), Pc::empty());
-    let _relay = copy.follow(&main);
-    let assign = json!({"category": "Groceries", "add": 5});
-    for (path, body) in [("/v1/assign", &assign), ("/v1/undo", &json!({}))] {
-        let answer = copy.ask("POST", path, body);
-        assert_eq!(
-            refusal(&answer),
-            (
-                "refused",
-                A_COPY,
-                "Make the change on the main server. The copy has it a moment later."
-            )
-        );
-    }
-    let mut dry = assign.clone();
-    dry["dry_run"] = json!(true);
-    let (status, answer) = copy.ask("POST", "/v1/assign", &dry);
-    assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer, main.ask("POST", "/v1/assign", &dry).1);
-    copy.is_like(&main);
-}
-
 /// Step 8, R31 and R32: the main server makes the interest and the daily backups.
 #[test]
 fn a_copy_makes_no_interest_and_no_daily_backup() {
@@ -193,8 +166,9 @@ fn a_copy_makes_no_interest_and_no_daily_backup() {
     assert_eq!(copy.names("backups"), backups);
 }
 
-/// Every change that somebody was told is saved is in the budget that was kept, and every other one
-/// was refused. No write is without an answer.
+/// Every change that somebody was told is saved is in the budget that was kept, or on the main server
+/// when it was made after that. Every other one was refused and is in neither. No write is without an
+/// answer.
 #[test]
 fn a_write_while_it_joins_is_kept_or_refused() {
     let (main, copy) = (Pc::with_the_sample(), Pc::with_another());
@@ -202,47 +176,57 @@ fn a_write_while_it_joins_is_kept_or_refused() {
     let file = main.device_for(relay.address());
     let is_over = AtomicBool::new(false);
     let write = |who: usize| {
-        let (mut saved, mut refused) = (Vec::new(), 0);
+        let (mut saved, mut refused) = (Vec::new(), Vec::new());
         while !is_over.load(Ordering::Relaxed) {
-            let reason = format!("{who} says {}", saved.len());
+            let reason = format!("{who} says {}", saved.len() + refused.len());
             let body = json!({"category": "Groceries", "add": 1, "reason": reason});
             let answer = copy.ask("POST", "/v1/assign", &body);
             if answer.0 == 200 {
-                assert_eq!(refused, 0, "nothing is saved on a copy");
+                assert!(answer.1.get("queued").is_none(), "{}", answer.1);
                 saved.push(reason);
             } else {
                 // Those that waited were made for the budget that is no more (R53).
-                let message = refusal(&answer).1;
-                assert!(message == A_COPY || message == ANOTHER, "{message}");
-                refused += 1;
+                assert_eq!(refusal(&answer).1, ANOTHER);
+                refused.push(reason);
             }
         }
-        assert!(refused > 0);
-        saved
+        (saved, refused)
     };
-    let (saved, answer) = thread::scope(|scope| {
+    let (saved, refused, answer) = thread::scope(|scope| {
         let writers: Vec<_> = (0..4).map(|who| scope.spawn(move || write(who))).collect();
         until("somebody wrote", || copy.version() > 10);
         let answer = copy.connect_with(&file, true);
         thread::sleep(Duration::from_millis(50));
         is_over.store(true, Ordering::Relaxed);
-        let saved = writers.into_iter().flat_map(|one| one.join().unwrap());
-        (saved.collect::<Vec<_>>(), answer)
+        let (mut saved, mut refused) = (Vec::new(), Vec::new());
+        for one in writers {
+            let (its_saved, its_refused) = one.join().unwrap();
+            saved.extend(its_saved);
+            refused.extend(its_refused);
+        }
+        (saved, refused, answer)
     });
     assert_eq!(answer.0, 200, "{}", answer.1);
     copy.is_like(&main);
-    let kept = open_reader(answer.1["kept"].as_str().unwrap().as_ref()).unwrap();
-    let all = "SELECT reason FROM changes WHERE reason IS NOT NULL ORDER BY reason";
-    let mut all = kept.prepare(all).unwrap();
-    let all = all.query_map([], |row| row.get(0)).unwrap();
-    let all: Vec<String> = all.map(Result::unwrap).collect();
+    let reasons = |path: &Path| -> Vec<String> {
+        let sql = open_reader(path).unwrap();
+        let all = "SELECT reason FROM changes WHERE reason LIKE '_ says %'";
+        let mut all = sql.prepare(all).unwrap();
+        let all = all.query_map([], |row| row.get(0)).unwrap();
+        all.map(Result::unwrap).collect()
+    };
+    let kept = reasons(answer.1["kept"].as_str().unwrap().as_ref());
+    let there = reasons(&main.budget());
+    assert!(!kept.is_empty() && !there.is_empty());
+    let mut all: Vec<_> = kept.into_iter().chain(there).collect();
+    all.sort();
     let mut saved = saved;
     saved.sort();
-    assert_eq!(all, saved);
+    assert_eq!(all, saved, "{refused:?}");
 }
 
-/// The same when its own budget is the beginning of the other one: what was saved here is a change that
-/// the main server does not have, so it is asked, or it was too late.
+/// The same when its own budget is the beginning of the other one. What was saved here before is a
+/// change that the main server does not have, so it is asked. One that came after it is made there.
 #[test]
 fn a_write_while_the_same_budget_joins_is_never_lost() {
     let (main, copy) = (Pc::with_another(), Pc::empty());
@@ -252,6 +236,7 @@ fn a_write_while_the_same_budget_joins_is_never_lost() {
     for round in 0..12 {
         copy.ask("DELETE", "/v1/sync/main", &Value::Null);
         main.assign(1);
+        let before = main.version();
         let assign = json!({"category": "Groceries", "add": 1});
         let (wrote, joined) = thread::scope(|scope| {
             let wrote = scope.spawn(|| {
@@ -261,16 +246,18 @@ fn a_write_while_the_same_budget_joins_is_never_lost() {
             let joined = copy.connect_with(&file, false);
             (wrote.join().unwrap(), joined)
         });
-        if wrote.0 == 200 {
+        assert_eq!(wrote.0, 200, "{}", wrote.1);
+        let its_own = wrote.1["version"].as_u64().unwrap();
+        if joined.0 == 200 {
+            assert_eq!(its_own, before + 1, "it is on the main server");
+            assert_eq!(main.version(), its_own);
+            was[1] += 1;
+        } else {
             assert_eq!(refusal(&joined).0, "needs_choice");
-            let its_own = wrote.1["version"].as_u64().unwrap();
             assert_eq!(copy.version(), its_own, "it is here");
             assert_eq!(copy.connect_with(&file, true).0, 200);
+            assert_eq!(main.version(), before);
             was[0] += 1;
-        } else {
-            assert_eq!(refusal(&wrote).1, A_COPY);
-            assert_eq!(joined.0, 200, "{}", joined.1);
-            was[1] += 1;
         }
         copy.gets_all_of(&main);
         copy.is_like(&main);

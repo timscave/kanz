@@ -1,7 +1,7 @@
 //! What every write takes beside its own fields, and what every write answers.
 
-use kanz_core::{Change, Date, Id};
-use kanz_ops::{Effect, Problem};
+use kanz_core::{Change, Date, Id, Month};
+use kanz_ops::{Amount, Effect, Figures, Moved, Problem};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -80,13 +80,62 @@ pub struct NextStep {
     pub change: Id,
 }
 
+// The log keeps the same as an `Effect`, where every record has its number.
+/// What a write did to the balances.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WriteEffect {
+    /// The month these figures are of.
+    pub month: Month,
+    pub ready_to_assign: Figures,
+    /// The categories whose Available changed.
+    pub categories: Vec<WriteMoved>,
+    /// The accounts whose balance changed.
+    pub accounts: Vec<WriteMoved>,
+    /// What to know beside the figures.
+    pub notes: Vec<String>,
+}
+
+/// A category's Available or an account's balance that changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WriteMoved {
+    /// Nothing for one that a queued change adds: the main server gives it its number.
+    pub id: Option<Id>,
+    pub name: String,
+    pub before: Amount,
+    pub after: Amount,
+}
+
+impl From<Effect> for WriteEffect {
+    fn from(effect: Effect) -> Self {
+        let all = |all: Vec<Moved>| all.into_iter().map(WriteMoved::from).collect();
+        Self {
+            month: effect.month,
+            ready_to_assign: effect.ready_to_assign,
+            categories: all(effect.categories),
+            accounts: all(effect.accounts),
+            notes: effect.notes,
+        }
+    }
+}
+
+impl From<Moved> for WriteMoved {
+    fn from(moved: Moved) -> Self {
+        Self {
+            id: Some(moved.id),
+            name: moved.name,
+            before: moved.before,
+            after: moved.after,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct WriteResult {
     /// What it did, in a sentence. History says the same.
     pub did: String,
     /// What is left where it gave and where it took, in a sentence.
     pub leaves: Option<String>,
-    pub effect: Effect,
+    pub effect: WriteEffect,
     /// How to take it back. Nothing for a dry run, or when interest is put back.
     pub undo: Option<NextStep>,
     /// The number of the change in History. Nothing for a dry run.
@@ -94,6 +143,10 @@ pub struct WriteResult {
     /// The version of the budget after it.
     pub version: u64,
     pub dry_run: bool,
+    /// Whether it is kept here and not on the main server yet. Then it has no number, and its figures
+    /// are not in the budget here before it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
     /// The record it made or changed.
     pub record: Option<Id>,
     /// What it did to each record, when it was asked for.

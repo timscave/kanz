@@ -25,6 +25,7 @@ mod log;
 mod made;
 mod numbers;
 mod opener;
+pub mod queue;
 mod register;
 mod registry;
 pub mod sample;
@@ -37,9 +38,9 @@ pub use clock::{Clock, Now};
 pub use commands::{
     Again, Answered, Caller, Closed, Commands, Next, Published, SETTINGS_FILE, Start, Unopened, Who,
 };
-pub use copy::{CopySays, DATA_FORMAT, Hello, LogPart, ROOM, is_possible};
+pub use copy::{CopySays, DATA_FORMAT, Hello, LARGEST_BODY, LogPart, ROOM, is_possible, too_large};
 pub use details::Detail;
-pub use envelope::{Envelope, NextStep, WriteResult};
+pub use envelope::{Envelope, NextStep, WriteEffect, WriteMoved, WriteResult};
 pub use error::problem;
 pub use follow::{Contents, Holds, not_here};
 pub use kanz_ops::Door;

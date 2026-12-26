@@ -552,7 +552,14 @@ A copy whose `kanz.db` is lost or damaged has nothing to serve until it comes ag
 budget gets a 503 with the code `no_budget`, what became of the file, and where a whole one is kept. While an
 `offline.db` is served that one goes on (R4). What belongs to the machine is answered:
 `get_sync`, `connect_main`, letting an app in, cutting one off, `get_status` with the apps, and the
-admin log. So is whoever asks again, with its key, for a change that is in the queue.
+admin log. So is whoever asks again, with its key, for a change that is in the queue. `get_status` has the
+reason in `no_budget`.
+
+**A main server answers the same** once somebody put another file in the place of its `kanz.db`, or removed
+it, while Kanz was running ([why](sync.md#the-files)). There `get_sync` and `connect_main` are refused too.
+The server looks at the file every 2 seconds, also when nobody asks, and puts the last changes into it: that
+is how it knows an older copy of the file ([why](store.md)). The event streams end with `restart`,
+and the page then shows the reason in place of the budget until it can load one.
 
 ## The file and who may connect
 

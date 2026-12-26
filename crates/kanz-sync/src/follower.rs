@@ -213,7 +213,7 @@ pub(crate) struct Follower<S> {
     /// The version and the count of the main server when what came from it did not add up.
     broken: Option<(u64, i64)>,
     /// Whether the budget file here is missing or damaged.
-    is_lost: bool,
+    pub(crate) is_lost: bool,
     /// When a budget last came for one that was lost.
     came_again: Option<Moment>,
     /// Whether the budget came for nothing, for something on this machine. The main server makes the

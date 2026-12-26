@@ -65,6 +65,100 @@ then decides it, the old file gets a second name in `backups/`, and the new one 
 Whoever opens the budget next finishes one that was cut after the decision, and removes the new file
 of one that was cut before. A damaged file is kept as it is, with its `-wal`.
 
+**Whether the file is still the one that was opened** is in `src/place.rs`. `Place::look` compares what the
+disk says with what the store left there.
+
+- **A commit writes to `kanz.db-wal` alone.** Only putting that log into `kanz.db` writes there, and that is
+  done in `Place::puts_in`, after a look. So nothing else has to be let through, and a file that somebody
+  copies there in the middle of a commit is noticed.
+- Two hooks of the connection do this, whoever writes with it and however many writes go together. The
+  commit hook looks, and refuses a commit when the file is not as it was left. The hook of the log comes
+  after each commit. It notes the log, and has it put into the file from 1000 pages on. SQLite does that by
+  itself otherwise, and looks at nothing. While somebody reads, a part of the log stays, and the next
+  commit tries again.
+- **The last changes are put into the file within 2 seconds**, by `Store::puts_the_log_in`. The server calls
+  it with the look that it takes every 2 seconds. A write does not do it, since it would take longer then.
+  SQLite begins the log anew with the next commit after that, and waits for the disk once more for it. So
+  `Store::begins_the_log` does that right away, with a commit that changes nothing. A change waits as often as
+  it did before.
+- `Store::leave` is asked when the file is not as it was left. `close` and dropping the store ask it too. A
+  file that lost its name is let go of, and what was open is kept in `backups/`. A file that was written is
+  read first, to see which budget is in it.
+- When `kanz.db` is a symbolic link, SQLite has the log beside the file it leads to. That name is taken once,
+  when the file is opened. When only the link changes, the old file is whole where it is and keeps its log.
+- Only the disk is asked: a file that is opened beside SQLite and closed ends the locks that SQLite has on
+  it. The log has none, so it may be read here.
+
+**A file that was only touched is opened again**, and nobody is told. A program changed its date, or wrote
+the same budget into it. The same goes when the disk did not answer after Kanz wrote to it itself, so that
+nobody knows how the file was left.
+
+- **It is compared once it is at rest**: nobody wrote to it or to the log for 0.3 seconds. That is waited for
+  2 seconds at most, and then whoever looks next waits again. A connection of its own reads it, which writes
+  nothing. While it reads, the log has a second name, `kanz.db-wal.held-1`: SQLite removes the log beside an
+  empty file as soon as somebody reads that.
+- **The same budget** is the same identity, count and version, the same facts, and a file that adds up.
+  `check` compares the facts with the same function, `differences`. What was last used with each title is no
+  fact: memory remembers a title that an undo took away, and the file does not.
+- **It is opened as a start does it**, by a new connection that puts the log into it. The one from before may
+  remember pages that are somewhere else by now. `Place::touches` counts this. A read or a write that met it
+  is done again: see [`commands.md`](commands.md#a-file-that-somebody-put-there).
+- **An older file of the same budget is another file.** Kanz's log has what that one lacks, so the two
+  together often have the very budget that is open. So the file is also read alone, as if it had no log. Each
+  time the log was put into it, the store notes what it has alone: the identity, the count, and the last
+  version with its stamp. A file that was only touched still has that. A whole budget with less, or another one,
+  was put there by somebody, whatever it was made with: `cp`, `.backup` of SQLite, `kanz backups make`, or a
+  backup of the whole folder. One with more may be the own file, since another program can put a part of the log
+  into it. Then what the two are together decides, and the log stays until that shows another budget.
+- **How the file is after the log was put in is noted only when it has just that**, read alone, and was the same
+  before and after the read. Somebody may write over it right then. The note from before stays otherwise, and
+  the next look compares the file.
+- **A backup from after the last change** has all of the budget too, and Kanz goes on with it. One that was
+  never opened says in its header that it has no log. SQLite cannot change that while the file is open here, so
+  such a file is another one. It has everything, and the next start uses it.
+- **What cannot be told:** a copy of `kanz.db` alone that has the very bytes that the file has now. It lacks
+  only what is in the log, which is what was changed in the last 2 seconds. When it is copied back within
+  them, the budget goes on with these changes. Such a copy of `kanz.db` without its log is no backup:
+  `kanz backups make` makes one.
+
+**What becomes of the log** is decided in one place, `Place::settles_the_log`. SQLite puts a log into whatever
+file it is beside, so it may not stay beside a file that it is not of. And it may have changes that are
+nowhere else, so it is never gone without a word.
+
+| What is known of the file | No log, or no commit in it | Kanz's own log | Somebody else's | It cannot be told |
+|---|---|---|---|---|
+| Gone or another one, and all of the budget is kept | nothing to do | removed | stays | moved, and told |
+| Gone or another one, and the budget could not be kept | nothing to do | moved, and told | stays | moved, and told |
+| Only the link to it changed | nothing to do | stays | stays | stays |
+| Written, with the same budget | opened again | put into the file, which is opened again | nothing is compared: see the next row | nothing is compared: see the last two |
+| Written, with another budget or damaged for certain | nothing to do | moved, and told | stays | moved, and told |
+| Written, and it cannot be read now | stays | stays | stays | stays, and it is looked at again |
+
+- **A log is known by its last commit**: the two numbers that SQLite draws for each log, how many pages it has
+  up to there, and the sum over all of them. Its time and its length say less. A commit that failed half way
+  changes them, and `cp` of an earlier copy may not. A log with the next numbers was begun again by Kanz. The
+  last commit is noted by the hook of the log.
+- **At the start the log is put into `kanz.db` before anything is served.** After a crash it has changes that
+  were answered as saved before. Somebody who reads can keep a part of it there, so what is in it then is
+  noted as Kanz's own too.
+- *Moved* is to `backups/replaced-<day>-<seconds>.db-wal`. When that folder cannot be written to, it is
+  `replaced-<day>.db-wal` beside the budget, a name that SQLite does not look for. When that fails as well the
+  log stays where it is, and that is told.
+- *Cannot be told*: it is no log, or it cannot be read. With one that is no log, or somebody else's, nothing
+  is compared. SQLite would read it by what it remembers of its own. With one that cannot be read, only an
+  older file says by itself that it is another one.
+- *Kept* is compared too. Somebody may write over the file before it loses its name. What is still open is then
+  read without the map, since the file may be shorter now, and it is not told as the budget. It stays in
+  `backups/` all the same, since that file is nowhere else.
+- When Kanz was ended while the log had only its second name, `kanz.db-wal.held-1`, the next start moves it to
+  `backups/` too, and writes that into the admin log.
+- When somebody removed the log, SQLite still has it. Then all of the budget is kept in `backups/`, if it can
+  still be read from there.
+
+**Writes that go together** are in `src/together.rs`: all of them or none, and one within another is a part
+of it. The outermost goes back with `ROLLBACK`. Going back with `RELEASE`, as for one within another, is a
+commit for SQLite. It can be refused, and then SQLite takes the next write for a part of what was given up.
+
 **A budget file is read with `open_reader`, never with a connection of your own.** After a cut in the
 middle of a write SQLite refuses to read it, and `open_reader` takes that write back first:
 [syncing](sync.md#the-files) has every case. A file that takes the place of another one does it with
@@ -168,4 +262,8 @@ and looks for every app and every line after whatever comes next. `tests/files/f
 reads fail there, and the disk full from any write on.
 `tests/formats.rs`: a queue in a format that is made up, what cannot be brought along, and a failure in
 the middle.
+`tests/place.rs`: another file in the place of one that is open, moved there, copied over it and removed,
+also behind a symbolic link and after a write that failed. It goes through every pair of the table, and
+opens what is there afterwards. What happens in the middle of a commit is tried in `src/place.rs`.
+`lifecycles` in `kanz-commands` touches the file at any moment of a random walk.
 `tests/timing.rs`: five years and 30 000 transactions within the time budgets of the plan.

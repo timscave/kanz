@@ -283,11 +283,10 @@ fn here(commands: &Commands, asked: &Asked, waits: bool) -> Result<Here, Problem
     }
     let found = match commands.find(asked) {
         // The budget comes again, and this waits for it like any other that has its turn.
-        Err(problem)
-            if problem.code == Code::Internal && commands.confirmed().has_lost_its_file() =>
-        {
-            None
-        }
+        Err(Problem {
+            code: Code::Internal | Code::NoBudget,
+            ..
+        }) if commands.confirmed().has_lost_its_file() => None,
         found => found?,
     };
     Ok(match found {

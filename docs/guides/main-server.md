@@ -395,6 +395,12 @@ Changes that still waited are not in that file: they are set aside, and `Conflic
 list` shows them. They cannot be sent any more, so make those again that you still want, and take each off
 [the list](#when-both-changed-the-same-thing) with its number, as in `kanz conflicts settle 12 --keep theirs`.
 
+A copy of `kanz.db` alone that you make by hand while Kanz runs is no backup: `kanz backups make` makes one.
+
+**Do not copy a file over `kanz.db` while Kanz runs.** It is not safe: the file can be damaged, and changes can be
+missing. Use `kanz backups restore`, or stop Kanz first. Kanz notices it in most cases. Then it keeps what it had in
+`backups/`, and says what happened and what to do.
+
 ## When the main server is lost
 
 It is broken, stolen or gone for good. One of your other computers takes its place, with the budget as it has

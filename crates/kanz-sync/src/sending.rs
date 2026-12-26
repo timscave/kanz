@@ -592,11 +592,22 @@ impl<S: Server> Follower<S> {
 
     /// A person hears of it when no `offline.db` can be made because of this machine.
     pub(crate) async fn could_be_made(&mut self, made: Result<(), Problem>) {
-        if let Err(problem) = made
-            && matches!(problem.code, Code::DiskFull | Code::Internal)
-        {
+        let Err(problem) = made else {
+            return;
+        };
+        // It can be `kanz.db` that is lost. Without a budget nothing else is told: somebody may still write to
+        // the file. And while the next one is on its way here, that does not begin again.
+        let has_no_budget = problem.code == Code::NoBudget;
+        let may_be_told = match problem.code {
+            Code::DiskFull | Code::Internal => true,
+            Code::NoBudget => !self.is_lost || self.machine.state() != Some(State::Syncing),
+            _ => false,
+        };
+        if may_be_told {
             let event = self.failed_here(&problem).await;
-            self.raise(event).await;
+            if event == Event::Gap || !has_no_budget {
+                self.raise(event).await;
+            }
         }
     }
 

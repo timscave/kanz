@@ -56,6 +56,20 @@ fn comes_again(copy: &Pc, main: &Pc) {
     copy.is_like(main);
 }
 
+/// Has it sync now, and waits for the end of that. The answer comes after 10 seconds at most, and on a busy
+/// computer the budget may still be on its way then.
+fn syncs_now(copy: &Pc) -> Value {
+    let mut sync = copy.sync_now();
+    until("it has synced", || {
+        let is_done = sync["state"] != "syncing";
+        if !is_done {
+            sync = copy.sync();
+        }
+        is_done
+    });
+    sync
+}
+
 /// Also when no change comes. The changes that the log brought before are in `kanz.db-wal`, which is
 /// whole, so what is asked of the file most may still be read.
 #[test]
@@ -150,7 +164,7 @@ fn a_file_that_is_damaged_again_and_again_waits_for_a_person() {
         assert_eq!(asked_for(&relay, FILE), files);
 
         // One for each time that somebody asks.
-        assert_eq!(copy.sync_now()["state"], "connected");
+        assert_eq!(syncs_now(&copy)["state"], "connected");
         files += 1;
         assert_eq!(asked_for(&relay, FILE), files);
         copy.is_like(&main);
@@ -180,7 +194,7 @@ fn sync_now_gets_a_budget_that_was_damaged_just_now() {
     let relay = copy.follow(&main);
     for files in 2..=4 {
         spoil(&copy.budget());
-        let sync = copy.sync_now();
+        let sync = syncs_now(&copy);
         assert_eq!(sync["state"], "connected", "{sync}");
         assert!(can_be_read(&copy.budget()).unwrap());
         assert_eq!(asked_for(&relay, FILE), files);
@@ -240,12 +254,28 @@ fn a_change_that_does_not_fit_what_came_is_the_fault_of_the_main_server() {
     copy.adds_up();
 }
 
-/// There is no other one to get. It says what is wrong, and keeps what it has.
+/// There is no other one to get. It says what is wrong, and keeps what it has. The disk does not say
+/// that anybody wrote there.
 #[test]
 fn a_main_server_with_a_damaged_file_says_so() {
-    let main = Pc::with_the_sample();
-    spoil(&main.budget());
-    let (status, answer) = main.ask("GET", "/v1/sync", &Value::Null);
+    let damaged = |wait| {
+        let main = Pc::with_the_sample();
+        std::thread::sleep(Duration::from_millis(wait));
+        let written = std::fs::metadata(main.budget()).unwrap();
+        spoil(&main.budget());
+        let file = std::fs::File::options().write(true).open(main.budget());
+        file.unwrap()
+            .set_modified(written.modified().unwrap())
+            .unwrap();
+        let answer = main.ask("GET", "/v1/sync", &Value::Null);
+        (main, answer)
+    };
+    // Kanz looks at the disk as it starts and every 2 seconds. When that comes in between, it is somebody who
+    // wrote there. So each try is at another time.
+    let (main, (status, answer)) = (1..=5)
+        .map(|tries| damaged(500 + 200 * tries))
+        .find(|(_, (status, _))| *status != 503)
+        .unwrap();
     assert_eq!((status, &answer["code"]), (500, &json!("internal")));
     let message = answer["message"].as_str().unwrap();
     assert!(message.contains("malformed"), "{message}");

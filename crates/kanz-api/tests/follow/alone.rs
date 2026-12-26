@@ -2,12 +2,14 @@
 //! `offline.db`, and all of it is on the main server later (R1, R2, R12, R13, R20, R31, R46 to R51).
 
 use std::collections::BTreeSet;
+use std::fs;
 use std::io::Write;
 use std::net::TcpStream;
+use std::path::Path;
 use std::sync::Barrier;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use kanz_relay::{Does, Relay, Rule};
 use kanz_store::{Numbers, REAL_NUMBERS_END};
@@ -682,6 +684,196 @@ fn a_damaged_budget_under_an_offline_file_comes_again() {
     assert!(kanz_store::can_be_read(&copy.budget()).unwrap());
     assert_eq!(asked_for(&relay, "/v1/copy/file"), 2);
     assert_eq!(assigned(&main), before + 10);
+}
+
+/// Somebody does something to `offline.db`, or removes it. Nothing is only in it, so it is made again: when somebody
+/// makes a change, and also when nobody asks for anything. Nothing of it is kept.
+#[test]
+fn a_file_that_somebody_did_something_to_is_made_again() {
+    type Does = fn(&Path, &Path);
+    let ways: [(&str, Does); 4] = [
+        ("removed", |offline, _| fs::remove_file(offline).unwrap()),
+        ("moved", |offline, other| {
+            let copy = other.with_file_name("a copy of other.db");
+            fs::copy(other, &copy).unwrap();
+            fs::rename(copy, offline).unwrap();
+        }),
+        ("copied", |offline, other| {
+            fs::copy(other, offline).unwrap();
+        }),
+        ("touched", |offline, _| {
+            let file = fs::File::options().write(true).open(offline).unwrap();
+            file.set_modified(SystemTime::now()).unwrap();
+        }),
+    ];
+    let (main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    let mut all = assigned(&copy) + 5;
+    queues(&copy, "POST", ASSIGN, &with_key(5, "before"));
+    let (offline, other) = (copy.file("offline.db"), copy.file("other.db"));
+    kanz_store::copy_file(&copy.budget(), &other).unwrap();
+    let backups = copy.names("backups");
+    for (how, does) in ways {
+        for changes in [true, false] {
+            let opened = copy.opened();
+            does(&offline, &other);
+            if changes {
+                all += 1;
+                let add = json!({"category": "Groceries", "add": 1});
+                assert_eq!(copy.ask("POST", ASSIGN, &add).1["queued"], true, "{how}");
+            }
+            until(how, || copy.opened() != opened);
+            assert_eq!(assigned(&copy), all, "{how}, {changes}");
+            assert_eq!(copy.state(), "offline", "{how}, {changes}");
+            assert!(kanz_store::can_be_read(&offline).unwrap(), "{how}");
+        }
+    }
+    assert_eq!(copy.names("backups"), backups);
+    is_in_sync(&main, &copy, &relay);
+    assert_eq!(assigned(&main), all);
+}
+
+/// Somebody touches or removes `offline.db` again and again while two others make changes, with a key and without. Each
+/// that was answered as queued is on the main server once, and none that was refused.
+#[test]
+fn no_change_is_doubled_while_the_file_is_made_again_and_again() {
+    let (main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    let before = assigned(&copy);
+    queues(&copy, "POST", ASSIGN, &with_key(1, "before"));
+    let offline = copy.file("offline.db");
+    let is_over = AtomicBool::new(false);
+    let queued = AtomicI64::new(0);
+    let made: i64 = thread::scope(|scope| {
+        let disturbs = scope.spawn(|| {
+            let mut times = 0;
+            while !is_over.load(Ordering::Relaxed) {
+                let before = queued.load(Ordering::Relaxed);
+                times += 1;
+                if times % 4 == 0 {
+                    let _ = fs::remove_file(&offline);
+                } else if let Ok(file) = fs::File::options().write(true).open(&offline) {
+                    let _ = file.set_modified(SystemTime::now());
+                }
+                thread::sleep(Duration::from_millis(60));
+                // Every other time at any moment, and otherwise after a change got through. A slow computer needs
+                // longer than that to make the file again.
+                while times % 2 == 0
+                    && queued.load(Ordering::Relaxed) == before
+                    && !is_over.load(Ordering::Relaxed)
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+        });
+        let writes = [true, false].map(|has_a_key| {
+            let (copy, queued) = (&copy, &queued);
+            scope.spawn(move || {
+                let (mut made, begun) = (0, Instant::now());
+                for number in 0.. {
+                    if made == 12 || begun.elapsed() > Duration::from_secs(60) {
+                        break;
+                    }
+                    let body = match has_a_key {
+                        true => with_key(1, &format!("one of {number}")),
+                        false => json!({"category": "Groceries", "add": 1}),
+                    };
+                    let (status, answer) = copy.ask("POST", ASSIGN, &body);
+                    assert!(status != 200 || answer["queued"] == true, "{answer}");
+                    made += i64::from(status == 200);
+                    queued.fetch_add(i64::from(status == 200), Ordering::Relaxed);
+                    thread::sleep(Duration::from_millis(20));
+                }
+                made
+            })
+        });
+        // Whatever fails, the other one ends.
+        let made = writes.map(|writes| writes.join());
+        is_over.store(true, Ordering::Relaxed);
+        disturbs.join().unwrap();
+        made.into_iter().map(Result::unwrap).sum()
+    });
+    assert!(made > 10, "{made}");
+    is_in_sync(&main, &copy, &relay);
+    assert_eq!(assigned(&main), before + 1 + made);
+}
+
+/// With `kanz.db` lost the `offline.db` is the last whole budget. It is not thrown away because somebody touched it.
+#[test]
+fn the_last_whole_budget_goes_on_after_a_touch() {
+    let (main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    let before = assigned(&copy);
+    queues(&copy, "POST", ASSIGN, &with_key(5, "before"));
+    let opened = copy.opened();
+    spoil_all(&copy, "kanz.db");
+    for round in 1..=2 {
+        let file = fs::File::options()
+            .write(true)
+            .open(copy.file("offline.db"));
+        file.unwrap().set_modified(SystemTime::now()).unwrap();
+        // Longer than until somebody looks at it by itself.
+        thread::sleep(Duration::from_secs(3));
+        assert_eq!(assigned(&copy), before + 4 + round, "{round}");
+        queues(
+            &copy,
+            "POST",
+            ASSIGN,
+            &json!({"category": "Groceries", "add": 1}),
+        );
+        assert_eq!(copy.opened(), opened, "{round}");
+    }
+    let is_kept = |name: &String| name.starts_with("offline-");
+    assert!(!copy.names(".").iter().any(is_kept));
+    is_in_sync(&main, &copy, &relay);
+    assert_eq!(assigned(&main), before + 7);
+}
+
+/// Somebody puts another file in the place of `kanz.db` while an `offline.db` is served. Everybody goes on with that
+/// one. The budget comes again with the main server, and what was put there is kept.
+#[test]
+fn another_file_under_an_offline_file_loses_nothing() {
+    type Puts = fn(&Path, &Path);
+    let ways: [(&str, Puts); 3] = [
+        ("moved", |older, budget| fs::rename(older, budget).unwrap()),
+        ("copied", |older, budget| {
+            fs::copy(older, budget).unwrap();
+        }),
+        ("removed", |_, budget| fs::remove_file(budget).unwrap()),
+    ];
+    for (how, puts) in ways {
+        let (main, copy, relay) = two();
+        let older = copy.file("older.db");
+        kanz_store::copy_file(&copy.budget(), &older).unwrap();
+        let content = fs::read(&older).unwrap();
+        main.assign(1);
+        copy.gets_all_of(&main);
+        copy.has_put_them_in();
+        goes_away(&copy, &relay);
+        let before = assigned(&copy);
+        let queued = queues(&copy, "POST", ASSIGN, &with_key(5, "before"));
+        puts(&older, &copy.budget());
+        // Longer than until somebody looks at it by itself.
+        thread::sleep(Duration::from_secs(3));
+        let add = json!({"category": "Groceries", "add": 2});
+        queues(&copy, "POST", ASSIGN, &add);
+        let again = copy.ask("POST", ASSIGN, &with_key(5, "before"));
+        assert_eq!(again, (200, queued), "{how}");
+        assert_eq!(assigned(&copy), before + 7, "{how}");
+        assert_eq!(
+            copy.state(),
+            "offline",
+            "{how}: no person has to do anything"
+        );
+        is_in_sync(&main, &copy, &relay);
+        assert_eq!(assigned(&main), before + 7, "{how}");
+        let kept = copy.names("backups");
+        let kept = kept.iter().map(|name| copy.file("backups").join(name));
+        let has_it = kept
+            .filter(|path| fs::read(path).unwrap() == content)
+            .count();
+        assert_eq!(has_it, usize::from(how != "removed"), "{how}");
+    }
 }
 
 /// A main server that says nothing at a start holds nobody up: not who reads, and not who makes a change. The

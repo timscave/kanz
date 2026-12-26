@@ -50,7 +50,8 @@ impl Commands {
         self.needs_a_budget()?;
         backups::make(self, Who::Owner, true)?;
         step("the copy is backed up");
-        let mut store = held(&self.store);
+        // Another file may have come there meanwhile. That one takes over nothing.
+        let mut store = self.opened()?;
         let at = self.clock().now().at;
         let machine = held(&self.machine);
         let taken = machine.take_over(&mut store, above, at, did);
@@ -78,6 +79,8 @@ impl Commands {
     /// What the answer of that machine means.
     pub fn old_main_said(&self, told: &ToTell, hello: &Hello) -> Result<Heard, Problem> {
         let mut store = held(&self.store);
+        // Only a higher count is written to `kanz.db`. What else it says is heard without a budget too.
+        let there = self.is_in_place(&mut store);
         let machine = held(&self.machine);
         let is_asked = machine.old_main().map_err(problem)?.as_ref() == Some(&told.old);
         let now = machine.standing().map_err(problem)?;
@@ -113,6 +116,7 @@ impl Commands {
         if knew != Some(false) || told.old.name.as_ref() != Some(&hello.name) {
             return Ok(Heard::Two);
         }
+        there?;
         let at = self.clock().now().at;
         let did = "Stayed the main server: a backup was restored on the old one";
         let raised = machine.raise(&mut store, hello.replaced, at, did);
@@ -123,7 +127,7 @@ impl Commands {
     /// A person said that this one stays where [`Heard::Two`] are. The count goes above both, so that the
     /// other one stops once it hears of it. False when there is nothing to go above.
     pub fn stays_the_main_server(&self, other: &Hello) -> Result<bool, Problem> {
-        let mut store = held(&self.store);
+        let mut store = self.opened()?;
         let machine = held(&self.machine);
         let now = machine.standing().map_err(problem)?;
         let is_its_budget = now.budget.as_ref() == Some(&other.budget);

@@ -125,7 +125,7 @@ impl Commands {
         if budget != self.identity() {
             return Ok(());
         }
-        let mut store = says.joins.then(|| held(&self.store));
+        let mut store = says.joins.then(|| self.opened()).transpose()?;
         let machine = held(&self.machine);
         let before = machine.standing().map_err(problem)?;
         if count <= before.count() || !is_possible(count, before.replaced) {
@@ -211,7 +211,7 @@ impl Commands {
     pub fn hello<'a>(
         &self,
         says: &CopySays,
-        had: impl IntoIterator<Item = &'a Last>,
+        had: impl IntoIterator<Item = &'a Last> + Clone,
         told: impl FnOnce(),
     ) -> Result<Hello, Problem> {
         self.hear(says, told)?;
@@ -222,7 +222,7 @@ impl Commands {
         let standing = self.standing()?;
         // Nobody can have the version of an `offline.db`.
         let (version, known) = self.confirmed().reading(|reading| {
-            let known = has_all(reading.sql, had)?;
+            let known = has_all(reading.sql, had.clone())?;
             Ok((reading.context.budget.version, known))
         })?;
         let now = self.clock().now();
@@ -246,11 +246,11 @@ impl Commands {
     /// `name` is the name of the machine that follows, where it said it.
     pub fn may_follow<'a>(
         &self,
-        had: impl IntoIterator<Item = &'a Last>,
+        had: impl IntoIterator<Item = &'a Last> + Clone,
         name: Option<&str>,
     ) -> Result<(), Problem> {
         self.is_main_server()?;
-        if !self.reading(|reading| has_all(reading.sql, had))? {
+        if !self.reading(|reading| has_all(reading.sql, had.clone()))? {
             return Err(replaced());
         }
         if let Some(name) = name {
@@ -276,7 +276,7 @@ impl Commands {
     pub fn file_to_send(&self) -> Result<ToSend, Problem> {
         self.is_main_server()?;
         let _alone = held(&self.sending);
-        to_send(self.path()).map_err(problem)
+        self.read_in_place(|| to_send(self.path()).map_err(problem))
     }
 }
 

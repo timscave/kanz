@@ -59,8 +59,12 @@ impl Commands {
     /// read, as far as anybody noticed, and nothing on a main server.
     pub fn lost(&self) -> Result<Option<Lost>, Problem> {
         let confirmed = self.confirmed();
-        let is_here = confirmed.has_a_budget() && !confirmed.is_damaged();
-        if is_here || !confirmed.is_copy() {
+        if !confirmed.is_copy() {
+            return Ok(None);
+        }
+        // Under an `offline.db` nobody reads it, so something may have happened to it that nobody came upon yet.
+        let is_here = confirmed.needs_a_budget().is_ok() && !confirmed.is_damaged();
+        if is_here {
             return Ok(None);
         }
         let waiting = held(&self.machine).how_many_wait().map_err(problem)?;

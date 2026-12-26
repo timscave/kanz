@@ -378,14 +378,14 @@ impl Commands {
         &self,
         run: impl FnOnce(&Self, &mut Store, Vec<QueueRow>) -> Result<T, Problem>,
     ) -> Result<T, Problem> {
-        let mut store = held(&self.store);
+        let mut store = self.opened()?;
         let aside = || held(&self.machine).aside().map_err(problem);
         if let Some(offline) = &self.offline
             && !self.is_as_it_would_be_now(offline, &store, &aside()?)?
         {
             drop(store);
             let confirmed = &offline.confirmed;
-            let mut store = held(&confirmed.store);
+            let mut store = confirmed.opened()?;
             let aside = aside()?;
             return run(confirmed, &mut store, aside);
         }

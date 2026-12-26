@@ -196,7 +196,8 @@ impl Commands {
         let Some(offline) = &self.offline else {
             return Ok(false);
         };
-        if self.is_behind() || self.is_damaged() {
+        // Somebody may have done something to the file. That is looked at first, and may be no matter.
+        if self.needs_a_budget().is_err() || self.is_behind() || self.is_damaged() {
             return Ok(true);
         }
         let aside = held(&self.machine).aside().map_err(problem)?;
@@ -215,7 +216,7 @@ impl Commands {
         store: &Store,
         aside: &[QueueRow],
     ) -> Result<bool, Problem> {
-        if self.is_behind() || offline.made_from != offline.confirmed.budget().version {
+        if self.is_behind() || offline.made_from != offline.confirmed.last_version() {
             return Ok(false);
         }
         for row in aside {
@@ -248,11 +249,15 @@ impl Commands {
     pub(crate) fn in_kanz_db<T>(
         &self,
         store: &Store,
-        read: impl FnOnce(&Connection) -> Result<T, Problem>,
+        read: impl Fn(&Connection) -> Result<T, Problem>,
     ) -> Result<T, Problem> {
         match &self.offline {
             Some(offline) => offline.confirmed.reading(|reading| read(reading.sql)),
-            None => read(store.connection()),
+            // Without a budget there is nothing in the store, or something that is not to be read.
+            None => match self.missing() {
+                Some(why) => Err(why),
+                None => read(store.connection()),
+            },
         }
     }
 
@@ -271,8 +276,12 @@ impl Commands {
     }
 
     /// Whether something waits for the main server, so that the budget to be shown is an `offline.db`.
+    /// That is so as well when the budget here is lost, and whoever tries to make one of it hears of that. A copy
+    /// that never had a budget has nothing to show.
     pub fn has_what_waits(&self) -> Result<bool, Problem> {
-        if !self.is_copy() || !self.confirmed().has_a_budget() {
+        let confirmed = self.confirmed();
+        let had_a_budget = confirmed.has_a_budget() || confirmed.is_known_to_be_damaged();
+        if !self.is_copy() || !had_a_budget {
             return Ok(false);
         }
         let waiting = held(&self.machine).how_many_wait().map_err(problem)?;
@@ -286,11 +295,11 @@ impl Commands {
     }
 
     fn make_offline(self: &Arc<Self>) -> Result<Self, Problem> {
-        self.needs_a_budget()?;
         // The log writes nothing meanwhile, and nobody joins or leaves.
-        let store = held(&self.store);
+        let mut store = self.opened()?;
         let first = held(&self.machine).next_numbers().map_err(problem)?;
-        let copy = store.go_offline(first).map_err(problem)?;
+        // Somebody may write over the file while it is copied.
+        let copy = self.steadily(&mut store, |store| store.go_offline(first).map_err(problem))?;
         let offline = Offline {
             confirmed: Arc::clone(self),
             made_from: store.budget().version,
@@ -711,7 +720,7 @@ impl Commands {
             version = made_from.unwrap_or(version);
         }
         if let Some(offline) = &self.offline {
-            is_a_version(Some(version), offline.confirmed.budget().version)?;
+            is_a_version(Some(version), offline.confirmed.last_version())?;
         }
         Ok(Some(version))
     }

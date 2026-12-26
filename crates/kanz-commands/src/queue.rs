@@ -3,6 +3,7 @@
 //! what came of that.
 
 use std::collections::BTreeSet;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
@@ -231,6 +232,9 @@ pub fn is_of_the_machine(problem: &Problem) -> bool {
     )
 }
 
+/// A row that is not in the queue yet, and what goes to the main server of it.
+type Prepared = (Queued, Box<ToSend>);
+
 /// What a row asks, when this version of Kanz can read it. It has the numbers of the file that it was made
 /// on: see [`Commands::asks`].
 pub(crate) fn asks(row: &QueueRow) -> Option<(&'static Operation, Value)> {
@@ -251,9 +255,18 @@ impl Commands {
         let mut input = asked.input.clone();
         let envelope = Envelope::take(&mut input)?;
         if envelope.key().is_some() {
-            let store = self.turn_of(asked.caller.who)?;
+            let mut store = self.turn_of(asked.caller.who)?;
             let wanted = Wanted::new(asked.operation, &input);
-            if let Some(before) = self.before(&store, &envelope, &wanted, false)? {
+            let looks = |store: &Store| self.before(store, &envelope, &wanted, false);
+            // The queue knows the change without a budget too, and `kanz.db` without the `offline.db`.
+            let before = match self.is_in_place(&mut store) {
+                Err(_) if self.is_offline() || !self.has_a_budget() => looks(&store),
+                there => there.and_then(|()| match self.steadily(&mut store, looks) {
+                    Err(_) if self.is_offline() || !self.has_a_budget() => looks(&store),
+                    before => before,
+                }),
+            };
+            if let Some(before) = before? {
                 return Ok(Some(before.into()));
             }
         }
@@ -291,40 +304,17 @@ impl Commands {
         main: Option<&Main>,
     ) -> Result<Option<Begun>, Problem> {
         let mut input = asked.input.clone();
-        let mut envelope = Envelope::take(&mut input)?;
+        let envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, asked.caller.who)?;
-        let wanted = Wanted::new(asked.operation, &input);
-        let store = self.store_for(asked.caller.who)?;
-        if let Some(before) = self.before(&store, &envelope, &wanted, true)? {
-            return Ok(Some(Begun::Found(before.into())));
-        }
-        if asked.caller.who.is_a_device() {
-            return Err(no_main_server());
-        }
-        if self.role() != Role::Copy || !self.still_follows(main)? {
-            return Ok(None);
-        }
-        self.is_for_this(&asked.history)?;
-        let request = wanted.request;
-        let (input, of_others) = self.as_it_is_here(asked.operation, input, &mut envelope)?;
-        let version = store.budget().version;
-        is_a_version(envelope.based_on, version)?;
-        let key = self.key_of(&envelope);
-        let write = Write {
-            operation: asked.operation,
-            request,
-            key,
-            envelope,
-            caller: asked.caller,
-            now: self.clock().now(),
-            made: self.made_here(&store, main.map(|main| main.day))?,
-            is_counted: false,
-            names_it: true,
-            had: Given::default(),
-            of_others,
+        let mut store = self.store_for(asked.caller.who)?;
+        let row = self.steadily(&mut store, |store| {
+            self.to_queue(store, asked, &envelope, &input, main)
+        })?;
+        let (row, sends) = match row {
+            ControlFlow::Break(found) => return Ok(found.map(Begun::Found)),
+            ControlFlow::Continue(row) => row,
         };
-        let worked = self.work_out(&store, version, &write, input)?;
-        let row = self.row_of(&write, &worked, version)?;
+        // Nothing asks for this again, whatever becomes of the budget file.
         let machine = held(&self.machine);
         let id = match state {
             RowState::Sent => machine.queue_as_sent(&row),
@@ -332,22 +322,65 @@ impl Commands {
         };
         let id = id.map_err(not_queued)?;
         self.has_a_queue.store(true, Ordering::Release);
-        Ok(Some(Begun::Sends(
-            id,
-            Box::new(ToSend {
-                operation: asked.operation,
-                body: body(
-                    worked.exact,
-                    &row.key,
-                    row.reason.as_deref(),
-                    version,
-                    write.made,
-                ),
-                key: row.key,
-                door: row.door,
-                based_on: version,
-            }),
-        )))
+        Ok(Some(Begun::Sends(id, sends)))
+    }
+
+    /// The row that a write gets in the queue, and what goes to the main server of it. Or what there is to say of
+    /// it without one.
+    fn to_queue(
+        &self,
+        store: &Store,
+        asked: &Asked,
+        envelope: &Envelope,
+        input: &Value,
+        main: Option<&Main>,
+    ) -> Result<ControlFlow<Option<Found>, Prepared>, Problem> {
+        let wanted = Wanted::new(asked.operation, input);
+        if let Some(before) = self.before(store, envelope, &wanted, true)? {
+            return Ok(ControlFlow::Break(Some(before.into())));
+        }
+        if asked.caller.who.is_a_device() {
+            return Err(no_main_server());
+        }
+        if self.role() != Role::Copy || !self.still_follows(main)? {
+            return Ok(ControlFlow::Break(None));
+        }
+        self.is_for_this(&asked.history)?;
+        let request = wanted.request;
+        let mut envelope = envelope.clone();
+        let (input, of_others) =
+            self.as_it_is_here(asked.operation, input.clone(), &mut envelope)?;
+        let version = store.budget().version;
+        is_a_version(envelope.based_on, version)?;
+        let write = Write {
+            operation: asked.operation,
+            request,
+            key: self.key_of(&envelope),
+            envelope,
+            caller: asked.caller,
+            now: self.clock().now(),
+            made: self.made_here(store, main.map(|main| main.day))?,
+            is_counted: false,
+            names_it: true,
+            had: Given::default(),
+            of_others,
+        };
+        let worked = self.work_out(store, version, &write, input)?;
+        let row = self.row_of(&write, &worked, version)?;
+        let sends = Box::new(ToSend {
+            operation: asked.operation,
+            body: body(
+                worked.exact,
+                &row.key,
+                row.reason.as_deref(),
+                version,
+                write.made,
+            ),
+            key: row.key.clone(),
+            door: row.door.clone(),
+            based_on: version,
+        });
+        Ok(ControlFlow::Continue((row, sends)))
     }
 
     /// What the queue keeps of a write. `based_on` is the version of `kanz.db` that others are compared
@@ -439,31 +472,24 @@ impl Commands {
         asked: Option<&Asked>,
         main: Option<&Main>,
     ) -> Result<Next, Problem> {
-        let mut store = match asked {
-            Some(asked) => self.store_for(asked.caller.who)?,
-            None => self.store_for(Who::Owner)?,
-        };
+        let who = asked.map_or(Who::Owner, |asked| asked.caller.who);
+        let mut store = self.store_for(who)?;
         if !self.still_follows(main)? {
             return Ok(Next::Another);
         }
         let Some(row) = held(&self.machine).queued(id).map_err(problem)? else {
             return Ok(Next::Over);
         };
-        if !row.state.waits() || self.is_here(&store, &row)? {
+        if !row.state.waits() {
             return Ok(Next::Over);
         }
-        let version = store.budget().version;
-        // R21: what was made on an `offline.db` is sent with the numbers that it has by now.
-        let Some((operation, input)) = self.asks(&row)? else {
-            self.cannot_be_read(&store, &row)?;
+        let day = main.map(|main| main.day);
+        let asks = self.steadily(&mut store, |store| self.asks_here(store, &row, day))?;
+        let Some((operation, input, made)) = asks else {
             return Ok(Next::Over);
         };
-        let made = Made {
-            at: Some(row.made_at),
-            on: row.made_on,
-        };
-        let made = self.made_there(&store, made, main.map(|main| main.day))?;
-        let today = main.map_or(self.clock().now().today, |main| main.day.today);
+        let version = store.budget().version;
+        let today = day.map_or(self.clock().now().today, |day| day.today);
         if let Some(asked) = asked {
             if row.did.based_on != version {
                 self.as_it_is_made_on(&mut store, made, today, |store| {
@@ -481,6 +507,28 @@ impl Commands {
             door: row.door,
             based_on: version,
         })))
+    }
+
+    /// What a row that waits asks for, and when it counts as made where it is `day`. Nothing when it is over.
+    fn asks_here(
+        &self,
+        store: &Store,
+        row: &QueueRow,
+        day: Option<ThatDay>,
+    ) -> Result<Option<(&'static Operation, Value, Made)>, Problem> {
+        if self.is_here(store, row)? {
+            return Ok(None);
+        }
+        // R21: what was made on an `offline.db` is sent with the numbers that it has by now.
+        let Some((operation, input)) = self.asks(row)? else {
+            self.cannot_be_read(store, row)?;
+            return Ok(None);
+        };
+        let made = Made {
+            at: Some(row.made_at),
+            on: row.made_on,
+        };
+        Ok(Some((operation, input, self.made_there(store, made, day)?)))
     }
 
     /// Whether `kanz.db` has the change of a row. Then the row is over (R14).
@@ -616,7 +664,7 @@ impl Commands {
     ) -> Result<bool, Problem> {
         let write = self.write_of(row, operation, made);
         let compared = self.as_it_is_made_on(store, made, today, |store| {
-            self.compare(store, row, &write, input, &Tried::default())
+            self.compare(store, row, &write, input.clone(), &Tried::default())
         })?;
         self.decide(row.id, compared, store.budget().version)
     }
@@ -624,6 +672,8 @@ impl Commands {
     /// Writes down what became of a change that nobody waits for, and answers whether it is to be made.
     /// `version` is that of `kanz.db`, on which it was decided.
     pub(crate) fn decide(&self, id: Id, compared: Compared, version: u64) -> Result<bool, Problem> {
+        // Nothing is noted of what was read from another file.
+        self.confirmed().was_in_place()?;
         let at = self.clock().now().at;
         match compared {
             Compared::Fits(_) => return Ok(true),
@@ -650,7 +700,7 @@ impl Commands {
             // What it is about can still be made, so it goes on waiting like that one.
             TakesBack::NothingYet if self.is_offline() => Ok(()),
             TakesBack::Nothing => {
-                let version = self.confirmed().budget().version;
+                let version = self.confirmed().last_version();
                 self.decide(row.id, Compared::NothingToDo, version)?;
                 Ok(())
             }
@@ -731,9 +781,15 @@ impl Commands {
     /// waits, or when the budget here cannot say it. `has_all` is whether that has everything that the
     /// main server has.
     pub fn answer(&self, id: Id, patch: bool, has_all: bool) -> Result<Option<Answered>, Problem> {
-        let store = held(&self.store);
+        let mut store = held(&self.store);
+        let is_in_place = self.is_in_place(&mut store);
         let row = held(&self.machine).queued(id).map_err(problem)?;
         let row = row.ok_or_else(is_gone)?;
+        match is_in_place {
+            // The budget comes again. The queue knows of the change all the same.
+            Err(why) if !self.is_copy() => return Err(why),
+            _ => {}
+        }
         Ok(match self.became(&store, &row, patch, has_all)? {
             Before::Done(answer) => Some(*answer),
             Before::Waits(_) => None,
@@ -776,7 +832,7 @@ impl Commands {
         // Somebody put an older file here. The log brings the change again, unless a backup took it away
         // there too, and only a copy that has everything can tell the one from the other.
         let version = match self.is_offline() {
-            true => self.confirmed().budget().version,
+            true => self.confirmed().last_version(),
             false => store.budget().version,
         };
         let is_behind = row.version > Some(version);
@@ -868,7 +924,8 @@ impl Commands {
         if self.role() != Role::Main || !self.has_a_budget() {
             return Ok(());
         }
-        self.make_all(&mut held(&self.store))
+        let mut store = self.opened()?;
+        self.make_all(&mut store)
     }
 
     /// The same for one who has the store: in the order of the queue and with the keys that the changes
@@ -904,22 +961,15 @@ impl Commands {
 
     /// Makes one change that waits on this main server, or says what became of it.
     fn make_what_waited(&self, store: &mut Store, row: &QueueRow) -> Result<(), Problem> {
-        if self.is_here(store, row)? {
-            return Ok(());
-        }
-        let Some((operation, input)) = self.asks(row)? else {
-            return self.cannot_be_read(store, row);
-        };
         let now = self.clock().now();
-        let made = Made {
-            at: Some(row.made_at),
-            on: row.made_on,
-        };
-        let today = ThatDay {
+        let day = ThatDay {
             at: now.at,
             today: now.today,
         };
-        let made = self.made_there(store, made, Some(today))?;
+        let asks = self.steadily(store, |store| self.asks_here(store, row, Some(day)))?;
+        let Some((operation, input, made)) = asks else {
+            return Ok(());
+        };
         if !self.still_fits(store, row, operation, (made, now.today), input.clone())? {
             return Ok(());
         }

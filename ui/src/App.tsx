@@ -3,6 +3,7 @@ import { RouterProvider } from "react-router";
 import { FrameContext } from "./frame/FrameData";
 import { Notice } from "./parts/Notice";
 import { FirstRun } from "./screens/first-run/FirstRun";
+import { NoBudget } from "./screens/no-budget/NoBudget";
 import { useSettings } from "./store";
 import { StoreContext, useFromStore, useStore } from "./store/context";
 import type { Store } from "./store/Store";
@@ -28,6 +29,7 @@ export function App({ router, store }: AppProps): ReactNode {
 function Budget({ router }: Pick<AppProps, "router">) {
   const { started } = useSettings();
   const history = useFromStore((store) => store.status().history);
+  const missing = useFromStore((store) => store.missing());
   const shown = useRef(history);
   useLayoutEffect(() => {
     if (shown.current === history) return;
@@ -36,6 +38,8 @@ function Budget({ router }: Pick<AppProps, "router">) {
     const place = pathname.startsWith("/accounts/") ? "/" : pathname;
     if (search || place !== pathname) router.navigate(place, { replace: true });
   }, [history, router]);
+  // What is in memory may be of a file that is not there any more.
+  if (missing) return <NoBudget problem={missing} />;
   if (started) return <Framed key={history} router={router} />;
   return (
     <>

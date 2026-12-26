@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::numbers::REAL_NUMBERS_END;
 use crate::schema::{WITH_IDENTITY, file_version};
-use crate::{Result, StoreError, Subject};
+use crate::{Last, Result, StoreError, Subject};
 
 /// What History can be filtered by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -498,6 +498,18 @@ pub fn origin(sql: &Connection, version: u64) -> Result<Option<Origin>> {
         made: read_made(row, 1, 2)?,
         asked: Option::zip(row.get(3)?, row.get(4)?).map(|(input, format)| Asked { input, format }),
     }))
+}
+
+/// The last version that a file has, for one that is not open as a budget. Nothing when none was started.
+pub(crate) fn last(sql: &Connection) -> Result<Option<Last>> {
+    let last = "SELECT version, stamp FROM applications ORDER BY version DESC LIMIT 1";
+    let last = sql.query_row(last, [], |row| {
+        Ok(Last {
+            version: read_version(row, 0)?,
+            stamp: row.get(1)?,
+        })
+    });
+    Ok(last.optional()?)
 }
 
 /// The stamp of the first version in a budget file of any version, as this version of Kanz has it.

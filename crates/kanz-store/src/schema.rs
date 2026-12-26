@@ -1,11 +1,14 @@
 //! Opening the two files and bringing each to the version this program knows.
 
+use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use rusqlite::config::DbConfig;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::wal::CheckpointMode;
+use rusqlite::{Connection, ErrorCode, OpenFlags, Row};
 
 use crate::error::twice;
 use crate::machine::{BUDGET_FILE, beside};
@@ -98,6 +101,51 @@ pub fn open_reader(path: &Path) -> Result<Connection> {
     Ok(connection)
 }
 
+/// The same for a file that has to stay as it is. Nothing is taken back, so it cannot be read after a cut.
+/// Nor is it mapped: somebody may write to it, and to read what is not there any more ends the program.
+pub(crate) fn open_to_compare(path: &Path) -> Result<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let connection = Connection::open_with_flags(path, flags)?;
+    connection.pragma_update(None, "busy_timeout", BUSY)?;
+    connection.pragma_update(None, "mmap_size", 0)?;
+    Ok(connection)
+}
+
+/// A connection that reads the file alone, as if it had no `-wal`: `immutable` has SQLite leave that one be.
+/// SQLite opens it, since a file that is opened beside it and closed ends the locks that it has on it.
+pub(crate) fn open_alone(path: &Path) -> Result<Connection> {
+    let mut name = b"file:".to_vec();
+    for byte in path.as_os_str().as_bytes() {
+        match byte {
+            b'%' | b'?' | b'#' => name.extend(format!("%{byte:02X}").bytes()),
+            _ => name.push(*byte),
+        }
+    }
+    name.extend(b"?immutable=1");
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
+        | OpenFlags::SQLITE_OPEN_NO_MUTEX
+        | OpenFlags::SQLITE_OPEN_URI;
+    let connection = Connection::open_with_flags(OsStr::from_bytes(&name), flags)?;
+    connection.pragma_update(None, "mmap_size", 0)?;
+    Ok(connection)
+}
+
+/// Whether Kanz can go on with a file that this program has open. It is written in a file whether it has a
+/// `-wal`, and Kanz leaves each one with that. One that was never opened, such as a new backup, says that it has
+/// none, and SQLite changes that only while nobody else has the file. With a commit in the log it is taken as it
+/// is.
+pub(crate) fn takes_a_log(path: &Path) -> Result<bool> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let connection = Connection::open_with_flags(path, flags)?;
+    keep_the_log(&connection, true)?;
+    connection.pragma_update(None, "busy_timeout", 0)?;
+    let mode = |row: &Row<'_>| row.get::<_, String>(0);
+    match connection.pragma_update_and_check(None, "journal_mode", "wal", mode) {
+        Err(error) if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy) => Ok(false),
+        mode => Ok(mode? == "wal"),
+    }
+}
+
 /// Whether a write to the file at `path` was cut, or goes on.
 pub(crate) fn has_a_journal(path: &Path) -> bool {
     std::fs::metadata(beside(path, "-journal")).is_ok_and(|journal| journal.len() > 0)
@@ -123,6 +171,9 @@ pub(crate) fn take_back(path: &Path) {
     let _ = taken();
 }
 
+/// What is mapped is read twice as fast after a write, in the longest lists. It has one price: while somebody
+/// copies another file over the budget it is short for a moment, and a read of what is not there then ends
+/// the program. So a read looks at the file first: see [`crate::Place`].
 fn tune(connection: &Connection) -> Result<()> {
     connection.set_prepared_statement_cache_capacity(128);
     connection.pragma_update(None, "busy_timeout", BUSY)?;
@@ -169,16 +220,25 @@ pub(crate) fn open_unsaved(path: &Path) -> Result<Connection> {
 /// out of the file is still in its pages until then. A reader keeps it from that, and is waited for
 /// half a second only: closing the file does it too, or else the next start.
 pub(crate) fn empty_the_log(connection: &Connection, path: &Path) -> Result<()> {
-    let mut log = path.as_os_str().to_owned();
-    log.push("-wal");
-    if !std::fs::metadata(log).is_ok_and(|log| log.len() > 0) {
+    if !std::fs::metadata(beside(path, "-wal")).is_ok_and(|log| log.len() > 0) {
         return Ok(());
     }
+    move_the_log(connection)
+}
+
+/// The same, whatever is at the path of the file by now.
+pub(crate) fn move_the_log(connection: &Connection) -> Result<()> {
     connection.pragma_update(None, "busy_timeout", 500)?;
     // Nothing is lost when it fails: every commit is in the log.
     let _ = connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
     connection.pragma_update(None, "busy_timeout", BUSY)?;
     Ok(())
+}
+
+/// Puts as much of the `-wal` into the file as can be without waiting for anybody. Whether that is all of it.
+pub(crate) fn put_the_log_in(connection: &Connection) -> Result<bool> {
+    let (pages, put_in) = connection.wal_checkpoint_v2(None::<&str>, CheckpointMode::PASSIVE)?;
+    Ok(pages == put_in)
 }
 
 /// Whether a file could be opened as a budget and brought to this version. It changes nothing.
@@ -343,6 +403,42 @@ mod tests {
         let as_it_is = Some(|_: &Path| Ok(()));
         migrate(&mut connection, path, migrations, as_it_is, |_| Ok(()))?;
         Ok(connection)
+    }
+
+    #[test]
+    fn a_file_is_read_alone_without_its_log() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path().join("100%20 of it? #1");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("budget.db");
+        assert!(open_alone(&path).is_err());
+
+        let open = open_with(&path, &[FIRST]).unwrap();
+        let add = || open.execute("INSERT INTO one (name) VALUES ('more')", []);
+        let alone = || -> i64 {
+            let alone = open_alone(&path).unwrap();
+            (alone.query_row("SELECT count(*) FROM one", [], |row| row.get(0))).unwrap()
+        };
+        add().unwrap();
+        assert!(put_the_log_in(&open).unwrap());
+        assert_eq!(alone(), 1);
+        add().unwrap();
+        let of = |path: &Path| std::fs::read(path).unwrap();
+        let log = beside(&path, "-wal");
+        let (file, there) = (of(&path), of(&log));
+        assert_eq!(alone(), 1);
+        assert!(of(&path) == file && of(&log) == there);
+
+        // Somebody reads what was there before the next one, and that much has to stay in the log.
+        let reads = open_reader(&path).unwrap();
+        reads
+            .execute_batch("BEGIN; SELECT count(*) FROM one")
+            .unwrap();
+        add().unwrap();
+        assert!(!put_the_log_in(&open).unwrap());
+        reads.execute_batch("COMMIT").unwrap();
+        assert!(put_the_log_in(&open).unwrap());
+        assert_eq!(alone(), 3);
     }
 
     #[test]

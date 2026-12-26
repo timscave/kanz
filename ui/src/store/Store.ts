@@ -21,6 +21,7 @@ import {
   historyOf,
   type Input,
   type Loaded,
+  NoBudget,
   type Operation,
   type Reply,
   type Server,
@@ -243,6 +244,7 @@ export class Store {
   #sending = false;
   #status: Status;
   #connected = false;
+  #missing: Problem | undefined;
   #notice: StoreNotice | undefined;
   #unfollow: (() => void) | undefined;
   #loading = false;
@@ -306,6 +308,8 @@ export class Store {
 
   readonly status = (): Status => this.#status;
   readonly connected = (): boolean => this.#connected;
+  /** Why the server has no budget to show, while it has none. */
+  readonly missing = (): Problem | undefined => this.#missing;
   readonly notice = (): StoreNotice | undefined => this.#notice;
   /** How many writes wait for the server. */
   readonly waiting = (): number => this.#queue.length;
@@ -1015,6 +1019,7 @@ export class Store {
       try {
         const loaded = await this.#server.snapshot();
         if (this.#closed) break;
+        this.#missing = undefined;
         const { history } = this.#status;
         this.#status = this.#load(loaded);
         if (this.#status.history !== history) {
@@ -1030,7 +1035,11 @@ export class Store {
         // The stream of the file before may have ended with this unsaid.
         if (this.#asksSync || this.#syncing.shown) void this.#askSync();
         break;
-      } catch {
+      } catch (error) {
+        if (error instanceof NoBudget) {
+          this.#missing = error.problem;
+          this.#tell();
+        }
         await this.#pause(tries);
       }
     }

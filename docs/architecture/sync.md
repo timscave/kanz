@@ -158,14 +158,62 @@ numbers still mean the same once a history was replaced (R44). Until then every 
   (R2). The words are made at one place, `Commands::lost`. Nobody has to do anything for it, so it is no
   `needs_attention`. The copy does not go on from the kept file by itself:
   [#214](https://github.com/timscave/kanz/issues/214) is about that.
-- **The same goes for a `kanz.db` that is damaged or removed while it is served.** The copy gets it
-  again with no new start, also when the main server has nothing new. The damaged one is kept in
-  `backups/`, as in step 5. `get_sync` answers the whole time.
-  - *How it is noticed.* Every 2 seconds, and at every hello and `sync_now`, the copy asks the disk when
-    the file was last written, and how long it is. SQLite writes `kanz.db` only now and then, since a
-    commit goes to `kanz.db-wal`. Only when that is something new, or when a read of the budget failed,
-    all of the file is read. On the large sample that takes about 100 ms. Damage that changes neither of
-    the two is noticed after the first read that fails.
+- **While it is served, `kanz.db` is of the server that has it open.** Somebody can still put another
+  file there with `mv` or `cp`, or remove it. SQLite does not notice: what it writes after a `mv` goes into
+  a file that nobody finds again, and after a `cp` its log is put into the file that was copied there and
+  damages it.
+  - *How it is noticed.* The disk says which file has the name, when it was last written, and how long it
+    is. That is compared with what Kanz left there: before and after every read, before every commit,
+    before a write is answered, and every 2 seconds when nobody asks for anything. A look takes about a
+    microsecond.
+  - *A file that was only touched is the same budget.* A program changed its date, or wrote the same into
+    it. It is compared, which takes about half a second, and Kanz goes on. Whoever asks meanwhile waits.
+    Nobody is told, and a copy does not get its budget again for it.
+  - *An older file of the same budget is another file*, also when it lacks nothing but what is in Kanz's log.
+    It is known by its last version, which is older than the one that Kanz left in the file.
+  - *Nothing is written there any more* otherwise. A write that was about to be saved is refused. The file
+    that somebody put there stays as it is, also when Kanz stops: `kanz.db-wal` is taken away from it first.
+  - *What was open is kept.* When the file has lost its name, the budget goes to
+    `backups/replaced-<day>-<seconds>.db` with all its changes. After a `cp` it is written over and nothing
+    of it is left but the end of its log, which goes there as `….db-wal`. The answer says where each of them
+    is, and so does the admin log, on a copy too. [The store](store.md) has what becomes of the log in each
+    case.
+  - *While it cannot be compared nothing is given up*: somebody still writes to it, or the disk does not
+    answer. A main server says so, and looks again at each request and every 2 seconds. A copy gets its budget
+    again.
+  - *What is saved is saved.* A change is refused only when nothing of it is in the log. When nobody can tell
+    right after the commit whose the file is, its caller is told that it is saved: either the log gets into the
+    file, or it goes to `backups/` and that is told. When the budget is let go of right after the commit,
+    the answer is `no_budget`, and says that the change may have been made and to look for it first. A change
+    is never made a second time here, with a key or without.
+  - *A copy* counts the file as missing and gets the budget again with no new start, also when the main
+    server has nothing new. What somebody put there is kept in `backups/`, as in step 5. `get_sync` answers
+    the whole time. A change that meets it waits, as with a damaged file below.
+  - *A main server* has nobody to ask, and nobody can know whether the file was meant. So it does not open
+    it. Whatever needs the budget gets 503 with the code `no_budget`, what happened and what to do, until
+    Kanz starts again. A copy of it is `offline` meanwhile. `kanz backups restore` is the way that also
+    raises the count, so that the copies take the older budget (R42).
+  - *What is not noticed.* **To copy a file over `kanz.db` while Kanz runs is not safe.** `kanz backups restore`
+    is the way, or to stop Kanz first. Kanz notices it in most cases and keeps what it had, and these are left.
+    A commit is written to `kanz.db-wal`. That is put into `kanz.db` within 2 seconds, or once it has 1000
+    pages, right after a look. Kanz then writes its pages over a `cp` that comes in that moment. The file can be
+    damaged by that. Mostly it is noticed, and the log is in `backups/`. When it is not, the changes that were
+    saved before can be missing, with no word. SQLite waits for the log on the disk between the look and the
+    first page. So it is a few milliseconds each time, and up to 2 seconds were measured on a busy disk. It
+    is so once more when Kanz stops. An older file that comes right after that is
+    known by its version. A `cp` makes the file empty first. A read in that very moment ends the program with
+    SIGBUS, since the file is mapped, and a `kanz.db-wal` that is left then is of another file.
+    An older file with the very bytes that `kanz.db` has now cannot be told from a touch. It lacks only what
+    was changed in the last 2 seconds, and the budget goes on with that, with no word. And a `cp` that stands
+    still for longer than 0.3 seconds is judged by what it has written by then.
+  - *An `offline.db`* is looked at in the same way, and is never compared or kept: nothing is only in it.
+    Whatever somebody does to it, a touch too, it is made again of `kanz.db` and the queue. Only while `kanz.db`
+    is lost it goes on after a touch, since it is the last whole budget then. Whoever comes upon
+    it before that gets an error, and a change is queued. `kanz.db` is looked after under it all the time.
+- **A `kanz.db` that is damaged while it is served** comes again on a copy in the same way. All of the file
+  is read to find out, once and after a read of the budget failed. On the large sample that takes about
+  100 ms. A disk that loses something says so nowhere, so it is noticed after the first read that fails. A
+  main server says what is wrong with each answer.
   - *Whose fault it is.* A change of the log that cannot be written says nothing about the main server
     while the file here is damaged, or does not pass `check` by itself. Then the file is downloaded
     again, also when it came a moment ago. `damaged` is said only of what came from the main server.
@@ -665,7 +713,8 @@ What the copy makes of the answer:
 | 200 without it | Nobody of Kanz answered: silence |
 | `key_reused` | Saved: it is the copy's own key (R17) |
 | `stale` | It is compared again |
-| `busy`, `no_budget` | Nothing was done: silence |
+| `busy` | Nothing was done: silence |
+| `no_budget` | Silence. It may be done, when the budget went right after it: see [the files](#the-files). It is sent again with its key |
 | `other_budget`, `other_format`, `replaced` | Nothing was done, and hello says what it is |
 | A 5xx with `internal` | It failed, and is sent again |
 | Any other refusal in the words of Kanz | Refused |
@@ -1862,6 +1911,11 @@ versions of an `offline.db` too, so a form that was opened there is compared fro
 | Before 3 | A copy, and nothing changed |
 | Between 3 and 4 | A copy, with one more backup. It tells no one of a higher count |
 | After 4 | The main server. It does 5 before it answers anyone, and then goes on with 6 |
+
+Somebody can put another file in the place of `kanz.db` meanwhile, as in R4. The file is looked at right before 4,
+and the machine stays a copy then. When it comes between 4 and 5 the machine is the main server: nothing is
+written to that file, and what waited goes on waiting. Whatever raises the count later looks at the file first
+too, so that no count goes up in `queue.db` for a budget that is not there (R40).
 
 `kanz promote` once more does what is left too, and says what to do next. On a main server that has nothing
 left it changes nothing and says so. The count goes up once. Only with `two_main_servers` and `--yes` it goes up

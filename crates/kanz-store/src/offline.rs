@@ -17,7 +17,7 @@ use crate::room::has_room;
 use crate::schema::{self, copy_unsaved, in_one_file, on_the_disk, open_reader};
 use crate::sending::SPARE;
 use crate::step::step;
-use crate::{Numbers, Result, Store, StoreError, can_be_read};
+use crate::{Numbers, Place, Result, Store, StoreError, can_be_read};
 
 /// Its name, beside `kanz.db`.
 pub const OFFLINE_FILE: &str = "offline.db";
@@ -139,9 +139,15 @@ impl Store {
     }
 
     fn open_offline(&self, path: &Path, first: Numbers) -> Result<Self> {
+        let mut connection = schema::open_unsaved(path)?;
+        let place = Arc::new(Place::of(path));
+        // What somebody else does to the file is noticed as with the budget itself. It is made again then.
+        place.has_its_log();
+        place.watches(&mut connection)?;
         let mut store = Self {
-            connection: schema::open_unsaved(path)?,
+            connection,
             path: path.to_owned(),
+            place,
             identity: self.identity.clone(),
             replaced: self.replaced,
             budget: Arc::clone(&self.budget),
@@ -155,6 +161,6 @@ impl Store {
 
     /// Closes an `offline.db`, and leaves the file as it is. See [`leave_offline`] for what becomes of it.
     pub fn close_offline(self) {
-        drop(self.connection);
+        drop(self);
     }
 }

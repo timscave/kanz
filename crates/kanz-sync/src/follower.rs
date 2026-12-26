@@ -13,7 +13,7 @@ use std::time::Duration;
 use kanz_commands::sync::{ConnectMainInput, DisconnectMainInput, SyncView};
 use kanz_commands::{Commands, Contents, DATA_FORMAT, Hello, Holds, ROOM, is_possible};
 use kanz_ops::{Code, Problem};
-use kanz_store::{FILE_VERSION, Follows, Last, Logged, MainServer, StoreError, Waiting, has_room};
+use kanz_store::{FILE_VERSION, Follows, Last, Logged, MainServer, StoreError, has_room};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
 
@@ -1153,15 +1153,11 @@ impl<S: Server> Follower<S> {
                 compared: (!input.replace).then_some(holds.last),
                 did: did.clone(),
             };
-            let mut kept = self
+            let kept = self
                 .server
                 .replace(move |commands| put(commands, &coming, &by))
                 .await??;
             self.is_fresh = true;
-            // Nobody misses a budget that was never started.
-            (kept.budget).take_if(|_| holds.is_here && !holds.is_started);
-            // Nor a list that had nothing in it.
-            (kept.queue).take_if(|_| contents.waiting == Waiting::default());
             return Ok(done(kept));
         }
         Err(changed())

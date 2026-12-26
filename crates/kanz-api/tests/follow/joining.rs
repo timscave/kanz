@@ -7,11 +7,13 @@ use std::thread;
 use std::time::Duration;
 
 use kanz_relay::{Does, Relay, Rule};
-use kanz_store::{open_reader, whole_after};
+use kanz_store::{coming_file, open_reader, whole_after};
 use serde_json::{Value, json};
 
+use crate::alone::{goes_away, queues};
 use crate::cuts::asked_for;
 use crate::pc::{Pc, until};
+use crate::writing::{ASSIGN, two, with_key};
 
 const ANOTHER: &str = "The budget was replaced by another one in the meantime.";
 
@@ -111,6 +113,39 @@ fn the_same_budget_stays_and_the_log_brings_the_rest() {
     main.assign(4);
     copy.gets_all_of(&main);
     assert_eq!(asked_for(&other, "/v1/copy/file"), 0);
+}
+
+/// A change is made here while the other budget is on its way. It goes with the budget that it was made in, and
+/// the answer says where its list is, though nothing waited when somebody asked for this.
+#[test]
+fn a_change_that_waits_since_the_download_began_is_in_a_list_that_is_named() {
+    let (_main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    // This leaves an `offline.db` with nothing in the queue. A change is made on it at once, also meanwhile.
+    let nowhere = json!({"category": "Nowhere", "add": 1});
+    assert_eq!(copy.ask("POST", ASSIGN, &nowhere).0, 404);
+    assert_eq!(copy.sync()["queued"], 0);
+    assert!(copy.file("offline.db").exists());
+    let another = Pc::with_another();
+    let way = Relay::start(another.network()).unwrap();
+    way.set([Rule::always(
+        "/v1/copy/file",
+        Does::Waits(Duration::from_millis(300)),
+    )]);
+    let file = another.device_for(way.address());
+    let (status, answer) = thread::scope(|scope| {
+        let joins = scope.spawn(|| copy.connect_with(&file, true));
+        let coming = coming_file(&copy.budget());
+        until("it is on its way", || coming.exists());
+        queues(&copy, "POST", ASSIGN, &with_key(5, "late"));
+        joins.join().unwrap()
+    });
+    assert_eq!(status, 200, "{answer}");
+    copy.is_like(&another);
+    let list = answer["kept_queue"].as_str();
+    let list = open_reader(list.expect("a list").as_ref()).unwrap();
+    let waits = "SELECT count(*) FROM queue WHERE state = 'queued' AND key LIKE '%/late'";
+    assert_eq!(list.query_row(waits, [], |row| row.get(0)), Ok(1));
 }
 
 /// Until <https://github.com/timscave/kanz/issues/126> its own changes are only in the file that is

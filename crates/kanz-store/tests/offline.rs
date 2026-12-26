@@ -439,6 +439,7 @@ fn another_history_undoes_the_pairs() {
         replaced: 1,
         same_history: false,
         follows: None,
+        queue: None,
         at: 1,
         did: "Restored",
     };

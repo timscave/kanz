@@ -687,6 +687,38 @@ fn a_retry_that_waits_with_its_first_try_is_refused_with_it() {
     assert_eq!(times(&main, "retried"), 1);
 }
 
+/// A change that the main server never takes would hold up every other one. It is refused before it is in
+/// the queue, and the largest one that is not gets there.
+#[test]
+fn a_change_that_is_too_large_to_send_is_refused() {
+    let (main, copy, relay) = two();
+    let with = |reason: usize| {
+        json!({
+            "category": "Groceries", "add": 1, "idempotency_key": "large",
+            "reason": "x".repeat(reason),
+        })
+    };
+    let all = kanz_commands::LARGEST_BODY - with(0).to_string().len();
+    // What is added on its way: the name of this computer in the key, the days and the version.
+    let mut fits = None;
+    for less in (0..400).step_by(20) {
+        let answer = copy.ask("POST", ASSIGN, &with(all - less));
+        if answer.0 == 200 {
+            fits = Some(less);
+            break;
+        }
+        let (code, message, next) = refusal(&answer);
+        assert_eq!(code, "invalid_input");
+        assert_eq!(message, "This change is larger than the main server takes.");
+        assert_eq!(next, "Make it shorter, or make it in parts.");
+        assert!(rows(&copy).is_empty());
+        assert_eq!(asked_for(&relay, ASSIGN), 0, "{less}");
+    }
+    assert!(fits > Some(0), "{fits:?}");
+    assert_eq!(times(&main, "large"), 1);
+    copy.gets_all_of(&main);
+}
+
 /// Something between the two that answers the first changes itself, and leads everything else on.
 fn fails(to: SocketAddr, times: usize) -> (SocketAddr, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

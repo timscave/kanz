@@ -14,7 +14,7 @@ use hyper::header::{ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TY
 use hyper::{HeaderMap, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use kanz_commands::queue::ToSend;
-use kanz_commands::{DATA_FORMAT, Hello};
+use kanz_commands::{DATA_FORMAT, Hello, too_large};
 use kanz_ops::{Code, OPENED, Problem};
 use kanz_store::Last;
 use serde_json::{Map, Value};
@@ -138,6 +138,10 @@ fn trouble(status: StatusCode, body: &[u8]) -> Trouble {
 /// What a refusal of a change is (R17). What has to do with the connection, such as another budget or a
 /// machine that is busy, is no refusal: nothing was done, and hello says what it is.
 fn reply(status: StatusCode, body: &[u8]) -> Result<Reply, Trouble> {
+    if status == StatusCode::PAYLOAD_TOO_LARGE {
+        // Whoever says so says it every time, and it would hold up every other change.
+        return Ok(Reply::Refused(Box::new(too_large())));
+    }
     let problem: Problem = serde_json::from_slice(body).map_err(|_| Trouble::Silent)?;
     match problem.code {
         Code::Unauthorized | Code::DiskFull => match trouble(status, body) {
@@ -468,6 +472,10 @@ mod tests {
             let said = client.change(&Says::default(), change()).await;
             assert_eq!(said, expected, "{status} {code:?}");
         }
+        // Also in the words of something else on the way.
+        let (client, _asked) = answers(answer("413 No", "", "length limit exceeded")).await;
+        let said = client.change(&Says::default(), change()).await;
+        assert_eq!(said, Ok(Reply::Refused(Box::new(too_large()))));
         // Something on the way says yes to everything.
         let opened = "kanz-opened: h-1\r\n";
         for (more, body, expected) in [

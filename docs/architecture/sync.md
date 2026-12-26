@@ -788,7 +788,9 @@ finds what only it has.
 ### A change is saved once
 
 - **R12. Queue first.** A change is in `queue.db`, on the disk, before its first byte is sent and
-  before its caller is told `queued`. A row is `sent` on the disk before the bytes go.
+  before its caller is told `queued`. A row is `sent` on the disk before the bytes go. A change that
+  would be larger than the 2 MB that a server takes is refused before it is queued: one that never gets
+  there would hold up every other one.
 - **R13. A retry gets the first answer, across every swap.** The key never changes, however often
   and in whatever form the change is sent (R7). Every machine looks for the key of a caller in
   `queue.db` first and then in `kanz.db`, whichever file is served, and never only in the served
@@ -826,7 +828,7 @@ finds what only it has.
 - **R17. Not every answer is a refusal.** `key_reused` for its own key means that the main server
   has the change: the row waits for the log. `stale` is compared again (R25), as soon as `kanz.db` is
   past the version it was sent with, which may already be so. A 5xx is sent again after a second,
-  three times in all, and only then counts as refused.
+  three times in all, and only then counts as refused. A 413 counts as refused at once, whoever says it.
 
 ### A change means the same there as here
 

@@ -1,14 +1,14 @@
 //! Every route, and which of them are at the network address too. No other file adds one.
 
-use axum::extract::State as Extract;
+use axum::extract::{DefaultBodyLimit, State as Extract};
 use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get};
 use axum::{Json, Router};
-use kanz_commands::ALL;
 use kanz_commands::admin::ADMIN;
 use kanz_commands::sync::SYNC;
+use kanz_commands::{ALL, LARGEST_BODY};
 use kanz_ops::{Code, Definition, Method, Problem};
 
 use crate::auth::{self, Listener};
@@ -141,6 +141,7 @@ pub(crate) fn here(state: &State) -> Router {
             (state.clone(), Listener::Here),
             auth::check,
         ))
+        .layer(DefaultBodyLimit::max(LARGEST_BODY))
         // The only thing that is told to anyone.
         .route("/health", get(page::health))
         .with_state(state.clone())
@@ -168,6 +169,7 @@ pub(crate) fn on_the_network(state: &State) -> Router {
             (state.clone(), Listener::Network),
             auth::check,
         ))
+        .layer(DefaultBodyLimit::max(LARGEST_BODY))
         .route("/health", get(page::health_on_the_network))
         .with_state(state.clone())
 }

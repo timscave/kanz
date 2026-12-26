@@ -33,6 +33,19 @@ pub fn is_possible(count: i64, known: i64) -> bool {
 /// What has to be free for a main server to say that it can take changes.
 pub const ROOM: u64 = 1 << 20;
 
+/// The largest body of a request, for every server of Kanz. A copy puts no change into its queue that would
+/// be larger on its way: the main server would never take it.
+pub const LARGEST_BODY: usize = 2 << 20;
+
+/// The refusal of a change that is larger than [`LARGEST_BODY`].
+pub fn too_large() -> Problem {
+    Problem::new(
+        Code::InvalidInput,
+        "This change is larger than the main server takes.",
+    )
+    .next("Make it shorter, or make it in parts.")
+}
+
 /// What a copy says of itself with each request. Nothing where it said nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CopySays {

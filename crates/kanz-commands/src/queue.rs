@@ -15,7 +15,8 @@ use crate::commands::{
 };
 use crate::registry::operation;
 use crate::{
-    Answered, Commands, DATA_FORMAT, Envelope, Operation, WriteEffect, WriteResult, made, problem,
+    Answered, Commands, DATA_FORMAT, Envelope, LARGEST_BODY, Operation, WriteEffect, WriteResult,
+    made, problem, too_large,
 };
 
 /// A write on a copy, as its caller sent it.
@@ -126,6 +127,20 @@ fn did(operation: &Operation, worked: &Worked, based_on: u64) -> Result<Did, Pro
         effect: kept(&worked.effect)?,
         touches: touches(operation, &worked.exact, &worked.changes),
     })
+}
+
+/// What the main server gets of a change.
+fn body(mut input: Value, key: &str, reason: Option<&str>, based_on: u64, made: Made) -> Value {
+    for (field, value) in [
+        ("idempotency_key", json!(key)),
+        ("reason", json!(reason)),
+        ("based_on", json!(based_on)),
+        ("made_at", json!(made.at)),
+        ("made_on", json!(made.on)),
+    ] {
+        input[field] = value;
+    }
+    input
 }
 
 fn no_main_server() -> Problem {
@@ -243,6 +258,17 @@ impl Commands {
             connection: asked.caller.who.connection(),
             did: did(asked.operation, &worked, version)?,
         };
+        // One that never gets there would hold up every other one. It is measured with the longest numbers,
+        // since the version and the moment are those of the day when it is sent.
+        let longest = Made {
+            at: Some(i64::MIN),
+            on: made.on,
+        };
+        let reason = row.reason.as_deref();
+        let sent = body(worked.exact, &row.key, reason, u64::MAX, longest);
+        if sent.to_string().len() > LARGEST_BODY {
+            return Err(too_large());
+        }
         let id = held(&self.machine).queue(&row).map_err(problem)?;
         self.has_a_queue.store(true, Ordering::Release);
         Ok(Some(Found::Queued(id)))
@@ -337,19 +363,9 @@ impl Commands {
             return Ok(Next::Over);
         }
         machine().mark_sent(id).map_err(problem)?;
-        let mut body = input;
-        for (field, value) in [
-            ("idempotency_key", json!(row.key)),
-            ("reason", json!(row.reason)),
-            ("based_on", json!(version)),
-            ("made_at", json!(made.at)),
-            ("made_on", json!(made.on)),
-        ] {
-            body[field] = value;
-        }
         Ok(Next::Send(Box::new(ToSend {
             operation,
-            body,
+            body: body(input, &row.key, row.reason.as_deref(), version, made),
             key: row.key,
             door: row.door,
             based_on: version,

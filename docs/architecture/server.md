@@ -15,7 +15,9 @@ writes `server.json` in the data directory, readable by the owner only, and remo
 The data directory is `--data-dir`, or `KANZ_DATA_DIR`, or `$XDG_DATA_HOME/kanz`, or
 `~/.local/share/kanz`. It holds `kanz.db`, `queue.db`, `kanz.toml`, `backups/`, `exports/` once an
 assistant has exported, `service.json` with [the service](#the-service), and the lock file `kanz.lock`. A second server on the same directory exits
-with code 3 and names the first.
+with code 3 and names the first. A small file that Kanz writes there is brought to the disk beside the old
+one before it takes its place, so a power cut leaves the one or the other. One that is empty all the same
+stops nothing.
 
 With an address on a private network it has `network` too: see
 [your own devices](#your-own-devices). `open` says whether the server answers there. While it does

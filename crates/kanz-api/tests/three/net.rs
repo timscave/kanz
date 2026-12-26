@@ -87,6 +87,36 @@ thread_local! {
     static WORKS: RefCell<Option<Arc<Life>>> = const { RefCell::new(None) };
 }
 
+tokio::task_local! {
+    /// The dice of the one who goes on just now. Those who wait for one thing are woken in an order that
+    /// nobody can repeat, so nobody may take a number that is meant for somebody else.
+    static DICE: RefCell<Dice>;
+}
+
+/// Dice for what somebody begins: from their own, or from `else_from` when they have none.
+fn the_next(else_from: &Mutex<Dice>) -> Dice {
+    let own = DICE.try_with(|dice| dice.borrow_mut().next());
+    Dice::new(own.unwrap_or_else(|_| else_from.lock().unwrap().next()))
+}
+
+/// Something that goes on with dice of its own, and gives some to all that it begins.
+async fn with<T>(dice: Option<Dice>, what: impl Future<Output = T>) -> T {
+    match dice {
+        Some(dice) => DICE.scope(RefCell::new(dice), what).await,
+        None => what.await,
+    }
+}
+
+/// Waits as long as others go first, and now and then for a moment more.
+async fn lets_others_go(mut dice: Dice) {
+    while dice.rarely(2) {
+        tokio::task::yield_now().await;
+    }
+    if dice.rarely(6) {
+        sleep(Duration::from_millis(dice.one_of(&[1, 4, 11]))).await;
+    }
+}
+
 /// Does something on the files of a machine.
 pub fn as_one<T>(life: &Arc<Life>, work: impl FnOnce() -> T) -> T {
     let before = WORKS.replace(Some(Arc::clone(life)));
@@ -285,11 +315,9 @@ impl Net {
         }
     }
 
-    /// The dice of one who goes on in any order. Each has their own, since those who wait for one thing
-    /// are woken in an order that nobody can repeat.
+    /// The dice of the next one who goes on in any order, from those of whoever begins it.
     fn dice(&self) -> Option<Dice> {
-        let order = self.order.as_ref()?;
-        Some(Dice::new(order.lock().unwrap().next()))
+        self.order.as_ref().map(the_next)
     }
 
     /// Somebody asks a machine for something, until they let go of what this gives.
@@ -385,12 +413,8 @@ impl Net {
 
     /// Waits as long as others go first, and now and then for a moment more.
     pub async fn turn(&self) {
-        let Some(mut dice) = self.dice() else { return };
-        while dice.rarely(2) {
-            tokio::task::yield_now().await;
-        }
-        if dice.rarely(6) {
-            sleep(Duration::from_millis(dice.one_of(&[1, 4, 11]))).await;
+        if let Some(dice) = self.dice() {
+            lets_others_go(dice).await;
         }
     }
 
@@ -592,7 +616,7 @@ impl Net {
     fn hands(&self, to: usize, from: usize) -> Option<(Arc<Life>, DuplexStream)> {
         let (life, door) = self.inner().here.get(&to).cloned()?;
         let (near, far) = duplex(1 << 16);
-        let task = tokio::spawn(door.answer(far, ip(from)));
+        let task = tokio::spawn(with(self.dice(), door.answer(far, ip(from))));
         life.tasks.lock().unwrap().push(task);
         Some((life, near))
     }
@@ -604,7 +628,7 @@ impl Net {
         inner.late = inner.late.max(Some(at));
         drop(inner);
         let net = Arc::clone(self);
-        tokio::spawn(async move {
+        let arrives = async move {
             sleep_until(at).await;
             let Some((_, mut near)) = net.hands(to, from) else {
                 return;
@@ -622,7 +646,8 @@ impl Net {
                     }
                 }
             }
-        });
+        };
+        tokio::spawn(with(self.dice(), arrives));
     }
 }
 
@@ -936,24 +961,24 @@ impl Connection {
 }
 
 /// Something that goes on now and then, and lets others go first in between.
-pub struct ByTurns<F> {
+pub struct ByTurns<T> {
     dice: Option<Dice>,
-    inner: Pin<Box<F>>,
+    inner: Pin<Box<dyn Future<Output = T> + Send>>,
 }
 
-impl<F: Future> ByTurns<F> {
-    pub fn new(net: &Arc<Net>, inner: F) -> Self {
-        Self {
-            dice: net.dice(),
-            inner: Box::pin(inner),
-        }
+impl<T: 'static> ByTurns<T> {
+    pub fn new(net: &Arc<Net>, inner: impl Future<Output = T> + Send + 'static) -> Self {
+        let mut dice = net.dice();
+        let of_its_own = dice.as_mut().map(|dice| Dice::new(dice.next()));
+        let inner = Box::pin(with(of_its_own, inner));
+        Self { dice, inner }
     }
 }
 
-impl<F: Future> Future for ByTurns<F> {
-    type Output = F::Output;
+impl<T> Future for ByTurns<T> {
+    type Output = T;
 
-    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<F::Output> {
+    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<T> {
         if self.dice.as_mut().is_some_and(|dice| dice.rarely(2)) {
             context.waker().wake_by_ref();
             return Poll::Pending;
@@ -964,14 +989,27 @@ impl<F: Future> Future for ByTurns<F> {
 
 /// One machine, for what Kanz asks of the computer.
 pub struct Computer {
-    pub net: Arc<Net>,
-    pub life: Arc<Life>,
+    net: Arc<Net>,
+    life: Arc<Life>,
+    /// For what the machine does by itself.
+    dice: Option<Mutex<Dice>>,
+}
+
+impl Computer {
+    pub fn new(net: &Arc<Net>, life: &Arc<Life>) -> Self {
+        Self {
+            net: Arc::clone(net),
+            life: Arc::clone(life),
+            dice: net.dice().map(Mutex::new),
+        }
+    }
 }
 
 impl Around for Computer {
     fn connect(&self, address: &Address) -> Connects {
         let (net, life) = (Arc::clone(&self.net), Arc::clone(&self.life));
         let address = address.to_string();
+        let dice = self.dice.as_ref().map(the_next);
         Box::pin(async move {
             let refused = || io::Error::from(io::ErrorKind::ConnectionRefused);
             let to = (0..MACHINES).find(|who| address == crate::net::address(*who));
@@ -995,27 +1033,28 @@ impl Around for Computer {
                 takes,
             };
             let (near, far) = duplex(1 << 16);
-            tokio::spawn(async move {
+            let carries = async move {
                 let mut far = far;
                 let _ = connection.carry(&mut far).await;
                 // The end is on its way as long as a part is. When the main server goes, all hear of
                 // it, and which of them the runtime wakes first is random.
                 sleep(takes).await;
-            });
+            };
+            tokio::spawn(with(dice, carries));
             Ok(Box::new(near) as Box<dyn Stream>)
         })
     }
 
     fn works(&self, work: Box<dyn FnOnce() + Send>) {
         self.net.works();
-        if !self.net.is_in_any_order() {
+        let Some(dice) = self.dice.as_ref().map(the_next) else {
             as_one(&self.life, work);
             return;
-        }
+        };
         // A thread for such work begins when it can.
-        let (net, life) = (Arc::clone(&self.net), Arc::clone(&self.life));
+        let life = Arc::clone(&self.life);
         let works = tokio::spawn(async move {
-            net.turn().await;
+            lets_others_go(dice).await;
             as_one(&life, work);
         });
         self.life.tasks.lock().unwrap().push(works);

@@ -281,17 +281,24 @@ pub fn many(usual: u64, makes: Makes<'_>) -> Option<All> {
     Some(all)
 }
 
-/// Where two runs of the same steps go apart, for each seed where they do.
-pub fn apart(seeds: Range<u64>, makes: Makes<'_>) -> Vec<String> {
+/// Where two runs of the same steps go apart, for each seed that does not bring its first run back in so
+/// many goes.
+pub fn apart(seeds: Range<u64>, goes: u32, makes: Makes<'_>) -> Vec<String> {
     notes_the_panics();
     let all = Mutex::new(Vec::new());
     beside(seeds, |seed| {
         let (steps, how) = makes(seed);
-        let (first, second) = (run(&steps, how).trace, run(&steps, how).trace);
-        let longest = first.len().max(second.len());
-        let Some(at) = (0..longest).find(|at| first.get(*at) != second.get(*at)) else {
+        let first = run(&steps, how).trace;
+        let mut others = (0..goes).map(|_| run(&steps, how).trace);
+        let Some(second) = others.next().filter(|second| *second != first) else {
             return;
         };
+        if others.any(|other| other == first) {
+            return;
+        }
+        let longest = first.len().max(second.len());
+        let at = (0..longest).find(|at| first.get(*at) != second.get(*at));
+        let at = at.unwrap_or(longest);
         let around = |all: &[String]| {
             let end = (at + 3).min(all.len());
             all[at.saturating_sub(4).min(end)..end].join("\n")

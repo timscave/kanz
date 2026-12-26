@@ -350,10 +350,7 @@ impl Machine {
             // It was killed while it opened its files. The folder is another one by now.
             return;
         }
-        let around = Computer {
-            net: Arc::clone(&self.net),
-            life: Arc::clone(&life),
-        };
+        let around = Computer::new(&self.net, &life);
         let api = Api::within(Arc::new(commands), TOKEN.to_owned(), Arc::new(around));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (stop, stopped) = oneshot::channel();

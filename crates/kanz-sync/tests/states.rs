@@ -49,6 +49,7 @@ fn events(kind: Kind) -> Vec<Event> {
         Kind::Able => vec![Event::Able],
         Kind::Empty => vec![Event::Empty],
         Kind::Done => vec![Event::Done],
+        Kind::Ahead => vec![Event::Ahead],
         Kind::Mine => vec![Event::Mine],
         Kind::Theirs => vec![Event::Theirs],
         Kind::Connect => vec![Event::Connect],

@@ -20,6 +20,8 @@ pub enum Does {
     IsSilentAfter(u64),
     /// Passes each part of it that much later.
     Waits(Duration),
+    /// The request gets there that much later.
+    ComesLate(Duration),
     /// The request gets nowhere, and nobody is told. The connection stays open.
     Loses,
     /// Passes the second text wherever the first one is, such as another data format in hello. Both are
@@ -243,6 +245,9 @@ fn pass(shared: &Arc<Mutex<Shared>>, mut client: TcpStream) {
         shared.passed.push(Passed { line, answered: 0 });
         (shared.to, does, shared.passed.len() - 1)
     };
+    if let Some(Does::ComesLate(long)) = does {
+        thread::sleep(long);
+    }
     wait(shared);
     let connected = TcpStream::connect_timeout(&to, Duration::from_secs(5));
     let Ok(mut server) = connected else { return };
@@ -295,7 +300,7 @@ fn answer(
 ) -> io::Result<()> {
     let mut left = match does {
         Some(Does::CutsAfter(bytes) | Does::IsSilentAfter(bytes)) => bytes,
-        Some(Does::Waits(_) | Does::Loses | Does::Says(..)) | None => u64::MAX,
+        Some(Does::Waits(_) | Does::ComesLate(_) | Does::Loses | Does::Says(..)) | None => u64::MAX,
     };
     let mut part = [0; 16 * 1024];
     loop {

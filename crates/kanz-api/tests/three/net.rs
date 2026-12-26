@@ -27,7 +27,7 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::broken::Without;
 use crate::judge::{
-    Came, End, Ended, Had, Why, has_the_stamp, of_another_history, version_of, what_is_on,
+    Came, End, Ended, Had, Why, has_the_stamp, of_another_history, rows_in, version_of, what_is_on,
     what_is_replaced,
 };
 use crate::ledger::Failure;
@@ -946,6 +946,10 @@ impl Net {
                 }
                 if had.came != Came::Same {
                     inner.noted.has_another_history(&life.folder);
+                    // A row that is written by this is of nobody who made a change just now.
+                    for (key, id) in rows_in(&life.folder) {
+                        inner.rows.insert((life.who, key, id));
+                    }
                 }
                 inner.settled.extend(new);
                 had.at = Some(at);

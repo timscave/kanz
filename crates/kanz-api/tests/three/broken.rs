@@ -11,7 +11,7 @@ use crate::settles::{Keeps, Looked};
 use crate::steps::{Fate, Kind, MAIN, Step, Waits, Way};
 
 /// A rule that a run goes without. Most are left out from here, by the connection or in `queue.db`. For
-/// two of them the product has a switch, in a debug build only.
+/// one of them the product has a switch, in a debug build only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Without {
     /// R12: a change is on the disk before it is sent, and before anybody is told that it waits. Without
@@ -21,8 +21,6 @@ pub enum Without {
     Key,
     /// R10: a version that is not the next one is refused.
     NextVersion,
-    /// R4: a machine that joins compares again what it has, when nothing can be written any more.
-    ComparedAgain,
     /// R24: a change rests on what it replaced when it was made, too.
     WhenItWasMade,
     /// R43: a main server makes what was sent, and not only what is queued.
@@ -36,11 +34,10 @@ pub enum Without {
     InFront,
 }
 
-const ALL: [Without; 9] = [
+const ALL: [Without; 8] = [
     Without::Queueing,
     Without::Key,
     Without::NextVersion,
-    Without::ComparedAgain,
     Without::WhenItWasMade,
     Without::WhatWasSent,
     Without::LostNumbers,
@@ -52,7 +49,6 @@ impl Without {
     pub fn of_the_product(self) -> Option<Rule> {
         match self {
             Self::NextVersion => Some(Rule::NextVersion),
-            Self::ComparedAgain => Some(Rule::ComparedAgain),
             _ => None,
         }
     }
@@ -134,7 +130,8 @@ fn sending_before_queueing() {
     is_noticed(Without::Queueing, steps, "queued is not lost");
 }
 
-/// The main server made it, and the copy that nobody told of it makes it again.
+/// The main server made it, and the copy that nobody told of it makes it again. When that one comes back it has a
+/// change that nobody else has, and whoever keeps it is never told that it is there.
 #[test]
 fn dropping_the_key() {
     let steps = vec![
@@ -146,7 +143,7 @@ fn dropping_the_key() {
             beside: false,
         },
     ];
-    is_noticed(Without::Key, steps, "once");
+    is_noticed(Without::Key, steps, "it ends");
 }
 
 #[test]
@@ -163,26 +160,6 @@ fn skipping_a_version() {
         write(2, "manage_setup", NOTHING, None),
     ];
     is_noticed(Without::NextVersion, steps, "it ends");
-}
-
-/// It was saved while the machine said hello to the main server, and went with the budget from before.
-#[test]
-fn serving_while_a_machine_joins() {
-    let steps = vec![
-        Step::Disconnect {
-            on: 2,
-            even_if_queued: true,
-            beside: false,
-        },
-        Step::Connect {
-            on: 2,
-            to: MAIN,
-            replace: false,
-            beside: true,
-        },
-        write(2, "delete_transaction", NOTHING, None),
-    ];
-    is_noticed(Without::ComparedAgain, steps, "saved is there");
 }
 
 /// Two transactions get a category on a copy, which is held up like this, and one of them is split at the

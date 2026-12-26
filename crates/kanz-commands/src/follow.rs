@@ -264,8 +264,6 @@ impl Commands {
     pub fn follow_main(&self, follows: &Follows, count: i64, did: &str) -> Result<bool, Problem> {
         let no_write = self.opened()?;
         let is_as_it_was = no_write.last().map_err(problem)? == follows.last;
-        #[cfg(debug_assertions)]
-        let is_as_it_was = is_as_it_was || kanz_store::is_left_out(kanz_store::Rule::ComparedAgain);
         if !is_as_it_was {
             return Ok(false);
         }

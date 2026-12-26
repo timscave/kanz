@@ -467,9 +467,20 @@ pub(crate) fn goes_apart(
         }
     }
     let written = changes.write_only_here(&only_here)?;
+    // Each was compared with all that was before it as it was saved (R26).
+    for (at, (id, _)) in written.iter().enumerate() {
+        let before = written[..at].iter().map(|(id, _)| *id).collect();
+        knows(queue, *id, &[], before)?;
+    }
     if judged == Judged::ByTheFile {
+        let rows_of: BTreeMap<_, _> = rows.iter().map(|row| (row.id, row)).collect();
         for row in rows.iter().filter(|row| row.version.is_none()) {
-            knows(queue, row.id, row.did.based_on, &written)?;
+            let was_there = |(id, version): &(Id, u64)| {
+                let own = rows_of.get(id);
+                *version <= row.did.based_on || own.is_some_and(|own| row.was_made_with(own))
+            };
+            let knew = written.iter().filter(|one| was_there(one));
+            knows(queue, row.id, &row.knew, knew.map(|(id, _)| *id).collect())?;
         }
     }
     let Changes {
@@ -484,19 +495,23 @@ pub(crate) fn goes_apart(
     take_out(queue, &out, &|row| inputs.uses(row))
 }
 
-/// Notes which of the rows that were just written were in the budget here as a change was made on its version
-/// `based_on`. `written` has the number of each, and the version that it had here.
-fn knows(queue: &Connection, id: Id, based_on: u64, written: &[(Id, u64)]) -> Result<()> {
-    let known = written
-        .iter()
-        .take_while(|(_, version)| *version <= based_on);
-    let (Some((first, _)), Some((last, _))) = (written.first(), known.last()) else {
+/// Notes the rows that were in front of whoever made a change, among those that went out of the budget now.
+fn knows(queue: &Connection, id: Id, had: &[(Id, Id)], knew: BTreeSet<Id>) -> Result<()> {
+    let mut runs: Vec<(Id, Id)> = Vec::new();
+    for one in knew {
+        match runs.last_mut() {
+            Some((_, last)) if *last + 1 == one => *last = one,
+            _ => runs.push((one, one)),
+        }
+    }
+    if runs.is_empty() {
         return Ok(());
-    };
-    let knew = serde_json::Value::from(vec![*first, *last]).to_string();
+    }
+    // What was so once stays so.
+    runs.extend_from_slice(had);
     queue
         .prepare_cached("UPDATE queue SET knew = ?2 WHERE id = ?1")?
-        .execute(params![id, knew])?;
+        .execute(params![id, serde_json::to_string(&runs)?])?;
     Ok(())
 }
 
@@ -752,8 +767,7 @@ impl Changes<'_> {
     /// Writes those that only the file here has, before all that waits: they were in the budget here before
     /// that. Nobody else has them, so a person says whether they are wanted.
     ///
-    /// Answers with the new rows, each with the version that it had here. One had those before it in front of
-    /// whoever made it. Its place says nothing about what else was: see [`QueueRow::was_made_with`].
+    /// Answers with the number of each and the version that it had here.
     fn write_only_here(&mut self, all: &[NewRow]) -> Result<Vec<(Id, u64)>> {
         let mut written = Vec::new();
         let sql = self.taking.queue;
@@ -792,11 +806,7 @@ impl Changes<'_> {
             .execute(values)?;
             let new = sql.last_insert_rowid();
             let id = one.row.unwrap_or(new);
-            // The ones that are written now have one number after the other, and are in order.
-            knows(sql, id, one.version, &written)?;
-            if one.row.is_none() {
-                written.push((id, one.version));
-            }
+            written.push((id, one.version));
             self.out.insert(id);
         }
         Ok(written)

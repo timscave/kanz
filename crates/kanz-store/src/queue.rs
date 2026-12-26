@@ -162,9 +162,9 @@ pub struct QueueRow {
     /// The last place that was given while it was still in the budget here, once it was taken out of it. When
     /// that happens again it stays the first one, so something is asked once more at worst.
     pub(crate) until: Option<i64>,
-    /// The rows that were written when the history here was replaced, and whose changes were in the budget as
-    /// this one was made: the numbers of the first and of the last.
-    pub(crate) knew: Option<(Id, Id)>,
+    /// The rows whose changes went out of the budget as the history here was replaced, and that were in front of
+    /// whoever made this one: the numbers of the first and of the last of each run of them.
+    pub(crate) knew: Vec<(Id, Id)>,
     /// The changes that are set aside and that it depends on itself (R29).
     pub waits_for: Vec<Id>,
     /// The conflicts that a person dropped it with. Its own number is there when it was dropped by itself.
@@ -195,8 +195,8 @@ impl QueueRow {
         let is_before = other.position < self.seen;
         let was_before =
             is_noted && other.id < self.id && other.until.is_some_and(|until| self.seen <= until);
-        let knew = |(first, last)| (first..=last).contains(&other.id);
-        is_before || was_before || self.knew.is_some_and(knew)
+        let knew = |(first, last): &(Id, Id)| (first..=last).contains(&&other.id);
+        is_before || was_before || self.knew.iter().any(knew)
     }
 }
 
@@ -285,8 +285,8 @@ fn read_row(row: &Row<'_>) -> rusqlite::Result<QueueRow> {
         dropped_with: ids(22)?,
         ended: row.get(23)?,
         knew: match row.get::<_, Option<String>>(24)? {
-            Some(knew) => Some(serde_json::from_str(&knew).map_err(|_| unreadable(24))?),
-            None => None,
+            Some(knew) => serde_json::from_str(&knew).map_err(|_| unreadable(24))?,
+            None => Vec::new(),
         },
     })
 }

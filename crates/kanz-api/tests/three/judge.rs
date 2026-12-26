@@ -138,6 +138,14 @@ pub fn of_another_history(
     (new, wrong)
 }
 
+/// The key and the number of every row in the queue of a machine.
+pub fn rows_in(folder: &Path) -> Vec<(String, i64)> {
+    let sql = open_reader(&folder.join("queue.db")).unwrap();
+    let mut rows = sql.prepare("SELECT key, id FROM queue").unwrap();
+    let rows = rows.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+    rows.unwrap().map(Result::unwrap).collect()
+}
+
 /// The last version of the budget in a folder, and 0 when there is none that can be read.
 pub fn version_of(folder: &Path) -> u64 {
     let read = || {

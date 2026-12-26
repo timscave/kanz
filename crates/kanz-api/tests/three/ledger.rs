@@ -478,7 +478,7 @@ impl Ledger {
                     row.is_some_and(|row| row.state == "saved")
                 };
                 let made_on = self.made_on.get(&asked.full).copied();
-                asked.is_noted(made_on, front)?;
+                asked.is_noted(made_on, front, self.noted.chosen.contains(&asked.full))?;
                 let is_gone = |one: &Gone| one.key == asked.full && one.who == asked.who;
                 let went = machine.is_none() || self.gone.iter().any(is_gone);
                 let kept = &kept_for_nothing;
@@ -881,8 +881,14 @@ impl Asked {
 
     /// The test itself knows which version a change was made on that went to a queue, and what was in front of
     /// its maker. Without these the three judges below would hold nothing, and nobody would hear of that.
-    fn is_noted(&self, made_on: Option<u64>, front: Option<&Front>) -> Result<(), Failure> {
-        if self.was_in_no_queue() || (made_on.is_some() && front.is_some()) {
+    fn is_noted(
+        &self,
+        made_on: Option<u64>,
+        front: Option<&Front>,
+        was_chosen: bool,
+    ) -> Result<(), Failure> {
+        // A copy that left before it had its turn made it at once, and a person kept it when it came back.
+        if self.was_in_no_queue() || was_chosen || (made_on.is_some() && front.is_some()) {
             return Ok(());
         }
         let what = format!(

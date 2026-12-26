@@ -293,8 +293,6 @@ pub(crate) fn put(
     let is_as_it_was = |holds: &Holds| {
         let compared = by.compared.as_ref();
         let is_the_same = compared.is_none_or(|compared| holds.last == *compared);
-        #[cfg(debug_assertions)]
-        let is_the_same = is_the_same || kanz_store::is_left_out(kanz_store::Rule::ComparedAgain);
         holds.joined == by.joined && is_the_same
     };
     let (is_missed, has_all) = match commands.holds() {

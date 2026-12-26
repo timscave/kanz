@@ -901,7 +901,7 @@ impl Commands {
     }
 
     /// Refuses a write where the log alone changes the budget, and on a main server that was replaced
-    /// (R41). The changes of a copy come with [#117](https://github.com/timscave/kanz/issues/117).
+    /// (R41). Those of a copy go another way: see [`crate::queue`].
     fn may_change(&self, envelope: &Envelope) -> Result<(), Problem> {
         // R35: a dry run is answered here.
         if envelope.dry_run {

@@ -104,8 +104,11 @@ impl Pc {
 
     pub fn start(&mut self) {
         let commands = Commands::open(&self.budget(), Arc::clone(&self.clock), Limits::default());
+        let commands = commands.unwrap();
+        // As `kanz serve` does.
+        let _ = commands.make_what_waits();
         let runtime = Runtime::new().unwrap();
-        let api = Api::new(Arc::new(commands.unwrap()), TOKEN.to_owned());
+        let api = Api::new(Arc::new(commands), TOKEN.to_owned());
         let listen = || runtime.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
         let (here, network) = (listen(), listen());
         let url = format!("http://{}", here.local_addr().unwrap());

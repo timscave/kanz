@@ -13,6 +13,7 @@ use kanz_commands::queue::{Asked, Found, Next, ThatDay, is_of_the_machine};
 use kanz_commands::sync::Sending;
 use kanz_core::Id;
 use kanz_ops::{Code, Problem};
+use kanz_store::step;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep_until};
 
@@ -347,6 +348,7 @@ impl<S: Server> Follower<S> {
         };
         match reply {
             Ok(Reply::Saved) => {
+                step("the answer came");
                 one.step = log(None);
                 self.raise(Event::Saved).await;
             }

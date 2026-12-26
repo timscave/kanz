@@ -116,6 +116,13 @@ fn did(operation: &Operation, worked: &Worked, based_on: u64) -> Result<Did, Pro
     })
 }
 
+fn no_main_server() -> Problem {
+    Problem::new(
+        Code::Replaced,
+        "This computer is not the main server, so nothing was changed.",
+    )
+}
+
 /// A row that this version of Kanz cannot send as it is.
 fn unreadable() -> Problem {
     Problem::refused("This change cannot be sent as it is.")
@@ -159,18 +166,11 @@ impl Commands {
                 return Ok(Some(before.into()));
             }
         }
-        self.is_a_copy_for(asked.caller).map(|()| None)
-    }
-
-    /// Refuses a write that no copy takes. Another machine sends its own to the main server.
-    fn is_a_copy_for(&self, caller: Caller) -> Result<(), Problem> {
-        if self.role() == Role::Copy && !caller.who.is_a_device() {
-            return Ok(());
+        // Another machine sends its own to the main server.
+        match asked.caller.who.is_a_device() {
+            true => Err(no_main_server()),
+            false => Ok(None),
         }
-        Err(Problem::new(
-            Code::Replaced,
-            "This computer is not the main server, so nothing was changed.",
-        ))
     }
 
     /// Checks a write on the budget of the copy, makes it exact and puts it into the queue. It has its
@@ -185,7 +185,9 @@ impl Commands {
             return Ok(Found::from(before));
         }
         self.is_for_this(&asked.history)?;
-        self.is_a_copy_for(asked.caller)?;
+        if self.role() != Role::Copy || asked.caller.who.is_a_device() {
+            return Err(no_main_server());
+        }
         let version = store.budget().version;
         kanz_ops::is_a_version(envelope.based_on, version)?;
         let key = self.key_of(&envelope);

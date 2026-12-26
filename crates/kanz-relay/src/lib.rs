@@ -20,6 +20,8 @@ pub enum Does {
     IsSilentAfter(u64),
     /// Passes each part of it that much later.
     Waits(Duration),
+    /// The request gets nowhere, and nobody is told. The connection stays open.
+    Loses,
 }
 
 /// What is done with some connections. The first rule that is for a connection counts.
@@ -229,6 +231,12 @@ fn pass(shared: &Arc<Mutex<Shared>>, mut client: TcpStream) {
     let (to, does, number) = {
         let mut shared = held(shared);
         let does = take(&mut shared.rules, &line);
+        if does == Some(Does::Loses) {
+            drop(shared);
+            // It ends when whoever asked has had enough.
+            let _ = io::copy(&mut client, &mut io::sink());
+            return;
+        }
         shared.passed.push(Passed { line, answered: 0 });
         (shared.to, does, shared.passed.len() - 1)
     };
@@ -274,7 +282,7 @@ fn answer(
 ) -> io::Result<()> {
     let mut left = match does {
         Some(Does::CutsAfter(bytes) | Does::IsSilentAfter(bytes)) => bytes,
-        Some(Does::Waits(_)) | None => u64::MAX,
+        Some(Does::Waits(_) | Does::Loses) | None => u64::MAX,
     };
     let mut part = [0; 16 * 1024];
     loop {

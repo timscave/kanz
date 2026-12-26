@@ -221,6 +221,42 @@ fn an_answer_that_is_cut_anywhere_is_no_matter() {
     assert!(rows(&copy).iter().all(|state| state == "saved"));
 }
 
+/// Has a change on its way when the network goes, before or after the main server has it. Two ask for it
+/// and are told that it is queued, at the same time (R13).
+fn lose(main: &Pc, copy: &Pc, relay: &Relay, add: &Value, arrives: bool) {
+    let key = add["idempotency_key"].as_str().unwrap();
+    if arrives {
+        // The log is two seconds behind, so that nothing of it is here when the network goes.
+        let logs = asked_for(relay, LOG);
+        relay.set([Rule::always(LOG, Does::Waits(Duration::from_secs(2)))]);
+        relay.cut();
+        until("the log is open again", || asked_for(relay, LOG) > logs);
+        until("it is connected", || copy.state() == "connected");
+    } else {
+        relay.set([Rule::once(ASSIGN, Does::Loses)]);
+    }
+    let (first, retry) = thread::scope(|scope| {
+        let first = scope.spawn(|| copy.ask("POST", ASSIGN, add));
+        until("it is on its way", || rows(copy) == ["sent"]);
+        let retry = scope.spawn(|| copy.ask("POST", ASSIGN, add));
+        if arrives {
+            until("it is saved there", || times(main, key) == 1);
+        }
+        relay.hold();
+        (first.join().unwrap(), retry.join().unwrap())
+    });
+    // What is still on its way gets nowhere.
+    relay.close();
+    relay.set([]);
+    assert_eq!(first, retry);
+    let (status, answer) = first;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["queued"], true, "{answer}");
+    assert_eq!(answer["did"], "Assigned 30.00 to Groceries");
+    assert!(answer["change"].is_null(), "{answer}");
+    assert_eq!(rows(copy), ["sent"]);
+}
+
 /// The answer and the log are lost: its caller is told that it is queued, and it goes on alone. A retry
 /// an hour and a restart later gets the first answer (R13).
 #[test]
@@ -228,33 +264,7 @@ fn a_change_whose_answer_never_comes_is_queued_and_saved_once() {
     for arrives in [true, false] {
         let (main, mut copy, relay) = two();
         let add = with_key(30, "lost");
-        if arrives {
-            // The log is two seconds behind, so that nothing of it is here when the network goes.
-            relay.set([Rule::always(LOG, Does::Waits(Duration::from_secs(2)))]);
-            relay.cut();
-            until("the log is open again", || asked_for(&relay, LOG) == 2);
-            until("it is connected", || copy.state() == "connected");
-        } else {
-            relay.hold();
-        }
-        let (first, retry) = thread::scope(|scope| {
-            let first = scope.spawn(|| copy.ask("POST", ASSIGN, &add));
-            until("it is on its way", || rows(&copy) == ["sent"]);
-            // R13: it gets the same as the first one, at the same time.
-            let retry = scope.spawn(|| copy.ask("POST", ASSIGN, &add));
-            if arrives {
-                until("it is saved there", || times(&main, "lost") == 1);
-                relay.hold();
-            }
-            (first.join().unwrap(), retry.join().unwrap())
-        });
-        relay.close();
-        assert_eq!(first.0, 200, "{}", first.1);
-        assert_eq!(first, retry);
-        assert_eq!(first.1["queued"], true, "{}", first.1);
-        assert_eq!(first.1["did"], "Assigned 30.00 to Groceries");
-        assert!(first.1["change"].is_null(), "{}", first.1);
-        assert_eq!(rows(&copy), ["sent"]);
+        lose(&main, &copy, &relay, &add, arrives);
         let sync = copy.sync();
         assert_eq!(sync["text"], "Offline, 1 change queued", "{sync}");
         assert_eq!(sync["queued"], 1);
@@ -271,7 +281,6 @@ fn a_change_whose_answer_never_comes_is_queued_and_saved_once() {
         }
         copy.start();
         assert_eq!(copy.ask("POST", ASSIGN, &add).1["queued"], true);
-        relay.set([]);
         relay.open();
         assert_eq!(copy.sync_now()["text"], "Up to date");
         until("it is saved", || rows(&copy) == ["saved"]);
@@ -428,4 +437,155 @@ fn a_main_server_that_fails_is_asked_three_times() {
         assert_eq!(rows(&copy).len(), usize::from(saved));
         assert_eq!(copy.state(), "connected");
     }
+}
+
+/// R43: a copy that leaves its main server while a change waits makes it itself, once and with its key,
+/// whether the main server has it or not.
+#[test]
+fn a_copy_that_leaves_makes_what_waits_itself() {
+    for arrived in [false, true] {
+        let (main, copy, relay) = two();
+        let add = with_key(30, "waits");
+        lose(&main, &copy, &relay, &add, arrived);
+        let refused = copy.ask("DELETE", "/v1/sync/main", &Value::Null);
+        let (code, message, next) = refusal(&refused);
+        assert_eq!(
+            (code, message),
+            ("needs_choice", "1 change is still queued.")
+        );
+        assert!(next.contains("`even_if_queued`"), "{next}");
+        assert_eq!(rows(&copy), ["sent"]);
+
+        let anyway = json!({"even_if_queued": true});
+        let (status, answer) = copy.ask("DELETE", "/v1/sync/main", &anyway);
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(answer["sync"]["role"], "main");
+        assert_eq!(answer["sync"]["queued"], 0);
+        assert_eq!(
+            (times(&copy, "waits"), rows(&copy)),
+            (1, vec!["saved".to_owned()])
+        );
+        copy.adds_up();
+        let (status, answer) = copy.ask("POST", ASSIGN, &add);
+        assert_eq!(status, 200, "{answer}");
+        assert!(answer["change"].is_i64() && answer.get("queued").is_none());
+        assert_eq!(times(&main, "waits"), usize::from(arrived));
+        // It is a main server by itself, and what it makes stays here.
+        copy.assign(1);
+        assert_eq!(rows(&copy), ["saved"]);
+    }
+}
+
+/// It is decided that the copy leaves, and something after that fails. What waits is made here all the
+/// same. When that fails too it still waits, and is made once by whoever asks again.
+#[test]
+fn what_waits_is_made_also_when_leaving_fails_at_its_end() {
+    for is_full in [false, true] {
+        let (main, mut copy, relay) = two();
+        let add = with_key(30, "waits");
+        lose(&main, &copy, &relay, &add, false);
+        // The count of `queue.db` is higher, so leaving ends with a write to the budget, which fails.
+        let queue = rusqlite::Connection::open(copy.file("queue.db")).unwrap();
+        let higher = "UPDATE machine SET replaced = 1, seen = 1";
+        assert_eq!(queue.execute(higher, []).unwrap(), 1);
+        let budget = rusqlite::Connection::open(copy.budget()).unwrap();
+        let fails = |name: &str, what: &str| {
+            let says = "BEGIN SELECT RAISE(ABORT, 'the disk is full'); END";
+            let sql = format!("CREATE TRIGGER {name} BEFORE {what} {says}");
+            budget.execute_batch(&sql).unwrap();
+        };
+        fails("no_count", "UPDATE OF replaced ON budget");
+        if is_full {
+            fails("no_change", "INSERT ON changes");
+        }
+        let anyway = json!({"even_if_queued": true});
+        let (status, answer) = copy.ask("DELETE", "/v1/sync/main", &anyway);
+        assert!(status >= 400, "{answer}");
+        assert_eq!(copy.sync()["role"], "main");
+        let made = usize::from(!is_full);
+        assert_eq!(
+            (times(&copy, "waits"), copy.sync()["queued"].clone()),
+            (made, json!(1 - made))
+        );
+        let works = "DROP TRIGGER no_count; DROP TRIGGER IF EXISTS no_change";
+        budget.execute_batch(works).unwrap();
+
+        let (status, answer) = copy.ask("POST", ASSIGN, &add);
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(answer["did"], "Assigned 30.00 to Groceries");
+        copy.stop();
+        copy.start();
+        assert_eq!(rows(&copy), ["saved"]);
+        assert_eq!((times(&copy, "waits"), times(&main, "waits")), (1, 0));
+        copy.adds_up();
+    }
+}
+
+/// Its caller still waits when the copy leaves. It is answered with the change that was made here.
+#[test]
+fn whoever_waits_while_a_copy_leaves_is_answered() {
+    let (main, copy, relay) = two();
+    let version = copy.version();
+    relay.set([Rule::always(ASSIGN, Does::Loses)]);
+    let anyway = json!({"even_if_queued": true});
+    let (first, second) = thread::scope(|scope| {
+        let first = scope.spawn(|| copy.ask("POST", ASSIGN, &with_key(1, "first")));
+        until("it is on its way", || rows(&copy) == ["sent"]);
+        // It has not had its turn yet, and is made on the main server that this one is by then.
+        let second = scope.spawn(|| copy.ask("POST", ASSIGN, &with_key(2, "second")));
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(copy.ask("DELETE", "/v1/sync/main", &anyway).0, 200);
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    relay.close();
+    for (answer, version) in [(first, version + 1), (second, version + 2)] {
+        assert_eq!(answer.0, 200, "{}", answer.1);
+        assert_eq!(answer.1["version"], version);
+        assert!(answer.1.get("queued").is_none(), "{}", answer.1);
+    }
+    assert_eq!((times(&copy, "first"), times(&copy, "second")), (1, 1));
+    assert_eq!((times(&main, "first"), times(&main, "second")), (0, 0));
+}
+
+/// A row belongs to the main server it was made for. Another budget takes its queue along, and says so
+/// before.
+#[test]
+fn what_waits_never_goes_to_another_budget() {
+    let (main, copy, relay) = two();
+    lose(&main, &copy, &relay, &with_key(30, "waits"), false);
+    let another = Pc::with_another();
+    let to_it = Relay::start(another.network()).unwrap();
+    let file = another.device_for(to_it.address());
+    let refused = copy.connect_with(&file, false);
+    let (code, message, next) = refusal(&refused);
+    assert_eq!(code, "needs_choice");
+    assert!(
+        message.ends_with(
+            "1 change is queued. If you replace the budget, it is never sent and leaves the list."
+        ),
+        "{message}"
+    );
+    assert!(next.starts_with("To have the change in this budget first, keep it and disconnect."));
+    assert_eq!(rows(&copy), ["sent"]);
+
+    let (status, answer) = copy.connect_with(&file, true);
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["sync"]["queued"], 0);
+    assert!(rows(&copy).is_empty());
+    copy.gets_all_of(&another);
+    copy.is_like(&another);
+    assert_eq!(asked_for(&to_it, ASSIGN), 0);
+    assert_eq!(copy.ask("POST", ASSIGN, &with_key(1, "new")).0, 200);
+    assert_eq!((times(&another, "new"), times(&another, "waits")), (1, 0));
+
+    // The same budget at another address goes on with the queue.
+    let (main, copy, relay) = two();
+    lose(&main, &copy, &relay, &with_key(30, "waits"), false);
+    let other_way = Relay::start(main.network()).unwrap();
+    let file = main.device_for(other_way.address());
+    let (status, answer) = copy.connect_with(&file, false);
+    assert_eq!(status, 200, "{answer}");
+    until("it is saved", || rows(&copy) == ["saved"]);
+    assert_eq!(times(&main, "waits"), 1);
+    copy.is_like(&main);
 }

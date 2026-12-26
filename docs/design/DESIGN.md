@@ -185,7 +185,7 @@ of the parts above and add none.
 | The notice | Tab from the end of the page reaches Undo or "Keep mine after all". Ctrl Z does the same |
 | On Home | Up and Down in the list, Enter, then Tab: Keep mine, Keep theirs. After a choice the focus is on the next thing to do |
 | Connect | The field has the focus. Tab: Choose the file, Connect, Cancel, Close. Enter in the field connects. After a refusal the focus is in the field again, and the line under it is read out |
-| Replace the budget here | The band has the focus, and no button. Tab: Replace the budget here, Keep this one, Close |
+| Replace the budget here | The band has the focus, and no button. Tab: Keep this one, Replace the budget here, Close |
 | Disconnect | The same: Tab: Disconnect, Cancel, Close |
 
 A screen reader hears each side before its button: the button is described by the sentence, the time
@@ -217,6 +217,8 @@ be typed too, so connecting never depends on the window of the desktop app.
 
 - "Connect" opens the form in the band. The file is the only field: no address and no token is typed
   or shown.
+- The field takes a whole path, as the server needs it: `/media/usb/laptop.kanz`. In a browser, which
+  cannot tell a path, Choose the file is not there and the line under the field says to type it.
 - "Connect again" is there when a new file is what helps: `other_budget`, `replaced` and `revoked`.
   With the other reasons it is Sync now, which tries again.
 - Backups on a copy are "Made on the main server". There is no Open the folder, since they are in the
@@ -225,6 +227,14 @@ be typed too, so connecting never depends on the window of the desktop app.
   there only while changes are queued. One that does not fit comes up under Conflicts.
 - While it connects, the band can be closed and it goes on. The notice after it says "Connected. This
   computer has a copy of the budget now."
+- The question before a budget is replaced has one title, "A budget is here already". It comes for
+  another budget and for the same one with changes that only this computer has, and the message says
+  which. What only this computer has is not in the copy, and the band says so.
+- Keep this one is where Connect was, and Replace the budget here is at the other end of the line. For
+  0.7 seconds neither takes a click. So a double click on Connect answers nothing.
+- The question goes with its band, also with Back. The next Connect asks the server again.
+- On a copy the main server keeps the room for its lines while offline in every state, so going
+  offline moves nothing here either.
 - Before a budget is replaced, the band has the message of `needs_choice`: how much is in it, when it
   was last changed, and where it is kept. When changes are queued or conflicts are not settled, the
   brown lines say that they are never sent and leave the list, and how to have the changes in the

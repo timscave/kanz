@@ -5,7 +5,7 @@
 
 use std::sync::LazyLock;
 
-use kanz_ops::{Definition, Door, Kind, Method};
+use kanz_ops::{Definition, Kind, Method};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -187,8 +187,7 @@ macro_rules! sync {
                 kind: Kind::$kind,
                 title: $title,
                 description: $description,
-                // Until https://github.com/timscave/kanz/issues/121.
-                not_at: &[(Door::App, "The app has no screen for it yet.")],
+                not_at: &[],
                 input: || schemars::schema_for!($input),
                 output: Some(|| schemars::schema_for!($output)),
             },

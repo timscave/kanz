@@ -5,6 +5,7 @@ import type {
   Reads,
   SettingsView,
   Status,
+  SyncView,
   WriteResult,
   Writes,
 } from "../api/generated";
@@ -252,6 +253,24 @@ export const useStatus = (): Asked<Status> =>
 
 /** Does what is about the file and the connected apps. `useStatus` shows what became of it. */
 export const useAdmin = (): Store["admin"] => useStore().admin;
+
+/** How this machine follows its main server. Nothing until the server said so. */
+export function useSync(): SyncView | undefined {
+  const store = useStore();
+  useEffect(() => store.openSync(), [store]);
+  return useFromStore((from) => from.sync());
+}
+
+/**
+ * What a form for connecting and disconnecting needs. `joining` is the connect that is under way or
+ * was refused, and `chooseFile` is only there in a window that can tell the path of a file.
+ */
+export function useMainServer() {
+  const store = useStore();
+  const { syncNow, connectMain, disconnectMain, forgetJoining, watchJoining, chooseFile } = store;
+  const joining = useFromStore((from) => from.joining());
+  return { joining, syncNow, connectMain, disconnectMain, forgetJoining, watchJoining, chooseFile };
+}
 
 /** What had been seen when the form was opened, for the `basedOn` of its write. */
 export function useOpened(): Seen {

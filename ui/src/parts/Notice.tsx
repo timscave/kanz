@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { classes } from "./classes";
 import { Icon } from "./Icon";
+import { Words } from "./Words";
 import "./Notice.css";
 
 interface NoticeProps {
@@ -37,7 +38,9 @@ export function Notice(props: NoticeProps) {
       onBlur={() => setHeld(false)}
     >
       {!refused && <Icon name="check" size={16} stroke={2.2} />}
-      <span>{did}</span>
+      <span>
+        <Words text={did} />
+      </span>
       {onUndo && (
         <button type="button" className="notice-undo" onClick={onUndo}>
           Undo

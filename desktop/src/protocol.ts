@@ -1,6 +1,6 @@
 /**
- * `kanz://app/`: the page's files, and `/v1/*` passed to the server with the token added here. The
- * page's origin stays the same when a restarted server has another port.
+ * `kanz://app/`: the page's files, `/v1/*` passed to the server with the token added here, and
+ * `/shell/*`, which the window answers itself. The page's origin stays the same when a restarted server has another port.
  */
 import { readFile } from "node:fs/promises";
 import { Agent, type IncomingMessage, request as send } from "node:http";
@@ -192,17 +192,30 @@ function answer(from: IncomingMessage, token: string): Response {
   return new Response(Readable.toWeb(body) as unknown as ReadableStream, { status, headers });
 }
 
+/**
+ * What the page asks of the window itself. It has no preload, so it asks at an address, and the server
+ * never hears of it.
+ */
+async function shell(request: Request, pathname: string, deps: Dependencies): Promise<Response> {
+  if (pathname !== "/shell/choose-file") return plain(404, "There is no such address.");
+  if (request.method !== "POST") return plain(405, "Not allowed.");
+  return Response.json({ file: await deps.chooseFile() }, { headers: SECURITY });
+}
+
 export interface Dependencies {
   /** The directory of the built page. */
   readonly root: string;
   server(): Promise<ServerInfo | null>;
   /** Called when the server did not take a request. */
   unreachable(): void;
+  /** Has a person choose a file. Gives its path, or null when they chose none. It is not read. */
+  chooseFile(): Promise<string | null>;
 }
 
 export async function handle(request: Request, deps: Dependencies): Promise<Response> {
   if (!isApp(request.url)) return plain(404, "There is no such address.");
   const { pathname } = new URL(request.url);
+  if (pathname.startsWith("/shell/")) return shell(request, pathname, deps);
   if (pathname !== "/v1" && !pathname.startsWith("/v1/")) return page(deps.root, request, pathname);
   const body = request.body ? Buffer.from(await request.arrayBuffer()) : null;
   const server = await deps.server();

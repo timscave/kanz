@@ -49,10 +49,20 @@ const SCREENS = {
   "spending-uncat": "/spending?show=needs_category",
   "account-reconcile": "/accounts/1?open=reconcile",
   "account-differs": "/accounts/1?open=reconcile",
+  "settings-connect": "/settings?open=connect",
+  "settings-connecting": "/settings?open=connect",
+  "settings-disconnect": "/settings?open=disconnect",
 };
 
-/** The mocks of a budget that was not started. */
-const NEW = new Set(["first-run"]);
+/** What comes before the `#`: a budget that was not started, or how the sample follows a main server. */
+const BUDGETS = {
+  "first-run": "?new",
+  "settings-copy": "?sync=connected",
+  "settings-offline": "?sync=offline-queue",
+  "settings-attention": "?sync=revoked&queued=3",
+  "settings-disconnect": "?sync=offline-queue",
+  "settings-connect-replace-queue": "?sync=other-budget&queued=3&conflicts=2",
+};
 
 const choose = async (page, name, text) => {
   await page.getByRole("combobox", { name, exact: true }).fill(text);
@@ -60,6 +70,11 @@ const choose = async (page, name, text) => {
 };
 const payMore = (page) => page.getByRole("textbox", { name: "Pay more each month" }).fill("500.00");
 const count = (page) => page.getByRole("textbox", { name: "Real balance" }).fill("1\u202f920.00");
+
+const connect = async (page, file) => {
+  await page.getByRole("textbox", { name: "The file from the main server" }).fill(file);
+  await page.keyboard.press("Enter");
+};
 
 /** What a person did to reach the state of a mock. */
 const eatingOut = (page) => page.getByRole("button", { name: /^Eating out/ });
@@ -122,6 +137,10 @@ const STEPS = {
     }
     await page.getByRole("combobox", { name: "Title" }).fill("Caf");
   },
+  "settings-connect-refused": (page) => connect(page, "/media/usb/holiday.pdf"),
+  "settings-connecting": (page) => connect(page, "/media/usb/slow.kanz"),
+  "settings-connect-replace": (page) => connect(page, "/media/usb/other.kanz"),
+  "settings-connect-replace-queue": (page) => connect(page, "/media/usb/other.kanz"),
   "account-reconcile": count,
   "account-differs": async (page) => {
     await count(page);
@@ -242,10 +261,14 @@ try {
   };
 
   const lay = async (name) => {
-    const at = scene ? `/gallery/${name}` : (SCREENS[name] ?? SCREENS[name.split("-")[0]]);
+    const at = scene
+      ? `/gallery/${name}`
+      : (SCREENS[name] ??
+        SCREENS[name.replace(/-[a-z]+(-queue)?$/, "")] ??
+        SCREENS[name.split("-")[0]]);
     if (at === undefined) throw new Error(`No screen is known for the mock ${name}`);
     const app = await shoot(
-      `http://app/${NEW.has(name) ? "?new" : ""}#${at}`,
+      `http://app/${BUDGETS[name] ?? ""}#${at}`,
       `${name}.app.png`,
       STEPS[name],
     );

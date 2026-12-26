@@ -127,6 +127,10 @@ the state. Settings shows both.
 - Words of Settings alone: while `offline`, under `text`, "The main server does not answer. Go on as
   usual: what you change is kept here until it is back." and "Last synced today at 09:12." With a
   queue and "Needs attention", "3 changes queued." comes before `next`.
+- Disconnect says "What is changed here from then on is not on the main server. You can connect again
+  with a new file. Kanz then asks which budget stays here." With
+  [#126](https://github.com/timscave/kanz/issues/126) such changes come up under Conflicts and nothing is
+  asked, so that issue changes the last sentence.
 - The line above it is "Has the budget" or "Has a copy of the budget", and "Has the budget as it was"
   on a main server that was replaced. A computer that is no copy has "This computer is the main
   server", with copies or without. Backups are "One a day, the last 30 are kept" there, and "Made on
@@ -226,6 +230,8 @@ What the page says itself, in the notice, when another budget takes the place of
 | When | Text |
 |---|---|
 | Nothing was lost with it | The budget was replaced by another one. |
+| It is the budget of a connect that was made here | Connected. This computer has a copy of the budget now. The one that was here is kept in `<file>`. |
+| The same, and something was lost as below | The same, and: What you were changing is not in it, so make the change again if you still want it. |
 | A write was refused for it, or something was typed and not saved | The budget was replaced by another one. What you were changing is not in it, so make the change again if you still want it. |
 
 ## Waves

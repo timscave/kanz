@@ -1,6 +1,8 @@
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { Page, PageHeader } from "../frame/Page";
+import { SyncStatus } from "../frame/SyncStatus";
+import { SYNCS } from "../mock/syncing";
 import { Actions, Band, BandTitle, Facts, Hint, Lead, Lines } from "../parts/Band";
 import { Bar, Filters } from "../parts/Bar";
 import { Button, IconButton, WordButton } from "../parts/Button";
@@ -29,6 +31,8 @@ import { Strip } from "../parts/Strip";
 import { SuggestField } from "../parts/SuggestField";
 import { GoalTrack, Track, TrackWords } from "../parts/Track";
 import { HUES } from "../parts/types";
+import { Words } from "../parts/Words";
+import type { SyncView } from "../store";
 import { amount, categories, stripParts, totals, transactions } from "./sample";
 import { SearchScene } from "./scenes/SearchScene";
 import "./Parts.css";
@@ -51,6 +55,25 @@ function Section({ name, children }: { readonly name: string; readonly children:
       <GroupHeading name={name} />
       <div className="gallery-section">{children}</div>
     </section>
+  );
+}
+
+/** The line in the sidebar for a state, and what Settings says under it. */
+function SyncLines({ view }: { readonly view: SyncView }) {
+  const state = view.state ?? (view.reason && "needs_attention");
+  return (
+    <div className="gallery-sync">
+      {state ? (
+        <SyncStatus sync={{ state, text: view.text }} conflicts={0} />
+      ) : (
+        <p className="hint">{view.text}</p>
+      )}
+      {view.next && (
+        <p className="hint">
+          <Words text={view.next} />
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -250,6 +273,11 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
         <Checkbox label="Every year" checked={on} onChange={setOn} />
         <Checkbox label="Paused" checked={!on} onChange={(next) => setOn(!next)} />
         <Checkbox label="Fixed" checked disabled onChange={() => {}} />
+      </Section>
+      <Section name="Following a main server">
+        {Object.entries(SYNCS).map(([name, view]) => (
+          <SyncLines key={name} view={view} />
+        ))}
       </Section>
       <Section name="Colours of groups">
         {HUES.map((colour) => (

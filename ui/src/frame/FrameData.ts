@@ -17,11 +17,22 @@ export interface FrameNotice {
   readonly onUndo?: () => void;
 }
 
+/** How the budget here follows a main server. */
+export interface FrameSync {
+  readonly state: "connected" | "syncing" | "offline" | "needs_attention";
+  /** The state in the words of the server. */
+  readonly text: string;
+}
+
 /** What the frame shows and what its buttons do. The store gives it, and the screens may read it. */
 export interface FrameData {
   readonly accounts: readonly FrameAccount[];
   /** How many things there are to do on Home. */
   readonly toDo: number;
+  /** Nothing on a main server, and while nobody knows. */
+  readonly sync?: FrameSync;
+  /** How many conflicts there are to settle. */
+  readonly conflicts: number;
   /** What Undo would take back, in the words of History. Without it there is nothing to undo. */
   readonly undo?: string;
   readonly redo?: string;
@@ -44,6 +55,7 @@ const nothing = () => {};
 export const EMPTY_FRAME: FrameData = {
   accounts: [],
   toDo: 0,
+  conflicts: 0,
   onUndo: nothing,
   onRedo: nothing,
   onDismissNotice: nothing,

@@ -11,6 +11,7 @@ export {
   useConnection,
   useDay,
   useLines,
+  useMainServer,
   useMonth,
   useMonths,
   useOpened,
@@ -19,9 +20,11 @@ export {
   useSeen,
   useSettings,
   useStatus,
+  useSync,
   useToday,
   useUnsaved,
   useWrite,
 } from "./hooks";
 export type { CalendarMonth, Outcome, Seen, Sent, WriteOptions } from "./Store";
+export type { Joining } from "./Syncing";
 export { type Draft, useDraft } from "./useDraft";

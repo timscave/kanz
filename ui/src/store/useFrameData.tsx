@@ -18,6 +18,7 @@ export function useFrameData(): FrameData {
   const overview = useRead("get_overview", {}).data;
   const status = useFromStore((from) => from.status());
   const notice = useFromStore((from) => from.notice());
+  const view = useFromStore((from) => from.sync());
   const [over, setOver] = useState<keyof typeof OVER | keyof typeof IN_BAND>();
 
   const handlers = useMemo(
@@ -36,6 +37,11 @@ export function useFrameData(): FrameData {
   const toDo = overview?.to_do.count ?? 0;
   const undo = status.undo?.did;
   const redo = status.redo?.did;
+  // A main server has a state only once another machine took its place.
+  const state = view?.state ?? (view?.reason ? "needs_attention" : undefined);
+  const text = view?.text;
+  const conflicts = view?.conflicts ?? 0;
+  const sync = useMemo(() => (state && text ? { state, text } : undefined), [state, text]);
 
   return useMemo(() => {
     const close = () => setOver(undefined);
@@ -45,6 +51,8 @@ export function useFrameData(): FrameData {
       ...handlers,
       accounts: open,
       toDo,
+      sync,
+      conflicts,
       undo,
       redo,
       notice: notice && {
@@ -56,5 +64,5 @@ export function useFrameData(): FrameData {
       over: Over && <Over onClose={close} />,
       band: InBand && <InBand onClose={close} />,
     };
-  }, [handlers, open, toDo, undo, redo, notice, over]);
+  }, [handlers, open, toDo, sync, conflicts, undo, redo, notice, over]);
 }

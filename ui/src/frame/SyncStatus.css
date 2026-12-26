@@ -1,0 +1,39 @@
+.sync-status {
+  display: flex;
+  gap: 11px;
+  min-height: 33px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 15px;
+  line-height: 19px;
+  color: var(--slate);
+}
+.sync-status:hover {
+  color: var(--ink);
+}
+.sync-status i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 6px 5px 0;
+  border-radius: 50%;
+  background: var(--mark);
+}
+.sync-status.syncing i {
+  background: var(--slate);
+}
+.sync-status.offline i {
+  background: none;
+  box-shadow: inset 0 0 0 1.6px var(--slate);
+}
+.sync-status.needs_attention i {
+  background: var(--needs);
+}
+.sync-status b {
+  display: block;
+  font-weight: 600;
+  color: var(--needs);
+}
+p.place:hover {
+  color: var(--slate);
+}

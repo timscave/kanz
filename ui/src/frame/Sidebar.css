@@ -4,7 +4,9 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
-  padding: 20px 12px 12px;
+  padding: 20px 12px 0;
+  /* What has the focus is never behind the lines at the bottom. */
+  scroll-padding-bottom: 130px;
   background: var(--side);
 }
 .brand {
@@ -132,7 +134,13 @@
 .accounts button:hover {
   color: var(--ink);
 }
+/* It stays, and the accounts scroll behind it. */
 .settings-place {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 1px;
   margin-top: auto;
-  padding-top: 12px;
+  padding: 12px 0;
+  background: var(--side);
 }

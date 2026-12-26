@@ -131,6 +131,18 @@ async function shell() {
   assert.equal(await until("the export", file("k.json")), '{"exported":true}');
   assert.equal(await until("the page's file", file("made.txt")), "made here");
 
+  // The dialog for a file, with an answer in the place of a person.
+  await app.evaluate(({ dialog }) => {
+    dialog.showOpenDialog = async (_window, { properties }) => ({
+      canceled: false,
+      filePaths: [`/media/usb/${properties.join()}.kanz`],
+    });
+  });
+  const chosen = await page.evaluate(() =>
+    fetch("/shell/choose-file", { method: "POST" }).then((response) => response.json()),
+  );
+  assert.deepEqual(chosen, { file: "/media/usb/openFile.kanz" });
+
   // A second launch ends at once and brings the first window back.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide());
   const second = spawnSync(executablePath, args, { env, timeout: 15_000 });

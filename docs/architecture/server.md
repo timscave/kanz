@@ -434,7 +434,8 @@ When the server stops, it ends the streams and finishes the requests it has.
 ## Changing to another file
 
 A server can go on with another budget file while clients ask (`Api::swap`, `src/file.rs`). No route
-and no command does it yet: it is for a copy that has to work while its main server is away.
+and no command does it: a copy does it [by itself](#offlinedb) when its main server is away, and when it is
+back.
 
 - **One request, one file.** A request takes the file once its body is here, and has that one to its
   answer. Its token is looked up when it comes in, and again when a swap came between.
@@ -471,7 +472,8 @@ The key of a write is looked for before that, in `kanz.db` first when another fi
 served. An answer that is found there has `<history>-before` as its `Kanz-Opened`: its version is not
 one of the file that is served. Reads and the routes under `/v1/admin` do not look at the header.
 
-Whoever was revoked while the write waited gets 401 before any of this, and never `stale`. At both
+The header of an answer is that of the file it was made on, and that of a refusal the one that is served by
+then. Whoever was revoked while the write waited gets 401 before any of this, and never `stale`. At both
 addresses the history is taken when the request comes in (`MadeFor` in `src/auth.rs`), before it
 waits for its body, a place or a swap.
 
@@ -499,23 +501,46 @@ and for joining, and whatever replaces a file later uses it too.
 
 **Never wait for a replacement while you have the file:** it waits for you.
 
+### offline.db
+
+`Served` in `src/file.rs` decides which of the two files of a copy is served, by one rule: `offline.db` as
+soon as something waits for the main server, and `kanz.db` otherwise (R2, R46 and R48 in
+[Syncing](sync.md#two-files-one-server)).
+
+| Function | When | What it does |
+|---|---|---|
+| `to_show` | A budget is about to be served: at a start, after a replacement, and when it could be opened again | Gives an `offline.db` when something waits. When it cannot be made it gives the budget itself |
+| `go_offline` | The follower has a change for which there is no main server | A swap. The file is made while the writes are stopped, so all that they queued before is in it. One that lacks a change is made again, in a pause, since the next one has its name |
+| `show_what_waits` | The connection went, or a try came to nothing | The same, only when something waits that is not shown |
+| `come_back` | The queue is empty | A swap to `kanz.db`, unless something is queued by the time the writes are stopped. `offline.db` is removed |
+
+One of these runs at a time, and each goes on when whoever asked for it is gone. `Commands` of an
+`offline.db` have those of `kanz.db` in them (`Commands::confirmed`). The log is written there and the queue is
+sent from there, whichever is served, so a page that shows `offline.db` hears nothing of what the main server
+brings until the way back. Joining, leaving and a download are about `kanz.db` too: `Api::replace` leaves an
+`offline.db` first.
+
 ### A copy
 
-A machine that follows a main server serves its `kanz.db` like any other. No interest is added there and
+A machine that follows a main server serves its `kanz.db` like any other, or the `offline.db` made of it. No interest is added there and
 no daily backup made: the main server does both (R1, R5). Once it leaves its main server it does both
 itself, from that day on. What the log brings is written by `Commands::accept`, and goes to the page as a
 patch like every change.
 
 **A write on a copy** goes the same way through `write` in `src/operations.rs`, whichever door it came by:
 
-1. `Commands::find` looks for its key. A change that is over is answered at once.
-2. The request lets go of the budget and hands the write to `Following::write` of
-   [`kanz-sync`](sync.md). That one queues it, sends it, and waits for the log.
-3. The request takes the budget that is served by then, and reads the answer from it. When nobody knows
-   what became of the change, the answer has `queued`, the version of now, and no number to undo.
+1. On an `offline.db` it is made at once, by the ordinary `Commands`, which queue it before they make it. The
+   answer has `queued`. The follower is only told that something waits.
+2. Otherwise `Commands::find` looks for its key. A change that is over is answered at once.
+3. The request lets go of the budget and hands the write to `Following::write` of
+   [`kanz-sync`](sync.md). That one queues it, sends it, and waits for the log. When there is no main server it
+   has `offline.db` made, and says that the write begins again.
+4. The request takes the budget that is served by then, and reads the answer from it. When nobody knows
+   what became of the change, the answer has `queued`. It has the numbers of `offline.db` when that is served,
+   and none when it could not be made.
 
-It begins again, five times at most, when the machine is no copy any more by the time the write has its
-turn. A dry run is answered from the budget here.
+It begins again, five times at most, when the machine is no copy any more or another file is served by the
+time the write has its turn. After that it is refused with `busy`. A dry run is answered from the budget here.
 
 A copy whose `kanz.db` is lost or damaged has nothing to serve until it comes again. What asks for the
 budget gets a 503 with the code `no_budget` and what to do. What belongs to the machine is answered:
@@ -568,10 +593,9 @@ is opened and checked before it takes its name, which is also the daily check of
 30 are kept.
 
 A backup has the name of its day and lies in `backups/` beside the file, whichever file is served.
-Two files in one folder would share it, and a backup that is asked for would take the place of the
-other file's. So only the main budget file, `kanz.db`, may have daily backups. The code does not hold a
-second file in the folder to that yet: it comes with
-[#119](https://github.com/timscave/kanz/issues/119), before anything swaps a file.
+So it is always one of `kanz.db`. One of an `offline.db` would take the place of the backup of the budget, and
+could be restored as if it was the budget. `backups::make` goes to `Commands::confirmed` for that, also when
+somebody asks for a backup while an `offline.db` is served. A copy makes none by itself.
 
 `kanz backups restore <date>` restores one when no server runs. The budget it replaces goes to
 `backups/replaced-…`, whatever state it is in. The connected apps and the devices are not in a backup,
@@ -601,8 +625,10 @@ the file is replaced.
   backup, its retry, a header that names no file, an undo from an old list. The same at the network address, and
   that nobody without a token learns which file is served.
 - `crates/kanz-api/src/file.rs`: who waits for a replacement, one that is refused, one that ends in the
-  middle, and a file that cannot be opened after it.
+  middle, and a file that cannot be opened after it. A change that is queued while a swap to `offline.db`
+  waits, and one that is while the swap back does.
 - `crates/kanz-api/tests/follow/writing.rs`: writes on a copy, with a bad network between the two.
+  `alone.rs` beside it: the same copy while its main server is away.
 - `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample, and a write on a copy
   over a network that is 3 ms slower. That one is the disk most of all: it is written to seven times, on
   both machines together, and each time it is waited for. On the machine

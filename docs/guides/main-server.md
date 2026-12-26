@@ -226,14 +226,33 @@ $ kanz connect laptop.kanz --replace
 Change it as before, in the app, with an assistant or with a command. Each change goes to the main server
 and is saved there, and you see it once both computers have it.
 
-When the network goes in that very moment, Kanz says `Queued until the main server answers`, and what you
-changed. It is kept on this computer and sent once the main server is back. You can close Kanz meanwhile.
-Do not make the change again.
+### Changing it while the main server is away
 
-### Not there yet: changing it while the main server is away
+Go on as usual. What you change is in the budget on this computer at once, and it is kept there until the main
+server is back. Then it is sent by itself, in the order you made it. You can close Kanz meanwhile, and turn the
+computer off.
 
-> This part comes with [#119](https://github.com/timscave/kanz/issues/119). Until then a new change is
-> refused while the main server does not answer. You can still look at everything.
+```
+$ kanz assign --category Groceries --add 25
+Queued until the main server answers: Assigned 25.00 to Groceries
+  Ready to assign  1 250.00 → 1 225.00
+  Groceries          340.00 →   365.00
+To take it back: kanz undo --change 5000000000001
+$ kanz sync status
+Offline, 1 change queued
+Main server        http://100.64.0.10:4765
+Last synced        today at 09:12
+Changes that wait  1
+```
+
+- **Do not make a queued change again.** It is safe, and the main server gets it once.
+- The long numbers are only for as long as a change waits. The main server gives it another one, and the long
+  one goes on meaning the same change on this computer.
+- Interest of a loan is shown and not final until the main server has added it, so it cannot be changed before.
+- **Only `kanz` on that computer, with no window and no service:** a command that changes something also sends
+  what waited before it, and one that only looks sends nothing. `kanz sync now` sends it.
+- When somebody changed the same thing on the main server meanwhile, the change of this computer is set aside.
+  `kanz sync status` counts it under Conflicts.
 
 ### Not there yet: changes you made too late
 

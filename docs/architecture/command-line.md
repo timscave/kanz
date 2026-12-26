@@ -30,7 +30,11 @@ the main server when it is asked about it or for a change, and not for any other
 while a server stays: a window, `kanz serve` or the service.
 
 A change that is queued on a copy says so in its first line, and the command ends with 0: it is kept, and
-the next server that runs there sends it.
+the next server that runs there sends it. It is in what every other command shows from then on.
+
+**Where no server runs,** a command that changes something waits for the main server, 3 seconds at most, and
+sends what waited before it. A command that only reads asks nobody. So on a computer where nothing is changed
+any more, what waits stays there until `kanz sync now`.
 
 ## Commands
 

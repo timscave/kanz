@@ -222,7 +222,8 @@ test("after the last one the list says that it is empty, and the title has the f
     "There are no conflicts. A change that waits for your choice comes here.",
   );
   screen.getByText("Nothing to settle");
-  expect(document.querySelector("section.band")).toBeNull();
+  // The choice ends once the list was read.
+  await waitFor(() => expect(document.querySelector("section.band") === null).toBe(true));
   hasFocus(screen.getByRole("heading", { level: 1 }));
   expect(router.state.location.search).toBe("");
 });

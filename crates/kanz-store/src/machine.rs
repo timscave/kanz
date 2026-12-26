@@ -1071,6 +1071,14 @@ pub(crate) fn free_beside(path: &Path, when: &str) -> Result<PathBuf> {
     free(&folder, when)
 }
 
+/// Where a log goes that has to be taken away from the file at `path`. Without `backups/` it stays beside
+/// that, under a name which SQLite does not look for.
+pub(crate) fn free_for_a_log(path: &Path, when: &str) -> PathBuf {
+    let place = free_beside(path, when)
+        .unwrap_or_else(|_| path.with_file_name(format!("{REPLACED}{when}.db")));
+    beside(&place, "-wal")
+}
+
 /// The second name of the file at `path`, when it has one from before.
 fn already_kept(path: &Path, folder: &Path) -> Option<PathBuf> {
     let file = |path: &Path| fs::metadata(path).ok().map(|file| (file.dev(), file.ino()));

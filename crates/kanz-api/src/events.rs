@@ -287,11 +287,16 @@ pub(crate) async fn stream(
 /// too when it is gone, and what is open is kept before the computer is off.
 pub(crate) async fn looks_at_the_file(state: State) {
     loop {
-        // The file is let go before the sleep, or a swap would wait for it.
-        if let Some(file) = state.host.file.now() {
-            let _ = Taken::of(file).run(Commands::needs_a_budget).await;
-        }
+        looks_once(&state).await;
         tokio::time::sleep(LOOK_AT_THE_FILE).await;
+    }
+}
+
+/// Also at the end, or what became of the file since would be noted nowhere.
+pub(crate) async fn looks_once(state: &State) {
+    // The file is let go again at once, or a swap would wait for it.
+    if let Some(file) = state.host.file.now() {
+        let _ = Taken::of(file).run(Commands::needs_a_budget).await;
     }
 }
 

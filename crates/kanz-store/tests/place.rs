@@ -2,7 +2,9 @@
 //! `docs/architecture/sync.md`).
 
 use std::array;
-use std::fs::{self, File};
+use std::fs::{self, File, Permissions};
+use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,7 +13,7 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use kanz_core::{Change, Group};
-use kanz_store::{Act, Area, Entry, Found, How, Store, StoreError, open_reader, whole_after};
+use kanz_store::{Act, Area, Entry, Found, How, Kept, Store, StoreError, open_reader, whole_after};
 use rusqlite::Connection;
 use rusqlite::config::DbConfig;
 use tempfile::TempDir;
@@ -457,7 +459,7 @@ fn a_file_that_only_this_program_writes_is_as_it_was_left() {
     }
     is_over.store(true, Ordering::Relaxed);
     looks.join().unwrap();
-    assert_eq!(open.store.leave("today").unwrap(), None);
+    assert_eq!(open.store.leave("today").unwrap(), Kept::default());
     assert!(add(&mut open.store).is_ok(), "it goes on");
     assert_eq!(open.in_backups(), Vec::<PathBuf>::new());
 }
@@ -490,7 +492,140 @@ fn the_log_does_not_grow_without_end() {
     }
     assert_eq!(length(), grown);
     assert_eq!(open.store.place().look(), Found::AsLeft);
-    assert_eq!(open.store.leave("today").unwrap(), None);
+    assert_eq!(open.store.leave("today").unwrap(), Kept::default());
+}
+
+fn touched(path: &Path) {
+    let file = File::options().write(true).open(path).unwrap();
+    let later = SystemTime::now() + Duration::from_secs(5);
+    file.set_modified(later).unwrap();
+}
+
+/// The log of the budget that was open, which nobody may lose.
+fn is_a_log(path: &Path) -> bool {
+    path.to_str().unwrap().ends_with(".db-wal") && fs::metadata(path).unwrap().len() > 0
+}
+
+/// Whether it is the same budget cannot be known while a part of it cannot be read. So nothing is given up,
+/// however often somebody asks, and also when Kanz stops.
+#[test]
+fn what_cannot_be_read_is_not_given_up() {
+    for (is_touched, stops) in [(true, true), (true, false), (false, false)] {
+        let mut open = Open::new();
+        let (path, log) = (open.path(), open.path().with_file_name("kanz.db-wal"));
+        if is_touched {
+            touched(&path);
+        } else {
+            copied(&open);
+        }
+        let before = fs::read(&log).unwrap();
+        // SQLite may still have the file itself open from before, and takes that.
+        let may_be_read = |mode| fs::set_permissions(&log, Permissions::from_mode(mode)).unwrap();
+        may_be_read(0);
+        if File::open(&log).is_ok() {
+            eprintln!("This user reads everything, so nothing can be tried here.");
+            return;
+        }
+        for _ in 0..2 {
+            let why = open.store.leave("today").unwrap_err();
+            assert!(!why.is_damage(), "{why}");
+            assert!(add(&mut open.store).is_err());
+            assert_eq!(open.store.place().look(), Found::Written);
+        }
+        let Open { mut store, folder } = open;
+        if stops {
+            assert!(store.close().is_err());
+            may_be_read(0o600);
+        } else {
+            may_be_read(0o600);
+            let left = store.leave("today").unwrap();
+            assert_eq!(left == Kept::default(), is_touched, "{left:?}");
+            drop(store);
+        }
+        if is_touched {
+            assert!(fs::read(&log).unwrap() == before);
+            assert_eq!(in_backups(&path), Vec::<PathBuf>::new());
+            assert_eq!(Store::open(&path).unwrap().budget().version, 3);
+        } else {
+            assert!(!log.exists());
+            assert!(is_a_log(&in_backups(&path)[0]));
+            assert_eq!(Store::open(&path).unwrap().budget().version, 1);
+        }
+        drop(folder);
+    }
+}
+
+/// `cp` makes the file empty and then writes it piece by piece. What is there meanwhile is no budget, and
+/// the one that is there in the end may be the same as before.
+#[test]
+fn a_file_is_not_judged_while_somebody_writes_to_it() {
+    let mut open = Open::new();
+    let path = open.path();
+    let there = fs::read(&path).unwrap();
+    let (begins, has_begun) = std::sync::mpsc::channel();
+    let copies = thread::spawn({
+        let path = path.clone();
+        move || {
+            let mut file = File::create(&path).unwrap();
+            begins.send(()).unwrap();
+            for part in there.chunks(there.len().div_ceil(8)) {
+                thread::sleep(Duration::from_millis(100));
+                file.write_all(part).unwrap();
+            }
+        }
+    });
+    has_begun.recv().unwrap();
+    assert_eq!(open.store.place().look(), Found::Written);
+    assert_eq!(open.store.leave("today").unwrap(), Kept::default());
+    copies.join().unwrap();
+    assert_eq!(open.in_backups(), Vec::<PathBuf>::new());
+    let Open { store, folder } = open;
+    drop(store);
+    assert_eq!(Store::open(&path).unwrap().budget().version, 3);
+    drop(folder);
+}
+
+/// Somebody who never stops is not waited for.
+#[test]
+fn nothing_is_given_up_while_somebody_goes_on_writing() {
+    let mut open = Open::new();
+    let (path, is_over) = (open.path(), Arc::<AtomicBool>::default());
+    let writes = thread::spawn({
+        let (path, is_over) = (path.clone(), Arc::clone(&is_over));
+        move || {
+            while !is_over.load(Ordering::Relaxed) {
+                touched(&path);
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    });
+    while open.store.place().look() == Found::AsLeft {
+        thread::yield_now();
+    }
+    let why = open.store.leave("today").unwrap_err().to_string();
+    assert!(why.contains("something still writes to it"), "{why}");
+    is_over.store(true, Ordering::Relaxed);
+    writes.join().unwrap();
+    assert_eq!(open.store.leave("today").unwrap(), Kept::default());
+    drop(open.store);
+    assert_eq!(Store::open(&path).unwrap().budget().version, 3);
+}
+
+/// SQLite removes the log beside an empty file as soon as somebody reads that.
+#[test]
+fn the_log_beside_an_empty_file_is_kept() {
+    let mut open = Open::new();
+    let log = fs::read(open.path().with_file_name("kanz.db-wal")).unwrap();
+    File::create(open.path()).unwrap();
+    let kept = open.store.leave("today").unwrap();
+    assert!(fs::read(kept.log.unwrap()).unwrap() == log);
+    drop(open.store);
+    assert_eq!(
+        fs::metadata(open.folder.path().join("data/kanz.db"))
+            .unwrap()
+            .len(),
+        0
+    );
 }
 
 /// Part of the budget may be in the log. Without it a file that somebody only touched would lose that.
@@ -498,10 +633,7 @@ fn the_log_does_not_grow_without_end() {
 fn a_file_that_was_only_touched_keeps_its_log() {
     let open = Open::new();
     let path = open.path();
-    let file = File::options().write(true).open(&path).unwrap();
-    let later = SystemTime::now() + Duration::from_secs(5);
-    file.set_modified(later).unwrap();
-    drop(file);
+    touched(&path);
     assert_eq!(open.store.place().look(), Found::Written);
     let Open { store, folder } = open;
     drop(store);
@@ -566,7 +698,379 @@ fn what_cannot_be_kept_stays_open() {
     assert!(open.store.leave("today").is_err());
     assert_eq!(open.store.place().look(), Found::Another);
     fs::remove_file(&backups).unwrap();
-    let kept = open.store.leave("today").unwrap().unwrap();
+    let kept = open.store.leave("today").unwrap();
+    assert_eq!(kept.log, None);
+    let kept = kept.whole.unwrap();
     assert_eq!(version(&kept), 3);
     assert_eq!(open.in_backups(), [kept]);
+}
+
+/// Nothing can be moved out of the folder. The log stays where it is and whoever asks is told.
+#[test]
+fn a_log_that_cannot_be_moved_stays() {
+    for (put, found) in WAYS {
+        let mut open = Open::new();
+        let (path, log) = (open.path(), open.path().with_file_name("kanz.db-wal"));
+        put(&open);
+        let before = fs::read(&log).unwrap();
+        let data = path.parent().unwrap();
+        fs::set_permissions(data, Permissions::from_mode(0o500)).unwrap();
+        if File::create(data.join("one")).is_ok() {
+            eprintln!("This user writes everywhere, so nothing can be tried here.");
+            return;
+        }
+        let why = open.store.leave("today").unwrap_err();
+        if found != Found::Written {
+            assert!(why.to_string().contains("kanz.db-wal"), "{why}");
+        }
+        drop(open.store);
+        fs::set_permissions(data, Permissions::from_mode(0o700)).unwrap();
+        assert!(fs::read(&log).unwrap() == before, "{found:?}");
+    }
+}
+
+/// What somebody does to the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Happens {
+    /// Another one gets its name, or it is removed. `is_kept` is whether there is a place for the budget.
+    Moved {
+        is_kept: bool,
+    },
+    Removed {
+        is_kept: bool,
+    },
+    LinkMoved,
+    LinkRemoved,
+    Touched,
+    Copied,
+    /// Somebody goes on writing to it.
+    GoesOn,
+}
+
+/// What is beside the file then.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Beside {
+    /// Nothing was saved since the budget was opened.
+    Nothing,
+    Saved,
+    /// And a change that failed got into the log in part.
+    SavedAndMore,
+    /// The log was put into the file, and then a change that failed began it again.
+    BegunAgain,
+    /// It was killed, and nothing was saved since it was opened again. Somebody reads, so the log is there.
+    FromBefore,
+    /// Somebody brought it with their file.
+    Theirs,
+    TheirsAndNothingSaved,
+    /// An earlier state of both, as `cp -r` of the folder has it.
+    Earlier,
+    Unreadable,
+    NoLog,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Becomes {
+    Stays,
+    /// All of it is kept elsewhere.
+    Removed,
+    Moved,
+}
+
+/// The table in `docs/architecture/store.md`.
+fn becomes(happens: Happens, beside: Beside) -> Becomes {
+    use Becomes::{Moved, Removed, Stays};
+    use Beside::{BegunAgain, FromBefore, NoLog, Saved, SavedAndMore, Unreadable};
+    match (happens, beside) {
+        (Happens::LinkMoved | Happens::LinkRemoved | Happens::GoesOn, _) => Stays,
+        (_, Beside::Nothing | Beside::Theirs | Beside::TheirsAndNothingSaved | Beside::Earlier) => {
+            Stays
+        }
+        // It cannot be compared either.
+        (Happens::Touched | Happens::Copied, Unreadable) => Stays,
+        (Happens::Touched, Saved | SavedAndMore | BegunAgain | FromBefore) => Stays,
+        // Without the log it is not the same budget.
+        (Happens::Touched | Happens::Copied, _) | (_, Unreadable | NoLog) => Moved,
+        (Happens::Moved { is_kept } | Happens::Removed { is_kept }, _) => match is_kept {
+            true => Removed,
+            false => Moved,
+        },
+    }
+}
+
+/// Has a change fail after a part of it is in the log.
+fn fails_half_way(store: &mut Store) {
+    let sql = store.connection();
+    sql.execute_batch("PRAGMA cache_size = 1; PRAGMA cache_spill = 1")
+        .unwrap();
+    let failed = store.attempt(true, |store| {
+        fill(store, 250)?;
+        Err::<(), _>(StoreError::Unreadable("something".into()))
+    });
+    assert!(failed.unwrap().is_err());
+}
+
+fn opened_again(open: &mut Open) {
+    let path = open.path();
+    let store = std::mem::replace(&mut open.store, Store::nowhere().unwrap());
+    store.close().unwrap();
+    open.store = Store::open(&path).unwrap();
+}
+
+/// Goes through one pair of the table.
+fn a_pair(happens: Happens, beside: Beside) {
+    let what = format!("{happens:?}, {beside:?}");
+    let mut open = match happens {
+        Happens::LinkMoved | Happens::LinkRemoved => Open::through_a_link(),
+        _ => Open::new(),
+    };
+    let path = open.path();
+    let real = fs::canonicalize(&path).unwrap();
+    let log = PathBuf::from(format!("{}-wal", real.display()));
+    let mut brings = None;
+    let mut reader = None;
+    match beside {
+        Beside::Nothing => opened_again(&mut open),
+        Beside::Saved | Beside::Unreadable | Beside::NoLog => {}
+        Beside::SavedAndMore => {
+            let before = fs::metadata(&log).unwrap().len();
+            fails_half_way(&mut open.store);
+            assert!(fs::metadata(&log).unwrap().len() > before, "{what}");
+        }
+        Beside::BegunAgain => {
+            fill(&open.store, 1000).unwrap();
+            let salt = || fs::read(&log).unwrap()[16..24].to_vec();
+            let before = salt();
+            fails_half_way(&mut open.store);
+            assert_ne!(salt(), before, "{what}");
+        }
+        Beside::FromBefore => {
+            let both = [&real, &log].map(|file| (file, fs::read(file).unwrap()));
+            opened_again(&mut open);
+            open.store = Store::nowhere().unwrap();
+            for (file, was) in both {
+                fs::write(file, was).unwrap();
+            }
+            reader = Some(reads(&path));
+            open.store = Store::open(&path).unwrap();
+            assert!(fs::metadata(&log).unwrap().len() > 0, "{what}");
+        }
+        Beside::Theirs | Beside::TheirsAndNothingSaved => {
+            if beside == Beside::TheirsAndNothingSaved {
+                opened_again(&mut open);
+            }
+            let theirs = open.folder.path().join("theirs.db");
+            let mut other = Store::open(&theirs).unwrap();
+            for _ in 0..5 {
+                add(&mut other).unwrap();
+            }
+            fs::copy(&theirs, open.other()).unwrap();
+            brings = Some((fs::read(theirs.with_file_name("theirs.db-wal")).unwrap(), 5));
+        }
+        Beside::Earlier => {
+            fs::copy(&path, open.other()).unwrap();
+            brings = Some((fs::read(&log).unwrap(), 3));
+            add(&mut open.store).unwrap();
+        }
+    }
+    drop(reader);
+    let saved = open.store.budget().version;
+
+    if let Happens::Moved { is_kept: false } | Happens::Removed { is_kept: false } = happens {
+        fs::write(path.with_file_name("backups"), "Something is in the way.").unwrap();
+    }
+    let is_over = Arc::<AtomicBool>::default();
+    let mut goes_on = None;
+    match happens {
+        Happens::Moved { .. } | Happens::LinkMoved => moved(&open),
+        Happens::Removed { .. } | Happens::LinkRemoved => removed(&open),
+        Happens::Touched => touched(&path),
+        Happens::Copied => copied(&open),
+        Happens::GoesOn => {
+            let (path, is_over) = (path.clone(), Arc::clone(&is_over));
+            touched(&path);
+            goes_on = Some(thread::spawn(move || {
+                while !is_over.load(Ordering::Relaxed) {
+                    touched(&path);
+                    thread::sleep(Duration::from_millis(20));
+                }
+            }));
+        }
+    }
+    if let Some((theirs, _)) = &brings {
+        fs::write(&log, theirs).unwrap();
+    }
+    if beside == Beside::NoLog {
+        fs::write(&log, "This is no log. ".repeat(100)).unwrap();
+    }
+    let (there, was) = (fs::read(&path).ok(), fs::read(&log).unwrap_or_default());
+    if beside == Beside::Unreadable {
+        fs::set_permissions(&log, Permissions::from_mode(0)).unwrap();
+        if File::open(&log).is_ok() {
+            eprintln!("This user reads everything, so this cannot be tried here.");
+            return;
+        }
+    }
+
+    let left = open.store.leave("today");
+    let Open { store, folder } = open;
+    drop(store);
+    is_over.store(true, Ordering::Relaxed);
+    if let Some(goes_on) = goes_on {
+        goes_on.join().unwrap();
+    }
+
+    assert!(fs::read(&path).ok() == there, "{what}");
+    let is_not_known = match happens {
+        Happens::GoesOn => true,
+        Happens::Touched | Happens::Copied => beside == Beside::Unreadable,
+        Happens::Moved { is_kept } | Happens::Removed { is_kept } => !is_kept,
+        _ => false,
+    };
+    assert_eq!(left.is_err(), is_not_known, "{what}: {left:?}");
+    let (whole, moved_to) = match left {
+        Ok(Kept { whole, log }) => (whole, log),
+        Err(StoreError::NotKept(_, log)) => (None, Some(log)),
+        Err(_) => (None, None),
+    };
+    let is_whole = match happens {
+        Happens::Moved { is_kept } | Happens::Removed { is_kept } => is_kept,
+        Happens::LinkMoved | Happens::LinkRemoved => true,
+        _ => false,
+    };
+    assert_eq!(
+        whole.map(|whole| version(&whole)),
+        is_whole.then_some(saved),
+        "{what}"
+    );
+    let becomes = becomes(happens, beside);
+    assert_eq!(moved_to.is_some(), becomes == Becomes::Moved, "{what}");
+    for log in moved_to.iter().chain([&log]).filter(|log| log.exists()) {
+        fs::set_permissions(log, Permissions::from_mode(0o600)).unwrap();
+    }
+    if let Some(moved_to) = moved_to {
+        assert!(fs::read(moved_to).unwrap() == was, "{what}");
+    }
+    let is_link = matches!(happens, Happens::LinkMoved | Happens::LinkRemoved);
+    match becomes {
+        Becomes::Removed | Becomes::Moved => assert!(!log.exists(), "{what}"),
+        // It may have been put into the file that it belongs to.
+        Becomes::Stays if is_link => {}
+        Becomes::Stays => {
+            assert!(fs::read(&log).unwrap_or_default() == was, "{what}");
+        }
+    }
+
+    // What the next start finds, and each time it adds up.
+    let expected = match (happens, beside) {
+        // A log of another budget beside this one is of use to nobody. The rest is what `Touched` and
+        // `Copied` are for.
+        (Happens::Touched, Beside::Theirs | Beside::TheirsAndNothingSaved) => None,
+        (Happens::GoesOn, _) | (Happens::Copied, Beside::Unreadable) => None,
+        (Happens::Removed { .. } | Happens::LinkRemoved, _) => None,
+        (Happens::LinkMoved, Beside::Earlier) => None,
+        // The log is not beside the file that a link leads to now.
+        (Happens::LinkMoved, Beside::Theirs | Beside::TheirsAndNothingSaved) => None,
+        (Happens::LinkMoved, _) => Some(1),
+        (Happens::Touched, Beside::NoLog) => None,
+        (Happens::Touched, Beside::Earlier) => Some(3),
+        (Happens::Touched, _) => Some(saved),
+        (_, Beside::Theirs | Beside::TheirsAndNothingSaved | Beside::Earlier) => {
+            brings.map(|(_, version)| version)
+        }
+        _ => Some(1),
+    };
+    if let Some(expected) = expected {
+        let store = Store::open(&path).unwrap_or_else(|why| panic!("{what}: {why}"));
+        assert_eq!(
+            store.check().unwrap().problems,
+            Vec::<String>::new(),
+            "{what}"
+        );
+        assert_eq!(store.budget().version, expected, "{what}");
+    }
+    drop(folder);
+}
+
+const ALL_THAT_IS_BESIDE: [Beside; 10] = [
+    Beside::Nothing,
+    Beside::Saved,
+    Beside::SavedAndMore,
+    Beside::BegunAgain,
+    Beside::FromBefore,
+    Beside::Theirs,
+    Beside::TheirsAndNothingSaved,
+    Beside::Earlier,
+    Beside::Unreadable,
+    Beside::NoLog,
+];
+
+/// SQLite puts a log into whatever file it is beside, and it may have changes that are nowhere else. So it
+/// never is beside a file that it does not belong to, and it is never gone.
+#[test]
+fn what_becomes_of_the_log_of_a_file_that_lost_its_name() {
+    for is_kept in [true, false] {
+        for beside in ALL_THAT_IS_BESIDE {
+            a_pair(Happens::Moved { is_kept }, beside);
+            a_pair(Happens::Removed { is_kept }, beside);
+        }
+    }
+}
+
+#[test]
+fn what_becomes_of_the_log_when_only_a_link_changed() {
+    for beside in ALL_THAT_IS_BESIDE {
+        a_pair(Happens::LinkMoved, beside);
+        a_pair(Happens::LinkRemoved, beside);
+    }
+}
+
+#[test]
+fn what_becomes_of_the_log_of_a_file_that_was_written_over() {
+    for beside in ALL_THAT_IS_BESIDE {
+        a_pair(Happens::Copied, beside);
+    }
+}
+
+#[test]
+fn what_becomes_of_the_log_of_a_file_that_was_touched() {
+    for beside in ALL_THAT_IS_BESIDE {
+        a_pair(Happens::Touched, beside);
+    }
+}
+
+/// One of each kind: this waits for as long as the store does.
+#[test]
+fn what_becomes_of_the_log_while_nobody_knows_what_the_file_is() {
+    use Beside::{NoLog, Nothing, Saved, Theirs};
+    let all = [Nothing, Saved, Theirs, NoLog]
+        .map(|beside| thread::spawn(move || a_pair(Happens::GoesOn, beside)));
+    for one in all {
+        one.join().unwrap();
+    }
+}
+
+/// It never could be kept. The log goes away from the file that is of somebody else, and is not lost.
+#[test]
+fn the_log_is_kept_when_there_is_no_room_for_the_budget() {
+    for (put, found) in WAYS {
+        let mut open = Open::new();
+        let path = open.path();
+        fs::write(path.with_file_name("backups"), "Something is in the way.").unwrap();
+        let log = fs::read(path.with_file_name("kanz.db-wal")).unwrap();
+        put(&open);
+        let there = fs::read(&path).ok();
+        let kept = match open.store.leave("today") {
+            Ok(Kept {
+                log: Some(kept), ..
+            }) if found == Found::Written => kept,
+            Err(StoreError::NotKept(_, kept)) if found != Found::Written => kept,
+            other => panic!("{found:?}: {other:?}"),
+        };
+        let Open { store, folder } = open;
+        drop(store);
+        assert!(fs::read(&kept).unwrap() == log, "{found:?}");
+        assert!(fs::read(&path).ok() == there, "{found:?}");
+        assert!(!path.with_file_name("kanz.db-wal").exists(), "{found:?}");
+        drop(folder);
+    }
 }

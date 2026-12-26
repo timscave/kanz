@@ -2,14 +2,13 @@
 //! `docs/architecture/sync.md`). A copy gets its budget again when it is not. A main server has nobody
 //! to get it from: it stops, and says so.
 
-use std::path::Path;
 use std::sync::{MutexGuard, PoisonError};
 
 use kanz_ops::{Code, Problem};
-use kanz_store::{Found, Store, StoreError, can_be_read};
+use kanz_store::{Found, Kept, Store, StoreError, can_be_read};
 
 use crate::commands::{Latest, held};
-use crate::{Commands, not_here};
+use crate::{Commands, Who, not_here};
 
 /// What is known of the file of a copy, beside what the disk says of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,45 +22,83 @@ pub(crate) enum Known {
     Damaged,
 }
 
+/// In a sentence.
+fn happened(found: Found) -> &'static str {
+    match found {
+        Found::Gone => "kanz.db was removed or moved away while Kanz was running.",
+        Found::Another => "Another file was put in the place of kanz.db while Kanz was running.",
+        Found::Written | Found::AsLeft => {
+            "Something else than Kanz wrote kanz.db while Kanz was running, such as another file that was \
+             copied over it."
+        }
+    }
+}
+
 /// For a main server whose file is not the one that was opened. `kept` is what became of that one.
 fn is_another(found: Found, kept: &str) -> Problem {
-    let (happened, next) = match found {
-        Found::Gone => (
-            "kanz.db was removed or moved away while Kanz was running",
-            "Stop Kanz, then put the file back, or bring one in with `kanz backups restore`.",
-        ),
-        Found::Another => (
-            "Another file was put in the place of kanz.db while Kanz was running",
+    let next = match found {
+        Found::Gone => {
+            "Stop Kanz, then put the file back, or bring one in with `kanz backups restore`."
+        }
+        Found::Another => {
             "To use that file, start Kanz again. It is better to stop Kanz and to bring the file in \
-             with `kanz backups restore`: then your other computers know of it too.",
-        ),
-        Found::Written | Found::AsLeft => (
-            "Something else than Kanz wrote kanz.db while Kanz was running, such as another file that \
-             was copied over it",
+             with `kanz backups restore`: then your other computers know of it too."
+        }
+        Found::Written | Found::AsLeft => {
             "To use what is there now, start Kanz again. To use a backup, it is better to stop Kanz \
-             and to bring it in with `kanz backups restore`: then your other computers know of it too.",
-        ),
+             and to bring it in with `kanz backups restore`: then your other computers know of it too."
+        }
     };
+    let happened = happened(found);
     Problem::new(
         Code::NoBudget,
-        format!("{happened}. Nothing can be looked at or changed until Kanz starts again."),
+        format!("{happened} Nothing can be looked at or changed until Kanz starts again."),
     )
     .next(format!("{next}{kept}"))
 }
 
-fn kept(place: Result<Option<&Path>, &StoreError>) -> String {
-    match place {
-        Ok(None) => String::new(),
-        Ok(Some(place)) => format!(
+/// Nobody knows yet whether the file has another budget, or the log could not be moved away from it. So
+/// nothing is given up, and it is looked at again.
+fn is_not_known(error: &StoreError) -> Problem {
+    let happened = happened(Found::Written);
+    Problem::new(
+        Code::NoBudget,
+        format!("{happened} Kanz cannot go on, and cannot let go of the file yet: {error}."),
+    )
+    .next(
+        "It is tried again every few seconds. If this stays, see whether another program still writes to \
+         kanz.db, whether the disk can be read, and whether there is room in backups/. Until then \
+         kanz.db-wal may have changes that are in no other file. Do not delete it.",
+    )
+}
+
+/// What is said of it wherever that is written down.
+fn kept(left: Result<&Kept, &StoreError>) -> String {
+    let Kept { whole, log } = match left {
+        Ok(kept) => kept,
+        Err(error) => {
+            return format!(
+                " The budget that was open could not be kept: {error}. Make room for it first. It is \
+                 tried once more when Kanz stops."
+            );
+        }
+    };
+    let mut says = String::new();
+    if let Some(whole) = whole {
+        says += &format!(
             " The budget that was open is kept in {}, with all its changes. `kanz backups restore` with \
              that file brings it back.",
-            place.display()
-        ),
-        Err(error) => format!(
-            " The budget that was open could not be kept: {error}. Make room for it first. It is \
-             tried once more when Kanz stops."
-        ),
+            whole.display()
+        );
     }
+    if let Some(log) = log {
+        says += &format!(
+            " The last changes from before that are kept in {}, and may be in no other file. Do not delete \
+             it before you know that nothing is missing.",
+            log.display()
+        );
+    }
+    says
 }
 
 impl Commands {
@@ -97,13 +134,21 @@ impl Commands {
             return Ok(());
         }
         let left = store.leave(&self.clock().now().name());
+        let kept = match (found, &left) {
+            // A copy gets its budget again, and what is there now is kept with the log that is beside it.
+            (Found::Written, Err(_)) if self.is_copy() => String::new(),
+            (Found::Written, Err(error)) => return Err(is_not_known(error)),
+            (_, left) => kept(left.as_ref()),
+        };
         let why = match self.is_copy() {
             true => {
                 self.has_found_damage();
                 not_here(None)
             }
-            false => is_another(found, &kept(left.as_ref().map(Option::as_deref))),
+            false => is_another(found, &kept),
         };
+        // Whoever reads the answer may be a program, and after a new start nobody has it any more.
+        let _ = self.log_admin(Who::Owner, &format!("{}{kept}", happened(found)));
         // What could not be kept stays open. It is tried again as it closes.
         if left.is_ok()
             && let Ok(nothing) = Store::nowhere()

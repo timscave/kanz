@@ -3,16 +3,19 @@
 
 use std::ffi::c_int;
 use std::fs::{self, File};
-use std::io::{ErrorKind, Read};
-use std::os::unix::fs::MetadataExt;
+use std::io::ErrorKind;
+use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use rusqlite::hooks::Wal;
 
 use crate::Result;
 use crate::machine::{beside, remove};
+use crate::schema::on_the_disk;
 
 /// Which file is at a path, when it was last written, and how long it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +39,20 @@ fn written(path: &Path) -> Result<Option<Written>> {
     }
 }
 
+/// When anything was last done to the file, with that. `cp -p` and `touch -d` give a file the time they
+/// want for the last write, and nobody can do so with this one.
+fn noted(path: &Path) -> Result<(Written, (i64, i64))> {
+    let found = fs::metadata(path)?;
+    let written = written(path)?.ok_or(std::io::Error::from(ErrorKind::NotFound))?;
+    Ok((written, (found.ctime(), found.ctime_nsec())))
+}
+
+/// For how long nobody may do anything to a file before what is in it says anything. `cp` makes it empty
+/// first, and then writes it piece by piece.
+const AT_REST: Duration = Duration::from_millis(300);
+/// How long that is waited for. Whoever looks next waits again.
+const PATIENCE: Duration = Duration::from_secs(2);
+
 /// What became of the file of a budget that is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Found {
@@ -52,14 +69,131 @@ pub enum Found {
 /// How many pages the log has before it is put into the file, as SQLite has it.
 const LONG: c_int = 1000;
 
-/// What tells one log from another: two numbers that SQLite draws each time it begins one. It has no
-/// locks on the log itself, so the log may be opened here.
-type Salt = [u8; 8];
+/// The first bytes of a log, as <https://sqlite.org/fileformat2.html#walformat> has them. SQLite has no
+/// locks on the log itself, so it may be opened here.
+struct Head {
+    /// Two numbers that SQLite draws for each log. The first goes up by one when the log is begun again.
+    salt: [u8; 8],
+    page: u64,
+}
 
-fn salt(log: &Path) -> Option<Salt> {
-    let mut head = [0; 24];
-    File::open(log).ok()?.read_exact(&mut head).ok()?;
-    head[16..].try_into().ok()
+/// What is written before each page of a log.
+struct Page {
+    ends_a_commit: bool,
+    salt: [u8; 8],
+    /// Over the whole log up to here.
+    sum: [u8; 8],
+}
+
+fn some<const N: usize>(all: &[u8], from: usize) -> [u8; N] {
+    std::array::from_fn(|at| all[from + at])
+}
+
+impl Head {
+    fn of(log: &File) -> std::io::Result<Self> {
+        let mut head = [0; 32];
+        log.read_exact_at(&mut head, 0)?;
+        if head[..3] != [0x37, 0x7f, 0x06] {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        Ok(Self {
+            salt: some(&head, 16),
+            page: u32::from_be_bytes(some(&head, 8)).into(),
+        })
+    }
+
+    /// The first has the number 1.
+    fn page(&self, log: &File, number: u32) -> std::io::Result<Page> {
+        let mut head = [0; 24];
+        let from = 32 + u64::from(number.saturating_sub(1)) * (24 + self.page);
+        log.read_exact_at(&mut head, from)?;
+        Ok(Page {
+            ends_a_commit: head[4..8] != [0; 4],
+            salt: some(&head, 8),
+            sum: some(&head, 16),
+        })
+    }
+}
+
+/// Whether a log was begun by going on after the one with the other salt. Nobody has a copy of a later one
+/// than this program does.
+fn is_after(salt: [u8; 8], other: [u8; 8]) -> bool {
+    let [salt, other] = [salt, other].map(|salt| u32::from_be_bytes(some(&salt, 0)));
+    (1..100).contains(&salt.wrapping_sub(other))
+}
+
+/// The last commit in a log, by which the log is known again. Its time and its length say less: a commit
+/// that failed half way changes them, and `cp` of an earlier copy may not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Mark {
+    salt: [u8; 8],
+    pages: u32,
+    sum: [u8; 8],
+}
+
+impl Mark {
+    /// Of the last of so many pages, when this is the file that it was.
+    fn of(log: &Path, pages: u32, was: Option<(u64, u64)>) -> std::io::Result<Self> {
+        let log = File::open(log)?;
+        let now = log.metadata()?;
+        if was != Some((now.dev(), now.ino())) {
+            return Err(ErrorKind::NotFound.into());
+        }
+        let head = Head::of(&log)?;
+        let sum = head.page(&log, pages)?.sum;
+        Ok(Self {
+            salt: head.salt,
+            pages,
+            sum,
+        })
+    }
+
+    /// Looks for it from the start of the log. Nothing when no commit is in it.
+    fn last(log: &File) -> std::io::Result<Option<Self>> {
+        let head = Head::of(log)?;
+        let mut last = None;
+        for pages in 1.. {
+            match head.page(log, pages) {
+                Ok(page) if page.salt != head.salt => break,
+                Ok(page) if page.ends_a_commit => {
+                    let (salt, sum) = (page.salt, page.sum);
+                    last = Some(Self { salt, pages, sum });
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == ErrorKind::UnexpectedEof => break,
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(last)
+    }
+}
+
+/// Whose log is beside the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Log {
+    /// There is none, or no commit is in it. SQLite does nothing with that.
+    Empty,
+    /// Everything that was saved here last is in it. A commit that failed may have left more behind it.
+    Ours,
+    /// Somebody put it there, or has the file open now. The last commit of this program is not in it.
+    Others,
+    /// It can be read, and is no log. SQLite would write over it.
+    Broken,
+    /// It cannot be read now.
+    Unknown,
+}
+
+/// What is known of a budget file that is not as it was left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum What {
+    /// It has the budget that was open, together with the log.
+    Same,
+    /// Its name is gone or on another file, and all of the budget that was open is in `backups/`.
+    OtherAndKept,
+    /// The budget that was open is not in it, and nowhere else but in its log.
+    Other,
+    /// It could not be read.
+    Unknown,
 }
 
 /// The name of a budget file, and what this program left there.
@@ -79,8 +213,10 @@ pub struct Place {
 #[derive(Debug)]
 struct Left {
     file: Option<Written>,
-    log: Option<Written>,
-    salt: Option<Salt>,
+    /// Which file the log is. SQLite goes on with that one, whatever has its name by now.
+    log: Option<(u64, u64)>,
+    /// Of the log. Nothing while no commit is in it.
+    mark: Option<Mark>,
     /// The log is being put into the file. What somebody else writes there meanwhile cannot be told from
     /// that.
     is_put_in: bool,
@@ -90,17 +226,27 @@ impl Place {
     /// Of a file that was opened just now.
     pub(crate) fn of(path: &Path) -> Self {
         let real = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-        let log = beside(&real, "-wal");
         Self {
             path: path.to_owned(),
+            real,
             left: Mutex::new(Left {
                 file: written(path).unwrap_or_default(),
-                log: written(&log).unwrap_or_default(),
-                salt: salt(&log),
+                log: None,
+                mark: None,
                 is_put_in: false,
             }),
-            real,
         }
+    }
+
+    /// Notes the log that a budget is opened with. Mostly it is empty by then. After a crash it has changes
+    /// that were saved before, and somebody who reads can keep it from being emptied. So those are its own
+    /// too.
+    pub(crate) fn has_its_log(&self) {
+        let log = self.log();
+        let mut left = self.left();
+        left.log = written(&log).ok().flatten().map(|log| log.file);
+        let last = File::open(&log).and_then(|log| Mark::last(&log));
+        left.mark = last.unwrap_or_default();
     }
 
     /// Has the connection that writes tell what it does, whoever writes with it.
@@ -112,7 +258,7 @@ impl Place {
         // It is in the log. This takes the place of what SQLite does here by itself: it puts a long log
         // into the file, and does not look which file that is.
         connection.wal_hook(Some(move |log: &mut Wal, pages| {
-            after.has_written(true);
+            after.has_written(pages);
             if pages >= LONG {
                 // While somebody reads, a part of it stays. The next commit tries again.
                 let _ = after.puts_in(|| log.checkpoint());
@@ -174,18 +320,17 @@ impl Place {
         Some(done)
     }
 
-    /// Something was written to the log, whatever became of the file meanwhile. Without a commit it is
-    /// only known to be this log when it is still the one that was begun here.
-    pub(crate) fn has_written(&self, is_committed: bool) {
-        let log = self.log();
-        let salt = salt(&log);
+    /// A commit is in the log, which has so many pages now.
+    fn has_written(&self, pages: c_int) {
         let mut left = self.left();
-        if (is_committed || salt == left.salt)
-            && let Ok(Some(now)) = written(&log)
-            && left.log.is_none_or(|before| before.file == now.file)
+        // Somebody may have put another log there since. Without a new mark it is still known by the commit
+        // before.
+        if let Ok(pages) = u32::try_from(pages)
+            && let Ok(mark) = Mark::of(&self.log(), pages, left.log)
+            && (left.mark)
+                .is_none_or(|last| last.salt == mark.salt || is_after(mark.salt, last.salt))
         {
-            left.log = Some(now);
-            left.salt = salt;
+            left.mark = Some(mark);
         }
     }
 
@@ -194,18 +339,34 @@ impl Place {
         beside(&self.real, "-wal")
     }
 
-    /// Whether the log is the one that this program wrote.
-    fn has_its_log(&self) -> bool {
-        let left = self.left().log;
-        left.is_some() && written(&self.log()).is_ok_and(|now| now == left)
-    }
-
-    /// Whether somebody wrote over the log, such as with the one of the file that was put there. What is
-    /// in it is theirs then, and SQLite still has it open.
-    pub(crate) fn has_a_log_of_others(&self) -> bool {
-        let left = self.left().log;
-        written(&self.log()).is_ok_and(|now| {
-            now != left && now.map(|now| now.file) == left.map(|before| before.file)
+    /// Whose log is beside the file now.
+    pub(crate) fn whose_log(&self) -> Log {
+        let mark = self.left().mark;
+        let look = || {
+            let log = File::open(self.log())?;
+            if log.metadata()?.len() == 0 {
+                return Ok(Log::Empty);
+            }
+            let Some(mark) = mark else {
+                // Nothing was saved here since it was empty. A commit that is in it is of somebody else.
+                return Ok(Mark::last(&log)?.map_or(Log::Empty, |_| Log::Others));
+            };
+            let head = Head::of(&log)?;
+            // A change began it again and did not get to its end. What was saved before is in the file.
+            if is_after(head.salt, mark.salt) {
+                return Ok(Log::Ours);
+            }
+            match head.page(&log, mark.pages) {
+                Ok(page) if (head.salt, page.sum) == (mark.salt, mark.sum) => Ok(Log::Ours),
+                Ok(_) => Ok(Log::Others),
+                Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(Log::Others),
+                Err(error) => Err(error),
+            }
+        };
+        look().unwrap_or_else(|error: std::io::Error| match error.kind() {
+            ErrorKind::NotFound => Log::Empty,
+            ErrorKind::InvalidData | ErrorKind::UnexpectedEof => Log::Broken,
+            _ => Log::Unknown,
         })
     }
 
@@ -216,20 +377,96 @@ impl Place {
         before.is_some() && written(&self.real).is_ok_and(|now| now.map(|now| now.file) == before)
     }
 
-    /// Takes the log away from a file that it does not belong to. SQLite would put it in there. `to` is
-    /// where it goes, when it is of any use to somebody.
-    pub(crate) fn takes_the_log(&self, to: Option<&Path>) -> Result<()> {
-        if !self.has_its_log() {
-            return Ok(());
+    /// Asks something of what is in the file, once nobody writes to it or to the log any more. An error says
+    /// nothing of that: it could not be found out now, and may be later.
+    pub(crate) fn at_rest<T>(&self, ask: impl Fn() -> Result<T>) -> Result<T> {
+        let began = Instant::now();
+        let look = || Ok::<_, crate::StoreError>((noted(&self.path)?, written(&self.log())?));
+        loop {
+            let before = look()?;
+            thread::sleep(AT_REST);
+            if look()? == before {
+                let answer = ask();
+                if look()? == before {
+                    return answer;
+                }
+            }
+            if began.elapsed() > PATIENCE {
+                let why = "something still writes to it";
+                return Err(std::io::Error::new(ErrorKind::ResourceBusy, why).into());
+            }
         }
+    }
+
+    /// Runs something that opens the file, and the log is there afterwards whatever happens. SQLite removes
+    /// the log beside an empty file as soon as somebody reads that, and `cp` makes a file empty first.
+    pub(crate) fn holds_the_log<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
         let log = self.log();
-        if let Some(to) = to
-            && fs::rename(&log, to).is_err()
-        {
-            // A symbolic link may have led to another disk.
-            let _ = fs::copy(&log, to);
+        // One that is there already is what a crash left in the middle of this.
+        let names = (1..).map(|number| beside(&log, &format!(".held-{number}")));
+        let mut free = names.filter(|name| !name.exists());
+        let second = free.next().unwrap_or_else(|| beside(&log, ".held"));
+        let held = match fs::hard_link(&log, &second) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return run(),
+            // Not every file system gives a file two names.
+            Err(_) => fs::copy(&log, &second).map(drop),
+            held => held,
+        };
+        let done = held.map_err(Into::into).and_then(|()| run());
+        if log.try_exists()? {
+            remove(&second)?;
+        } else {
+            fs::rename(&second, &log)?;
         }
-        remove(&log)?;
+        done
+    }
+
+    /// Says what becomes of the log beside a file that is not as it was left, and does it. **Nothing else
+    /// takes a log away.** SQLite puts it into whatever file it is beside, and it may have changes that are
+    /// nowhere else. `docs/architecture/store.md` has this as a table.
+    ///
+    /// `to` is where it goes, and the answer says whether it did. When it cannot be moved it stays, and this
+    /// fails.
+    pub(crate) fn settles_the_log(
+        &self,
+        what: What,
+        log: Log,
+        to: impl FnOnce() -> PathBuf,
+    ) -> Result<Option<PathBuf>> {
+        match (what, log) {
+            // It is a part of the file, or came with it, or nobody knows yet.
+            (What::Same | What::Unknown, _) | (_, Log::Empty | Log::Others) => Ok(None),
+            (What::OtherAndKept, Log::Ours) => {
+                self.removes(&self.log())?;
+                Ok(None)
+            }
+            (What::Other, Log::Ours)
+            | (What::OtherAndKept | What::Other, Log::Broken | Log::Unknown) => {
+                let to = to();
+                self.moves_the_log(&to)?;
+                Ok(Some(to))
+            }
+        }
+    }
+
+    fn moves_the_log(&self, to: &Path) -> Result<()> {
+        let log = self.log();
+        if to.try_exists()? {
+            return Err(std::io::Error::from(ErrorKind::AlreadyExists).into());
+        }
+        if fs::rename(&log, to).is_err() {
+            // A symbolic link may have led to another disk.
+            let copied = fs::copy(&log, to).map_err(Into::into);
+            if let Err(error) = copied.and_then(|_| on_the_disk(to)) {
+                let _ = remove(to);
+                return Err(error);
+            }
+        }
+        self.removes(&log)
+    }
+
+    fn removes(&self, log: &Path) -> Result<()> {
+        remove(log)?;
         remove(&beside(&self.real, "-shm"))
     }
 }

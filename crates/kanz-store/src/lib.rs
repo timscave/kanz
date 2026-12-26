@@ -53,6 +53,7 @@ pub use machine::{
 };
 pub use numbers::{Numbers, REAL_NUMBERS_END};
 pub use place::{Found, Place};
+use place::{Log, What};
 pub use queue::{Did, QueueRow, Queued, RowState, Touch, Waiting, Why};
 pub use readable::can_be_read;
 pub use records::{TRANSACTION, read_transactions, transaction};
@@ -80,6 +81,15 @@ pub struct Store {
     next_id: Id,
     /// The number the next change gets. SQLite gives it the one after the highest without it.
     next_change: Option<Id>,
+}
+
+/// What was kept of a budget that was open while something happened to its file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// All of it is in this file.
+    pub whole: Option<PathBuf>,
+    /// The log that was beside the file. It may have changes that are in no other file.
+    pub log: Option<PathBuf>,
 }
 
 /// What [`Store::attempt`] goes back to when it is dropped before it is kept, after a panic too.
@@ -169,8 +179,8 @@ impl Store {
         schema::keep_the_log(&connection, false)?;
         if let Some(emptied) = place.puts_in(|| schema::empty_the_log(&connection, path)) {
             emptied?;
-            place.has_written(true);
         }
+        place.has_its_log();
         Ok(Self {
             connection,
             path: path.to_owned(),
@@ -276,49 +286,78 @@ impl Store {
             .map_err(|(_, error)| StoreError::from(error))
     }
 
-    /// Lets go of a file that is not as it was left. Nothing is written there any more, and the log
-    /// goes away from it, since SQLite would put it in there at the next start.
+    /// Lets go of a file that is not as it was left. Nothing is written there any more, and a log that does
+    /// not belong to the file goes away from it: see `Place::settles_the_log`.
     ///
     /// When the file has lost its name, what is open is all there is of it. It goes into `backups/`, and
-    /// that is what comes back. When that fails this can be asked again for as long as it is open.
-    pub fn leave(&mut self, when: &str) -> Result<Option<PathBuf>> {
+    /// that is what comes back.
+    ///
+    /// When this fails the budget stays open, and it can be asked again.
+    pub fn leave(&mut self, when: &str) -> Result<Kept> {
         schema::keep_the_log(&self.connection, true)?;
-        let kept = match self.place.look() {
-            Found::AsLeft => return Ok(None),
+        let (what, whole) = match self.place.look() {
+            Found::AsLeft => return Ok(Kept::default()),
+            Found::Written => match self.place.at_rest(|| self.is_in_the_file()) {
+                Ok(true) => (What::Same, Ok(None)),
+                Ok(false) => (What::Other, Ok(None)),
+                Err(error) => (What::Unknown, Err(error)),
+            },
             Found::Gone | Found::Another => {
-                let kept = machine::keep_open(&self.connection, &self.path, when);
-                if !self.place.is_where_it_was() {
-                    // Also what a change wrote there that did not get to its end. SQLite does not wait
-                    // for that when it is too large for its memory.
-                    self.place.has_written(false);
-                    self.place.takes_the_log(None)?;
-                }
-                // It may only have another name now. Then it is whole there.
-                if !self.place.has_a_log_of_others() {
-                    let _ = schema::move_the_log(&self.connection);
-                }
-                Some(kept?)
-            }
-            // The log is still its own when nothing in it is different.
-            Found::Written if self.says_the_same().unwrap_or(false) => None,
-            Found::Written => {
-                let to = machine::free_beside(&self.path, when).ok();
-                let to = to.map(|to| machine::beside(&to, "-wal"));
-                self.place.takes_the_log(to.as_deref())?;
-                None
+                let whole = machine::keep_open(&self.connection, &self.path, when);
+                let what = match &whole {
+                    _ if self.place.is_where_it_was() => What::Same,
+                    Ok(_) => What::OtherAndKept,
+                    Err(_) => What::Other,
+                };
+                (what, whole.map(Some))
             }
         };
+        let log = self.place.whose_log();
+        let to = || machine::free_for_a_log(&self.path, when);
+        let moved = self.place.settles_the_log(what, log, to);
+        // A log that could not be moved is still beside the file, and whoever asks is told so.
+        let is_at = match &moved {
+            Ok(moved) => moved.clone(),
+            Err(_) => Some(self.place.log()),
+        };
+        let whole = match (whole, is_at.clone()) {
+            (Err(error), Some(log)) => return Err(StoreError::NotKept(Box::new(error), log)),
+            (whole, _) => whole?,
+        };
+        if whole.is_none() {
+            moved?;
+        }
+        // The file may only have another name now. Then it is whole there.
+        if whole.is_some() && log == Log::Ours {
+            let _ = schema::move_the_log(&self.connection);
+        }
         self.place = Arc::new(Place::of(Path::new("")));
-        Ok(kept)
+        Ok(Kept { whole, log: is_at })
     }
 
-    /// Whether the file has this very budget and adds up. It is read by a connection of its own: what
-    /// this one remembers says nothing of the file.
+    /// Whether the file, with the log beside it, has this very budget and adds up: that is what the next
+    /// start finds. An error says nothing of what is in it. It changes neither of the two.
+    fn is_in_the_file(&self) -> Result<bool> {
+        // Kanz has no `-journal` while a budget is open. With another log it is another budget, and SQLite
+        // would take that one for the log it knows.
+        if schema::has_a_journal(&self.path)
+            || matches!(self.place.whose_log(), Log::Others | Log::Broken)
+        {
+            return Ok(false);
+        }
+        match self.place.holds_the_log(|| twice(|| self.says_the_same())) {
+            Err(error) if error.is_damage() => Ok(false),
+            said => said,
+        }
+    }
+
+    /// The file is read by a connection of its own: what this one remembers says nothing of it.
     fn says_the_same(&self) -> Result<bool> {
         let mut there = Self::nowhere()?;
-        there.connection = open_reader(&self.path)?;
-        there.budget = Arc::new(Budget::from(records::load(&there.connection)?));
-        Ok(there.budget == self.budget && there.check()?.problems.is_empty())
+        there.connection = schema::open_to_compare(&self.path)?;
+        let budget = Budget::from(records::load(&there.connection)?);
+        let mut differ = check::differences(&budget, &self.budget);
+        Ok(differ.next().is_none() && there.check()?.problems.is_empty())
     }
 
     pub fn path(&self) -> &Path {

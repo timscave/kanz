@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::diagram::walk_until;
 use crate::inputs::{Inputs, Rolls};
-use crate::world::{World, rolls};
+use crate::world::{Touch, World, rolls};
 
 #[derive(Clone, Debug)]
 enum Step {
@@ -20,6 +20,8 @@ enum Step {
     Setup(Rolls),
     Undo(Rolls),
     Wait(u8),
+    /// Somebody touches the file, and what happens after it.
+    Touch(Touch, u8),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -29,6 +31,11 @@ fn step() -> impl Strategy<Value = Step> {
         3 => rolls().prop_map(Step::Undo),
         1 => (1..40_u8).prop_map(Step::Wait),
     ]
+}
+
+fn touch() -> impl Strategy<Value = Step> {
+    let how = [Touch::Now, Touch::Back, Touch::Copied, Touch::CopiedBack];
+    (prop::sample::select(how.to_vec()), any::<u8>()).prop_map(|(how, then)| Step::Touch(how, then))
 }
 
 /// A budget with something for every operation: loans, a goal, an overspent category.
@@ -67,7 +74,7 @@ pub fn busy() -> World {
     world
 }
 
-fn walk(done: &RefCell<BTreeSet<&'static str>>, world: World, steps: &[Step]) {
+fn walk(done: &RefCell<BTreeSet<&'static str>>, mut world: World, steps: &[Step]) {
     let writes: Vec<_> = ALL
         .iter()
         .filter(|one| one.writes())
@@ -80,6 +87,10 @@ fn walk(done: &RefCell<BTreeSet<&'static str>>, world: World, steps: &[Step]) {
             Step::Undo(rolls) => ("undo", rolls),
             Step::Wait(days) => {
                 world.wait(*days);
+                continue;
+            }
+            Step::Touch(how, then) => {
+                world = world.touched(*how, *then);
                 continue;
             }
         };
@@ -198,6 +209,24 @@ fn any_operations_in_any_order_leave_a_sound_budget() {
         },
         missing,
     );
+}
+
+/// Somebody touches the file at any moment, or copies the very same over it. That is no other budget,
+/// whatever was done before.
+#[test]
+fn a_file_that_is_only_touched_loses_nothing() {
+    let steps = (
+        prop::bool::weighted(0.2),
+        prop::collection::vec(prop_oneof![4 => step(), 1 => touch()], 1..24),
+        touch(),
+    );
+    let done = RefCell::default();
+    let walk = |(fresh, steps, last): &(bool, Vec<Step>, Step)| {
+        let world = if *fresh { World::empty() } else { busy() };
+        let steps: Vec<_> = steps.iter().chain([last]).cloned().collect();
+        walk(&done, world, &steps);
+    };
+    walk_until(24, steps, walk, Vec::new);
 }
 
 /// The log of an old budget says all of it too, whatever was done since.

@@ -95,6 +95,16 @@ pub fn open_reader(path: &Path) -> Result<Connection> {
     Ok(connection)
 }
 
+/// The same for a file that has to stay as it is. Nothing is taken back, so it cannot be read after a cut.
+/// Nor is it mapped: somebody may write to it, and to read what is not there any more ends the program.
+pub(crate) fn open_to_compare(path: &Path) -> Result<Connection> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let connection = Connection::open_with_flags(path, flags)?;
+    connection.pragma_update(None, "busy_timeout", BUSY)?;
+    connection.pragma_update(None, "mmap_size", 0)?;
+    Ok(connection)
+}
+
 /// Whether a write to the file at `path` was cut, or goes on.
 pub(crate) fn has_a_journal(path: &Path) -> bool {
     std::fs::metadata(beside(path, "-journal")).is_ok_and(|journal| journal.len() > 0)

@@ -367,11 +367,15 @@ fn it_is_written_over_beside_reads_and_writes() {
 }
 
 /// Somebody touched it, or wrote the very same into it. All of the budget is there, and part of it may
-/// be in the log.
+/// be in the log. A title that nothing has any more is still suggested, and is not suggested after a new
+/// start: that is no other budget.
 #[test]
 fn a_file_that_says_the_same_keeps_its_log() {
     let machine = Machine::new();
-    let saved = buy(&machine.commands, "Before").unwrap();
+    buy(&machine.commands, "Before").unwrap();
+    buy(&machine.commands, "Never again").unwrap();
+    let saved = machine.commands.call("undo", json!({}), Caller::OWNER);
+    let saved = saved.unwrap();
     let file = fs::File::options()
         .write(true)
         .open(machine.path())
@@ -380,9 +384,10 @@ fn a_file_that_says_the_same_keeps_its_log() {
     drop(file);
     let refused = answered(&machine.commands, |here| buy(here, "Meanwhile"));
     is_refused(&refused.unwrap_err(), Way::Copied);
+    assert!(!machine.data().join("backups").exists());
     let path = machine.path().to_owned();
     let _folder = machine.close();
-    let (version, titles) = found(&path, &["Before", "Meanwhile"]);
+    let (version, titles) = found(&path, &["Before", "Never again", "Meanwhile"]);
     assert_eq!(version, saved["version"].as_u64().unwrap());
     assert_eq!(titles, ["Before"]);
 }

@@ -2,11 +2,14 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use jiff::tz::TimeZone;
 use kanz_commands::{Caller, Clock, Commands, Door, Limits, Published, Who, token_hash};
-use kanz_core::{Budget, Date, Id, LoanKind, Snapshot};
+use kanz_core::{Budget, Date, Id, LoanKind};
 use kanz_ops::{Code, Problem};
 use kanz_store::Numbers;
 use proptest::prelude::*;
@@ -29,6 +32,33 @@ pub const DEVICE: Caller = Caller {
     door: Door::App,
     who: Who::Device(1_000_001),
 };
+
+/// What somebody does to `kanz.db` by hand that leaves the very same in it.
+#[derive(Clone, Copy, Debug)]
+pub enum Touch {
+    /// `touch kanz.db`
+    Now,
+    /// It gets the time that it was last written at.
+    Back,
+    /// `cp` of what is in it.
+    Copied,
+    /// The same, with `cp -p`.
+    CopiedBack,
+}
+
+impl Touch {
+    fn does(self, path: &Path) {
+        let before = fs::metadata(path).unwrap().modified().unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        if matches!(self, Self::Copied | Self::CopiedBack) {
+            fs::write(path, fs::read(path).unwrap()).unwrap();
+        }
+        file.set_modified(SystemTime::now()).unwrap();
+        if matches!(self, Self::Back | Self::CopiedBack) {
+            file.set_modified(before).unwrap();
+        }
+    }
+}
 
 pub struct World {
     pub commands: Commands,
@@ -90,6 +120,10 @@ impl World {
         let commands = Commands::open(&path, clock, Limits::default()).unwrap();
         let hash = token_hash("laptop");
         commands.add_device("Laptop", &hash).unwrap();
+        Self::with(commands, folder)
+    }
+
+    fn with(commands: Commands, folder: tempfile::TempDir) -> Self {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let page = RefCell::new(Budget::from(commands.start().unwrap().snapshot));
         let hears = Arc::clone(&heard);
@@ -320,6 +354,61 @@ impl World {
         assert_eq!(page.snapshot(), self.commands.budget().snapshot());
     }
 
+    /// Somebody touches `kanz.db`, and then somebody writes, asks or stops Kanz. Kanz may start again for
+    /// it, and it has everything then. Nothing is taken away.
+    pub fn touched(self, how: Touch, then: u8) -> Self {
+        let kept = self.commands.budget().snapshot().facts();
+        let path = self.folder.path().join("kanz.db");
+        if TELLS.get() {
+            eprintln!("somebody touches kanz.db: {how:?}, {then}");
+        }
+        how.does(&path);
+        let answer = match then % 4 {
+            0 => Ok(()),
+            1 => self.commands.needs_a_budget(),
+            2 => (self.commands)
+                .call("get_settings", json!({}), Caller::OWNER)
+                .map(drop),
+            _ => {
+                let assign = json!({"category": "Food", "add": 1, "dry_run": true});
+                (self.commands)
+                    .call("assign", assign, Caller::OWNER)
+                    .map(drop)
+            }
+        };
+        let is_noticed = answer.is_err_and(|why| why.code == Code::NoBudget);
+        let is_seen = matches!(how, Touch::Now | Touch::Copied) && !then.is_multiple_of(4);
+        assert_eq!(is_noticed, is_seen);
+        let Self {
+            commands,
+            balanced,
+            folder,
+            ..
+        } = self;
+        let commands = match then {
+            128.. => commands.close().open().unwrap(),
+            _ => {
+                let again = commands.to_open_again();
+                drop(commands);
+                again.open().unwrap()
+            }
+        };
+        let left = fs::read_dir(folder.path().join("backups"));
+        let left: Vec<_> = (left.into_iter().flatten())
+            .map(|one| one.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("replaced-"))
+            .collect();
+        assert_eq!(left, Vec::<String>::new(), "nothing is taken away");
+        let world = Self {
+            balanced,
+            ..Self::with(commands, folder)
+        };
+        let budget = world.commands.budget().snapshot().facts();
+        assert_eq!(budget, kept, "nothing is lost");
+        world.sound();
+        world
+    }
+
     /// The changes that were applied, undone or redone since this was last asked, in order.
     pub fn told(&self) -> Vec<Arc<Published>> {
         self.told.take()
@@ -328,17 +417,12 @@ impl World {
     /// Opened again, the file holds the budget that was in memory. And another machine that has only
     /// its log builds the same file.
     pub fn opens_the_same(self) {
-        // What a title was last used with is worked out again from the transactions there are.
-        let facts = |snapshot: Snapshot| Snapshot {
-            last_uses: vec![],
-            ..snapshot
-        };
-        let kept = facts(self.commands.budget().snapshot());
+        let kept = self.commands.budget().snapshot().facts();
         drop(self.commands);
         let clock = Clock::fixed(TimeZone::UTC, 0);
         let path = self.folder.path().join("kanz.db");
         let again = Commands::open(&path, clock, Limits::default()).unwrap();
-        assert_eq!(facts(again.budget().snapshot()), kept);
+        assert_eq!(again.budget().snapshot().facts(), kept);
         drop(again);
         is_built_again_from_its_log(&path);
     }

@@ -69,6 +69,18 @@ pub struct Snapshot {
     pub uses: Vec<(Id, u32)>,
 }
 
+impl Snapshot {
+    /// Without what is only suggested, to compare two of them. How a title was last used is kept when that
+    /// is undone, and is worked out anew when the budget is opened: the same budget can have either.
+    #[must_use]
+    pub fn facts(self) -> Self {
+        Self {
+            last_uses: Vec::new(),
+            ..self
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Budget {
     pub version: u64,
@@ -1266,12 +1278,8 @@ mod tests {
         })
     }
 
-    /// Everything but the suggestions, which are not taken back.
     fn facts(budget: &Budget) -> Snapshot {
-        Snapshot {
-            last_uses: vec![],
-            ..budget.snapshot()
-        }
+        budget.snapshot().facts()
     }
 
     proptest! {

@@ -436,6 +436,8 @@ impl Commands {
 
     /// Closes the budget, so that another file can take its place.
     pub fn close(self) -> Closed {
+        // Whatever became of the file is noted while the machine is here.
+        let _ = self.needs_a_budget();
         let again = self.to_open_again();
         let Self {
             readers,

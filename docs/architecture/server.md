@@ -528,7 +528,8 @@ patch like every change.
 **A write on a copy** goes the same way through `write` in `src/operations.rs`, whichever door it came by:
 
 1. On an `offline.db` it is made at once, by the ordinary `Commands`, which queue it before they make it. The
-   answer has `queued`. The follower is only told that something waits.
+   answer has `queued`. The follower is only told that something waits. When the file has to be made again
+   first, `Commands::write_here` has no answer and did nothing, and the write goes on with the next step.
 2. Otherwise `Commands::find` looks for its key. A change that is over is answered at once.
 3. The request lets go of the budget and hands the write to `Following::write` of
    [`kanz-sync`](sync.md). That one queues it, sends it, and waits for the log. When there is no main server it

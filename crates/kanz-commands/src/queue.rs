@@ -633,13 +633,18 @@ impl Commands {
     }
 
     /// The answer to a write whose row is over: what the log brought (R15). Nothing for one that still
-    /// waits. `has_all` is whether the budget here has everything that the main server has.
+    /// waits, or when the budget here cannot say it. `has_all` is whether that has everything that the main
+    /// server has.
     pub fn answer(&self, id: Id, patch: bool, has_all: bool) -> Result<Option<Answered>, Problem> {
         let store = held(&self.store);
         let row = held(&self.machine).queued(id).map_err(problem)?;
-        match self.became(&store, &row.ok_or_else(is_gone)?, patch, has_all)? {
-            Before::Done(answer) => Ok(Some(*answer)),
-            Before::Waits(_) => Ok(None),
+        let row = row.ok_or_else(is_gone)?;
+        match self.became(&store, &row, patch, has_all) {
+            Ok(Before::Done(answer)) => Ok(Some(*answer)),
+            Ok(Before::Waits(_)) => Ok(None),
+            // The main server has the change, and something is wrong with the budget here.
+            Err(failed) if row.version.is_some() && is_of_the_machine(&failed) => Ok(None),
+            Err(refused) => Err(refused),
         }
     }
 
@@ -652,7 +657,8 @@ impl Commands {
         patch: bool,
         has_all: bool,
     ) -> Result<Before, Problem> {
-        if row.state.waits() && !self.is_here(store, row)? {
+        // A budget that cannot be read says nothing of a change that waits.
+        if row.state.waits() && !self.is_here(store, row).unwrap_or(false) {
             return Ok(Before::Waits(row.id));
         }
         if let Some(mut answer) = self.in_the_budget(store, row, patch)? {
@@ -700,24 +706,36 @@ impl Commands {
     /// The answer to a write that is in the queue and that nobody waits for: it is safe here, and the
     /// main server gets it (R13).
     pub fn is_queued(&self, id: Id, patch: bool) -> Result<Answered, Problem> {
-        self.reading(|reading| self.is_queued_in(reading.sql, id, patch))
+        self.is_queued_as(id, |key| {
+            self.reading(|reading| first_answer(reading.sql, key, None, patch))
+        })
     }
 
-    /// The same for somebody who has the budget. On `offline.db` it is the first answer, with the numbers
-    /// that the change has there. It has none where it is in no budget.
+    /// The same for somebody who has the budget.
     pub(crate) fn is_queued_in(
         &self,
         budget: &Connection,
         id: Id,
         patch: bool,
     ) -> Result<Answered, Problem> {
+        self.is_queued_as(id, |key| first_answer(budget, key, None, patch))
+    }
+
+    /// On `offline.db` it is the first answer, with the numbers that the change has there. What cannot be
+    /// read there counts as not there: the change is safe, and the file is made again.
+    fn is_queued_as(
+        &self,
+        id: Id,
+        find: impl FnOnce(&str) -> Result<Option<WriteResult>, Problem>,
+    ) -> Result<Answered, Problem> {
         let row = held(&self.machine).queued(id).map_err(problem)?;
         let row = row.ok_or_else(is_gone)?;
-        let unreadable = |_| Problem::new(Code::Internal, "The first result cannot be read.");
-        let first = match self.is_offline() {
-            true => first_answer(budget, &row.key, None, patch)?,
-            false => None,
-        };
+        let first = self.offline.as_ref().and_then(|offline| {
+            find(&row.key).unwrap_or_else(|_| {
+                offline.lacks_something();
+                None
+            })
+        });
         let answer = match first {
             Some(mut first) => {
                 add_the_notes(&mut first.effect.notes, &row.did.effect);
@@ -726,38 +744,39 @@ impl Commands {
                     ..first
                 }
             }
-            None => {
-                let effect: kanz_ops::Effect =
-                    serde_json::from_str(&row.did.effect).map_err(unreadable)?;
-                let leaves = effect.leaves();
-                let mut effect = WriteEffect::from(effect);
-                // What it adds has a number that this machine guessed. By the time the main server has the
-                // change that may be the number of something else.
-                for (entity, all) in [
-                    (Entity::Account, &mut effect.accounts),
-                    (Entity::Category, &mut effect.categories),
-                ] {
-                    for one in all {
-                        if one.id.is_some_and(|id| is_guessed(&row, entity, id)) {
-                            one.id = None;
-                        }
-                    }
-                }
-                WriteResult {
-                    did: row.did.did,
-                    leaves,
-                    effect,
-                    undo: None,
-                    change: None,
-                    version: self.budget().version,
-                    dry_run: false,
-                    queued: true,
-                    record: None,
-                    patch: None,
-                }
-            }
+            None => self.only_queued(&row.operation, &row.did)?,
         };
         to_value(&answer).map(Answered::here)
+    }
+
+    /// The answer to a change that is in the queue and in no budget here. It has no number.
+    pub(crate) fn only_queued(&self, operation: &str, did: &Did) -> Result<WriteResult, Problem> {
+        let effect: kanz_ops::Effect = serde_json::from_str(&did.effect)
+            .map_err(|_| Problem::new(Code::Internal, "The first result cannot be read."))?;
+        let leaves = effect.leaves();
+        let mut effect = WriteEffect::from(effect);
+        // What it adds has a number that this machine guessed. By the time the main server has the
+        // change that may be the number of something else.
+        for (entity, all) in [
+            (Entity::Account, &mut effect.accounts),
+            (Entity::Category, &mut effect.categories),
+        ] {
+            for one in all {
+                one.id = (one.id).filter(|id| !is_guessed(operation, did, entity, *id));
+            }
+        }
+        Ok(WriteResult {
+            did: did.did.clone(),
+            leaves,
+            effect,
+            undo: None,
+            change: None,
+            version: self.budget().version,
+            dry_run: false,
+            queued: true,
+            record: None,
+            patch: None,
+        })
     }
 
     /// Looks for every change of the queue in the budget that is here, at a start and after another file
@@ -848,9 +867,9 @@ struct Kept {
 
 /// Whether a change that waits adds a record, and this machine gave it its number. Undo and Redo bring
 /// back what the main server has numbered already.
-fn is_guessed(row: &QueueRow, entity: Entity, id: Id) -> bool {
+fn is_guessed(operation: &str, did: &Did, entity: Entity, id: Id) -> bool {
     let is_new = |touch: &Touch| (touch.entity, touch.record) == (entity, id) && !touch.replaces;
-    !["undo", "redo"].contains(&&*row.operation) && row.did.touches.iter().any(is_new)
+    !["undo", "redo"].contains(&operation) && did.touches.iter().any(is_new)
 }
 
 /// Adds the notes that the caller was to get of the first effect. The main server plans from the exact

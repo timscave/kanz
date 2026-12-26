@@ -808,7 +808,10 @@ impl Commands {
                 let input: GetChangeInput = kanz_ops::read_input(input)?;
                 to_value(&self.change(input.change)?).map(Answered::here)
             }
-            Run::Write(_) | Run::Undo | Run::Redo => self.write(history, operation, input, caller),
+            Run::Write(_) | Run::Undo | Run::Redo => {
+                let answered = self.write(history, operation, input, caller)?;
+                answered.ok_or_else(offline::behind)
+            }
         }
     }
 
@@ -975,21 +978,23 @@ impl Commands {
         }
     }
 
-    fn write(
+    /// Nothing when this is an `offline.db` that has to be made again first: see [`Self::write_here`].
+    pub(crate) fn write(
         &self,
         history: &str,
         operation: &Operation,
         mut input: Value,
         caller: Caller,
-    ) -> Result<Answered, Problem> {
+    ) -> Result<Option<Answered>, Problem> {
         let mut envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, caller.who)?;
         let request = request(operation.name(), &input);
         let store = self.store_for(caller.who)?;
         match self.before(&store, &envelope, &request, false)? {
-            Some(Before::Done(answer)) => return Ok(*answer),
+            Some(Before::Done(answer)) => return Ok(Some(*answer)),
             Some(Before::Waits(row)) => {
-                return self.is_queued_in(store.connection(), row, envelope.patch);
+                let answered = self.is_queued_in(store.connection(), row, envelope.patch);
+                return answered.map(Some);
             }
             None => {}
         }
@@ -1019,7 +1024,7 @@ impl Commands {
             names_it: true,
             had: Given::default(),
         };
-        self.make(store, &write, input)
+        self.make(store, &write, input).map(Some)
     }
 
     /// When a write was made. What it says of the budget has to be true of this one: no version is

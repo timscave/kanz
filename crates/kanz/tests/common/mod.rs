@@ -73,12 +73,10 @@ impl Kanz {
         kanz
     }
 
-    /// A copy of the data directory as it is now, also while a server has it.
+    /// A copy of the data directory, which a server has.
     pub fn copied(&self) -> Self {
         let copy = Self::empty();
-        let mut cp = Command::new("cp");
-        let done = cp.arg("-r").args([self.data(), copy.data()]).status();
-        assert!(done.unwrap().success());
+        copy_served(&self.data(), &copy.data());
         copy
     }
 
@@ -128,6 +126,22 @@ impl Kanz {
     pub fn address(&self) -> Value {
         serde_json::from_str(&std::fs::read_to_string(self.file("server.json")).unwrap()).unwrap()
     }
+}
+
+/// Copies a data directory that a server has, once that server writes nothing by itself any more. As it
+/// starts it adds the interest that is due, and then makes the backup of the day. The backup has its
+/// name only when it is whole, so with it both are done.
+pub fn copy_served(data: &Path, to: &Path) {
+    wait(|| {
+        let backups = std::fs::read_dir(data.join("backups"));
+        let names = backups.into_iter().flatten().flatten();
+        let names: Vec<_> = names
+            .map(|file| file.file_name().into_string().unwrap())
+            .collect();
+        !names.is_empty() && names.iter().all(|name| name.ends_with(".db"))
+    });
+    let copied = Command::new("cp").arg("-r").args([data, to]).status();
+    assert!(copied.unwrap().success());
 }
 
 fn is_written(path: &Path, pid: u32) -> bool {

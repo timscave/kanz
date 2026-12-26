@@ -5191,11 +5191,18 @@
             },
             "type": "array"
           },
+          "damage": {
+            "description": "What became of the file when it is damaged or gone and comes again from the main server, and where a\nwhole one is kept. Nothing while all is well.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "file": {
             "type": "string"
           },
           "file_version": {
-            "description": "Of the file's tables. 0 while the budget is not here yet.",
+            "description": "Of the file's tables. 0 while the budget is not here yet, or cannot be read.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -5359,7 +5366,7 @@
             "description": "Nothing on a main server."
           },
           "next": {
-            "description": "What to do, when there is something to do.",
+            "description": "What to do, when there is something to do. On a copy also what became of a budget file here that is\ndamaged or gone, and where a whole one is kept.",
             "type": [
               "string",
               "null"

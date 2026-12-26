@@ -340,6 +340,10 @@ impl Served {
     pub(crate) async fn go_offline(self: &Arc<Self>) -> Result<bool, Problem> {
         let is_behind = (self.now()).is_some_and(|file| file.commands.is_behind());
         if is_behind {
+            // It is the last whole budget when `kanz.db` is lost, and is served for as long as that is so.
+            let file = self.to_read().await?;
+            file.run(Commands::may_be_made_again).await?;
+            drop(file);
             // It has the name of the next one, which is made of what waits once this is gone.
             self.replace(|commands| ((), Ok(commands))).await?;
         }

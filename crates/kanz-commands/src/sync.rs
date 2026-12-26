@@ -135,7 +135,8 @@ pub struct SyncView {
     pub reason: Option<SyncReason>,
     /// The state in a sentence.
     pub text: String,
-    /// What to do, when there is something to do.
+    /// What to do, when there is something to do. On a copy also what became of a budget file here that is
+    /// damaged or gone, and where a whole one is kept.
     pub next: Option<String>,
     /// Nothing on a main server.
     pub main: Option<MainView>,

@@ -1226,8 +1226,10 @@ export interface Status {
   readonly checked?: Checked | null;
   /** The newest first, revoked ones included. */
   readonly connections: readonly Connection[];
+  /** What became of the file when it is damaged or gone and comes again from the main server, and where a whole one is kept. Nothing while all is well. */
+  readonly damage?: string | null;
   readonly file: string;
-  /** Of the file's tables. 0 while the budget is not here yet. */
+  /** Of the file's tables. 0 while the budget is not here yet, or cannot be read. */
   readonly file_version: number;
   /** The latest change, in a sentence. */
   readonly last_change?: string | null;
@@ -1260,7 +1262,7 @@ export interface SyncView {
   readonly conflicts: number;
   /** Nothing on a main server. */
   readonly main?: MainView | null;
-  /** What to do, when there is something to do. */
+  /** What to do, when there is something to do. On a copy also what became of a budget file here that is damaged or gone, and where a whole one is kept. */
   readonly next?: string | null;
   /** How many changes are not on the main server yet. */
   readonly queued: number;

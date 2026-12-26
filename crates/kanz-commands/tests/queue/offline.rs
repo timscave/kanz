@@ -1196,7 +1196,9 @@ fn the_version_of_a_budget_that_is_lost_is_still_known() {
     let version = two.here().confirmed().budget().version;
 
     std::fs::write(&two.path, vec![0x55; 9_000]).unwrap();
-    assert!(two.here().confirmed().needs_a_budget().is_err());
+    // Whoever asks is told at once, and does not have to wait until somebody looks.
+    let lost = two.here().lost().unwrap().unwrap();
+    assert_eq!((lost.is_gone, lost.queued), (false, 1));
     assert!(!two.here().confirmed().has_a_budget());
     assert!(!two.here().has_to_be_made_again().unwrap());
     let adds = |based_on: u64| json!({"category": "Groceries", "add": 1, "based_on": based_on});

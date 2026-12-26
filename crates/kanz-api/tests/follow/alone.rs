@@ -7,7 +7,7 @@ use std::io::Write;
 use std::net::TcpStream;
 use std::path::Path;
 use std::sync::Barrier;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -743,10 +743,12 @@ fn no_change_is_doubled_while_the_file_is_made_again_and_again() {
     queues(&copy, "POST", ASSIGN, &with_key(1, "before"));
     let offline = copy.file("offline.db");
     let is_over = AtomicBool::new(false);
+    let queued = AtomicI64::new(0);
     let made: i64 = thread::scope(|scope| {
         let disturbs = scope.spawn(|| {
             let mut times = 0;
             while !is_over.load(Ordering::Relaxed) {
+                let before = queued.load(Ordering::Relaxed);
                 times += 1;
                 if times % 4 == 0 {
                     let _ = fs::remove_file(&offline);
@@ -754,13 +756,24 @@ fn no_change_is_doubled_while_the_file_is_made_again_and_again() {
                     let _ = file.set_modified(SystemTime::now());
                 }
                 thread::sleep(Duration::from_millis(60));
+                // Every other time at any moment, and otherwise after a change got through. A slow computer needs
+                // longer than that to make the file again.
+                while times % 2 == 0
+                    && queued.load(Ordering::Relaxed) == before
+                    && !is_over.load(Ordering::Relaxed)
+                {
+                    thread::sleep(Duration::from_millis(5));
+                }
             }
         });
         let writes = [true, false].map(|has_a_key| {
-            let copy = &copy;
+            let (copy, queued) = (&copy, &queued);
             scope.spawn(move || {
-                let mut made = 0;
-                for number in 0..25 {
+                let (mut made, begun) = (0, Instant::now());
+                for number in 0.. {
+                    if made == 12 || begun.elapsed() > Duration::from_secs(60) {
+                        break;
+                    }
                     let body = match has_a_key {
                         true => with_key(1, &format!("one of {number}")),
                         false => json!({"category": "Groceries", "add": 1}),
@@ -768,6 +781,7 @@ fn no_change_is_doubled_while_the_file_is_made_again_and_again() {
                     let (status, answer) = copy.ask("POST", ASSIGN, &body);
                     assert!(status != 200 || answer["queued"] == true, "{answer}");
                     made += i64::from(status == 200);
+                    queued.fetch_add(i64::from(status == 200), Ordering::Relaxed);
                     thread::sleep(Duration::from_millis(20));
                 }
                 made
@@ -779,7 +793,6 @@ fn no_change_is_doubled_while_the_file_is_made_again_and_again() {
         disturbs.join().unwrap();
         made.into_iter().map(Result::unwrap).sum()
     });
-    eprintln!("{made} of 50 were queued");
     assert!(made > 10, "{made}");
     is_in_sync(&main, &copy, &relay);
     assert_eq!(assigned(&main), before + 1 + made);

@@ -64,7 +64,7 @@ export function Disconnect({ sync, onClose }: DisconnectProps) {
         <h3 className="lines-title">After that</h3>
         <Hint>
           What is changed here from then on is not on the main server. You can connect again with a
-          new file. Kanz then asks which budget stays here.
+          new file. What only this computer has then comes up under Conflicts.
         </Hint>
       </div>
     </Band>

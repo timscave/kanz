@@ -190,23 +190,6 @@ function whatWaits({ queued, conflicts }: SyncView): string {
     .join(" and ");
 }
 
-/** What is asked when the budget is the same one, and has changes of this computer alone. What waits for
- * it stays in the list of conflicts. */
-export function ownChangesOf(view: SyncView): Problem {
-  const here = "The budget here has changes that the main server does not have.";
-  const waits = whatWaits(view);
-  if (!waits) return refused(here, `${REPLACE} ${KEPT_IN}.`, "needs_choice");
-  const isOne = view.queued + view.conflicts === 1;
-  const stays = isOne
-    ? "it is set aside and never sent. It stays in the list of conflicts, so that you can make it again yourself."
-    : "they are set aside and never sent. They stay in the list of conflicts, so that you can make them again yourself.";
-  return refused(
-    `${here} ${waits}. If you replace the budget, ${stays}`,
-    `${REPLACE} ${KEPT_IN}, without ${isOne ? "it" : "them"}.`,
-    "needs_choice",
-  );
-}
-
 /** What is asked before another budget goes, with what waits for it. Its file may be missing. */
 export function choiceOf(view: SyncView, isHere = true): Problem {
   const { queued, conflicts } = view;

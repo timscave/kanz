@@ -1,7 +1,7 @@
 import type { Conflict, Keep, Settled, Syncs, WriteResult } from "../api/generated";
 import type { Input, Operation, Reply } from "../store/server";
 import { conflictsOf, NO_SUCH_CONFLICT, WRITES } from "./conflicts";
-import { choiceOf, NOT_A_FILE, ownChangesOf, REFUSALS, SYNCS } from "./syncing";
+import { choiceOf, NOT_A_FILE, REFUSALS, SYNCS } from "./syncing";
 
 const KEPT = "/home/sample/.local/share/kanz/backups/replaced-2026-12-15.db";
 const KEPT_QUEUE = KEPT.replace(/db$/, "queue.db");
@@ -95,24 +95,25 @@ export class Follows {
   }
 
   /** The name of the file says what comes of it. `other.kanz` is of another budget, and `changed.kanz`
-   * of the same one without what was changed here. */
+   * of the same one without a change that was made here. */
   #connect(file: string, replaces: boolean): Reply {
     const name = /([^/]+)\.kanz$/.exec(file)?.[1];
     if (!name) return { problem: NOT_A_FILE };
     if (name in REFUSALS) return { problem: REFUSALS[name as keyof typeof REFUSALS] };
-    const isOther = name === "other" || name === "changed";
+    const isOther = name === "other";
+    const isApart = isOther || name === "changed";
     const { queued, conflicts } = this.#view;
-    const hasQueue = name === "other" && queued + conflicts > 0;
+    const hasQueue = isOther && queued + conflicts > 0;
     // What is lost cannot be kept, and is no reason to ask. What waits for it is one.
     if (isOther && !replaces && (this.isHere || hasQueue)) {
-      const asks = name === "other" ? choiceOf(this.#view, this.isHere) : ownChangesOf(this.#view);
-      return { problem: asks };
+      return { problem: choiceOf(this.#view, this.isHere) };
     }
-    // What waited for another budget goes with that one.
-    const stays = name === "changed" ? queued + conflicts : 0;
-    this.is({ ...SYNCS.connected, conflicts: stays });
+    // What waited for another budget goes with that one. What only this machine has of the same one is a
+    // conflict.
+    const own = isApart && !isOther ? 1 : 0;
+    this.is({ ...SYNCS.connected, conflicts: isOther ? 0 : conflicts + own });
     const did = "Connected to the main server. This computer has a copy of its budget.";
-    const kept = isOther && this.isHere ? KEPT : null;
+    const kept = isApart && this.isHere ? KEPT : null;
     this.isHere = true;
     return { result: { did, kept, kept_queue: hasQueue ? KEPT_QUEUE : null, sync: this.#view } };
   }

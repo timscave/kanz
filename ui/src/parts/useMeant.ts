@@ -1,4 +1,4 @@
-import { type MouseEvent, useCallback, useMemo, useRef } from "react";
+import { type MouseEvent, type PointerEvent, useCallback, useMemo, useRef } from "react";
 
 /** How long something has to be there before a click can be meant for it. */
 const MOMENT = 500;
@@ -19,8 +19,9 @@ export function useMeant() {
   }, []);
   const guard = useMemo(
     () => ({
-      onPointerDownCapture: () => {
-        isEarly.current = performance.now() - since.current < MOMENT;
+      onPointerDownCapture: (event: PointerEvent) => {
+        // When it was pressed: a busy page can come to it much later.
+        isEarly.current = event.timeStamp - since.current < MOMENT;
       },
       onClickCapture: (event: MouseEvent) => {
         const isOfKeys = event.detail === 0;

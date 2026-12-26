@@ -397,6 +397,21 @@ fn one_needs_another_that_is_set_aside(dice: &mut Dice, on: usize) -> Vec<Step> 
     all
 }
 
+/// The main server is back, and fails as the queue is sent to it. The third time it is a refusal (R17).
+fn its_main_server_fails(dice: &mut Dice, on: usize) -> Vec<Step> {
+    let mut all = vec![Step::Way { on, way: Way::Down }];
+    all.push(write(dice, on, "add_transaction", &[0], Waits::Until(30)));
+    let fails = Step::Fault {
+        on,
+        kind: Kind::Change,
+        fate: Fate::Says(500),
+    };
+    all.extend(vec![fails; dice.one_of(&[1, 2, 3])]);
+    all.push(Step::Way { on, way: Way::Open });
+    all.push(Step::Wait(dice.one_of(&[700, 6000])));
+    all
+}
+
 /// One of them, now and then with something else in the middle.
 pub fn story(dice: &mut Dice) -> Vec<Step> {
     let on = dice.one_of(&COPIES);
@@ -405,6 +420,7 @@ pub fn story(dice: &mut Dice) -> Vec<Step> {
         1 => it_is_changed_while_it_joins(dice, on),
         2 => one_of_several_is_split(dice, on),
         3 | 4 => it_goes_on_alone_with_what_was_sent(dice, on),
+        5 if dice.rarely(2) => its_main_server_fails(dice, on),
         5 => its_disk_is_full(dice, on),
         6 | 7 => two_change_one_place(dice, on),
         8..=13 => it_does_not_fit_any_more(dice, on),

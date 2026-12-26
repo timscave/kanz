@@ -20,20 +20,18 @@ use crate::inputs::{Inputs, Seen};
 use crate::judge::{Ended, Why, shown_by};
 use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, days, named};
 use crate::machine::{Answer, Knows, Machine, has};
-use crate::net::{NAMES, Net, address, damage, folder, write_effect};
+use crate::net::{MADE_UP, NAMES, Net, address, damage, folder, write_effect};
 use crate::runs::How;
 use crate::settles::Settlers;
+use crate::shown::{Lacks, lacks_nothing};
 use crate::steps::{
     Block, Brought, COPIES, Damage, Loss, MACHINES, MAIN, OTHER, Step, Waits, needs_the_other,
     operations,
 };
+use crate::unknown::holds_nothing;
 
 /// How long anything may take once all is well again.
 pub const LONGEST: Duration = Duration::from_secs(180);
-
-/// A retry is told that its key was used for another write. The change is in the log only, which has the
-/// request in the words of the main server, and not in those of the caller. Against R13.
-pub const LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER: bool = true;
 
 /// The budget of a machine as its owner sees it now.
 struct Screen {
@@ -114,6 +112,8 @@ pub struct World {
     /// The same for the one that is killed at a step.
     back_at_the_trap: u8,
     looks: Vec<Vec<Look>>,
+    /// What waited on each copy when somebody saw a budget without it.
+    lacks: [Lacks; MACHINES],
     /// What each person had in front of them last.
     screens: [Option<Arc<Screen>>; MACHINES],
     ledger: Ledger,
@@ -199,6 +199,7 @@ impl World {
             back: [None; MACHINES],
             back_at_the_trap: 0,
             looks: vec![Vec::new(); MACHINES],
+            lacks: Default::default(),
             screens: Default::default(),
             ledger: Ledger::default(),
             waiting: Vec::new(),
@@ -527,6 +528,11 @@ impl World {
         for one in over {
             let answer: Option<Answer> = one.answer.await.unwrap_or(None);
             self.hears(one.asked, one.sent, answer.as_ref());
+            if one.sent == 0
+                && let Err(failure) = self.is_rightly_not_done(one.asked, false)
+            {
+                self.net.fails(failure);
+            }
         }
         let (over, joining) = std::mem::take(&mut self.joining)
             .into_iter()
@@ -557,13 +563,22 @@ impl World {
             let new = new.map(|list| list.to_str()).next().flatten();
             let named = answer.body["kept_queue"].as_str();
             if named != new {
-                let what = format!("{} was told {named:?}. It has {new:?}", one.what);
+                let has: Vec<_> = lists
+                    .iter()
+                    .map(|list| (list.file_name(), rows_of(list)))
+                    .collect();
+                let old = one.lists.len();
+                let what = format!(
+                    "{} was told {named:?}. It has {new:?}. There were {old}, and now {has:?}",
+                    one.what
+                );
                 self.net
                     .fails(Failure::of("a list that leaves is named", what));
             }
         }
         let told = answer.map(|one| (one.status, one.body["code"].clone()));
         self.net.note(format!("{}: {told:?}", one.what));
+        self.notes_the_histories();
         self.has_another_budget(one.on);
     }
 
@@ -613,23 +628,16 @@ impl World {
             // It says so of the file that it has alone, and nothing of any other one.
             told = Told::Nothing;
         }
-        let has_a_row = knows
-            .as_ref()
-            .is_some_and(|knows| knows.queue.contains_key(&asked.full));
-        if LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER
-            && sent > 0
-            && !has_a_row
-            && matches!(told, Told::Refused(Code::KeyReused, _))
-        {
-            told = Told::Nothing;
-        }
+        let has_a_row = knows.is_some_and(|knows| knows.queue.contains_key(&asked.full));
+        asked.sent[sent].is_of_the_log = !has_a_row;
         if let Some(answer) = answer.filter(|_| matches!(told, Told::Saved | Told::Queued)) {
             // It may have come to another file than the one that was there when it was asked.
-            let history = answer.opened.split('-').next().unwrap_or_default();
-            if let Some(budget) = self.histories.get(history) {
-                asked.sent[sent].budget = Some(budget.clone());
-                asked.sent[sent].history = history.to_owned();
+            let budget = self.histories.get(&answer.history).cloned();
+            if budget.is_none() {
+                holds_nothing("an answer is of a budget that nobody saw on that machine");
             }
+            asked.sent[sent].budget = budget;
+            answer.history.clone_into(&mut asked.sent[sent].history);
         }
         let did = answer.map(|one| one.body["did"].clone());
         self.net.note(format!("{}: {told:?} {did:?}", asked.key));
@@ -796,6 +804,7 @@ impl World {
             stamps: stamps.into(),
             more: Arc::new(more),
         });
+        self.shows_what_waits(on, is_of_an_offline_file);
         let screen = Arc::new(Screen {
             budget: Arc::new(Budget::from(snapshot)),
             today: answer.body["today"].as_str().unwrap().parse().unwrap(),
@@ -803,6 +812,38 @@ impl World {
         });
         self.screens[on] = Some(Arc::clone(&screen));
         Some(screen)
+    }
+
+    /// R2 and R46: what waits on a copy is in the budget that it shows.
+    fn shows_what_waits(&mut self, on: usize, is_of_an_offline_file: bool) {
+        let (folder, look) = (
+            self.machines[on].folder.path(),
+            self.looks[on].last().unwrap(),
+        );
+        let over = self.machines[on].keys();
+        let wrong = match is_of_an_offline_file {
+            true => {
+                self.lacks[on] = Lacks::default();
+                lacks_nothing(folder, on, look, &over, &self.ledger.asked)
+            }
+            false => {
+                let since = self.net.is_alone_since(on);
+                self.lacks[on].is_too_long(since, look, &over)
+            }
+        };
+        let Some(wrong) = wrong else { return };
+        if self.had_a_block[on] {
+            // There was no room for it, or `queue.db` could not be read.
+            holds_nothing(
+                "something was in the way, and what waits is not in the budget that is shown",
+            );
+            return;
+        }
+        let what = format!("{} shows version {}, and {wrong}", NAMES[on], look.version);
+        self.net.fails(Failure::of(
+            "what waits is in the budget that is shown",
+            what,
+        ));
     }
 
     async fn writes(
@@ -900,6 +941,7 @@ impl World {
             now,
             told: None,
             answer: None,
+            is_of_the_log: false,
         });
         let long = match waits {
             Waits::Beside => {
@@ -917,7 +959,7 @@ impl World {
             Ok(answer) => {
                 self.hears(which, sent, answer.unwrap_or(None).as_ref());
                 if sent == 0 {
-                    self.has_it_already(which)?;
+                    self.is_rightly_not_done(which, true)?;
                 }
             }
             Err(_) if waits == Waits::ToTheEnd => return Err(self.nobody_answers(which)),
@@ -929,18 +971,47 @@ impl World {
         Ok(())
     }
 
-    /// Whoever is told that there was nothing to do has what they asked for.
-    fn has_it_already(&self, which: usize) -> Result<(), Failure> {
+    /// Whoever is told that there was nothing to do has what they asked for, and what is refused cannot be done.
+    /// This is for the first time that it was asked, and somebody may have waited for the answer until now.
+    fn is_rightly_not_done(&self, which: usize, has_waited: bool) -> Result<(), Failure> {
         let asked = &self.ledger.asked[which];
-        let told = asked.sent.last().and_then(|one| one.told.as_ref());
+        let first = &asked.sent[0];
+        let (code, rule) = match first.told.as_ref() {
+            Some((_, Told::NothingToDo)) => (Code::NothingToDo, "nothing to do"),
+            // Kanz was told to stop, or the network said it in the place of a main server.
+            Some((_, Told::Refused(_, why)))
+                if why.contains("Kanz stops") || why.contains(MADE_UP) =>
+            {
+                return Ok(());
+            }
+            // R19: it was made on a day that its main server does not take.
+            Some((_, Told::Refused(_, why)))
+                if why.contains("The clock of one of the two is wrong") =>
+            {
+                holds_nothing("a change of a wrong day was refused");
+                return Ok(());
+            }
+            // The others say something of the machine, of the key or of another version.
+            Some((_, Told::Refused(code, why))) if is_of_the_budget(*code) => {
+                if why.contains("This interest is not final") {
+                    // Only an `offline.db` says so, and it is asked here as if it was a budget like any other.
+                    holds_nothing("interest that is not final cannot be changed");
+                    return Ok(());
+                }
+                (*code, "what is refused cannot be done")
+            }
+            _ => return Ok(()),
+        };
         let machine = &self.machines[asked.who];
-        if !matches!(told, Some((_, Told::NothingToDo))) || !machine.runs() {
+        if !machine.runs() {
+            holds_nothing("a machine that said no does not run any more");
             return Ok(());
         }
         let folder = machine.folder.path();
-        let (before, now) = (asked.sent.last().unwrap().shown, shown_by(folder));
-        if before != now && [before, now].iter().any(|(file, _)| *file == OFFLINE_FILE) {
-            // Another file took the place of the one that said so.
+        let (before, now) = (first.shown, shown_by(folder));
+        let is_of_two = [before, now].iter().any(|(file, ..)| *file == OFFLINE_FILE);
+        if before != now && (is_of_two || !has_waited || code != Code::NothingToDo) {
+            holds_nothing("another budget is shown than the one that said no");
             return Ok(());
         }
         let now = machine.clock.now();
@@ -950,8 +1021,12 @@ impl World {
         let heard = heard.map(|(.., day)| *day);
         let heard = heard.filter(|day| days(*day, now.today) > 2);
         let mut wrong = None;
-        for today in std::iter::once(now.today).chain(heard) {
-            let ended = Ended::at_once(folder, asked.who, Now { today, ..now }, asked);
+        let asked_on = (first.day != now.today).then_some(first.day);
+        for today in [Some(now.today), heard, asked_on].into_iter().flatten() {
+            let ended = Ended::at_once(folder, asked.who, Now { today, ..now }, asked, code);
+            if ended.is_none() {
+                holds_nothing("the budget that said no cannot be read");
+            }
             wrong = ended.and_then(|ended| ended.is_wrong(asked));
             if wrong.is_none() {
                 break;
@@ -961,7 +1036,7 @@ impl World {
             None => Ok(()),
             Some(wrong) => {
                 let what = format!("{asked} {wrong}");
-                Err(Failure::of("nothing to do", what))
+                Err(Failure::of(rule, what))
             }
         }
     }
@@ -1087,8 +1162,11 @@ impl World {
         let machine = &self.machines[on];
         let coming = kanz_store::coming_file(&machine.path());
         let queue = machine.path().with_file_name("queue.db");
-        if coming.is_dir() {
-            std::fs::remove_dir_all(&coming).unwrap();
+        let offline = offline_file(&machine.path());
+        for one in [&coming, &offline] {
+            if one.is_dir() {
+                std::fs::remove_dir_all(one).unwrap();
+            }
         }
         if queue.exists() {
             Connection::open(&queue)
@@ -1113,6 +1191,9 @@ impl World {
         match what {
             None => {}
             Some(Block::Coming) if coming.exists() => {}
+            // The one that is shown is in nobody's way.
+            Some(Block::Offline) if offline.exists() => {}
+            Some(Block::Offline) => std::fs::create_dir_all(offline.join("x")).unwrap(),
             Some(Block::Coming) => std::fs::create_dir_all(coming.join("x")).unwrap(),
             Some(Block::Writing) => {
                 Connection::open(&queue)
@@ -1229,6 +1310,31 @@ const UNBLOCKED: &str = "
     DROP TRIGGER IF EXISTS blocked_machine;
     DROP TRIGGER IF EXISTS blocked_queue;";
 
+/// Whether a refusal says something of what is in the budget.
+fn is_of_the_budget(code: Code) -> bool {
+    matches!(
+        code,
+        Code::InvalidInput
+            | Code::NotFound
+            | Code::Ambiguous
+            | Code::Refused
+            | Code::Differs
+            | Code::NeedsChoice
+    )
+}
+
+/// The keys in a list of changes, each with its state.
+fn rows_of(list: &std::path::Path) -> Vec<(String, String)> {
+    let sql = open_reader(list).unwrap();
+    let mut all = sql
+        .prepare("SELECT key, state FROM queue ORDER BY id")
+        .unwrap();
+    let all = all
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap();
+    all.map(Result::unwrap).collect()
+}
+
 /// Whether a list of changes has one that waits or that is not settled.
 fn has_something_to_do(list: &std::path::Path) -> bool {
     let sql = open_reader(list).unwrap();
@@ -1333,6 +1439,11 @@ impl World {
                     self.net
                         .is_done("a change is made for what had a temporary number");
                 }
+            } else if let Some(knows) = &knows[who]
+                && let mut sent = self.ledger.asked.iter().flat_map(|asked| &asked.sent)
+                && sent.any(|one| one.budget.is_some() && one.budget == knows.budget)
+            {
+                holds_nothing(format!("{} does not run in the end", NAMES[who]));
             }
         }
         self.false_alarm.take().map_or(Ok(()), Err)
@@ -1389,7 +1500,12 @@ impl World {
     async fn is_answered(&mut self) -> Result<(), Failure> {
         for mut one in std::mem::take(&mut self.waiting) {
             match tokio::time::timeout(LONGEST, &mut one.answer).await {
-                Ok(answer) => self.hears(one.asked, one.sent, answer.unwrap_or(None).as_ref()),
+                Ok(answer) => {
+                    self.hears(one.asked, one.sent, answer.unwrap_or(None).as_ref());
+                    if one.sent == 0 {
+                        self.is_rightly_not_done(one.asked, false)?;
+                    }
+                }
                 Err(_) => return Err(self.nobody_answers(one.asked)),
             }
         }

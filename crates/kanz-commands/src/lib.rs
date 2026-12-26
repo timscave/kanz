@@ -13,6 +13,7 @@ mod backups;
 mod clock;
 mod commands;
 mod copy;
+mod damage;
 mod details;
 mod envelope;
 mod error;

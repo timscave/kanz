@@ -16,6 +16,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::damage::Known;
 use crate::details::details;
 use crate::log::{
     ChangeDetail, Choice, ChoiceView, GetChangeInput, RedoInput, UndoInput, in_two, store_area,
@@ -174,6 +175,8 @@ pub struct Commands {
     /// Why nothing of the budget can be asked, on a copy whose budget still has to come (R4). Nothing
     /// where it is here.
     pub(crate) missing: Option<RwLock<Problem>>,
+    /// Whether the file of a copy can still be read. Whoever has this waits for nothing else here.
+    pub(crate) known: Mutex<Known>,
     /// The latest version, for reads while a write runs.
     latest: RwLock<Latest>,
     /// What History is searched by.
@@ -340,6 +343,7 @@ impl Commands {
             history: standing.history,
             identity,
             missing,
+            known: Mutex::default(),
             clock,
             limits: RwLock::new(limits),
             latest: RwLock::new(Latest {
@@ -723,6 +727,9 @@ impl Commands {
             if readers.len() < READERS_KEPT {
                 readers.push(sql);
             }
+        }
+        if (answer.as_ref()).is_err_and(|problem| problem.code == Code::Internal) {
+            self.doubts_its_file();
         }
         answer
     }

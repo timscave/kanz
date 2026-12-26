@@ -102,6 +102,10 @@ they are not in History, so they have a list of their own, `SYNC`.
 A copy can be without its budget, or have one that is damaged. `Commands::open` gives it all the same, and
 what needs the budget is refused with `no_budget`.
 
+**Whether the file of a copy is still whole** is in `src/damage.rs`. `holds` looks there, and says of a
+damaged one that it is not here. The whole file is read only when it was written since the last time or
+when a read of the budget failed. On a main server nothing looks: there an error is an error.
+
 What the machine is, main server or copy, is kept in memory. It is read again whenever `queue.db` was
 asked to change it, **also when that failed**: a commit may be there although what came after it is not.
 

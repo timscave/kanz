@@ -104,6 +104,10 @@ fn of_a_copy(
     folder: &Path,
 ) -> (SyncState, Option<SyncReason>, &'static str, Option<String>) {
     match shown.state {
+        // The file was damaged since the follower looked, and it is about to look again.
+        Some(State::Connected) if !is_here => {
+            (SyncState::Syncing, None, "Getting the whole budget", None)
+        }
         Some(State::Connected) => (SyncState::Connected, None, "Up to date", None),
         Some(State::Syncing) if shown.downloads => {
             (SyncState::Syncing, None, "Getting the whole budget", None)

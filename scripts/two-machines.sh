@@ -84,18 +84,19 @@ waited() { cat "$work/waited" 2>/dev/null || echo 0; }
 
 # Runs a command line of a shell on a machine. When the network goes, it waits for up to 20 minutes and does it
 # again: to Kanz that is one more cut, and it is none of the script's business. What is started with it says
-# nothing against a second time.
+# nothing against a second time. A file that it reads is given as the third argument: a pipe would be empty then.
 shell_on() {
   local name out code begun
   name="$(name_of "$1")"
   if [ "$name" = here ]; then
-    (cd && bash -c "$2")
+    (cd && bash -c "$2") <"${3:-/dev/null}"
     return
   fi
   out="$(mktemp -p "$work")"
   while :; do
     code=0
-    ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlPath="$work/$1.ssh" "$name" "$2" >"$out" || code=$?
+    ssh -o BatchMode=yes -o ConnectTimeout=10 -o ControlPath="$work/$1.ssh" "$name" "$2" <"${3:-/dev/null}" >"$out" ||
+      code=$?
     if [ "$code" != 255 ]; then
       cat "$out"
       rm -f "$out"
@@ -116,7 +117,7 @@ shell_on() {
 on() {
   local who="$1"
   shift
-  shell_on "$who" "bash $(folder_of "$who")/there.sh $(printf '%q ' "$run" "$@")" </dev/null
+  shell_on "$who" "bash $(folder_of "$who")/there.sh $(printf '%q ' "$run" "$@")"
 }
 
 both() {
@@ -269,8 +270,8 @@ let_in() {
   local file there
   file="$(folder_of main)/runs/$run/$1" there="$(folder_of copy)/runs/$run"
   on main kanz devices add "$1" --to "$file" --json >"$work/device.json" || fail "no device: $(cat "$work/device.json")"
-  shell_on main "jq --arg to http://$address:$((port + 1)) '.address = \$to' $file" |
-    shell_on copy "umask 077; cat >$there/laptop.kanz"
+  shell_on main "jq --arg to http://$address:$((port + 1)) '.address = \$to' $file" >"$work/laptop.kanz"
+  shell_on copy "umask 077; cat >$there/laptop.kanz" "$work/laptop.kanz"
   jq -r .device "$work/device.json"
 }
 
@@ -297,9 +298,24 @@ is_level() {
 }
 
 # The two budgets, both Histories and `kanz check` on both. Every case ends with this.
+# Waits until the copy has sent everything. A long queue on a slow disk takes its time: 60 seconds count from
+# the last moment at which it got shorter.
+until_level() {
+  local said queued least='' last
+  last=$(($(date +%s) - $(waited)))
+  while said="$(is_level)" || true; [ "$said" != yes ]; do
+    queued="$(jq -r '.body.queued // empty' <<<"$said" 2>/dev/null)" || true
+    if [ -n "$queued" ] && { [ -z "$least" ] || [ "$queued" -lt "$least" ]; }; then
+      least="$queued" last=$(($(date +%s) - $(waited)))
+    fi
+    [ $(($(date +%s) - $(waited) - last)) -le 60 ] || fail "the queue did not get shorter for 60 seconds: \"$said\""
+    sleep 0.05
+  done
+}
+
 the_same() {
   local who
-  until_it_says 60 yes is_level
+  until_level
   for who in main copy; do
     on "$who" rows >"$work/$who.rows"
     # A moment is told as it is on the clock of each machine, and the list of months begins at its own. On

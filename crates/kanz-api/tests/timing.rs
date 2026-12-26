@@ -2,14 +2,20 @@
 //! years and 30 000 transactions.
 
 mod common;
+#[path = "follow/pc.rs"]
+#[allow(dead_code)]
+mod pc;
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use common::Server;
 use jiff::tz::TimeZone;
 use kanz_commands::{ALL, Clock, Commands, Limits, sample};
 use kanz_ops::Method;
+use kanz_relay::{Does, Rule};
+use pc::Pc;
 use serde_json::{Value, json};
 
 const READ: Duration = Duration::from_millis(5);
@@ -17,6 +23,30 @@ const WRITE: Duration = Duration::from_millis(10);
 const REPORT: Duration = Duration::from_millis(50);
 const OPEN: Duration = Duration::from_millis(250);
 const SWAP: Duration = Duration::from_millis(50);
+/// Of the 100 ms from the key press to the confirmed result. The page has the rest, to draw it.
+const ON_A_COPY: Duration = Duration::from_millis(80);
+/// How much later each part of an answer comes over a network at home.
+const NETWORK: Duration = Duration::from_millis(3);
+
+struct Large {
+    _folder: tempfile::TempDir,
+    budget: PathBuf,
+    /// The moment of its last change.
+    now: i64,
+}
+
+/// Five years, made once for all the tests here.
+static LARGE: LazyLock<Large> = LazyLock::new(|| {
+    let folder = tempfile::tempdir().unwrap();
+    let budget = folder.path().join("kanz.db");
+    let made = sample::seed_large(&budget, TimeZone::UTC).unwrap();
+    let now = made.clock().now().at;
+    Large {
+        _folder: folder,
+        budget,
+        now,
+    }
+});
 
 /// The best median of three tries: a busy machine slows one of them, not all.
 fn measured(what: &str, budget: Duration, mut run: impl FnMut()) {
@@ -48,7 +78,11 @@ fn measured_by(what: &str, budget: Duration, mut run: impl FnMut() -> Duration) 
 #[test]
 #[cfg_attr(debug_assertions, ignore = "makes 30 000 transactions one by one")]
 fn the_server_is_fast_on_five_years() {
-    let server = Server::on(|path| sample::seed_large(path, TimeZone::UTC).unwrap());
+    let server = Server::on(|path| {
+        kanz_store::copy_file(&LARGE.budget, path).unwrap();
+        let at = Clock::fixed(TimeZone::UTC, LARGE.now);
+        Commands::open(path, at, Limits::default()).unwrap()
+    });
     let path = server.commands.path().to_owned();
     let clock = || Clock::fixed(TimeZone::UTC, server.commands.clock().now().at);
     // On a copy, as a start does: the checked file of the last run.
@@ -139,4 +173,26 @@ fn the_server_is_fast_on_five_years() {
         assert_eq!(events.last().unwrap().name, "restart");
         took
     });
+}
+
+/// A write on a copy goes to the main server and comes back with the log before it is answered, and it is
+/// on the disk of both by then.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "makes 30 000 transactions one by one")]
+fn a_write_on_a_copy_is_confirmed_at_once() {
+    let folder = tempfile::tempdir().unwrap();
+    kanz_store::copy_file(&LARGE.budget, &folder.path().join("kanz.db")).unwrap();
+    let (main, copy) = (Pc::on(folder), Pc::empty());
+    let relay = copy.follow(&main);
+    relay.set([Rule::always("", Does::Waits(NETWORK))]);
+    let version = copy.version();
+    let mut writes = 0;
+    measured("a write on a copy", ON_A_COPY, || {
+        let assign = json!({"category": "Food, every day", "add": 1});
+        let (status, answer) = copy.ask("POST", "/v1/assign", &assign);
+        assert_eq!(status, 200, "{answer}");
+        writes += 1;
+        assert_eq!(answer["version"], version + writes, "{answer}");
+    });
+    assert_eq!(main.version(), version + writes);
 }

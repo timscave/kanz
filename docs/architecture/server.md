@@ -182,7 +182,8 @@ the month it is, in the place of `{month}`. A read answers with
 its result. A write answers with the result all writes share.
 
 The owner's token has no limits. A client that holds it says which door it is with the header
-`Kanz-Door: cli` or `mcp`, for the change log; without it, it is the app. A connected app has a token
+`Kanz-Door: cli` or `mcp`, for the change log; without it, it is the app. A copy says every door, of the
+one who made the change there. A connected app has a token
 of its own, of which the file keeps the hash, and 401 once it is revoked.
 
 What a token may do goes by the kind of its connection in the file, never by the header:
@@ -494,10 +495,21 @@ and for joining, and whatever replaces a file later uses it too.
 
 ### A copy
 
-A machine that follows a main server serves its `kanz.db` like any other. A write is refused there, and
-no interest is added and no daily backup made: the main server does both (R1, R5). Once it leaves its
-main server it does both itself, from that day on. What the log brings is written by
-`Commands::accept`, and goes to the page as a patch like every change.
+A machine that follows a main server serves its `kanz.db` like any other. No interest is added there and
+no daily backup made: the main server does both (R1, R5). Once it leaves its main server it does both
+itself, from that day on. What the log brings is written by `Commands::accept`, and goes to the page as a
+patch like every change.
+
+**A write on a copy** goes the same way through `write` in `src/operations.rs`, whichever door it came by:
+
+1. `Commands::find` looks for its key. A change that is over is answered at once.
+2. The request lets go of the budget and hands the write to `Following::write` of
+   [`kanz-sync`](sync.md). That one queues it, sends it, and waits for the log.
+3. The request takes the budget that is served by then, and reads the answer from it. When nobody knows
+   what became of the change, the answer has `queued`, the version of now, and no number to undo.
+
+It begins again, five times at most, when the machine is no copy any more by the time the write has its
+turn. A dry run is answered from the budget here.
 
 A copy whose `kanz.db` is lost or damaged has nothing to serve until it comes again. What asks for the
 budget gets a 503 with the code `no_budget` and what to do. What belongs to the machine is answered:
@@ -584,7 +596,10 @@ the file is replaced.
   that nobody without a token learns which file is served.
 - `crates/kanz-api/src/file.rs`: who waits for a replacement, one that is refused, one that ends in the
   middle, and a file that cannot be opened after it.
-- `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample. On the machine
+- `crates/kanz-api/tests/follow/writing.rs`: writes on a copy, with a bad network between the two.
+- `crates/kanz-api/tests/timing.rs`: the time budgets over HTTP on the large sample, and a write on a copy
+  over a network that is 3 ms slower. That one is the disk most of all: it is written to seven times, on
+  both machines together, and each time it is waited for. On the machine
   this was written on, reads take 0.1 to 3.7 ms, writes 1 to 2.3 ms, a six-month report 0.9 ms, the
   snapshot 4.8 ms, opening the file 150 ms and changing to another file 2.8 ms.
 - `crates/kanz/tests/commands.rs`: the lock, stopping, a server that was killed.

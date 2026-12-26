@@ -431,6 +431,78 @@ mod tests {
         }
     }
 
+    fn change() -> ToSend {
+        ToSend {
+            operation: kanz_commands::operation("edit_transaction").unwrap(),
+            body: serde_json::json!({"transaction": 7, "amount": 48, "idempotency_key": "m/one"}),
+            key: "m/one".to_owned(),
+            door: "mcp".to_owned(),
+            based_on: 849,
+        }
+    }
+
+    /// R17: what is said to a change is a refusal only when the change was looked at.
+    #[tokio::test]
+    async fn each_answer_to_a_change_has_its_meaning() {
+        let refused = |code| Ok(Reply::Refused(Box::new(Problem::new(code, "No."))));
+        let fault = Reply::Fault(Box::new(Problem::new(Code::Internal, "No.")));
+        for (status, code, expected) in [
+            ("409 No", Code::KeyReused, Ok(Reply::Saved)),
+            ("409 No", Code::Stale, Ok(Reply::Stale)),
+            ("409 No", Code::NothingToDo, refused(Code::NothingToDo)),
+            ("409 No", Code::Refused, refused(Code::Refused)),
+            ("404 No", Code::NotFound, refused(Code::NotFound)),
+            ("400 No", Code::InvalidInput, refused(Code::InvalidInput)),
+            ("403 No", Code::Unauthorized, refused(Code::Unauthorized)),
+            ("500 No", Code::Internal, Ok(fault)),
+            ("401 No", Code::Unauthorized, Err(Trouble::Unauthorized)),
+            ("507 Full", Code::DiskFull, Err(Trouble::Full)),
+            // Nothing was done with it, and hello says why.
+            ("503 No", Code::Busy, Err(Trouble::Silent)),
+            ("503 No", Code::NoBudget, Err(Trouble::Silent)),
+            ("409 No", Code::Replaced, Err(Trouble::Silent)),
+            ("409 No", Code::OtherBudget, Err(Trouble::Silent)),
+            ("409 No", Code::OtherFormat, Err(Trouble::Silent)),
+        ] {
+            let (client, _asked) = answers(answer(status, "", &problem(code))).await;
+            let said = client.change(&Says::default(), change()).await;
+            assert_eq!(said, expected, "{status} {code:?}");
+        }
+        // Something on the way says yes to everything.
+        let opened = "kanz-opened: h-1\r\n";
+        for (more, body, expected) in [
+            (opened, "{}", Ok(Reply::Saved)),
+            ("", "{}", Err(Trouble::Silent)),
+            (
+                "",
+                "<html>Sign in to this network</html>",
+                Err(Trouble::Silent),
+            ),
+        ] {
+            let (client, _asked) = answers(answer("200 OK", more, body)).await;
+            let said = client.change(&Says::default(), change()).await;
+            assert_eq!(said, expected, "{more} {body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_goes_to_the_route_of_its_operation() {
+        let (client, asked) = answers(answer("200 OK", "", "")).await;
+        let _ = client.change(&Says::default(), change()).await;
+        let asked = asked.await.unwrap();
+        assert!(
+            asked.starts_with("PATCH /v1/transactions/7 HTTP/1.1\r\n"),
+            "{asked}"
+        );
+        assert!(asked.contains("\r\nkanz-door: mcp\r\n"), "{asked}");
+        let body = asked.split_once("\r\n\r\n").unwrap().1;
+        let body: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"amount": 48, "idempotency_key": "m/one"})
+        );
+    }
+
     /// The token goes to the address that was checked and to no other.
     #[tokio::test]
     async fn a_redirect_is_not_followed() {

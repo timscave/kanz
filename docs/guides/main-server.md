@@ -221,10 +221,19 @@ $ kanz connect laptop.kanz --replace
 
 **To stop following,** type `kanz disconnect`. That computer then has a budget of its own again.
 
-### Not there yet: changing the budget on the first computer
+### Changing the budget on the first computer
 
-> This part comes with [#117](https://github.com/timscave/kanz/issues/117). Until then you look at the
-> budget on the first computer, and change it on the main server.
+Change it as before, in the app, with an assistant or with a command. Each change goes to the main server
+and is saved there, and you see it once both computers have it.
+
+When the network goes in that very moment, Kanz says `Queued until the main server answers`, and what you
+changed. It is kept on this computer and sent once the main server is back. You can close Kanz meanwhile.
+Do not make the change again.
+
+### Not there yet: changing it while the main server is away
+
+> This part comes with [#119](https://github.com/timscave/kanz/issues/119). Until then a new change is
+> refused while the main server does not answer. You can still look at everything.
 
 ### Not there yet: changes you made too late
 

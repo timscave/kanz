@@ -15,7 +15,7 @@ first change.**
 | `crates/kanz-ops` | what each operation asks for, checks, changes, answers and says, from the budget in memory | files, the clock, SQL, HTTP |
 | `crates/kanz-commands` | the registry: every operation once, dry runs, retries, limits, undo | HTTP, MCP |
 | `crates/kanz-wasm` | the rules in the page: the confirmed budget, the writes that wait, the shown budget | files, the clock, HTTP |
-| `crates/kanz-sync` | what has to do with a main server: which addresses are allowed, the states of a copy, the connection, the download, the log | HTTP routes, what an operation means |
+| `crates/kanz-sync` | what has to do with a main server: which addresses are allowed, the states of a copy, the connection, the download, the log, sending what is queued | HTTP routes, what an operation means |
 | `crates/kanz-api` | routes made from the registry, the event stream, the token, OpenAPI, the embedded page | what an operation means |
 | `crates/kanz-mcp` | MCP tools made from the registry, calling the routes | the store |
 | `crates/kanz` | the binary: `serve`, `mcp`, the admin commands | the rules |

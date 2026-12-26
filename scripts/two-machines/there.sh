@@ -503,6 +503,26 @@ lose() {
   mv "$data/$1"* "$to/"
 }
 
+# The computer is lost, with all that is on it, and comes back as it was.
+move_away() { [ -e "$run/gone" ] || mv "$data" "$run/gone"; }
+bring_back() { [ -e "$data" ] || mv "$run/gone" "$data"; }
+
+# One line that is another one when anything is: in the budget, in the queue, or among the backups.
+all_that_is_here() {
+  {
+    rows
+    all_rows
+    read_file queue.db "SELECT * FROM machine"
+    if [ -d "$data/backups" ]; then ls "$data/backups"; fi
+  } | sha256sum | cut -d' ' -f1
+}
+
+# How often a change is in a file that was kept.
+times_in() { sqlite3 -readonly "$1" "SELECT count(*) FROM applications WHERE idempotency_key LIKE '%/$2'"; }
+
+# Whether the main server whose place this one took still has to be told.
+has_somebody_to_tell() { read_file queue.db "SELECT CASE WHEN old_address IS NULL THEN 'no' ELSE 'yes' END FROM machine"; }
+
 # A backup of now, where no later one takes its place.
 keep_backup() {
   local made

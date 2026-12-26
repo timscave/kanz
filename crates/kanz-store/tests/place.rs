@@ -942,6 +942,25 @@ fn what_a_reader_keeps_in_the_log_is_put_in_later() {
     }
 }
 
+/// The log is begun once after it was put in, and then there is nothing left to do. A change that was saved in
+/// between still waits to be put in.
+#[test]
+fn a_log_that_was_begun_has_only_what_was_saved_since() {
+    for is_saved_between in [false, true] {
+        let mut open = Open::new();
+        assert!(open.store.puts_the_log_in());
+        if is_saved_between {
+            add(&mut open.store).unwrap();
+        }
+        open.store.begins_the_log().unwrap();
+        assert_eq!(open.store.place().look(), Found::AsLeft);
+        assert_eq!(open.store.puts_the_log_in(), is_saved_between);
+        assert!(!open.store.puts_the_log_in());
+        add(&mut open.store).unwrap();
+        assert!(open.store.puts_the_log_in());
+    }
+}
+
 /// Somebody writes over the file, and then it loses its name or its log as well, before Kanz has looked. What is
 /// still open is shorter than it was, and no budget of this machine.
 #[test]

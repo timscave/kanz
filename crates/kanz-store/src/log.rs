@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::schema::{WITH_IDENTITY, file_version};
-use crate::{Result, StoreError};
+use crate::{Result, StoreError, Subject};
 
 /// What History can be filtered by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -747,6 +747,7 @@ fn touching_between(
 /// One time somebody did something to a record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Later {
+    pub version: u64,
     pub change: Id,
     /// The key it was sent with. An undo that takes later changes with it is several applications, and
     /// all have the key of the last one here. Nothing for what is older than the keys of every write.
@@ -758,7 +759,7 @@ pub struct Later {
 fn later(sql: &Connection, which: &str, params: impl rusqlite::Params) -> Result<Vec<Later>> {
     let later = sql
         .prepare_cached(&format!(
-            "SELECT DISTINCT a.change_id, coalesce(a.idempotency_key, (
+            "SELECT DISTINCT a.version, a.change_id, coalesce(a.idempotency_key, (
                  SELECT n.idempotency_key FROM applications n
                  WHERE n.version > a.version AND n.idempotency_key IS NOT NULL
                  ORDER BY n.version LIMIT 1))
@@ -769,25 +770,24 @@ fn later(sql: &Connection, which: &str, params: impl rusqlite::Params) -> Result
         ))?
         .query_map(params, |row| {
             Ok(Later {
-                change: row.get(0)?,
-                key: row.get(1)?,
+                version: read_version(row, 0)?,
+                change: row.get(1)?,
+                key: row.get(2)?,
             })
         })?
         .collect::<Result<_, _>>()?;
     Ok(later)
 }
 
-/// What somebody did to a record after a version.
-pub fn done_to(sql: &Connection, entity: Entity, id: Id, after: u64) -> Result<Vec<Later>> {
-    let which = "r.entity = ?2 AND r.record_id = ?3";
-    later(sql, which, params![number(after), entity_word(entity)?, id])
-}
-
-/// What somebody did to any transaction of an account after a version.
-pub fn done_in(sql: &Connection, account: Id, after: u64) -> Result<Vec<Later>> {
+/// What somebody did to something after a version.
+pub fn done_to(sql: &Connection, on: Subject, after: u64) -> Result<Vec<Later>> {
+    if let Some((entity, id)) = on.record() {
+        let which = "r.entity = ?2 AND r.record_id = ?3";
+        return later(sql, which, params![number(after), entity_word(entity)?, id]);
+    }
     let which = "r.entity = 'transaction' AND ?2 IN (json_extract(r.before, '$.account'),
          json_extract(r.after, '$.account'))";
-    later(sql, which, params![number(after), account])
+    later(sql, which, params![number(after), on.number()])
 }
 
 pub fn newest_first(sql: &Connection, mut changes: Vec<Id>) -> Result<Vec<ChangeHead>> {

@@ -150,6 +150,9 @@ pub struct Real {
     pub number: Id,
     /// The version of `kanz.db` that has it since.
     pub since: u64,
+    /// Whether it is a group or a category of somebody else, which this machine made too (R28). Whoever used
+    /// the temporary one has never seen that one.
+    pub is_of_another: bool,
 }
 
 impl Machine {
@@ -205,20 +208,7 @@ impl Machine {
 
     /// The number that `kanz.db` has for a temporary one. Nothing while it has none.
     pub fn real(&self, temporary: Id) -> Result<Option<Real>> {
-        self.with(|sql| {
-            Ok(sql
-                .prepare_cached(
-                    "SELECT n.real, q.version FROM numbers n JOIN queue q ON q.key = n.key
-                     WHERE n.temporary = ?1 AND n.real IS NOT NULL AND q.version IS NOT NULL",
-                )?
-                .query_row([temporary], |row| {
-                    Ok(Real {
-                        number: row.get(0)?,
-                        since: read_version(row, 1)?,
-                    })
-                })
-                .optional()?)
-        })
+        self.with(|sql| real(sql, temporary))
     }
 
     /// The version of `kanz.db` that the budget with a temporary version was made from: that of the last
@@ -237,6 +227,27 @@ impl Machine {
                 .optional()?)
         })
     }
+}
+
+pub(crate) fn real(sql: &Connection, temporary: Id) -> Result<Option<Real>> {
+    if temporary <= REAL_NUMBERS_END {
+        return Ok(None);
+    }
+    Ok(sql
+        .prepare_cached(
+            "SELECT n.real, coalesce(n.since, q.version), n.since IS NOT NULL
+             FROM numbers n JOIN queue q ON q.key = n.key
+             WHERE n.temporary = ?1 AND n.real IS NOT NULL
+                 AND coalesce(n.since, q.version) IS NOT NULL",
+        )?
+        .query_row([temporary], |row| {
+            Ok(Real {
+                number: row.get(0)?,
+                since: read_version(row, 1)?,
+                is_of_another: row.get(2)?,
+            })
+        })
+        .optional()?)
 }
 
 /// Notes in a transaction that the numbers before these were given. One that was given once is never given
@@ -295,7 +306,8 @@ pub(crate) fn pair(sql: &Connection, budget: &Connection, key: &str, version: u6
     if ApplicationKind::read(&kind)? == ApplicationKind::Do {
         pairs.push((Numbered::Change, 0, change));
     }
-    let mut set = sql.prepare_cached("UPDATE numbers SET real = ?2 WHERE temporary = ?1")?;
+    let set = "UPDATE numbers SET real = ?2, since = NULL WHERE temporary = ?1";
+    let mut set = sql.prepare_cached(set)?;
     for (what, place, real) in pairs {
         if let Some(temporary) = given.get(what, place) {
             set.execute([temporary, real])?;
@@ -308,7 +320,7 @@ pub(crate) fn pair(sql: &Connection, budget: &Connection, key: &str, version: u6
 /// made from the old one is compared from the beginning.
 pub(crate) fn undo_the_pairs(sql: &Connection) -> Result<()> {
     sql.execute(
-        "UPDATE numbers SET real = iif(kind = ?1, 0, NULL) WHERE real IS NOT NULL",
+        "UPDATE numbers SET real = iif(kind = ?1, 0, NULL), since = NULL WHERE real IS NOT NULL",
         [VERSION],
     )?;
     Ok(())

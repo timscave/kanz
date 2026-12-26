@@ -15,6 +15,7 @@ use schema::Opening;
 use step::step_in_the_commit;
 
 mod check;
+mod conflicts;
 mod connections;
 mod error;
 mod formats;
@@ -29,10 +30,12 @@ mod room;
 mod schema;
 mod sending;
 mod step;
+mod touches;
 mod undo;
 mod whole;
 
 pub use check::Report;
+pub use conflicts::{MadeOn, Uses};
 pub use connections::{
     AdminEntry, Connected, admin_log, connections, device_hashes, find_connection, is_connected,
 };
@@ -48,7 +51,7 @@ pub use machine::{
 };
 pub use numbers::{Given, Kept, Numbered, Numbers, REAL_NUMBERS_END, Real};
 pub use offline::{OFFLINE_FILE, offline_file};
-pub use queue::{Did, QueueRow, Queued, RowState, Touch, Waiting, Why};
+pub use queue::{Did, QueueRow, Queued, RowState, Waiting, Why};
 pub use readable::{Written, can_be_read, written};
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use room::has_room;
@@ -58,6 +61,7 @@ pub use schema::{
 };
 pub use sending::{ToSend, sending_file, to_send};
 pub use step::{STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, STEPS_OFFLINE, step};
+pub use touches::{Does, Subject, Touch, guessed, in_the_numbers_of};
 pub use undo::{How, Outcome};
 pub use whole::{Logged, LoggedChange, LoggedRow, whole_after};
 

@@ -5,6 +5,7 @@
 //! cut-after 1000 /v1/copy/file
 //! silent-after 0 /v1/copy/log
 //! wait 200
+//! late 2000 /v1/assign
 //! lose /v1/assign
 //! rules
 //! cut
@@ -13,8 +14,9 @@
 //! open
 //! ```
 //!
-//! `cut-after`, `silent-after` and `wait` take the bytes or the milliseconds, and then a text that the
-//! first line of the request has to have. `lose` takes the text alone: such a request gets nowhere. Each
+//! `cut-after`, `silent-after`, `wait` and `late` take the bytes or the milliseconds, and then a text that
+//! the first line of the request has to have. `wait` is for each part of the answer, and `late` for the
+//! request. `lose` takes the text alone: such a request gets nowhere. Each
 //! one is added to those before. `rules` forgets them all.
 
 use std::io::BufRead;
@@ -35,6 +37,7 @@ fn rule(line: &str) -> Option<Rule> {
         "cut-after" => Does::CutsAfter(number()?),
         "silent-after" => Does::IsSilentAfter(number()?),
         "wait" => Does::Waits(Duration::from_millis(number()?)),
+        "late" => Does::ComesLate(Duration::from_millis(number()?)),
         "lose" => Does::Loses,
         _ => return None,
     };

@@ -19,8 +19,8 @@ pub(crate) enum Known {
     Nothing,
     /// All of it could be read.
     Whole,
-    /// It is damaged, or it is not here any more. Nothing repairs it but another file in its place.
-    Lost,
+    /// It is damaged or gone. Nothing repairs it but another file in its place.
+    Damaged,
 }
 
 /// For a main server whose file is not the one that was opened. `kept` is what became of that one.
@@ -162,12 +162,12 @@ impl Commands {
         if *known == Known::Nothing {
             *known = match can_be_read(self.path()) {
                 Ok(true) => Known::Whole,
-                Ok(false) => Known::Lost,
+                Ok(false) => Known::Damaged,
                 // The disk does not answer. That says nothing of what is in the file.
                 Err(_) => Known::Nothing,
             };
         }
-        *known == Known::Lost
+        *known == Known::Damaged
     }
 
     /// Notes that something could not be read. Whether it was the fault of the file is looked at when
@@ -183,11 +183,11 @@ impl Commands {
     /// something.
     pub fn has_lost_its_file(&self) -> bool {
         self.doubts_its_file();
-        self.is_damaged() || (self.is_copy() && *held(&self.known) == Known::Lost)
+        self.is_damaged() || (self.is_copy() && *held(&self.known) == Known::Damaged)
     }
 
     pub(crate) fn has_found_damage(&self) {
-        *held(&self.known) = Known::Lost;
+        *held(&self.known) = Known::Damaged;
     }
 
     /// Whether a change of the log could not be written for something that is wrong with the file here: it

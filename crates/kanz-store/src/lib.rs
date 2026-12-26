@@ -54,8 +54,8 @@ pub use machine::{
 };
 pub use numbers::{Given, Kept, Numbered, Numbers, REAL_NUMBERS_END, Real};
 pub use offline::{OFFLINE_FILE, offline_file};
-use place::{Alone, Log, What};
 pub use place::{Found, Place};
+use place::{Log, Says, What};
 pub use queue::{Did, QueueRow, Queued, RowState, Touch, Waiting, Why};
 pub use readable::can_be_read;
 pub use records::{TRANSACTION, read_transactions, transaction};
@@ -188,7 +188,10 @@ impl Store {
             |row| row.get(0),
         )?;
         schema::keep_the_log(&connection, false)?;
-        if let Some(emptied) = place.puts_in(|| schema::empty_the_log(&connection, path)) {
+        if let Some(emptied) = place.puts_in(
+            || schema::empty_the_log(&connection, path),
+            |_| place.has_an_empty_log(),
+        ) {
             emptied?;
         }
         place.has_its_log();
@@ -440,28 +443,28 @@ impl Store {
     /// Whether somebody put an older file of this budget there. The log here has what that one lacks, so the
     /// two together can be the very budget that is open, and still somebody wants the older one.
     ///
-    /// A file that was only touched has what was put into it here last, and one that another program put the
-    /// log into has all of it. When only a part of the log is in it, it cannot be read alone, and what the two
-    /// are together decides.
+    /// **It is older only when it lacks something that was put into the file here before.** Another program can
+    /// put a part of the log into it, and then it is newer than that. What the file and the log are together
+    /// decides about such a one, and about each that cannot be read alone.
     fn is_an_older_one(&self) -> Result<bool> {
-        match twice(|| Alone::of(&self.path)) {
-            Ok(alone) => {
-                // From memory: what this connection reads may be of the other file already.
-                let has_all = alone.identity == self.identity
-                    && alone.replaced == self.replaced
-                    && alone.last.as_ref().map_or(0, |last| last.version) == self.budget.version;
-                Ok(!has_all && !self.place.has_left(&alone))
-            }
+        match twice(|| Says::alone(&self.path)) {
+            // From memory: what this connection reads may be of the other file already.
+            Ok(alone) => Ok(!self.has_all(&alone) && self.place.is_before_what_was_left(&alone)),
             Err(error) if error.is_damage() => Ok(false),
             Err(error) => Err(error),
         }
     }
 
+    fn has_all(&self, alone: &Says) -> bool {
+        alone.identity == self.identity
+            && alone.replaced == self.replaced
+            && alone.version() == self.budget.version
+    }
+
     /// Puts the last changes into the file, when nobody asks for anything. A write does so only when the log is
     /// long, since that would make it slower.
     pub fn puts_the_log_in(&self) {
-        self.place
-            .puts_in_what_waits(&self.connection, self.budget.version);
+        self.place.puts_in_what_waits(&self.connection);
     }
 
     /// Whether a file has this very budget and adds up. It is read by a connection of its own: what this one

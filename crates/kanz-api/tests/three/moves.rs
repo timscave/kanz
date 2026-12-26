@@ -17,6 +17,10 @@ fn later(place: Option<Place>, kind: Kind) -> Option<&'static str> {
         (Kind::Write, Some(Place::Syncing | Place::Offline | Place::NeedsAttention)) => {
             Some("#119, with `offline.db`")
         }
+        // Only a new change finds out there that the budget file is gone.
+        (Kind::Gap, Some(Place::Offline | Place::NeedsAttention)) => {
+            Some("#119, with `offline.db`")
+        }
         (Kind::Mine | Kind::Theirs, _) => Some("#122, with the conflicts"),
         _ => None,
     }

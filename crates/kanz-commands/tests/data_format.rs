@@ -244,8 +244,8 @@ fn compare(written: &Value, now: &Value) -> Result<(), String> {
         return Err(format!(
             "This is not what data format {before} stands for: {}. A machine that has {before} too \
              would take it for the same. Raise DATA_FORMAT in crates/kanz-commands/src/copy.rs to \
-             {next}, add the step that brings an input from {before} to {next} (R38 in \
-             docs/architecture/sync.md), and run {COMMAND}",
+             {next}, add the step that brings an input from {before} to {next} in \
+             crates/kanz-commands/src/formats.rs (R38 in docs/architecture/sync.md), and run {COMMAND}",
             changed.join(", "),
         ));
     }
@@ -276,18 +276,18 @@ fn it_says_what_changed_and_what_to_do() {
     changed["writes"]["assign"] = json!("another");
     changed["log"]["records"] = json!("another");
     let told = compare(&written, &changed).unwrap_err();
+    let next = DATA_FORMAT + 1;
     for part in [
         "log: records, writes: assign.",
-        "Raise DATA_FORMAT in crates/kanz-commands/src/copy.rs to 2",
-        "from 1 to 2 (R38 in docs/architecture/sync.md)",
+        &format!("Raise DATA_FORMAT in crates/kanz-commands/src/copy.rs to {next}"),
+        &format!("from {DATA_FORMAT} to {next} in crates/kanz-commands/src/formats.rs (R38 in"),
         COMMAND,
     ] {
         assert!(told.contains(part), "{part} is not in: {told}");
     }
-    assert_eq!(DATA_FORMAT, 1, "correct the numbers above");
 
     // With a higher number it may be written.
-    changed["format"] = json!(2);
+    changed["format"] = json!(next);
     assert_eq!(compare(&written, &changed), Ok(()));
     // And the number never goes back, as after two branches that both raised it.
     assert!(compare(&changed, &written).is_err());

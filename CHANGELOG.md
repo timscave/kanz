@@ -24,6 +24,9 @@ Every release, newest first. The notes are for the person who uses the app.
 - **The same in the app.** On a copy, a line above Settings says whether it is up to date, and what to do
   when something is asked. Settings has "Where the budget lives": there you connect with the file, sync
   now and disconnect.
+- **Your computers need not be updated at the same time.** Two versions of Kanz that do not understand
+  each other send nothing, and `kanz sync status` says on which computer to update it. What waits is
+  sent by itself once both are updated.
 - **Revoking an app stops what it had asked already.** A change that was still waiting when you revoked
   a script or the assistant could be made after it. Now nothing of it is written any more. And an app
   that was following your changes as they happen went on getting them. It gets no more of them now.

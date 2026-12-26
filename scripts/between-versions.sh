@@ -54,14 +54,16 @@ fi
 place=$PWD/target/between-versions/$commit
 if [ ! -x "$place/kanz" ]; then
   echo "==> Building Kanz as it was at $commit"
+  mkdir -p target
   source=$(mktemp -d "$PWD/target/between-versions.XXXXXX")
   trap 'rm -rf "$source"' EXIT
   mkdir "$source/code"
   git archive "$commit" | tar -x -C "$source/code"
-  # What both have in common is built once. The program goes elsewhere, so that target/debug/kanz stays
-  # the one of now.
+  # It has a folder of its own for all that is built. In one folder cargo takes a crate of the older
+  # version for the one of now: both have the same name, and the one that was built last is newer than
+  # the files of the other.
   (cd "$source/code" &&
-    CARGO_BUILD_BUILD_DIR="$OLDPWD/target" CARGO_TARGET_DIR="$source/target" \
+    CARGO_BUILD_BUILD_DIR="$source/target" CARGO_TARGET_DIR="$source/target" \
       cargo build --quiet --locked -p kanz)
   mkdir -p "$place"
   strip -o "$place/kanz.new" "$source/target/debug/kanz"

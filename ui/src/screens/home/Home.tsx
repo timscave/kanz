@@ -5,6 +5,7 @@ import { homeAt } from "../../frame/addresses";
 import { useFrame } from "../../frame/FrameData";
 import { Page, PageHeader } from "../../frame/Page";
 import { EmptyState } from "../../parts/EmptyState";
+import { useMeant } from "../../parts/useMeant";
 import { type Overview, useConflicts, useRead } from "../../store";
 import { MonthStrip } from "../budget/MonthStrip";
 import { wordsOf } from "../conflicts/Choice";
@@ -50,12 +51,15 @@ function Today({ view }: { readonly view: Overview }) {
   // What came of a choice, or of what somebody else did, comes later than the key that was pressed.
   const shown = open && `${conflict} ${open.turn}`;
   const before = useRef(shown);
+  // Another thing to do can come in the place of the last conflict, with its buttons there too.
+  const { begins, guard } = useMeant();
   useLayoutEffect(() => {
     if (before.current !== undefined && before.current !== shown) {
+      begins();
       if (document.activeElement === document.body) pane.current?.focus({ preventScroll: true });
     }
     before.current = shown;
-  }, [shown]);
+  }, [shown, begins]);
   const next = open && nextTo(open, list ?? []);
 
   return (
@@ -78,6 +82,7 @@ function Today({ view }: { readonly view: Overview }) {
           <section
             ref={pane}
             tabIndex={-1}
+            {...guard}
             aria-label={open ? wordsOf(open) : (chosen?.name ?? "Nothing to do")}
           >
             {open && (

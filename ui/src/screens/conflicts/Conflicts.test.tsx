@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import type { Conflict } from "../../api/generated";
 import { SYNCS } from "../../mock/syncing";
-import { openApp } from "../../test/page";
+import { openApp, press } from "../../test/page";
 
 const CAFE = "Changed −84.00 for Café du coin in Eating out, it was −60.00";
 const list = () => within(screen.getByRole("list", { name: "Conflicts" }));
@@ -127,7 +127,7 @@ test("Ctrl Z after keep theirs keeps mine, and undoes nothing else", async () =>
   const { server, user, store } = await open(7, "/conflicts?open=16");
   const before = store.status().undo?.change;
   const sent = vi.spyOn(server, "call");
-  await user.click(await waitFor(() => button("Keep theirs")));
+  await press(user, await waitFor(() => button("Keep theirs")));
   await screen.findByText("Kept theirs. 1 change was left out.");
   within(notice() as HTMLElement).getByRole("button", { name: "Keep mine after all" });
   expect(store.status().undo?.change).toBe(before);
@@ -140,6 +140,36 @@ test("Ctrl Z after keep theirs keeps mine, and undoes nothing else", async () =>
   ]);
 });
 
+test("a second click in the same place does not settle the conflict that comes there", async () => {
+  const { server, user, settledElsewhere } = await open(7, "/conflicts?open=14");
+  const sent = vi.spyOn(server, "call");
+  const choices = () =>
+    sent.mock.calls
+      .filter(([name]) => name === "settle_conflict")
+      .map(([, input]) => input.conflict);
+  await press(user, await waitFor(() => button("Keep theirs")));
+  await titled("The budget does not have this change.");
+  const next = button("Keep theirs");
+  await user.click(next);
+  await user.click(button("Keep mine"));
+  expect(choices()).toEqual([14]);
+  // It looks as it always does, and is there for the keyboard.
+  expect(next.getAttribute("aria-disabled")).toBe("false");
+  act(() => next.focus());
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(choices()).toEqual([14, 12]));
+  // The same where Next conflict was, and where it comes.
+  await waitFor(() => expect(band().textContent).toContain("Added the category Sports"));
+  await settledElsewhere(11);
+  await titled("This conflict was settled elsewhere.");
+  await user.click(button("Next conflict"));
+  await titled("This conflict was settled elsewhere.");
+  await press(user, button("Next conflict"));
+  await waitFor(() => button("Keep theirs"));
+  await user.click(button("Keep theirs"));
+  expect(choices()).toEqual([14, 12]);
+});
+
 test("Ctrl Z works as soon as the notice is there", async () => {
   const { server, user } = await open(7, "/conflicts?open=16");
   await waitFor(() => button("Keep theirs"));
@@ -148,7 +178,7 @@ test("Ctrl Z works as soon as the notice is there", async () => {
     if (name === "list_conflicts") await new Promise((done) => setTimeout(done, 200));
     return call(name, input);
   });
-  await user.click(button("Keep theirs"));
+  await press(user, button("Keep theirs"));
   await screen.findByText("Kept theirs. 1 change was left out.", {}, { interval: 5 });
   await user.keyboard("{Control>}z{/Control}");
   await waitFor(() => expect(notice()?.textContent).toMatch(/Groceries.*Undo/));
@@ -158,7 +188,7 @@ test("Ctrl Z works as soon as the notice is there", async () => {
 
 test("the notice of a choice that cannot be taken back lets Ctrl Z do nothing", async () => {
   const { server, user } = await open(7, "/conflicts?open=9");
-  await user.click(await waitFor(() => button("Keep theirs")));
+  await press(user, await waitFor(() => button("Keep theirs")));
   await screen.findByText("Kept theirs. 1 change was left out.");
   const sent = vi.spyOn(server, "call");
   await user.keyboard("{Control>}z{/Control}");
@@ -171,10 +201,10 @@ test("a slow Keep mine says that it waits, and cannot be pressed twice", async (
   const { server, user } = await open(7, "/conflicts?open=16");
   server.follows.takes = 1200;
   const sent = vi.spyOn(server, "call");
-  await user.click(await waitFor(() => button("Keep mine")));
+  await press(user, await waitFor(() => button("Keep mine")));
   hasFocus(button("Keeping mine"));
   await user.keyboard("{Enter} ");
-  await user.click(button("Keep theirs"));
+  await press(user, button("Keep theirs"));
   await within(band()).findByText(
     "Waiting for the main server. This can take a few seconds.",
     {},
@@ -187,7 +217,7 @@ test("a slow Keep mine says that it waits, and cannot be pressed twice", async (
 
 test("after the last one the list says that it is empty, and the title has the focus", async () => {
   const { user, router } = await open(1, "/conflicts?open=14");
-  await user.click(await waitFor(() => button("Keep mine")));
+  await press(user, await waitFor(() => button("Keep mine")));
   await screen.findByText(
     "There are no conflicts. A change that waits for your choice comes here.",
   );
@@ -215,7 +245,7 @@ test("one that was settled elsewhere says so and takes the focus off its buttons
   expect(within(band()).queryByRole("button", { name: /^Keep/ })).toBeNull();
   await user.keyboard("{Enter}");
   expect(server.follows.conflicts).toHaveLength(6);
-  await user.click(button("Next conflict"));
+  await press(user, button("Next conflict"));
   await titled("The budget does not have this change.");
   hasFocus(band());
   // The last one that is left has no next one.
@@ -265,7 +295,7 @@ test("a refused Keep mine leaves the conflict, with the refusal in the notice", 
         }
       : call(name, input),
   );
-  await user.click(await waitFor(() => button("Keep mine")));
+  await press(user, await waitFor(() => button("Keep mine")));
   await screen.findByText("This conflict has changed. Look again.");
   await waitFor(() => expect(button("Keep mine").getAttribute("aria-disabled")).toBe("false"));
   expect(list().getAllByRole("button")).toHaveLength(7);
@@ -280,11 +310,11 @@ test("one that comes back after Keep mine is settled anew, or says that somebody
     await user.click(await waitFor(() => line(/^Changed what is assigned to Groceries/)));
     await waitFor(() => expect(band().textContent).toContain(groceries.mine.did));
   };
-  await user.click(await waitFor(() => button("Keep mine")));
+  await press(user, await waitFor(() => button("Keep mine")));
   await waitFor(() => expect(server.follows.conflicts).toHaveLength(6));
   await comesBack();
   const sent = vi.spyOn(server, "call");
-  await user.click(button("Keep theirs"));
+  await press(user, button("Keep theirs"));
   await screen.findByText("Kept theirs. 1 change was left out.");
   expect(sent.mock.calls.filter(([name]) => name === "settle_conflict")).toHaveLength(1);
   await comesBack();
@@ -300,7 +330,7 @@ test("a choice whose answer was lost blames nobody else, and theirs can be taken
     if (name === "settle_conflict") throw new TypeError("Failed to fetch");
     return reply;
   });
-  await user.click(await waitFor(() => button("Keep theirs")));
+  await press(user, await waitFor(() => button("Keep theirs")));
   await screen.findByText("Kanz did not answer. Theirs may have been kept.");
   await waitFor(() => expect(band().textContent).toContain(CAFE));
   expect(band().textContent).not.toContain("elsewhere");

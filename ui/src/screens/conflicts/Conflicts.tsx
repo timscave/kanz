@@ -3,13 +3,12 @@ import { useNavigate, useSearchParams } from "react-router";
 import { conflictsAt } from "../../frame/addresses";
 import { Page, PageHeader } from "../../frame/Page";
 import { Actions, Band } from "../../parts/Band";
-import { Button } from "../../parts/Button";
 import { EmptyState } from "../../parts/EmptyState";
 import { capital } from "../../parts/formats";
 import { Row } from "../../parts/Row";
 import { VirtualList } from "../../parts/VirtualList";
 import { type Conflict, useConflicts } from "../../store";
-import { AboutConflict, Sides, wordsOf } from "./Choice";
+import { AboutConflict, ConflictButton, Sides, wordsOf } from "./Choice";
 import { nextTo, useOpenConflict } from "./useOpenConflict";
 import "./Conflicts.css";
 
@@ -86,7 +85,7 @@ export function Conflicts() {
               next !== undefined && (
                 <div>
                   <Actions>
-                    <Button onClick={() => onOpen(next)}>Next conflict</Button>
+                    <ConflictButton onClick={() => onOpen(next)}>Next conflict</ConflictButton>
                   </Actions>
                 </div>
               )

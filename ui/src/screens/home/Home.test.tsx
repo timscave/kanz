@@ -1,8 +1,8 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { SYNCS } from "../../mock/syncing";
-import { openApp } from "../../test/page";
+import { openApp, press } from "../../test/page";
 
 const EATING_OUT = "/?open=cover-18";
 const pane = (name: string | RegExp) => screen.findByRole("region", { name });
@@ -172,11 +172,35 @@ test("the conflicts are the first things to do, and are counted with them", asyn
 test("a conflict is settled on Home, and the next thing has the focus", async () => {
   const { user, server } = await withConflicts(1);
   await pane(TWICE);
-  await user.click(settle("Keep mine"));
+  await press(user, settle("Keep mine"));
   await waitFor(() => expect(current()).toBe("Pharmacie Atlas"));
   hasFocus(await pane("Pharmacie Atlas"));
   expect(server.follows.conflicts).toHaveLength(0);
   expect(document.querySelector(".notice")?.textContent).toContain("Undo");
+});
+
+test("a second click in the same place does nothing about what comes there on Home", async () => {
+  const { user, server, store } = await withConflicts(2, "/?open=conflict-16");
+  const overview = store.read("get_overview", {});
+  const sorts = overview === "unknown" ? [] : (overview.ok?.to_do.needs_category ?? []);
+  for (const { id } of sorts) {
+    await act(() => store.run("edit_transaction", { transaction: id, category: "Groceries" }));
+  }
+  await pane(TWICE);
+  const sent = vi.spyOn(server, "call");
+  const choices = () => sent.mock.calls.filter(([name]) => name === "settle_conflict").length;
+  await press(user, settle("Keep theirs"));
+  await waitFor(() => expect(server.follows.conflicts).toHaveLength(1));
+  await waitFor(() => expect(current()).toMatch(/^Changed −84\.00/));
+  await user.click(settle("Keep theirs"));
+  expect(choices()).toBe(1);
+  await press(user, settle("Keep theirs"));
+  // After the last conflict it is another thing to do, with a button of its own there.
+  const { getByRole, queryByRole } = within(await pane("Eating out"));
+  await user.click(getByRole("button", { name: "Another category" }));
+  expect(queryByRole("combobox")).toBeNull();
+  await press(user, getByRole("button", { name: "Another category" }));
+  getByRole("combobox");
 });
 
 test("one that was settled elsewhere stays on Home until somebody goes on", async () => {
@@ -188,12 +212,12 @@ test("one that was settled elsewhere stays on Home until somebody goes on", asyn
   hasFocus(gone);
   expect(within(gone).queryByRole("button", { name: /^Keep/ })).toBeNull();
   expect(current()).toBeUndefined();
-  await user.click(settle("Next conflict"));
+  await press(user, settle("Next conflict"));
   hasFocus(await pane(NOT_THERE));
   settle("Keep mine").focus();
   await settledElsewhere(12);
   hasFocus(await pane(/^This conflict was settled elsewhere\./));
-  await user.click(settle("Close"));
+  await press(user, settle("Close"));
   await waitFor(() => expect(current()).toBe("Added the category Sports in Everyday"));
   hasFocus(await pane(NOT_THERE));
 });

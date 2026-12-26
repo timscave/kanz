@@ -102,17 +102,25 @@ fn a_copy_follows_with_no_window_and_says_the_same_at_every_door() {
 fn every_operation_of_syncing_has_a_command() {
     let main = Main::new();
     let copy = Kanz::empty();
-    let commands: [(&str, &[&str]); 4] = [
+    let settle = ["conflicts", "settle", "1", "--keep", "theirs"];
+    let commands: [(&str, &[&str]); 6] = [
         ("connect_main", &["connect", main.file()]),
         ("get_sync", &["sync", "status"]),
         ("sync_now", &["sync", "now"]),
+        ("list_conflicts", &["conflicts", "list"]),
+        ("settle_conflict", &settle),
         ("disconnect_main", &["disconnect", "--even-if-queued"]),
     ];
     let names: BTreeSet<_> = commands.iter().map(|(name, _)| *name).collect();
     assert_eq!(names, SYNC.iter().map(|one| one.definition.name).collect());
     for (name, args) in commands {
         let said = copy.run(args);
-        assert_eq!(said.code, 0, "{name}: {said:?}");
+        if args == settle {
+            let nothing = "There is no such conflict any more.\nLook at the list again.\n";
+            assert_eq!((said.code, &*said.err), (1, nothing), "{said:?}");
+        } else {
+            assert_eq!(said.code, 0, "{name}: {said:?}");
+        }
     }
 
     let other = with_another();

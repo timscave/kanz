@@ -60,6 +60,12 @@ impl Pc {
         sql.query_row(says, [], |row| row.get(0)).unwrap()
     }
 
+    /// How many changes of the queue are in a state.
+    fn rows(&self, state: &str) -> i64 {
+        let says = "SELECT count(*) FROM queue WHERE state = '";
+        self.count("queue.db", &format!("{says}{state}'"))
+    }
+
     fn has(&self, key: &str) -> i64 {
         let says = "SELECT count(*) FROM applications WHERE idempotency_key LIKE '%/";
         self.count("kanz.db", &format!("{says}{key}'"))
@@ -127,24 +133,23 @@ fn waits(main: &Pc, copy: &Pc, relay: &Relay, arrives: bool) {
     } else {
         relay.set([Rule::always(ASSIGN, Does::Loses)]);
     }
-    let mut command = copy.kanz.command(&assign("waits"));
+    is_cut_off(copy, relay, &assign("waits"), || {
+        !arrives || main.has("waits") == 1
+    });
+    assert_eq!(main.has("waits"), i64::from(arrives));
+}
+
+/// The network goes while a change is on its way.
+fn is_cut_off(copy: &Pc, relay: &Relay, change: &[&str], is_there: impl Fn() -> bool) {
+    let mut command = copy.kanz.command(change);
     let said = command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let said = said.spawn().unwrap();
-    wait(|| {
-        copy.count(
-            "queue.db",
-            "SELECT count(*) FROM queue WHERE state = 'sent'",
-        ) == 1
-    });
-    if arrives {
-        wait(|| main.has("waits") == 1);
-    }
+    wait(|| copy.rows("sent") == 1 && is_there());
     relay.close();
     relay.set([]);
     let said: Said = said.wait_with_output().unwrap().into();
     assert_eq!(said.code, 0, "{said:?}");
     assert!(said.out.starts_with("Queued"), "{said:?}");
-    assert_eq!(main.has("waits"), i64::from(arrives));
 }
 
 /// What becomes of the change while the two are of different versions: it is saved, or it waits and the
@@ -227,6 +232,49 @@ fn a_change_whose_answer_was_lost_is_not_made_again_after_an_update() {
         scope.spawn(|| copy_first(true));
         scope.spawn(|| main_first(true));
     });
+}
+
+/// R30: what the older version set aside is in the list of this one, with the reason that it had. It can be kept
+/// once nothing is in its way.
+#[test]
+fn what_an_older_version_set_aside_can_be_kept() {
+    let (mut main, mut copy, relay) = two();
+    let found = ["find-transactions", "--text", "Taxi", "--limit", "1"];
+    let taxi = main.kanz.ask(&found)["transactions"][0]["id"].to_string();
+    relay.set([Rule::always(
+        &format!("/v1/transactions/{taxi}"),
+        Does::Loses,
+    )]);
+    let edit = ["edit-transaction", &taxi, "--amount", "48"];
+    is_cut_off(&copy, &relay, &edit, || true);
+    main.kanz.ask(&["delete-transaction", &taxi]);
+    relay.open();
+    wait(|| copy.sync()["state"] == "connected" && copy.rows("conflict") == 1);
+
+    main.update();
+    copy.update();
+    assert_eq!(copy.sync()["conflicts"], 1);
+    let list = || copy.kanz.ask(&["conflicts", "list"])["conflicts"][0].take();
+    let one = list();
+    assert_eq!(
+        (&one["why"], &one["message"], &one["choices"]),
+        (
+            &json!("refused"),
+            &json!("This transaction is deleted."),
+            &json!(["theirs"])
+        )
+    );
+    main.kanz.ask(&["restore-transaction", &taxi]);
+    wait(|| copy.history() == main.history());
+    assert_eq!(list()["choices"], json!(["mine", "theirs"]));
+    let number = one["conflict"].to_string();
+    let settled = (copy.kanz).ask(&["conflicts", "settle", &number, "--keep", "mine"]);
+    assert_eq!(
+        settled["did"],
+        "Changed −48.00 for Taxi in Outings, it was −50.00"
+    );
+    assert_eq!((copy.rows("conflict"), copy.rows("saved")), (0, 1));
+    assert_eq!(copy.history(), main.history());
 }
 
 const STEPS: [&str; 3] = [

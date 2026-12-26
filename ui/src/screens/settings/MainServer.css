@@ -81,11 +81,6 @@
   font-size: 16px;
   line-height: 1.35;
 }
-.button[aria-disabled="true"] {
-  border-color: var(--off);
-  color: var(--off);
-  cursor: default;
-}
 /* Beside each other they would leave the words no room. */
 @media (max-width: 1060px) {
   .band:has(> .about-server) {

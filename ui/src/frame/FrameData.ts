@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useContext } from "react";
+import type { NoticeButton } from "../parts/Notice";
 import type { Amount } from "../parts/types";
 
 export interface FrameAccount {
@@ -15,6 +16,10 @@ export interface FrameNotice {
   readonly refused?: boolean;
   /** Takes it back. Without it the notice has no Undo. */
   readonly onUndo?: () => void;
+  /** Its words when it is no Undo. It stays then until it is closed or something else is done. */
+  readonly button?: NoticeButton;
+  /** What the button does is under way. */
+  readonly waits?: boolean;
 }
 
 /** How the budget here follows a main server. */
@@ -27,7 +32,7 @@ export interface FrameSync {
 /** What the frame shows and what its buttons do. The store gives it, and the screens may read it. */
 export interface FrameData {
   readonly accounts: readonly FrameAccount[];
-  /** How many things there are to do on Home. */
+  /** How many things there are to do on Home, the conflicts among them. */
   readonly toDo: number;
   /** Nothing on a main server, and while nobody knows. */
   readonly sync?: FrameSync;

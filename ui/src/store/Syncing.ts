@@ -44,8 +44,8 @@ export class Syncing {
   }
 
   /**
-   * What the server says now. The words of one state follow at once, and so does another role, which
-   * somebody asked for. Another state waits until it has lasted.
+   * What the server says now. The words of one state follow at once, and so do the conflicts and another
+   * role, which somebody asked for. Another state waits until it has lasted.
    */
   heard(view: SyncView) {
     const before = this.#latest;
@@ -58,6 +58,7 @@ export class Syncing {
       clearTimeout(this.#timer);
       this.#timer = setTimeout(() => this.#show(), LASTS);
     }
+    this.#showCount(view.conflicts);
   }
 
   /**
@@ -70,9 +71,22 @@ export class Syncing {
     if (latest && latest !== this.#shown && stateOf(latest) === stateOf(view)) this.#show();
   }
 
+  /** How many conflicts are left after a choice that was made here. */
+  counted(conflicts: number) {
+    if (this.#latest) this.#latest = { ...this.#latest, conflicts };
+    this.#showCount(conflicts);
+  }
+
   close() {
     clearTimeout(this.#timer);
     this.#timer = undefined;
+  }
+
+  /** The conflicts are no part of the state: their number does not wait for it. */
+  #showCount(conflicts: number) {
+    if (!this.#shown || this.#shown.conflicts === conflicts) return;
+    this.#shown = { ...this.#shown, conflicts };
+    this.#changed();
   }
 
   #show() {

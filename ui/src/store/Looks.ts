@@ -31,6 +31,8 @@ interface Entry {
   tries: number;
   readers: number;
   ask: () => Promise<Reply>;
+  /** Those who wait until it was asked anew. */
+  readonly waiters: Set<() => void>;
 }
 
 /** How many answers nobody shows are kept, for a screen that is opened again. */
@@ -75,6 +77,7 @@ export class Looks {
       tries: 0,
       readers: 0,
       ask,
+      waiters: new Set(),
     };
     // The last one opened is the last one dropped.
     this.#entries.delete(key);
@@ -86,6 +89,7 @@ export class Looks {
     this.#drop();
     return () => {
       entry.readers -= 1;
+      if (entry.readers === 0) this.#answered(entry);
     };
   }
 
@@ -109,12 +113,23 @@ export class Looks {
     for (const entry of this.#entries.values()) this.#refresh(entry);
   }
 
-  /** Something else than the budget changed what this one answers. */
-  again(key: string) {
+  /**
+   * Something else than the budget changed what this one answers. Ends once the new answer is shown, or
+   * at once when nobody shows it or the server is not there.
+   */
+  again(key: string): Promise<void> {
     const entry = this.#entries.get(key);
-    if (!entry) return;
+    if (!entry) return Promise.resolve();
     this.#anew(entry);
+    if (entry.readers === 0) return Promise.resolve();
+    const shown = new Promise<void>((done) => entry.waiters.add(done));
     this.#refresh(entry);
+    return shown;
+  }
+
+  #answered(entry: Entry) {
+    for (const done of entry.waiters) done();
+    entry.waiters.clear();
   }
 
   #anew(entry: Entry) {
@@ -143,11 +158,13 @@ export class Looks {
         if (opened === seen.opened) {
           const waiting = entry.stamp !== this.#stamp;
           this.#show(entry, { data: result, problem, waiting, seen });
+          if (!waiting) this.#answered(entry);
         }
       }
       this.#heard(opened);
     } catch {
       entry.tries += 1;
+      this.#answered(entry);
       setTimeout(() => this.#refresh(entry), waitBefore(entry.tries));
     } finally {
       entry.asking = false;

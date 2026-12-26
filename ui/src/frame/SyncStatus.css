@@ -34,6 +34,3 @@
   font-weight: 600;
   color: var(--needs);
 }
-p.place:hover {
-  color: var(--slate);
-}

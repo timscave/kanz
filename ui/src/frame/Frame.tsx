@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Outlet, useLocation, useNavigate } from "react-router";
 import { Notice } from "../parts/Notice";
-import { SCREENS } from "./addresses";
+import { conflictsAt, SCREENS } from "./addresses";
 import { useFrame } from "./FrameData";
 import { type KeyAnswers, useKeys } from "./keys";
 import { Sidebar } from "./Sidebar";
@@ -32,6 +32,7 @@ export function Frame({ path, children }: FrameProps) {
   );
   useKeys({
     ...places,
+    goConflicts: () => navigate(conflictsAt()),
     search: frame.onSearch,
     addTransaction: frame.onAddTransaction,
     undo: undo === undefined ? undefined : onUndo,
@@ -50,6 +51,8 @@ export function Frame({ path, children }: FrameProps) {
           did={notice.did}
           refused={notice.refused}
           onUndo={notice.onUndo}
+          button={notice.button}
+          waits={notice.waits}
           onDismiss={onDismissNotice}
         />
       )}

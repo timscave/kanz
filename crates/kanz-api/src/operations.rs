@@ -11,7 +11,7 @@ use kanz_commands::admin::Admin;
 use kanz_commands::queue::{Asked, Found};
 use kanz_commands::{Answered, Caller, Commands, Operation};
 use kanz_core::Id;
-use kanz_ops::{Definition, Method, OPENED, Problem};
+use kanz_ops::{Code, Definition, Method, OPENED, Problem};
 use kanz_sync::Wrote;
 use serde_json::Value;
 
@@ -205,7 +205,12 @@ fn here(commands: &Commands, asked: &Asked) -> Result<Here, Problem> {
             Err(problem) => return Err(problem),
         }
     }
-    Ok(match commands.find(asked)? {
+    let found = match commands.find(asked) {
+        // The budget comes again, and this waits for it like any other that has its turn.
+        Err(problem) if problem.code == Code::Internal && commands.has_lost_its_file() => None,
+        found => found?,
+    };
+    Ok(match found {
         Some(Found::Answered(answered)) => Here::Done(written(&answered, history)?),
         Some(Found::Queued(row)) => Here::Goes(Some(row)),
         None => Here::Goes(None),

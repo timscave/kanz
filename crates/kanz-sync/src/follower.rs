@@ -547,6 +547,20 @@ impl<S: Server> Follower<S> {
         }
     }
 
+    /// What it means that something failed on this machine. A budget file that is damaged comes again from
+    /// the main server, and no person has to do anything for that.
+    pub(crate) async fn failed_here(&mut self, problem: &Problem) -> Event {
+        let event = of_here(problem);
+        if event == Event::Unable {
+            let look = self.server.run(|commands| Ok(commands.has_lost_its_file()));
+            if look.await.unwrap_or(false) {
+                self.is_lost = true;
+                return Event::Gap;
+            }
+        }
+        event
+    }
+
     async fn order(&mut self, order: Order) {
         match order {
             Order::Now(answer) => {

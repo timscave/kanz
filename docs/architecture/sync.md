@@ -142,6 +142,9 @@ main server, also one that never heard of syncing.
     a copy asks by itself once in 24 hours. When the file is lost once more within them, the state is
     `unable`, and it stays so until a person says `sync_now` or connects it again, or until the next
     start.
+  - *A change that meets it.* With a key it waits like any other that has its turn, and is checked and
+    queued on the file that comes. Without one it is refused with what the disk said: something may have
+    been written before that, and nobody could tell a second try from a second change.
 - **R5. Only a confirmed budget is backed up.** The backup of the day is made by a main server, of
   its `kanz.db`, and by no copy. One that is asked for on a copy is of its `kanz.db`, also while
   `offline.db` is served. `offline.db` and `queue.db` never go to `backups/` under the name of a

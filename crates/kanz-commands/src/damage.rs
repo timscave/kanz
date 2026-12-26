@@ -54,6 +54,12 @@ impl Commands {
         }
     }
 
+    /// Whether the budget of this copy is damaged or gone, for somebody who could not read something.
+    pub fn has_lost_its_file(&self) -> bool {
+        self.doubts_its_file();
+        self.is_damaged()
+    }
+
     pub(crate) fn has_found_damage(&self) {
         *held(&self.known) = Known::Damaged;
     }

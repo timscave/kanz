@@ -316,13 +316,18 @@ impl<S: Server> Follower<S> {
                 callers.extend(self.others_for(id).await);
                 self.writes.on_its_way = Some(OnItsWay::new(id, Some(writer.asked), callers));
             }
-            Err(problem) => {
-                let event = is_of_the_machine(&problem).then(|| of_here(&problem));
-                let _ = writer.answer.send(Err(problem));
-                if let Some(event) = event {
-                    self.raise(event).await;
+            Err(problem) if is_of_the_machine(&problem) => {
+                let event = self.failed_here(&problem).await;
+                // With a key it is never taken twice, whatever was written before that. So it waits for
+                // the budget that comes.
+                if event == Event::Gap && writer.may_have_a_row() {
+                    self.writes.turn.push_front(writer);
+                } else {
+                    let _ = writer.answer.send(Err(problem));
                 }
+                self.raise(event).await;
             }
+            Err(problem) => drop(writer.answer.send(Err(problem))),
         }
     }
 
@@ -379,7 +384,10 @@ impl<S: Server> Follower<S> {
                 one.step =
                     Step::Reply(Box::pin(async move { client.change(&says, *change).await }));
             }
-            Err(problem) if is_of_the_machine(&problem) => self.raise(of_here(&problem)).await,
+            Err(problem) if is_of_the_machine(&problem) => {
+                let event = self.failed_here(&problem).await;
+                self.raise(event).await;
+            }
             Err(problem) => self.is_refused(problem).await,
         }
     }

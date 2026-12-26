@@ -11,14 +11,16 @@ command -v cargo >/dev/null || PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
+# The names of what failed, for the last lines. A full disk can lose them, so whether something failed is
+# never read from here: the status of each part says it.
 failed="$logs/failed"
-touch "$failed"
 
 # A command of the part "$part".
 step() {
   printf '\n==> %s\n' "$*"
   "$@" || {
-    printf '%s: %s\n' "$part" "$*" >>"$failed"
+    broken=1
+    printf '%s: %s\n' "$part" "$*" >>"$failed" || true
     return 1
   }
 }
@@ -44,29 +46,28 @@ package() {
   step npm run test || true
 }
 
-# Is an error when the part could not go to its end.
+# Ends with 1 when something failed, and with 2 when the part could not go to its end.
 run() {
   part=$1
+  broken=
   case "$part" in
-    rust) rust ;;
-    *) package "$part" ;;
+    rust) rust || return 2 ;;
+    *) package "$part" || return 2 ;;
   esac
-}
-
-# A part that ended early is named too when none of its commands was.
-ended() {
-  grep -q "^$1: " "$failed" || printf '%s: it did not go to its end\n' "$1" >>"$failed"
+  [ -z "$broken" ]
 }
 
 parts=(rust ui desktop)
+bad=()
 if [ -n "${KANZ_REQUIRE_TIME_BUDGETS:-}" ]; then
   # The strict time budgets are for CI, and anyone who asks. One thing at a time: what runs beside a
   # measurement slows it.
   for name in "${parts[@]}"; do
-    (run "$name") && continue
-    ended "$name"
-    # The page is built with the rules in Rust.
-    [ "$name" != rust ] || break
+    status=0
+    (run "$name") || status=$?
+    [ "$status" -eq 0 ] || bad+=("$name")
+    # The page is built with the rules in Rust, so it needs Rust that compiles.
+    [ "$name$status" != rust2 ] || break
   done
 else
   pids=()
@@ -75,14 +76,16 @@ else
     pids+=($!)
   done
   for at in "${!parts[@]}"; do
-    wait "${pids[$at]}" || ended "${parts[$at]}"
+    wait "${pids[$at]}" || bad+=("${parts[$at]}")
     cat "$logs/${parts[$at]}"
   done
 fi
 
-if [ -s "$failed" ]; then
+if [ ${#bad[@]} -gt 0 ]; then
   printf '\nFailed:\n'
-  sed 's/^/  /' "$failed"
+  for name in "${bad[@]}"; do
+    grep -s "^$name: " "$failed" || printf '%s: its output above says what\n' "$name"
+  done
   exit 1
 fi
 

@@ -318,7 +318,7 @@ pub(crate) fn put(
     let replace = || {
         let when = now.name();
         let queue = match by.keeps_the_queue {
-            true => Some(closed.machine.keep_a_copy(path, &when)?),
+            true => Some(closed.machine().keep_a_copy(path, &when)?),
             false => None,
         };
         fs::rename(&coming.path, new_file(path))?;
@@ -335,7 +335,7 @@ pub(crate) fn put(
             at: now.at,
             did: &by.did,
         };
-        let budget = closed.machine.replace(path, &replacement, &when)?;
+        let budget = closed.machine().replace(path, &replacement, &when)?;
         Ok(Kept { budget, queue })
     };
     let replaced = replace();

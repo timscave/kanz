@@ -123,6 +123,11 @@ impl Given {
         self.0.insert((what, place), number);
     }
 
+    /// Those of another one too.
+    pub fn add(&mut self, others: Self) {
+        self.0.extend(others.0);
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

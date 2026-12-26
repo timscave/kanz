@@ -416,7 +416,7 @@ fn open_queue(dump: &str) -> (BTreeSet<String>, Vec<String>) {
         );
         let Some(input) = row.input else {
             // It is over. A caller who asks again with its key is answered from the row.
-            let Answered { value, .. } = here.is_queued(row.id).unwrap();
+            let Answered { value, .. } = here.is_queued(row.id, false).unwrap();
             assert_eq!(value["did"], json!(row.did.did), "{about}");
             continue;
         };

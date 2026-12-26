@@ -129,9 +129,17 @@ impl Commands {
         Arc::clone((self.offline.as_ref()).map_or(self, |offline| &offline.confirmed))
     }
 
-    /// Whether something waits that this `offline.db` does not have. It has to be made again.
+    /// Whether this `offline.db` has to be made again: something waits that it does not have, or its file is
+    /// known to be damaged.
     pub fn is_behind(&self) -> bool {
-        (self.offline.as_ref()).is_some_and(|offline| offline.is_behind.load(Ordering::Acquire))
+        (self.offline.as_ref()).is_some_and(|offline| {
+            offline.is_behind.load(Ordering::Acquire) || self.is_known_to_be_damaged()
+        })
+    }
+
+    /// The same, for somebody who heard that something of it failed. The file is read for that.
+    pub fn has_to_be_made_again(&self) -> bool {
+        self.is_offline() && (self.is_behind() || self.is_damaged())
     }
 
     /// How many times the budget here changed, whoever made it.
@@ -211,6 +219,7 @@ impl Commands {
             .give_to_a_file(offline.began, offline.made_from, &Vec::from_iter(new), next)
             .map_err(problem)?;
         step("offline.db is made");
+        self.has_a_new_file();
         Ok(())
     }
 

@@ -34,7 +34,7 @@ pub use address::{Address, is_private};
 pub use around::{Around, Connects, Stream, away, computer};
 pub use sending::Wrote;
 
-use follower::{Did, Follower, Order, Seen};
+use follower::{Did, Follower, Order, Seen, of_here};
 use sending::Writer;
 
 /// The server whose budget follows another one. A clone is of the same.
@@ -146,6 +146,19 @@ impl<S: Server> Following<S> {
     /// A change was made on the `offline.db`, and waits for the main server.
     pub fn made(&self) {
         let _ = self.orders.try_send(Order::Made);
+    }
+
+    /// A change is in the queue, and the `offline.db` that is served does not have it.
+    pub fn lacks(&self) {
+        let _ = self.orders.try_send(Order::Lacks);
+    }
+
+    /// Something could not be read or written while an `offline.db` is served. A person has to hear of it, unless
+    /// it was that file, which is made again.
+    pub fn failed(&self, problem: &Problem) {
+        if is_of_the_machine(problem) {
+            let _ = self.orders.try_send(Order::Failed(of_here(problem)));
+        }
     }
 
     /// Runs one of [`kanz_commands::sync::SYNC`]. Never have the budget while you wait for it: it may be

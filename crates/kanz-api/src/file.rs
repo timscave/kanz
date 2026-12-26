@@ -345,7 +345,7 @@ impl Served {
     pub(crate) async fn show_what_waits(self: &Arc<Self>) -> Result<bool, Problem> {
         let file = self.to_read().await?;
         let has_all = file.run(|commands| match commands.is_offline() {
-            true => Ok(!commands.is_behind()),
+            true => Ok(!commands.has_to_be_made_again()),
             false => Ok(!commands.has_what_waits()?),
         });
         let has_all = has_all.await?;

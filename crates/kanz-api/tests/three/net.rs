@@ -25,7 +25,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::broken::Without;
-use crate::judge::{Ended, RowId, Why, is_another_history, without_numbers};
+use crate::judge::{End, Ended, Why, is_another_history, keys_on, without_numbers};
 use crate::ledger::Failure;
 use crate::machine::{Answer, Knows};
 use crate::runs::How;
@@ -187,13 +187,16 @@ struct Inner {
     asks: BTreeMap<u32, (usize, What)>,
     /// The changes that were not made since the last step, with the budget as it was just then.
     ended: Vec<Ended>,
-    /// The rows that were looked at.
-    known: BTreeSet<RowId>,
+    /// The ends of rows that were looked at.
+    known: BTreeSet<End>,
     /// The changes that a main server refused, as their copy was told, and nobody has to look at again.
     by_main: BTreeSet<String>,
     settled: BTreeSet<(String, Why)>,
     /// Whether the budget that a machine is about to get has another history than the one it had.
     takes_another: [bool; MACHINES],
+    /// What a machine had when another budget was ready, and what it had when that one took the place.
+    has: BTreeMap<usize, Keys>,
+    went: BTreeMap<usize, Keys>,
     /// Each time that somebody was told to look after the main server.
     alarms: Vec<Alarm>,
     /// Who looks while a machine does something by itself, and how often still.
@@ -265,6 +268,9 @@ pub enum What {
 /// Asks a machine for its budget.
 pub type Looker = Box<dyn Fn() -> ByTurns<Option<Answer>> + Send>;
 
+/// The keys of the changes in a budget, and of those in the queue.
+type Keys = (BTreeSet<String>, BTreeSet<String>);
+
 /// A copy says that a person has to look, for a reason that lies with the main server.
 #[derive(Clone, Debug)]
 pub struct Alarm {
@@ -272,6 +278,9 @@ pub struct Alarm {
     pub reason: Reason,
     /// The address of the main server that it follows.
     pub main: Option<String>,
+    /// Whether that one had another budget then, or was none any more: another one had taken its place, or
+    /// it followed somebody itself.
+    pub is_over: bool,
     pub at: u32,
 }
 
@@ -574,6 +583,11 @@ impl Net {
         (ended, std::mem::replace(&mut inner.settled, settled))
     }
 
+    /// What a machine had when another budget last took the place of the one there.
+    pub fn went(&self, who: usize) -> (BTreeSet<String>, BTreeSet<String>) {
+        self.inner().went.remove(&who).unwrap_or_default()
+    }
+
     pub fn heard_days(&self) -> Vec<(usize, u32, Date)> {
         self.inner().heard_days.clone()
     }
@@ -707,10 +721,16 @@ impl Net {
         }
         if step == "kanz.new.db is ready" {
             let is_another = nobodys(|| is_another_history(&life.folder));
-            self.inner().takes_another[life.who] = is_another;
+            let has = nobodys(|| keys_on(&life.folder));
+            let mut inner = self.inner();
+            inner.takes_another[life.who] = is_another;
+            inner.has.insert(life.who, has);
         }
         if step == "the replacement is decided" {
             let mut inner = self.inner();
+            if let Some(had) = inner.has.remove(&life.who) {
+                inner.went.insert(life.who, had);
+            }
             let without = without_numbers(&life.folder, &mut inner.known);
             let is_right = inner.takes_another[life.who];
             if let Some(key) = without.first().filter(|_| !is_right) {
@@ -1312,10 +1332,21 @@ impl Around for Computer {
         if let Some(State::NeedsAttention(reason)) = to.filter(|_| from != to) {
             let at = self.net.ticks.fetch_add(1, Ordering::Relaxed);
             let knows = Knows::read(&self.life.folder.join("queue.db"));
+            let main = knows.as_ref().and_then(|knows| knows.main.clone());
+            let its = inner
+                .here
+                .iter()
+                .find(|(who, _)| main == Some(address(**who)));
+            let its = its.and_then(|(_, (life, _))| Knows::read(&life.folder.join("queue.db")));
+            let is_over = its.is_some_and(|its| {
+                let budget = knows.and_then(|knows| knows.budget);
+                its.is_copy() || its.seen > its.replaced || its.budget != budget
+            });
             inner.alarms.push(Alarm {
                 who: self.life.who,
                 reason,
-                main: knows.and_then(|knows| knows.main),
+                main,
+                is_over,
                 at,
             });
             *inner.reasons.entry(format!("{reason:?}")).or_default() += 1;

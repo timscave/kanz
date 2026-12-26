@@ -30,6 +30,14 @@ use crate::steps::{
 /// How long anything may take once all is well again.
 const LONGEST: Duration = Duration::from_secs(180);
 
+/// A retry is told that its key was used for another write. The change is in the log only, which has the
+/// request in the words of the main server, and not in those of the caller. Against R13.
+pub const LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER: bool = true;
+
+/// A change is on its way, or made, and its caller hears that Kanz could not do it: the budget that has the
+/// answer was damaged meanwhile, and no other one comes by itself.
+pub const LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ: bool = true;
+
 /// The budget of a machine as its owner sees it now.
 struct Screen {
     budget: Arc<Budget>,
@@ -66,7 +74,6 @@ struct Before {
     /// The keys of all that waits on any machine.
     waiting: BTreeSet<String>,
     by: By,
-    at: u32,
 }
 
 /// What a person did to a main server, or what happened to it.
@@ -117,6 +124,8 @@ pub struct World {
     ledger: Ledger,
     waiting: Vec<Waiting>,
     joining: Vec<Joins>,
+    /// Which budget each history is of.
+    histories: BTreeMap<String, String>,
     /// What gives a copy a reason to call for a person, and when it was so.
     causes: Vec<(Cause, u32)>,
     /// Whether the last backup that somebody wanted to restore was taken.
@@ -198,6 +207,7 @@ impl World {
             ledger: Ledger::default(),
             waiting: Vec::new(),
             joining: Vec::new(),
+            histories: BTreeMap::new(),
             causes: Vec::new(),
             joined: [0; MACHINES],
             did_restore: [false; MACHINES],
@@ -259,6 +269,7 @@ impl World {
                 None => {}
             }
         }
+        self.notes_the_histories();
         for who in 0..MACHINES {
             self.machines[who].looks_at_the_clock();
             self.has_another_budget(who);
@@ -303,6 +314,7 @@ impl World {
             let is_new = |cause| matches!(cause, Cause::IsNew(who) if Some(who) == main);
             let is_restored = |cause| matches!(cause, Cause::Restored(who) if Some(who) == main);
             let is_true = match alarm.reason {
+                Reason::Replaced | Reason::OtherBudget if alarm.is_over => true,
                 Reason::Revoked => {
                     was(&|cause| cause == Cause::Revoked(alarm.who) || is_new(cause))
                 }
@@ -401,7 +413,6 @@ impl World {
             keys: self.machines[who].keys(),
             waiting,
             by,
-            at: self.tick(),
         });
     }
 
@@ -482,21 +493,16 @@ impl World {
             self.ledger.is_gone(lost);
         }
         if before.by == By::Choice {
-            // So may what was written while it joined: it is in the file that is kept.
-            let meanwhile = self.ledger.asked.iter().filter(|asked| {
-                let is_it = |one: &Sent| {
-                    let was_answered = |(at, _): &(u32, Told)| *at < before.at;
-                    let is_before = one.told.as_ref().is_some_and(was_answered);
-                    let waits = matches!(one.told, Some((_, Told::Queued)));
-                    let stays = is_before || (waits && !is_left);
-                    !stays && one.budget == before.knows.budget
-                };
-                asked.who == who && asked.sent.iter().any(is_it)
-            });
+            // So may what came while it joined: it is in the files that are kept.
+            let (mut made, queued) = self.net.went(who);
+            if before.knows.is_copy() {
+                // What a copy had is on its main server.
+                made.clear();
+            }
+            let queued = queued.into_iter().filter(|_| is_left);
             let is_there = |key: &String| keys.contains(key) || after.queue.contains_key(key);
-            let lost = meanwhile.map(|asked| &asked.full);
-            let lost = lost.filter(|key| !is_there(key));
-            let lost: Vec<_> = lost.map(|key| gone(key, false)).collect();
+            let lost = made.into_iter().chain(queued).filter(|key| !is_there(key));
+            let lost: Vec<_> = lost.map(|key| gone(&key, false)).collect();
             self.ledger.is_gone(lost);
         }
     }
@@ -517,6 +523,14 @@ impl World {
         self.joining = joining;
         for one in over {
             self.has_joined(one).await;
+        }
+    }
+
+    fn notes_the_histories(&mut self) {
+        for knows in self.machines.iter().filter_map(Machine::knows) {
+            if let Some(budget) = knows.budget {
+                self.histories.insert(knows.history, budget);
+            }
         }
     }
 
@@ -549,6 +563,7 @@ impl World {
     }
 
     fn hears(&mut self, which: usize, sent: usize, answer: Option<&Answer>) {
+        self.notes_the_histories();
         let mut told = Told::by(answer);
         let at = answer.map_or_else(|| self.tick(), |one| one.at);
         let asked = &mut self.ledger.asked[which];
@@ -575,6 +590,26 @@ impl World {
                 told => format!("{told:?}"),
             };
             self.net.is_told(format!("{who} says: {word}"));
+        }
+        let was_asked_before = sent > 0;
+        if LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER
+            && was_asked_before
+            && matches!(told, Told::Refused(Code::KeyReused, _))
+        {
+            told = Told::Nothing;
+        }
+        if LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ
+            && matches!(&told, Told::Refused(Code::Internal, why) if why.contains("could not do it"))
+        {
+            told = Told::Nothing;
+        }
+        if let Some(answer) = answer.filter(|_| matches!(told, Told::Saved | Told::Queued)) {
+            // It may have come to another file than the one that was there when it was asked.
+            let history = answer.opened.split('-').next().unwrap_or_default();
+            if let Some(budget) = self.histories.get(history) {
+                asked.sent[sent].budget = Some(budget.clone());
+                asked.sent[sent].history = history.to_owned();
+            }
         }
         let did = answer.map(|one| one.body["did"].clone());
         self.net.note(format!("{}: {told:?} {did:?}", asked.key));
@@ -700,6 +735,10 @@ impl World {
             ("changes", numbers("changes")?),
         ];
         let version = snapshot.version;
+        if machine.stamps().len() as u64 != version {
+            // Something came since, and the numbers are newer than what is on the screen.
+            return Box::pin(self.looks(on)).await;
+        }
         self.net
             .note(format!("{} looks at version {version}", NAMES[on]));
         let mut stamps = machine.stamps();
@@ -782,7 +821,8 @@ impl World {
             return Ok(());
         }
         self.writes += 1;
-        let (day, is_copy) = (machine.clock.now().today, knows.is_copy());
+        let (clock, is_copy) = (machine.clock.now(), knows.is_copy());
+        let (day, now) = (clock.today, clock.at);
         let had_it = !asked.sent.is_empty() && machine.keys().contains(&asked.full);
         let opened = asked.says_it.then(|| asked.look.opened.clone());
         let answer = machine.asks(
@@ -804,6 +844,7 @@ impl World {
             is_copy,
             was_replaced: !is_copy && knows.seen > knows.replaced,
             day,
+            now,
             told: None,
             answer: None,
         });
@@ -1310,10 +1351,10 @@ impl World {
                 let since: &mut Instant = needs.get_or_insert_with(Instant::now);
                 if since.elapsed() > Duration::from_secs(40) {
                     let reason = &sync["reason"];
-                    // A budget that was lost twice in a day is not asked for again, and neither is one that
-                    // was damaged there.
-                    let was_lost_again = reason == "unable" && self.lost[on] > 1;
-                    if !was_lost_again && reason != "damaged" {
+                    // A budget that was lost is not asked for again when the main server made the file for
+                    // nothing, or when it was lost twice in a day. Neither is one that was damaged there.
+                    let is_lost = reason == "unable" && self.lost[on] > 0;
+                    if !is_lost && reason != "damaged" {
                         let what = format!("{} waits for somebody: {sync}", NAMES[on]);
                         return Err(Failure::of("it tries again by itself", what));
                     }

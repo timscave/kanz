@@ -66,14 +66,39 @@ pub fn is_another_history(folder: &Path) -> bool {
 }
 
 /// The changes that lost their numbers on a machine since somebody looked.
-pub fn without_numbers(folder: &Path, known: &mut BTreeSet<RowId>) -> Vec<String> {
+pub fn without_numbers(folder: &Path, known: &mut BTreeSet<End>) -> Vec<String> {
     let sql = open_reader(&folder.join("queue.db")).unwrap();
     let says = "SELECT key, id FROM queue WHERE state = 'conflict' AND why = 'unreadable'";
     let mut rows = sql.prepare(says).unwrap();
-    let rows = rows.query_map([], |row| Ok((row.get(0)?, row.get(1)?)));
+    let rows = rows.query_map([], |row| Ok((row.get(0)?, row.get(1)?, Why::Unreadable)));
     let rows = rows.unwrap().map(Result::unwrap);
-    let new = rows.filter(|one: &RowId| known.insert(one.clone()));
-    new.map(|(key, _)| key).collect()
+    let new = rows.filter(|one: &End| known.insert(one.clone()));
+    new.map(|(key, ..)| key).collect()
+}
+
+/// What is on a machine: the keys of the changes in its budget, and of those in its queue.
+pub fn keys_on(folder: &Path) -> (BTreeSet<String>, BTreeSet<String>) {
+    let budget = folder.join("kanz.db");
+    let made = "SELECT idempotency_key FROM applications WHERE idempotency_key IS NOT NULL";
+    let made = match budget.exists() {
+        true => keys(&budget, made),
+        false => BTreeSet::new(),
+    };
+    (
+        made,
+        keys(&folder.join("queue.db"), "SELECT key FROM queue"),
+    )
+}
+
+/// Nothing when the file cannot be read.
+fn keys(path: &Path, says: &str) -> BTreeSet<String> {
+    let read = || {
+        let sql = open_reader(path).ok()?;
+        let mut sql = sql.prepare(says).ok()?;
+        let all = sql.query_map([], |row| row.get(0)).ok()?;
+        all.collect::<Result<BTreeSet<String>, _>>().ok()
+    };
+    read().unwrap_or_default()
 }
 
 /// A change that was not made, and the budget that it was compared with.
@@ -96,8 +121,9 @@ pub struct Ended {
     budget: tempfile::TempDir,
 }
 
-/// Which row of which queue. A number is never used again.
-pub type RowId = (String, i64);
+/// The end of a row: its key, its number and why. A number is never used again. One row can end twice: it
+/// was set aside, and then its history was replaced.
+pub type End = (String, i64, Why);
 
 fn copied(from: &Path) -> tempfile::TempDir {
     let folder = folder();
@@ -107,7 +133,7 @@ fn copied(from: &Path) -> tempfile::TempDir {
 
 impl Ended {
     /// The rows of a machine that ended since somebody looked, without their change being made.
-    pub fn new_ones(from: &Path, who: usize, known: &mut BTreeSet<RowId>) -> Vec<Self> {
+    pub fn new_ones(from: &Path, who: usize, known: &mut BTreeSet<End>) -> Vec<Self> {
         let sql = open_reader(&from.join("queue.db")).unwrap();
         let own = "SELECT key FROM queue WHERE state IN ('sent', 'saved')";
         let mut own = sql.prepare(own).unwrap();
@@ -142,7 +168,7 @@ impl Ended {
         });
         let mut new = Vec::new();
         for (id, one) in rows.unwrap().map(Result::unwrap) {
-            if known.insert((one.key.clone(), id)) {
+            if known.insert((one.key.clone(), id, one.why)) {
                 let budget = copied(&from.join("kanz.db"));
                 new.push(Self { budget, ..one });
             }
@@ -216,10 +242,10 @@ impl Ended {
                     .iter()
                     .filter(|one| is_later(one.key.as_ref(), one.version));
                 let mut rows = later.flat_map(|one| &one.rows);
-                // What it asks for is worked out from all that is in the account.
-                let is_it = |row: &LoggedRow| {
-                    asked.name == "reconcile" || self.touches.contains(&name_of(row))
-                };
+                // One is worked out from all that is in the account, and the other takes all that came later
+                // along, so anything is in their way.
+                let takes_all = asked.name == "reconcile" || asked.body["choice"] == "undo_later";
+                let is_it = |row: &LoggedRow| takes_all || self.touches.contains(&name_of(row));
                 let is_true = rows.any(is_it);
                 (!is_true).then(|| {
                     format!("was set aside as changed, and since version {} nobody else did anything to {:?}",

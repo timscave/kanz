@@ -100,8 +100,9 @@ pub struct Sent {
     pub is_copy: bool,
     /// Whether it was a main server that another one had taken the place of.
     pub was_replaced: bool,
-    /// The day it was there.
+    /// The day it was there, and the time in seconds since 1970.
     pub day: Date,
+    pub now: i64,
     /// What was told, and when.
     pub told: Option<(u32, Told)>,
     /// The whole answer.
@@ -332,7 +333,7 @@ impl Ledger {
             self.is_told_the_same(asked, end)?;
             asked.is_made_by_no_other()?;
             if let Some(one) = one {
-                asked.keeps_its_day(one, &self.heard_days)?;
+                asked.keeps_its_day(one, &self.heard_days, end.log)?;
                 asked.is_of_its_history(end)?;
                 asked.means_the_same(one, &made, end)?;
                 asked.replaced_nothing_unseen(one, row, end)?;
@@ -425,7 +426,15 @@ impl Ledger {
         }
         // What was asked for before may be answered after, by a copy that had it from the log. And one
         // that has not joined again has its old budget still, with the first answer in it (R13).
-        let after = |one: &&&Sent| last_gone.is_none_or(|gone| one.at > gone && !one.had_it);
+        let is_before = |other: &&&Sent| last_gone.is_some_and(|gone| other.at <= gone);
+        let is_the_first = |one: &Sent| {
+            let mut before = sent.iter().filter(is_before);
+            one.answer.is_some() && before.any(|other| other.answer == one.answer)
+        };
+        let after = |one: &&&Sent| {
+            let is_new = !one.had_it && !is_the_first(one);
+            last_gone.is_none_or(|gone| one.at > gone && is_new)
+        };
         let was_told = |what: &Told| {
             let told = |one: &&Sent| one.told.as_ref().is_some_and(|(_, told)| told == what);
             sent.iter().filter(after).any(told)
@@ -481,8 +490,13 @@ impl Asked {
 
     /// R19: a change keeps the day it was made on. One that would be wrong at the main server gets the
     /// day of that one.
-    fn keeps_its_day(&self, one: &Logged, heard: &[(usize, u32, Date)]) -> Result<(), Failure> {
-        let Some(made_on) = one.made_on else {
+    fn keeps_its_day(
+        &self,
+        made: &Logged,
+        heard: &[(usize, u32, Date)],
+        log: &[Logged],
+    ) -> Result<(), Failure> {
+        let Some(made_on) = made.made_on else {
             return Ok(());
         };
         // What the copy knew of the day there from when it was asked until it was sent.
@@ -493,9 +507,17 @@ impl Asked {
             let mut all = first.into_iter().chain(more);
             all.any(|(.., there)| days(one.day, *there) > 2)
         };
+        // A clock that is behind the last version is wrong, and the change is of the day of that one.
+        let before = log.iter().take_while(|one| one.version < made.version);
+        let last = before.last().map_or(0, |last| last.at);
+        let is_behind = |one: &Sent| {
+            let of_the_last = Date::from_days_since_epoch(i32::try_from(last / 86_400).unwrap());
+            last > one.now && days(made_on, of_the_last.unwrap()) <= 1
+        };
         // The day may have changed while it was on its way, and a retry may be the one that was made.
         let may_be = |one: &Sent| made_on == one.day || made_on == one.day.plus_days(1).unwrap();
-        if self.sent.iter().any(|one| is_far(one) || may_be(one)) {
+        let is_fine = |one: &Sent| is_far(one) || is_behind(one) || may_be(one);
+        if self.sent.iter().any(is_fine) {
             return Ok(());
         }
         let on: Vec<_> = self.sent.iter().map(|one| one.day).collect();

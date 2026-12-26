@@ -343,8 +343,9 @@ impl<S: Server> Follower<S> {
             self.send_next().await;
             self.show().await;
             let looks = self.is_unknown || self.machine.state().is_some();
+            // A server that was stopped in the middle of joining has nothing to wait for.
             debug_assert!(
-                self.goes_on(),
+                *stopped.borrow() || self.goes_on(),
                 "nothing would ever happen again in {:?}",
                 self.machine
             );

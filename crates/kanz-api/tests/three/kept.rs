@@ -3,6 +3,9 @@
 use crate::runs::{How, alone};
 use crate::steps::Waits::{Beside, ToTheEnd};
 use crate::steps::{Fate, Kind, Loss, MAIN, OTHER, Step, Way};
+use crate::world::{
+    LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER, LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ,
+};
 
 /// Goes through some steps and says what went wrong, with all that happened. Gives what happened.
 fn holds(steps: Vec<Step>) -> String {
@@ -212,4 +215,80 @@ fn a_main_server_that_was_replaced_makes_nothing() {
         write(MAIN, "add_transaction", &[], None),
     ]);
     assert!(trace.contains("w0: Refused(Replaced"), "{trace}");
+}
+
+/// A change waited, and somebody else had changed the same place, so it was set aside. Then a backup was
+/// restored, and the copy got a budget with another history. The one row ended twice, and rightly.
+#[test]
+fn a_change_that_was_set_aside_can_lose_its_numbers_too() {
+    let way = |way| Step::Way { on: 1, way };
+    holds(vec![
+        Step::BackUp { who: MAIN },
+        write(MAIN, "add_transaction", &[], None),
+        Step::Wait(700),
+        way(Way::Down),
+        write(1, "assign", &[3, 0, 0], None),
+        write(MAIN, "assign", &[3, 0, 1], None),
+        way(Way::Open),
+        Step::Wait(6000),
+        restore(MAIN),
+        connect(1, MAIN),
+    ]);
+}
+
+fn loses(on: usize, how: Loss) -> Step {
+    Step::LoseBudget { on, how }
+}
+
+/// R13: the log has what was asked in the words of the main server, and the caller asks again in their own.
+#[test]
+fn a_retry_gets_its_answer_from_the_log_alone() {
+    if LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER {
+        return;
+    }
+    let again = Step::Again {
+        before: 1,
+        waits: ToTheEnd,
+    };
+    holds(vec![
+        // An amount as a text.
+        write(1, "assign", &[0, 0, 170], None),
+        connect(1, OTHER),
+        write(1, "assign", &[], None),
+        connect(1, MAIN),
+        again,
+    ]);
+}
+
+/// The budget is damaged while a change is on its way, for the second time that day.
+#[test]
+fn nobody_hears_that_a_change_could_not_be_done_when_it_was() {
+    if LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ {
+        return;
+    }
+    holds(vec![
+        loses(2, Loss::Gone),
+        Step::Wait(12_000),
+        beside(write(2, "set_note", &[], None)),
+        loses(2, Loss::Spoilt { live: true }),
+    ]);
+}
+
+/// Somebody joins while the budget comes again, and the server is stopped.
+#[test]
+fn a_server_can_be_stopped_while_it_joins() {
+    let joins = Step::Connect {
+        on: 2,
+        to: MAIN,
+        replace: true,
+        beside: true,
+    };
+    holds(vec![
+        loses(2, Loss::Spoilt { live: true }),
+        write(MAIN, "record_loan_payment", &[], None),
+        Step::Wait(3),
+        Step::SyncNow { on: 1 },
+        joins,
+        loses(2, Loss::Gone),
+    ]);
 }

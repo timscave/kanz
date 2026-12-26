@@ -823,8 +823,11 @@ impl Commands {
             Run::Read(answer) => {
                 let input = self.in_numbers_here(operation, input)?;
                 // Most reads never look at the file, so they do not wait for it.
-                self.reading(|reading| answer(input, &reading.context))
-                    .map(Answered::here)
+                let mut found = self.reading(|reading| answer(input, &reading.context))?;
+                if name == kanz_ops::reads::GET_OVERVIEW.definition.name {
+                    self.count_conflicts(&mut found["to_do"])?;
+                }
+                Ok(Answered::here(found))
             }
             Run::Look(answer) => {
                 let input = self.in_numbers_here(operation, input)?;
@@ -841,6 +844,15 @@ impl Commands {
                 answered.ok_or_else(offline::behind)
             }
         }
+    }
+
+    /// What was set aside waits for a person as well, and is in no budget.
+    fn count_conflicts(&self, to_do: &mut Value) -> Result<(), Problem> {
+        let conflicts = self.machine().how_many_wait().map_err(problem)?.conflicts;
+        let count = to_do["count"].as_u64().unwrap_or(0) + u64::from(conflicts);
+        to_do["conflicts"] = conflicts.into();
+        to_do["count"] = count.into();
+        Ok(())
     }
 
     /// Runs a read on the file and the budget of one same version.

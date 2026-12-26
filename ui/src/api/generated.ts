@@ -1332,6 +1332,8 @@ export interface Titles {
 
 /** What waits for a person. */
 export interface ToDo {
+  /** How many changes of this computer are in no budget and wait for a choice. `list_conflicts` has them. */
+  readonly conflicts: number;
   readonly count: number;
   /** Newest first. */
   readonly needs_category: readonly TransactionView[];

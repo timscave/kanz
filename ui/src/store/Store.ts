@@ -210,6 +210,11 @@ const mayBeDone = ({ code }: Problem) => ["internal", "server_unreachable"].incl
  * that was made on the budget of a copy that is offline has its number, and is like any other.
  */
 const onlyQueued = ({ queued, change }: WriteResult) => queued === true && change == null;
+/** For a choice whose answer was lost, when its conflict has left the list. */
+const MAY_BE_KEPT = {
+  mine: "Kanz did not answer. Your change may have been kept, and History has it then.",
+  theirs: "Kanz did not answer. Theirs may have been kept.",
+};
 const told = ({ message, next }: Problem): string => (next ? `${message} ${next}` : message);
 const inTheQueue = (did: string) => `Queued until the main server answers: ${did}`;
 
@@ -696,9 +701,16 @@ export class Store {
     this.#writes += 1;
     const reply = await this.#reach("settle_conflict", input, seen.opened);
     const { problem, opened } = reply;
+    const after = () => void this.settle({ conflict, choices }, "mine", seen);
+    const afterAll = keep === "theirs" && choices.includes("mine") ? after : undefined;
+    const isUnsure = problem !== undefined && mayBeDone(problem);
+    const hasLeft = isUnsure && (await this.#hasLeft(conflict, history));
     if (this.#status.history !== history || (opened && historyOf(opened) !== history)) {
       // It says nothing about the budget that is here by now.
       if (this.#status.history === history) this.#sayReplaced(false);
+    } else if (hasLeft) {
+      this.#settled.add(conflict);
+      this.#inform(MAY_BE_KEPT[keep], true, { settles: keep, undo: afterAll });
     } else if (problem) {
       this.#settled.delete(conflict);
       this.#inform(told(problem), true, { settles: keep });
@@ -706,13 +718,7 @@ export class Store {
       const result = reply.result as Settled;
       this.#settled.add(conflict);
       this.#syncing.counted(result.conflicts);
-      const after = () => void this.settle({ conflict, choices }, "mine", seen);
-      const undo =
-        keep === "mine"
-          ? this.#takesBack(result.changes)
-          : choices.includes("mine")
-            ? after
-            : undefined;
+      const undo = keep === "mine" ? this.#takesBack(result.changes) : afterAll;
       // Without a number it is in no budget yet.
       const waits = result.queued && result.changes.length === 0;
       const text = waits ? inTheQueue(result.did) : result.did;
@@ -724,6 +730,23 @@ export class Store {
     this.#cameBack();
     this.#tell();
   };
+
+  /**
+   * The answer to a choice was lost, and it may be made all the same. The first list that comes says
+   * whether its conflict is still there.
+   */
+  async #hasLeft(conflict: number, history: string): Promise<boolean> {
+    for (let tries = 1; !this.#closed && this.#status.history === history; tries += 1) {
+      const { result, opened } = await this.#reach("list_conflicts", {});
+      if (result) {
+        const isIt = (one: Conflict) => one.conflict === conflict;
+        const isOfThis = !opened || historyOf(opened) === history;
+        return isOfThis && !(result as ConflictList).conflicts.some(isIt);
+      }
+      await this.#pause(tries);
+    }
+    return false;
+  }
 
   /** Takes back what came of keeping mine, the last one first: it may need the one before it. */
   #takesBack(changes: readonly number[]): (() => void) | undefined {

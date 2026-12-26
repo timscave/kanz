@@ -112,10 +112,12 @@ export class Follows {
     // conflict.
     const own = isApart && !isOther ? 1 : 0;
     this.is({ ...SYNCS.connected, conflicts: isOther ? 0 : conflicts + own });
-    const did = "Connected to the main server. This computer has a copy of its budget.";
+    const more = own > 0 ? " 1 change that only this computer had is under Conflicts." : "";
+    const did = `Connected to the main server. This computer has a copy of its budget.${more}`;
     const kept = isApart && this.isHere ? KEPT : null;
     this.isHere = true;
-    return { result: { did, kept, kept_queue: hasQueue ? KEPT_QUEUE : null, sync: this.#view } };
+    const kept_queue = hasQueue ? KEPT_QUEUE : null;
+    return { result: { did, kept, kept_queue, only_here: own, sync: this.#view } };
   }
 
   #disconnect(evenIfQueued: boolean): Reply {
@@ -143,6 +145,6 @@ export class Follows {
     }
     this.is(SYNCS.alone);
     const did = "Disconnected from the main server. This computer goes on by itself.";
-    return { result: { did, kept: null, kept_queue: null, sync: this.#view } };
+    return { result: { did, kept: null, kept_queue: null, only_here: 0, sync: this.#view } };
   }
 }

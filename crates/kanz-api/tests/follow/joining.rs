@@ -162,6 +162,12 @@ fn a_copy_that_went_its_own_way_brings_its_changes() {
     let (status, answer) = copy.connect_with(&file, false);
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["sync"]["conflicts"], 1, "{answer}");
+    // Whoever connected is told, at each door.
+    assert_eq!(answer["only_here"], 1);
+    let did = answer["did"].as_str().unwrap();
+    let told = "This computer has a copy of its budget. 1 change that only this computer had is under \
+                Conflicts.";
+    assert!(did.ends_with(told), "{did}");
     copy.is_like(&main);
     let kept = open_reader(answer["kept"].as_str().unwrap().as_ref()).unwrap();
     assert_eq!(whole_after(&kept, 0).unwrap().len(), own.len());

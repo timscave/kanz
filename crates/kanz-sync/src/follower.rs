@@ -1189,9 +1189,16 @@ impl<S: Server> Follower<S> {
         let (address, main) = self.server.run(move |_| device::read(&file)).await?;
         let client = Client::new(self.server.around(), address, main.token.clone());
         let did = format!("Connected to the main server at {}", main.address);
-        let done = |kept| Did {
-            did: format!("{did}. This computer has a copy of its budget."),
-            kept,
+        let done = |kept: Kept| {
+            let more = match kept.only_here {
+                0 => String::new(),
+                1 => " 1 change that only this computer had is under Conflicts.".to_owned(),
+                many => format!(" {many} changes that only this computer had are under Conflicts."),
+            };
+            Did {
+                did: format!("{did}. This computer has a copy of its budget.{more}"),
+                kept,
+            }
         };
         for _ in 0..TIMES {
             let (holds, contents, path, has_room) = self.server.run(what_is_here).await?;

@@ -69,13 +69,13 @@ export const SYNCS = {
     ...alone,
     reason: "replaced",
     text: "This computer is not the main server any more",
-    next: "You can look at the budget here, and change nothing. Make a file with `kanz devices add` on the new main server, and connect with it.",
+    next: "You can look at the budget here, and change nothing. Make a file with `kanz devices add` on the new main server, and connect with it. This computer becomes a copy then, and what only it has comes up under Conflicts.",
   },
   "two-main-servers": {
     ...alone,
     reason: "two_main_servers",
     text: "Another computer is a main server of this budget too",
-    next: "The one at http://100.64.0.10:4765 says so. What is changed on one of the two is not on the other. To keep this one, stop Kanz here and run `kanz promote --yes`: the other one stops then. To keep the other one, make a file there with `kanz devices add`, and connect this one with it.",
+    next: "The one at http://100.64.0.10:4765 says so. What is changed on one of the two is not on the other. To keep this one, stop Kanz here and run `kanz promote --yes`: the other one stops then. To keep the other one, make a file there with `kanz devices add`, and connect this one with it. This computer becomes a copy then, and what only it has comes up under Conflicts.",
   },
   "old-main-server-refuses": {
     ...alone,

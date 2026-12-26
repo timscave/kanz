@@ -280,6 +280,8 @@ pub(crate) struct Kept {
     pub(crate) budget: Option<PathBuf>,
     /// `queue.db`, when it was about that one and something waited in it.
     pub(crate) queue: Option<PathBuf>,
+    /// How many changes are in the list of conflicts since then: the main server does not have them.
+    pub(crate) only_here: u32,
 }
 
 /// Puts a budget that came in the place of the one here, while nothing is served. Answers with where the
@@ -328,8 +330,17 @@ pub(crate) fn put(
             at: now.at,
             did: &by.did,
         };
+        let aside: Vec<_> = closed
+            .machine()
+            .aside()?
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
         let budget = closed.machine().replace(path, &replacement, &when)?;
+        let mut new = closed.machine().aside()?;
+        new.retain(|row| !aside.contains(&row.id));
         Ok(Kept {
+            only_here: u32::try_from(new.len()).unwrap_or(u32::MAX),
             budget: budget.filter(|_| is_missed),
             queue: queue.filter(|_| waiting != Waiting::default()),
         })

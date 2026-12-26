@@ -474,6 +474,15 @@ test("nothing is asked about the same budget, and what only this computer has is
   await waitFor(() => expect(server.follows.view.state).toBe("connected"));
   expect(screen.queryByRole("region", { name: QUESTION })).toBeNull();
   expect(server.follows.view.conflicts).toBe(2);
+  const notice = await screen.findByText(/1 change that only this computer had is under Conflicts\./);
+  expect(notice.textContent).toContain("This computer has a copy of the budget now.");
+});
+
+test("the form says what becomes of what only this computer has", async () => {
+  await open({ at: "?open=connect" });
+  expect(said(band("Connect to a main server"))).toContain(
+    "What only this computer has of the same budget comes up under Conflicts.",
+  );
 });
 
 /** Holds the answer to one operation until the test lets it go. */

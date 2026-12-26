@@ -236,7 +236,8 @@ pub(crate) fn view(
 fn of_a_main_server(holds: &Holds, old: Option<&OldIs>) -> SyncView {
     let (reason, text, next) = if holds.standing.was_replaced() {
         let next = "You can look at the budget here, and change nothing. Make a file with `kanz \
-                    devices add` on the new main server, and connect with it.";
+                    devices add` on the new main server, and connect with it. This computer becomes a \
+                    copy then, and what only it has comes up under Conflicts.";
         let text = "This computer is not the main server any more";
         (Some(SyncReason::Replaced), text, Some(next.to_owned()))
     } else {
@@ -246,7 +247,7 @@ fn of_a_main_server(holds: &Holds, old: Option<&OldIs>) -> SyncView {
                     "The one at {address} says so. What is changed on one of the two is not on the other. To \
                      keep this one, stop Kanz here and run `kanz promote --yes`: the other one stops then. To \
                      keep the other one, make a file there with `kanz devices add`, and connect this one with \
-                     it."
+                     it. This computer becomes a copy then, and what only it has comes up under Conflicts."
                 );
                 let text = "Another computer is a main server of this budget too";
                 (Some(SyncReason::TwoMainServers), text, Some(next))

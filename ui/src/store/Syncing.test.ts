@@ -81,8 +81,18 @@ async function open() {
 const CONNECTED = "Connected. This computer has a copy of the budget now.";
 const KEPT = "/data/backups/replaced-2026-12-15.db";
 const QUEUE = "/data/backups/replaced-2026-12-15.queue.db";
-const connected = (kept: string | null = null, kept_queue: string | null = null) => ({
-  result: { did: "Connected to the main server.", kept, kept_queue, sync: SYNCS.connected },
+const connected = (
+  kept: string | null = null,
+  kept_queue: string | null = null,
+  only_here = 0,
+) => ({
+  result: {
+    did: "Connected to the main server.",
+    kept,
+    kept_queue,
+    only_here,
+    sync: SYNCS.connected,
+  },
 });
 
 test.each([

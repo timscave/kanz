@@ -100,7 +100,8 @@ function Form({ file: asked = "", waits, unsure, problem, onConnect, onCancel }:
       <div className="about-server">
         <BandTitle title="Connect to a main server" />
         <Hint>
-          This computer gets a copy of the budget, which also works while the main server is off.
+          This computer gets a copy of the budget, which also works while the main server is off. What
+          only this computer has of the same budget comes up under Conflicts.
         </Hint>
       </div>
       <form onSubmit={connect}>

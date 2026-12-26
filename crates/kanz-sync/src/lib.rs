@@ -332,6 +332,7 @@ impl<S: Server> Following<S> {
             did: did.did,
             kept: did.kept.budget.map(|kept| kept.display().to_string()),
             kept_queue: did.kept.queue.map(|kept| kept.display().to_string()),
+            only_here: did.kept.only_here,
             sync: self.view().await?,
         })
     }

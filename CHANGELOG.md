@@ -20,6 +20,9 @@ Every release, newest first. The notes are for the person who uses the app.
   reading: you change the budget on the main server. `kanz sync status` says how it is, `kanz sync now`
   tries at once, and `kanz disconnect` ends it. A budget that is on the computer already is never
   replaced without `--replace`, and is kept in `backups/`. An assistant can do all of this too.
+- **Your computers need not be updated at the same time.** Two versions of Kanz that do not understand
+  each other send nothing, and `kanz sync status` says on which computer to update it. What waits is
+  sent by itself once both are updated.
 - **Revoking an app stops what it had asked already.** A change that was still waiting when you revoked
   a script or the assistant could be made after it. Now nothing of it is written any more. And an app
   that was following your changes as they happen went on getting them. It gets no more of them now.

@@ -77,6 +77,11 @@ noted only with the name of the join it was asked for, `Machine::joined`. With a
 budget on a copy whose own is gone: it gives the machine without one. `keep_a_copy` puts `queue.db`
 beside a budget that is replaced by another one, without the tokens for other machines.
 
+**After an update** `Machine::bring_to`, in `src/formats.rs`, brings the changes of the queue to the data
+format of this version, in one transaction and after a copy of the file:
+[R38](sync.md#two-versions-of-kanz). What a step does is in
+[`kanz-commands`](commands.md#the-data-format).
+
 **The queue** is in `src/queue.rs`: the rows of `queue`, the states they go through, and what of the log
 each one rests on. A row stays for good, so its key does. It has no words for a person. `Debug` of a
 row leaves the input out, since it is private.
@@ -140,4 +145,6 @@ of another. `crates/kanz/tests/update.rs` ends the program at every step of the 
 an update, after going back to 0.2.0 and of a restored backup (`src/step.rs`, in debug builds only), kills it at other moments,
 and looks for every app and every line after whatever comes next. `tests/files/faults.c` has single
 reads fail there, and the disk full from any write on.
+`tests/formats.rs`: a queue in a format that is made up, what cannot be brought along, and a failure in
+the middle.
 `tests/timing.rs`: five years and 30 000 transactions within the time budgets of the plan.

@@ -75,10 +75,12 @@ main server, also one that never heard of syncing.
   and never from a budget file, so one that gets a file full of the keys of another machine keeps
   its own name. A copy of `queue.db` has all of them, so each one gets mode 0600, which `VACUUM
   INTO` does not give it. The server looks a token up in `queue.db`, whichever budget is served and
-  whatever the machine is. What a crash leaves of such a copy still has the token of the main server, so
-  the next start removes it. A migration of `queue.db` makes no copy of it before. So a swap, a restored backup or a change of role lets nobody in and shuts
-  nobody out, an app that is connected while offline stays connected, and one that is revoked never
-  works again on that machine.
+  whatever the machine is. What a crash leaves of such a copy still has the token of the main
+  server, so the next start removes it. A migration of `queue.db` makes no copy of it before. The
+  copy that is made before the queue gets another data format (R38) has no token of a main server
+  and no hash of one of an app. So a swap, a restored backup or a change of role lets nobody in and
+  shuts nobody out, an app that is connected while offline stays connected, and one that is revoked
+  never works again on that machine.
 - **R4. `kanz.db` is replaced while nothing is served.** One way for a download, a join and a
   restored backup:
   1. The new file is written whole beside the old one as `kanz.new.db`. It passes `check`, and is on
@@ -948,9 +950,21 @@ finds what only it has.
 - **R37.** With two formats nothing is sent in either direction. Both machines go on, and the copy
   queues.
 - **R38.** When `queue.db` is opened by a newer version, every row that still has its input is
-  brought from format to format, one step for each, in one transaction and after a backup of the
-  file, with mode 0600. One that cannot be becomes a conflict with `unreadable`. An input that comes
-  back from `applications` (R44) goes through the same steps from its own `format`.
+  brought from format to format, one step for each, whatever its state. It is done in one transaction,
+  before anything of the queue is looked at, and after a copy of the file: `queue.db.format-1`, by the
+  oldest format in it, with mode 0600 and without a token (R3). The key stays. So one that the main
+  server had saved already is not made again: it is refused there with `key_reused`, since it is asked
+  in other words now, and the log ends the row (R17).
+
+  One that cannot be brought along becomes a conflict with `unreadable`, and keeps its input and its
+  format. A row that was dropped stays dropped. When a later version can read it, it becomes a conflict
+  with `refused`: the budget went on without it, so a person says whether it is still wanted. A row that
+  is `unreadable` because its numbers mean nothing any more (R44) stays that.
+
+  The steps are in `crates/kanz-commands/src/formats.rs`, one for each format after the first, and Kanz
+  does not build when one is missing. An input that comes back from `applications` (R44) goes through the
+  same steps from its own `format`, with `formats::to_this_format`. None leads from the format 0, which
+  has names and amounts as somebody wrote them.
 - **R39.** From `0005` on, a migration of `kanz.db` gives the same result on every machine and adds
   no version. A copy keeps its file through an update.
 
@@ -1455,8 +1469,8 @@ their queues.
   state and what to do. A test reads the table above, holds the machine against it, and fails for a
   pair that is missing.
 - `crates/kanz-relay` is a bad network. It stands between two servers and cuts at any byte, waits, is
-  silent, or loses a request or an answer. The tests start it in their own process, and it is a program too, for two
-  computers.
+  silent, loses a request or an answer, or says something else than the main server did. The tests start
+  it in their own process, and it is a program too, for two computers.
 - `crates/kanz-api/tests/follow` has a copy and its main server in one process, with the relay between
   them: the log within a second, a cut at any byte of the download, of hello and of the log, writes while
   a machine joins, a join that is decided and cannot be finished, a sleep, and each reason of
@@ -1467,6 +1481,12 @@ their queues.
   step of a change, and the main server when it has saved one and told nobody.
 - `crates/kanz-commands/tests/queue.rs` has the rules of the queue without a network, and `exact.rs` holds
   R18 for every operation.
+- `crates/kanz-commands/tests/formats.rs` has a made-up format, and opens the queue of every release:
+  `tests/files/queue-X.Y.Z.sql`, which `scripts/release.sh` writes. `follow/formats.rs` has a relay that
+  says another format in hello, in both directions.
+- `scripts/between-versions.sh` runs `crates/kanz/tests/updated.rs` with an older program and this one:
+  the last release that can sync, or develop before the pull request while there is none. A change waits
+  while both are updated, in either order. CI runs it with every pull request.
 - `crates/kanz/tests/journal.rs` leaves a file as a power cut does in the middle of a write, and goes
   through every command with it. It also kills the program at that moment as it joins.
 - Still to come, with [#118](https://github.com/timscave/kanz/issues/118): `kanz-sync` runs a main

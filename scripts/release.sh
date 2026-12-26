@@ -50,7 +50,10 @@ case $step in
     # The version is in the description of the API. Without KANZ_WRITE the same test compares it.
     KANZ_WRITE=1 cargo test --quiet -p kanz-api --test api >/dev/null
     npm run types --prefix ui >/dev/null
-    git diff --quiet && fail "develop has version $version already: go on with \`branch\`"
+    # What waits in the queue of this version, for the tests of every later one.
+    KANZ_WRITE=1 cargo test --quiet -p kanz-commands --test formats every_release >/dev/null
+    git add crates/kanz-commands/tests/files
+    git diff --quiet HEAD && fail "develop has version $version already: go on with \`branch\`"
     git commit --quiet --all --message "chore(release): $version"
     git push --quiet --set-upstream origin HEAD
     gh pr create --base develop --label no-issue --title "chore(release): $version" \

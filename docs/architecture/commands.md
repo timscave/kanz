@@ -155,12 +155,19 @@ of each write, and the record of the log. `docs/data-format.json` has a hash for
 `tests/data_format.rs` fails when a part changes and the number does not, and names the part. Then:
 
 1. Raise `DATA_FORMAT` by one.
-2. Add the step that brings an input that waits from the number before to this one
-   ([R38](sync.md#two-versions-of-kanz)).
+2. Add the step that brings an input that waits from the number before to this one, at the end of
+   `STEPS` in `src/formats.rs` ([R38](sync.md#two-versions-of-kanz)). Kanz does not build without it. It
+   gets the name of the operation and its exact input, and gives back both. It answers nothing for an
+   input that means nothing any more, and a person is told of that one. One that nothing changes for is
+   given back as it is. A step that was in a release is never changed.
 3. Run `KANZ_WRITE=1 cargo test -p kanz-commands --test data_format`. It writes the file only when the
    number is higher.
 
 Another comment, another order and another name of a type need nothing.
+
+Only the operation and the input go through the steps. The effect and the sentence in a row of the queue
+stay as they were written, for a caller who asks again. So a new field of `Effect` needs a default, or
+that caller gets an error.
 
 **The test compares schemas, so there are changes it does not see.** They need a higher number too when
 the other machine would read or refuse something else:

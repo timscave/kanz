@@ -16,7 +16,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::commands::{
-    Before, Caller, Role, Who, Worked, Write, first_answer, held, kept, request, to_value,
+    Before, Caller, Role, Wanted, Who, Worked, Write, first_answer, held, kept, to_value,
 };
 use crate::error::not_queued;
 use crate::registry::operation;
@@ -196,8 +196,8 @@ impl Commands {
         let envelope = Envelope::take(&mut input)?;
         if envelope.key().is_some() {
             let store = self.turn_of(asked.caller.who)?;
-            let request = request(asked.operation.name(), &input);
-            if let Some(before) = self.before(&store, &envelope, &request, false)? {
+            let wanted = Wanted::new(asked.operation, &input);
+            if let Some(before) = self.before(&store, &envelope, &wanted, false)? {
                 return Ok(Some(before.into()));
             }
         }
@@ -217,9 +217,9 @@ impl Commands {
         let mut input = asked.input.clone();
         let mut envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, asked.caller.who)?;
-        let request = request(asked.operation.name(), &input);
+        let wanted = Wanted::new(asked.operation, &input);
         let store = self.store_for(asked.caller.who)?;
-        if let Some(before) = self.before(&store, &envelope, &request, true)? {
+        if let Some(before) = self.before(&store, &envelope, &wanted, true)? {
             return Ok(Some(before.into()));
         }
         if asked.caller.who.is_a_device() {
@@ -229,6 +229,7 @@ impl Commands {
             return Ok(None);
         }
         self.is_for_this(&asked.history)?;
+        let request = wanted.request;
         let input = self.in_numbers_here(asked.operation, input)?;
         envelope.based_on = self.version_here(envelope.based_on)?;
         let version = store.budget().version;
@@ -660,7 +661,7 @@ impl Commands {
         if row.state.waits() && !self.is_here(store, row).unwrap_or(false) {
             return Ok(Before::Waits(row.id));
         }
-        let look = |sql: &Connection| first_answer(sql, &row.key, None, patch);
+        let look = |sql: &Connection| first_answer(sql, &row.key, patch);
         let there = match self.in_kanz_db(store, look) {
             Err(failed) if self.role() == Role::Copy && is_of_the_machine(&failed) => {
                 let there = self.was_in_kanz_db(store, look).unwrap_or(None);
@@ -717,7 +718,7 @@ impl Commands {
     /// main server gets it (R13).
     pub fn is_queued(&self, id: Id, patch: bool) -> Result<Answered, Problem> {
         self.is_queued_as(id, |key| {
-            self.reading(|reading| first_answer(reading.sql, key, None, patch))
+            self.reading(|reading| first_answer(reading.sql, key, patch))
         })
     }
 
@@ -728,7 +729,7 @@ impl Commands {
         id: Id,
         patch: bool,
     ) -> Result<Answered, Problem> {
-        self.is_queued_as(id, |key| first_answer(budget, key, None, patch))
+        self.is_queued_as(id, |key| first_answer(budget, key, patch))
     }
 
     /// On `offline.db` it is the first answer, with the numbers that the change has there. What cannot be

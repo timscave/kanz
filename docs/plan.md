@@ -149,6 +149,7 @@ What is said of a change on a copy:
 | The connection comes and goes, so that the change never has its turn. `busy` | The refusal | The connection to the main server comes and goes, so nothing was changed. Try again in a moment. |
 | Kanz is told to stop before the change had its turn | The refusal | Kanz stops, so nothing was changed. Make the change again once it runs. |
 | The budget is already as the change would leave it, `nothing_to_do` | The refusal | The one it always was, such as: It is deleted already. |
+| Its key was used before, the queue does not have it any more, and it cannot be told to be the same, `key_reused` | The refusal | This key was used before, and this was done with it: Assigned 155.50 to Groceries. If that is what you meant, it is done. For another write, choose a new key. |
 
 `message` and `next` of `list_conflicts`, and the short words for it in the list:
 

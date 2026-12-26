@@ -98,6 +98,8 @@ pub fn has_the_stamp(folder: &Path, stamp: &str) -> bool {
 #[derive(Default)]
 pub struct Had {
     pub is_copy: bool,
+    /// When that was.
+    pub at: Option<u32>,
     /// The keys of the changes in its budget, and of those in its queue.
     pub made: BTreeSet<String>,
     pub queued: BTreeSet<String>,
@@ -112,6 +114,7 @@ pub fn what_is_on(folder: &Path) -> Had {
     };
     let queue = folder.join("queue.db");
     Had {
+        at: None,
         is_copy: Knows::read(&queue).is_some_and(|knows| knows.is_copy()),
         made,
         queued: keys(&queue, "SELECT key FROM queue"),

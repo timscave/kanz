@@ -761,8 +761,10 @@ impl Net {
             inner.has.insert(life.who, has);
         }
         if step == "the replacement is decided" {
+            let at = self.tick();
             let mut inner = self.inner();
-            if let Some(had) = inner.has.remove(&life.who) {
+            if let Some(mut had) = inner.has.remove(&life.who) {
+                had.at = Some(at);
                 inner.went.insert(life.who, had);
             }
             let without = without_numbers(&life.folder, &mut inner.known);

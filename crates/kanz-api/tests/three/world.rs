@@ -436,7 +436,9 @@ impl World {
             true => machine.keys(),
             false => BTreeSet::new(),
         };
-        let at = self.tick();
+        // At the moment when it was replaced, which is before anybody hears of it.
+        let had = self.net.went(who);
+        let at = had.at.unwrap_or_else(|| self.tick());
         if after.budget.as_ref() != Some(&budget) {
             self.left.push((who, budget.clone(), at));
         }
@@ -495,12 +497,12 @@ impl World {
         }
         if before.by == By::Choice {
             // So may what came while it joined: it is in the files that are kept.
-            let had = self.net.went(who);
             // What a copy had is on its main server.
             let made = had.made.into_iter().filter(|_| !had.is_copy);
             let queued = had.queued.into_iter().filter(|_| is_left);
-            let is_there = |key: &String| keys.contains(key) || waits(key);
-            let lost = made.chain(queued).filter(|key| !is_there(key));
+            // A row with the key of a change that was made is of somebody who asked for it again.
+            let queued = queued.filter(|key| !waits(key));
+            let lost = made.chain(queued).filter(|key| !keys.contains(key));
             let lost: Vec<_> = lost.map(|key| gone(&key, false)).collect();
             self.ledger.is_gone(lost);
         }

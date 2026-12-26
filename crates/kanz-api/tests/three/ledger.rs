@@ -174,7 +174,7 @@ impl Sent {
 }
 
 /// How many days are between two.
-fn days(one: Date, other: Date) -> i32 {
+pub fn days(one: Date, other: Date) -> i32 {
     (one.days_since_epoch() - other.days_since_epoch()).abs()
 }
 

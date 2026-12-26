@@ -102,7 +102,7 @@ nobody knows how the file was left.
 - **An older file of the same budget is another file.** Kanz's log has what that one lacks, so the two
   together often have the very budget that is open. So the file is also read alone, as if it had no log. Each
   time the log was put into it, the store notes what it has alone: the identity, the count, and the last
-  version with its stamp. A file that was only touched still has that. One with less, or of another budget,
+  version with its stamp. A file that was only touched still has that. A whole budget with less, or another one,
   was put there by somebody, whatever it was made with: `cp`, `.backup` of SQLite, `kanz backups make`, or a
   backup of the whole folder. One with more may be the own file, since another program can put a part of the log
   into it. Then what the two are together decides, and the log stays until that shows another budget.

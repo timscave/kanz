@@ -559,6 +559,7 @@ fn what_cannot_be_read_is_not_given_up() {
 fn an_older_file_is_known_when_the_log_cannot_be_read() {
     let mut open = Open::new();
     let (path, log) = (open.path(), open.path().with_file_name("kanz.db-wal"));
+    open.store.puts_the_log_in();
     copied(&open);
     fs::set_permissions(&log, Permissions::from_mode(0o000)).unwrap();
     let kept = open.store.leave("today").unwrap().unwrap();
@@ -943,6 +944,92 @@ fn a_part_of_the_log_that_another_program_put_in_is_no_older_file() {
         assert_eq!(add(&mut open.store).unwrap(), 44);
         drop(open.store);
         assert_eq!(version(&path), 44, "{from_the_end}");
+    }
+}
+
+/// The same, and Kanz stops while the third one still reads. The next start has all that was saved.
+#[test]
+fn nothing_is_missing_when_it_stops_with_a_part_of_the_log_in_the_file() {
+    for asks in [true, false] {
+        let mut open = Open::new();
+        open.store.puts_the_log_in();
+        let path = open.path();
+        for _ in 0..2 {
+            add(&mut open.store).unwrap();
+        }
+        let reads = reads(&path);
+        for _ in 0..2 {
+            add(&mut open.store).unwrap();
+        }
+        fill(&open.store, 5).unwrap();
+        let other = Connection::open(&path).unwrap();
+        let puts_in = "PRAGMA wal_checkpoint(PASSIVE)";
+        other.query_row(puts_in, [], |_| Ok(())).unwrap();
+        drop(other);
+        if asks {
+            let _ = open.store.leave("today");
+        }
+        drop(open.store);
+        assert_eq!(in_backups(&path), Vec::<PathBuf>::new(), "{asks}");
+        let after = Store::open(&path).unwrap();
+        assert_eq!(after.budget().version, 7, "{asks}");
+        assert_eq!(after.check().unwrap().problems, Vec::<String>::new());
+        drop((after, reads));
+    }
+}
+
+/// Another program packs the budget, which gives it other pages and another number for its schema. It is still the
+/// own file, with all of that in it or with a part.
+#[test]
+fn a_budget_that_another_program_packed_is_no_other_file() {
+    for reads_meanwhile in [false, true] {
+        let mut open = Open::new();
+        open.store.puts_the_log_in();
+        let path = open.path();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("VACUUM").unwrap();
+        add(&mut open.store).unwrap();
+        let reads = reads_meanwhile.then(|| reads(&path));
+        let puts_in = "PRAGMA wal_checkpoint(PASSIVE)";
+        if reads_meanwhile {
+            add(&mut open.store).unwrap();
+        }
+        other.query_row(puts_in, [], |_| Ok(())).unwrap();
+        drop((other, reads));
+        let saved = open.store.budget().version;
+        assert_eq!(
+            open.store.leave("today").unwrap(),
+            None,
+            "{reads_meanwhile}"
+        );
+        assert_eq!(open.in_backups(), Vec::<PathBuf>::new());
+        add(&mut open.store).unwrap();
+        drop(open.store);
+        assert_eq!(version(&path), saved + 1, "{reads_meanwhile}");
+    }
+}
+
+/// A backup of Kanz is put back right after it was made, when nothing of it is in the file yet. Its pages lie in
+/// another order, so the log does not fit them. It has all of the budget, and nothing is lost.
+#[test]
+fn a_backup_that_is_put_back_at_once_loses_nothing() {
+    for later in [0, 1] {
+        let mut open = Open::new();
+        open.store.puts_the_log_in();
+        add(&mut open.store).unwrap();
+        packed(&open);
+        drop(Store::open(&open.other()).unwrap());
+        for _ in 0..later {
+            add(&mut open.store).unwrap();
+        }
+        copied(&open);
+        let path = open.path();
+        let left = open.store.leave("today").unwrap();
+        drop(open.store);
+        let there = version(&path);
+        assert_eq!(there, if left.is_none() { 4 + later } else { 4 });
+        // What the backup lacks is in the log, and that is kept.
+        assert!(left.is_none_or(|left| later == 0 || left.log.is_some()));
     }
 }
 
@@ -1352,7 +1439,12 @@ fn a_pair(happens: Happens, beside: Beside) {
     let mut reader = None;
     match beside {
         Beside::Nothing => opened_again(&mut open),
-        Beside::Saved | Beside::Unreadable | Beside::NoLog => {}
+        Beside::Saved | Beside::NoLog => {}
+        Beside::Unreadable => {
+            // Then an older file is known without the log. Otherwise it stays, since nobody can tell.
+            open.store.puts_the_log_in();
+            add(&mut open.store).unwrap();
+        }
         Beside::SavedAndMore => {
             let before = fs::metadata(&log).unwrap().len();
             fails_half_way(&mut open.store);

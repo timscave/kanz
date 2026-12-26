@@ -430,15 +430,24 @@ impl Store {
     /// Whether somebody put an older file of this budget there. The log here has what that one lacks, so the
     /// two together can be the very budget that is open, and still somebody wants the older one.
     ///
-    /// **It is older only when it lacks something that was put into the file here before.** Another program can
-    /// put a part of the log into it, and then it is newer than that. What the file and the log are together
-    /// decides about such a one, and about each that cannot be read alone.
+    /// **It is older only when it lacks something that was put into the file here before, and is a whole budget by
+    /// itself.** Another program can put a part of the log into the file, and then what is read of it alone says
+    /// little. What the file and the log are together decides about each other one.
     fn is_an_older_one(&self) -> Result<bool> {
-        match twice(|| Says::alone(&self.path)) {
+        let tried = || {
+            let alone = Says::alone(&self.path)?;
             // From memory: what this connection reads may be of the other file already.
-            Ok(alone) => Ok(!self.has_all(&alone) && self.place.is_before_what_was_left(&alone)),
+            if self.has_all(&alone) || !self.place.is_before_what_was_left(&alone) {
+                return Ok(false);
+            }
+            let mut there = Self::nowhere()?;
+            there.connection = schema::open_alone(&self.path)?;
+            there.budget = Arc::new(Budget::from(records::load(&there.connection)?));
+            Ok(there.check()?.problems.is_empty())
+        };
+        match twice(tried) {
             Err(error) if error.is_damage() => Ok(false),
-            Err(error) => Err(error),
+            tried => tried,
         }
     }
 

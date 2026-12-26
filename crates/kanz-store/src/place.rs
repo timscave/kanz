@@ -431,11 +431,18 @@ impl Place {
         }
     }
 
-    /// Whether this is older than what was put into the file here last, or of another budget. False when that
-    /// cannot be told: then the file and the log together say what it is.
+    /// Whether this lacks something that was put into the file here before, or is of another budget. The number of
+    /// the schema says nothing about that: another program changes it with `VACUUM`.
     pub(crate) fn is_before_what_was_left(&self, alone: &Says) -> bool {
         let left = self.left();
-        (left.alone.as_ref()).is_some_and(|left| !alone.goes_on_from(left))
+        (left.alone.as_ref()).is_some_and(|left| {
+            let schema = left.schema;
+            !Says {
+                schema,
+                ..alone.clone()
+            }
+            .goes_on_from(left)
+        })
     }
 
     /// How often the file was written by somebody else, had the same budget and was opened again. What is

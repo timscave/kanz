@@ -353,10 +353,10 @@ fn what_another_machine_sends_leaves_the_list_of_the_main_server() {
     assert_eq!(cost(&copy), 48);
 }
 
-/// R44: the main server went back to a day before, so a number may stand for something else there. Whoever
-/// connects again hears what becomes of the changes that wait, and finds them in the list.
+/// R44: the main server went back to a day before. What waits and has nothing to do with what is gone is
+/// sent. The rest is in the list with the change that it was made on.
 #[test]
-fn what_waited_stays_in_the_list_when_the_history_is_replaced() {
+fn what_waited_is_sent_when_the_history_is_replaced() {
     let (mut main, copy, relay) = two();
     let backup = main.file("before.db");
     copy_file(&main.budget(), &backup).unwrap();
@@ -368,6 +368,7 @@ fn what_waited_stays_in_the_list_when_the_history_is_replaced() {
     main.stop();
     restore(&main.budget(), &backup, main.clock.now()).unwrap();
     main.start();
+    let before = main.version();
     relay.leads_to(main.network());
     relay.open();
     until("it is replaced", || {
@@ -376,49 +377,36 @@ fn what_waited_stays_in_the_list_when_the_history_is_replaced() {
     });
 
     let file = main.device_for(relay.address());
-    let refused = copy.connect_with(&file, false);
-    let (code, message, next) = refusal(&refused);
-    assert_eq!(code, "needs_choice");
-    assert_eq!(
-        message,
-        "The budget here has changes that the main server does not have. 2 changes are queued. If you \
-         replace the budget, they are set aside and never sent. They stay in the list of conflicts, so \
-         that you can make them again yourself."
-    );
-    assert!(next.ends_with("is kept in `backups/`, without them."));
-    assert_eq!(rows(&copy), ["queued", "queued"], "nothing is done yet");
-
-    let (status, answer) = copy.connect_with(&file, true);
+    let (status, answer) = copy.connect_with(&file, false);
     assert_eq!(status, 200, "{answer}");
-    let sync = &answer["sync"];
-    assert_eq!(
-        (&sync["queued"], &sync["conflicts"], &answer["kept_queue"]),
-        (&json!(0), &json!(2), &Value::Null),
-        "{answer}"
-    );
-    copy.is_like(&main);
-    let (_, all) = conflicts(&copy);
-    let did: Vec<_> = all.iter().map(|one| &one["mine"]["did"]).collect();
-    assert_eq!(
-        did,
-        [
-            "Assigned 1.00 to Groceries",
-            "Changed −48.00 for Taxi in Outings, it was −45.00"
-        ]
-    );
-    let lost = "What this change was about cannot be found any more.";
-    for one in &all {
-        assert_eq!(
-            (&one["why"], &one["message"], &one["choices"]),
-            (&json!("unreadable"), &json!(lost), &json!(["theirs"]))
-        );
-        let mine = settles(&copy, &one["conflict"], &json!({"keep": "mine"}));
-        assert_eq!((mine.0, refusal(&mine).1), (409, lost));
-        let (status, answer) = settles(&copy, &one["conflict"], &json!({"keep": "theirs"}));
-        assert_eq!(status, 200, "{answer}");
-    }
-    assert_eq!(conflicts(&copy).1, Vec::<Value>::new());
+    assert_eq!(answer["kept_queue"], Value::Null);
+    until("the other one is sent", || copy.state() == "connected");
+    assert_eq!(main.version(), before + 1);
     assert_eq!((cost(&main), cost(&copy)), (50, 50));
+    let (_, all) = conflicts(&copy);
+    let [one] = &all[..] else { panic!("{all:?}") };
+    // It was made on the main server, and nobody there has it any more.
+    assert_eq!(
+        (&one["why"], &one["mine"]["did"], &one["mine"]["here"]),
+        (
+            &json!("only_here"),
+            &json!("Changed −45.00 for Taxi in Outings, it was −50.00"),
+            &json!(false)
+        )
+    );
+    let with = &one["with"][0];
+    let own = "Changed −48.00 for Taxi in Outings, it was −45.00";
+    assert_eq!((&with["did"], &one["with"][1]), (&json!(own), &Value::Null));
+    assert_eq!(
+        with["then"],
+        "It is made with mine, and dropped with theirs."
+    );
+    let (status, answer) = settles(&copy, &one["conflict"], &json!({"keep": "mine"}));
+    assert_eq!(status, 200, "{answer}");
+    until("both are there", || cost(&main) == 48);
+    copy.gets_all_of(&main);
+    copy.is_like(&main);
+    assert_eq!(conflicts(&copy).1, Vec::<Value>::new());
 }
 
 /// R49: a page that was opened before the history was replaced chooses about another budget. A script may

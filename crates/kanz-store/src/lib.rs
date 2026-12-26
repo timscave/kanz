@@ -430,7 +430,10 @@ impl Store {
 
     /// Goes on with an `offline.db` that somebody wrote to, when it still has this very budget.
     pub fn goes_on_as_it_is(&self) -> Result<bool> {
-        let (is_the_same, now) = self.place.at_rest(|| self.is_whole_in(&self.path))?;
+        // `check` is for `kanz.db`: here the versions of what waits are far behind the others.
+        let is_it =
+            || Ok(self.has_the_same_facts(&self.path)?.is_some() && can_be_read(&self.path)?);
+        let (is_the_same, now) = self.place.at_rest(is_it)?;
         if is_the_same {
             self.place.takes(now);
         }
@@ -500,6 +503,14 @@ impl Store {
     }
 
     fn says_the_same(&self, path: &Path) -> Result<bool> {
+        match self.has_the_same_facts(path)? {
+            Some(there) => Ok(there.check()?.problems.is_empty()),
+            None => Ok(false),
+        }
+    }
+
+    /// The budget in a file, when it is this one.
+    fn has_the_same_facts(&self, path: &Path) -> Result<Option<Self>> {
         let mut there = Self::nowhere()?;
         there.connection = schema::open_to_compare(path)?;
         let is_of_this = "SELECT identity = ?1 AND replaced = ?2 FROM budget";
@@ -511,10 +522,11 @@ impl Store {
                 })?;
         there.budget = Arc::new(Budget::from(records::load(&there.connection)?));
         let mut differ = check::differences(&there.budget, &self.budget);
-        Ok(is_of_this
+        let is_the_same = is_of_this
             && schema::file_version(&there.connection)? == FILE_VERSION
-            && differ.next().is_none()
-            && there.check()?.problems.is_empty())
+            && differ.next().is_none();
+        drop(differ);
+        Ok(is_the_same.then_some(there))
     }
 
     pub fn path(&self) -> &Path {

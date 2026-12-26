@@ -694,6 +694,58 @@ fn a_file_that_somebody_did_something_to_is_made_again() {
     assert_eq!(assigned(&main), all);
 }
 
+/// Somebody touches or removes `offline.db` again and again while two others make changes, with a key and without. Each
+/// that was answered as queued is on the main server once, and none that was refused.
+#[test]
+fn no_change_is_doubled_while_the_file_is_made_again_and_again() {
+    let (main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    let before = assigned(&copy);
+    queues(&copy, "POST", ASSIGN, &with_key(1, "before"));
+    let offline = copy.file("offline.db");
+    let is_over = AtomicBool::new(false);
+    let made: i64 = thread::scope(|scope| {
+        let disturbs = scope.spawn(|| {
+            let mut times = 0;
+            while !is_over.load(Ordering::Relaxed) {
+                times += 1;
+                if times % 4 == 0 {
+                    let _ = fs::remove_file(&offline);
+                } else if let Ok(file) = fs::File::options().write(true).open(&offline) {
+                    let _ = file.set_modified(SystemTime::now());
+                }
+                thread::sleep(Duration::from_millis(60));
+            }
+        });
+        let writes = [true, false].map(|has_a_key| {
+            let copy = &copy;
+            scope.spawn(move || {
+                let mut made = 0;
+                for number in 0..25 {
+                    let body = match has_a_key {
+                        true => with_key(1, &format!("one of {number}")),
+                        false => json!({"category": "Groceries", "add": 1}),
+                    };
+                    let (status, answer) = copy.ask("POST", ASSIGN, &body);
+                    assert!(status != 200 || answer["queued"] == true, "{answer}");
+                    made += i64::from(status == 200);
+                    thread::sleep(Duration::from_millis(20));
+                }
+                made
+            })
+        });
+        // Whatever fails, the other one ends.
+        let made = writes.map(|writes| writes.join());
+        is_over.store(true, Ordering::Relaxed);
+        disturbs.join().unwrap();
+        made.into_iter().map(Result::unwrap).sum()
+    });
+    eprintln!("{made} of 50 were queued");
+    assert!(made > 10, "{made}");
+    is_in_sync(&main, &copy, &relay);
+    assert_eq!(assigned(&main), before + 1 + made);
+}
+
 /// With `kanz.db` lost the `offline.db` is the last whole budget. It is not thrown away because somebody touched it.
 #[test]
 fn the_last_whole_budget_goes_on_after_a_touch() {

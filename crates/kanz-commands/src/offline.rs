@@ -196,7 +196,8 @@ impl Commands {
         let Some(offline) = &self.offline else {
             return Ok(false);
         };
-        if self.is_behind() || self.is_damaged() {
+        // Somebody may have done something to the file. That is looked at first, and may be no matter.
+        if self.needs_a_budget().is_err() || self.is_behind() || self.is_damaged() {
             return Ok(true);
         }
         let aside = held(&self.machine).aside().map_err(problem)?;

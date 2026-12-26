@@ -5202,7 +5202,7 @@
             "type": "string"
           },
           "file_version": {
-            "description": "Of the file's tables. 0 while the budget is not here yet, or cannot be read.",
+            "description": "Of the file's tables. 0 while there is no budget, or it cannot be read.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -6128,6 +6128,24 @@
           "plan",
           "headline",
           "text"
+        ],
+        "type": "object"
+      },
+      "WhyNoBudget": {
+        "description": "The refusal that whoever needs the budget gets now.",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "message"
         ],
         "type": "object"
       },

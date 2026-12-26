@@ -392,9 +392,6 @@ impl Commands {
         }
         // Until it is known, so that two who ask at once read the file once.
         let mut known = held(&self.known);
-        if self.is_offline() && self.place.look() != Found::AsLeft {
-            *known = Known::Damaged;
-        }
         if *known == Known::Nothing {
             *known = match can_be_read(self.path()) {
                 Ok(true) => Known::Whole,

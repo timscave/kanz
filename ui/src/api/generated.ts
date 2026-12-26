@@ -1229,7 +1229,7 @@ export interface Status {
   /** What became of the file when it is damaged or gone and comes again from the main server, and where a whole one is kept. Nothing while all is well. */
   readonly damage?: string | null;
   readonly file: string;
-  /** Of the file's tables. 0 while the budget is not here yet, or cannot be read. */
+  /** Of the file's tables. 0 while there is no budget, or it cannot be read. */
   readonly file_version: number;
   /** The latest change, in a sentence. */
   readonly last_change?: string | null;
@@ -1421,6 +1421,12 @@ export interface WhatIf {
   readonly plan: LoanPlan;
   /** "1 417.95 less interest, at 1 950.00 a month". */
   readonly text: string;
+}
+
+/** The refusal that whoever needs the budget gets now. */
+export interface WhyNoBudget {
+  readonly message: string;
+  readonly next?: string | null;
 }
 
 /** A later change that waits for the choice. */

@@ -91,7 +91,9 @@ impl Front {
 /// The changes of a queue that are in no budget there.
 const ASIDE: &str =
     "SELECT key FROM queue WHERE state IN ('conflict', 'dropped') AND version IS NULL";
-const LEFT_OUT: &str = "SELECT key FROM queue WHERE state = 'dropped' AND version IS NULL";
+/// One without what was asked was taken away by a backup, and nobody chose that.
+const LEFT_OUT: &str =
+    "SELECT key FROM queue WHERE state = 'dropped' AND version IS NULL AND input IS NOT NULL";
 
 /// What is noted of the changes in the queues, as it happens.
 #[derive(Clone, Default)]
@@ -104,6 +106,8 @@ pub struct Record {
     pub was_aside: BTreeSet<String>,
     /// Those that a person left out, and did not keep since.
     pub left_out: BTreeSet<String>,
+    /// Those that a person kept, with what waited for them.
+    pub chosen: BTreeSet<String>,
     /// What somebody chooses about on a machine, and what was in no budget there when they were asked.
     choosing: BTreeMap<usize, (String, BTreeSet<String>)>,
 }
@@ -140,6 +144,19 @@ impl Record {
         self.was_aside.extend(aside.into_iter().flatten());
     }
 
+    /// The history of a machine was replaced. What a change asks has the numbers of the new one from now on (R44).
+    pub fn has_another_history(&mut self, folder: &Path) {
+        self.is_set_aside(folder);
+        let queue = folder.join("queue.db");
+        let all = "SELECT json_array(key, json(input)) FROM queue WHERE input IS NOT NULL";
+        for one in texts(&queue, all).unwrap_or_default() {
+            let (key, input): (String, Value) = serde_json::from_str(&one).unwrap();
+            if let Some(front) = self.fronts.get_mut(&key) {
+                front.exact = input;
+            }
+        }
+    }
+
     fn is_choosing(&mut self, who: usize, folder: &Path, key: &str) {
         let aside = texts(&folder.join("queue.db"), ASIDE).unwrap_or_default();
         let aside = aside.into_iter().collect();
@@ -171,13 +188,19 @@ impl Record {
         if there.starts_with(&front.stamps) {
             front.stamps = there;
         }
-        let before = self.fronts.get(key);
-        front.exact = before.map_or(Value::Null, |before| before.exact.clone());
+        let input = format!("SELECT input FROM queue WHERE key = '{key}'");
+        let input = texts(&queue, &input).and_then(|all| serde_json::from_str(all.first()?).ok());
+        let before = self.fronts.get(key).map(|before| before.exact.clone());
+        front.exact = input.or(before).unwrap_or_default();
         // What comes back with it was in no budget, and in front of nobody.
         let is_here = set("SELECT key FROM queue WHERE version IS NOT NULL");
         let came = |one: &String| aside.contains(one) && !is_here.contains(one);
         front.keys.retain(|one| !came(one));
         self.fronts.insert(key.clone(), front);
+        let still = set(ASIDE);
+        let back = aside.iter().filter(|one| !still.contains(*one));
+        self.chosen.extend(back.cloned());
+        self.chosen.insert(key.clone());
         aside.clone()
     }
 }

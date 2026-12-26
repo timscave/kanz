@@ -27,8 +27,8 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::broken::Without;
 use crate::judge::{
-    End, Ended, Had, Why, has_the_stamp, is_another_history, version_of, what_is_on,
-    without_numbers,
+    Came, End, Ended, Had, Why, has_the_stamp, of_another_history, version_of, what_is_on,
+    what_is_replaced,
 };
 use crate::ledger::Failure;
 use crate::machine::{Answer, Knows};
@@ -288,8 +288,6 @@ struct Inner {
     /// The changes that a main server refused, as their copy was told, and nobody has to look at again.
     by_main: BTreeSet<String>,
     settled: BTreeSet<(String, Why)>,
-    /// Whether the budget that a machine is about to get has another history than the one it had.
-    takes_another: [bool; MACHINES],
     /// What a machine had when another budget was ready, and what it had when that one took the place.
     has: BTreeMap<usize, Had>,
     went: BTreeMap<usize, Had>,
@@ -933,32 +931,26 @@ impl Net {
         }
         if step == "kanz.new.db is ready" {
             // A restored backup is another history, whatever it has (R40).
-            let is_another = life.restores.load(Ordering::Relaxed)
-                || nobodys(|| is_another_history(&life.folder));
-            let has = nobodys(|| what_is_on(&life.folder));
-            let mut inner = self.inner();
-            inner.takes_another[life.who] = is_another;
-            inner.has.insert(life.who, has);
+            let is_restored = life.restores.load(Ordering::Relaxed);
+            let has = nobodys(|| what_is_replaced(&life.folder, is_restored));
+            self.inner().has.insert(life.who, has);
         }
         if step == "the replacement is decided" {
             let at = self.tick();
             let mut inner = self.inner();
             if let Some(mut had) = inner.has.remove(&life.who) {
+                let (new, wrong) = of_another_history(&life.folder, &had, &mut inner.known);
+                if let Some(what) = wrong {
+                    let failure = Failure::of("what is not made is not to be made", what);
+                    inner.wrong.get_or_insert(failure);
+                }
+                if had.came != Came::Same {
+                    inner.noted.has_another_history(&life.folder);
+                }
+                inner.settled.extend(new);
                 had.at = Some(at);
                 inner.went.insert(life.who, had);
             }
-            let without = without_numbers(&life.folder, &mut inner.known);
-            let is_right = inner.takes_another[life.who];
-            if let Some(key) = without.first().filter(|_| !is_right) {
-                let what =
-                    format!("{key} lost its numbers, and the budget that came has all of it");
-                inner
-                    .wrong
-                    .get_or_insert(Failure::of("what is not made is not to be made", what));
-            }
-            inner.noted.was_aside.extend(without.iter().cloned());
-            let settled = without.into_iter().map(|key| (key, Why::Unreadable));
-            inner.settled.extend(settled);
         }
         if step == "the change of a device is saved" && self.inner().damages == Some(life.who) {
             self.note(format!("{} cannot read what it saved", NAMES[life.who]));

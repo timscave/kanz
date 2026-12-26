@@ -32,6 +32,8 @@ pub enum Why {
     Refused,
     /// It needs another one that is not made (R29).
     Waits,
+    /// It was made in a history that was replaced, and nobody else has it (R44).
+    OnlyHere,
     /// The history that it was made for was replaced, so its numbers mean nothing any more (R44). Or what it is
     /// about was made by a change that a person dropped.
     Unreadable,
@@ -45,6 +47,7 @@ impl Why {
             Some("changed") => Self::Changed,
             Some("refused") => Self::Refused,
             Some("waits") => Self::Waits,
+            Some("only_here") => Self::OnlyHere,
             Some(_) => Self::Unreadable,
         }
     }
@@ -52,7 +55,7 @@ impl Why {
 
 /// Whether the budget that is about to take the place of the one of a machine has another history: it does
 /// not have the last version that the machine had.
-pub fn is_another_history(folder: &Path) -> bool {
+fn is_another_history(folder: &Path) -> bool {
     let budget = folder.join("kanz.db");
     let last = |path: &Path, says: &str| -> Option<String> {
         let sql = open_reader(path).ok()?;
@@ -79,15 +82,60 @@ pub fn is_another_history(folder: &Path) -> bool {
     had.peek().is_none() || !had.all(has)
 }
 
-/// The changes that lost their numbers on a machine since somebody looked.
-pub fn without_numbers(folder: &Path, known: &mut BTreeSet<End>) -> Vec<String> {
+/// What a machine has in its list since its history was replaced, and what is wrong about that. `known` are the
+/// ends that were looked at before. It is held against the two budget files, as they were just before.
+pub fn of_another_history(
+    folder: &Path,
+    had: &Had,
+    known: &mut BTreeSet<End>,
+) -> (Vec<(String, Why)>, Option<String>) {
     let sql = open_reader(&folder.join("queue.db")).unwrap();
-    let says = "SELECT key, id FROM queue WHERE state = 'conflict' AND why = 'unreadable'";
+    let says = "SELECT key, id, why, input IS NOT NULL FROM queue WHERE state = 'conflict'
+         OR (state = 'dropped' AND why = 'unreadable' AND problem IS NULL)";
     let mut rows = sql.prepare(says).unwrap();
-    let rows = rows.query_map([], |row| Ok((row.get(0)?, row.get(1)?, Why::Unreadable)));
-    let rows = rows.unwrap().map(Result::unwrap);
-    let new = rows.filter(|one: &End| known.insert(one.clone()));
-    new.map(|(key, ..)| key).collect()
+    let rows = rows.query_map([], |row| {
+        let why: Option<String> = row.get(2)?;
+        let end: End = (row.get(0)?, row.get(1)?, Why::of(why.as_deref()));
+        Ok((end, row.get::<_, bool>(3)?))
+    });
+    let rows: Vec<_> = rows.unwrap().map(Result::unwrap).collect();
+    let mut wrong = None;
+    let mut new = Vec::new();
+    let is_restored = had.came == Came::Backup;
+    for ((key, id, why), has_input) in rows {
+        if !known.insert((key.clone(), id, why)) {
+            continue;
+        }
+        let what = match why {
+            Why::OnlyHere if is_restored => Some("comes back after a backup, and nobody asked"),
+            Why::OnlyHere if had.there.contains(&key) => {
+                Some("is only here, and the budget has it")
+            }
+            Why::OnlyHere if !had.made.contains(&key) => Some("is only here, and was not here"),
+            Why::Unreadable if had.came == Came::Same => {
+                Some("lost its numbers, and the budget that came has all of it")
+            }
+            // The file that was here says what each number stood for.
+            Why::Unreadable if had.says_what_was_meant && has_input => {
+                Some("lost its numbers, and the file that was here says what they meant")
+            }
+            Why::Waits if !waits_for_nothing(&sql, id).0.is_empty() => {
+                Some("waits for something that it does not need")
+            }
+            _ => None,
+        };
+        wrong = wrong.or(what.map(|what| format!("{key} {what}")));
+        new.push((key, why));
+    }
+    if had.came == Came::Another {
+        // Nothing that only the old budget had is lost without a word.
+        let has_a_row = "SELECT 1 FROM queue WHERE key = ?1 AND version IS NULL";
+        let mut has_a_row = sql.prepare(has_a_row).unwrap();
+        let mut only_here = had.made.difference(&had.there);
+        let lost = only_here.find(|key| !has_a_row.exists([key]).unwrap());
+        wrong = wrong.or(lost.map(|key| format!("{key} was only here, and is not in the list")));
+    }
+    (new, wrong)
 }
 
 /// The last version of the budget in a folder, and 0 when there is none that can be read.
@@ -132,15 +180,63 @@ pub fn has_the_stamp(folder: &Path, stamp: &str) -> bool {
     keys(&folder.join("kanz.db"), "SELECT stamp FROM applications").contains(stamp)
 }
 
+/// Which history a machine is about to get.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Came {
+    /// It has all of the one that is here.
+    #[default]
+    Same,
+    /// It has not, and comes from a main server.
+    Another,
+    /// Somebody restores a backup.
+    Backup,
+    /// It is of another budget.
+    Budget,
+}
+
 /// What a machine had when another budget took the place of the one there.
 #[derive(Default)]
 pub struct Had {
+    pub came: Came,
+    /// The keys of the changes in the budget that comes.
+    pub there: BTreeSet<String>,
+    /// Whether the file here can be read and has the last version that the machine knew of.
+    pub says_what_was_meant: bool,
     pub is_copy: bool,
     /// When that was.
     pub at: Option<u32>,
     /// The keys of the changes in its budget, and of those in its queue.
     pub made: BTreeSet<String>,
     pub queued: BTreeSet<String>,
+}
+
+/// The same with what is about to take its place.
+pub fn what_is_replaced(folder: &Path, is_restored: bool) -> Had {
+    let budget = folder.join("kanz.db");
+    let new = kanz_store::new_file(&budget);
+    let text = |path: &Path, says: &str| -> Option<String> {
+        let sql = open_reader(path).ok()?;
+        sql.query_row(says, [], |row| row.get(0)).ok()?
+    };
+    let machine = folder.join("queue.db");
+    let same_budget =
+        text(&machine, "SELECT budget FROM machine") == text(&new, "SELECT identity FROM budget");
+    let last = text(&machine, "SELECT stamp FROM machine");
+    let had = what_is_on(folder);
+    let made = "SELECT idempotency_key FROM applications WHERE idempotency_key IS NOT NULL";
+    Had {
+        came: match (same_budget, is_restored) {
+            (false, _) => Came::Budget,
+            (true, true) => Came::Backup,
+            (true, false) if is_another_history(folder) => Came::Another,
+            (true, false) => Came::Same,
+        },
+        there: keys(&new, made),
+        says_what_was_meant: budget.exists()
+            && log_of(&budget)
+                .is_some_and(|log| last.is_none_or(|last| log.iter().any(|one| one.stamp == last))),
+        ..had
+    }
 }
 
 pub fn what_is_on(folder: &Path) -> Had {
@@ -152,10 +248,10 @@ pub fn what_is_on(folder: &Path) -> Had {
     };
     let queue = folder.join("queue.db");
     Had {
-        at: None,
         is_copy: Knows::read(&queue).is_some_and(|knows| knows.is_copy()),
         made,
         queued: keys(&queue, "SELECT key FROM queue"),
+        ..Had::default()
     }
 }
 
@@ -805,6 +901,8 @@ impl Ended {
                 "waits for {:?}, and does not need them",
                 self.waits_for_nothing
             )),
+            // That was looked at when the history was replaced.
+            Why::OnlyHere => None,
             Why::Unreadable if self.is_about_nothing => None,
             Why::Unreadable => Some("cannot be read".to_owned()),
         }

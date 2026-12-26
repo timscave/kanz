@@ -200,6 +200,8 @@ pub struct Row {
     version: Option<i64>,
     /// Why it is a conflict.
     why: Option<String>,
+    /// Whether it still has what was asked.
+    has_input: bool,
 }
 
 /// What a row says of a change that is not in the budget.
@@ -219,6 +221,8 @@ impl Row {
     pub fn says(&self) -> Says {
         match (&*self.state, self.version) {
             ("saved", None) | ("conflict", _) => Says::NotMade(Why::of(self.why.as_deref())),
+            // A backup took it away (R45). Nobody can keep it from here.
+            ("dropped", None) if !self.has_input => Says::WasThere,
             ("dropped", None) => Says::LeftOut,
             ("saved", Some(_)) | ("dropped", _) => Says::WasThere,
             _ => Says::Waits,
@@ -281,7 +285,7 @@ impl Knows {
         // It may be hidden from the machine just now.
         let mut knows = read("machine").or_else(|| read("hidden_machine"))?;
         let mut rows = sql
-            .prepare("SELECT key, state, based_on, version, why, id, touches FROM queue")
+            .prepare("SELECT key, state, based_on, version, why, id, touches, input IS NOT NULL FROM queue")
             .unwrap();
         let rows = rows.query_map([], |row| {
             let based_on: i64 = row.get(2)?;
@@ -302,6 +306,7 @@ impl Knows {
                 based_on,
                 version,
                 why,
+                has_input: row.get(7)?,
             };
             Ok((row.get(0)?, row_of_it))
         });
@@ -631,6 +636,12 @@ pub fn has(path: &Path) -> Option<(Vec<String>, More)> {
     let stamps = stamps.query_map([first], |row| row.get(0)).ok()?;
     let stamps = stamps.collect::<Result<Vec<_>, _>>().ok()?;
     let mut more = More::default();
+    // What cannot be read any more says nothing of who made what.
+    let real = log_of(path).unwrap_or_default();
+    let real = real
+        .iter()
+        .take_while(|one| one.version <= stamps.len() as u64);
+    real.for_each(|one| more.knows(one));
     let mut last = Numbers::TEMPORARY.version - 1;
     loop {
         let page = whole_after(&sql, last).ok()?;

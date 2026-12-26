@@ -497,7 +497,7 @@ impl World {
         // What waits stays when a machine gets the same budget again. It goes with a budget that somebody
         // left, and with a computer that is gone.
         let is_left = after.budget.as_ref() != Some(&budget) || after.name != before.knows.name;
-        if before.by == By::Joining {
+        if before.by == By::Joining && is_left {
             // Nobody said that anything may go. But the file of the budget was lost, and what is over goes with that
             // one: its main server has it. What waits does not (R44).
             let over = before
@@ -531,7 +531,7 @@ impl World {
             let lost = lost.map(|key| gone(key, is_restored));
             self.ledger.is_gone(lost);
         }
-        if before.by == By::Choice {
+        if before.by != By::Backup {
             // So may what came while it joined: it is in the files that are kept.
             // What a copy had is on its main server.
             let made = had.made.into_iter().filter(|_| !had.is_copy);

@@ -79,9 +79,9 @@ impl Without {
                 "AFTER INSERT ON queue
                  BEGIN UPDATE queue SET seen = 4000000000000000000 WHERE id = new.id; END"
             }
-            // It stays as it is.
+            // What a change asks stays as it is.
             Self::LostNumbers => {
-                "BEFORE UPDATE ON queue WHEN new.why = 'unreadable'
+                "BEFORE UPDATE OF input ON queue WHEN old.input IS NOT NULL AND new.input <> old.input
                  BEGIN SELECT RAISE(IGNORE); END"
             }
             _ => return,

@@ -537,6 +537,7 @@ impl Commands {
                 of_others.push(one.change);
             }
         }
+        self.was_in_place()?;
         if of_others.is_empty() {
             return Ok(true);
         }
@@ -582,9 +583,16 @@ impl Commands {
     /// The answer to a write whose row is over: what the log brought (R15). Nothing for one that still
     /// waits. `has_all` is whether the budget here has everything that the main server has.
     pub fn answer(&self, id: Id, patch: bool, has_all: bool) -> Result<Option<Answered>, Problem> {
-        let store = held(&self.store);
+        let mut store = held(&self.store);
+        let is_in_place = self.is_in_place(&mut store);
         let row = held(&self.machine).queued(id).map_err(problem)?;
-        match self.became(&store, &row.ok_or_else(is_gone)?, patch, has_all)? {
+        let row = row.ok_or_else(is_gone)?;
+        match is_in_place {
+            // The budget comes again. Whoever waits for the change goes on waiting.
+            Err(_) if self.is_copy() => return Ok(None),
+            there => there?,
+        }
+        match self.became(&store, &row, patch, has_all)? {
             Before::Done(answer) => Ok(Some(*answer)),
             Before::Waits(_) => Ok(None),
         }
@@ -696,7 +704,7 @@ impl Commands {
         if self.role() != Role::Main || !self.has_a_budget() {
             return Ok(());
         }
-        self.make_all(&mut held(&self.store))
+        self.make_all(&mut *self.opened()?)
     }
 
     pub(crate) fn make_all(&self, store: &mut Store) -> Result<(), Problem> {

@@ -111,6 +111,16 @@ impl Commands {
         Err(self.has_none(why))
     }
 
+    /// The same for whoever cannot let go of the file now, which the next one does. What was read before
+    /// this may be of another file, and nothing is noted of that in `queue.db`.
+    pub(crate) fn was_in_place(&self) -> Result<(), Problem> {
+        match self.place.look() {
+            Found::AsLeft => Ok(()),
+            _ if self.is_copy() => Err(not_here(None)),
+            found => Err(is_another(found, "")),
+        }
+    }
+
     /// The file has what no write of this program explains, and it is as this program left it. So
     /// another program wrote to its log, as SQLite does it. Both are left as they are.
     pub(crate) fn is_written_by_another(&self) -> Problem {

@@ -2,6 +2,7 @@
 //! `docs/architecture/sync.md`). Nothing is answered as saved that the next start does not have, nobody
 //! waits for ever, and the file that was put there is as it was put there.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
@@ -13,9 +14,10 @@ use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use kanz_commands::admin::admin;
-use kanz_commands::{Caller, Clock, Commands, Limits, Who, sample};
+use kanz_commands::queue::{self, Asked};
+use kanz_commands::{Caller, Clock, Commands, Limits, Operation, Run, Who, operation, sample};
 use kanz_ops::{Code, Problem};
-use kanz_store::{Follows, MainServer, open_reader};
+use kanz_store::{Follows, MainServer, RowState, open_reader};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -39,6 +41,14 @@ enum Way {
 }
 
 const WAYS: [Way; 3] = [Way::Moved, Way::Copied, Way::Removed];
+
+fn put(way: Way, older: &Path, path: &Path) {
+    match way {
+        Way::Moved => fs::rename(older, path).unwrap(),
+        Way::Copied => drop(fs::copy(older, path).unwrap()),
+        Way::Removed => fs::remove_file(path).unwrap(),
+    }
+}
 
 /// Made once: that takes longer than all the rest.
 static SAMPLE: LazyLock<Vec<u8>> = LazyLock::new(|| {
@@ -91,13 +101,7 @@ impl Machine {
 
     /// Puts the older state there. `with_log` leaves what was beside the file.
     fn put(&self, way: Way, with_log: bool) {
-        match way {
-            Way::Moved => fs::rename(self.older(), self.path()).unwrap(),
-            Way::Copied => {
-                fs::copy(self.older(), self.path()).unwrap();
-            }
-            Way::Removed => fs::remove_file(self.path()).unwrap(),
-        }
+        put(way, &self.older(), self.path());
         if !with_log {
             for name in ["kanz.db-wal", "kanz.db-shm"] {
                 fs::remove_file(self.data().join(name)).unwrap();
@@ -292,14 +296,13 @@ fn a_file_that_is_shorter_is_not_read() {
     is_refused(&answer.unwrap_err(), Way::Copied);
 }
 
-/// Reads and writes go on while it happens, so that it comes in the middle of them. What was written over
-/// in the middle of a commit cannot be told from what Kanz writes there itself, so nobody writes then.
-fn it_happens_beside_others(way: Way, writes: bool) {
+/// Reads and writes go on while it happens, so that it comes in the middle of them.
+fn it_happens_beside_others(way: Way) {
     let last = Arc::new(AtomicU64::new(0));
     for round in 0..8 {
         let machine = Machine::new();
         let is_over = Arc::new(AtomicBool::new(false));
-        let work = [writes, false, false].map(|writes| {
+        let work = [true, false, false].map(|writes| {
             let (here, last) = (Arc::clone(&machine.commands), Arc::clone(&last));
             let is_over = Arc::clone(&is_over);
             thread::spawn(move || {
@@ -350,17 +353,17 @@ fn it_happens_beside_others(way: Way, writes: bool) {
 
 #[test]
 fn it_is_moved_there_beside_reads_and_writes() {
-    it_happens_beside_others(Way::Moved, true);
+    it_happens_beside_others(Way::Moved);
 }
 
 #[test]
 fn it_is_removed_beside_reads_and_writes() {
-    it_happens_beside_others(Way::Removed, true);
+    it_happens_beside_others(Way::Removed);
 }
 
 #[test]
-fn it_is_written_over_beside_reads() {
-    it_happens_beside_others(Way::Copied, false);
+fn it_is_written_over_beside_reads_and_writes() {
+    it_happens_beside_others(Way::Copied);
 }
 
 /// Somebody touched it, or wrote the very same into it. All of the budget is there, and part of it may
@@ -432,6 +435,55 @@ fn a_copy_counts_it_as_gone() {
         machine.commands.waits_for(Some("Update Kanz."));
         let why = machine.commands.start().map(|_| ()).unwrap_err();
         assert_eq!(why.next.as_deref(), Some("Update Kanz."));
+    }
+}
+
+/// `assign`, and something that happens once it was worked out.
+fn assigns_and(happens: impl FnOnce() + 'static) -> &'static Operation {
+    type Happens = Box<dyn FnOnce()>;
+    thread_local! { static HAPPENS: RefCell<Option<Happens>> = const { RefCell::new(None) }; }
+    HAPPENS.set(Some(Box::new(happens)));
+    let run = Run::Write(|input, context| {
+        let Run::Write(plan) = operation("assign").unwrap().run else {
+            panic!("it is no write");
+        };
+        let planned = plan(input, context);
+        HAPPENS.take().into_iter().for_each(|happens| happens());
+        planned
+    });
+    let assign = *operation("assign").unwrap();
+    Box::leak(Box::new(Operation { run, ..assign }))
+}
+
+/// What a copy notes of a change stays when the budget comes again. So nothing is noted that was worked
+/// out with another file, and what waits goes on waiting.
+#[test]
+fn nothing_is_noted_of_a_change_with_another_file() {
+    for way in WAYS {
+        let machine = Machine::new();
+        machine.follows();
+        let here = &machine.commands;
+        let asked = |operation| Asked {
+            history: here.history().to_owned(),
+            operation,
+            input: json!({"category": "Groceries", "add": 1}),
+            caller: Caller::OWNER,
+        };
+        let first = here.queue(&asked(operation("assign").unwrap()), None);
+        let Some(queue::Found::Queued(id)) = first.unwrap() else {
+            panic!("it is not queued");
+        };
+        let (path, older) = (machine.path().to_owned(), machine.older());
+        let comes = assigns_and(move || put(way, &older, &path));
+        let refused = here.queue(&asked(comes), None).unwrap_err();
+        assert_eq!(refused.code, Code::NoBudget, "{way:?}");
+        assert_eq!(here.machine().how_many_wait().unwrap().queued, 1, "{way:?}");
+
+        let refused = here.next(id, None, None).err().unwrap();
+        assert_eq!(refused.code, Code::NoBudget, "{way:?}");
+        let row = here.machine().queued(id).unwrap().unwrap();
+        assert_eq!(row.state, RowState::Queued, "{way:?}");
+        assert!(here.answer(id, false, true).unwrap().is_none(), "{way:?}");
     }
 }
 

@@ -1024,13 +1024,15 @@ impl Commands {
         write: &Write<'_>,
         input: Value,
     ) -> Result<Worked, Problem> {
-        match write.operation.run {
+        let worked = match write.operation.run {
             Run::Write(plan) => self.planned(store, seen, write, input, plan),
             Run::Undo | Run::Redo => self.reversed(store, seen, write, input),
             Run::Read(_) | Run::Look(_) | Run::GetChange => {
                 Err(Problem::new(Code::Internal, "This is no write."))
             }
-        }
+        };
+        self.was_in_place()?;
+        worked
     }
 
     fn planned(

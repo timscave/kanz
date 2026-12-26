@@ -939,6 +939,11 @@
             "type": "string"
           },
           {
+            "const": "nothing_to_do",
+            "description": "The budget is already as the change would leave it.",
+            "type": "string"
+          },
+          {
             "const": "differs",
             "description": "The real balance is not what the budget has.",
             "type": "string"
@@ -1077,6 +1082,13 @@
           },
           "kept": {
             "description": "Where the budget is kept that was replaced.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kept_queue": {
+            "description": "Where the list is kept of what waited for that budget. It is there also when the file of the\nbudget was lost.",
             "type": [
               "string",
               "null"
@@ -5852,6 +5864,75 @@
         ],
         "type": "object"
       },
+      "WriteEffect": {
+        "description": "What a write did to the balances.",
+        "properties": {
+          "accounts": {
+            "description": "The accounts whose balance changed.",
+            "items": {
+              "$ref": "#/components/schemas/WriteMoved"
+            },
+            "type": "array"
+          },
+          "categories": {
+            "description": "The categories whose Available changed.",
+            "items": {
+              "$ref": "#/components/schemas/WriteMoved"
+            },
+            "type": "array"
+          },
+          "month": {
+            "$ref": "#/components/schemas/Month",
+            "description": "The month these figures are of."
+          },
+          "notes": {
+            "description": "What to know beside the figures.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ready_to_assign": {
+            "$ref": "#/components/schemas/Figures"
+          }
+        },
+        "required": [
+          "month",
+          "ready_to_assign",
+          "categories",
+          "accounts",
+          "notes"
+        ],
+        "type": "object"
+      },
+      "WriteMoved": {
+        "description": "A category's Available or an account's balance that changed.",
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/Amount"
+          },
+          "before": {
+            "$ref": "#/components/schemas/Amount"
+          },
+          "id": {
+            "description": "Nothing for one that a queued change adds: the main server gives it its number.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "before",
+          "after"
+        ],
+        "type": "object"
+      },
       "WriteResult": {
         "properties": {
           "change": {
@@ -5870,7 +5951,7 @@
             "type": "boolean"
           },
           "effect": {
-            "$ref": "#/components/schemas/Effect"
+            "$ref": "#/components/schemas/WriteEffect"
           },
           "leaves": {
             "description": "What is left where it gave and where it took, in a sentence.",
@@ -5886,6 +5967,10 @@
               "array",
               "null"
             ]
+          },
+          "queued": {
+            "description": "Whether it is kept here and not on the main server yet. Then it has no number, and its figures\nare not in the budget here before it is.",
+            "type": "boolean"
           },
           "record": {
             "description": "The record it made or changed.",

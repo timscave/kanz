@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use kanz_commands::restore;
+use kanz_relay::{Does, Relay, Rule};
 use kanz_store::copy_file;
 use serde_json::{Value, json};
 
@@ -192,4 +194,119 @@ fn a_change_that_meets_another_file_waits_for_the_budget() {
         copy.is_like(&main);
         copy.adds_up();
     }
+}
+
+/// The budget of the main server comes slowly from now on, and is written beside the one here.
+fn comes_slowly(relay: &Relay) {
+    relay.set([Rule::always(FILE, Does::Waits(Duration::from_millis(200)))]);
+}
+
+fn until_it_comes(pc: &Pc) {
+    let coming = pc.file("kanz.db.coming");
+    until("it comes", || coming.exists());
+}
+
+/// What its owner agreed to give up is the budget that was there. So it joins nothing, and the file that
+/// was put there stays.
+#[test]
+fn a_file_that_is_put_there_while_a_main_server_joins_is_not_replaced() {
+    for (way, put) in WAYS {
+        let (main, joins) = (Pc::with_the_sample(), Pc::with_another());
+        let relay = Relay::start(main.network()).unwrap();
+        let file = main.device_for(relay.address());
+        let backup = backup_of(&joins);
+        joins.assign(5);
+        comes_slowly(&relay);
+        let (status, answer) = thread::scope(|scope| {
+            let joined = scope.spawn(|| joins.connect_with(&file, true));
+            until_it_comes(&joins);
+            put(&backup, &joins.budget());
+            joined.join().unwrap()
+        });
+        assert_eq!(
+            (status, &answer["code"]),
+            (503, &json!("no_budget")),
+            "{way}: {answer}"
+        );
+        let message = answer["message"].as_str().unwrap();
+        assert!(message.contains("while Kanz was running"), "{message}");
+        assert!(!joins.file("kanz.db.coming").exists(), "{way}");
+        assert_eq!(joins.budget().exists(), way != "removed");
+        if way != "removed" {
+            let mut joins = joins;
+            joins.stop();
+            joins.start();
+            assert_eq!(joins.sync()["role"], "main");
+            joins.adds_up();
+        }
+    }
+}
+
+/// The main server went back to an older budget, and a person has the copy take it. That takes the place
+/// of whatever is there by then, and what was put there is kept.
+#[test]
+fn a_file_that_is_put_there_while_a_copy_takes_another_budget_is_kept() {
+    for (way, put) in WAYS {
+        let (mut main, copy) = (Pc::with_another(), Pc::empty());
+        let relay = copy.follow(&main);
+        let (older, backup) = (backup_of(&main), backup_of(&copy));
+        main.assign(5);
+        copy.gets_all_of(&main);
+        main.stop();
+        restore(&main.budget(), &older, main.clock.now()).unwrap();
+        main.start();
+        relay.leads_to(main.network());
+        let file = main.device_for(relay.address());
+        comes_slowly(&relay);
+        let content = fs::read(&backup).unwrap();
+        let (status, answer) = thread::scope(|scope| {
+            let joined = scope.spawn(|| copy.connect_with(&file, true));
+            until_it_comes(&copy);
+            put(&backup, &copy.budget());
+            joined.join().unwrap()
+        });
+        assert_eq!(status, 200, "{way}: {answer}");
+        has_all_and_kept(&copy, &main, &content, usize::from(way != "removed"), way);
+    }
+}
+
+/// The budget of a copy is gone and comes again, and somebody puts a file there meanwhile.
+#[test]
+fn a_file_that_is_put_there_while_the_budget_comes_again_is_kept() {
+    for (way, put) in WAYS {
+        if way == "removed" {
+            continue;
+        }
+        let (main, copy) = (Pc::with_another(), Pc::empty());
+        let relay = copy.follow(&main);
+        let backup = backup_of(&copy);
+        let content = fs::read(&backup).unwrap();
+        main.assign(5);
+        copy.gets_all_of(&main);
+        comes_slowly(&relay);
+        fs::remove_file(copy.budget()).unwrap();
+        until_it_comes(&copy);
+        put(&backup, &copy.budget());
+        until("it is a copy again", || {
+            let sync = copy.sync();
+            assert_ne!(sync["state"], "needs_attention", "{way}: {sync}");
+            sync["state"] == "connected" && copy.ask("GET", "/v1/snapshot", &Value::Null).0 == 200
+        });
+        has_all_and_kept(&copy, &main, &content, 1, way);
+    }
+}
+
+/// The copy has the budget of the main server and goes on, and has a file with this content in `backups/`.
+fn has_all_and_kept(copy: &Pc, main: &Pc, content: &[u8], times: usize, way: &str) {
+    copy.gets_all_of(main);
+    copy.is_like(main);
+    assert!(!copy.file("kanz.db.coming").exists(), "{way}");
+    let kept = copy.names("backups");
+    let kept = kept.iter().map(|name| copy.file("backups").join(name));
+    let has_it = kept.filter(|path| fs::read(path).unwrap() == content);
+    assert_eq!(has_it.count(), times, "{way}: {:?}", copy.names("backups"));
+    main.assign(9);
+    copy.gets_all_of(main);
+    copy.is_like(main);
+    copy.adds_up();
 }

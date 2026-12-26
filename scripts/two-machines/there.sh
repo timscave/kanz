@@ -481,6 +481,20 @@ setting() { mkdir -p "$run" && printf '%s\n' "$@" >"$run/settings"; }
 
 today() { echo "${KANZ_TODAY:-$(date +%F)}"; }
 
+# Writes over the whole budget file and keeps its length and its name, as a disk that fails does.
+spoil() {
+  head -c "$(stat -c %s "$data/kanz.db")" /dev/zero | tr '\0' U | dd of="$data/kanz.db" conv=notrunc status=none
+}
+
+# How many files in `backups` are such a one.
+spoilt_ones() {
+  local one many=0
+  for one in "$data"/backups/*.db; do
+    if [ "$(head -c 1000 "$one")" = "$(printf 'U%.0s' $(seq 1000))" ]; then many=$((many + 1)); fi
+  done
+  echo "$many"
+}
+
 # --- what a copy says ----------------------------------------------------------------------------
 
 # Follows the event stream and keeps what `event: sync` says, with the moment it came.

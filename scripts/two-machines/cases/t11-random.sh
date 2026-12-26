@@ -2,7 +2,10 @@
 
 rest() { sleep "$(($1 / 1000)).$(printf %03d $(($1 % 1000)))"; }
 
-did() { printf '%s %s\n' "$(date +%T)" "$*" >>"$work/did"; }
+did() {
+  printf '%s %s\n' "$(date +%T)" "$*" >>"$work/did"
+  progress "$run: $*"
+}
 
 # One thing that goes wrong with the network, or with a server that is paused, and is over after a while.
 trouble() {

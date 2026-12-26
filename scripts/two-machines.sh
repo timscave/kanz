@@ -25,7 +25,8 @@
 #
 # What it leaves alone: the usual data folder, a Kanz that is installed or runs, its service, the
 # network, the firewall, the clock, and every process it did not start itself. It works in FOLDER with
-# the sample budget. What a run that failed left on the disks stays there, in FOLDER/runs.
+# the sample budget. What a run that failed left on the disks stays there, in FOLDER/runs. What happens is
+# written to FOLDER/progress on this computer too.
 #
 # How a case is written is in docs/architecture/sync.md, under "On two computers".
 # shellcheck disable=SC2016,SC2154,SC2317,SC2329
@@ -165,10 +166,20 @@ finish() {
 
 # --- for the cases -------------------------------------------------------------------------------
 
-note() { printf '    %s\n' "$*"; }
+# Also into a file that is on the disk at once, so that a computer which goes off leaves something to read.
+progress() {
+  printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$HOME/$folder/progress"
+  command sync "$HOME/$folder/progress"
+}
+
+note() {
+  printf '    %s\n' "$*"
+  progress "$run: $*"
+}
 
 fail() {
   printf '    FAILED: %s\n' "$*" >&2
+  progress "$run FAILED: $*"
   exit 1
 }
 
@@ -360,6 +371,7 @@ for file in "${chosen[@]}"; do
   for number in $(seq "$times"); do
     run="$began_at-$case-$number"
     printf '\n== %s, %s of %s: %s\n' "$case" "$number" "$times" "$about"
+    progress "$run begins, with $("$binaries/kanz" --version) $(sha256sum "$binaries/kanz" | cut -c1-12)"
     before="$SECONDS"
     # In a shell of its own: what a case sets is gone after it. No `if` around it, which would turn `set -e` off.
     set +e

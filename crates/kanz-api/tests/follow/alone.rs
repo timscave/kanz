@@ -13,6 +13,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::cuts::asked_for;
+use crate::damaged::spoil;
 use crate::joining::refusal;
 use crate::pc::{Pc, TOKEN, log_of, until};
 use crate::trouble::revoke_all;
@@ -476,6 +477,66 @@ fn a_file_that_cannot_be_made_loses_nothing() {
     relay.set([]);
     is_in_sync(&main, &copy, &relay);
     assert_eq!((times(&main, "sent"), times(&main, "new")), (1, 1));
+}
+
+/// An `offline.db` is served, and a change cannot be put into the queue, as on a disk that fails. Its caller is
+/// refused and the status says it too. The next change that works ends that.
+#[test]
+fn a_change_that_cannot_be_kept_is_told_by_the_status_too() {
+    let (main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    queues(&copy, "POST", ASSIGN, &with_key(1, "before"));
+    let before = assigned(&copy);
+    let queue = Connection::open(copy.file("queue.db")).unwrap();
+    let fails = "CREATE TRIGGER fails BEFORE INSERT ON queue
+         BEGIN SELECT RAISE(ABORT, 'the disk fails'); END";
+    queue.execute_batch(fails).unwrap();
+    let refused = copy.ask("POST", ASSIGN, &with_key(2, "after"));
+    assert_eq!(refusal(&refused).0, "internal", "{}", refused.1);
+    until("it says so", || copy.state() == "needs_attention unable");
+    assert_eq!((rows(&copy).len(), assigned(&copy)), (1, before));
+
+    queue.execute_batch("DROP TRIGGER fails").unwrap();
+    queues(&copy, "POST", ASSIGN, &with_key(2, "after"));
+    until("it is over", || copy.state() == "offline");
+    assert_eq!(assigned(&copy), before + 2);
+    is_in_sync(&main, &copy, &relay);
+}
+
+/// The `offline.db` is damaged while it is served. Nothing is only in it, so it is made again, whether a read or a
+/// change comes upon it, and nobody has to do anything.
+#[test]
+fn a_file_that_is_damaged_while_it_is_served_is_made_again() {
+    let (main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    let mut all = assigned(&copy) + 5;
+    queues(&copy, "POST", ASSIGN, &with_key(5, "before"));
+    let offline = copy.file("offline.db");
+    for (round, comes_upon_it) in ["a read", "a change"].into_iter().enumerate() {
+        let opened = copy.opened();
+        spoil(&offline);
+        // SQLite may still know what it is asked for first.
+        until(comes_upon_it, || {
+            if comes_upon_it == "a read" {
+                let path = "/v1/transactions?text=market";
+                copy.ask("GET", path, &Value::Null);
+            } else {
+                all += 1;
+                queues(
+                    &copy,
+                    "POST",
+                    ASSIGN,
+                    &json!({"category": "Groceries", "add": 1}),
+                );
+            }
+            copy.opened() != opened
+        });
+        assert_eq!(assigned(&copy), all, "{round}");
+        assert!(kanz_store::can_be_read(&offline).unwrap());
+        assert_eq!(copy.state(), "offline");
+    }
+    is_in_sync(&main, &copy, &relay);
+    assert_eq!(assigned(&main), all);
 }
 
 /// A main server that says nothing at a start holds nobody up: not who reads, and not who makes a change. The

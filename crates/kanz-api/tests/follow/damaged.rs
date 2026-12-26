@@ -18,7 +18,7 @@ const FILE: &str = "/v1/copy/file";
 const SPOILT: u8 = 0x55;
 
 /// Nothing of the file can be read any more. It stays as long as it was, under its name.
-fn spoil(path: &Path) {
+pub fn spoil(path: &Path) {
     let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
     let length = usize::try_from(file.metadata().unwrap().len()).unwrap();
     file.write_all(&vec![SPOILT; length]).unwrap();

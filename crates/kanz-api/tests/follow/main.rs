@@ -6,10 +6,12 @@ mod another;
 mod asleep;
 mod cuts;
 mod damaged;
+mod disk;
 mod formats;
 mod joining;
 mod pc;
 mod trouble;
+mod waits;
 mod writing;
 
 use std::time::{Duration, Instant};

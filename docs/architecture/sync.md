@@ -552,10 +552,16 @@ their own to read in, so they take none of the 16 for requests. A log has one on
 read from the disk, and none while it is sent or waits. Whoever has waited longest gets the next. So a
 device with many logs can make the others wait for a moment, and keeps no place from them.
 
-- **R10.** A copy writes the log to `kanz.db` in order, each application in one transaction, with
-  every number as the main server gave it, after proving the balance identity. A version that is not
-  the next one is refused. The version and the stamp go to `queue.db` first, once for all that came
-  together.
+- **R10.** A copy writes the log to `kanz.db` in order, with every number as the main server gave it, after
+  proving the balance identity of each application. A version that is not the next one is refused. What came
+  together is written together: all that is there by then, up to 64, in one transaction, and nothing waits
+  to see whether more comes. The version and the stamp of the last one go to `queue.db` first. So the disk
+  is waited for twice, for one application as for 64.
+
+  One that does not fit leaves those before it, and nothing of its own. Everybody reads the budget of the
+  last one once all of them are on the disk, and is told of each in its order. When they do not get there
+  the budget is the one of before, and nobody hears of it. After a crash `queue.db` can be up to 64 versions
+  ahead of `kanz.db`: the log goes on after the version that `kanz.db` has.
 - **R11.** A budget made from the log alone is the one the file has, and so is every other table. The
   connected app that asked is in neither. This goes for a budget that began with 0.1.0 or 0.2.0 too.
   `Store::accept` writes an application as R10 says.
@@ -1346,6 +1352,7 @@ mark as sent and send, **4** the main server saves and answers, **5** the log br
 | Cut while sending | `sent`, nothing on the main server | The same. It is sent again with the same key |
 | Cut before the answer | `sent`, saved on the main server | The log brings the key and the row is saved. If it is sent again first, the main server answers with the first result and writes nothing |
 | Crash between 3 and 5 | `sent` | At the start it is as after a cut |
+| Crash while several changes of the log are written | `queue.db` knows the last version, and `kanz.db` has all of them or none | The log goes on after what `kanz.db` has |
 | Crash after the answer, between 5 and 6 | `sent`, and `kanz.db` has it | At the start its key is found in `kanz.db` and the row is saved |
 | Crash between 6 and 7 | `saved` | The caller asks again with its key and gets the answer |
 | Crash offline, between 2 and 4 | `queued` | `offline.db` is made again with it |
@@ -1374,7 +1381,16 @@ Each was walked through the table above.
   made all the same, the log takes it out of the list (R14).
 - **The main server is changed all the time,** by an import or an assistant. Each `stale` means that
   another change was saved there, and the next try has that one. The queue goes slower and nothing
-  is wrong.
+  is wrong. A copy follows as fast as it can work the changes out, since it writes those that came together
+  at once (R10). A change of its own is only sent when nothing of the log waits to be read, because it would
+  be `stale` for sure. So the queue goes on once the changes there come more slowly than one round to the
+  main server takes: from `kanz.db` to the main server, which compares it, and back.
+
+  Measured on a copy where one wait for the disk takes 19 ms: it takes in 1 000 changes that came together
+  in about a second. With 40 changes a second on the main server it stays a fifteenth of a second behind. One
+  round takes about as long there, since the disk is waited for twice for the log and once for what the
+  change does now. So with 10 changes a second a change of its own is saved after about a tenth of a second,
+  and with 15 it waits until they come more slowly.
 - **An update between sending and the answer.** The row is brought to the new format and sent with
   the same key. A main server that has it answers `key_reused`, and the log brings it (R17).
 - **A change made while the queue is sent.** It is made on `offline.db`, with the `based_on` that
@@ -1565,9 +1581,11 @@ their queues.
   a machine joins, a join that is decided and cannot be finished, a sleep, and each reason of
   `needs_attention`. `writing.rs` there has the changes of a copy: an answer that is cut at any byte, one
   that never comes and its retry a restart later, a main server that saves something of its own first,
-  many changes at once, and a copy that leaves or joins another budget while one waits.
+  many changes at once, and a copy that leaves or joins another budget while one waits. `waits.rs` counts how
+  often the disk is waited for, by the file: for 3 000 changes that come together, and for one of the main server.
 - `crates/kanz/tests/sync.rs` kills the program at every step of joining and of leaving, the copy at every
-  step of a change, and the main server when it has saved one and told nobody.
+  step of a change and while it writes many of the log together, and the main server when it has saved one and
+  told nobody.
 - `alone.rs` in the same folder has a copy that works without its main server: a day of changes and a
   restart in it, first changes at the same moment, a change on its way when the connection goes, retries in
   either file, a budget that comes again while something waits, and writers that go on while the connection

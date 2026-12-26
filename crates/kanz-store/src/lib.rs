@@ -67,7 +67,7 @@ pub use step::{
     Hears, STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, STEPS_OF_AN_END, STEPS_OFFLINE, step,
 };
 pub use undo::{How, Outcome};
-pub use whole::{Logged, LoggedChange, LoggedRow, whole_after};
+pub use whole::{Accepted, Logged, LoggedChange, LoggedRow, whole_after};
 
 pub struct Store {
     connection: Connection,

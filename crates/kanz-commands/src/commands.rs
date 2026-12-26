@@ -1390,24 +1390,35 @@ impl Commands {
 
     /// Makes what was written the budget everyone reads, and tells the follower.
     pub(crate) fn publish(&self, sql: &Connection, applied: Vec<Applied>, did: &str) {
-        for one in applied {
-            {
-                let mut latest = self.latest.write().unwrap_or_else(PoisonError::into_inner);
-                Arc::make_mut(&mut latest.register).apply(&one.changes);
-                latest.budget = one.budget;
+        let all = applied.into_iter().map(|one| (one, did.to_owned()));
+        self.publish_all(sql, all.collect());
+    }
+
+    /// The same for several that were written together, each with what it did. Everyone reads them at once,
+    /// as they came into the file, and the follower is told of one after the other.
+    pub(crate) fn publish_all(&self, sql: &Connection, all: Vec<(Applied, String)>) {
+        let Some((last, _)) = all.last() else { return };
+        {
+            let mut latest = self.latest.write().unwrap_or_else(PoisonError::into_inner);
+            let register = Arc::make_mut(&mut latest.register);
+            for (one, _) in &all {
+                register.apply(&one.changes);
             }
-            let following = self.follower.read().unwrap_or_else(PoisonError::into_inner);
-            if let Some(follower) = &*following {
-                follower(Arc::new(Published {
-                    version: one.version,
-                    change: one.change,
-                    kind: one.kind,
-                    did: did.to_owned(),
-                    patch: one.changes,
-                    // It is written by now, and this read is all that could fail.
-                    next: Next::read(sql).unwrap_or_default(),
-                }));
-            }
+            latest.budget = Arc::clone(&last.budget);
+        }
+        let following = self.follower.read().unwrap_or_else(PoisonError::into_inner);
+        let Some(follower) = &*following else { return };
+        // They are written by now, and this read is all that could fail.
+        let next = Next::read(sql).unwrap_or_default();
+        for (one, did) in all {
+            follower(Arc::new(Published {
+                version: one.version,
+                change: one.change,
+                kind: one.kind,
+                did,
+                patch: one.changes,
+                next: next.clone(),
+            }));
         }
     }
 

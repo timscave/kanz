@@ -23,6 +23,14 @@ pub(crate) struct Heard {
     pub(crate) is_whole: bool,
 }
 
+impl Heard {
+    /// What the next part had too.
+    pub(crate) fn add(&mut self, more: Self) {
+        self.said.extend(more.said);
+        self.is_whole |= more.is_whole;
+    }
+}
+
 /// This is no log of Kanz.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NotALog;

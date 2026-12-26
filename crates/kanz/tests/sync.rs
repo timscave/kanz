@@ -9,11 +9,12 @@ use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use common::copying::{Main, beside, came_to_it, cut, history, serve_until, times};
+use common::copying::{Main, beside, came_to_it, cut, history, serve_until, times, with_a_copy};
 use common::session::Session;
 use common::{Kanz, again, ended, wait};
 use kanz_api::client::Client;
 use kanz_commands::sync::{SYNC, syncing};
+use kanz_commands::{TOGETHER, operation};
 use kanz_relay::{Does, Rule};
 use kanz_store::{STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, open_reader};
 use serde_json::{Map, Value, json};
@@ -426,6 +427,137 @@ fn a_change_is_saved_once_wherever_the_copy_is_killed() {
     // The log has brought the change by then, and nobody waits for the answer any more.
     expected.remove(&(ASSIGN, "the answer came"));
     assert_eq!(reached.into_inner().unwrap(), expected);
+}
+
+/// Has a server run for a moment, and kills it as a computer does that loses its power.
+fn serve_for(kanz: &Kanz, moment: Duration) {
+    let mut command = kanz.command(&["serve"]);
+    let command = command.stdout(Stdio::null()).stderr(Stdio::null());
+    let mut serving = command.spawn().unwrap();
+    std::thread::sleep(moment);
+    serving.kill().unwrap();
+    serving.wait().unwrap();
+    let _ = std::fs::remove_file(kanz.file("server.json"));
+}
+
+/// The versions in the log of a budget, and that it adds up.
+fn version_of(kanz: &Kanz, about: &str) -> i64 {
+    let version = {
+        let sql = open_reader(&kanz.file("kanz.db")).unwrap();
+        let says = "SELECT count(*), max(version) FROM applications";
+        let (all, last): (i64, i64) = sql
+            .query_row(says, [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap();
+        assert_eq!(all, last, "{about}: a part of the log is not there");
+        last
+    };
+    let again = again(kanz);
+    assert_eq!(again.ask(&["check"])["fine"], true, "{about}");
+    version
+}
+
+/// R10, R14: a copy that was away writes many changes together, and one of its own is among them. Wherever it
+/// is killed, it has a whole budget, and the next start goes on from there.
+#[test]
+fn a_copy_that_is_killed_while_it_catches_up_goes_on() {
+    let (main, copy, relay) = with_a_copy();
+    // The main server has it, and the copy does not know.
+    relay.set([Rule::always(
+        "/v1/copy/log",
+        Does::Waits(Duration::from_secs(2)),
+    )]);
+    let own = assign_once();
+    assert!(cut(&copy, &own, "the answer came"));
+    relay.set([]);
+    let address = main.kanz.address();
+    let [url, token] = ["url", "token"].map(|name| address[name].as_str().unwrap());
+    let client = Client::new(url.to_owned(), token.to_owned(), "app");
+    let assign = &operation("assign").unwrap().definition;
+    let add = json!({"category": "Groceries", "add": 1});
+    // More than two parts of what is written together.
+    let many = 2 * TOGETHER + 9;
+    for _ in 0..many {
+        client
+            .run(assign, add.as_object().unwrap().clone())
+            .unwrap();
+    }
+    let (before, last) = (version_of(&copy, "before"), version_of(&main.kanz, "main"));
+    assert_eq!(last, before + 1 + i64::try_from(many).unwrap());
+
+    let steps = [
+        "the last version is in queue.db",
+        "the log is in kanz.db",
+        "the row is saved",
+    ];
+    beside(&steps, |step| {
+        let kanz = again(&copy);
+        let mut version = before;
+        let mut ended = 0;
+        // It ends there each time it is started, and has more of the log each time.
+        while version < last && ended < 5 {
+            let mut serving = serve_until(&kanz, step);
+            let has_all = || version_now(&kanz) == last;
+            let came = came_to_it(&mut serving, has_all);
+            let _ = std::fs::remove_file(kanz.file("server.json"));
+            let now = version_of(&kanz, step);
+            assert!(now >= version, "{step}: {now} after {version}");
+            if step == &"the log is in kanz.db" && came {
+                assert!(now > version, "{step}: {now}");
+            }
+            version = now;
+            ended += usize::from(came);
+        }
+        assert!(ended > 0, "{step}");
+        is_like_its_main_server(&main.kanz, &kanz, step);
+    });
+
+    // And at any other moment.
+    let kanz = again(&copy);
+    let mut version = before;
+    for turn in 0..12 {
+        let about = format!("turn {turn}");
+        serve_for(&kanz, Duration::from_millis(100 + 25 * turn));
+        let now = version_of(&kanz, &about);
+        assert!(now >= version, "{about}: {now} after {version}");
+        version = now;
+    }
+    is_like_its_main_server(&main.kanz, &kanz, "at any moment");
+}
+
+/// The version of a budget that a server may have open.
+fn version_now(kanz: &Kanz) -> i64 {
+    let sql = open_reader(&kanz.file("kanz.db")).unwrap();
+    let says = "SELECT max(version) FROM applications";
+    sql.query_row(says, [], |row| row.get(0)).unwrap()
+}
+
+/// The next start brings the rest, and the copy has its own change once.
+fn is_like_its_main_server(main: &Kanz, kanz: &Kanz, about: &str) {
+    let sync = kanz.ask(&["sync", "now"]);
+    assert_eq!(sync["state"], "connected", "{about}: {sync}");
+    assert_eq!(sync["queued"], 0, "{about}: {sync}");
+    assert_eq!(history(kanz), history(main), "{about}");
+    assert_eq!(
+        (times(main, "once"), times(kanz, "once")),
+        (1, 1),
+        "{about}"
+    );
+    let answer = kanz.ask(&assign_once());
+    assert_eq!(answer["did"], "Assigned 5.00 to Groceries", "{about}");
+    assert_eq!(times(main, "once"), 1, "{about}");
+    assert_eq!(version_of(kanz, about), version_of(main, about), "{about}");
+}
+
+fn assign_once() -> [&'static str; 7] {
+    [
+        "assign",
+        "--category",
+        "Groceries",
+        "--add",
+        "5",
+        "--idempotency-key",
+        "once",
+    ]
 }
 
 /// The main server ends when it has saved a change and answered nobody.

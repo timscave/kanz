@@ -44,7 +44,7 @@ pub use copy::{CopySays, DATA_FORMAT, Hello, LARGEST_BODY, LogPart, ROOM, is_pos
 pub use details::Detail;
 pub use envelope::{Envelope, NextStep, WriteEffect, WriteMoved, WriteResult};
 pub use error::problem;
-pub use follow::{Contents, Holds, not_here};
+pub use follow::{Contents, Holds, TOGETHER, not_here};
 pub use kanz_ops::Door;
 pub use kanz_store::Last;
 pub use ledger::SqlLedger;

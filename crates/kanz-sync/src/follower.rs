@@ -983,9 +983,14 @@ impl<S: Server> Follower<S> {
         there.is_some_and(|there| there.version_here() >= there.hello.version)
     }
 
-    /// Whether the log is open, and the budget here has what hello named. A change can go then.
+    /// Whether the log is open, and the budget here has what hello named and all that was heard since. A
+    /// change can go then. Before that the main server would call it `stale`, since it has more (R26).
     pub(crate) fn is_open(&self) -> bool {
-        matches!(self.doing, Doing::Log(_)) && self.cut.is_none() && self.has_all()
+        let has_heard_all = match &self.doing {
+            Doing::Log(log) => !log.has_more(),
+            _ => false,
+        };
+        has_heard_all && self.cut.is_none() && self.has_all()
     }
 
     /// Says hello again when the log is open, as after a cut.

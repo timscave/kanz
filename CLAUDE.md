@@ -44,6 +44,7 @@ first change.**
 | `cargo test --workspace` | The Rust tests; the toolchain is pinned in `rust-toolchain.toml` |
 | `KANZ_REAL_SYSTEMD=1 cargo test -p kanz --test service` | The tests of `kanz service` with your own systemd, under names of their own |
 | `scripts/service-smoke.sh [binary]` | The service on a computer that starts again with nobody signed in, in a container (needs docker) |
+| `scripts/between-versions.sh` | A copy and its main server with two versions of Kanz: the last release that can sync, or develop before this branch, and this one |
 | `cargo run -p kanz-relay -- 127.0.0.1:4777 100.64.0.10:4765` | A bad network between a copy and its main server, for trying: it cuts, waits and is silent. `crates/kanz-relay/src/main.rs` has its lines |
 | `KANZ_REQUIRE_TIME_BUDGETS=1 cargo test --workspace --release --test timing` | The strict time budgets |
 | `cd ui && npm run dev` | The page with the budget of the `kanz serve` that runs |
@@ -60,6 +61,7 @@ first change.**
 | `cargo run -p kanz -- --data-dir /tmp/kanz seed` | The sample budget; then `KANZ_TODAY=2026-12-15 cargo run -p kanz -- --data-dir /tmp/kanz serve`, or any command |
 | `KANZ_WRITE=1 cargo test -p kanz-commands --test parity` and `-p kanz-api --test api` | Write `docs/parity.json` and `docs/openapi.json` again after changing an operation |
 | `KANZ_WRITE=1 cargo test -p kanz-commands --test data_format` | Writes `docs/data-format.json` again after raising `DATA_FORMAT` |
+| `KANZ_WRITE=1 cargo test -p kanz-commands --test formats` | Writes the queue of this version for the tests of later ones, when it is not there. `scripts/release.sh` runs it |
 
 A new crate under `crates/` is picked up with no change to the scripts. New commands are listed here
 by the issues that create them.

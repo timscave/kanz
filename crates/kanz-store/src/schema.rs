@@ -74,7 +74,8 @@ pub(crate) fn open_writer(path: &Path, opening: Opening<'_>) -> Result<Connectio
 pub(crate) fn open_machine(path: &Path) -> Result<Connection> {
     let mut connection = connect(path)?;
     // It is not backed up. The copy would have the token of the main server (R3), and an app that was
-    // revoked since would get in again with it.
+    // revoked since would get in again with it. What waits in it is copied without them when it changes:
+    // `Machine::bring_to`.
     let no_backup = None::<fn(&Path) -> Result<()>>;
     migrate(&mut connection, path, MACHINE_MIGRATIONS, no_backup, |_| {
         Ok(())
@@ -200,6 +201,15 @@ pub fn copy_before_migration(path: &Path, version: usize) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(format!(".version-{version}"));
     path.with_file_name(name)
+}
+
+/// How the name goes on of a copy that is made before what waits is brought to another data format.
+pub(crate) const OF_A_FORMAT: &str = ".format-";
+
+/// Where the first copy with this format is kept: `queue.db.format-1`. The next one is
+/// `queue.db.format-1-2`.
+pub fn copy_before_format(path: &Path, format: i64) -> PathBuf {
+    beside(path, &format!("{OF_A_FORMAT}{format}"))
 }
 
 /// Writes a file whole and consistent to another one, for its owner alone: SQLite gives it the mode

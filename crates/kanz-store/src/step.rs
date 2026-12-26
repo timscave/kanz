@@ -25,11 +25,12 @@ pub const STEPS: [&str; 13] = [
 
 /// Those that only a machine comes to that is a copy, or becomes or was one. The two in the middle of a
 /// commit are for every machine: there SQLite has begun its `-journal`, and the file is as it was.
-pub const STEPS_OF_A_COPY: [&str; 8] = [
+pub const STEPS_OF_A_COPY: [&str; 9] = [
     "the budget came",
     "in the middle of closing the budget",
     "in the middle of opening the budget",
     "the queue is copied",
+    "the copy of the queue has no token",
     "the queue is kept",
     "the machine is a copy",
     "the machine is no copy",

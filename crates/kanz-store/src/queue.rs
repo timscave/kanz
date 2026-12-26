@@ -83,7 +83,13 @@ fn write_touches(touches: &[Touch]) -> String {
 
 fn read_touches(text: &str) -> Option<Vec<Touch>> {
     let all: Vec<Value> = serde_json::from_str(text).ok()?;
-    all.iter().map(Touch::read).collect()
+    // Another version of Kanz had records that this one has none of, as 0.1.0 had payees. Nobody can
+    // have changed one here.
+    let is_known = |one: &&Value| match one.get(0) {
+        Some(kind @ Value::String(_)) => serde_json::from_value::<Entity>(kind.clone()).is_ok(),
+        _ => true,
+    };
+    all.iter().filter(is_known).map(Touch::read).collect()
 }
 
 /// What became of a change.

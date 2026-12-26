@@ -546,7 +546,7 @@ mod tests {
         for line in [
             "kanz-budget: b7f0c3",
             "kanz-replaced: 2",
-            "kanz-format: 1",
+            &format!("kanz-format: {DATA_FORMAT}"),
             &authorization,
         ] {
             assert!(

@@ -339,7 +339,11 @@ fn a_machine_that_is_killed_while_it_joins_is_what_it_was_or_a_copy() {
     ];
     assert_eq!(of("nothing"), expected);
     let mut with_the_queue = expected;
-    for step in ["the queue is kept", "the queue is copied"] {
+    for step in [
+        "the queue is kept",
+        "the copy of the queue has no token",
+        "the queue is copied",
+    ] {
         with_the_queue.insert(3, (step, false));
     }
     assert_eq!(of("another"), with_the_queue);

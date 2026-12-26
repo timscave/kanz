@@ -726,6 +726,27 @@ fn nothing_of_a_queue_that_was_not_kept_is_left_after_the_next_start() {
         open(&folder.budget());
         assert_eq!(names(), kept.map(str::to_owned).into());
     }
+    // So is what is left beside the budget of a copy that was made before another data format. One that is
+    // finished stays.
+    let left = [".making", ".making-journal", ".making-clean", ".making-wal"];
+    let kept = [
+        "queue.db.format-1",
+        "queue.db.format-1-2",
+        "queue.db.format-12",
+    ];
+    for open in doors {
+        for name in kept {
+            for ending in left.iter().chain(&[""]) {
+                let file = folder.file(&format!("{name}{ending}"));
+                std::fs::write(file, "the token of this device").unwrap();
+            }
+        }
+        open(&folder.budget());
+        let all = std::fs::read_dir(folder.file("")).unwrap().flatten();
+        let all = all.map(|one| one.file_name().into_string().unwrap());
+        let all: BTreeSet<_> = all.filter(|name| name.contains("format")).collect();
+        assert_eq!(all, kept.map(str::to_owned).into());
+    }
     // A folder that cannot be looked at is no reason to stop.
     std::fs::remove_dir_all(&backups).unwrap();
     std::fs::write(&backups, "no folder").unwrap();

@@ -1,4 +1,5 @@
-# The required "CI passed" check: the secret scan and the fast tier, scripts/checks.sh.
+# The required "CI passed" check: the secret scan, the fast tier, scripts/checks.sh, and this version of
+# Kanz with an older one, scripts/between-versions.sh.
 name: ci
 
 on:
@@ -19,7 +20,10 @@ jobs:
   passed:
     name: CI passed
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    env:
+      # For scripts/between-versions.sh: develop before the change, until a release can sync.
+      KANZ_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,3 +63,16 @@ jobs:
           # the tests excuse a machine that looks busy.
           KANZ_REQUIRE_TIME_BUDGETS: "1"
         run: scripts/checks.sh
+
+      - name: Find the older version to sync with
+        id: older
+        run: echo "commit=$(scripts/between-versions.sh which)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.older.outputs.commit
+        with:
+          path: target/between-versions/${{ steps.older.outputs.commit }}
+          key: between-versions-${{ runner.os }}-${{ steps.older.outputs.commit }}
+
+      - name: Sync with the older version
+        run: scripts/between-versions.sh

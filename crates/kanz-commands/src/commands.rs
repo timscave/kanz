@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use kanz_core::{Budget, Change, Date, Id, Snapshot};
-use kanz_ops::{Code, Context, Effect, LaterChange, Plan, Problem, effect};
+use kanz_ops::{Code, Context, Effect, LaterChange, Planned, Problem, effect};
 use kanz_store::log::{self, ApplicationHead, Words};
 use kanz_store::{
     Act, ApplicationKind, Applied, Asked, BUDGET_FILE, ChangeHead, Connected, Entry, How, Keyed,
@@ -23,7 +23,10 @@ use crate::log::{
 };
 use crate::register::Register;
 use crate::registry::{Reading, Run, operation};
-use crate::{Clock, Door, Envelope, Limits, NextStep, Now, SqlLedger, WriteResult, made, problem};
+use crate::{
+    Clock, DATA_FORMAT, Door, Envelope, Limits, NextStep, Now, SqlLedger, WriteResult, made,
+    problem,
+};
 
 /// Who asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -831,7 +834,7 @@ impl Commands {
         name: &str,
         mut input: Value,
         caller: Caller,
-        plan: impl FnOnce(Value, &Context<'_>) -> Result<Plan, Problem>,
+        plan: impl FnOnce(Value, &Context<'_>) -> Result<Planned, Problem>,
     ) -> Result<Answered, Problem> {
         let envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, caller.who)?;
@@ -872,7 +875,7 @@ impl Commands {
         seen: u64,
         write: &Write<'_>,
         input: Value,
-        plan: impl FnOnce(Value, &Context<'_>) -> Result<Plan, Problem>,
+        plan: impl FnOnce(Value, &Context<'_>) -> Result<Planned, Problem>,
     ) -> Result<(Vec<Applied>, WriteResult), Problem> {
         let &Write {
             name,
@@ -883,7 +886,7 @@ impl Commands {
             ..
         } = write;
         let before = store.budget();
-        let plan = {
+        let Planned { plan, exact, .. } = {
             let ledger = SqlLedger(store.connection());
             let context = Context {
                 budget: &before,
@@ -892,13 +895,14 @@ impl Commands {
                 made_before: made.at.is_some(),
                 next_id: store.next_id(),
             };
-            let mut plan = plan(input, &context)?;
-            plan.changes.retain(|change| !change.changes_nothing());
-            if plan.changes.is_empty() {
-                return Err(Problem::refused("Nothing changes."));
+            let mut planned = plan(input, &context)?;
+            let changes = &mut planned.plan.changes;
+            changes.retain(|change| !change.changes_nothing());
+            if changes.is_empty() {
+                return Err(Problem::nothing_to_do("Nothing changes."));
             }
-            self.within_limits(store, caller, &plan.changes, now.at, &context)?;
-            plan
+            self.within_limits(store, caller, changes, now.at, &context)?;
+            planned
         };
         let after = store.preview(&plan.changes).map_err(problem)?;
         kanz_ops::writes::fits(&before, &after, &plan.changes)?;
@@ -925,7 +929,7 @@ impl Commands {
             automatic: false,
             door: caller.door.word().to_owned(),
         };
-        let act = act(write, plan.record, &effect)?;
+        let act = act(write, &exact, plan.record, &effect)?;
         if let Some(based_on) = envelope.based_on {
             let unchanged = store.unchanged_since(&plan.changes, based_on, seen);
             unchanged.map_err(problem)?;
@@ -1176,7 +1180,16 @@ impl Commands {
             answer.patch = envelope.patch.then_some(outcome.changes);
             return Ok((Vec::new(), answer));
         }
-        let act = act(write, record, &answer.effect)?;
+        // Undo with no number is about this change, whatever comes later (R18).
+        let exact = if undo {
+            to_value(&UndoInput {
+                change: Some(id),
+                choice,
+            })
+        } else {
+            to_value(&RedoInput { change: Some(id) })
+        }?;
+        let act = act(write, &exact, record, &answer.effect)?;
         let applied = if undo {
             store.undo(id, how, &act)
         } else {
@@ -1357,17 +1370,19 @@ fn add_interest(
     Ok(Some((applied, entry.did)))
 }
 
-/// The data format of an input that is kept as the caller wrote it. An exact one (R18) has a number
-/// from 1 on.
-const AS_WRITTEN: i64 = 0;
-
 /// What a write asked, to know a retry from another write with the same key.
 fn request(name: &str, input: &str) -> String {
     format!("{name} {input}")
 }
 
-/// What the log keeps about one time a change is applied that somebody asked for.
-fn act(write: &Write<'_>, record: Option<Id>, effect: &Effect) -> Result<Act, Problem> {
+/// What the log keeps about one time a change is applied that somebody asked for: what they wrote,
+/// to know a retry, and what it meant (R18).
+fn act(
+    write: &Write<'_>,
+    exact: &Value,
+    record: Option<Id>,
+    effect: &Effect,
+) -> Result<Act, Problem> {
     let key = write.envelope.idempotency_key.clone();
     Ok(Act {
         at: write.now.at,
@@ -1380,8 +1395,8 @@ fn act(write: &Write<'_>, record: Option<Id>, effect: &Effect) -> Result<Act, Pr
         }),
         made: Some(write.made),
         asked: Some(Asked {
-            input: write.asked.clone(),
-            format: AS_WRITTEN,
+            input: exact.to_string(),
+            format: DATA_FORMAT,
         }),
     })
 }

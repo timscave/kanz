@@ -34,7 +34,7 @@ pub enum Run {
     /// From the change log, with what an undo would do.
     GetChange,
     /// Planned from the budget in memory, then written.
-    Write(fn(Value, &Context<'_>) -> Result<kanz_ops::Plan, Problem>),
+    Write(fn(Value, &Context<'_>) -> Result<kanz_ops::Planned, Problem>),
     Undo,
     Redo,
 }

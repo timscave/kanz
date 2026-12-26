@@ -935,6 +935,11 @@
             "type": "string"
           },
           {
+            "const": "nothing_to_do",
+            "description": "The budget is already as the change would leave it.",
+            "type": "string"
+          },
+          {
             "const": "differs",
             "description": "The real balance is not what the budget has.",
             "type": "string"

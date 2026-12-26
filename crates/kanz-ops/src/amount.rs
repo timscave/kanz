@@ -41,6 +41,9 @@ pub enum AmountInput {
 
 impl From<Money> for AmountInput {
     fn from(money: Money) -> Self {
+        if money.milli() % 1000 == 0 {
+            return Self::Number((money.milli() / 1000).into());
+        }
         let (sign, milli) = (
             if money.is_negative() { "-" } else { "" },
             money.abs().milli(),
@@ -51,6 +54,11 @@ impl From<Money> for AmountInput {
 }
 
 impl AmountInput {
+    /// The same amount as a number, which no format reads otherwise.
+    pub fn exact(&self, format: Format) -> Result<Self, Problem> {
+        self.read(format).map(Self::from)
+    }
+
     /// The amount, whatever its sign.
     pub fn read(&self, format: Format) -> Result<Money, Problem> {
         let read = match self {

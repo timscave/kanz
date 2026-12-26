@@ -7,7 +7,9 @@ use kanz_core::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::{Ids, count, define_write, list, nothing_to_do};
+use super::{
+    Exact, Ids, count, define_write, exact_account, exact_amount, exact_place, list, when_given,
+};
 use crate::views::RESTORE_DAYS;
 use crate::{AmountInput, Area, Code, Context, Named, Place, Plan, Problem, account, place};
 
@@ -49,6 +51,23 @@ pub struct SplitInput {
     pub amount: AmountInput,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub memo: String,
+}
+
+impl Exact for SplitInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            category: when_given(self.category.as_ref(), exact_place, context)?,
+            amount: exact_amount(&self.amount, context)?,
+            ..self
+        })
+    }
+}
+
+fn exact_splits(
+    splits: Vec<SplitInput>,
+    context: &Context<'_>,
+) -> Result<Vec<SplitInput>, Problem> {
+    splits.into_iter().map(|one| one.exact(context)).collect()
 }
 
 /// Tells a field that was left out from one that was given as nothing.
@@ -98,6 +117,50 @@ define_write!(
      exists. For money moved between two accounts use `transfer`, for a loan `record_loan_payment`."
 );
 
+impl Exact for AddTransactionInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        let account = the_account(self.account.as_ref(), context)?;
+        let amount = self.amount.above_zero(context.format())?;
+        let category = match &self.category {
+            // It takes none, and the plan says so.
+            _ if !account.on_budget => self.category,
+            Some(named) => Some(when_given(named.as_ref(), exact_place, context)?),
+            None if !self.splits.is_empty() => None,
+            None => Some(match usual_category(&self.title, context) {
+                Some(usual) => Some(usual.into()),
+                None if self.direction == Direction::Received => Some(READY_TO_ASSIGN.into()),
+                None => None,
+            }),
+        };
+        Ok(Self {
+            amount: amount.into(),
+            account: Some(account.id.into()),
+            category,
+            splits: exact_splits(self.splits, context)?,
+            ..self
+        })
+    }
+
+    fn looked_up(&self, context: &Context<'_>) -> Option<String> {
+        let account = the_account(self.account.as_ref(), context).ok()?;
+        if self.category.is_some() || !self.splits.is_empty() || !account.on_budget {
+            return None;
+        }
+        let usual = usual_category(&self.title, context)?;
+        let name = place_name(from_number(Some(usual)), context);
+        Some(format!("{name} is where the last one went."))
+    }
+}
+
+/// The category that a title had last.
+fn usual_category(title: &str, context: &Context<'_>) -> Option<Id> {
+    let budget = context.budget;
+    budget
+        .last_use(&one_line(title))
+        .and_then(|last| last.category)
+        .filter(|&id| id == READY_TO_ASSIGN || budget.category(id).is_some_and(|c| !c.hidden))
+}
+
 fn add_transaction(input: AddTransactionInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let budget = context.budget;
     let account = the_account(input.account.as_ref(), context)?;
@@ -106,7 +169,6 @@ fn add_transaction(input: AddTransactionInput, context: &Context<'_>) -> Result<
         .signed(input.amount.above_zero(context.format())?);
     let date = input.date.unwrap_or(context.today);
     let mut ids = Ids::new(context);
-    let mut notes = Vec::new();
     let title = one_line(&input.title);
 
     let lines = if !account.on_budget {
@@ -122,21 +184,9 @@ fn add_transaction(input: AddTransactionInput, context: &Context<'_>) -> Result<
         }
         split_lines(&input.splits, amount, context)?
     } else {
-        let usual = budget
-            .last_use(&title)
-            .and_then(|last| last.category)
-            .filter(|&id| id == READY_TO_ASSIGN || budget.category(id).is_some_and(|c| !c.hidden));
-        let counts = match (&input.category, usual) {
-            (Some(Some(named)), _) => counts(place(budget, named)?),
-            (Some(None), _) => Counts::Uncategorised,
-            (None, Some(usual)) => {
-                let counts = from_number(Some(usual));
-                let name = place_name(counts, context);
-                notes.push(format!("{name} is where the last one went."));
-                counts
-            }
-            (None, None) if input.direction == Direction::Received => Counts::ReadyToAssign,
-            (None, None) => Counts::Uncategorised,
+        let counts = match &input.category {
+            Some(Some(named)) => counts(place(budget, named)?),
+            _ => Counts::Uncategorised,
         };
         vec![Line {
             category: counts,
@@ -164,7 +214,7 @@ fn add_transaction(input: AddTransactionInput, context: &Context<'_>) -> Result<
         area: Area::Transactions,
         month: date.month(),
         record,
-        notes,
+        notes: Vec::new(),
     })
 }
 
@@ -388,6 +438,22 @@ fn not_deleted(transaction: &Transaction) -> Result<(), Problem> {
     Err(Problem::refused("This transaction is deleted.").next("Restore it first."))
 }
 
+impl Exact for EditTransactionInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        let category = match &self.category {
+            Some(named) => Some(when_given(named.as_ref(), exact_place, context)?),
+            None => None,
+        };
+        Ok(Self {
+            amount: when_given(self.amount.as_ref(), exact_amount, context)?,
+            account: when_given(self.account.as_ref(), exact_account, context)?,
+            category,
+            splits: exact_splits(self.splits, context)?,
+            ..self
+        })
+    }
+}
+
 fn edit_transaction(input: EditTransactionInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let (before, other) = sides(input.transaction, context)?;
     not_deleted(&before)?;
@@ -442,7 +508,7 @@ fn edit_transaction(input: EditTransactionInput, context: &Context<'_>) -> Resul
     }
     owed_allows(&before, &after, context)?;
     if before == after {
-        return Err(nothing_to_do("Nothing changes."));
+        return Err(Problem::nothing_to_do("Nothing changes."));
     }
     let did = edited(&before, &after, context);
     let (record, month) = (Some(after.id), after.date.month());
@@ -602,13 +668,19 @@ define_write!(
      for 30 days, and undone from History at any time."
 );
 
+impl Exact for DeleteTransactionInput {
+    fn exact(self, _: &Context<'_>) -> Result<Self, Problem> {
+        Ok(self)
+    }
+}
+
 fn delete_transaction(
     input: DeleteTransactionInput,
     context: &Context<'_>,
 ) -> Result<Plan, Problem> {
     let (one, other) = sides(input.transaction, context)?;
     if one.deleted.is_some() {
-        return Err(nothing_to_do("It is deleted already."));
+        return Err(Problem::nothing_to_do("It is deleted already."));
     }
     let did = format!("Deleted {}", describe(&one, context));
     let deleted = Some(context.today);
@@ -656,13 +728,19 @@ define_write!(
     "Brings back a transaction that was deleted in the last 30 days."
 );
 
+impl Exact for RestoreTransactionInput {
+    fn exact(self, _: &Context<'_>) -> Result<Self, Problem> {
+        Ok(self)
+    }
+}
+
 fn restore_transaction(
     input: RestoreTransactionInput,
     context: &Context<'_>,
 ) -> Result<Plan, Problem> {
     let (one, other) = sides(input.transaction, context)?;
     let Some(deleted) = one.deleted else {
-        return Err(nothing_to_do("It is not deleted."));
+        return Err(Problem::nothing_to_do("It is not deleted."));
     };
     if context.today.days_since_epoch() - deleted.days_since_epoch() > RESTORE_DAYS {
         return Err(
@@ -693,6 +771,15 @@ define_write!(
     "Puts transactions in one category, in one change. The ones that are split, and the ones that \
      take no category, are left as they are."
 );
+
+impl Exact for SetCategoryInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            category: exact_place(&self.category, context)?,
+            ..self
+        })
+    }
+}
 
 fn set_category(input: SetCategoryInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let category = counts(place(context.budget, &input.category)?);
@@ -728,8 +815,14 @@ fn set_category(input: SetCategoryInput, context: &Context<'_>) -> Result<Plan, 
         }
     }
     let did = match (changes.len(), only) {
+        (0, _) | (_, None) if split + without == 0 => {
+            let already = format!("All of them are in {name} already.");
+            return Err(Problem::nothing_to_do(already));
+        }
         (0, _) | (_, None) => {
-            return Err(nothing_to_do(format!("None of them can be put in {name}.")));
+            return Err(Problem::refused(format!(
+                "None of them can be put in {name}."
+            )));
         }
         (1, Some(only)) => only,
         (several, _) => format!("Put {several} transactions in {name}"),
@@ -787,6 +880,30 @@ define_write!(
     "Moves money between two accounts, with both sides linked. Within the budget it takes no \
      category."
 );
+
+impl Exact for TransferInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        let from = the_account(Some(&self.from), context)?;
+        let to = the_account(Some(&self.to), context)?;
+        let category = match &self.category {
+            Some(named) => Some(exact_place(named, context)?),
+            None if from.on_budget && !to.on_budget => own_category(to, context).map(Named::from),
+            None => None,
+        };
+        Ok(Self {
+            from: from.id.into(),
+            to: to.id.into(),
+            amount: self.amount.above_zero(context.format())?.into(),
+            category,
+            ..self
+        })
+    }
+}
+
+/// The category that the payments of a loan come out of.
+fn own_category(loan: &Account, context: &Context<'_>) -> Option<Id> {
+    context.budget.loan(loan.id).and_then(|loan| loan.category)
+}
 
 fn transfer(input: TransferInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let from = the_account(Some(&input.from), context)?;
@@ -853,8 +970,7 @@ impl Pair<'_> {
         } else if to.on_budget {
             Some(Counts::ReadyToAssign)
         } else {
-            let own = budget.loan(to.id).and_then(|loan| loan.category);
-            Some(own.map_or(Counts::Uncategorised, Counts::Category))
+            Some(own_category(to, context).map_or(Counts::Uncategorised, Counts::Category))
         };
         let mut ids = Ids::new(context);
         let (out, into) = (ids.next(), ids.next());

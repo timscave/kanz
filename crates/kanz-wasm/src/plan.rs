@@ -68,14 +68,14 @@ pub fn plan(
         made_before: false,
         next_id,
     };
-    let planned = (write.plan)(call.input, &context);
+    let planned = (write.plan)(call.input, &context).map(|planned| planned.plan);
     if ledger.missed() {
         return Err(No::NotAtHand);
     }
     let mut plan = planned?;
     plan.changes.retain(|change| !change.changes_nothing());
     if plan.changes.is_empty() {
-        return Err(Problem::refused("Nothing changes.").into());
+        return Err(Problem::nothing_to_do("Nothing changes.").into());
     }
     if next_id < 0 {
         number_by_kind(&mut plan, next_id).map_err(|_| No::NotAtHand)?;

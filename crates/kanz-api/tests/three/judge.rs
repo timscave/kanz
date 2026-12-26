@@ -175,6 +175,9 @@ pub struct Ended {
     /// Whether that one had another version than the one that the change was compared with, before it
     /// answered and after.
     is_at_another_version: bool,
+    /// Whether the `kanz.db` that it was compared with was older than the one it was made on. Then nobody can
+    /// tell yet.
+    is_on_an_older_file: bool,
     /// The numbers in the budget for the temporary ones that it does not have.
     numbers: BTreeMap<Id, Id>,
     /// Whether it is about something that is in no budget and that nothing in the queue is going to make.
@@ -384,6 +387,7 @@ impl Ended {
                     made_at: row.get(7)?,
                     there: None,
                     is_at_another_version: false,
+                    is_on_an_older_file: false,
                     numbers: BTreeMap::new(),
                     is_about_nothing: false,
                     waits_for_nothing,
@@ -396,8 +400,12 @@ impl Ended {
         let mut new = Vec::new();
         for (id, one, touches) in rows.unwrap().map(Result::unwrap) {
             if known.insert((one.key.clone(), id, one.why)) {
-                let budget = copied(&from.join(file));
-                new.push(Self { budget, ..one }.in_its_numbers(touches, &sql));
+                let one = Self {
+                    budget: copied(&from.join(file)),
+                    is_on_an_older_file: version_of(from) < one.based_on,
+                    ..one
+                };
+                new.push(one.in_its_numbers(touches, &sql));
             }
         }
         new
@@ -466,6 +474,7 @@ impl Ended {
             made_at,
             there: Some(today),
             is_at_another_version: before != based_on,
+            is_on_an_older_file: false,
             numbers: BTreeMap::new(),
             is_about_nothing: false,
             waits_for_nothing: Vec::new(),
@@ -495,6 +504,7 @@ impl Ended {
             made_at: now.at,
             there: None,
             is_at_another_version: false,
+            is_on_an_older_file: false,
             numbers: numbers(&to, &queue),
             is_about_nothing: false,
             waits_for_nothing: Vec::new(),
@@ -579,6 +589,12 @@ impl Ended {
     /// What is wrong about it.
     pub fn is_wrong(&self, asked: &Asked) -> Option<String> {
         let path = self.budget.path().join("kanz.db");
+        if self.is_on_an_older_file {
+            return Some(format!(
+                "was made on version {}, and ended with {:?} on a file that is older",
+                self.based_on, self.why
+            ));
+        }
         if self.is_at_another_version && !self.is_of_a_wrong_day() {
             return Some(format!(
                 "was compared with version {} and refused with {:?} at another one, where only `stale` is right",

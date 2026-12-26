@@ -241,6 +241,39 @@ fn a_retry_is_known_from_the_log_alone_under_an_offline_file() {
     assert_eq!(two.assigned_here("Groceries"), 77_000);
 }
 
+/// Somebody put an older `kanz.db` on the copy while changes waited (R13). They are not compared with that one,
+/// and are made once the log has brought the rest.
+#[test]
+fn what_waits_is_not_set_aside_on_an_older_file() {
+    let mut two = Two::new();
+    let older = two.path.with_file_name("older.db");
+    kanz_store::copy_file(&two.path, &older).unwrap();
+    let made = two.there(
+        "add_transaction",
+        json!({"amount": 12, "title": "Bakery", "category": "Groceries", "account": "Cash"}),
+    );
+    two.bring();
+    two.away();
+    let deletes = json!({"transaction": made["record"], "idempotency_key": "deletes"});
+    assert_eq!(two.makes("delete_transaction", deletes)["queued"], true);
+    // It is about what one before it made.
+    let adds = json!({"amount": 3, "title": "Tea", "category": "Groceries", "account": "Cash"});
+    let added = two.makes("add_transaction", adds);
+    let edits = json!({"transaction": added["record"], "amount": 4});
+    assert_eq!(two.makes("edit_transaction", edits)["queued"], true);
+
+    two.here = None;
+    kanz_store::remove_whole(&two.path).unwrap();
+    std::fs::rename(&older, &two.path).unwrap();
+    two.start_again();
+    two.away();
+    assert_eq!((two.waits().queued, two.waits().conflicts), (3, 0));
+    two.sends_all();
+    assert_eq!((two.waits().queued, two.waits().conflicts), (0, 0));
+    two.back();
+    assert_eq!(two.times("Deleted −12.00 for Bakery in Groceries"), 1);
+}
+
 /// R22, R49: somebody still has the temporary numbers after the main server gave the real ones.
 #[test]
 fn a_temporary_number_stands_for_the_same_record_later() {

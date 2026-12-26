@@ -316,11 +316,12 @@ impl Commands {
         };
         let mut store = held(&self.store);
         let waiting = held(&self.machine).waiting().map_err(problem)?;
+        let is_older = self.had_more_than(offline.made_from, &waiting)?;
         for row in waiting {
             // One before it may have taken it out of the queue (R29).
             let row = held(&self.machine).queued(row.id).map_err(problem)?;
             if let Some(row) = row.filter(|row| row.state.waits()) {
-                self.make_once_more(offline, &mut store, &row)?;
+                self.make_once_more(offline, &mut store, &row, is_older)?;
             }
         }
         let now = self.clock().now();
@@ -335,16 +336,31 @@ impl Commands {
         Ok(())
     }
 
+    /// Whether this copy had a later version than this one before, as when somebody put an older `kanz.db` there.
+    /// Then the log still has to bring what the changes that wait were made on.
+    fn had_more_than(&self, version: u64, waiting: &[QueueRow]) -> Result<bool, Problem> {
+        let follows = held(&self.machine).follows().map_err(problem)?;
+        let last = follows.and_then(|follows| follows.last);
+        let last = last.map(|last| last.version);
+        let made_on = waiting.iter().map(|row| row.did.based_on);
+        Ok(made_on.chain(last).any(|had| had > version))
+    }
+
     /// Makes a change that waits on a new `offline.db`, with the numbers it had. It is compared and planned
-    /// again first, and one that does not fit any more is set aside, as before it is sent (R25).
+    /// again first, and one that does not fit any more is set aside, as before it is sent (R25). On a budget
+    /// that `is_older` than what the copy had it goes on waiting.
     fn make_once_more(
         &self,
         offline: &Offline,
         store: &mut Store,
         row: &QueueRow,
+        is_older: bool,
     ) -> Result<(), Problem> {
         let Some((operation, input)) = self.asks(row)? else {
-            return self.cannot_be_read(store, row);
+            return match is_older {
+                true => Ok(()),
+                false => self.cannot_be_read(store, row),
+            };
         };
         let now = Now {
             at: row.made_at,
@@ -396,6 +412,8 @@ impl Commands {
                 held(&offline.numbers).extend(own.map(|own| (own, id)));
                 Ok(())
             }
+            // It may be about what the log has not brought yet.
+            _ if is_older => Ok(()),
             compared => self
                 .decide(row.id, compared, offline.made_from)
                 .map(|_fits| ()),

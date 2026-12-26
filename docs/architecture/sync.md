@@ -1013,6 +1013,10 @@ finds what only it has.
     change of this machine was in front of them when its place is before their `seen`, or when it is the
     older of the two and their `seen` is not after its `until`. What became of it otherwise says nothing
     about that. It may even be `dropped`, since another machine sent it first.
+  - The same comparison is made for each change that goes into a new `offline.db`. When somebody put an older
+    `kanz.db` there, the log still has to bring what the changes were made on. So none is set aside on a file
+    that is older than what the copy had. One that does not fit there goes on waiting, is not in the budget
+    that is shown, and is compared before it is sent.
   - So one that waited for another, and that the log releases, is in conflict with what was done here in the
     meantime too. Its maker had not seen it.
   - Both numbers are right after a restart, after an update that brings the queue to another format, and
@@ -1764,6 +1768,7 @@ their queues.
     without being told;
   - a restored backup counts more than all that the machine knew of (R40), a main server that was told of a
     higher count makes nothing (R41), and a change keeps the day it was made on (R19);
+  - no change was set aside on a file that is older than the one it was made on;
   - no machine undid a restored backup by itself, and none knows of a replacement that nobody made;
   - no change had to be given up while the one it needs was still in the queue. This one comes with
     [#122](https://github.com/timscave/kanz/issues/122).

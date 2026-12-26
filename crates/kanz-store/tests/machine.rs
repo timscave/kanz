@@ -777,6 +777,32 @@ fn put(machine: &Machine, folder: &Folder, from: &Folder) -> Option<PathBuf> {
     machine.replace(&folder.budget(), &by, WHEN).unwrap()
 }
 
+/// R41: `seen` is about one budget. A main server that is told of the count of another one would stop.
+#[test]
+fn the_highest_count_stays_with_its_budget() {
+    let other = Folder::empty();
+    drop(other.open());
+    let counts_after = |from: Option<&Folder>| {
+        let (folder, own) = (Folder::of_0_2_0(), Folder::empty());
+        drop(folder.open());
+        copy_file(&folder.budget(), &own.budget()).unwrap();
+        let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+        let count = "UPDATE machine SET replaced = 5, seen = 8";
+        queue.execute(count, []).unwrap();
+        drop(queue);
+        replace(&folder, from.unwrap_or(&own)).unwrap();
+        let standing = folder.open().0.standing().unwrap();
+        (standing.replaced, standing.seen)
+    };
+    assert_eq!(counts_after(Some(&other)), (1, 1), "with another budget");
+    assert_eq!(counts_after(None), (1, 8), "with the same one");
+    // Where no budget was before.
+    let empty = Folder::empty();
+    replace(&empty, &other);
+    let standing = empty.open().0.standing().unwrap();
+    assert_eq!((standing.replaced, standing.seen), (1, 1));
+}
+
 /// R4.
 #[test]
 fn a_file_that_is_damaged_is_kept_with_its_log() {

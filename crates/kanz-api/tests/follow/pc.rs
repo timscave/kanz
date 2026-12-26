@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use jiff::tz::TimeZone;
 use kanz_api::Api;
-use kanz_commands::{Clock, Commands, Limits, new_device_token, sample, token_hash};
+use kanz_commands::{Clock, Commands, Limits, new_device_token, restore, sample, token_hash};
 use kanz_relay::Relay;
-use kanz_store::{Logged, open_reader, whole_after};
+use kanz_store::{Logged, copy_file, open_reader, whole_after};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
@@ -136,6 +136,24 @@ impl Pc {
             running.runtime.block_on(one).unwrap();
         }
         drop(running.api);
+    }
+
+    /// Backs its budget up and restores that at once, so the budget is what it was and counts one more.
+    pub fn restores_itself(&mut self) {
+        let backup = self.file("of-now.db");
+        copy_file(&self.budget(), &backup).unwrap();
+        self.stop();
+        restore(&self.budget(), &backup, self.clock.now()).unwrap();
+        std::fs::remove_file(backup).unwrap();
+        self.start();
+    }
+
+    /// How many times the budget was replaced, as `queue.db` knows it, and the most that it heard of.
+    pub fn counts(&self) -> (i64, i64) {
+        let queue = open_reader(&self.file("queue.db")).unwrap();
+        let counts = "SELECT replaced, seen FROM machine";
+        let row = queue.query_row(counts, [], |row| Ok((row.get(0)?, row.get(1)?)));
+        row.unwrap()
     }
 
     fn running(&self) -> &Running {

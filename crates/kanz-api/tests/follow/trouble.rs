@@ -148,32 +148,20 @@ fn change(file: &Path, sql: &str) {
     assert_eq!(file.execute(sql, []).unwrap(), 1, "{sql}");
 }
 
-/// How many times the budget was replaced, as `queue.db` knows it, and the most that it heard of.
-fn counts(copy: &Pc) -> (i64, i64) {
-    let queue = Connection::open(copy.file("queue.db")).unwrap();
-    let counts = "SELECT replaced, seen FROM machine";
-    let row = queue.query_row(counts, [], |row| Ok((row.get(0)?, row.get(1)?)));
-    row.unwrap()
-}
-
 /// R42: it went back to a day after which nothing had changed, so a copy has all of its history.
 #[test]
 fn a_higher_count_with_the_same_history_is_taken_over() {
     let (mut main, copy) = (Pc::with_another(), Pc::empty());
     let relay = copy.follow(&main);
-    assert_eq!(counts(&copy), (0, 0));
-    let backup = main.file("before.db");
-    kanz_store::copy_file(&main.budget(), &backup).unwrap();
-    main.stop();
-    restore(&main.budget(), &backup, main.clock.now()).unwrap();
-    main.start();
+    assert_eq!(copy.counts(), (0, 0));
+    main.restores_itself();
     relay.leads_to(main.network());
     main.assign(7);
     copy.sync_now();
     copy.gets_all_of(&main);
     assert_eq!(copy.state(), "connected");
     assert_eq!(
-        counts(&copy),
+        copy.counts(),
         (1, 1),
         "or an older main server would be followed again"
     );
@@ -199,7 +187,7 @@ fn a_count_that_cannot_be_is_not_believed() {
     main.assign(1);
     until("it is offline", || copy.state() == "offline");
     assert_eq!(copy.sync_now()["state"], "offline");
-    assert_eq!((counts(&copy), copy.log()), ((0, 0), before));
+    assert_eq!((copy.counts(), copy.log()), ((0, 0), before));
     let (status, answer) = other.connect_with(&file, false);
     assert_eq!(status, 409, "{answer}");
     let says = "What the main server says of its budget cannot be right.";
@@ -210,11 +198,7 @@ fn a_count_that_cannot_be_is_not_believed() {
     assert_eq!(copy.ask("DELETE", "/v1/sync/main", &Value::Null).0, 200);
     let queue = format!("UPDATE machine SET replaced = {0}, seen = {0}", i64::MAX);
     change(&copy.file("queue.db"), &queue);
-    let backup = copy.file("before.db");
-    kanz_store::copy_file(&copy.budget(), &backup).unwrap();
-    copy.stop();
-    restore(&copy.budget(), &backup, copy.clock.now()).unwrap();
-    copy.start();
+    copy.restores_itself();
     copy.assign(1);
     copy.adds_up();
 }

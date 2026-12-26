@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use kanz_relay::Relay;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -137,4 +138,50 @@ fn a_connect_that_is_refused_changes_nothing_for_the_one_before() {
     assert!(before_the_change.all(|(name, told)| name == "sync" && told == before));
     copy.is_like(&main);
     assert_eq!(asked_for(&relay, "/v1/copy/file"), 1, "only as it joined");
+}
+
+/// The copy puts the budget of `main` in the place of its own, which was replaced more often. It says
+/// hello again after that, and `main` is still the main server.
+fn a_higher_count_stays_with_the_budget_that_goes(copy: &Pc, main: &Pc) {
+    let (gone, new) = (copy.counts(), main.counts());
+    assert!(gone.0 > new.0, "{gone:?} {new:?}");
+    let relay = Relay::start(main.network()).unwrap();
+    let (status, answer) = copy.connect_with(&main.device_for(relay.address()), true);
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(copy.counts(), new);
+
+    let hellos = || asked_for(&relay, "/v1/copy/hello");
+    let before = hellos();
+    relay.cut();
+    until("it says hello again", || hellos() > before);
+    until("it is connected", || copy.state() == "connected");
+    assert_eq!(copy.sync_now()["state"], "connected");
+    assert_eq!(main.counts(), new, "it was told of no other count");
+    main.assign(3);
+    copy.gets_all_of(main);
+    copy.is_like(main);
+    assert_eq!(asked_for(&relay, "/v1/copy/file"), 1);
+}
+
+/// R41: a count is of one budget. Told of the count of another one, a main server that nobody replaced
+/// would stop for good.
+#[test]
+fn a_restored_budget_that_goes_takes_its_count_with_it() {
+    let (main, mut copy) = (Pc::with_another(), Pc::with_another());
+    copy.restores_itself();
+    assert_eq!(copy.counts(), (1, 1));
+    a_higher_count_stays_with_the_budget_that_goes(&copy, &main);
+}
+
+/// R41, R42: the same for a count that came from the main server before.
+#[test]
+fn a_copy_that_joins_another_budget_brings_no_count_of_the_old_one() {
+    let (mut old, mut new, copy) = (Pc::with_another(), Pc::with_another(), Pc::empty());
+    for _ in 0..3 {
+        old.restores_itself();
+    }
+    new.restores_itself();
+    let _relay = copy.follow(&old);
+    assert_eq!((copy.counts(), new.counts()), ((3, 3), (1, 1)));
+    a_higher_count_stays_with_the_budget_that_goes(&copy, &new);
 }

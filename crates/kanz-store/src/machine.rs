@@ -50,7 +50,8 @@ pub struct Standing {
     pub history: String,
     /// The replacement count this machine knows.
     pub replaced: i64,
-    /// The highest count it was told of.
+    /// The highest count it was told of. Both counts are of the budget here, and start again with
+    /// another one.
     pub seen: i64,
     /// Whether it follows a main server.
     pub is_copy: bool,
@@ -881,8 +882,10 @@ impl Machine {
         // From here on it is done: whoever takes the lock next goes on with it.
         let decided = self.with(|sql| {
             let all = sql.unchecked_transaction()?;
+            // The right sides see the row from before: `budget` there is the one that goes.
             all.execute(
-                "UPDATE machine SET budget = ?1, replaced = ?2, seen = max(seen, ?2),
+                "UPDATE machine SET budget = ?1, replaced = ?2,
+                     seen = iif(budget IS ?1, max(seen, ?2), ?2),
                      history = iif(?3, history, lower(hex(randomblob(16)))), incoming = 1",
                 params![by.identity, by.replaced, by.same_history],
             )?;

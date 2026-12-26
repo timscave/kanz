@@ -319,5 +319,8 @@ mod tests {
         // The count is of a budget, and says nothing about another one.
         there.replaced = 0;
         assert!(said(&there, &here).starts_with("This computer has another budget"));
+        // Nor how high that one can be: 1002 would do for the budget that is here.
+        there.replaced = 1001;
+        assert!(said(&there, &here).starts_with("What the main server says of its budget"));
     }
 }

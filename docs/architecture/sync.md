@@ -225,7 +225,8 @@ CREATE TABLE machine (
     -- Random. Another one each time the history here is replaced by another (R44, R50).
     history TEXT NOT NULL,
     -- The replacement count this machine knows, and the highest one it was told of. When `seen` is
-    -- above `replaced`, a main server is no longer the main server.
+    -- above `replaced`, a main server is no longer the main server. Both are about the budget here
+    -- alone, and start again with another one (R40).
     replaced INTEGER NOT NULL,
     seen INTEGER NOT NULL,
     -- On a copy, the main server it follows. Both are there or none.
@@ -922,13 +923,17 @@ finds what only it has.
 ### One main server
 
 - **R40.** The replacement count goes up when a copy is promoted and when a backup is restored: to
-  one above every count the machine knows, the backup's and `seen` included. It is written in
-  `queue.db` first. At each start a main server takes the higher one of `queue.db` and `kanz.db` and
-  writes it to both.
+  one above every count the machine knows of that budget, the backup's and `seen` included. It is
+  written in `queue.db` first. At each start a main server takes the higher one of `queue.db` and
+  `kanz.db` and writes it to both.
+  - A count is about one budget. When another budget takes the place of the one here, by joining, by
+    restoring or by hand, `replaced` and `seen` both become the count of the new one. The same budget
+    keeps the higher `seen`. A count that stayed from the old budget would be told to the main server
+    of the new one, and that one would stop for good (R41).
 - **R41.** A main server that was told of a higher count makes no change any more, for anyone, also
-  after a restart. It answers `replaced` and still reads. It restores no backup, since that would
-  make it a second main server by accident. It becomes a copy with `kanz connect`, or the main
-  server again with `kanz promote`.
+  after a restart. It answers `replaced` and still reads. It restores no backup of that budget,
+  since that would make it a second main server by accident. It becomes a copy with `kanz connect`,
+  or the main server again with `kanz promote`.
 - **R42.** A copy goes on when hello says `known`, and takes over a higher count. Otherwise it needs
   attention, also when the count is the same.
 - **R43.** A main server makes every change that is `queued` or `sent` in its `queue.db`, in order,

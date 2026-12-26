@@ -4,9 +4,10 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import { App } from "./App";
 import type { MockServer } from "./mock/MockServer";
 import { routes } from "./routes";
+import type { Problem } from "./store";
 import { Rules } from "./store/rules";
 import { Store } from "./store/Store";
-import type { Follower, Server } from "./store/server";
+import { type Follower, NoBudget, type Server } from "./store/server";
 import { mockModule, openSample } from "./test/page";
 
 /** The app on the sample, with a server that can go on with another budget, or be started again. */
@@ -14,6 +15,7 @@ async function openSwapping(at: string, next: "started" | "new" = "started") {
   const [one, two] = [(await openSample()).server, (await openSample(next)).server];
   let served: { readonly of: MockServer; readonly opened: string } = { of: one, opened: "a-1" };
   let follower: Follower | undefined;
+  let missing: NoBudget | undefined;
   /** What an answer waits for, once the server has done its write. */
   let held: Promise<unknown> | undefined;
   const call = vi.fn<Server["call"]>(async (name, input) => {
@@ -23,7 +25,10 @@ async function openSwapping(at: string, next: "started" | "new" = "started") {
     return reply;
   });
   const server: Server = {
-    snapshot: async () => ({ ...(await served.of.snapshot()), opened: served.opened }),
+    snapshot: async () => {
+      if (missing) throw missing;
+      return { ...(await served.of.snapshot()), opened: served.opened };
+    },
     follow: (_, __, one) => {
       follower = one;
       queueMicrotask(() => one.connected(true));
@@ -54,7 +59,17 @@ async function openSwapping(at: string, next: "started" | "new" = "started") {
           held = undefined;
         });
     },
-    startAgain: () => serve({ of: one, opened: "a-2" }),
+    startAgain: () => {
+      missing = undefined;
+      return serve({ of: one, opened: "a-2" });
+    },
+    /** The server is there and has no budget. */
+    lose: (problem: Problem) => {
+      missing = new NoBudget(problem);
+      return act(async () => {
+        follower?.restart();
+      });
+    },
     replace: () => serve({ of: two, opened: "b-3" }),
   };
 }
@@ -88,6 +103,31 @@ test("a form stays when the server was started again, and closes for another bud
   expect(told()).toBe(LOST);
   // What was typed was about the budget before.
   expect((await add()).value).toBe("");
+});
+
+test("a budget that is not there any more is not shown, until it is there again (R4)", async () => {
+  const { router, lose } = await openSwapping("/budget");
+  await add();
+  const [message, next] = ["Another file was put in the place of kanz.db.", "Start Kanz again."];
+  await lose({ code: "no_budget", message, next });
+  expect(told()).toBe(message + next);
+  // Nothing of it can be looked at or changed.
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("navigation")).toBeNull();
+
+  await lose({ code: "no_budget", message: "It is on its way." });
+  await waitFor(() => expect(told()).toBe("It is on its way."), { timeout: 3000 });
+  expect(place(router)).toBe("/budget");
+});
+
+test("a budget that comes back is shown without a new start of the page (R4)", async () => {
+  const { router, lose, startAgain } = await openSwapping("/budget");
+  await lose({ code: "no_budget", message: "It is on its way." });
+  expect(screen.queryByRole("navigation")).toBeNull();
+  await startAgain();
+  await screen.findByRole("button", { name: /add transaction/i }, { timeout: 3000 });
+  expect(place(router)).toBe("/budget");
+  expect(told()).toBeUndefined();
 });
 
 test("an address that names a record is left with its budget (R52)", async () => {

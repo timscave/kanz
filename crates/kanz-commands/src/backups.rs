@@ -74,17 +74,19 @@ pub(crate) fn make(commands: &Commands, who: Who, again: bool) -> Result<(), Pro
     fs::create_dir_all(&folder).map_err(fault)?;
     // Under another name until it is whole and checked.
     let making = backup.with_extension("db.making");
-    let _ = fs::remove_file(&making);
-    copy_file(commands.path(), &making).map_err(problem)?;
-    let problems = Store::open(&making)
-        .and_then(|store| store.check())
-        .map_err(problem)?
-        .problems;
-    if let Err(refused) = commands.note_check(who, problems) {
-        // One that the log does not have is no backup.
+    let begins_again = || {
         let _ = fs::remove_file(&making);
-        return Err(refused);
-    }
+    };
+    // Another file is no backup of this budget.
+    let problems = commands.read_in_place(|| {
+        begins_again();
+        copy_file(commands.path(), &making).map_err(problem)?;
+        let store = Store::open(&making).map_err(problem)?;
+        Ok(store.check().map_err(problem)?.problems)
+    });
+    // And one that the log does not have is none.
+    let is_noted = problems.and_then(|problems| commands.note_check(who, problems));
+    is_noted.inspect_err(|_| begins_again())?;
     take_the_place(&making, &backup).map_err(problem)?;
     for old in backups_in(&folder).into_iter().skip(KEPT) {
         fs::remove_file(folder.join(old.name)).map_err(fault)?;

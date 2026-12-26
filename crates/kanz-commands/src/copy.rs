@@ -254,7 +254,7 @@ impl Commands {
     pub fn file_to_send(&self) -> Result<ToSend, Problem> {
         self.is_main_server()?;
         let _alone = held(&self.sending);
-        to_send(self.path()).map_err(problem)
+        self.read_in_place(|| to_send(self.path()).map_err(problem))
     }
 }
 

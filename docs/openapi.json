@@ -1005,7 +1005,7 @@
           },
           {
             "const": "no_budget",
-            "description": "For a copy: its budget is not on this machine yet. It comes from the main server.",
+            "description": "There is no budget to ask. On a copy it has still to come from the main server. On another machine\nsomebody put another file in its place, or took it away, while Kanz was running.",
             "type": "string"
           },
           {
@@ -4953,7 +4953,7 @@
             "type": "string"
           },
           "file_version": {
-            "description": "Of the file's tables. 0 while the budget is not here yet.",
+            "description": "Of the file's tables. 0 while there is no budget.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -4968,6 +4968,17 @@
           "limits": {
             "$ref": "#/components/schemas/LimitsView",
             "description": "For the connected apps that are scripts."
+          },
+          "no_budget": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WhyNoBudget"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why nothing can be asked of the budget, and what to do: it has still to come to this computer, or\nanother file took its place. Nothing while all is well."
           },
           "version": {
             "description": "Of Kanz.",
@@ -5832,6 +5843,24 @@
           "plan",
           "headline",
           "text"
+        ],
+        "type": "object"
+      },
+      "WhyNoBudget": {
+        "description": "The refusal that whoever needs the budget gets now.",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "message"
         ],
         "type": "object"
       },

@@ -460,7 +460,7 @@ fn overwrite(path: &Path, from: u64, length: usize, at: Option<SystemTime>) {
 
 /// R4: a copy goes on as one whose budget is not here, with the version that `queue.db` knows. A main
 /// server has no other file to get, and says what is wrong. Both also when the disk does not say that
-/// the file was written.
+/// the file was written. When it does, nobody reads there first.
 #[test]
 fn a_budget_that_is_damaged_while_it_is_served_is_not_here() {
     for is_told in [true, false] {
@@ -479,11 +479,12 @@ fn a_budget_that_is_damaged_while_it_is_served_is_not_here() {
             assert!(!now.is_here, "{is_told}");
             assert_eq!(now.last, before.last);
             assert_eq!(now.joined, before.joined);
-            assert_eq!(here.contents().unwrap_err().code, Code::Internal);
+            let read = here.contents().unwrap_err();
+            assert_eq!(read.code == Code::NoBudget, is_told, "{read}");
         }
         let problem = there.holds().unwrap_err();
-        assert_eq!(problem.code, Code::Internal);
-        assert!(problem.message.contains("malformed"), "{problem}");
+        assert_eq!(problem.code == Code::NoBudget, is_told, "{problem}");
+        assert_eq!(problem.message.contains("malformed"), !is_told, "{problem}");
     }
 }
 

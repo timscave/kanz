@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::log::{self, Act, ApplicationKind};
+use crate::together::Together;
 use crate::{Applied, ChangeHead, Pending, Result, Store, StoreError, records, write_all};
 
 /// How to undo a change that later ones depend on.
@@ -720,7 +721,7 @@ impl Store {
     fn run(&mut self, steps: Vec<Step>, act: &Act) -> Result<Vec<Applied>> {
         let mut budget = Budget::clone(&self.budget);
         let mut applied = Vec::new();
-        let sql = self.connection.savepoint()?;
+        let sql = Together::begin(&self.connection)?;
         let last = steps.len().saturating_sub(1);
         // What the whole act did is told with its last step, which is the change that was named.
         let part = Act {
@@ -751,7 +752,7 @@ impl Store {
                 budget,
             });
         }
-        sql.commit()?;
+        sql.keep()?;
         for one in &applied {
             self.take(Arc::clone(&one.budget), &one.changes);
         }

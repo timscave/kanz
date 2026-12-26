@@ -14,6 +14,10 @@ Every release, newest first. The notes are for the person who uses the app.
   running. An update is taken up by itself. `kanz service status` says how it is, and `kanz service
   remove` takes it away and leaves the budget. `docs/guides/main-server.md` goes through it step by
   step.
+- **Another file in the place of `kanz.db`.** When somebody copied a backup over the budget by hand while
+  Kanz was running, Kanz did not answer any more, and changes could be lost. Now it says what happened and
+  what to do, changes neither file, and keeps the budget that was open in `backups/` when it still can.
+  `kanz backups restore` is the way to use a backup.
 - **A copy of your budget on another computer.** `kanz connect laptop.kanz`, with the file that `kanz
   devices add` wrote, gives a computer the whole budget with its History, and it gets each change within a
   second. It comes back by itself after the network was away, and works without it. When its budget file

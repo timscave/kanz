@@ -237,6 +237,7 @@ The refusals of any other write that come from syncing:
 | `disk_full`: the disk here is full | The disk of this computer is full, so nothing was changed. | Make room on it, then try again. |
 | `replaced`: this main server was replaced | This computer is not the main server any more, so nothing was changed. | Make a file with `kanz devices add` on the new main server, and connect with it. |
 | `no_budget`: a copy without its budget | The budget is not on this computer yet. | It comes by itself once the main server answers. When something is asked, the `next` of `get_sync`. |
+| `no_budget`: on a main server, somebody put another file in the place of `kanz.db` | Another file was put in the place of kanz.db while Kanz was running. Nothing can be looked at or changed until Kanz starts again. | To use that file, start Kanz again. It is better to stop Kanz and to bring the file in with `kanz backups restore`: then your other computers know of it too. |
 | Interest that the main server has not added yet (R33) | This interest is not final until the main server has added it. | Change it once this computer is up to date again. |
 | A write for a budget that is not here any more (R49) | The budget was replaced by another one in the meantime. | Look at it again, then make the change again. A number may stand for something else now. |
 | The same, for a change that was in the queue already | The budget was replaced by another one in the meantime. | The main server from before may have your change. Look at the budget here before you make it again. |

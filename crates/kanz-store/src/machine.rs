@@ -226,7 +226,7 @@ pub(crate) fn beside(path: &Path, ending: &str) -> PathBuf {
     name.into()
 }
 
-fn remove(path: &Path) -> Result<()> {
+pub(crate) fn remove(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
@@ -1048,6 +1048,35 @@ fn keep(path: &Path, when: &str, queue: Option<&Path>) -> Result<Option<PathBuf>
         remove(&beside(path, ending))?;
     }
     Ok(place.exists().then_some(place))
+}
+
+/// Writes what a connection has open to `backups/`, for a budget whose file has lost its name.
+pub(crate) fn keep_open(open: &Connection, path: &Path, when: &str) -> Result<PathBuf> {
+    let place = free_beside(path, when)?;
+    let making = beside(&place, MAKING);
+    // One that was cut is in the way of nobody, and has no room of its own.
+    remove(&making)?;
+    schema::copy_whole(open, &making)?;
+    fs::rename(&making, &place)?;
+    if let Some(folder) = place.parent() {
+        on_the_disk(folder)?;
+    }
+    Ok(place)
+}
+
+/// A name in `backups/` for something that is kept of the budget at `path`.
+pub(crate) fn free_beside(path: &Path, when: &str) -> Result<PathBuf> {
+    let folder = path.with_file_name("backups");
+    fs::create_dir_all(&folder)?;
+    free(&folder, when)
+}
+
+/// Where a log goes that has to be taken away from the file at `path`. Without `backups/` it stays beside
+/// that, under a name which SQLite does not look for.
+pub(crate) fn free_for_a_log(path: &Path, when: &str) -> PathBuf {
+    let place = free_beside(path, when)
+        .unwrap_or_else(|_| path.with_file_name(format!("{REPLACED}{when}.db")));
+    beside(&place, "-wal")
 }
 
 /// The second name of the file at `path`, when it has one from before.

@@ -38,8 +38,16 @@ export interface Follower {
   readonly restart: () => void;
 }
 
+/** The server is there and has no budget to show. The problem says why, and what to do. */
+export class NoBudget extends Error {
+  constructor(readonly problem: Problem) {
+    super(problem.message);
+  }
+}
+
 /** What the store asks of the server that holds the budget. */
 export interface Server {
+  /** Fails with `NoBudget` when the server says that it has none. */
   readonly snapshot: () => Promise<Loaded>;
   /** Follows the changes after a version of a file, until the function it gives back is called. */
   readonly follow: (after: number, opened: string, follower: Follower) => () => void;
@@ -100,7 +108,11 @@ export const httpServer: Server = {
 
   async snapshot() {
     const response = await fetch("/v1/snapshot");
-    if (!response.ok) throw new Error(`The budget cannot be loaded: ${response.status}`);
+    if (!response.ok) {
+      const body: unknown = await response.json().catch(() => undefined);
+      if (isProblem(body) && body.code === "no_budget") throw new NoBudget(body);
+      throw new Error(`The budget cannot be loaded: ${response.status}`);
+    }
     const opened = response.headers.get(OPENED) ?? "";
     return { opened, start: new Uint8Array(await response.arrayBuffer()) };
   },

@@ -48,43 +48,55 @@ pub fn not_here(next: Option<&str>) -> Problem {
 }
 
 impl Commands {
-    /// Refuses what needs the budget on a copy that waits for it.
-    pub(crate) fn needs_a_budget(&self) -> Result<(), Problem> {
-        match &self.missing {
-            None => Ok(()),
-            Some(why) => Err(why.read().unwrap_or_else(PoisonError::into_inner).clone()),
-        }
+    /// Why nothing of the budget can be asked, if so.
+    pub(crate) fn missing(&self) -> Option<Problem> {
+        let missing = self.missing.read().unwrap_or_else(PoisonError::into_inner);
+        missing.clone()
     }
 
-    /// Whether there is a budget that can be read. Only a copy can be without.
+    /// Whether there is a budget here, as far as is known. [`Self::needs_a_budget`] looks.
     pub fn has_a_budget(&self) -> bool {
-        self.missing.is_none()
+        self.missing().is_none()
     }
 
-    /// Says what has to be done before the budget comes. See [`not_here`].
+    /// Says what has to be done before the budget of a copy comes. See [`not_here`].
     pub fn waits_for(&self, next: Option<&str>) {
-        if let Some(why) = &self.missing {
-            *why.write().unwrap_or_else(PoisonError::into_inner) = not_here(next);
+        let mut missing = self.missing.write().unwrap_or_else(PoisonError::into_inner);
+        if missing.is_some() && self.is_copy() {
+            *missing = Some(not_here(next));
         }
     }
 
+    /// What this machine has, to compare it with a main server. A main server whose budget has another
+    /// file in its place has nothing to say here: what is there is for a person to decide.
     pub fn holds(&self) -> Result<Holds, Problem> {
-        let mut is_here = self.has_a_budget() && !self.is_damaged();
+        let mut is_here = self.needs_a_budget().is_ok() && !self.is_damaged();
         // One after the other: another program may hold up the file of the machine, and nobody's write
         // waits for that.
         let (last, is_started) = {
-            let store = held(&self.store);
+            let mut store = held(&self.store);
+            // Another file may have been found while this waited.
+            match self.is_in_place(&mut store) {
+                Err(why) if !self.is_copy() => return Err(why),
+                there => is_here &= there.is_ok(),
+            }
+            let mut is_damage = false;
             let last = match is_here {
-                true => twice(|| store.last()),
+                true => self.steadily(&mut store, |store| {
+                    twice(|| store.last()).map_err(|error| {
+                        is_damage = error.is_damage();
+                        problem(error)
+                    })
+                }),
                 false => Ok(None),
             };
             let last = match last {
-                Err(error) if self.is_copy() && error.is_damage() => {
+                Err(_) if self.is_copy() && (is_damage || !self.has_a_budget()) => {
                     self.has_found_damage();
                     is_here = false;
                     None
                 }
-                last => last.map_err(problem)?,
+                last => last?,
             };
             (last, store.budget().settings().is_some())
         };
@@ -104,8 +116,11 @@ impl Commands {
     }
 
     pub fn contents(&self) -> Result<Contents, Problem> {
-        self.needs_a_budget()?;
-        let store = held(&self.store);
+        self.read_in_place(|| self.contents_once())
+    }
+
+    fn contents_once(&self) -> Result<Contents, Problem> {
+        let store = self.opened()?;
         let says = "SELECT (SELECT count(*) FROM changes),
             (SELECT at FROM applications ORDER BY version DESC LIMIT 1)";
         let says = (store.connection()).query_row(says, [], |row| Ok((row.get(0)?, row.get(1)?)));
@@ -142,6 +157,10 @@ impl Commands {
         if held(&self.machine).joined()?.as_deref() != Some(joined) {
             return Err(StoreError::NotFollowed);
         }
+        // Nothing follows a budget that is not here.
+        let came = first.version;
+        let is_gone = |_| StoreError::NotNext { after: 0, came };
+        self.is_in_place(&mut store).map_err(is_gone)?;
         let after = store.budget().version;
         let is_next = first.version == after + 1;
         #[cfg(debug_assertions)]
@@ -160,7 +179,9 @@ impl Commands {
         held(&self.machine).comes_to(joined, &last)?;
         let waiting = held(&self.machine).keys_without_a_version()?;
         for logged in all {
-            let applied = store.accept(logged)?;
+            let (applied, there) = self.once(&mut store, |store| store.accept(logged));
+            there.map_err(is_gone)?;
+            let applied = applied.flatten()?;
             step("the log is in kanz.db");
             // R14: whoever waits for it is answered from here on, and finds it in the budget.
             let own = logged.key.as_ref().filter(|key| waiting.contains(key));
@@ -183,7 +204,7 @@ impl Commands {
     /// `follows` has the version that was compared with it. False, and nothing is done, when something
     /// was written since.
     pub fn follow_main(&self, follows: &Follows, count: i64, did: &str) -> Result<bool, Problem> {
-        let no_write = held(&self.store);
+        let no_write = self.opened()?;
         let is_as_it_was = no_write.last().map_err(problem)? == follows.last;
         #[cfg(debug_assertions)]
         let is_as_it_was = is_as_it_was || kanz_store::is_left_out(kanz_store::Rule::ComparedAgain);
@@ -204,7 +225,7 @@ impl Commands {
     /// Makes a copy a main server of its own, with the budget as it is, and makes what waits there (R43).
     /// Nobody gets in between.
     pub fn leave_main(&self, did: &str) -> Result<(), Problem> {
-        let mut store = held(&self.store);
+        let mut store = self.opened()?;
         let at = self.clock().now().at;
         let machine = held(&self.machine);
         let left = machine.leave(&mut store, at, did);

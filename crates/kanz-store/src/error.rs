@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::PathBuf;
 
 use kanz_core::{Broken, Id};
 
@@ -24,6 +25,9 @@ pub enum StoreError {
     /// Another file is to take the place of the budget. That is decided, and did not get to its end.
     /// Whoever opens the budget next finishes it.
     Decided(Box<StoreError>),
+    /// A budget whose file has lost its name could not be kept whole, for this reason. Its log is here, so
+    /// that it gets into no other file.
+    NotKept(Box<StoreError>, PathBuf),
     /// The change does not fit the budget.
     Broken(Broken),
     /// Something the write touches changed since the version it was based on.
@@ -77,6 +81,11 @@ impl fmt::Display for StoreError {
                     "another file has still to take the place of the budget: {error}"
                 )
             }
+            Self::NotKept(error, log) => write!(
+                f,
+                "{error}. Its log is kept in {}, and may have changes that are in no other file",
+                log.display()
+            ),
             Self::Broken(broken) => write!(f, "the change does not fit the budget: {broken}"),
             Self::Stale(_) => write!(f, "it changed in the meantime"),
             Self::Depends(_) => write!(f, "later changes depend on it"),
@@ -111,7 +120,7 @@ impl StoreError {
                 error.kind(),
                 std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded
             ),
-            Self::OfMachine(error) => error.is_full(),
+            Self::OfMachine(error) | Self::NotKept(error, _) => error.is_full(),
             _ => false,
         }
     }
@@ -131,6 +140,7 @@ impl StoreError {
                         | Sqlite::DiskFull
                         | Sqlite::SystemIoFailure
                         | Sqlite::CannotOpen
+                        | Sqlite::FileLockingProtocolFailed
                         | Sqlite::PermissionDenied
                         | Sqlite::ReadOnly
                         | Sqlite::OperationInterrupted

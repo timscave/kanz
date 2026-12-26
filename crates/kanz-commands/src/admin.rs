@@ -137,13 +137,24 @@ pub struct AdminLog {
     pub entries: Vec<LogEntry>,
 }
 
+/// The refusal that whoever needs the budget gets now.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WhyNoBudget {
+    pub message: String,
+    pub next: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Status {
     /// Of Kanz.
     pub version: String,
+    /// Why nothing can be asked of the budget, and what to do: it has still to come to this computer, or
+    /// another file took its place. Nothing while all is well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_budget: Option<WhyNoBudget>,
     pub file: String,
     pub bytes: u64,
-    /// Of the file's tables. 0 while the budget is not here yet.
+    /// Of the file's tables. 0 while there is no budget.
     pub file_version: u32,
     /// How many times the budget changed.
     pub changes: u64,
@@ -464,17 +475,20 @@ fn outcome(problems: usize) -> String {
 
 fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Problem> {
     let connections = connections(&commands.machine()).map_err(problem)?;
-    // A copy that waits for its budget has all the rest, such as the apps that somebody wants to cut
-    // off.
-    let (file_version, last_change) = if commands.has_a_budget() {
-        commands.reading(|reading| {
-            Ok((
-                file_version(reading.sql).map_err(problem)?,
-                kanz_store::log::latest(reading.sql, true).map_err(problem)?,
-            ))
-        })?
-    } else {
-        (0, None)
+    let read = commands.reading(|reading| {
+        Ok((
+            file_version(reading.sql).map_err(problem)?,
+            kanz_store::log::latest(reading.sql, true).map_err(problem)?,
+        ))
+    });
+    // Without its budget it has all the rest, such as the apps that somebody wants to cut off.
+    let ((file_version, last_change), no_budget) = match read {
+        Ok(read) => (read, None),
+        Err(why) if why.code == Code::NoBudget => {
+            let Problem { message, next, .. } = why;
+            ((0, None), Some(WhyNoBudget { message, next }))
+        }
+        Err(why) => return Err(why),
     };
     let budget = commands.budget();
     let limits = commands.limits();
@@ -484,6 +498,7 @@ fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Probl
         .find(|entry| entry.did.starts_with(CHECKED));
     Ok(Status {
         version: env!("CARGO_PKG_VERSION").to_owned(),
+        no_budget,
         file: commands.path().display().to_string(),
         bytes: std::fs::metadata(commands.path()).map_or(0, |file| file.len()),
         file_version: u32::try_from(file_version).unwrap_or(u32::MAX),

@@ -14,6 +14,7 @@ use crate::log::{
     self, ApplicationKind, Area, number, read_made, read_version, write_act, write_entry,
     write_row, write_state,
 };
+use crate::together::Together;
 use crate::{Act, Applied, Asked, Entry, Keyed, Made, Pending, Result, Store, StoreError};
 
 /// JSON exactly as the file has it, so that both files have the same bytes.
@@ -281,10 +282,10 @@ impl Store {
         let touched = budget.apply(&changes)?;
         budget.version = logged.version;
 
-        let sql = self.connection.savepoint()?;
+        let sql = Together::begin(&self.connection)?;
         write(&sql, logged, &changes)?;
         crate::write_all(&sql, &budget, &changes, &touched)?;
-        sql.commit()?;
+        sql.keep()?;
 
         self.take(Arc::new(budget), &changes);
         Ok(Applied {

@@ -182,8 +182,7 @@ impl Budgeted {
 fn facts(budget: &Budget) -> Snapshot {
     Snapshot {
         version: 0,
-        last_uses: vec![],
-        ..budget.snapshot()
+        ..budget.snapshot().facts()
     }
 }
 

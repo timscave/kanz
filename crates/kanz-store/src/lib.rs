@@ -7,12 +7,14 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use kanz_core::{Budget, Change, Entity, Id, Touched, Transaction};
 use rusqlite::Connection;
 
 use schema::Opening;
 use step::step_in_the_commit;
+use together::Together;
 
 mod check;
 mod connections;
@@ -21,6 +23,7 @@ mod formats;
 pub mod log;
 mod machine;
 mod numbers;
+mod place;
 mod queue;
 mod readable;
 mod records;
@@ -30,6 +33,7 @@ mod rules;
 mod schema;
 mod sending;
 mod step;
+mod together;
 mod undo;
 mod whole;
 
@@ -48,8 +52,10 @@ pub use machine::{
     coming_file, is_there, new_file, open_here, open_to_replace, remove_whole, take_the_place,
 };
 pub use numbers::{Numbers, REAL_NUMBERS_END};
+pub use place::{Found, Place};
+use place::{Log, What};
 pub use queue::{Did, QueueRow, Queued, RowState, Touch, Waiting, Why};
-pub use readable::{Written, can_be_read, written};
+pub use readable::can_be_read;
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use room::has_room;
 #[cfg(debug_assertions)]
@@ -68,6 +74,7 @@ pub use whole::{Logged, LoggedChange, LoggedRow, whole_after};
 pub struct Store {
     connection: Connection,
     path: PathBuf,
+    place: Arc<Place>,
     identity: String,
     replaced: i64,
     budget: Arc<Budget>,
@@ -76,20 +83,29 @@ pub struct Store {
     next_change: Option<Id>,
 }
 
+/// What was kept of a budget that was open while something happened to its file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    /// All of it is in this file.
+    pub whole: Option<PathBuf>,
+    /// The log that was beside the file. It may have changes that are in no other file.
+    pub log: Option<PathBuf>,
+}
+
 /// What [`Store::attempt`] goes back to when it is dropped before it is kept, after a panic too.
 struct Attempt<'a> {
     store: &'a mut Store,
     before: (Arc<Budget>, Id, Option<Id>),
-    kept: bool,
+    is_outermost: bool,
+    is_kept: bool,
 }
 
 impl Drop for Attempt<'_> {
     fn drop(&mut self) {
-        if self.kept {
+        if self.is_kept {
             return;
         }
-        // It fails when SQLite went back by itself, as on a full disk, and nothing is left to do.
-        let _ = (self.store.connection).execute_batch("ROLLBACK TO attempt; RELEASE attempt");
+        together::go_back(&self.store.connection, self.is_outermost);
         let (budget, next_id, next_change) = &self.before;
         self.store.budget = Arc::clone(budget);
         self.store.next_id = *next_id;
@@ -140,7 +156,9 @@ impl Store {
     }
 
     pub(crate) fn open_with(path: &Path, opening: Opening<'_>) -> Result<Self> {
-        let connection = schema::open_writer(path, opening)?;
+        let mut connection = schema::open_writer(path, opening)?;
+        let place = Arc::new(Place::of(path));
+        place.watches(&mut connection)?;
         let (identity, replaced) =
             connection.query_row("SELECT identity, replaced FROM budget", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
@@ -159,10 +177,14 @@ impl Store {
             |row| row.get(0),
         )?;
         schema::keep_the_log(&connection, false)?;
-        schema::empty_the_log(&connection, path)?;
+        if let Some(emptied) = place.puts_in(|| schema::empty_the_log(&connection, path)) {
+            emptied?;
+        }
+        place.has_its_log();
         Ok(Self {
             connection,
             path: path.to_owned(),
+            place,
             identity,
             replaced,
             budget,
@@ -176,6 +198,7 @@ impl Store {
         Ok(Self {
             connection: Connection::open_in_memory()?,
             path: PathBuf::new(),
+            place: Arc::new(Place::of(Path::new(""))),
             identity: String::new(),
             replaced: 0,
             budget: Arc::default(),
@@ -237,21 +260,177 @@ impl Store {
         )?)
     }
 
+    /// Whether the file is still the one that was opened.
+    pub fn place(&self) -> &Arc<Place> {
+        &self.place
+    }
+
     /// Leaves the file alone, with nothing beside it, and closes it.
     pub fn close(mut self) -> Result<()> {
+        if self.leave(&since_1970())?.is_some() {
+            return Ok(());
+        }
         let is_the_budget = self
             .path
             .file_name()
             .is_some_and(|name| name == BUDGET_FILE);
+        Place::watches_no_more(&mut self.connection)?;
+        // What is written from here on is no surprise.
+        self.has_let_go();
         step_in_the_commit(
             &mut self.connection,
             is_the_budget.then_some("in the middle of closing the budget"),
         )?;
         self.connection
             .pragma_update_and_check(None, "journal_mode", "delete", |_| Ok(()))?;
-        self.connection
+        std::mem::replace(&mut self.connection, Connection::open_in_memory()?)
             .close()
             .map_err(|(_, error)| StoreError::from(error))
+    }
+
+    /// Lets go of a file that has another budget by now, or none. Nothing is written there any more, and a log
+    /// that does not belong to the file goes away from it: see `Place::settles_the_log`.
+    ///
+    /// When the file has lost its name, what is open is all there is of it. It goes into `backups/`, and
+    /// that is what comes back.
+    ///
+    /// Nothing when the file has this very budget, also when somebody touched it or wrote the same into it.
+    /// The budget goes on then. When this fails it stays open, and can be asked again.
+    pub fn leave(&mut self, when: &str) -> Result<Option<Kept>> {
+        let found = self.place.look();
+        if found != Found::AsLeft {
+            schema::keep_the_log(&self.connection, true)?;
+        }
+        let (what, whole) = match found {
+            Found::AsLeft => return Ok(None),
+            Found::Written if self.place.has_lost_its_log() => {
+                let whole = self.place.at_rest(|| self.keeps_without_its_log(when));
+                (What::Other, whole.map(|(whole, _)| whole))
+            }
+            Found::Written => match self.goes_on() {
+                Ok(true) => return Ok(None),
+                Ok(false) => (What::Other, Ok(None)),
+                Err(error) => (What::Unknown, Err(error)),
+            },
+            Found::Gone | Found::Another => {
+                let whole = machine::keep_open(&self.connection, &self.path, when);
+                let what = match &whole {
+                    _ if self.place.is_where_it_was() => What::Same,
+                    Ok(_) => What::OtherAndKept,
+                    Err(_) => What::Other,
+                };
+                (what, whole.map(Some))
+            }
+        };
+        let log = self.place.whose_log();
+        let to = || machine::free_for_a_log(&self.path, when);
+        let moved = self.place.settles_the_log(what, log, to);
+        // A log that could not be moved is still beside the file, and whoever asks is told so.
+        let is_at = match &moved {
+            Ok(moved) => moved.clone(),
+            Err(_) => Some(self.place.log()),
+        };
+        let whole = match (whole, is_at.clone()) {
+            (Err(error), Some(log)) => return Err(StoreError::NotKept(Box::new(error), log)),
+            (whole, _) => whole?,
+        };
+        if whole.is_none() {
+            moved?;
+        }
+        // The file may only have another name now. Then it is whole there.
+        if whole.is_some() && log == Log::Ours {
+            let _ = schema::move_the_log(&self.connection);
+        }
+        self.has_let_go();
+        Ok(Some(Kept { whole, log: is_at }))
+    }
+
+    /// Nothing that happens to the file concerns this one any more.
+    fn has_let_go(&mut self) {
+        self.place = Arc::new(Place::of(Path::new("")));
+    }
+
+    /// Keeps all of a budget whose log was removed, when it can still be read from here. It cannot when
+    /// somebody wrote other pages into the file.
+    fn keeps_without_its_log(&self, when: &str) -> Result<Option<PathBuf>> {
+        // What was mapped may not be there any more.
+        self.connection.pragma_update(None, "mmap_size", 0)?;
+        let whole = match machine::keep_open(&self.connection, &self.path, when) {
+            Err(error) if error.is_damage() => return Ok(None),
+            whole => whole?,
+        };
+        if self.is_whole_in(&whole)? {
+            return Ok(Some(whole));
+        }
+        machine::remove(&whole)?;
+        Ok(None)
+    }
+
+    /// Opens the file again when it has this very budget, as a start does it. What the connection from before
+    /// remembers may be of a file with other pages.
+    fn goes_on(&mut self) -> Result<bool> {
+        let (is_the_same, now) = self.place.at_rest(|| self.is_in_the_file())?;
+        if !is_the_same {
+            return Ok(false);
+        }
+        let connection = self.place.opens_again(now, || {
+            let mut connection = schema::open_writer(&self.path, Opening::default())?;
+            schema::keep_the_log(&connection, false)?;
+            // The log is of the pages from before too.
+            schema::move_the_log(&connection)?;
+            match self.place.whose_log() {
+                Log::Empty => {}
+                _ => return Err(place::still_in_use()),
+            }
+            self.place.watches(&mut connection)?;
+            Ok(connection)
+        })?;
+        let mut before = std::mem::replace(&mut self.connection, connection);
+        // It is not the last one, so it writes nothing as it closes.
+        Place::watches_no_more(&mut before)?;
+        Ok(true)
+    }
+
+    /// Whether the file, with the log beside it, has this very budget and adds up: that is what the next
+    /// start finds. An error says nothing of what is in it. It changes neither of the two.
+    fn is_in_the_file(&self) -> Result<bool> {
+        // Kanz has no `-journal` while a budget is open. With another log it is another budget, and SQLite
+        // would take that one for the log it knows.
+        if schema::has_a_journal(&self.path)
+            || matches!(self.place.whose_log(), Log::Others | Log::Broken)
+        {
+            return Ok(false);
+        }
+        self.place.holds_the_log(|| {
+            Ok(schema::says_it_has_a_log(&self.path)? && self.is_whole_in(&self.path)?)
+        })
+    }
+
+    /// Whether a file has this very budget and adds up. It is read by a connection of its own: what this one
+    /// remembers says nothing of it.
+    fn is_whole_in(&self, path: &Path) -> Result<bool> {
+        match twice(|| self.says_the_same(path)) {
+            Err(error) if error.is_damage() => Ok(false),
+            said => said,
+        }
+    }
+
+    fn says_the_same(&self, path: &Path) -> Result<bool> {
+        let mut there = Self::nowhere()?;
+        there.connection = schema::open_to_compare(path)?;
+        let is_of_this = "SELECT identity = ?1 AND replaced = ?2 FROM budget";
+        let is_of_this =
+            there
+                .connection
+                .query_row(is_of_this, (&self.identity, self.replaced), |row| {
+                    row.get(0)
+                })?;
+        there.budget = Arc::new(Budget::from(records::load(&there.connection)?));
+        let mut differ = check::differences(&there.budget, &self.budget);
+        Ok(is_of_this
+            && schema::file_version(&there.connection)? == FILE_VERSION
+            && differ.next().is_none()
+            && there.check()?.problems.is_empty())
     }
 
     pub fn path(&self) -> &Path {
@@ -289,16 +468,16 @@ impl Store {
         run: impl FnOnce(&mut Self) -> Result<T, E>,
     ) -> Result<Result<T, E>> {
         let before = (self.budget(), self.next_id, self.next_change);
-        self.connection.execute_batch("SAVEPOINT attempt")?;
         let mut attempt = Attempt {
+            is_outermost: together::begin(&self.connection)?,
             store: self,
             before,
-            kept: false,
+            is_kept: false,
         };
         let done = run(attempt.store);
         if keep && done.is_ok() {
-            (attempt.store.connection).execute_batch("RELEASE attempt")?;
-            attempt.kept = true;
+            together::keep(&attempt.store.connection)?;
+            attempt.is_kept = true;
         }
         Ok(done)
     }
@@ -337,11 +516,11 @@ impl Store {
         let touched = budget.apply(&changes)?;
         budget.version = version;
 
-        let sql = self.connection.savepoint()?;
+        let sql = Together::begin(&self.connection)?;
         let change = log::write_entry(&sql, entry, act, version, self.next_change)?;
         log::write_application(&sql, version, change, ApplicationKind::Do, act, &changes)?;
         write_all(&sql, &budget, &changes, &touched)?;
-        sql.commit()?;
+        sql.keep()?;
 
         self.take(Arc::new(budget), &changes);
         self.next_change = self.next_change.map(|_| change + 1);
@@ -392,6 +571,21 @@ impl Store {
         }
         Ok(())
     }
+}
+
+impl Drop for Store {
+    /// SQLite would put its log into the file as it closes, whosever it is.
+    fn drop(&mut self) {
+        let _ = self.leave(&since_1970());
+    }
+}
+
+/// A name for what is kept, where nobody says what day it is.
+fn since_1970() -> String {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+        .to_string()
 }
 
 /// Copies a budget file, whole and consistent, while it is in use. Only its owner can read the copy.

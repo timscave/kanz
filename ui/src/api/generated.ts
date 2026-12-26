@@ -1159,12 +1159,14 @@ export interface Status {
   /** The newest first, revoked ones included. */
   readonly connections: readonly Connection[];
   readonly file: string;
-  /** Of the file's tables. 0 while the budget is not here yet. */
+  /** Of the file's tables. 0 while there is no budget. */
   readonly file_version: number;
   /** The latest change, in a sentence. */
   readonly last_change?: string | null;
   /** For the connected apps that are scripts. */
   readonly limits: LimitsView;
+  /** Why nothing can be asked of the budget, and what to do: it has still to come to this computer, or another file took its place. Nothing while all is well. */
+  readonly no_budget?: WhyNoBudget | null;
   /** Of Kanz. */
   readonly version: string;
 }
@@ -1337,6 +1339,12 @@ export interface WhatIf {
   readonly plan: LoanPlan;
   /** "1 417.95 less interest, at 1 950.00 a month". */
   readonly text: string;
+}
+
+/** The refusal that whoever needs the budget gets now. */
+export interface WhyNoBudget {
+  readonly message: string;
+  readonly next?: string | null;
 }
 
 /** What a write did to the balances. */

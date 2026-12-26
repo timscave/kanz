@@ -213,9 +213,13 @@ impl Api {
         self.state.following();
         let days = tokio::spawn(events::days(self.state.clone()));
         let heard = tokio::spawn(sync::hears_of_another(self.state.clone()));
+        let looks = tokio::spawn(events::looks_at_the_file(self.state.clone()));
+        let state = self.state.clone();
         let served = self.answer(listener, until).await;
         days.abort();
         heard.abort();
+        looks.abort();
+        events::looks_once(&state).await;
         served
     }
 

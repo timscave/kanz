@@ -76,6 +76,9 @@ frame that names no change because the write before it had no answer.
 A write says with `Kanz-Opened` which file its form was opened on. The server may have changed to
 another one (R49 to R53 in [Syncing](sync.md)):
 
+- **No budget.** The server is there and answers `no_budget`: the budget of a copy has still to come, or
+  somebody put another file in its place. `NoBudget` takes the place of the whole app then, with the words
+  of the server, at the first load and later. The store goes on asking for the snapshot.
 - **Another file of the same history.** The page loads the budget again and goes on. An answer of the
   file before, or of one that is not loaded yet, ends its write, and its version and patch are left
   out: the budget that is loaded has the change.

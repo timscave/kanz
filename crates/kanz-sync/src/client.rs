@@ -139,7 +139,8 @@ fn trouble(status: StatusCode, body: &[u8]) -> Trouble {
 }
 
 /// What a refusal of a change is (R17). What has to do with the connection, such as another budget or a
-/// machine that is busy, is no refusal: nothing was done, and hello says what it is.
+/// machine that is busy, is no refusal, and hello says what it is. The change is sent again with its key: a
+/// main server whose budget went may have made it.
 fn reply(status: StatusCode, body: &[u8]) -> Result<Reply, Trouble> {
     if status == StatusCode::PAYLOAD_TOO_LARGE {
         // Whoever says so says it every time, and it would hold up every other change.

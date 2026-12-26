@@ -650,8 +650,9 @@ them either.
   "queued": 2, "sending": { "number": 2, "of": 3 }, "conflicts": 1 }
 ```
 
-`event: sync` on `/v1/events` has the same body, each time something in it changes. It has no `id`.
-`sync_now` answers with it too, once the try it started is over or after 10 seconds.
+`event: sync` on `/v1/events` has the same body, each time something in it changes. It has no `id`. A
+stream begins with it on a copy, on a main server that was replaced, and on one that has conflicts from when
+it was a copy. `sync_now` answers with it too, once the try it started is over or after 10 seconds.
 
 Right after the start of a server nobody knows how it is. `get_sync` waits for the end of the first try
 then, up to 4 seconds. After that it never waits: while a copy tries again it says `offline`.
@@ -681,27 +682,38 @@ it, since it is not sent.
 ### `list_conflicts`
 
 ```json
-{ "version": 849, "conflicts": [
-  { "conflict": 12, "why": "changed",
+{ "version": 670, "conflicts": [
+  { "conflict": 12, "why": "changed", "short": "Changed twice",
     "message": "The same thing was changed twice.",
     "next": "Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it.",
-    "mine": { "operation": "edit_transaction", "input": {"transaction": 512, "amount": 48},
-              "did": "Changed the amount to 48.00 for Pharmacy",
+    "mine": { "operation": "edit_transaction", "input": {"transaction": 468, "amount": 48},
+              "did": "Changed −48.00 for Pharmacie du centre in Pharmacy, it was −95.00",
               "when": {"at": 1797325918, "text": "today at 09:11"},
               "here": true,
-              "leaves": "Leaves 300.00 in Health." },
-    "theirs": [ { "change": 846, "did": "Changed the amount to 45.00 for Pharmacy",
-                  "when": {"at": 1797325800, "text": "today at 09:10"} } ],
-    "theirs_leaves": "Leaves 303.00 in Health.",
-    "with": [ { "conflict": 13, "did": "Deleted −48.00 for Pharmacy in Health",
+              "leaves": "Leaves 150.00 in Pharmacy." },
+    "theirs": [ { "change": 669,
+                  "did": "Changed −45.00 for Pharmacie du centre in Pharmacy, it was −95.00",
+                  "when": {"at": 1797325800, "text": "today at 09:10"},
+                  "here": false } ],
+    "theirs_leaves": "Leaves 105.00 in Pharmacy.",
+    "with": [ { "conflict": 13, "did": "Deleted −48.00 for Pharmacie du centre in Pharmacy",
                 "when": {"at": 1797325930, "text": "today at 09:12"},
                 "why": null, "also_needs": [],
                 "then": "It is made with mine, and dropped with theirs." } ],
     "choices": ["mine", "theirs"], "cannot_keep": null } ] }
 ```
 
-The newest of `mine` is first, as in History. `version` is the one of `kanz.db` the list was made at.
-Every sentence is in [`../plan.md`](../plan.md#the-words-of-syncing).
+The newest of `mine` is first, as in History. `short` is the few words for the line in a list. Every
+sentence is in [`../plan.md`](../plan.md#the-words-of-syncing).
+
+**The list is about the budget as it is shown,** since that is what a person has in front of them. On a copy
+it is `kanz.db` with all that is queued. What would come of a choice is tried there, in a transaction that is
+thrown away. `version` is the version of that budget, and `settle_conflict` takes it as `based_on`. It is a
+temporary one while an `offline.db` is served, like every other version then (R22).
+
+What is sent is compared on `kanz.db` alone (R25). So a change that nothing is in the way of in this list
+can be set aside again when it is sent: somebody was quicker, or a queued change that it was kept on top of
+does not fit any more.
 
 | `why` | What happened |
 |---|---|
@@ -711,20 +723,29 @@ Every sentence is in [`../plan.md`](../plan.md#the-words-of-syncing).
 | `unreadable` | It cannot be sent as it is: it could not be brought to the data format of this version, it names a record whose number means nothing any more, or its input is gone |
 
 **`theirs` is worked out in one way for every `why`:** the changes after the `based_on` of the row
-that touched something it rests on (R24, R25), and for a refusal also those that it names. It is
-empty when there are none, and always for `unreadable`. A row that is `only_here` has it too. Its
-`based_on` is the last version with the same stamp, or an earlier one that it had (R44), and the
-history that was downloaded has every change after that one with its rows. So the server knows what the other side did to the same
-record since both had the same budget, and Keep mine never replaces it without a word. For such a
-row only that is left out which this machine had made before the change itself.
+that touched something it rests on, without those that were in front of its maker (R24, R25). For a
+refusal there are also those that it names, and for a name that is taken the one that gave it, or that
+put the category into the group. The oldest is first. A change is there once, with what was done with it
+last: "Undone: …". `theirs` is empty when there are none, and always for `unreadable`.
 
-**`choices` depends on the change alone.** It is planned on `kanz.db` as it is now, without those
-under `with`. `mine` is left out in three cases:
+It can have changes of this computer, those that wait for the main server too. `here` is true for them, and
+`change` is null when one has no number yet. The words of a client have to fit that: theirs is what the budget
+has now, whoever made it.
+
+A row that is `only_here` has `theirs` too. Its `based_on` is the last version with the same stamp, or an
+earlier one that it had (R44), and the history that was downloaded has every change after that one with its
+rows. So the server knows what the other side did to the same record since both had the same budget, and
+Keep mine never replaces it without a word.
+
+**`choices` depends on the change alone.** It is planned without those under `with`. `mine` is left out in
+three cases:
 
 - The plan is refused, whatever `why` is: what was edited here may be deleted there. `message` and
   `next` are then about this refusal, in the place of the sentences of `why`. `nothing_to_do` does
-  not count, since such a change is taken (R27).
-- `why` is `unreadable`.
+  not count, since such a change is taken (R27). Neither does the name of a new group or category that
+  counts as the one that has it (R28).
+- `why` is `unreadable`. One that can be read after all, by a later version or since its numbers mean
+  something again, is `refused` in the list and can be kept.
 - This machine is a main server that was replaced (R41). It can still list its conflicts, and
   `theirs` works. `mine` is there again once the machine is connected.
 
@@ -764,25 +785,40 @@ the notice and its Undo:
 
 | `keep` | What |
 |---|---|
-| `mine` | It goes to the end of the queue, with all that waits for it, directly or not, in the order they had. It is queued with the version of `kanz.db` now as `based_on`, and so is each of them that waited for nothing else and has no reason of its own. The others stay conflicts |
+| `mine` | It goes to the end of the queue, with all that waits for it, directly or not, in the order they had. It is compared from now on with what comes after the version of `kanz.db` that the person chose at. Each that waited for nothing else and has no reason of its own is queued with it. The others stay conflicts |
 | `theirs` | It is dropped, with all that waits for it |
 
 It goes to the end because it is what the person decided last (R29). When `mine` is refused again,
 the answer is the refusal, and it stays in the list with that reason.
 
+**The choice is about this change alone.** What is queued with it is still compared from where it was: it can
+replace something else that others changed, and nobody was asked about that. What `mine` itself was put over
+is no reason to ask again (R25).
+
+**One that waits for another is not kept before it.** `mine` is refused then, and names the change to keep
+first: the first in the order of the queue, and how many more there are. `theirs` works on it, and drops it
+with what waits for it.
+
 **Nobody keeps mine over something they did not see.** `based_on` is the `version` of the list, and
 the app always sends it. When `theirs` has a change after that version, `mine` is refused with
 `stale`, and nothing is settled. A dropped change is then back in the list, so that it can be looked
-at again. Without `based_on` it is not compared.
+at again. Without `based_on` it is not compared. The version of an `offline.db` that is gone stands for the
+one of `kanz.db` that it was made from (R22). So somebody may have to look twice, and nothing is kept unseen.
+A choice for another history is refused like any other write (R49).
 
-When there is nothing left to do (R27), `mine` is saved without a version. `changes` is empty, `did`
-says that the budget has it already, and the notice has no Undo.
+**On a copy that reaches its main server the answer waits for it,** 10 seconds at most, and has the numbers of
+that one. After that, and without a connection, `queued` is true. `changes` then has the numbers that the
+changes have here, which `undo` takes. A main server has made them before it answers.
+
+When there is nothing left to do (R27), `mine` is saved without a version, and `did` says that the budget
+has it already. What waited for it is made all the same. When `changes` is empty the notice has no Undo.
 
 **A dropped change can still be kept.** `mine` works on its number for as long as it has its input,
-and takes along what was dropped with it. One that waits for another is kept after that one. So
-`theirs` can be taken back at any time, and the notice after it offers that. `theirs` on a change
-that is dropped already does nothing. Either choice on a change that is saved already is `refused`:
-it was kept before, or came with the log. The answer to `theirs` counts what was dropped:
+and takes along what was dropped with it, and nothing that a person dropped by itself. One that waits for
+another is kept after that one. So `theirs` can be taken back at any time, and the notice after it offers
+that. `theirs` on a change that is dropped already does nothing, and says so. Either choice on a change that
+is in the budget is refused: it was kept before, or came with the log. The answer to `theirs` counts what
+was dropped:
 
 ```json
 { "did": "Kept theirs. 2 changes were left out.", "changes": [], "queued": false, "conflicts": 0 }
@@ -838,12 +874,17 @@ finds what only it has.
   | A row with a `version` that `kanz.db` has not reached, as when somebody put an older file there | It waits for the log like one that is `sent`. Without a connection the answer is the first one, with `queued` |
   | A row with a `version`, and a copy that has everything has not got the change | A backup that was restored took it away, or a join with `replace` did. It is refused with "The budget that is here now does not have it", and `next` says to make it again with another key |
   | `saved` without a version | `nothing_to_do` |
-  | `conflict`, or `dropped` without a version | The refusal in `problem`. `next` names the conflict |
+  | `conflict`, with a reason of its own | That reason as a refusal: the one of the main server, or that the same thing was changed twice. `next` has the number under which it is in the list |
+  | `conflict`, and it only waits | A refusal that names the change to choose for first, with its number |
+  | `dropped` without a version | A refusal that says that theirs was kept. `next` says how to keep mine after all |
   | Nowhere | It is a new change |
 
   A retry can come while its first try waits for its turn, and has no row yet. When that one gets its row,
   all who wait with the same key get what it gets, at the same time. And before anybody is refused, the key
   is looked for once more: nobody is told that nothing was changed when the change is in the queue.
+
+  What another machine sends is no retry of a change here, also when it has the key of one that is in the list:
+  a person kept it there. A main server makes it, and the row is over (R14).
 
   The same key with another `request` is `key_reused`, as ever. A key from before `0004` has no name
   and is looked for as it was given. A change that a restored backup took away is in no `kanz.db`:
@@ -913,24 +954,43 @@ finds what only it has.
 
 ### Conflicts
 
-- **R23. What adds never conflicts.** Each record that a change touches is added to or replaced:
-  - it **adds** when it makes an account, a group, a category or a transaction, and when it changes
-    an assigned amount by a difference. That is every change to an assigned amount but `assign` with
-    `amount` or `like`;
+- **R23. What adds never conflicts.** A change makes each thing that it touches, or adds to it, or
+  replaces it:
+  - it **makes** an account, a group, a category or a transaction that was not there;
+  - it **adds** when it changes an assigned amount by a difference. That is every change to an assigned
+    amount but `assign` with `amount` or `like`. A record that undo or redo brings back is added too: it
+    has the number that it had, and nobody else can have made it;
   - it **replaces** in every other case. A target, the terms of a loan, a note and the settings are
     replaced also when there was none before, because two machines can each make the first one.
-- **R24. What a change rests on:** the records it replaced when it was made, and those it would
-  replace now. Both, because they can differ. Three transactions were put in one category here and
+
+  Only what a change replaces can be in conflict. The transactions of an account count as one thing beside
+  each of them: a transaction that comes, goes or is changed adds to it, and `reconcile` with `adjust`
+  replaces it.
+- **R24. What a change rests on:** what it replaced when it was made, and what it would replace now. Both,
+  because they can differ. Three transactions were put in one category here and
   someone split one of them there: the change would now leave that one out, and nobody would know.
   For `reconcile` with `adjust` it is also every transaction of the account, because the adjustment
   is worked out from them. Interest that the budget added later is not in it (R32).
 - **R25. The comparison.** Before a queued change is sent it is planned on `kanz.db` as it is now.
-  It is in conflict when a change after its `based_on` touched something it rests on. Two kinds are
-  left out: what the budget does by itself, and what this machine sent. It sent a change when the
-  key has a row here that is `sent` or `saved`. The name in the key does not count.
-  For a row that was set aside and is released by the log, nothing of this machine is left out. Its
-  maker has not seen what was done here since. `why` of such a row stays `waits` until the row is
-  over, so this holds after a restart too, and `mine` empties it.
+  It is in conflict when a change after its `based_on` touched something it rests on. What the budget does
+  by itself is left out. So is what **was in front of whoever made it**, which is all that this machine had
+  in its budget by then.
+  - Two numbers in `queue` say what that was. `seen` is the place of whoever made the change, or kept it
+    last. `until` is the last place that was given while a change was still in the budget here. Another
+    change of this machine was in front of them when its place is before their `seen`, or when it is the
+    older of the two and their `seen` is not after its `until`. What became of it otherwise says nothing
+    about that. It may even be `dropped`, since another machine sent it first.
+  - So one that waited for another, and that the log releases, is in conflict with what was done here in the
+    meantime too. Its maker had not seen it.
+  - Both numbers are right after a restart, after an update that brings the queue to another format, and
+    whenever `offline.db` is made again. **Whoever takes a change out of the budget here sets `until`,** and
+    one that comes into it again gets a new place. After another history they mean nothing, and such a row
+    is not compared (R44).
+  - **An earlier change covers what it was put over.** When a change of this machine replaced the same thing,
+    was in front of the maker, and is in the budget, then all that was done to that thing before it is known
+    too: somebody chose it over the others, and this one was made on top of it. That goes for one that is
+    queued or only waits. One with a reason of its own shows everything since its `based_on`, because
+    `mine` would replace all of it. What another machine sent covers nothing.
 - **R26. The main server compares one number.** A copy sends every change with the version it was
   compared at as `based_on`. For a device the main server refuses with `stale` when its own version
   is another one, whatever changed. That is no conflict: it is compared again (R25) as soon as
@@ -947,30 +1007,41 @@ finds what only it has.
   `set_category` when the transactions that are left are split.
 - **R28.** A new group or category made with `manage_setup` counts as the one to which someone else
   gave the same name after `based_on`, a category only in the same group. It is `saved` without a
-  version, and its temporary number becomes that one's. The changes that use this number get 0 as
-  `based_on`, and a form that still has it is compared from the beginning too. Whoever made them has
-  not seen what was done to the other one, which may be older and was only renamed since. So setting
-  an amount there is a conflict when the other machine set one, and adding to it is not.
+  version, and its temporary number becomes that one's. It is seen when the change is compared: as
+  `offline.db` is made again, before it is sent, and after `mine`. A caller who waits is told that the name
+  is taken, as on one machine.
+  - **What is about that group or category** is compared from the beginning, in every change that uses the
+    number and in a form that still has it. Whoever made them has not seen what was done to the other one,
+    which may be older and was only renamed since. So setting an amount there is a conflict when the other
+    machine set one, and adding to it is not.
+  - **All else** in such a change is compared from its `based_on`, as ever. A transaction that was put into
+    the new category was in front of the person, whichever category that turns out to be.
+  - `since` in `numbers` is the version from which the number stands for the other one. Whoever made or kept
+    a change at that version or a later one knew that one, and nothing of it is compared from the beginning.
 - **R29. What depends on it waits with it.** When a change is set aside, these later ones wait for
   it:
   - each that uses a number it made, or that undoes or redoes it. This goes for one that is a
     conflict already or was dropped too, since it could not be kept alone;
-  - each that is `queued` or `sent` where one of the two rests on a record that the other touches;
+  - each that is `queued` or `sent`, or only waits, where one of the two rests on something that the other
+    touches;
   - what depends on those.
 
   The same goes for a change that is made later on an `offline.db` which still shows the one that
   was set aside. One row can wait for several, one that is a conflict already keeps its own reason,
-  and one that was dropped stays dropped. The others are sent.
+  and one that was dropped stays dropped. The others are sent. It makes no difference which of several was
+  set aside first.
 
   **What is released goes to the end of the queue,** with all that waits for it, directly or not, in
-  the order they had. It goes for `mine` and for what the log releases. The changes that were made
-  in the meantime were made on a budget without it, so it comes after them.
+  the order they had. It goes for `mine`, for what the log releases, and for what waited for a group or
+  category that counts as another one (R28). The changes that were made
+  in the meantime were made on a budget without it, so it comes after them. An `offline.db` that is served is
+  made again then, also while the queue is sent.
 - **R30.** A change that is set aside is in no budget once `offline.db` is left or made again. It
   stays in the list, through restarts and updates, until a person settles it or the log brings it.
 - **R31.** While the caller of a new change waits for the main server, a refusal goes to that caller
   and the row is removed. A row that was in the list and is refused again after `mine` goes back to
-  the list. Without a caller it is set aside. A caller waits only for a change that was made on
-  `kanz.db`.
+  the list, and whoever chose gets the refusal. Without a caller it is set aside. A caller waits only for a
+  change that was made on `kanz.db`.
 
 ### Interest, limits and dry runs
 
@@ -998,7 +1069,8 @@ finds what only it has.
   and it goes with the file. Nothing in the queue can point to it: to edit it, delete it or put it
   in another category is refused, and the sentence says to do it when this machine is up to date.
 - **R34. Limits are checked where the assistant runs,** before the change is queued, with the
-  changes its connection made in the last hour by `made_at`. The main server has none for a device.
+  changes its connection made in the last hour by `made_at`. The main server has none for a device. Settling a
+  conflict is held to none: the change was held to those of whoever made it.
 - **R35.** A dry run is answered by the copy and queues nothing. So is every read.
 
 ### Two versions of Kanz
@@ -1072,10 +1144,16 @@ finds what only it has.
   `based_on` becomes that version when it was later. A pair in `numbers` that pointed to one of them
   is undone, and made again when the history has its key. `history` becomes another text. All of it
   is in the transaction of R4, and the pairs are looked at again at each start.
+  - What names nothing from after that version stays queued, and is compared like every other. What does is a
+    conflict with `unreadable` (R21). It says what the person did, so that they can make it again, and
+    `mine` is not among its choices.
+  - **Until [#126](https://github.com/timscave/kanz/issues/126)** nobody looks for that version. Every row
+    that still has its input becomes a conflict with `unreadable`, whatever it names, and one that was
+    dropped stays dropped. `connect_main` says how many changes that are before the budget is replaced.
 - **R45.** A restored backup takes the later changes away on that machine. A row that was `saved`
   and whose key the backup does not have becomes `dropped` in the same transaction, without a
-  version and with that as its `problem`, so nothing undoes a backup by itself. What waits there
-  stays. The copies that are further offer the rest when they connect again. A backup without an
+  version and with that as its `problem`, so nothing undoes a backup by itself. It is taken out of the
+  budget here, so its `until` is set (R25). What waits there stays. The copies that are further offer the rest when they connect again. A backup without an
   identity, from before `0004`, takes the one in `queue.db` when its first version has the same
   stamp as that of the budget here. When the budget here is lost or cannot be read, there is nothing
   to compare, and it takes it too. One of another budget is refused on a machine that has a budget. A budget that was not started counts as none, as in joining.
@@ -1409,8 +1487,16 @@ Each was walked through the table above.
   both. Setting it to 300 on one and 450 on the other is a conflict. Setting it on one and adding on
   the other is a conflict when the one that sets is sent last, and otherwise both stand.
 - **A change of its own in between.** Two edits of one transaction, both queued, do not conflict
-  with each other: the second is compared with the changes of others only (R25). When the first is
-  set aside, the second waits with it (R29).
+  with each other: whoever made the second had the first in front of them (R25). When the first is
+  set aside, the second waits with it (R29). When `mine` puts the first over the change of somebody else,
+  nobody is asked about that change again for the second.
+- **Two changes of this machine that never saw each other.** The first waits for something that was set aside,
+  and the second changes the same record without it. When the first is released it is compared with the
+  second, as with the change of somebody else (R25). It is the same the other way round when another machine
+  sends the first one. After `mine` nobody is asked: the second was in `theirs`, and the person chose over it.
+- **A choice right before a crash.** Each choice is one transaction in `queue.db`. After it the change is
+  queued or dropped, and the next start sends it like any other. Whoever asks again is told that there is no
+  such conflict any more.
 - **One change waits for two.** A transaction was made here, and so was a category, and a third
   change puts the one in the other. Both are set aside. The person keeps the category: the third
   change stays in the list, since the transaction is not there yet. Then they keep the transaction,
@@ -1427,7 +1513,8 @@ Each was walked through the table above.
 - **A backup is restored on the main server.** The count goes up. A copy that is no further than the
   backup goes on. One that is further needs attention with `replaced`, also when the file was put
   back by hand and the count is the same, since its last stamp is not there. Connecting again puts
-  the changes that only it has in the list of conflicts. What was queued stays queued.
+  the changes that only it has in the list of conflicts. What was queued stays queued as long as it names
+  nothing that was made after the backup. The rest is in the list too, and has to be made again by hand (R44).
 - **An old main server comes back.** The new one keeps its address and tells it, so it stops (R41).
   Its copies hear of it from its hello, where `current` is false. When it joins, what only it has
   becomes conflicts, and what a copy had sent to it without an answer is known by its key.
@@ -1492,9 +1579,12 @@ machines would have one name.
      `needs_choice` all the same. The message says so in the place of the accounts and changes. There is
      no budget to make the changes in, so `next` says to get it from its own main server again first.
      With `replace` it goes on, and the queue is kept also when there is no budget file to keep.
-   - **The same budget:** nothing to ask either, since nothing is lost. The list of conflicts comes with
-     [#126](https://github.com/timscave/kanz/issues/126). Until then a budget with changes that the main
-     server does not have is refused with `needs_choice` too, and is kept in `backups/` with `replace`.
+   - **The same budget:** nothing to ask either, since nothing is lost: what only it has comes into the
+     list of conflicts with [#126](https://github.com/timscave/kanz/issues/126). Until then a budget with
+     changes that the main server does not have is refused with `needs_choice` too, and is kept in
+     `backups/` with `replace`. The message says how many changes are queued, that these are set aside then,
+     and that they stay in the list (R44). When the file here is lost there is nothing to keep, so nothing is
+     asked: they are set aside, and the answer has their number in `conflicts`.
 3. The file is downloaded beside `kanz.db`, and checked. When hello said `known` and
    `kanz.db` can be read, this is not needed: one transaction in `queue.db` writes the address, the
    token, the count, and the last version of `kanz.db` with its stamp, and the machine is a copy.
@@ -1581,6 +1671,15 @@ their queues.
   `exact.rs` holds R18 for every operation, and that each one does the same on an `offline.db` as online.
   `lifecycles/later.rs` makes random changes on a copy, starts it again at any moment and sends them: the main
   server has the same budget as if they had been made there.
+- `conflicts.rs` in that folder has the pairs of changes that can meet, and what waits for what (R23 to R29).
+  `settle.rs` has the list, what it says of each choice, and that both choices leave what was said.
+  `crates/kanz-store/tests/conflicts.rs` sets the same changes aside in two random orders, and ends with the
+  same rows.
+- `follow/conflicts.rs` has two servers that changed the same thing while they were apart: the person is asked,
+  chooses while the main server is there or away, starts the computer again, and loses the connection in the
+  middle of the queue. It has a main server with conflicts from when it was a copy too. In
+  `crates/kanz/tests/alone.rs` an assistant and the command line settle them, with a server on that computer
+  and without.
 - `crates/kanz-commands/tests/formats.rs` has a made-up format, and opens the queue of every release:
   `tests/files/queue-X.Y.Z.sql`, which `scripts/release.sh` writes. `follow/formats.rs` has a relay that
   says another format in hello, in both directions, and a copy that works on meanwhile.

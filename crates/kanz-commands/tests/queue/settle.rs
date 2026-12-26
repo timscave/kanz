@@ -63,6 +63,13 @@ impl Two {
     fn keeps_theirs(&self, conflict: Id) -> Settled {
         self.settles(conflict, Keep::Theirs, None).unwrap()
     }
+
+    /// What there is in a category of the budget that is shown, in the words of the list.
+    fn left_in(&self, category: &str) -> Option<String> {
+        let found = self.makes("get_category", json!({"category": category}));
+        let left = found["category"]["available"]["text"].as_str()?;
+        Some(format!("Leaves {left} in {category}."))
+    }
 }
 
 fn did(theirs: &[Theirs]) -> Vec<&str> {
@@ -138,6 +145,10 @@ fn both_sides_are_in_the_list_in_words() {
 
     // Nothing of that was done.
     assert_eq!((two.is(edit), two.is(gone)), (CHANGED, WAITS));
+    // Each choice leaves what was said of it.
+    two.keeps_theirs(edit);
+    two.away_again();
+    assert_eq!(two.left_in("Outings"), only.theirs_leaves);
     let settled = two.keeps_mine(edit);
     assert_eq!(
         settled.did,
@@ -147,6 +158,7 @@ fn both_sides_are_in_the_list_in_words() {
     assert_eq!((settled.queued, settled.conflicts), (false, 0));
     assert_eq!((two.is(edit), two.is(gone)), (SAVED, SAVED));
     two.back();
+    assert_eq!(two.left_in("Outings"), mine.leaves);
     two.are_the_same();
     let last = |change: &Id| two.there("undo", json!({"change": change}));
     settled.changes.iter().rev().for_each(|change| {

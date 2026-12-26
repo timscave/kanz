@@ -142,7 +142,7 @@ fn a_person_is_asked_and_the_main_server_has_what_they_keep() {
 /// there with the rest.
 #[test]
 fn a_choice_is_made_while_the_main_server_is_away() {
-    let (main, copy, relay, conflict) = changed_twice();
+    let (main, mut copy, relay, conflict) = changed_twice();
     goes_away(&copy, &relay);
     queues(&copy, "POST", ASSIGN, &with_key(1, "before"));
     let (version, all) = conflicts(&copy);
@@ -162,6 +162,13 @@ fn a_choice_is_made_while_the_main_server_is_away() {
         "{sync}"
     );
     queues(&copy, "POST", ASSIGN, &with_key(1, "after"));
+
+    // It was chosen for good, whatever happens before it is sent.
+    copy.stop();
+    copy.start();
+    assert_eq!((cost(&main), cost(&copy)), (45, 48));
+    let again = settles(&copy, &conflict, &mine);
+    assert_eq!((again.0, refusal(&again).0), (404, "not_found"));
 
     is_in_sync(&main, &copy, &relay);
     assert_eq!(cost(&main), 48);

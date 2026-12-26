@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use kanz_core::{Change, Counts, Date, Entity, Id};
 use kanz_ops::Code;
-use kanz_store::{ApplicationKind, Logged, LoggedRow, REAL_NUMBERS_END, Touch};
+use kanz_store::{ApplicationKind, Logged, LoggedRow, REAL_NUMBERS_END};
 use serde_json::Value;
 
 use crate::judge::Why;
@@ -299,7 +299,6 @@ type Record = (Entity, Id, String);
 
 pub fn record(row: &LoggedRow) -> Record {
     let change = row.change().unwrap();
-    let touch = Touch::of(&change, false);
     // The category and the month of an assigned amount are not said by themselves.
     let which = match row.entity {
         Entity::Assignment => {
@@ -309,7 +308,7 @@ pub fn record(row: &LoggedRow) -> Record {
         }
         _ => String::new(),
     };
-    (row.entity, touch.record, which)
+    (row.entity, change.id(), which)
 }
 
 /// The records that an application replaced (R23). An undo puts an assigned amount back by its

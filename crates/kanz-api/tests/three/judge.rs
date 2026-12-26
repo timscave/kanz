@@ -27,8 +27,10 @@ pub enum Why {
     /// Somebody else changed what it replaces (R24).
     Changed,
     Refused,
+    /// It needs another one that is not made (R29).
+    Waits,
     /// The history that it was made for was replaced, so its numbers mean nothing any more (R44). Or what it is
-    /// about was made by a change that is not going to be made, until #122.
+    /// about was made by a change that a person dropped.
     Unreadable,
 }
 
@@ -39,6 +41,7 @@ impl Why {
             None => Self::NothingToDo,
             Some("changed") => Self::Changed,
             Some("refused") => Self::Refused,
+            Some("waits") => Self::Waits,
             Some(_) => Self::Unreadable,
         }
     }
@@ -170,6 +173,8 @@ pub struct Ended {
     numbers: BTreeMap<Id, Id>,
     /// Whether it is about something that is in no budget and that nothing in the queue is going to make.
     is_about_nothing: bool,
+    /// Those that it waits for and does not need, as far as somebody else can see.
+    waits_for_nothing: Vec<i64>,
     budget: tempfile::TempDir,
 }
 
@@ -229,6 +234,56 @@ fn with_the_numbers(value: &mut Value, numbers: &BTreeMap<Id, Id>) {
     }
 }
 
+/// Those of the changes that one waits for which are to be made themselves, or which it has nothing to do with:
+/// it uses no number that they made, and neither of the two replaces what the other one touches (R29).
+fn waits_for_nothing(queue: &Connection, id: i64) -> Vec<i64> {
+    let row = |id: i64| -> (String, String, Value, Vec<Vec<Value>>, String) {
+        let says = "SELECT key, state, coalesce(input, 'null'), touches, waits_for FROM queue WHERE id = ?1";
+        queue
+            .query_row(says, [id], |row| {
+                let (input, touches): (String, String) = (row.get(2)?, row.get(3)?);
+                let read = (serde_json::from_str(&input), serde_json::from_str(&touches));
+                let (input, touches) = (read.0.unwrap(), read.1.unwrap());
+                Ok((row.get(0)?, row.get(1)?, input, touches, row.get(4)?))
+            })
+            .unwrap()
+    };
+    let made_by = |number: &Id, key: &String| {
+        let says = "SELECT 1 FROM numbers WHERE temporary = ?1 AND key = ?2";
+        let mut made = queue.prepare(says).unwrap();
+        made.exists(rusqlite::params![number, key]).unwrap()
+    };
+    // A record is known by its real number to one change and by its temporary one to another.
+    let real = |touch: &Vec<Value>| {
+        let mut touch = Value::Array(touch.clone());
+        let mut numbers = BTreeMap::new();
+        for number in temporary(&touch) {
+            let says = "SELECT real FROM numbers WHERE temporary = ?1";
+            let real: Option<Id> = queue.query_row(says, [number], |row| row.get(0)).unwrap();
+            numbers.extend(real.map(|real| (number, real)));
+        }
+        with_the_numbers(&mut touch, &numbers);
+        let touch = touch.as_array().unwrap().clone();
+        (named(&touch), touch.last() == Some(&json!("replaces")))
+    };
+    let (_, _, input, touches, waits_for) = row(id);
+    let (uses, touches): (_, Vec<_>) = (temporary(&input), touches.iter().map(real).collect());
+    let waits_for: Vec<i64> = serde_json::from_str(&waits_for).unwrap();
+    let needs = |other: &i64| {
+        let (key, state, _, others, _) = row(*other);
+        let others: Vec<_> = others.iter().map(real).collect();
+        let is_one = |one: &(String, bool)| {
+            let mut same = others.iter().filter(|other| other.0 == one.0);
+            same.any(|other| other.1 || one.1)
+        };
+        let is_needed = uses.iter().any(|number| made_by(number, &key));
+        ["conflict", "dropped"].contains(&&*state) && (is_needed || touches.iter().any(is_one))
+    };
+    let mut nothing = waits_for;
+    nothing.retain(|other| !needs(other));
+    nothing
+}
+
 /// The temporary numbers in a value.
 fn temporary(value: &Value) -> Vec<Id> {
     match value {
@@ -278,6 +333,10 @@ impl Ended {
                     is_at_another_version: false,
                     numbers: BTreeMap::new(),
                     is_about_nothing: false,
+                    waits_for_nothing: match why {
+                        Why::Waits => waits_for_nothing(&sql, id),
+                        _ => Vec::new(),
+                    },
                     budget: folder(),
                 },
                 touches,
@@ -347,6 +406,7 @@ impl Ended {
             is_at_another_version: before != based_on,
             numbers: BTreeMap::new(),
             is_about_nothing: false,
+            waits_for_nothing: Vec::new(),
             budget: copied(&from.join("kanz.db")),
         })
     }
@@ -372,6 +432,7 @@ impl Ended {
             is_at_another_version: false,
             numbers: numbers(&to, &queue),
             is_about_nothing: false,
+            waits_for_nothing: Vec::new(),
             budget,
         })
     }
@@ -506,6 +567,11 @@ impl Ended {
                 let done = self.would(asked).ok()?;
                 Some(format!("was refused, and could be done: {}", done["did"]))
             }
+            Why::Waits if self.waits_for_nothing.is_empty() => None,
+            Why::Waits => Some(format!(
+                "waits for {:?}, and does not need them",
+                self.waits_for_nothing
+            )),
             Why::Unreadable if self.is_about_nothing => None,
             Why::Unreadable => Some("cannot be read".to_owned()),
         }

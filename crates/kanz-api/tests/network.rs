@@ -78,6 +78,9 @@ const TABLE: &[(&str, &str)] = &[
     ("PUT /v1/sync/main", TWO),
     ("POST /v1/sync/now", TWO),
     ("GET /v1/sync", HERE),
+    // A script may see what was set aside. The choice is for the owner and the assistant.
+    ("GET /v1/sync/conflicts", HERE),
+    ("POST /v1/sync/conflicts/{conflict}", TWO),
     ("POST /v1/admin/assistant", OWNER),
     ("POST /v1/admin/backups", TWO),
     ("POST /v1/admin/backups/open", TWO),

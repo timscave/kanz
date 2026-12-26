@@ -100,6 +100,33 @@ fn it_ends_what_is_open_and_lets_nobody_in() {
     assert_eq!(ask(&relay, "/log").0, ANSWER);
 }
 
+/// A network that is gone brings no request either.
+#[test]
+fn nothing_that_is_asked_gets_there_while_it_is_held() {
+    let main = TcpListener::bind("127.0.0.1:0").unwrap();
+    let relay = Relay::start(main.local_addr().unwrap()).unwrap();
+    let mut open = TcpStream::connect(relay.address()).unwrap();
+    open.write_all(b"POST /one HTTP/1.1\r\n").unwrap();
+    let (mut there, _) = main.accept().unwrap();
+    let patience = Some(Duration::from_millis(200));
+    there.set_read_timeout(patience).unwrap();
+    let mut asked = [0; 100];
+    assert_eq!(there.read(&mut asked).unwrap(), 20);
+    relay.hold();
+    let mut late = TcpStream::connect(relay.address()).unwrap();
+    late.write_all(b"POST /two HTTP/1.1\r\n").unwrap();
+    open.write_all(b"the rest").unwrap();
+    assert!(there.read(&mut asked).is_err(), "it got there");
+    main.set_nonblocking(true).unwrap();
+    assert!(main.accept().is_err(), "a new one got there");
+    main.set_nonblocking(false).unwrap();
+    relay.open();
+    there.set_read_timeout(None).unwrap();
+    assert_eq!(there.read(&mut asked).unwrap(), 8);
+    let (mut there, _) = main.accept().unwrap();
+    assert_eq!(there.read(&mut asked).unwrap(), 20);
+}
+
 #[test]
 fn what_is_held_comes_later() {
     let relay = Relay::start(server()).unwrap();

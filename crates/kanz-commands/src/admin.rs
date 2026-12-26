@@ -143,7 +143,7 @@ pub struct Status {
     pub version: String,
     pub file: String,
     pub bytes: u64,
-    /// Of the file's tables.
+    /// Of the file's tables. 0 while the budget is not here yet.
     pub file_version: u32,
     /// How many times the budget changed.
     pub changes: u64,
@@ -464,12 +464,18 @@ fn outcome(problems: usize) -> String {
 
 fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Problem> {
     let connections = connections(&commands.machine()).map_err(problem)?;
-    let (file_version, last_change) = commands.reading(|reading| {
-        Ok((
-            file_version(reading.sql).map_err(problem)?,
-            kanz_store::log::latest(reading.sql, true).map_err(problem)?,
-        ))
-    })?;
+    // A copy that waits for its budget has all the rest, such as the apps that somebody wants to cut
+    // off.
+    let (file_version, last_change) = if commands.has_a_budget() {
+        commands.reading(|reading| {
+            Ok((
+                file_version(reading.sql).map_err(problem)?,
+                kanz_store::log::latest(reading.sql, true).map_err(problem)?,
+            ))
+        })?
+    } else {
+        (0, None)
+    };
     let budget = commands.budget();
     let limits = commands.limits();
     let last = commands

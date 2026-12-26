@@ -10,7 +10,7 @@ use kanz_store::log::{self, ApplicationHead, Words};
 use kanz_store::{
     Act, ApplicationKind, Applied, Asked, BUDGET_FILE, ChangeHead, Connected, Entry, How, Keyed,
     Machine, Made, Numbers, Outcome, Standing, Store, StoreError, device_hashes, find_connection,
-    is_connected, open_here, open_reader,
+    is_connected, open_here, open_reader, twice,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -245,7 +245,7 @@ pub(crate) enum Role {
 }
 
 impl Role {
-    fn of(standing: &Standing) -> Self {
+    pub(crate) fn of(standing: &Standing) -> Self {
         if standing.is_copy {
             Self::Copy
         } else if standing.was_replaced() {
@@ -308,13 +308,22 @@ impl Commands {
         let clock = clock.into();
         let (machine, store) = open_here(path, &clock.now().name()).map_err(problem)?;
         let standing = machine.standing().map_err(problem)?;
-        let missing = store.is_none().then(|| RwLock::new(crate::not_here(None)));
-        let (store, register, words) = match store {
-            Some(store) => {
-                let register = Register::load(store.connection()).map_err(problem)?;
-                let words = Words::load(store.connection()).map_err(problem)?;
-                (store, register, words)
+        let read = |store: Store| {
+            let read = twice(|| {
+                let sql = store.connection();
+                Ok((Register::load(sql)?, Words::load(sql)?))
+            });
+            match read {
+                Ok((register, words)) => Ok(Some((store, register, words))),
+                // Its main server has the right one (R4).
+                Err(error) if standing.is_copy && error.is_damage() => Ok(None),
+                Err(error) => Err(error),
             }
+        };
+        let read = store.map_or(Ok(None), read).map_err(problem)?;
+        let missing = read.is_none().then(|| RwLock::new(crate::not_here(None)));
+        let (store, register, words) = match read {
+            Some(read) => read,
             None => (
                 Store::nowhere().map_err(problem)?,
                 Register::default(),

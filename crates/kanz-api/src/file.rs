@@ -110,10 +110,20 @@ impl Taken {
 enum Slot {
     File(Arc<File>),
     /// Another file takes the place of the one that was here. It takes a moment, and whoever comes
-    /// waits for it.
-    Nothing,
+    /// waits for it. It has the history that was served last.
+    Nothing(String),
     /// The budget could not be opened again. It is tried once more now and then.
-    Unopened(Problem, Again),
+    Unopened(Problem, Again, String),
+}
+
+impl Slot {
+    /// The history that is served, or was served last.
+    fn history(&self) -> &str {
+        match self {
+            Self::File(file) => file.commands.history(),
+            Self::Nothing(history) | Self::Unopened(_, _, history) => history,
+        }
+    }
 }
 
 /// What is told of each file before it is served.
@@ -152,11 +162,11 @@ struct Pause<'a>(&'a Served, Again);
 impl Drop for Pause<'_> {
     fn drop(&mut self) {
         self.0.slot.send_if_modified(|slot| {
-            let is_left = matches!(slot, Slot::Nothing);
-            if is_left {
-                *slot = Slot::Unopened(stopped(), self.1.clone());
-            }
-            is_left
+            let Slot::Nothing(history) = slot else {
+                return false;
+            };
+            *slot = Slot::Unopened(stopped(), self.1.clone(), std::mem::take(history));
+            true
         });
     }
 }
@@ -168,7 +178,7 @@ impl Served {
         tell: impl Fn(&Commands) + Send + Sync + 'static,
     ) -> Self {
         let served = Self {
-            slot: watch::Sender::new(Slot::Nothing),
+            slot: watch::Sender::new(Slot::Nothing(String::new())),
             turns: Arc::default(),
             tell: Box::new(tell),
         };
@@ -196,18 +206,24 @@ impl Served {
     pub(crate) fn now(&self) -> Option<Arc<File>> {
         match &*self.slot.borrow() {
             Slot::File(file) => Some(Arc::clone(file)),
-            Slot::Nothing | Slot::Unopened(..) => None,
+            Slot::Nothing(_) | Slot::Unopened(..) => None,
         }
+    }
+
+    /// The history that is served just now. While another file takes the place of the one before, it
+    /// is that of the one before: what a request says goes by what its client had seen.
+    pub(crate) fn history(&self) -> String {
+        self.slot.borrow().history().to_owned()
     }
 
     /// The file. Waits while another one takes its place.
     async fn current(&self) -> Result<Arc<File>, Problem> {
         let mut slot = self.slot.subscribe();
-        let there = slot.wait_for(|slot| !matches!(slot, Slot::Nothing));
+        let there = slot.wait_for(|slot| !matches!(slot, Slot::Nothing(_)));
         match &*there.await.map_err(|_| stopped())? {
             Slot::File(file) => Ok(Arc::clone(file)),
-            Slot::Unopened(problem, _) => Err(problem.clone()),
-            Slot::Nothing => Err(stopped()),
+            Slot::Unopened(problem, ..) => Err(problem.clone()),
+            Slot::Nothing(_) => Err(stopped()),
         }
     }
 
@@ -284,7 +300,8 @@ impl Served {
         let _alone = self.turns.write().await;
         let old = self.current().await?;
         let _pause = Pause(self, old.commands.to_open_again());
-        self.slot.send_replace(Slot::Nothing);
+        let history = old.commands.history().to_owned();
+        self.slot.send_replace(Slot::Nothing(history));
         let gone = old.events.replace();
         let commands = Arc::clone(&old.commands);
         drop(old);
@@ -309,7 +326,10 @@ impl Served {
             Ok(next) => self.serve(Arc::new(next)),
             Err(failed) => {
                 let Unopened { problem, again } = *failed;
-                self.slot.send_replace(Slot::Unopened(problem, again));
+                self.slot.send_modify(|slot| {
+                    let history = slot.history().to_owned();
+                    *slot = Slot::Unopened(problem, again, history);
+                });
             }
         }
     }
@@ -321,7 +341,7 @@ impl Served {
         }
         let _alone = self.turns.write().await;
         let again = match &*self.slot.borrow() {
-            Slot::Unopened(_, again) => again.clone(),
+            Slot::Unopened(_, again, _) => again.clone(),
             _ => return,
         };
         if let Ok(next) = away(move || Ok(again.open())).await {

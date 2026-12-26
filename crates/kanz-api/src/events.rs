@@ -259,8 +259,9 @@ pub(crate) async fn days(state: State) {
         let now = match state.file.to_read().await {
             Ok(file) => {
                 let now = file.commands.clock().now().today;
-                // Until it has worked: a disk that is full may be emptied.
-                let due = Some((file.opened.clone(), now));
+                // Until it has worked: a disk that is full may be emptied. A copy has nothing to do,
+                // and has it once it is a main server (R5).
+                let due = Some((file.opened.clone(), file.commands.is_copy(), now));
                 if done != due && file.run(Commands::daily).await.is_ok() {
                     done = due;
                 }

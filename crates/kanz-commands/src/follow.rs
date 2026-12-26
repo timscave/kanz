@@ -75,8 +75,10 @@ impl Commands {
         };
         let machine = held(&self.machine);
         let follows = machine.follows().map_err(problem)?;
+        let standing = machine.standing().map_err(problem)?;
+        self.set_role(Role::of(&standing));
         Ok(Holds {
-            standing: machine.standing().map_err(problem)?,
+            standing,
             is_here: self.has_a_budget(),
             is_started,
             last: last.or_else(|| follows.as_ref()?.last.clone()),
@@ -142,7 +144,11 @@ impl Commands {
         }
         let at = self.clock().now().at;
         let machine = held(&self.machine);
-        machine.follow(follows, count, at, did).map_err(problem)?;
+        if let Err(error) = machine.follow(follows, count, at, did) {
+            // A commit that failed may be found after all.
+            let _ = self.read_role(&machine);
+            return Err(problem(error));
+        }
         self.set_role(Role::Copy);
         Ok(true)
     }
@@ -152,7 +158,10 @@ impl Commands {
         let mut store = held(&self.store);
         let at = self.clock().now().at;
         let machine = held(&self.machine);
-        machine.leave(&mut store, at, did).map_err(problem)?;
-        self.read_role(&machine)
+        let left = machine.leave(&mut store, at, did);
+        // Also when it failed: `queue.db` may have it already, and then the machine is no copy.
+        let known = self.read_role(&machine);
+        left.map_err(problem)?;
+        known
     }
 }

@@ -1,6 +1,7 @@
 //! `queue.db`, with what belongs to the machine, and how a budget file takes the place of another.
 //! The rules are those of `docs/architecture/sync.md`.
 
+use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -582,6 +583,46 @@ fn the_queue_is_kept_for_its_owner_and_lets_nobody_in() {
         0
     );
     assert_eq!(machine.follows().unwrap(), Some(main_server()));
+}
+
+/// R3: the first copy of `queue.db` still has the token when Kanz is killed in the middle of it.
+#[test]
+fn nothing_of_a_queue_that_was_not_kept_is_left_after_the_next_start() {
+    let folder = Folder::of_0_2_0();
+    drop(folder.open());
+    let backups = folder.file("backups");
+    std::fs::create_dir_all(&backups).unwrap();
+    let left = [
+        "replaced-2026-12-15-1.queue.db.making",
+        "replaced-2026-12-15-1.queue.db.making-journal",
+        "replaced-2026-12-15-1-2.db.making",
+    ];
+    let kept = [
+        "replaced-2026-12-15-1.queue.db",
+        "replaced-2026-12-15-1.db",
+        "kanz-2026-12-15.db",
+    ];
+    let names = || {
+        let all = std::fs::read_dir(&backups).unwrap().flatten();
+        all.map(|one| one.file_name().into_string().unwrap())
+            .filter(|name| !name.contains("version"))
+            .collect::<BTreeSet<_>>()
+    };
+    let doors: [fn(&Path); 2] = [
+        |path| drop(open_here(path, WHEN).unwrap()),
+        |path| drop(open_to_replace(path, WHEN).unwrap()),
+    ];
+    for open in doors {
+        for name in left.iter().chain(&kept) {
+            std::fs::write(backups.join(name), "the token of this device").unwrap();
+        }
+        open(&folder.budget());
+        assert_eq!(names(), kept.map(str::to_owned).into());
+    }
+    // A folder that cannot be looked at is no reason to stop.
+    std::fs::remove_dir_all(&backups).unwrap();
+    std::fs::write(&backups, "no folder").unwrap();
+    drop(folder.open());
 }
 
 #[test]

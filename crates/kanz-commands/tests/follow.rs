@@ -3,12 +3,14 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use jiff::tz::TimeZone;
-use kanz_commands::{Caller, Clock, Commands, Contents, Limits, Unopened, sample};
+use kanz_commands::admin::admin;
+use kanz_commands::{Caller, Clock, Commands, Contents, Limits, Unopened, Who, sample};
 use kanz_ops::{Code, Problem};
 use kanz_store::{Follows, Logged, MainServer, StoreError, open_reader, whole_after};
 use serde_json::{Value, json};
@@ -48,6 +50,10 @@ fn follows(commands: &Commands) -> Follows {
 fn assign(commands: &Commands, dry_run: bool) -> Result<Value, Problem> {
     let input = json!({"category": "Groceries", "add": 1, "dry_run": dry_run});
     commands.call("assign", input, Caller::OWNER)
+}
+
+fn ask_admin(commands: &Commands, name: &str, input: Value) -> Value {
+    (admin(name).unwrap().run)(input, commands, Who::Owner).unwrap()
 }
 
 /// Everything after a version. It is read in parts.
@@ -145,6 +151,114 @@ fn a_copy_that_leaves_goes_on_by_itself() {
     assign(&here, false).unwrap();
 }
 
+/// `queue.db` says that it is no copy, and `kanz.db` cannot take the count. Memory goes by what
+/// `queue.db` says.
+#[test]
+fn a_copy_that_leaves_is_none_though_the_rest_fails() {
+    let (_folder, here, _) = two();
+    here.follow_main(&follows(&here), 3, "Connected").unwrap();
+    let full = "CREATE TEMP TRIGGER no_room BEFORE UPDATE ON budget
+                BEGIN SELECT RAISE(ABORT, 'no room'); END";
+    here.store().connection().execute_batch(full).unwrap();
+    let failed = here.leave_main("Disconnected").unwrap_err();
+    assert!(failed.message.contains("no room"), "{failed:?}");
+    assert!(!here.is_copy());
+    let again = "DROP TRIGGER no_room";
+    here.store().connection().execute_batch(again).unwrap();
+    assign(&here, false).unwrap();
+    // The next start gives both files the count.
+    let path = here.path().to_owned();
+    drop(here);
+    let here = open(&path);
+    assert_eq!(here.store().replaced(), 3);
+}
+
+/// R10: `queue.db` has the version first. The other way round, a file that is lost a moment later was
+/// at a version that nothing knows of.
+#[test]
+fn the_version_is_in_the_file_of_the_machine_before_the_budget_has_it() {
+    let (_folder, here, there) = two();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let before = here.budget().version;
+    assign(&there, false).unwrap();
+    assign(&there, false).unwrap();
+    let new = log(&there, before);
+    let cut = "CREATE TEMP TRIGGER cut BEFORE INSERT ON applications
+               BEGIN SELECT RAISE(ABORT, 'cut'); END";
+    here.store().connection().execute_batch(cut).unwrap();
+    assert!(here.accept(&new, None).is_err());
+    assert_eq!(here.holds().unwrap().last.unwrap().version, before);
+    let known = here.machine().follows().unwrap().unwrap().last.unwrap();
+    assert_eq!(known.version, before + 2);
+    let again = "DROP TRIGGER cut";
+    here.store().connection().execute_batch(again).unwrap();
+    here.accept(&new, None).unwrap();
+    assert_eq!(here.holds().unwrap().last, Some(known));
+}
+
+/// R5: the main server makes them, of the same budget.
+#[test]
+fn a_copy_makes_no_backup_of_the_day() {
+    let (_folder, here, _) = two();
+    let backups = here.path().with_file_name("backups");
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    here.daily().unwrap();
+    assert!(!backups.exists());
+    here.leave_main("Disconnected").unwrap();
+    here.daily().unwrap();
+    assert!(backups.join("kanz-2026-12-15.db").exists());
+}
+
+/// Two files of one machine: what is asked of the machine while one is served counts for the other one
+/// too, once it has looked.
+#[test]
+fn a_budget_that_was_opened_before_learns_what_the_machine_became() {
+    let (folder, here, _) = two();
+    let path = folder.path().join("here/other.db");
+    kanz_store::copy_file(here.path(), &path).unwrap();
+    let other = open(&path);
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    assert!(!other.is_copy());
+    other.read_machine().unwrap();
+    assert!(other.is_copy());
+}
+
+/// It looked at the interest of the day before it was a copy. What the log brought since may make some
+/// due on that day.
+#[test]
+fn the_interest_is_looked_at_again_once_a_copy_left() {
+    let (_folder, here, there) = two();
+    for one in [&here, &there] {
+        one.clock().set("2027-02-10".parse().unwrap(), 9, 0);
+    }
+    let before = here.budget().version;
+    there.new_day().unwrap();
+    let brought = there.budget().version;
+    assert!(brought > before);
+    // A loan that began last month, which the main server has not looked at yet.
+    let loan = json!({
+        "action": "add", "what": "account", "name": "Bike", "balance": 1000,
+        "loan": {"kind": "interest", "rate": 6},
+    });
+    there.clock().set("2027-01-10".parse().unwrap(), 9, 0);
+    there.call("manage_setup", loan, Caller::OWNER).unwrap();
+    let all = log(&there, before);
+    let (interest, loan) = all.split_at(usize::try_from(brought - before).unwrap());
+    assert_eq!(loan.len(), 1);
+
+    let join = |here: &Commands| here.follow_main(&follows(here), 0, "Connected").unwrap();
+    assert!(join(&here));
+    here.accept(interest, None).unwrap();
+    here.leave_main("Disconnected").unwrap();
+    here.new_day().unwrap();
+    assert_eq!(here.budget().version, brought, "nothing is due");
+    assert!(join(&here));
+    here.accept(loan, None).unwrap();
+    here.leave_main("Disconnected").unwrap();
+    here.new_day().unwrap();
+    assert_eq!(here.budget().version, brought + 2, "it is due again");
+}
+
 #[test]
 fn it_says_how_much_there_is_before_it_goes() {
     let (_folder, here, _) = two();
@@ -194,6 +308,113 @@ fn a_copy_without_its_budget_answers_that_it_has_none() {
     here.waits_for(Some("Update Kanz on this computer."));
     says("Update Kanz on this computer.");
     assert!(here.new_day().is_ok());
+}
+
+/// What belongs to the machine is here all the same, such as the number of an app to cut off.
+#[test]
+fn a_copy_without_its_budget_says_what_the_machine_has() {
+    let (_folder, here, _) = two();
+    let script = here.connect("Script", "token").unwrap();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let path = here.path().to_owned();
+    drop(here);
+    std::fs::remove_file(&path).unwrap();
+    let here = open(&path);
+    let status = |here: &Commands| ask_admin(here, "get_status", json!({}));
+    let says = status(&here);
+    assert_eq!(says["connections"][0]["name"], "Script", "{says}");
+    for (field, expected) in [("bytes", 0), ("file_version", 0), ("changes", 0)] {
+        assert_eq!(says[field], expected, "{field}");
+    }
+    assert_eq!(says["last_change"], Value::Null);
+    let revoke = json!({"connection": script.id});
+    ask_admin(&here, "revoke_connection", revoke);
+    assert!(status(&here)["connections"][0]["revoked"] != Value::Null);
+}
+
+/// Every page of a budget in turn, as a disk loses them. Runs `look` with each on a machine of its own
+/// that is as `folder` was.
+fn each_page_damaged(folder: &Path, look: impl Fn(&Path, usize) + Sync) {
+    let [budget, queue] =
+        ["kanz.db", "queue.db"].map(|name| std::fs::read(folder.join(name)).unwrap());
+    let size = usize::from(u16::from_be_bytes([budget[16], budget[17]]));
+    let pages = budget.len() / size;
+    assert!(pages > 100, "{pages}");
+    let next = AtomicUsize::new(0);
+    thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let own = tempfile::tempdir().unwrap();
+                loop {
+                    let page = next.fetch_add(1, Ordering::Relaxed);
+                    if page >= pages {
+                        return;
+                    }
+                    for one in std::fs::read_dir(own.path()).unwrap() {
+                        let path = one.unwrap().path();
+                        if path.is_file() {
+                            std::fs::remove_file(path).unwrap();
+                        }
+                    }
+                    let mut damaged = budget.clone();
+                    damaged[page * size..][..size].fill(0xa5);
+                    std::fs::write(own.path().join("kanz.db"), damaged).unwrap();
+                    std::fs::write(own.path().join("queue.db"), &queue).unwrap();
+                    look(&own.path().join("kanz.db"), page + 1);
+                }
+            });
+        }
+    });
+}
+
+fn try_to_open(path: &Path) -> Result<Commands, Problem> {
+    Commands::open(path, Clock::fixed(TimeZone::UTC, NOW), Limits::default())
+}
+
+/// R4: the main server has the right one, so a copy opens whatever is wrong with its file. Without a
+/// budget it asks for it again.
+#[test]
+fn a_copy_opens_whichever_page_of_its_budget_is_damaged() {
+    let (folder, here, _) = two();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let budget = here.budget();
+    drop(here);
+    let without = AtomicUsize::new(0);
+    each_page_damaged(&folder.path().join("here"), |path, page| {
+        let here = try_to_open(path).unwrap_or_else(|why| panic!("page {page}: {why:?}"));
+        assert!(here.is_copy());
+        if here.has_a_budget() {
+            assert_eq!(here.budget(), budget, "page {page}");
+        } else {
+            without.fetch_add(1, Ordering::Relaxed);
+            assert_eq!(here.holds().unwrap().last.unwrap().version, budget.version);
+        }
+    });
+    assert!(without.into_inner() > 20);
+}
+
+/// The budget of a main server is nowhere else. It says what is wrong, and never goes on without one
+/// or with an empty one.
+#[test]
+fn a_main_server_never_goes_on_without_a_budget_that_is_damaged() {
+    let (folder, here, _) = two();
+    let budget = here.budget();
+    drop(here);
+    let refused = AtomicUsize::new(0);
+    each_page_damaged(
+        &folder.path().join("here"),
+        |path, page| match try_to_open(path) {
+            Ok(here) => {
+                assert!(here.has_a_budget() && !here.is_copy(), "page {page}");
+                assert_eq!(here.budget(), budget, "page {page}");
+            }
+            Err(why) => {
+                refused.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(why.code, Code::Internal, "page {page}");
+            }
+        },
+    );
+    assert!(refused.into_inner() > 20);
 }
 
 /// Whoever replaces the file opens it again as it was, with the same clock.

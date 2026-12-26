@@ -5,8 +5,8 @@ mod common;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -690,4 +690,67 @@ fn whoever_was_revoked_while_a_write_waits_is_not_told_that_it_is_stale() {
     });
     assert_eq!((heard.status, &heard.opened), (401, &None), "{heard:?}");
     assert_eq!(heard.body["message"], "This token was revoked.");
+}
+
+/// Has another file take the place of the budget, and runs `then` while nothing is served. Gives back
+/// what `then` gave.
+fn in_a_pause<T: Send>(
+    server: &mut Server,
+    next: Arc<Commands>,
+    then: impl FnOnce(&Server) -> T + Send,
+) -> T {
+    // The server has the budget alone.
+    let elsewhere = budget(&server.place("elsewhere.db"), &TWO);
+    drop(std::mem::replace(&mut server.commands, Arc::new(elsewhere)));
+    let next = Arc::into_inner(next).unwrap();
+    let ((begun, has_begun), (go, may_go)) = (mpsc::channel(), mpsc::channel());
+    let api = server.api.clone();
+    let replaced = server.runtime.spawn(async move {
+        let work = move |old: Commands| {
+            drop(old);
+            begun.send(()).unwrap();
+            may_go.recv().unwrap();
+            ((), Ok(next))
+        };
+        api.replace(work).await
+    });
+    has_begun.recv().unwrap();
+    let server = &*server;
+    let gave = thread::scope(|scope| {
+        let behind = scope.spawn(|| then(server));
+        thread::sleep(Duration::from_millis(200));
+        assert!(!behind.is_finished(), "it did not wait");
+        go.send(()).unwrap();
+        behind.join().unwrap()
+    });
+    server.runtime.block_on(replaced).unwrap().unwrap();
+    gave
+}
+
+/// R53: nothing is served as it comes, and its sender means the budget that was there.
+#[test]
+fn a_write_that_comes_while_the_budget_is_replaced_is_for_the_one_before() {
+    for at in [0, 1] {
+        let mut server = server();
+        let place = both(&server)[at].clone();
+        let ask = |server: &Server| {
+            let place = (place.0, &*place.1);
+            ask_at(server, place, None, ASSIGN, &assign(77))
+        };
+        let two = another(&server);
+        let before = two.budget().version;
+        let heard = in_a_pause(&mut server, two, ask);
+        is_replaced(&heard);
+        assert_eq!(server.snapshot().0["version"], before, "{at}");
+    }
+
+    // The same history, as when a copy gets its budget again: the number means the same there.
+    let mut server = server();
+    let copy = copy(&server, "copy.db");
+    let before = copy.budget().version;
+    let heard = in_a_pause(&mut server, copy, |server| {
+        server.ask_of(&[], "POST", "/v1/assign", &assign(77))
+    });
+    is_made(&heard);
+    assert_eq!(server.snapshot().0["version"], before + 1);
 }

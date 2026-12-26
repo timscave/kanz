@@ -138,8 +138,8 @@ impl Relay {
         self.cut();
     }
 
-    /// Passes on nothing that is said until [`Self::open`], and tells nobody: a network that is gone, or
-    /// a computer that sleeps. Then everything goes on.
+    /// Passes on nothing that either of them says until [`Self::open`], and tells nobody: a network that
+    /// is gone, or a computer that sleeps. Then everything goes on.
     pub fn hold(&self) {
         held(&self.shared).is_held = true;
     }
@@ -201,6 +201,26 @@ fn take(rules: &mut [Rule], line: &str) -> Option<Does> {
     Some(rule.does)
 }
 
+/// Waits while nothing is passed on.
+fn wait(shared: &Mutex<Shared>) {
+    while held(shared).is_held {
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Passes on what the copy says after the first part.
+fn ask(shared: &Mutex<Shared>, client: &mut TcpStream, server: &mut TcpStream) -> io::Result<()> {
+    let mut part = [0; 16 * 1024];
+    loop {
+        let bytes = client.read(&mut part)?;
+        wait(shared);
+        if bytes == 0 {
+            return server.shutdown(Shutdown::Write);
+        }
+        server.write_all(&part[..bytes])?;
+    }
+}
+
 /// One connection, from its first line to its end.
 fn pass(shared: &Arc<Mutex<Shared>>, mut client: TcpStream) {
     let Ok((asked, line)) = first_line(&mut client) else {
@@ -212,6 +232,7 @@ fn pass(shared: &Arc<Mutex<Shared>>, mut client: TcpStream) {
         shared.passed.push(Passed { line, answered: 0 });
         (shared.to, does, shared.passed.len() - 1)
     };
+    wait(shared);
     let connected = TcpStream::connect_timeout(&to, Duration::from_secs(5));
     let Ok(mut server) = connected else { return };
     let clones = client
@@ -234,10 +255,8 @@ fn pass(shared: &Arc<Mutex<Shared>>, mut client: TcpStream) {
             .and_then(|client| Ok((client, server.try_clone()?)));
         if let Ok((mut from, mut to)) = clones {
             // The rest of what is asked goes on by itself, and ends with the connection.
-            thread::spawn(move || {
-                let _ = io::copy(&mut from, &mut to);
-                let _ = to.shutdown(Shutdown::Write);
-            });
+            let shared = Arc::clone(shared);
+            thread::spawn(move || ask(&shared, &mut from, &mut to));
         }
         let _ = answer(shared, number, does, &mut server, &mut client);
     }
@@ -266,9 +285,7 @@ fn answer(
         if let Some(Does::Waits(long)) = does {
             thread::sleep(long);
         }
-        while held(shared).is_held {
-            thread::sleep(Duration::from_millis(5));
-        }
+        wait(shared);
         let passes = usize::try_from(left).unwrap_or(usize::MAX).min(bytes);
         client.write_all(&part[..passes])?;
         left -= passes as u64;

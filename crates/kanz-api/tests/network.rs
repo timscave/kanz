@@ -1091,3 +1091,57 @@ fn a_server_that_stops_does_not_wait_for_the_network() {
     // One that is updated has 5 seconds before it is ended by force.
     assert!(start.elapsed() < SECOND * 4, "{:?}", start.elapsed());
 }
+
+/// Nobody can be looked up then, so whoever comes by the network may be a stranger.
+#[test]
+fn only_the_owner_is_told_why_the_budget_cannot_be_opened() {
+    let mut server = Server::with_the_sample();
+    let (network, _) = server.open_to_devices();
+    let (_, laptop) = device(&server.commands, "Laptop");
+    let script = server.commands.connect("Script", "token").unwrap().token;
+    let path = server.commands.path().to_owned();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let elsewhere = sample::seed(&elsewhere.path().join("kanz.db"), TimeZone::UTC).unwrap();
+    // The server has the budget alone.
+    drop(std::mem::replace(&mut server.commands, Arc::new(elsewhere)));
+    let work = move |commands: Commands| {
+        let closed = commands.close();
+        std::fs::write(&path, "This is no budget.").unwrap();
+        ((), closed.open())
+    };
+    let replaced = server.runtime.block_on(server.api.replace(work));
+    replaced.unwrap();
+
+    let ask = |from, to, token: Option<&str>| {
+        let bearer = token.map(bearer);
+        let get = request("GET", "/v1/overview", bearer.as_deref(), "");
+        last_answer(server.connect(from, to), &get)
+    };
+    let here = Ipv4Addr::LOCALHOST;
+    let (status, said) = ask(here, server.here(), Some(TOKEN));
+    assert_eq!(status, 500);
+    assert!(said.contains("not a database"), "{said}");
+    let plain = json!({
+        "code": "busy", "message": "Kanz cannot answer this now.", "next": "Try again later.",
+    });
+    let is_plain = |(status, said): (u16, String)| {
+        let (head, body) = said.split_once("\r\n\r\n").unwrap();
+        assert_eq!(status, 503);
+        assert_eq!(serde_json::from_str::<Value>(body).unwrap(), plain);
+        assert!(!head.contains("kanz-opened"), "{head}");
+    };
+    for token in [None, Some("wrong"), Some(&*script), Some(&*laptop)] {
+        is_plain(ask(here, server.here(), token));
+    }
+    // One address is slowed down as for a wrong token, and no other is.
+    let wrong = new_device_token();
+    let tokens = [None, Some(&*wrong), Some(&*laptop), Some(TOKEN)];
+    for (number, token) in (0..).zip(tokens) {
+        let (from, begun) = (Ipv4Addr::new(127, 3, 0, number), Instant::now());
+        (0..5).for_each(|_| is_plain(ask(from, network, token)));
+        assert!(begun.elapsed() >= Duration::from_millis(750), "{token:?}");
+        let (other, begun) = (Ipv4Addr::new(127, 3, 1, number), Instant::now());
+        is_plain(ask(other, network, token));
+        assert!(begun.elapsed() < Duration::from_millis(250), "{token:?}");
+    }
+}

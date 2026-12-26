@@ -220,6 +220,18 @@ fn a_file_is_downloaded_when_there_is_none_or_it_does_not_follow() {
     );
 }
 
+/// What it asked is closed with the rest, so nothing is under way once it is connected.
+#[test]
+fn a_gap_before_hello_is_answered_leaves_nothing_to_wait_for() {
+    let mut copy = Machine::main();
+    for event in [Event::Connect, Event::Gap, Event::Done] {
+        assert!(!copy.is_trying() || event != Event::Connect);
+        copy.on(event, Duration::ZERO);
+    }
+    assert_eq!(copy.state(), Some(State::Connected));
+    assert!(!copy.is_trying());
+}
+
 #[test]
 fn a_main_server_does_nothing_until_it_is_connected() {
     for event in Kind::ALL.iter().flat_map(|kind| events(*kind)) {

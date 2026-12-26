@@ -28,6 +28,11 @@ pub const MACHINE_FILE: &str = "queue.db";
 /// The name of the budget file of a machine. A copy that works by itself serves another one beside it.
 pub const BUDGET_FILE: &str = "kanz.db";
 
+/// How the name of what is kept in `backups/` begins, when another file takes its place.
+const REPLACED: &str = "replaced-";
+/// What such a name has beside that until the file is whole.
+const MAKING: &str = ".making";
+
 /// The file of this machine, open.
 pub struct Machine {
     sql: Connection,
@@ -144,10 +149,22 @@ pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Option<Store>)> {
     Ok((machine, store))
 }
 
-/// Removes what Kanz was sending or getting when it was killed.
+/// Removes what Kanz was sending, getting or keeping when it was killed.
 fn remove_left(path: &Path) -> Result<()> {
     remove_sending(path)?;
-    remove_whole(&coming_file(path))
+    remove_whole(&coming_file(path))?;
+    // What was to be kept of `queue.db` has the token of the main server until it is done (R3).
+    let Ok(all) = fs::read_dir(path.with_file_name("backups")) else {
+        return Ok(());
+    };
+    for one in all.flatten() {
+        let name = one.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(REPLACED) && name.contains(MAKING) {
+            remove(&one.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// The same for one that puts another file in its place. It makes no budget, and a file that is
@@ -713,12 +730,13 @@ impl Machine {
         let folder = path.with_file_name("backups");
         fs::create_dir_all(&folder)?;
         let place = free(&folder, when)?.with_extension("queue.db");
-        let making = beside(&place, ".making");
+        let making = beside(&place, MAKING);
         remove_whole(&making)?;
         // Twice, since SQLite leaves parts of what it deletes in the pages of a file.
         let copied = self
             .with(|sql| schema::copy_whole(sql, &making))
             .and_then(|()| {
+                step("the queue is copied");
                 let copy = Connection::open(&making)?;
                 copy.pragma_update_and_check(None, "journal_mode", "off", |_| Ok(()))?;
                 copy.execute(
@@ -921,7 +939,7 @@ fn keep(path: &Path, when: &str) -> Result<Option<PathBuf>> {
     }
     if path.exists() && !place.exists() && fs::hard_link(path, &place).is_err() {
         // Not every file system gives a file two names.
-        let making = beside(&place, ".making");
+        let making = beside(&place, MAKING);
         fs::copy(path, &making)?;
         on_the_disk(&making)?;
         fs::rename(&making, &place)?;
@@ -951,8 +969,8 @@ fn already_kept(path: &Path, folder: &Path) -> Option<PathBuf> {
 fn free(folder: &Path, when: &str) -> Result<PathBuf> {
     (1..)
         .map(|number| match number {
-            1 => folder.join(format!("replaced-{when}.db")),
-            _ => folder.join(format!("replaced-{when}-{number}.db")),
+            1 => folder.join(format!("{REPLACED}{when}.db")),
+            _ => folder.join(format!("{REPLACED}{when}-{number}.db")),
         })
         .find(|place| !place.exists() && !beside(place, "-wal").exists())
         .ok_or_else(|| std::io::Error::other("there is no name left").into())

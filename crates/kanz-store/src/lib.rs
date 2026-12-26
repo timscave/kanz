@@ -31,7 +31,7 @@ pub use check::Report;
 pub use connections::{
     AdminEntry, Connected, admin_log, connections, device_hashes, find_connection, is_connected,
 };
-pub use error::{Result, StoreError};
+pub use error::{Result, StoreError, twice};
 pub use log::{
     Act, Application, ApplicationHead, ApplicationKind, Area, Asked, ChangeHead, Entry, Keyed,
     Made, first_stamp,

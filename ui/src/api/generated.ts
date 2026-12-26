@@ -1118,7 +1118,7 @@ export interface Status {
   /** The newest first, revoked ones included. */
   readonly connections: readonly Connection[];
   readonly file: string;
-  /** Of the file's tables. */
+  /** Of the file's tables. 0 while the budget is not here yet. */
   readonly file_version: number;
   /** The latest change, in a sentence. */
   readonly last_change?: string | null;

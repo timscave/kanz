@@ -68,7 +68,8 @@ machine becomes a copy.
   and never from a budget file, so one that gets a file full of the keys of another machine keeps
   its own name. A copy of `queue.db` has all of them, so each one gets mode 0600, which `VACUUM
   INTO` does not give it. The server looks a token up in `queue.db`, whichever budget is served and
-  whatever the machine is. So a swap, a restored backup or a change of role lets nobody in and shuts
+  whatever the machine is. What a crash leaves of such a copy still has the token of the main server, so
+  the next start removes it. So a swap, a restored backup or a change of role lets nobody in and shuts
   nobody out, an app that is connected while offline stays connected, and one that is revoked never
   works again on that machine.
 - **R4. `kanz.db` is replaced while nothing is served.** One way for a download, a join and a
@@ -99,7 +100,9 @@ machine becomes a copy.
   server has just made it of its own `kanz.db`, and nobody trusts it (R2). The first change offline
   waits for this file. On the large sample copying it takes 56 ms and opening it as the budget about
   150 ms, and `check` would add 360 ms.
-- A `kanz.db` that is missing or cannot be read on a copy is downloaded again. Until then the server
+- A `kanz.db` that is missing or cannot be read on a copy is downloaded again, whichever part of it is
+  damaged: a copy starts without it. A main server says what is wrong and does not start, since nobody
+  else has its budget. Until the file is here the server of a copy
   answers 503 with the code `no_budget`, and takes no change, since nothing could be checked or
   shown. The queue stays. A file of another budget that somebody put there counts as missing. A read
   that failed does not, since the file may be whole.
@@ -997,7 +1000,8 @@ the file that is served.
   A server accepts a write for another file in the rows that say no, since the record is the same
   one, and refuses it in the rows that say yes (R49).
 - **R53. A write without `Kanz-Opened` is for the file that was served when it came.** So one that
-  waits behind a swap is never made on another record. An empty one counts as none. One that cannot be
+  waits behind a swap is never made on another record. While `kanz.db` is replaced none is served, and
+  one that comes then is for the one before. An empty one counts as none. One that cannot be
   read, or two of them, names no history, and the write is refused with `stale`. `kanz mcp` keeps the
   name in the last answer that was no refusal and sends it with each write. A refusal does not count,
   or the same write would get through the second time, on another record. The first answer of another

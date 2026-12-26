@@ -300,6 +300,8 @@ impl Machine {
             },
             Event::Gap => match state {
                 State::Connected | State::Syncing => {
+                    // What is closed answers no hello any more.
+                    self.asks = false;
                     self.state = Some(State::Syncing);
                     vec![Do::Close, Do::Download]
                 }

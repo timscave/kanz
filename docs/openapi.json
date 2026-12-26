@@ -4824,7 +4824,7 @@
             "type": "string"
           },
           "file_version": {
-            "description": "Of the file's tables.",
+            "description": "Of the file's tables. 0 while the budget is not here yet.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"

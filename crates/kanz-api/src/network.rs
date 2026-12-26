@@ -151,6 +151,13 @@ pub(crate) async fn refused(state: &State, peer: Peer) {
     tokio::time::sleep(wait).await;
 }
 
+/// The same for a request that came while no budget can be opened. Whose token it has cannot be known.
+pub(crate) async fn unopened(state: &State, peer: Peer) {
+    held(&state.network.connections).refused(peer.number);
+    let wait = held(&state.network.tries).slow(peer.from, Instant::now());
+    tokio::time::sleep(wait).await;
+}
+
 /// Takes a connection out of the count, however it ends.
 struct Leaves(Arc<Network>, Peer);
 

@@ -41,13 +41,14 @@ const DOOR: &str = "kanz-door";
 pub(crate) struct MadeFor(pub(crate) String);
 
 impl MadeFor {
-    /// What the client says with `Kanz-Opened`. One that says nothing means the file that is served
-    /// as its request comes in, before it waits for anything (R53). What names no file, such as a text
-    /// that cannot be read or two of them, is the name of no history either, and refused for that.
-    fn of(headers: &HeaderMap, came_to: &Taken) -> Self {
+    /// What the client says with `Kanz-Opened`. One that says nothing means the file that was served
+    /// as its request came in, before it waited for anything (R53): `came_to` is the history of that
+    /// one. What names no file, such as a text that cannot be read or two of them, is the name of no
+    /// history either, and refused for that.
+    fn of(headers: &HeaderMap, came_to: String) -> Self {
         let mut says = headers.get_all(OPENED).iter().filter(|one| !one.is_empty());
         Self(match (says.next().map(HeaderValue::to_str), says.next()) {
-            (None, _) => came_to.commands.history().to_owned(),
+            (None, _) => came_to,
             (Some(Ok(opened)), None) => history(opened).to_owned(),
             _ => String::new(),
         })
@@ -92,26 +93,53 @@ fn of_the_file(mut response: Response, opened: &str) -> Response {
     response
 }
 
+/// Whether a token is the owner's, which only this computer has.
+fn is_the_owners(state: &State, token: &str) -> bool {
+    bool::from(token.as_bytes().ct_eq(state.token.as_bytes()))
+}
+
+fn token(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(AUTHORIZATION)?.to_str().ok()?;
+    value.strip_prefix("Bearer ")
+}
+
+/// Refuses a request while no budget can be opened. Nobody can be looked up then but the owner, and
+/// the reason is for the owner alone. A stranger on the network waits for this as for any refusal.
+async fn unopened(
+    (state, listener): (&State, Listener),
+    request: Request,
+    problem: Problem,
+) -> Response {
+    let is_the_owner = listener == Listener::Here
+        && token(request.headers()).is_some_and(|token| is_the_owners(state, token));
+    if is_the_owner {
+        return refuse(request, Refusal(problem), listener).await;
+    }
+    let peer = network::peer(&request);
+    if let Some(peer) = peer {
+        network::unopened(state, peer).await;
+    }
+    let problem = Problem::new(Code::Busy, "Kanz cannot answer this now.").next("Try again later.");
+    refuse(request, Refusal(problem), listener).await
+}
+
 async fn caller(
     state: &State,
     listener: Listener,
     file: &Taken,
     headers: &HeaderMap,
 ) -> Result<Option<Caller>, Problem> {
-    let header = |name| headers.get(name)?.to_str().ok();
-    let Some(token) =
-        header(AUTHORIZATION.as_str()).and_then(|value| value.strip_prefix("Bearer "))
-    else {
+    let Some(token) = token(headers) else {
         return Ok(None);
     };
-    let says = match header(DOOR) {
+    let says = match headers.get(DOOR).and_then(|door| door.to_str().ok()) {
         Some("cli") => Some(Door::Cli),
         Some("mcp") => Some(Door::Mcp),
         _ => None,
     };
     match listener {
         Listener::Here => {
-            if bool::from(token.as_bytes().ct_eq(state.token.as_bytes())) {
+            if is_the_owners(state, token) {
                 return Ok(Some(Caller {
                     door: says.unwrap_or(Door::App),
                     who: Who::Owner,
@@ -218,6 +246,8 @@ pub(crate) async fn check(
     if listener == Listener::Here && path != "/v1" && !path.starts_with("/v1/") {
         return next.run(request).await;
     }
+    // Before anything is waited for (R53).
+    let came_to = state.file.history();
     // Before anything of the request is read. The headers of a copy count nowhere else.
     let of_a_copy = listener == Listener::Network
         && path != copy::HELLO
@@ -260,7 +290,7 @@ pub(crate) async fn check(
     let (mut caller, asked_of, made_for) = {
         let file = match state.file.to_read().await {
             Ok(file) => file,
-            Err(problem) => return refuse(request, Refusal(problem), listener).await,
+            Err(problem) => return unopened((&state, listener), request, problem).await,
         };
         match look(&file, request.headers()).await {
             Ok(caller) => {
@@ -270,7 +300,8 @@ pub(crate) async fn check(
                     let refused = refuse(request, Refusal(problem), listener).await;
                     return of_the_file(refused, &opened);
                 }
-                (caller, file.which(), MadeFor::of(request.headers(), &file))
+                let made_for = MadeFor::of(request.headers(), came_to);
+                (caller, file.which(), made_for)
             }
             Err(refusal) => {
                 drop(file);
@@ -306,7 +337,7 @@ pub(crate) async fn check(
     };
     let mut file = match file {
         Ok(file) => file,
-        Err(problem) => return Refusal(problem).into_response(),
+        Err(problem) => return unopened((&state, listener), request, problem).await,
     };
     if let Some(place) = place {
         file = file.at(place);

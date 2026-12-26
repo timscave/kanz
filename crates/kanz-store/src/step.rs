@@ -20,8 +20,9 @@ pub const STEPS: [&str; 13] = [
 ];
 
 /// Those that only a machine comes to that is a copy, or becomes or was one.
-pub const STEPS_OF_A_COPY: [&str; 5] = [
+pub const STEPS_OF_A_COPY: [&str; 6] = [
     "the budget came",
+    "the queue is copied",
     "the queue is kept",
     "the machine is a copy",
     "the machine is no copy",

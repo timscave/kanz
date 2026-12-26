@@ -98,8 +98,11 @@ leaves none. After a change that was made in a month that is over, the interest 
 the follower, `follow_main` and `leave_main` begin and end it, and `holds` says what there is to compare
 with a main server. [`kanz-sync`](sync.md) says when.
 
-A copy can be without its budget. `Commands::open` gives it all the same, and what needs the budget is
-refused with `no_budget`.
+A copy can be without its budget, or have one that is damaged. `Commands::open` gives it all the same, and
+what needs the budget is refused with `no_budget`.
+
+What the machine is, main server or copy, is kept in memory. It is read again whenever `queue.db` was
+asked to change it, **also when that failed**: a commit may be there although what came after it is not.
 
 **Where several are locked, the order is** the budget (`store`), the machine (`machine`), the day of the
 interest (`looked`). Another order has two threads wait for each other.

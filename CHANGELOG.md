@@ -16,10 +16,11 @@ Every release, newest first. The notes are for the person who uses the app.
   step.
 - **A copy of your budget on another computer.** `kanz connect laptop.kanz`, with the file that `kanz
   devices add` wrote, gives a computer the whole budget with its History, and it gets each change within a
-  second. It comes back by itself after the network was away, and works without it. For now a copy is for
-  reading: you change the budget on the main server. `kanz sync status` says how it is, `kanz sync now`
-  tries at once, and `kanz disconnect` ends it. A budget that is on the computer already is never
-  replaced without `--replace`, and is kept in `backups/`. An assistant can do all of this too.
+  second. It comes back by itself after the network was away, and works without it. When its budget file
+  is damaged or removed it gets the budget again. For now a copy is for reading: you change the budget
+  on the main server. `kanz sync status` says how it is, `kanz sync now` tries at once, and `kanz
+  disconnect` ends it. A budget that is on the computer already is never replaced without `--replace`,
+  and is kept in `backups/`. An assistant can do all of this too.
 - **The same in the app.** On a copy, a line above Settings says whether it is up to date, and what to do
   when something is asked. Settings has "Where the budget lives": there you connect with the file, sync
   now and disconnect.

@@ -20,6 +20,7 @@ mod error;
 pub mod log;
 mod machine;
 mod numbers;
+mod readable;
 mod records;
 mod room;
 mod schema;
@@ -42,6 +43,7 @@ pub use machine::{
     coming_file, is_there, new_file, open_here, open_to_replace, remove_whole, take_the_place,
 };
 pub use numbers::{Numbers, REAL_NUMBERS_END};
+pub use readable::{Written, can_be_read, written};
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use room::has_room;
 pub use schema::{FILE_VERSION, WITH_IDENTITY, copy_before_migration, file_version, open_reader};

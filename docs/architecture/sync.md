@@ -118,6 +118,21 @@ with a sentence that says where to make it. A dry run is answered (R35).
   answers 503 with the code `no_budget`, and takes no change, since nothing could be checked or
   shown. The queue stays. A file of another budget that somebody put there counts as missing. A read
   that failed does not, since the file may be whole.
+- **The same goes for a `kanz.db` that is damaged or removed while it is served.** The copy gets it
+  again with no new start, also when the main server has nothing new. The damaged one is kept in
+  `backups/`, as in step 5. `get_sync` answers the whole time.
+  - *How it is noticed.* Every 2 seconds, and at every hello and `sync_now`, the copy asks the disk when
+    the file was last written, and how long it is. SQLite writes `kanz.db` only now and then, since a
+    commit goes to `kanz.db-wal`. Only when that is something new, or when a read of the budget failed,
+    all of the file is read. On the large sample that takes about 100 ms. Damage that changes neither of
+    the two is noticed after the first read that fails.
+  - *Whose fault it is.* A change of the log that cannot be written says nothing about the main server
+    while the file here is damaged, or does not pass `check` by itself. Then the file is downloaded
+    again, also when it came a moment ago. `damaged` is said only of what came from the main server.
+  - *A disk that damages every file.* The main server makes the whole budget for each one that asks. So
+    a copy asks by itself once in 24 hours. When the file is lost once more within them, the state is
+    `unable`, and it stays so until a person says `sync_now` or connects it again, or until the next
+    start.
 - **R5. Only a confirmed budget is backed up.** The backup of the day is made by a main server, of
   its `kanz.db`, and by no copy. One that is asked for on a copy is of its `kanz.db`, also while
   `offline.db` is served. `offline.db` and `queue.db` never go to `backups/` under the name of a
@@ -1062,7 +1077,8 @@ After every `connect_main` and `disconnect_main`, also after one that failed, th
 `queue.db` whom this machine follows, and drops the connection and what it knew. A join may be decided
 although its answer was a refusal (R4). When it is still the same join, hello is said at once and nobody is
 told. While `queue.db` or the budget cannot be read it looks again every 2 seconds. It looks as often
-whether the computer slept, and then says hello at once.
+whether the computer slept, and then says hello at once, and whether `kanz.db` is still there and whole
+(R4).
 
 `crates/kanz-sync/src/states.rs` decides it, and nothing else does. It has no input, no output and no
 clock: a state, an event and the time go in, and the next state and what to do come out. A state is an
@@ -1081,7 +1097,7 @@ that is not served any more is over: it is deleted, and the next one is made new
 | `replaced` | Connect to the new main server, or to this one again | every 30 seconds |
 | `disk_full` | Make room on the machine it names | every 30 seconds, once a megabyte can be written here |
 | `revoked` | Make a new file on the main server with `kanz devices add`, and connect with it | no |
-| `unable` | Look that the data folder may be written to and that the disk works, then sync now | every 30 seconds it says hello, and goes on when it can. A main server that made the whole file for nothing makes another one only when somebody asks |
+| `unable` | Look that the data folder may be written to and that the disk works, then sync now | every 30 seconds it says hello, and goes on when it can. A main server that made the whole file for nothing makes another one only when somebody asks. So does one whose file was lost here a second time within 24 hours (R4) |
 | `damaged` | Run `kanz check` on the main server | every 30 seconds it says hello. It goes on once hello names another version or another count than when it broke, or when somebody asks |
 
 When several are true, the first in this order is named: `revoked`, `other_budget`, `other_format`,
@@ -1095,15 +1111,15 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 | `unauthorized` | Anything was answered with 401, in the words of Kanz |
 | `silent` | For 3 seconds nothing came: no beat, or no answer to hello or to a change, or hello was answered with something else than Kanz answers, or anything was answered with `busy`. A connection that broke is made again within them, with hello first, and nobody is told of it. It waits a quarter of a second before each. The fourth log in a row that ends before it said anything whole, a change or a beat, counts as `silent` too |
 | `record` | The log brought a change, and it is the next one |
-| `gap` | The log brought one that does not fit `kanz.db`, or `kanz.db` cannot be read |
-| `broken` | A file that was just downloaded does not pass `check`, or the log does not fit it, or the log brought `event: damaged`. Or it was `damaged` before, nobody asked, and hello names the same version and count as then: `fits` would only lead there again |
+| `gap` | The log brought one that does not fit `kanz.db`, or `kanz.db` is missing or damaged, also when it was just downloaded |
+| `broken` | A file that was just downloaded does not pass `check`, or the log does not fit it while it is as it came, or the log brought `event: damaged`. Or it was `damaged` before, nobody asked, and hello names the same version and count as then: `fits` would only lead there again |
 | `write` | A change is made on this machine |
 | `saved` | The change on its way was answered: saved |
 | `refused` | It was answered with a refusal that is no other event here |
 | `stale` | It was answered with `stale` |
 | `fault` | It was answered with a 5xx other than 507 and `busy` |
 | `full` | The disk is full here, or the main server answered 507 |
-| `unable` | A file on this machine cannot be read or written, and the disk is not full. It says nothing about the main server, so it is not `silent` |
+| `unable` | A file on this machine cannot be read or written, and the disk is not full. Or `kanz.db` came again less than 24 hours ago, and is lost once more. It says nothing about the main server, so it is not `silent` |
 | `empty` | `kanz.db` has the version hello named and no row is `queued` or `sent`, while `offline.db` is served |
 | `done` | The same, while `kanz.db` is served |
 | `mine` | A conflict, or a change that was dropped, was settled with `mine` |

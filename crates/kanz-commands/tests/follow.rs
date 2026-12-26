@@ -2,17 +2,20 @@
 //! `docs/architecture/sync.md`.
 
 use std::collections::BTreeSet;
+use std::fs::OpenOptions;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use jiff::tz::TimeZone;
 use kanz_commands::admin::admin;
 use kanz_commands::{Caller, Clock, Commands, Contents, Limits, Unopened, Who, sample};
 use kanz_ops::{Code, Problem};
-use kanz_store::{Follows, Logged, MainServer, StoreError, open_reader, whole_after};
+use kanz_store::{Follows, Logged, MainServer, StoreError, can_be_read, open_reader, whole_after};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -429,6 +432,117 @@ fn a_copy_opens_whichever_page_of_its_budget_is_damaged() {
         }
     });
     assert!(without.into_inner() > 20);
+}
+
+/// R4: the same while it is served. Every page counts, also one that no start would read.
+#[test]
+fn whichever_page_is_damaged_the_file_cannot_be_read() {
+    let (folder, here, _) = two();
+    let path = here.path().to_owned();
+    drop(here);
+    assert!(can_be_read(&path).unwrap());
+    each_page_damaged(&folder.path().join("here"), |path, page| {
+        assert!(!can_be_read(path).unwrap(), "page {page}");
+    });
+}
+
+/// Writes over a part of a file that others have open. `at` is when it says that it was written.
+fn overwrite(path: &Path, from: u64, length: usize, at: Option<SystemTime>) {
+    let mut file = OpenOptions::new().write(true).open(path).unwrap();
+    file.seek(SeekFrom::Start(from)).unwrap();
+    file.write_all(&vec![0xa5; length]).unwrap();
+    if let Some(at) = at {
+        file.set_modified(at).unwrap();
+    }
+}
+
+/// R4: a copy goes on as one whose budget is not here, with the version that `queue.db` knows. A main
+/// server has no other file to get, and says what is wrong. Both also when the disk does not say that
+/// the file was written.
+#[test]
+fn a_budget_that_is_damaged_while_it_is_served_is_not_here() {
+    for is_told in [true, false] {
+        let (_folder, here, there) = two();
+        here.follow_main(&follows(&here), 0, "Connected").unwrap();
+        let before = here.holds().unwrap();
+        assert!(before.is_here);
+        for commands in [&here, &there] {
+            let file = std::fs::metadata(commands.path()).unwrap();
+            let length = usize::try_from(file.len()).unwrap();
+            let at = (!is_told).then(|| file.modified().unwrap());
+            overwrite(commands.path(), 0, length, at);
+        }
+        for _ in 0..2 {
+            let now = here.holds().unwrap();
+            assert!(!now.is_here, "{is_told}");
+            assert_eq!(now.last, before.last);
+            assert_eq!(now.joined, before.joined);
+            assert_eq!(here.contents().unwrap_err().code, Code::Internal);
+        }
+        let problem = there.holds().unwrap_err();
+        assert_eq!(problem.code, Code::Internal);
+        assert!(problem.message.contains("malformed"), "{problem}");
+    }
+}
+
+/// A disk that loses something does not say so, and the file looks as if nobody had touched it. A copy
+/// finds out when somebody reads there.
+#[test]
+fn a_read_that_fails_has_the_file_looked_at_again() {
+    let (_folder, here, _) = two();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    assert!(here.holds().unwrap().is_here);
+    let file = open_reader(here.path()).unwrap();
+    let page = "SELECT rootpage FROM sqlite_schema WHERE name = 'transactions'";
+    let page: u32 = file.query_row(page, [], |row| row.get(0)).unwrap();
+    let size: u32 = file
+        .pragma_query_value(None, "page_size", |row| row.get(0))
+        .unwrap();
+    drop(file);
+    let at = std::fs::metadata(here.path()).unwrap().modified().unwrap();
+    let from = u64::from(page - 1) * u64::from(size);
+    let length = usize::try_from(size).unwrap();
+    overwrite(here.path(), from, length, Some(at));
+    assert!(here.holds().unwrap().is_here, "nobody has read it yet");
+
+    let find = json!({"text": "central"});
+    let problem = here
+        .call("find_transactions", find, Caller::OWNER)
+        .unwrap_err();
+    assert_eq!(problem.code, Code::Internal, "{problem}");
+    assert!(!here.holds().unwrap().is_here);
+}
+
+/// Whether it is the fault of the file here that a change could not be written. A file that can be read
+/// and says something else than its log is no better than one that cannot, for as long as it is there.
+#[test]
+fn a_change_that_does_not_fit_is_the_fault_of_a_file_that_is_wrong_by_itself() {
+    let (_folder, here, _) = two();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let misfit = StoreError::NotNext { after: 1, came: 3 };
+    assert!(!here.is_to_blame_for(&misfit));
+    assert!(here.holds().unwrap().is_here);
+
+    let file = Connection::open(here.path()).unwrap();
+    let change =
+        "UPDATE transactions SET title = 'Marché' WHERE id = (SELECT max(id) FROM transactions)";
+    assert_eq!(file.execute(change, []).unwrap(), 1);
+    drop(file);
+    assert!(here.is_to_blame_for(&misfit));
+    for _ in 0..2 {
+        assert!(!here.holds().unwrap().is_here);
+    }
+}
+
+/// A read that failed once is none of the main server's doing, also when the next one goes through.
+#[test]
+fn a_change_that_met_a_bad_read_is_the_fault_of_the_file_here() {
+    let (_folder, here, _) = two();
+    here.follow_main(&follows(&here), 0, "Connected").unwrap();
+    let malformed = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT);
+    let malformed = StoreError::Sql(rusqlite::Error::SqliteFailure(malformed, None));
+    assert!(here.is_to_blame_for(&malformed));
+    assert!(!here.holds().unwrap().is_here);
 }
 
 /// The budget of a main server is nowhere else. It says what is wrong, and never goes on without one

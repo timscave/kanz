@@ -30,6 +30,8 @@ const SOON: Duration = Duration::from_millis(250);
 const LOOK: Duration = Duration::from_secs(2);
 /// A budget that is changed all the time while it joins.
 const TIMES: usize = 3;
+/// How long after a budget came again it is no chance that the file here is damaged once more.
+const AGAIN: Duration = Duration::from_secs(24 * 3600);
 /// How many logs may end one after the other before they said anything whole, and count as a short cut. A
 /// main server that is started again twice does that. One that always does it is not there.
 const EMPTY: usize = 3;
@@ -169,6 +171,10 @@ pub(crate) struct Follower<S> {
     is_fresh: bool,
     /// The version and the count of the main server when what came from it did not add up.
     broken: Option<(u64, i64)>,
+    /// Whether the budget file here is missing or damaged.
+    is_lost: bool,
+    /// When a budget last came for one that was lost.
+    came_again: Option<Moment>,
     /// Whether the budget came for nothing, for something on this machine. The main server makes the
     /// whole file for each one that asks, so it is asked again when somebody here says so.
     was_unable: bool,
@@ -300,6 +306,8 @@ impl<S: Server> Follower<S> {
             is_known: false,
             is_fresh: false,
             broken: None,
+            is_lost: false,
+            came_again: None,
             was_unable: false,
             alone: Alone::default(),
             seen,
@@ -354,12 +362,16 @@ impl<S: Server> Follower<S> {
         }
     }
 
-    /// What was heard is as of now.
-    fn hears(&mut self) {
-        self.heard = Moment {
+    fn moment(&self) -> Moment {
+        Moment {
             at: Instant::now(),
             slept: self.server.clock().slept(),
-        };
+        }
+    }
+
+    /// What was heard is as of now.
+    fn hears(&mut self) {
+        self.heard = self.moment();
     }
 
     /// Reads from `queue.db` whom this machine follows, as it starts.
@@ -423,7 +435,7 @@ impl<S: Server> Follower<S> {
         }
         self.joined = joined;
         (self.kanz, self.broken, self.told) = (None, None, None);
-        (self.empty, self.was_unable) = (0, false);
+        (self.empty, self.was_unable, self.came_again) = (0, false, None);
         // Nobody looked while this was a main server.
         self.slept = self.server.clock().slept();
         self.server.changed_its_role();
@@ -487,6 +499,7 @@ impl<S: Server> Follower<S> {
         let woke = has_slept(self.slept, now);
         self.slept = now;
         if !woke {
+            self.look_at_the_file().await;
             return;
         }
         if matches!(self.doing, Doing::Log(_) | Doing::Opening(_)) {
@@ -498,9 +511,24 @@ impl<S: Server> Follower<S> {
         }
     }
 
+    /// Whether the budget file here can still be read, for as long as nothing else would find out. One that
+    /// cannot comes again at once, also when the main server has nothing new.
+    async fn look_at_the_file(&mut self) {
+        // Hello looks at it too.
+        if !matches!(self.doing, Doing::Log(_) | Doing::Opening(_)) {
+            return;
+        }
+        let holds = self.server.run(Commands::holds).await;
+        if holds.is_ok_and(|holds| !holds.is_here) {
+            self.is_lost = true;
+            self.raise(Event::Gap).await;
+        }
+    }
+
     async fn order(&mut self, order: Order) {
         match order {
             Order::Now(answer) => {
+                self.look_at_the_file().await;
                 self.raise(Event::Try { asked: true }).await;
                 self.waiting.push(answer);
             }
@@ -611,7 +639,7 @@ impl<S: Server> Follower<S> {
             return;
         }
         if was_asked {
-            self.was_unable = false;
+            (self.was_unable, self.came_again) = (false, None);
         }
         let was_full =
             self.machine.state() == Some(State::NeedsAttention(Reason::DiskFull(Side::Here)));
@@ -634,6 +662,7 @@ impl<S: Server> Follower<S> {
         };
         self.hears();
         let holds = greeted.holds;
+        self.is_lost = !holds.is_here;
         let is_broken = self.machine.state() == Some(State::NeedsAttention(Reason::Damaged));
         let event = judge(
             &hello,
@@ -682,6 +711,10 @@ impl<S: Server> Follower<S> {
         let Some(there) = &self.there else {
             return Some(Event::Silent);
         };
+        // A disk that damages every file it gets would have the main server make one after the other.
+        let slept = self.server.clock().slept();
+        let is_new = |came: Moment| came.ago(slept) < AGAIN;
+        self.was_unable |= self.is_lost && self.came_again.is_some_and(is_new);
         if self.was_unable {
             return Some(Event::Unable);
         }
@@ -734,7 +767,12 @@ impl<S: Server> Follower<S> {
             .replace(move |commands| put(commands, &coming, &by))
             .await;
         match replaced.and_then(|replaced| replaced) {
-            Ok(_) => self.is_replaced().await,
+            Ok(_) => {
+                if self.is_lost {
+                    self.came_again = Some(self.moment());
+                }
+                self.is_replaced().await;
+            }
             // This machine follows another one by now.
             Err(problem) if problem.code == Code::Stale => self.begin_anew().await,
             Err(problem) => {
@@ -757,7 +795,7 @@ impl<S: Server> Follower<S> {
         there.last = holds.last;
         there.joined = holds.joined.clone().unwrap_or_default();
         self.joined = holds.joined;
-        self.is_fresh = true;
+        (self.is_fresh, self.is_lost) = (true, false);
         self.told = None;
         self.open_the_log();
     }
@@ -825,8 +863,11 @@ impl<S: Server> Follower<S> {
                 return Err(Stop::Event(Event::Full(Side::Here)));
             }
             Ok(Err(error)) if error.is_damage() || matches!(error, StoreError::NotNext { .. }) => {
-                // The file was downloaded a moment ago, and another one would be no better.
-                return Err(Stop::Event(if self.is_fresh {
+                let look = move |commands: &Commands| Ok(commands.is_to_blame_for(&error));
+                self.is_lost = self.server.run(look).await.unwrap_or(true);
+                // The file was downloaded a moment ago, and another one would be no better. That is so
+                // only while the file is what came.
+                return Err(Stop::Event(if self.is_fresh && !self.is_lost {
                     self.broke()
                 } else {
                     Event::Gap
@@ -1130,10 +1171,8 @@ mod tests {
         fn changed_its_role(&self) {}
     }
 
-    /// The main server makes the whole file for each one that asks. This machine asks for another one
-    /// only when somebody says that it can take it now.
-    #[test]
-    fn a_budget_that_came_for_nothing_is_not_asked_for_again() {
+    /// One that hello fits.
+    fn follower() -> Follower<Nobody> {
         let clock = kanz_commands::Clock::fixed(jiff::tz::TimeZone::UTC, 1_797_325_920);
         let (seen, _) = watch::channel(Seen::default());
         let (_, stopped) = watch::channel(false);
@@ -1150,6 +1189,14 @@ mod tests {
             path: "kanz.db".into(),
             last: None,
         });
+        follower
+    }
+
+    /// The main server makes the whole file for each one that asks. This machine asks for another one
+    /// only when somebody says that it can take it now.
+    #[test]
+    fn a_budget_that_came_for_nothing_is_not_asked_for_again() {
+        let mut follower = follower();
         let failed = |was_asked| Failed::Here {
             problem: Problem::new(Code::Internal, "It cannot be written."),
             was_asked,
@@ -1161,6 +1208,32 @@ mod tests {
         assert_eq!(follower.did_not_come(failed(false)), Event::Unable);
         assert_eq!(follower.start_the_download(), None);
         assert!(matches!(follower.doing, Doing::Download(_)));
+    }
+
+    /// The same for a disk that damages each one that came. One a day is no trouble to anybody.
+    #[test]
+    fn a_budget_that_is_lost_again_within_a_day_is_not_asked_for() {
+        let mut follower = follower();
+        follower.is_lost = true;
+        assert_eq!(follower.start_the_download(), None);
+        follower.came_again = Some(follower.moment());
+        assert_eq!(follower.start_the_download(), Some(Event::Unable));
+        // It stays so, whatever hello says next, until somebody asks.
+        follower.came_again = None;
+        assert_eq!(follower.start_the_download(), Some(Event::Unable));
+
+        follower.was_unable = false;
+        follower.came_again = Some(follower.moment());
+        follower.server.0.sleep(24 * 3600 - 60);
+        assert_eq!(follower.start_the_download(), Some(Event::Unable));
+        follower.was_unable = false;
+        follower.server.0.sleep(120);
+        assert_eq!(follower.start_the_download(), None);
+
+        // A log that does not fit is no fault of the disk.
+        follower.came_again = Some(follower.moment());
+        follower.is_lost = false;
+        assert_eq!(follower.start_the_download(), None);
     }
 
     #[test]

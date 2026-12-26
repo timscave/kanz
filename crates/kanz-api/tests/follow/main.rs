@@ -4,6 +4,7 @@
 mod another;
 mod asleep;
 mod cuts;
+mod damaged;
 mod joining;
 mod pc;
 mod trouble;

@@ -140,6 +140,15 @@ impl StoreError {
             _ => false,
         }
     }
+
+    /// Whether SQLite can make nothing of the file. No change that is written to it leads there.
+    pub fn is_corrupt(&self) -> bool {
+        use rusqlite::ErrorCode as Sqlite;
+        matches!(self, Self::Sql(error) if matches!(
+            error.sqlite_error_code(),
+            Some(Sqlite::DatabaseCorrupt | Sqlite::NotADatabase)
+        ))
+    }
 }
 
 /// Looks a second time before a file is taken for damaged. SQLite can say "malformed" of a read that

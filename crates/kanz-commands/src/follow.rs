@@ -4,7 +4,7 @@
 use std::sync::PoisonError;
 
 use kanz_ops::{Code, Problem};
-use kanz_store::{Follows, Last, Logged, Standing, StoreError};
+use kanz_store::{Follows, Last, Logged, Standing, StoreError, twice};
 
 use crate::admin::Moment;
 use crate::commands::{Role, held, said};
@@ -19,7 +19,8 @@ pub struct Holds {
     /// The name of the join by which it follows. What the main server says is written only for the one
     /// it was asked for: see [`Commands::accept`].
     pub joined: Option<String>,
-    /// Whether there is a budget that can be read.
+    /// Whether there is a budget that can be read. The one of a copy may have been damaged while it is
+    /// served.
     pub is_here: bool,
     /// Whether one was started in it. One that was not counts as none.
     pub is_started: bool,
@@ -66,13 +67,22 @@ impl Commands {
     }
 
     pub fn holds(&self) -> Result<Holds, Problem> {
+        let mut is_here = self.has_a_budget() && !self.is_damaged();
         // One after the other: another program may hold up the file of the machine, and nobody's write
         // waits for that.
         let (last, is_started) = {
             let store = held(&self.store);
-            let last = match self.has_a_budget() {
-                true => store.last().map_err(problem)?,
-                false => None,
+            let last = match is_here {
+                true => twice(|| store.last()),
+                false => Ok(None),
+            };
+            let last = match last {
+                Err(error) if self.is_copy() && error.is_damage() => {
+                    self.has_found_damage();
+                    is_here = false;
+                    None
+                }
+                last => last.map_err(problem)?,
             };
             (last, store.budget().settings().is_some())
         };
@@ -82,7 +92,7 @@ impl Commands {
         self.set_role(Role::of(&standing));
         Ok(Holds {
             standing,
-            is_here: self.has_a_budget(),
+            is_here,
             is_started,
             last: last.or_else(|| follows.as_ref()?.last.clone()),
             synced_at: machine.synced_at().map_err(problem)?,

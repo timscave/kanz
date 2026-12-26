@@ -1,0 +1,76 @@
+/* What the mocks do in a window narrower than 1280 px. Those that link this file follow any
+   width down to 640 px, and home-sidebar.html has the sidebar open over the page. At 1280 px nothing
+   here applies. DESIGN.md says why it is so. */
+
+/* The window: the sidebar gives up its room before the page does. */
+@media (max-width:1079px){
+  .app{grid-template-columns:56px minmax(0,1fr)}
+  main{grid-column:2}
+  .side{position:sticky;top:0;height:100vh}
+  .side:not(.open){padding-inline:10px;align-items:stretch}
+  .side:not(.open) .brand{font-size:0;margin:0 0 16px;justify-content:center}
+  .side:not(.open) .find{font-size:0;padding:0;height:33px;justify-content:center}
+  .side:not(.open) .find kbd{display:none}
+  .side:not(.open) :is(.nav a,.low,.find){gap:0}
+  .side:not(.open) :is(.nav a,.low){position:relative;font-size:0;padding:0;justify-content:center}
+  .side:not(.open) .nav a b{position:absolute;top:0;right:-3px;padding:0 4px;font-size:11px;line-height:15px}
+  .side:not(.open) .acc{display:none}
+  /* In the place of the accounts: the button that opens the sidebar. */
+  .side:not(.open) .cap{height:33px;margin:1px 0 0;padding:0;border:0;font-size:0;background:var(--slate);
+    mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='5.5' width='18' height='13' rx='2.5'/%3E%3Cpath d='M3 10h18'/%3E%3Ccircle cx='7.7' cy='14.3' r='1.6' fill='%23000' stroke='none'/%3E%3C/svg%3E") center/18px no-repeat}
+  .side:not(.open) .sync{padding:0;align-items:center;justify-content:center}
+  .side:not(.open) .sync i{margin:0}
+  .side:not(.open) .sync span{display:none}
+  .side.open{position:fixed;inset:0 auto 0 0;z-index:4;width:240px;border-right:1px solid var(--ink)}
+}
+
+/* The page: what follows is about its own width, without the sidebar. */
+.app>main{container:page/inline-size}
+main:has(>.pg){padding:0}
+.pg{padding:20px 36px 28px 28px}
+@container page (max-width:1000px){
+  .bar{flex-wrap:wrap;gap:8px 10px}
+  .r{grid-template-columns:154px minmax(0,1fr) auto}
+  .r>b{min-width:64px}
+  .tx{grid-template-columns:minmax(0,1fr)}
+  .t .n{overflow:hidden;text-overflow:ellipsis}
+  .band h2 :is(span,b){white-space:nowrap}
+  .band>div{min-width:0;grid-template-columns:minmax(0,1fr)}
+  .tx div span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .md{grid-template-columns:min(420px,43%) minmax(0,1fr)}
+  .track .b{zoom:.6;height:20px}
+  .S .tr,.S .g.hd{grid-template-columns:64px 0 minmax(0,1fr) 190px 0 116px 84px;gap:7px}
+  .tr :is(.k,.m){visibility:hidden}
+  .band{grid-template-columns:250px minmax(0,1fr) 210px}
+  .band.form{grid-template-columns:224px minmax(0,1fr) 142px;column-gap:20px}
+  .band.form .grid{grid-template-columns:1fr 1fr}
+}
+/* One column for a list of groups, and the third part of a band under the other two. */
+@container page (max-width:840px){
+  .cols{grid-template-columns:minmax(0,1fr)}
+  .track .b{zoom:1;height:12px}
+  .pins .track .b{zoom:.6;height:20px}
+  .pins .track em{display:none}
+  .band,.band.form,.band.cf{grid-template-columns:minmax(0,1fr) minmax(0,1fr);max-height:62vh;overflow-y:auto}
+  .band>:nth-child(4):not(.part),.band.cf>.part:last-child{grid-column:1/-1;margin-top:14px;padding:12px 0 0;border:0;border-top:1px solid var(--line)}
+  .band .side3{display:flex;gap:8px}
+  .cl .tr{grid-template-columns:minmax(0,1fr) 122px 136px}
+  .cl .tr .w:nth-child(2){display:none}
+}
+@container page (max-width:700px){
+  .pg{padding-right:24px}
+  .add{font-size:0;gap:0;width:36px;padding:0;justify-content:center}
+  .md{column-gap:18px}
+  .pins .track{visibility:hidden}
+  .pane{padding-left:18px}
+  .pane .fact{flex-wrap:wrap;gap:6px 12px}
+  .S .tr,.S .g.hd{grid-template-columns:56px 0 minmax(0,1fr) 138px 0 100px 76px;gap:5px}
+  .tr .c{overflow:hidden}
+  .set{grid-template-columns:minmax(0,1fr) auto;gap:0 14px;padding:5px 0}
+  .set .d:not(:empty){grid-row:2}
+  .set .d:empty{display:none}
+  .set>:last-child{grid-column:2;grid-row:1/span 2}
+  .cl .tr{grid-template-columns:minmax(0,1fr) 122px}
+  .cl .tr .w:last-child{display:none}
+}
+@container page (max-width:700px){.app.fixed .scroll{padding-right:24px}.band{padding-right:24px}}

@@ -1,6 +1,7 @@
-import type { Syncs } from "../api/generated";
-import type { Input, Reply } from "../store/server";
-import { choiceOf, NO_SUCH_CONFLICT, NOT_A_FILE, ownChangesOf, REFUSALS, SYNCS } from "./syncing";
+import type { Conflict, Keep, Settled, Syncs, WriteResult } from "../api/generated";
+import type { Input, Operation, Reply } from "../store/server";
+import { conflictsOf, NO_SUCH_CONFLICT, WRITES } from "./conflicts";
+import { choiceOf, NOT_A_FILE, ownChangesOf, REFUSALS, SYNCS } from "./syncing";
 
 const KEPT = "/home/sample/.local/share/kanz/backups/replaced-2026-12-15.db";
 const KEPT_QUEUE = KEPT.replace(/db$/, "queue.db");
@@ -9,20 +10,39 @@ const KEPT_QUEUE = KEPT.replace(/db$/, "queue.db");
 export class Follows {
   #view: Syncs["get_sync"]["result"] = SYNCS.alone;
   readonly #changed: () => void;
+  readonly #write: (name: Operation, input: Input) => Reply;
+  #conflicts: readonly Conflict[] = [];
+  /** Those whose change was left out, which can still be kept. */
+  readonly #left = new Map<number, Conflict>();
+  /** How long Keep mine takes, in milliseconds. On a copy the main server is asked. */
+  takes = 0;
   /** Whether the budget is on this machine and can be read. */
   isHere = true;
 
-  constructor(changed: () => void) {
+  constructor(changed: () => void, write: (name: Operation, input: Input) => Reply) {
     this.#changed = changed;
+    this.#write = write;
   }
 
   get view() {
     return this.#view;
   }
 
+  get conflicts() {
+    return this.#conflicts;
+  }
+
+  /** With as many conflicts as it says. */
   is(view: Syncs["get_sync"]["result"]) {
+    if (view.conflicts !== this.#conflicts.length) this.#conflicts = conflictsOf(view.conflicts);
     this.#view = view;
     this.#changed();
+  }
+
+  /** The list as an assistant, the command line or the log leaves it. */
+  lists(conflicts: readonly Conflict[]) {
+    this.#conflicts = conflicts;
+    this.is({ ...this.#view, conflicts: conflicts.length });
   }
 
   answer(name: keyof Syncs, input: Input): Reply {
@@ -34,12 +54,44 @@ export class Follows {
         return this.#connect(String(input.file), input.replace === true);
       case "disconnect_main":
         return this.#disconnect(input.even_if_queued === true);
-      // They come into the sample with their screen: https://github.com/timscave/kanz/issues/124.
       case "list_conflicts":
-        return { result: { version: 0, conflicts: [] } };
+        return { result: { version: 0, conflicts: this.#conflicts } };
       case "settle_conflict":
-        return { problem: NO_SUCH_CONFLICT };
+        return this.#settle(Number(input.conflict), input.keep as Keep);
     }
+  }
+
+  #settle(number: number, keep: Keep): Reply {
+    const isIt = ({ conflict }: Conflict) => conflict === number;
+    const one = this.#conflicts.find(isIt) ?? this.#left.get(number);
+    if (!one) return { problem: NO_SUCH_CONFLICT };
+    const { message, next, choices, with: later } = one;
+    if (!choices.includes(keep)) return { problem: { code: "refused", message, next } };
+    const changes: number[] = [];
+    let did = "";
+    if (keep === "mine") {
+      for (const [name, input] of WRITES[number] ?? []) {
+        const { result, problem } = this.#write(name, input);
+        if (problem) return { problem };
+        const done = result as WriteResult;
+        did ||= done.did;
+        if (done.change) changes.push(done.change);
+      }
+      did ||= "The budget has this already. Nothing was changed.";
+      this.#left.delete(number);
+    } else {
+      const left = later.length + 1;
+      did = `Kept theirs. ${left} ${left === 1 ? "change was" : "changes were"} left out.`;
+      this.#left.set(number, one);
+    }
+    this.lists(this.#conflicts.filter((other) => !isIt(other)));
+    const settled: Settled = {
+      did,
+      changes,
+      queued: keep === "mine" && this.#view.state === "offline",
+      conflicts: this.#conflicts.length,
+    };
+    return { result: settled };
   }
 
   /** The name of the file says what comes of it. `other.kanz` is of another budget, and `changed.kanz`

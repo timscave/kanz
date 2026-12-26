@@ -1,8 +1,11 @@
 import type {
   Admin,
   Amount,
+  Conflict,
+  Keep,
   Problem,
   Reads,
+  Settled,
   Syncs,
   SyncView,
   UndoInput,
@@ -79,6 +82,17 @@ export interface StoreNotice {
   readonly refused: boolean;
   /** Takes back what the notice is about. */
   readonly undo: (() => void) | undefined;
+  /**
+   * It is about a choice between two sides. While it is there Undo does what its button does, and
+   * nothing without one, so that it never takes back an older change by surprise.
+   */
+  readonly settles?: "mine" | "theirs";
+}
+
+/** A choice that is on its way to the server. */
+export interface Settling {
+  readonly conflict: number;
+  readonly keep: Keep;
 }
 
 /** A month in words, and the ones beside it. */
@@ -168,6 +182,7 @@ function newKey(): string {
 }
 
 const lookKey = (name: Operation, input: Input) => `${name} ${JSON.stringify(input)}`;
+const CONFLICTS = lookKey("list_conflicts", {});
 const NO_ANSWER: Problem = {
   code: "internal",
   message: "Kanz did not answer.",
@@ -195,6 +210,7 @@ const mayBeDone = ({ code }: Problem) => ["internal", "server_unreachable"].incl
  */
 const onlyQueued = ({ queued, change }: WriteResult) => queued === true && change == null;
 const told = ({ message, next }: Problem): string => (next ? `${message} ${next}` : message);
+const inTheQueue = (did: string) => `Queued until the main server answers: ${did}`;
 
 /**
  * The budget as the page shows it, and the way to change it. The module holds the budget, and this
@@ -244,6 +260,9 @@ export class Store {
   #expects: Expected | undefined;
   /** The connect that the notice is about. */
   #connects: { readonly notice: number; readonly expects: Expected } | undefined;
+  #settling: Settling | undefined;
+  /** What was settled in this page. A conflict that leaves the list without it was settled elsewhere. */
+  readonly #settled = new Set<number>();
   /** What waits for its next try. */
   readonly #pauses = new Set<() => void>();
 
@@ -419,18 +438,22 @@ export class Store {
   }
 
   /** The same for a question. It is nothing that a person did, so notices go on as they were. */
-  async #reach(name: Operation, input: Input): Promise<Reply> {
+  async #reach(name: Operation, input: Input, opened?: string): Promise<Reply> {
     try {
-      return await this.#server.call(name, input);
+      return await this.#server.call(name, input, opened);
     } catch {
       return { problem: NO_ANSWER };
     }
   }
 
-  /** A notice about something that Undo does not take back. */
-  #inform(text: string, refused: boolean) {
+  /** A notice about something that is no write. Undo does not take it back, unless it says how. */
+  #inform(
+    text: string,
+    refused: boolean,
+    more: Partial<Pick<StoreNotice, "undo" | "settles">> = {},
+  ) {
     this.#writes += 1;
-    this.#notice = { id: this.#writes, text, refused, undo: undefined };
+    this.#notice = { id: this.#writes, text, refused, undo: undefined, ...more };
     this.#tell();
   }
 
@@ -465,7 +488,7 @@ export class Store {
       if (result && asking === this.#asking) {
         this.#isAsking = false;
         const view = result as SyncView;
-        if (turn === this.#syncing.turn) this.#syncing.heard(view);
+        if (turn === this.#syncing.turn) this.#hears(view);
         return { view, opened };
       }
       if (!result) await this.#pause(tries);
@@ -629,6 +652,75 @@ export class Store {
     return problem;
   };
 
+  // ---- Conflicts ----
+
+  /** The choice that is on its way. Nothing else can be chosen meanwhile. */
+  readonly settling = (): Settling | undefined => this.#settling;
+  readonly wasSettledHere = (conflict: number): boolean => this.#settled.has(conflict);
+
+  /** The stream says it when the number of conflicts changes, and what they are is asked then. */
+  #hears(view: SyncView) {
+    this.#syncing.heard(view);
+    void this.#looks.again(CONFLICTS);
+  }
+
+  /**
+   * Keeps one of the two sides, as the list had them that was `seen`. Ends once the list is there as it
+   * is after that. On a copy it can take 10 seconds to keep mine, since the main server is waited for.
+   */
+  readonly settle = async (
+    { conflict, choices }: Pick<Conflict, "conflict" | "choices">,
+    keep: Keep,
+    seen: Shown,
+  ): Promise<void> => {
+    if (this.#settling) return;
+    this.#settling = { conflict, keep };
+    this.#tell();
+    const { history } = this.#status;
+    const input = { conflict, keep, based_on: seen.version };
+    this.#writes += 1;
+    const reply = await this.#reach("settle_conflict", input, seen.opened);
+    const { problem, opened } = reply;
+    if (this.#status.history !== history || (opened && historyOf(opened) !== history)) {
+      // It says nothing about the budget that is here by now.
+      if (this.#status.history === history) this.#sayReplaced(false);
+    } else if (problem) {
+      this.#settled.delete(conflict);
+      this.#inform(told(problem), true, { settles: keep });
+    } else {
+      const result = reply.result as Settled;
+      this.#settled.add(conflict);
+      this.#syncing.counted(result.conflicts);
+      const after = () => void this.settle({ conflict, choices }, "mine", seen);
+      const undo =
+        keep === "mine"
+          ? this.#takesBack(result.changes)
+          : choices.includes("mine")
+            ? after
+            : undefined;
+      // Without a number it is in no budget yet.
+      const waits = result.queued && result.changes.length === 0;
+      const text = waits ? inTheQueue(result.did) : result.did;
+      this.#inform(text, false, { settles: keep, undo });
+    }
+    this.#heard(opened);
+    await this.#looks.again(CONFLICTS);
+    this.#settling = undefined;
+    this.#tell();
+  };
+
+  /** Takes back what came of keeping mine, the last one first: it may need the one before it. */
+  #takesBack(changes: readonly number[]): (() => void) | undefined {
+    if (changes.length === 0) return undefined;
+    return async () => {
+      this.dismissNotice();
+      for (const change of [...changes].reverse()) {
+        const { problem } = await this.run("undo", { change });
+        if (problem) return;
+      }
+    };
+  }
+
   /** Undoes a change, or the latest one. It is refused when what it touches is not as it was seen. */
   readonly undo = (input: UndoInput = this.#next("undo"), basedOn: Seen = this.seen()): Sent =>
     this.run("undo", input, { basedOn });
@@ -714,8 +806,7 @@ export class Store {
     const basedOn = { opened: this.#status.opened, version };
     const back = () => void this.run("undo", {}, { basedOn }, id);
     const undo = name === "undo" || name === "redo" || waits ? undefined : back;
-    const text = waits ? `Queued until the main server answers: ${did}` : did;
-    this.#notice = { id, text, refused: false, undo };
+    this.#notice = { id, text: waits ? inTheQueue(did) : did, refused: false, undo };
   }
 
   /** Sends what waits, one at a time and in order. */
@@ -849,7 +940,7 @@ export class Store {
         if (this.#syncing.shown) void this.#askSync();
         this.#moved();
       },
-      sync: (view) => this.#syncing.heard(view),
+      sync: (view) => this.#hears(view),
       restart: () => this.#reload(),
     });
   }
@@ -888,6 +979,7 @@ export class Store {
           else this.#sayReplaced(lost);
           this.#lost = false;
           this.#unsaved.clear();
+          this.#settled.clear();
         }
         this.#follow();
         // The stream of the file before may have ended with this unsaid.

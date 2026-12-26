@@ -44,3 +44,7 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.notice-undo[aria-disabled] {
+  color: var(--ondark);
+  text-decoration: none;
+}

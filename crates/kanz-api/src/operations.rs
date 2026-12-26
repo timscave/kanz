@@ -82,7 +82,8 @@ fn made(
     + 'static,
 ) -> MethodRouter<State> {
     let fields = Fields::of(schema);
-    let answer = async move |Extension(file): Extension<Taken>,
+    let answer = async move |Extract(state): Extract<State>,
+                             Extension(file): Extension<Taken>,
                              Extension(caller): Extension<Caller>,
                              Extension(MadeFor(history)): Extension<MadeFor>,
                              path: RawPathParams,
@@ -92,7 +93,13 @@ fn made(
         let input = read(&fields, &path, query.as_deref(), &body)?;
         let run =
             move |commands: &Commands| written(&run(input, commands, caller, &history)?, &history);
-        Ok(file.run(run).await?)
+        let answer = file.run(run).await;
+        if let Err(problem) = &answer
+            && file.commands.is_offline()
+        {
+            state.following().failed(problem);
+        }
+        Ok(answer?)
     };
     on(definition.method, answer)
 }
@@ -164,10 +171,19 @@ async fn make(state: &State, mut file: Taken, asked: Asked) -> Result<Response, 
         let write = asked.clone();
         let waits = file.commands.is_offline() && state.following().waits_for_the_first_try();
         let here = file.run(move |commands| here(commands, &write, waits));
-        let found = match here.await? {
+        let here = here.await;
+        if let Err(problem) = &here
+            && file.commands.is_offline()
+        {
+            state.following().failed(problem);
+        }
+        let found = match here? {
             Here::Done(answer) => return Ok(of(&file.opened, answer)),
             Here::Kept(answer) => {
-                state.following().made();
+                match file.commands.is_behind() {
+                    true => state.following().lacks(),
+                    false => state.following().made(),
+                }
                 return Ok(of(&file.opened, answer));
             }
             Here::Goes(found) => found,
@@ -234,8 +250,10 @@ fn here(commands: &Commands, asked: &Asked, waits: bool) -> Result<Here, Problem
     if commands.is_offline() && !waits {
         match commands.call_for(history, operation.name(), input.clone(), *caller) {
             Ok(answered) => return written(&answered, history).map(Here::Kept),
-            // It lacks a change that waits, and is made again first.
+            // It lacks a change that waits, or cannot be read any more. Nothing was done, and it is made
+            // again first.
             Err(_) if commands.is_behind() => {}
+            Err(problem) if problem.code == Code::Internal && commands.has_to_be_made_again() => {}
             Err(problem) => return Err(problem),
         }
     }

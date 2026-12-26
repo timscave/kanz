@@ -55,6 +55,10 @@ pub(crate) enum Order {
     Look,
     /// A change was made here, on an `offline.db`.
     Made,
+    /// One is in the queue, and not in the `offline.db`.
+    Lacks,
+    /// A request found something wrong with this machine.
+    Failed(Event),
     Connect(ConnectMainInput, oneshot::Sender<Result<Did, Problem>>),
     Disconnect(DisconnectMainInput, oneshot::Sender<Result<Did, Problem>>),
     /// A change of a copy.
@@ -594,6 +598,9 @@ impl<S: Server> Follower<S> {
                 self.told = None;
                 self.raise(Event::Able).await;
             }
+            Order::Lacks => (self.told, self.may_lack) = (None, true),
+            // When it is the `offline.db`, that is made again before anybody hears of this.
+            Order::Failed(event) => self.raise(event).await,
             Order::Connect(input, answer) => {
                 let mut stopped = self.stopped.clone();
                 let answered = tokio::select! {

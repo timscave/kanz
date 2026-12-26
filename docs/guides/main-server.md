@@ -397,6 +397,10 @@ list` shows them. They cannot be sent any more, so make those again that you sti
 
 A copy of `kanz.db` alone that you make by hand while Kanz runs is no backup: `kanz backups make` makes one.
 
+**Do not copy a file over `kanz.db` while Kanz runs.** It is not safe: the file can be damaged, and changes can be
+missing. Use `kanz backups restore`, or stop Kanz first. Kanz notices it in most cases. Then it keeps what it had in
+`backups/`, and says what happened and what to do.
+
 **To take the service away:**
 
 ```

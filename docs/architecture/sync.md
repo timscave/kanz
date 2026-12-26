@@ -193,10 +193,14 @@ numbers still mean the same once a history was replaced (R44). Until then every 
     it. Whatever needs the budget gets 503 with the code `no_budget`, what happened and what to do, until
     Kanz starts again. A copy of it is `offline` meanwhile. `kanz backups restore` is the way that also
     raises the count, so that the copies take the older budget (R42).
-  - *What is not noticed.* A commit is written to `kanz.db-wal`. That is put into `kanz.db` within 2 seconds,
-    or once it has 1000 pages, right after a look. A `cp` that begins and ends while it is put there is taken
-    for what Kanz writes, and the changes that were saved before can be missing then, with no word. That is a
-    few milliseconds each time, and once more when Kanz stops. An older file that comes right after that is
+  - *What is not noticed.* **To copy a file over `kanz.db` while Kanz runs is not safe.** `kanz backups restore`
+    is the way, or to stop Kanz first. Kanz notices it in most cases and keeps what it had, and these are left.
+    A commit is written to `kanz.db-wal`. That is put into `kanz.db` within 2 seconds, or once it has 1000
+    pages, right after a look. Kanz then writes its pages over a `cp` that comes in that moment. The file can be
+    damaged by that. Mostly it is noticed, and the log is in `backups/`. When it is not, the changes that were
+    saved before can be missing, with no word. SQLite waits for the log on the disk between the look and the
+    first page. So it is a few milliseconds each time, and up to 2 seconds were measured on a busy disk. It
+    is so once more when Kanz stops. An older file that comes right after that is
     known by its version. A `cp` makes the file empty first. A read in that very moment ends the program with
     SIGBUS, since the file is mapped, and a `kanz.db-wal` that is left then is of another file.
     An older file with the very bytes that `kanz.db` has now cannot be told from a touch. It lacks only what

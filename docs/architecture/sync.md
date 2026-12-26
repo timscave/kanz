@@ -1549,7 +1549,11 @@ a person runs it.
 | `t10` | Two time zones, the end of a month, and a clock that is wrong |
 | `t11` | Random trouble for `MINUTES`, while both machines make changes of every kind: cuts, silence, late and lost answers, pauses, and kills of one server or both. It stops every 5 minutes and compares everything |
 | `t12` | Lines are imported on the main server at several speeds: how long a change on the copy waits |
-| `t13` | `kanz.db` of the copy is damaged or removed while its server runs |
+| `t13` | `kanz.db` of the copy is damaged or removed while its server runs, and `offline.db` too |
+| `t14` | Both change the budget with no network, also the same things, and meet again: what fits is on both once, and the rest is set aside with its reason |
+| `t15` | The disk of the copy is full, connected and alone, and then the one of the main server. The real disk is left alone: `crates/kanz/tests/files/faults.c` answers for it |
+| `t16`, `t17` | An older version on both, with changes that wait. The copy is updated first, or the main server. `OLDER` says where the older `kanz` is |
+| `t18` | The page in a browser on the copy, while the main server is off and after it is back. The pictures of the notice, History and Settings are for somebody to look at |
 
 **After each case** both budget files are compared row by row, with the stamps, then both Histories as
 `kanz log` has them, and `kanz check` on both. The changes are made at the app's API, with `kanz mcp` and
@@ -1564,6 +1568,10 @@ without an answer is there once at most. `t03` and `t11` hold every answer of bo
 `the_case` begins with `two`, which makes the two machines, and ends with `the_same`. `on main …` and `on
 copy …` call the functions of `scripts/two-machines/there.sh` there, and `tell …` gives the relay a line.
 A case that needs more, such as another version of Kanz, brings it in the same way.
+
+**The cases are for a copy that works alone** ([#119](https://github.com/timscave/kanz/issues/119)): a change
+without a main server is expected to be `queued`. To try a case while writing it, `here here` runs both on
+one computer, each with a folder of its own.
 
 **What it says at the end** is a table of the cases, the states the copy was in, and its moves. They come
 from `event: sync`, so a state that is over at once is not among them.

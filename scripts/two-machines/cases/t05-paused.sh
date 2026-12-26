@@ -10,10 +10,12 @@ the_case() {
     note "the main server was paused: noticed after $((noticed - at)) ms"
     [ $((noticed - at)) -ge 1500 ] && [ $((noticed - at)) -le 6000 ] || fail "this is not about 3 seconds"
     change "while-$door" "$door" assign
-    is "what was told meanwhile" "$(told)" refused
+    is "what was told meanwhile" "$(told)" queued
+    is "whether History has it as queued" "$(on copy is_marked_queued "while-$door")" true
     on main signal kanz CONT
     until_it_says 45 yes is_level
-    is "how often the refused one is there" "$(times "while-$door")" "0 0"
+    is_once "while-$door"
+    is "whether History has it as queued" "$(on copy is_marked_queued "while-$door")" false
   done
 
   # With a change on its way.

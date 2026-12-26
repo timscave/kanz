@@ -15,12 +15,12 @@ the_case() {
   done
   until_it_says 45 connected sync .state
   sleep 1
-  for who in main copy; do shell_on "$who" "touch $folder/runs/$run/enough"; done
+  for who in main copy; do shell_on "$who" "touch $(folder_of "$who")/runs/$run/enough"; done
   wait "$pid_copy" "$pid_main"
   the_same
   all_is_as_told
   for who in main copy; do
-    shell_on "$who" "cat $folder/runs/$run/told" >"$work/$who.told"
+    shell_on "$who" "cat $(folder_of "$who")/runs/$run/told" >"$work/$who.told"
     note "killed $rounds times. The changes on the $who: $(tally "$work/$who.told" told)"
   done
 }

@@ -5,7 +5,8 @@
 #   scripts/two-machines.sh <main> <copy> [case ...]
 #   scripts/two-machines.sh <main> <copy> stop
 #
-# <main> and <copy> are names for ssh, which has to get in without a password. `here` is this computer.
+# <main> and <copy> are names for ssh, which has to get in without a password. `here` is this computer. When
+# both are `here` each has a folder of its own: that is for trying a case, and no test of a network.
 # A case is the beginning of a name in scripts/two-machines/cases, such as `t03`. Without one all of
 # them run, each twice in a row. `stop` ends what an earlier run left, when that was killed.
 #
@@ -21,6 +22,7 @@
 #             32768, since the system gives those above to connections that go out
 #   MINUTES   how long the case with random trouble takes: 2
 #   SEED      what that trouble begins with, to have the same again: another one each time
+#   OLDER     where the kanz of an older version is, for the cases with two versions
 #   KILLS     how many times a case that kills at many moments does so: 24
 #
 # What it leaves alone: the usual data folder, a Kanz that is installed or runs, its service, the
@@ -60,6 +62,9 @@ case "/$folder/" in
   *//?* | */../* | */./* | *[!A-Za-z0-9._/-]*) echo "FOLDER is a path below the home folder, like .cache/kanz-tmp/two-machines." >&2; exit 2 ;;
 esac
 
+# The folder of a machine. When both are the same computer each has one of its own, to try a case.
+folder_of() { if [ "$main_is" = "$copy_is" ]; then echo "$folder/as-$1"; else echo "$folder"; fi; }
+
 work="$(mktemp -d)"
 trap 'rm -r "$work"' EXIT
 
@@ -82,7 +87,7 @@ shell_on() {
 on() {
   local who="$1"
   shift
-  shell_on "$who" "bash $folder/there.sh $(printf '%q ' "$run" "$@")" </dev/null
+  shell_on "$who" "bash $(folder_of "$who")/there.sh $(printf '%q ' "$run" "$@")" </dev/null
 }
 
 both() {
@@ -114,38 +119,43 @@ send() {
   shift
   name="$(name_of "$who")"
   if [ "$name" = here ]; then
-    cp "$@" "$HOME/$folder/$new/"
+    cp "$@" "$HOME/$(folder_of "$who")/$new/"
   else
-    scp -q -o BatchMode=yes -o ControlPath="$work/$who.ssh" "$@" "$name:$folder/$new/"
+    scp -q -o BatchMode=yes -o ControlPath="$work/$who.ssh" "$@" "$name:$(folder_of "$who")/$new/"
   fi
 }
 
 set_up() {
-  local who name
+  local who name folder_there
   for who in main copy; do
-    name="$(name_of "$who")"
+    name="$(name_of "$who")" folder_there="$(folder_of "$who")"
     if [ "$name" != here ]; then
       ssh -o BatchMode=yes -o ControlPath="$work/$who.ssh" -M -N -f "$name"
     fi
-    shell_on "$who" "bash -c $(printf %q "$prepare") prepare $folder && mkdir -p $folder/$new"
+    shell_on "$who" "bash -c $(printf %q "$prepare") prepare $folder_there && mkdir -p $folder_there/$new"
     send "$who" "$here/there.sh"
-    shell_on "$who" "mv $folder/$new/there.sh $folder/there.sh"
+    shell_on "$who" "mv $folder_there/$new/there.sh $folder_there/there.sh"
+  done
+}
+
+# Brings a file to `bin` on both, under this name.
+bring() {
+  local source="$1" name="$2" who sum there
+  sum="$(sha256sum <"$source")"
+  for who in main copy; do
+    there="$(folder_of "$who")"
+    if [ "$(shell_on "$who" "cat $there/bin/$name 2>/dev/null | sha256sum")" != "$sum" ]; then
+      send "$who" "$source"
+      # In its place at once: another one may run.
+      shell_on "$who" "mv $there/$new/$(basename "$source") $there/bin/$name"
+    fi
   done
 }
 
 bring_kanz() {
-  local who one sum
-  for who in main copy; do
-    for one in kanz kanz-relay; do
-      sum="$(sha256sum <"$binaries/$one")"
-      if [ "$(shell_on "$who" "cat $folder/bin/$one 2>/dev/null | sha256sum")" != "$sum" ]; then
-        send "$who" "$binaries/$one"
-        # In its place at once: another one may run.
-        shell_on "$who" "mv $folder/$new/$one $folder/bin/$one"
-      fi
-    done
-  done
-  [ "$(shell_on main "$folder/bin/kanz --version")" = "$(shell_on copy "$folder/bin/kanz --version")" ]
+  bring "$binaries/kanz" kanz
+  bring "$binaries/kanz-relay" kanz-relay
+  [ "$(shell_on main "$(folder_of main)/bin/kanz --version")" = "$(shell_on copy "$(folder_of copy)/bin/kanz --version")" ]
 }
 
 finish() {
@@ -153,10 +163,10 @@ finish() {
   trap - EXIT INT TERM
   for who in main copy; do
     # A folder that was refused has nothing of ours.
-    if shell_on "$who" "test -d $folder/$new" 2>/dev/null; then
+    if shell_on "$who" "test -d $(folder_of "$who")/$new" 2>/dev/null; then
       left="$(on "$who" end_all "$ends" 2>&1 || true)"
       [ -z "$left" ] || { echo "On the machine of the $who: $left" >&2; code=1; }
-      shell_on "$who" "rmdir $folder/$new" || true
+      shell_on "$who" "rmdir $(folder_of "$who")/$new" || true
     fi
     [ "$(name_of "$who")" = here ] || ssh -O exit -o ControlPath="$work/$who.ssh" "$(name_of "$who")" 2>/dev/null || true
   done
@@ -168,6 +178,7 @@ finish() {
 
 # Also into a file that is on the disk at once, so that a computer which goes off leaves something to read.
 progress() {
+  mkdir -p "$HOME/$folder"
   printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$HOME/$folder/progress"
   command sync "$HOME/$folder/progress"
 }
@@ -175,6 +186,12 @@ progress() {
 note() {
   printf '    %s\n' "$*"
   progress "$run: $*"
+}
+
+# Leaves the case out, with what it needs.
+skip() {
+  note "left out: $*"
+  exit 77
 }
 
 fail() {
@@ -185,6 +202,13 @@ fail() {
 
 is() {
   [ "$2" = "$3" ] || fail "$1: \"$2\", and not \"$3\""
+}
+
+is_one_of() {
+  local what="$1" found="$2" one
+  shift 2
+  for one in "$@"; do [ "$found" != "$one" ] || return 0; done
+  fail "$what: \"$found\", and not one of: $*"
 }
 
 # Waits up to that many seconds until what a command says is this text.
@@ -213,21 +237,22 @@ serve_main() {
 
 # A file that lets the copy in, by way of the relay. It is there on the copy as `laptop.kanz`.
 let_in() {
-  local file="$folder/runs/$run/$1"
+  local file there
+  file="$(folder_of main)/runs/$run/$1" there="$(folder_of copy)/runs/$run"
   on main kanz devices add "$1" --to "$file" --json >"$work/device.json" || fail "no device: $(cat "$work/device.json")"
   shell_on main "jq --arg to http://$address:$((port + 1)) '.address = \$to' $file" |
-    shell_on copy "umask 077; cat >$folder/runs/$run/laptop.kanz"
+    shell_on copy "umask 077; cat >$there/laptop.kanz"
   jq -r .device "$work/device.json"
 }
 
-connect() { on copy kanz connect "$folder/runs/$run/laptop.kanz" --json "$@"; }
+connect() { on copy kanz connect "$(folder_of copy)/runs/$run/laptop.kanz" --json "$@"; }
 
 # The sample budget on the main server, and a copy that follows it. Every case begins with this.
 two() {
   on main seed
   serve_main
   on main relay "$address:$((port + 1))" "$address:$port"
-  shell_on copy "mkdir -p $folder/runs/$run"
+  shell_on copy "mkdir -p $(folder_of copy)/runs/$run"
   device="$(let_in laptop)"
   connect >/dev/null
   on copy serve
@@ -289,7 +314,7 @@ all_is_as_told() {
   cmp -s "$work/there" "$work/here" || fail "the keys differ"
   : >"$work/told"
   local who
-  for who in main copy; do shell_on "$who" "cat $folder/runs/$run/told" >>"$work/told"; done
+  for who in main copy; do shell_on "$who" "cat $(folder_of "$who")/runs/$run/told 2>/dev/null || true" >>"$work/told"; done
   jq -rs --slurpfile there "$work/there" --slurpfile queue "$work/queue" '
     group_by(.key)[] | .[0].key as $key | [.[].told] as $told
     | ($there[0][$key] // [0, null]) as [$times, $change] | $queue[0][$key] as $row
@@ -392,11 +417,14 @@ for file in "${chosen[@]}"; do
     [ -z "$left" ] || { note "still runs: $left"; code=1; }
     # Load is what others do on the two computers. A time says little when it is high.
     printf '    %s in %s seconds, with a load of %s on the main server and %s on the copy\n' \
-      "$([ "$code" = 0 ] && echo passed || echo "FAILED, and what it left is in $folder/runs/$run")" \
+      "$(case "$code" in 0) echo passed ;; 77) echo "left out" ;; *) false ;; esac || echo "FAILED, and what it left is in $folder/runs/$run")" \
       "$((SECONDS - before))" "$(load main)" "$(load copy)"
-    if [ "$code" = 0 ]; then
+    if [ "$code" = 77 ]; then
+      row+=" left out |"
+      for who in main copy; do shell_on "$who" "rm -rf $(folder_of "$who")/runs/$run"; done
+    elif [ "$code" = 0 ]; then
       row+=" passed |"
-      for who in main copy; do shell_on "$who" "rm -r $folder/runs/$run"; done
+      for who in main copy; do shell_on "$who" "rm -r $(folder_of "$who")/runs/$run"; done
     else
       row+=" **failed** |"
       is_bad=1

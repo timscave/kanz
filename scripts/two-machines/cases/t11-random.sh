@@ -9,11 +9,13 @@ did() {
 
 # One thing that goes wrong with the network, or with a server that is paused, and is over after a while.
 trouble() {
-  local long=$((RANDOM % 7000)) kind=$((RANDOM % 12)) bytes=$((RANDOM % 900)) late=$((RANDOM % 800))
+  local long=$((RANDOM % 7000)) kind=$((RANDOM % 14)) bytes=$((RANDOM % 900)) late=$((RANDOM % 800))
   local -a of=(/v1/ /v1/copy/log /v1/copy/hello /v1/assign /v1/transactions "")
   local which="${of[$((RANDOM % 6))]}" who="$1"
   case "$kind" in
     0 | 1) did "cut"; tell cut; return ;;
+    # Long enough for many changes that are made alone, on both.
+    12 | 13) long=$((long * 5)); did "closed for $long ms"; tell close; rest "$long"; tell open ;;
     2) did "closed for $long ms"; tell close; rest "$long"; tell open ;;
     3) did "held for $long ms"; tell hold; rest "$long"; tell open ;;
     4) did "requests lost for $long ms: $which"; tell "lose $which"; rest "$long"; tell rules ;;

@@ -28,7 +28,9 @@ fi
 say() { printf '%s\n' "$*" >&2; }
 now_ms() { date +%s%3N; }
 
-kanz() { "$base/bin/kanz" "$@" </dev/null; }
+# The program of this machine: another one when `settings` names an older version.
+program="$base/bin/${KANZ_PROGRAM:-kanz}"
+kanz() { "$program" "$@" </dev/null; }
 
 # Waits up to that many seconds.
 until_true() {
@@ -123,7 +125,13 @@ is_served_or_dead() { is_served_by "$1" || is_dead "$1"; }
 serve() {
   local pid
   mkdir -p "$run"
-  begin kanz "$run/serve.log" "$base/bin/kanz" serve "$@"
+  local -a with=()
+  # A library that says the disk is full for as long as `is-full` is there, and nowhere but in this folder.
+  if [ -n "${KANZ_FAULTS:-}" ]; then
+    mkdir -p "$data"
+    with=(env "LD_PRELOAD=$base/bin/$KANZ_FAULTS" "KANZ_FAULT_DIR=$data" "KANZ_FAULT_FULL_WHILE=$run/is-full")
+  fi
+  begin kanz "$run/serve.log" "${with[@]}" "$program" serve "$@"
   pid="$(process kanz)" || { tail -3 "$run/serve.log" >&2; return 1; }
   if ! until_true 20 is_served_or_dead "$pid" || is_dead "$pid"; then
     tail -5 "$run/serve.log" >&2
@@ -137,7 +145,7 @@ adopt() {
   local pid
   sleep 0.2
   pid="$(jq -r .pid "$data/server.json" 2>/dev/null)" || return 0
-  if [ -n "$pid" ] && [ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$base/bin/kanz" ] \
+  if [ -n "$pid" ] && [[ "$(readlink "/proc/$pid/exe" 2>/dev/null)" = "$base/bin/kanz"* ]] \
     && ! grep -q "^$(basename "$run")/[a-z]* $pid $(began "$pid")\$" "$base/processes"; then
     note "$(basename "$run")/other" "$pid"
     signal other TERM
@@ -218,7 +226,7 @@ api() {
 mcp() {
   local talk="$run/mcp.$BASHPID" answer
   mkfifo "$talk"
-  "$base/bin/kanz" mcp <"$talk" 2>>"$run/mcp.log" | {
+  "$program" mcp <"$talk" 2>>"$run/mcp.log" | {
     exec 9>"$talk"
     printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}' >&9
     read -r -t 30 _ || true
@@ -239,6 +247,8 @@ mcp() {
 input_of() {
   case "$1" in
     assign) jq -cn --arg key "$2" --argjson n "$3" '{category: "Groceries", add: $n}' ;;
+    # The amount in the place of what is there. Two of these on two machines do not fit.
+    set_amount) jq -cn --argjson n "$3" '{category: "Fuel", amount: $n}' ;;
     move_money) jq -cn --arg key "$2" --argjson n "$3" '{from: "Ready to assign", to: "Eating out", amount: $n}' ;;
     add_transaction)
       jq -cn --arg key "$2" --argjson n "$3" \
@@ -250,9 +260,12 @@ input_of() {
   esac | jq -c --arg key "$2" '. + {idempotency_key: $key, reason: $key}'
 }
 
+# What the operation of a change is called.
+operation_of() { if [ "$1" = set_amount ]; then echo assign; else echo "$1"; fi; }
+
 route_of() {
   case "$1" in
-    assign) echo POST /v1/assign ;;
+    assign | set_amount) echo POST /v1/assign ;;
     move_money) echo POST /v1/move-money ;;
     add_transaction) echo POST /v1/transactions ;;
     edit_transaction) echo PATCH "/v1/transactions/$2" ;;
@@ -281,7 +294,7 @@ change() {
         then {nothing: .body} else {no: .body} end' <<<"$answer")"
       ;;
     mcp)
-      answer="$(mcp "$name" "$input")"
+      answer="$(mcp "$(operation_of "$name")" "$input")"
       said="$(jq -c 'if .result == null then {nothing: .} elif .result.isError == true
         then {no: (.result.content[0].text | fromjson? // {message: .})}
         else {ok: .result.structuredContent} end' <<<"${answer:-null}")"
@@ -290,6 +303,7 @@ change() {
       local -a words
       mapfile -t words < <(jq -r 'if .transaction then .transaction else empty end, del(.transaction) | if type == "number"
         then tostring else to_entries[] | "--" + (.key | gsub("_"; "-")), (.value | tostring) end' <<<"$input")
+      name="$(operation_of "$name")"
       answer="$(kanz "${name//_/-}" "${words[@]}" --json 2>"$run/cli.$key")" || is_done=no
       if [ "$is_done" = yes ]; then
         said="$(jq -c '{ok: .}' <<<"$answer")"
@@ -325,7 +339,7 @@ write_until() {
 # transactions that both machines change. The same seed asks for the same changes, as far as the numbers of
 # the records are the same. A caller that heard nothing asks again half of the time, with its key.
 write_random() {
-  local prefix="$1" number=0 name key door record n said
+  local prefix="$1" number=0 name key door record n said one
   local -a doors=(api mcp cli) records
   RANDOM="$2"
   shift 2
@@ -350,9 +364,8 @@ write_random() {
       sleep "$((RANDOM % 4))"
       change "$door" "$name" "$key" "$n" "$record" >>"$run/told"
     fi
-    if [ "$name" = add_transaction ] && [ "$(jq -r .told <<<"$said")" = saved ]; then
-      records+=("$(jq -r .record <<<"$said")")
-    fi
+    # Also one that is only queued. Its number is a temporary one then, and stands for it for good.
+    if [ "$name" = add_transaction ] && one="$(jq -re .record <<<"$said")"; then records+=("$one"); fi
     sleep "0.$(printf %03d $((RANDOM % 1000)))"
   done
 }
@@ -434,6 +447,11 @@ rows() {
   read_file queue.db "SELECT 'replaced|' || replaced FROM machine"
 }
 
+# How many transactions have this title, on what this machine shows.
+titled() { api GET "/v1/transactions?limit=200" | jq --arg title "$1" '[.body.transactions[] | select(.title == $title)] | length'; }
+
+where_it_is() { jq -c '{url, token}' "$data/server.json"; }
+
 # How many changes in History have this key as their reason, as `kanz log` has it.
 times() { kanz log --limit 1000 --json | jq --arg key "$1" '[.changes[] | select(.reason == $key)] | length'; }
 
@@ -481,10 +499,21 @@ setting() { mkdir -p "$run" && printf '%s\n' "$@" >"$run/settings"; }
 
 today() { echo "${KANZ_TODAY:-$(date +%F)}"; }
 
-# Writes over the whole budget file and keeps its length and its name, as a disk that fails does.
+# Writes over a whole file and keeps its length and its name, as a disk that fails does.
 spoil() {
-  head -c "$(stat -c %s "$data/kanz.db")" /dev/zero | tr '\0' U | dd of="$data/kanz.db" conv=notrunc status=none
+  head -c "$(stat -c %s "$data/$1")" /dev/zero | tr '\0' U | dd of="$data/$1" conv=notrunc status=none
 }
+
+# Has the disk full for the server, or with room again. Needs KANZ_FAULTS in `settings`.
+disk() { if [ "$1" = full ]; then touch "$run/is-full"; else rm -f "$run/is-full"; fi; }
+
+is_there_file() { if [ -e "$data/$1" ]; then echo yes; else echo no; fi; }
+
+# What History says of a change with this reason: whether it is still queued.
+is_marked_queued() { kanz log --limit 1000 --json | jq -r --arg key "$1" '[.changes[] | select(.reason == $key)][0].queued // false'; }
+
+# What is assigned to a category this month, as this machine shows it.
+assigned() { api GET "/v1/categories/$(jq -rn --arg name "$1" '$name | @uri')" | jq -r '.body.category.assigned.milli / 1000'; }
 
 # How many files in `backups` are such a one.
 spoilt_ones() {

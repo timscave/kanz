@@ -560,10 +560,13 @@ impl Ledger {
                 if !came_back(*at, *replaced));
             // Nobody ever said more than that it cannot be done now.
             let is_never = |(_, told, _): &(u32, Told, i64)| *told != Told::Aside;
-            // #249: a folder is in the place of `offline.db`. The change is in the queue, and its answer is that error.
-            let is_of_the_file = |(_, told, _): &(u32, Told, i64)| matches!(told, Told::Refused(Code::Internal, why) if why.contains("the budget file: Is a directory"));
-            if last.is_none() && told.iter().all(is_of_the_file) && !told.is_empty() {
-                holds_nothing("KANZ: a change that is made was told as one that could not be done");
+            // #250: the budget cannot be opened, and that is all that is said of a change that left with the budget
+            // before, or that is asked for again. Whoever asks first is told that it is queued.
+            let is_of_the_file = |(_, told, _): &(u32, Told, i64)| matches!(told, Told::Refused(Code::Internal, why) if why.contains("the budget file: "));
+            let has_left = gone.iter().any(|one| !one.is_restored);
+            let is_known = has_left || told.len() < sent.len();
+            if last.is_none() && is_known && !told.is_empty() && told.iter().all(is_of_the_file) {
+                holds_nothing("#250: a change that is made, while its budget cannot be opened");
             } else if was_refused || (last.is_none() && told.iter().any(is_never)) {
                 let what = format!("{asked} was made");
                 return Err(Failure::of("refused is not made", what));

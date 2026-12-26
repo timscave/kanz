@@ -61,6 +61,16 @@ pub enum Next {
     Send(Box<ToSend>),
     /// Nothing: it is over or was set aside.
     Over,
+    /// Nothing, and nothing was looked at: see [`Commands::queue`].
+    Another,
+}
+
+/// The main server that a change goes to, as hello said.
+#[derive(Clone, Debug)]
+pub struct Main {
+    /// The join it was asked for, from [`Commands::holds`].
+    pub joined: String,
+    pub day: ThatDay,
 }
 
 /// The time that a copy tells its main server (R19). That one takes no day that is more than two days
@@ -175,19 +185,25 @@ impl Commands {
 
     /// Checks a write on the budget of the copy, makes it exact and puts it into the queue. It has its
     /// turn: every change before it is in the budget here or was refused (R47).
-    pub fn queue(&self, asked: &Asked, main: Option<ThatDay>) -> Result<Found, Problem> {
+    ///
+    /// Nothing when this machine does not follow `main` any more, or not by that join (R54). It is
+    /// compared while nobody can join or leave: what is made for one main server never goes to another.
+    pub fn queue(&self, asked: &Asked, main: Option<&Main>) -> Result<Option<Found>, Problem> {
         let mut input = asked.input.clone();
         let envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, asked.caller.who)?;
         let request = request(asked.operation.name(), &input);
         let store = self.store_for(asked.caller.who)?;
         if let Some(before) = self.before(&store, &envelope, &request)? {
-            return Ok(Found::from(before));
+            return Ok(Some(before.into()));
         }
-        self.is_for_this(&asked.history)?;
-        if self.role() != Role::Copy || asked.caller.who.is_a_device() {
+        if asked.caller.who.is_a_device() {
             return Err(no_main_server());
         }
+        if self.role() != Role::Copy || !self.still_follows(main)? {
+            return Ok(None);
+        }
+        self.is_for_this(&asked.history)?;
         let version = store.budget().version;
         kanz_ops::is_a_version(envelope.based_on, version)?;
         let key = self.key_of(&envelope);
@@ -198,7 +214,7 @@ impl Commands {
             envelope,
             caller: asked.caller,
             now: self.clock().now(),
-            made: self.made_here(&store, main)?,
+            made: self.made_here(&store, main.map(|main| main.day))?,
             is_counted: false,
             names_it: true,
         };
@@ -219,7 +235,15 @@ impl Commands {
         };
         let id = held(&self.machine).queue(&row).map_err(problem)?;
         self.has_a_queue.store(true, Ordering::Release);
-        Ok(Found::Queued(id))
+        Ok(Some(Found::Queued(id)))
+    }
+
+    /// Whether what hello said is still of the main server of this machine. Whoever asks has the budget,
+    /// and so nobody can join or leave.
+    fn still_follows(&self, main: Option<&Main>) -> Result<bool, Problem> {
+        let Some(main) = main else { return Ok(true) };
+        let joined = held(&self.machine).joined().map_err(problem)?;
+        Ok(joined.as_ref() == Some(&main.joined))
     }
 
     /// When a change is made on this copy (R19). It was not made before the last version that is here,
@@ -266,12 +290,15 @@ impl Commands {
         &self,
         id: Id,
         asked: Option<&Asked>,
-        main: Option<ThatDay>,
+        main: Option<&Main>,
     ) -> Result<Next, Problem> {
         let store = match asked {
             Some(asked) => self.store_for(asked.caller.who)?,
             None => self.store_for(Who::Owner)?,
         };
+        if !self.still_follows(main)? {
+            return Ok(Next::Another);
+        }
         let machine = || held(&self.machine);
         let Some(row) = machine().queued(id).map_err(problem)? else {
             return Ok(Next::Over);
@@ -291,7 +318,7 @@ impl Commands {
             at: Some(row.made_at),
             on: row.made_on,
         };
-        let made = self.made_there(&store, made, main)?;
+        let made = self.made_there(&store, made, main.map(|main| main.day))?;
         if let Some(asked) = asked {
             if row.did.based_on != version {
                 self.check_again(&store, &row, asked, made, input.clone())?;

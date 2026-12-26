@@ -402,15 +402,15 @@ impl Machine {
     }
 
     /// As `kanz promote` does on the files. Whom it has to tell is told once it runs again.
-    pub fn takes_over(&self) {
+    pub fn takes_over(&self) -> Result<(), Problem> {
         assert!(self.running.is_none());
         self.looks_at_the_clock();
         let life = Life::new(self.who, self.folder.path(), &self.clock);
         as_one(&life, || {
             let commands = Commands::open(&self.path(), Arc::clone(&self.clock), Limits::default());
             let commands = commands.unwrap_or_else(|problem| panic!("{}: {problem}", self.name()));
-            commands.take_over(0, "Became the main server").unwrap();
-        });
+            commands.take_over(0, "Became the main server").map(drop)
+        })
     }
 
     pub fn name(&self) -> &'static str {

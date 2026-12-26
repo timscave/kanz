@@ -569,6 +569,7 @@ impl World {
     }
 
     fn notes_the_histories(&mut self) {
+        self.notes_the_counts();
         for knows in self.machines.iter().filter_map(Machine::knows) {
             if let Some(budget) = knows.budget {
                 self.histories.insert(knows.history, budget);
@@ -765,6 +766,7 @@ impl World {
                 is_spoilt,
             } => self.restores(who, which, is_spoilt).await,
             Step::NewMain { from } => self.has_a_new_main(from).await,
+            Step::Promote { on } => self.is_promoted(on).await,
             Step::Revoke { on } => self.revokes(on).await,
             Step::Clock { who, days } => {
                 self.machines[who].is_wrong_by(days);
@@ -1305,6 +1307,25 @@ impl World {
         self.starts(who).await;
     }
 
+    /// A person makes a copy the main server, while the one before is there or lost. One that is a main server
+    /// already stays what it is.
+    async fn is_promoted(&mut self, on: usize) {
+        self.joins_no_more(on).await;
+        let is_one = |knows: &Knows| !knows.is_copy() && knows.seen <= knows.replaced;
+        let knows = self.machines[on].knows();
+        if !self.machines[on].runs() || knows.as_ref().is_none_or(is_one) {
+            return;
+        }
+        self.machines[on].stop().await;
+        let told = self.machines[on].takes_over();
+        self.net
+            .note(format!("{} is promoted: {told:?}", NAMES[on]));
+        if told.is_ok() {
+            self.net.is_done("a copy is promoted");
+        }
+        self.starts(on).await;
+    }
+
     async fn has_a_new_main(&mut self, from: Brought) {
         self.mends(MAIN);
         let main = &self.machines[MAIN];
@@ -1415,6 +1436,7 @@ impl World {
         for on in 0..MACHINES {
             self.joins_no_more(on).await;
         }
+        self.notes_the_counts();
         self.counts_are_given()?;
         let main = self.main_in_the_end().await;
         // Somebody looks at it. The interest of the months that a clock went on by comes with that, and nobody else
@@ -1434,6 +1456,7 @@ impl World {
                 self.has_it_all(on, main).await?;
             }
         }
+        self.notes_the_counts();
         self.counts_are_given()?;
         if let Some(failure) = self.net.is_wrong() {
             return Err(failure);
@@ -1494,6 +1517,17 @@ impl World {
         self.false_alarm.take().map_or(Ok(()), Err)
     }
 
+    /// A main server gives its budget a higher count when a person makes it that, and when it stays that beside
+    /// another one (R40).
+    fn notes_the_counts(&mut self) {
+        for knows in self.machines.iter().filter_map(Machine::knows) {
+            if let Some(budget) = knows.budget.as_ref().filter(|_| !knows.is_copy()) {
+                let given = self.counts.entry(budget.clone()).or_default();
+                *given = knows.replaced.max(*given);
+            }
+        }
+    }
+
     /// R40 to R42: a machine knows of no count for its budget that nobody ever gave. A main server that
     /// hears of one stops for nothing.
     fn counts_are_given(&self) -> Result<(), Failure> {
@@ -1537,7 +1571,8 @@ impl World {
         if !(is_current && is_a_main) {
             self.net.is_done("a machine is promoted");
             self.machines[main].stop().await;
-            self.machines[main].takes_over();
+            let told = self.machines[main].takes_over();
+            told.unwrap_or_else(|problem| panic!("{}: {problem}", NAMES[main]));
             self.starts(main).await;
         }
         self.net

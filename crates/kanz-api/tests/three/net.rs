@@ -1601,6 +1601,11 @@ impl Around for Computer {
         self.life.tasks.lock().unwrap().push(works);
     }
 
+    /// More often than outside of a test, so that a run comes to it.
+    fn tells_every(&self) -> Duration {
+        Duration::from_secs(10)
+    }
+
     fn moved(&self, from: Option<State>, by: Event, to: Option<State>) {
         if self.life.is_over() {
             return;

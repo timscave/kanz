@@ -2,6 +2,8 @@
 //! `docs/architecture/sync.md`. What `kanz-sync` does between the two is done here by hand, one step at
 //! a time.
 
+mod offline;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -26,7 +28,7 @@ fn open(path: &Path, limits: Limits) -> Commands {
 
 /// A copy and its main server.
 struct Two {
-    here: Option<Commands>,
+    here: Option<Arc<Commands>>,
     there: Commands,
     limits: Limits,
     path: PathBuf,
@@ -85,7 +87,7 @@ impl Two {
             kanz_store::copy_file(&seed.path().join("kanz.db"), path).unwrap();
         }
         let two = Self {
-            here: Some(open(&here, limits)),
+            here: Some(Arc::new(open(&here, limits))),
             there: open(&there, Limits::default()),
             limits,
             path: here,
@@ -127,7 +129,7 @@ impl Two {
     /// The program of the copy is started again.
     fn start_again(&mut self) {
         drop(self.here.take());
-        self.here = Some(open(&self.path, self.limits));
+        self.here = Some(Arc::new(open(&self.path, self.limits)));
     }
 
     fn asks(&self, name: &str, input: Value) -> Asked {
@@ -151,7 +153,7 @@ impl Two {
 
     /// Sends a change. Nothing when it was over before.
     fn send(&self, id: Id, asked: Option<&Asked>) -> Option<Result<Value, Problem>> {
-        match self.here().next(id, asked, None).unwrap() {
+        match self.here().confirmed().next(id, asked, None).unwrap() {
             Next::Over => None,
             Next::Another => panic!("it follows another one"),
             Next::Send(change) => {
@@ -172,10 +174,10 @@ impl Two {
 
     /// The log brings everything.
     fn bring(&self) {
-        let after = self.here().budget().version;
-        let joined = self.here().holds().unwrap().joined.unwrap();
-        self.here()
-            .accept(&joined, &log(&self.there, after), Some(NOW))
+        let here = self.here().confirmed();
+        let after = here.budget().version;
+        let joined = here.holds().unwrap().joined.unwrap();
+        here.accept(&joined, &log(&self.there, after), Some(NOW))
             .unwrap();
     }
 

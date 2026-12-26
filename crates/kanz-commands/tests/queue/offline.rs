@@ -1,0 +1,666 @@
+//! A copy that goes on while its main server is away: what it changes is queued, and made on an
+//! `offline.db` that can be thrown away at any moment.
+
+use std::sync::{Arc, Barrier};
+
+use kanz_commands::{Caller, Door, Limit, Limits, Who};
+use kanz_core::{Id, Money};
+use kanz_ops::{Code, Problem};
+use kanz_store::{Numbers, REAL_NUMBERS_END, RowState};
+use serde_json::{Value, json};
+
+use crate::{NOW, Two, asked, log};
+
+impl Two {
+    /// The main server does not answer any more. What waits is in the budget from here on.
+    fn away(&mut self) {
+        let offline = self.here.as_ref().unwrap().go_offline().unwrap();
+        self.here = Some(Arc::new(offline));
+    }
+
+    /// Nothing waits any more, so the copy is back on the budget of the main server.
+    fn back(&mut self) {
+        let offline = self.here.take().unwrap();
+        self.here = Some(Arc::into_inner(offline).unwrap().leave_offline());
+    }
+
+    fn does(&self, name: &str, input: Value) -> Result<Value, Problem> {
+        self.here().call(name, input, Caller::OWNER)
+    }
+
+    fn makes(&self, name: &str, input: Value) -> Value {
+        self.does(name, input)
+            .unwrap_or_else(|problem| panic!("{name}: {problem}"))
+    }
+
+    fn refuses(&self, name: &str, input: Value) -> Problem {
+        match self.does(name, input) {
+            Err(problem) => problem,
+            Ok(answer) => panic!("{name} is not refused: {}", answer["did"]),
+        }
+    }
+
+    /// Sends everything that waits.
+    fn sends_all(&self) {
+        self.bring();
+        for id in self.here().waiting().unwrap() {
+            if let Some(sent) = self.send(id, None) {
+                sent.unwrap();
+            }
+            self.bring();
+        }
+    }
+
+    /// What is assigned to a category in the budget that is shown here.
+    fn assigned_here(&self, category: &str) -> i64 {
+        let found = self.makes("get_category", json!({"category": category}));
+        found["category"]["assigned"]["milli"].as_i64().unwrap()
+    }
+
+    fn last_row(&self) -> kanz_store::QueueRow {
+        self.row(*self.here().waiting().unwrap().last().unwrap())
+    }
+}
+
+fn number(value: &Value) -> Id {
+    value
+        .as_i64()
+        .unwrap_or_else(|| panic!("{value} is no number"))
+}
+
+/// The answer without the version, which is a new one each time the file is made.
+fn but_its_version(answer: &Value) -> Value {
+    let mut answer = answer.clone();
+    answer["version"] = Value::Null;
+    answer
+}
+
+/// R1, R2, R12, R20, R46: a change that was let through just before the connection went is in the new
+/// file, and the ones after it are made there one by one.
+#[test]
+fn what_waits_is_in_the_budget_that_is_shown() {
+    let mut two = Two::new();
+    let before = two.here().budget().version;
+    let asks = two.asks(
+        "assign",
+        json!({"category": "Groceries", "amount": 77, "idempotency_key": "first"}),
+    );
+    let first = two.queued(&asks);
+    two.away();
+    assert!(two.here().is_offline() && !two.here().is_behind());
+    assert_eq!(two.assigned_here("Groceries"), 77_000);
+    // Its caller waited for the main server, and is told what it has here.
+    let told = two.here().is_queued(first, true).unwrap().value;
+    assert_eq!(told["queued"], true);
+    assert_eq!(told["change"], Numbers::TEMPORARY.change);
+    assert_eq!(told["undo"]["change"], told["change"]);
+    assert_eq!(told["patch"].as_array().unwrap().len(), 1);
+
+    let bought = json!({"amount": 12, "title": "Bakery", "category": "Groceries",
+                        "account": "Current", "patch": true, "reason": "Bread"});
+    let second = two.makes("add_transaction", bought);
+    assert_eq!(second["queued"], true);
+    assert_eq!(second["change"], Numbers::TEMPORARY.change + 1);
+    assert_eq!(second["record"], Numbers::TEMPORARY.record);
+    assert_eq!(second["patch"][0]["after"]["id"], second["record"]);
+    let version = second["version"].as_u64().unwrap();
+    assert_eq!(version, two.here().budget().version);
+    assert!(version > Numbers::TEMPORARY.version);
+    assert_eq!(two.waits().queued, 2);
+    let row = two.last_row();
+    assert_eq!((row.state, row.did.based_on), (RowState::Queued, before));
+    assert_eq!(row.reason.as_deref(), Some("Bread"));
+
+    let history = |two: &Two| {
+        let some = two.makes("list_changes", json!({"limit": 3}));
+        let some = some["changes"].as_array().unwrap().clone();
+        some.iter()
+            .map(|one| (one["did"].clone(), one["queued"] == true))
+            .collect::<Vec<_>>()
+    };
+    let mut seen = history(&two);
+    assert_eq!(
+        seen.iter().map(|one| one.1).collect::<Vec<_>>(),
+        [true, true, false]
+    );
+    // Nothing of it is in the budget of the main server.
+    assert_eq!(two.here().confirmed().budget().version, before);
+    assert!(
+        !two.here()
+            .confirmed()
+            .store()
+            .has_temporary_numbers()
+            .unwrap()
+    );
+
+    two.sends_all();
+    two.back();
+    assert!(!two.here().is_offline());
+    assert!(!two.path.with_file_name("offline.db").exists());
+    assert_eq!(two.assigned_here("Groceries"), 77_000);
+    seen.iter_mut().for_each(|one| one.1 = false);
+    assert_eq!(history(&two), seen);
+    assert_eq!(two.waits().queued, 0);
+    two.are_the_same();
+}
+
+/// R13, R20, R51: the same key again, on the same file, on one that was made again, and on the one of the
+/// main server.
+#[test]
+fn a_retry_gets_the_first_answer_whichever_file_is_shown() {
+    let mut two = Two::new();
+    two.away();
+    let input = json!({"amount": 12, "title": "Bakery", "category": "Groceries", "account": "Cash",
+                       "idempotency_key": "once", "patch": true});
+    let first = two.makes("add_transaction", input.clone());
+    assert_eq!(two.makes("add_transaction", input.clone()), first);
+    for _ in 0..2 {
+        two.start_again();
+        two.away();
+        let again = two.makes("add_transaction", input.clone());
+        assert_eq!(but_its_version(&again), but_its_version(&first));
+        assert!(again["version"].as_u64() > first["version"].as_u64());
+    }
+    let mut other = input.clone();
+    other["amount"] = json!(13);
+    assert_eq!(two.refuses("add_transaction", other).code, Code::KeyReused);
+    assert_eq!(two.waits().queued, 1);
+
+    // It is saved there by now, and the copy still shows its own file.
+    two.sends_all();
+    let retry = |two: &Two| {
+        let here = two.here();
+        here.call_for(
+            here.history(),
+            "add_transaction",
+            input.clone(),
+            Caller::OWNER,
+        )
+        .unwrap()
+    };
+    let saved = retry(&two);
+    assert!(!saved.of_this_file, "it is of `kanz.db`");
+    for field in ["record", "change", "version"] {
+        assert!(number(&saved.value[field]) <= REAL_NUMBERS_END, "{field}");
+    }
+    assert_eq!(saved.value["did"], first["did"]);
+    assert!(saved.value.get("queued").is_none());
+    two.back();
+    let last = retry(&two);
+    assert!(last.of_this_file);
+    assert_eq!(last.value, saved.value);
+    assert_eq!(two.times(first["did"].as_str().unwrap()), 1);
+}
+
+/// R22, R49: somebody still has the temporary numbers after the main server gave the real ones.
+#[test]
+fn a_temporary_number_stands_for_the_same_record_later() {
+    let mut two = Two::new();
+    two.away();
+    let made = two.makes(
+        "add_transaction",
+        json!({"amount": 12, "title": "Bakery", "category": "Groceries", "account": "Cash"}),
+    );
+    let (record, change) = (number(&made["record"]), number(&made["change"]));
+    let seen = made["version"].clone();
+    let title = |two: &Two| {
+        let detail = two.makes("get_change", json!({"change": change}));
+        detail["change"]["did"].clone()
+    };
+    two.sends_all();
+    // The file here still has it under this number.
+    assert_eq!(title(&two), made["did"]);
+    let edit = json!({"transaction": record, "amount": 13, "based_on": seen});
+    assert_eq!(two.makes("edit_transaction", edit)["queued"], true);
+    two.sends_all();
+    two.back();
+
+    assert_eq!(title(&two), made["did"]);
+    let edited = two.done(
+        "edit_transaction",
+        json!({"transaction": record, "amount": 14}),
+    );
+    assert!(number(&edited["record"]) <= REAL_NUMBERS_END);
+    // Whoever saw it then saw a budget made from an older one. That may refuse what was fine.
+    let old = json!({"transaction": record, "amount": 15, "based_on": seen});
+    let refused = two
+        .write(&two.asks("edit_transaction", old.clone()))
+        .unwrap_err();
+    assert_eq!(refused.code, Code::Stale);
+    // The same on another file that was made since.
+    two.away();
+    assert_eq!(title(&two), made["did"]);
+    assert_eq!(two.refuses("edit_transaction", old).code, Code::Stale);
+    let gone = two.makes("delete_transaction", json!({"transaction": record}));
+    assert_eq!(gone["record"], edited["record"]);
+    let input: Value = serde_json::from_str(two.last_row().input.as_deref().unwrap()).unwrap();
+    assert_eq!(input["transaction"], edited["record"]);
+    two.sends_all();
+    two.back();
+    two.are_the_same();
+    // One that nobody ever had, and a version that is still to come.
+    let nowhere = json!({"transaction": record + 1000});
+    assert_eq!(two.refuses_one(nowhere), Code::NotFound);
+}
+
+impl Two {
+    fn refuses_one(&self, input: Value) -> Code {
+        self.write(&self.asks("delete_transaction", input))
+            .unwrap_err()
+            .code
+    }
+}
+
+/// R33: loans look right, and nothing in the queue is about interest that the main server does not have.
+#[test]
+fn interest_that_is_only_here_is_not_final() {
+    let mut two = Two::new();
+    let day = "2027-01-02".parse().unwrap();
+    two.here().clock().set(day, 9, 0);
+    two.away();
+    let interest = |two: &Two| {
+        let found = json!({"account": "Car loan", "limit": 5});
+        let found = two.makes("find_transactions", found);
+        let mut found = found["transactions"].as_array().unwrap().iter();
+        let found = found.find(|one| one["kind"] == "interest").unwrap();
+        assert_eq!(found["date"], "2027-01-01", "{found}");
+        found.clone()
+    };
+    let added = interest(&two);
+    let here = number(&added["id"]);
+    assert!(here > REAL_NUMBERS_END);
+    let groceries = two.transaction("Parking");
+    let last = two.makes("list_changes", json!({"limit": 1}))["changes"][0].clone();
+    assert_eq!(last["automatic"], true);
+    assert!(last.get("queued").is_none(), "it is never sent");
+    for (name, input) in [
+        (
+            "edit_transaction",
+            json!({"transaction": here, "amount": 1}),
+        ),
+        ("delete_transaction", json!({"transaction": here})),
+        (
+            "set_category",
+            json!({"transactions": [here, groceries], "category": "Fuel"}),
+        ),
+    ] {
+        for dry_run in [true, false] {
+            let mut input = input.clone();
+            input["dry_run"] = json!(dry_run);
+            let refused = two.refuses(name, input);
+            assert_eq!(
+                (&*refused.message, refused.next.as_deref()),
+                (
+                    "This interest is not final until the main server has added it.",
+                    Some("Change it once this computer is up to date again.")
+                ),
+                "{name}"
+            );
+        }
+    }
+    assert_eq!(two.waits().queued, 0);
+    // A payment is about the loan, so it goes.
+    two.makes(
+        "record_loan_payment",
+        json!({"loan": "Car loan", "amount": 50}),
+    );
+
+    two.there.clock().set(day, 9, 0);
+    two.there.new_day().unwrap();
+    two.sends_all();
+    two.back();
+    let added = interest(&two);
+    assert!(number(&added["id"]) <= REAL_NUMBERS_END);
+    two.done("delete_transaction", json!({"transaction": added["id"]}));
+    two.are_the_same();
+}
+
+/// R2, R25, R30: when the file is made again, each change is compared with what others did since.
+#[test]
+fn what_others_changed_meanwhile_sets_a_change_aside() {
+    let mut two = Two::new();
+    two.away();
+    let keyed = |category: &str, what: &str, amount: i64, key: &str| json!({"category": category, (what): amount, "idempotency_key": key});
+    let fuel = two.assigned_here("Fuel");
+    two.makes("assign", keyed("Groceries", "amount", 5, "set"));
+    let set = two.last_row().id;
+    two.makes("assign", keyed("Groceries", "add", 1, "added"));
+    two.makes("assign", keyed("Fuel", "add", 2, "fuel"));
+    two.there("assign", json!({"category": "Groceries", "amount": 900}));
+    two.bring();
+    assert_eq!(
+        two.assigned_here("Groceries"),
+        6_000,
+        "the file is as it was"
+    );
+
+    two.start_again();
+    two.away();
+    let row = two.row(set);
+    assert_eq!(row.state, RowState::Conflict);
+    let why: Problem = serde_json::from_str(row.problem.as_deref().unwrap()).unwrap();
+    assert_eq!((why.code, why.changes.len()), (Code::Stale, 1));
+    assert_eq!(two.assigned_here("Groceries"), 901_000);
+    assert_eq!(two.assigned_here("Fuel"), fuel + 2_000);
+    assert_eq!((two.waits().queued, two.waits().conflicts), (2, 1));
+    // Whoever asks again hears of it.
+    let again = two.refuses("assign", keyed("Groceries", "amount", 5, "set"));
+    assert_eq!(again, why);
+
+    // What this machine did itself is nobody else's, also once it is saved there (R25).
+    two.makes("assign", json!({"category": "Groceries", "amount": 950}));
+    let waiting = two.here().waiting().unwrap();
+    assert!(two.send(waiting[0], None).unwrap().is_ok());
+    two.bring();
+    two.start_again();
+    two.away();
+    assert_eq!(two.waits().conflicts, 1);
+    assert_eq!(two.assigned_here("Groceries"), 950_000);
+    two.sends_all();
+    two.back();
+    two.are_the_same();
+}
+
+/// R47: the second one sees what the first one did.
+#[test]
+fn two_changes_of_one_record_at_the_same_moment_see_each_other() {
+    let mut two = Two::new();
+    two.away();
+    let based_on = two.here().budget().version;
+    let both = Barrier::new(2);
+    let answers = std::thread::scope(|scope| {
+        let threads = [300, 450].map(|amount| {
+            let (two, both) = (&two, &both);
+            scope.spawn(move || {
+                both.wait();
+                let input =
+                    json!({"category": "Groceries", "amount": amount, "based_on": based_on});
+                two.does("assign", input)
+            })
+        });
+        threads.map(|one| one.join().unwrap())
+    });
+    let refused: Vec<_> = answers
+        .iter()
+        .filter_map(|one| one.as_ref().err())
+        .collect();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(
+        (refused[0].code, refused[0].changes.len()),
+        (Code::Stale, 1)
+    );
+    assert_eq!(two.waits().queued, 1, "nothing of the other one is queued");
+}
+
+/// R18, R21, and "Undo of a change that is still queued" in the hard places.
+#[test]
+fn undo_and_redo_work_on_what_is_queued() {
+    let mut two = Two::new();
+    let before = two.there.budget().version;
+    let there = two.there("assign", json!({"category": "Fuel", "add": 1}));
+    two.bring();
+    two.away();
+    let made = two.makes("assign", json!({"category": "Groceries", "amount": 5}));
+    let undone = two.makes("undo", json!({}));
+    assert_eq!(undone["change"], made["change"], "the latest one here");
+    assert_eq!(undone["undo"]["operation"], "redo");
+    let again = two.refuses("undo", json!({"change": made["change"]}));
+    assert_eq!(again.code, Code::NothingToDo);
+    // Then the one of the main server.
+    assert_eq!(two.makes("undo", json!({}))["change"], there["change"]);
+    two.makes("redo", json!({"change": made["change"]}));
+    assert_eq!(two.waits().queued, 4, "each is sent");
+    assert_eq!(two.assigned_here("Groceries"), 5_000);
+    let figures = |two: &Two| {
+        let mut history = two.makes("list_changes", json!({"limit": 3}));
+        for change in history["changes"].as_array_mut().unwrap() {
+            for field in ["id", "queued"] {
+                change.as_object_mut().unwrap().remove(field);
+            }
+        }
+        (history, two.makes("get_month", json!({})))
+    };
+    let was = figures(&two);
+    two.start_again();
+    two.away();
+    assert_eq!(figures(&two), was);
+    two.sends_all();
+    two.back();
+    assert_eq!(figures(&two), was);
+    assert_eq!(two.there.budget().version, before + 5);
+    two.are_the_same();
+}
+
+/// R5: a backup has only its day for a name.
+#[test]
+fn a_backup_and_a_check_are_of_the_budget_of_the_main_server() {
+    let mut two = Two::new();
+    two.away();
+    two.makes("assign", json!({"category": "Groceries", "amount": 5}));
+    let admin = |name: &str| {
+        let operation = kanz_commands::admin::admin(name).unwrap();
+        (operation.run)(json!({}), two.here(), Who::Owner).unwrap()
+    };
+    let backups = admin("make_backup");
+    let [only] = backups["files"].as_array().unwrap().as_slice() else {
+        panic!("{backups}");
+    };
+    assert_eq!(only["name"], "kanz-2026-12-15.db");
+    let folder = two.path.with_file_name("backups");
+    let backup = folder.join("kanz-2026-12-15.db");
+    let whole = |path: &std::path::Path| {
+        let file = kanz_store::open_reader(path).unwrap();
+        json!(kanz_store::whole_after(&file, 0).unwrap())
+    };
+    assert_eq!(whole(&backup), whole(&two.path));
+    // Nothing is made by itself there, day after day.
+    for day in ["2026-12-16", "2026-12-17"] {
+        two.here().clock().set(day.parse().unwrap(), 9, 0);
+        two.here().daily().unwrap();
+    }
+    assert_eq!(kanz_commands::backups_in(&folder).len(), 1);
+
+    assert_eq!(admin("check_books")["fine"], true);
+    let status = admin("get_status");
+    assert_eq!(status["file"], json!(two.path));
+    assert_eq!(
+        status["changes"],
+        two.here().confirmed().budget().version + 1
+    );
+    assert_eq!(
+        status["last_change"],
+        "Changed what is assigned to Groceries to 5.00"
+    );
+}
+
+/// R19: its own clock is behind, and a clock is never trusted over what was saved.
+#[test]
+fn a_change_is_never_older_than_what_is_there() {
+    let mut two = Two::new();
+    two.here().clock().set("1970-01-02".parse().unwrap(), 9, 0);
+    two.away();
+    let bought =
+        json!({"amount": 12, "title": "Bakery", "category": "Groceries", "account": "Cash"});
+    let made = two.makes("add_transaction", bought);
+    let row = two.last_row();
+    assert_eq!(row.made_on.to_string(), "2026-12-15");
+    let found = json!({"text": "Bakery", "limit": 1});
+    let found = two.makes("find_transactions", found);
+    assert_eq!(found["transactions"][0]["date"], "2026-12-15");
+    let again = two.makes("get_change", json!({"change": made["change"]}));
+    assert_eq!(again["change"]["date"], "2026-12-15");
+}
+
+/// R34, R35.
+#[test]
+fn an_assistant_has_its_limits_and_its_dry_runs_as_before() {
+    let limit = Limit {
+        amount: Some(Money::units(100)),
+        lines: None,
+        changes_an_hour: Some(2),
+    };
+    let mut two = Two::with(Limits {
+        assistant: limit,
+        scripts: limit,
+    });
+    let machine = two.here().machine();
+    let assistant = machine.add_connection("A", "mcp", "a", NOW).unwrap();
+    drop(machine);
+    let caller = Caller {
+        door: Door::Mcp,
+        who: Who::Assistant(assistant),
+    };
+    let add =
+        |add: i64, dry_run: bool| json!({"category": "Groceries", "add": add, "dry_run": dry_run});
+    // One of the two an hour was made on the other file.
+    let asks = asked(two.here(), "assign", add(1, false), caller);
+    two.queued(&asks);
+    two.away();
+    let does = |two: &Two, input| two.here().call("assign", input, caller);
+    assert_eq!(
+        does(&two, add(101, false)).unwrap_err().code,
+        Code::OverLimit
+    );
+    let dry = does(&two, add(1, true)).unwrap();
+    assert_eq!((&dry["dry_run"], dry.get("queued")), (&json!(true), None));
+    assert_eq!(two.waits().queued, 1);
+    does(&two, add(1, false)).unwrap();
+    for _ in 0..2 {
+        assert_eq!(does(&two, add(1, false)).unwrap_err().code, Code::OverLimit);
+        // Not one more after a start either.
+        two.start_again();
+        two.away();
+    }
+    assert_eq!(two.waits().queued, 2);
+    two.here().clock().set("2026-12-15".parse().unwrap(), 11, 0);
+    does(&two, add(1, false)).unwrap();
+    // The one of the owner has none, and another machine has a main server of its own to ask.
+    two.makes("assign", add(101, false));
+    let device = Caller {
+        door: Door::App,
+        who: Who::Device(assistant),
+    };
+    let refused = two
+        .here()
+        .call("assign", add(1, false), device)
+        .unwrap_err();
+    assert_eq!(
+        refused.message,
+        "This computer is not the main server, so nothing was changed."
+    );
+}
+
+/// "The disk is full" in the hard places: the change is in the queue, so it is safe, and only the file
+/// that is thrown away does not have it.
+#[test]
+fn a_change_that_is_queued_and_cannot_be_made_here_is_not_lost() {
+    let mut two = Two::new();
+    two.away();
+    two.makes("assign", json!({"category": "Fuel", "add": 1}));
+    let no_room = "CREATE TEMP TRIGGER no_room BEFORE INSERT ON applications
+                   BEGIN SELECT RAISE(ABORT, 'the disk is full'); END";
+    (two.here().store().connection())
+        .execute_batch(no_room)
+        .unwrap();
+    let version = two.here().budget().version;
+    let input = json!({"category": "Groceries", "amount": 5, "idempotency_key": "one"});
+    let answer = two.makes("assign", input.clone());
+    assert_eq!(
+        (&answer["queued"], &answer["change"]),
+        (&json!(true), &Value::Null)
+    );
+    assert_eq!(
+        answer["did"],
+        "Changed what is assigned to Groceries to 5.00"
+    );
+    assert_eq!(two.here().budget().version, version);
+    assert!(two.here().is_behind());
+    assert_eq!(
+        two.makes("assign", input.clone()),
+        answer,
+        "it is not made twice"
+    );
+    // What comes next has to see it (R47).
+    let refused = two.refuses("assign", json!({"category": "Groceries", "add": 1}));
+    assert_eq!(refused.code, Code::Busy);
+    assert_eq!(two.waits().queued, 2);
+
+    let offline = two.here.take().unwrap();
+    two.here = Some(Arc::into_inner(offline).unwrap().leave_offline());
+    two.away();
+    assert!(!two.here().is_behind());
+    assert_eq!(two.assigned_here("Groceries"), 5_000);
+    assert!(two.makes("assign", input)["change"].is_i64());
+    two.sends_all();
+    two.back();
+    two.are_the_same();
+}
+
+/// A change that is not in the queue is made nowhere.
+#[test]
+fn a_change_that_cannot_be_queued_is_refused() {
+    let mut two = Two::new();
+    two.away();
+    let version = two.here().budget().version;
+    let queue = rusqlite::Connection::open(two.path.with_file_name("queue.db")).unwrap();
+    let no_room = "CREATE TRIGGER no_room BEFORE INSERT ON queue
+                   BEGIN SELECT RAISE(ABORT, 'the disk is full'); END";
+    queue.execute_batch(no_room).unwrap();
+    two.refuses("assign", json!({"category": "Groceries", "amount": 5}));
+    assert_eq!(two.here().budget().version, version);
+    assert!(!two.here().is_behind());
+    queue.execute_batch("DROP TRIGGER no_room").unwrap();
+    two.makes("assign", json!({"category": "Groceries", "amount": 5}));
+}
+
+/// R27, R2: one before it did the same, and that one can still be refused. So it goes on waiting.
+#[test]
+fn a_change_that_has_nothing_left_to_do_is_decided_when_it_is_sent() {
+    let mut two = Two::new();
+    let gone = json!({"transaction": two.transaction("Parking")});
+    let both = [0, 1].map(|_| two.queued(&two.asks("delete_transaction", gone.clone())));
+    two.away();
+    assert_eq!(two.here().waiting().unwrap(), both);
+    let answer = two.here().is_queued(both[1], true).unwrap().value;
+    assert_eq!(
+        (&answer["queued"], &answer["change"]),
+        (&json!(true), &Value::Null)
+    );
+    two.sends_all();
+    let states = both.map(|id| (two.row(id).state, two.row(id).version.is_some()));
+    assert_eq!(states, [(RowState::Saved, true), (RowState::Saved, false)]);
+    two.back();
+    two.are_the_same();
+}
+
+/// The numbers are given once, whatever file they are for (R20), and the file is made of the log that the
+/// copy has by then.
+#[test]
+fn each_file_goes_on_where_the_one_before_ended() {
+    let mut two = Two::new();
+    let bought =
+        |title: &str| json!({"amount": 1, "title": title, "category": "Fuel", "account": "Cash"});
+    let mut last = [0; 3];
+    for round in 0..3 {
+        two.away();
+        for at in 0..2 {
+            let made = two.makes("add_transaction", bought(&format!("Shop {round} {at}")));
+            let numbers = ["record", "change", "version"].map(|field| number(&made[field]));
+            for (last, number) in last.iter_mut().zip(numbers) {
+                assert!(*last < number);
+                *last = number;
+            }
+        }
+        two.there("assign", json!({"category": "Groceries", "add": 1}));
+        two.sends_all();
+        two.back();
+    }
+    two.are_the_same();
+    let all = log(&two.there, 0);
+    assert_eq!(
+        all.iter()
+            .filter(|one| one.change.did.contains("Shop"))
+            .count(),
+        6
+    );
+}

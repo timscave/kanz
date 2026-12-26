@@ -11,15 +11,18 @@ use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{Value, json};
 
 /// The fields that hold what a person typed, or what quotes it. An answer that has some says which.
-/// A connected app has the name it was given, and a problem of the books may name a record.
-const FROM_OUTSIDE: [&str; 9] = [
+/// A connected app has the name it was given, a problem of the books may name a record, and what is said
+/// of a conflict may name one or quote another change.
+const FROM_OUTSIDE: [&str; 11] = [
     "connections",
     "did",
     "last_change",
     "memo",
+    "message",
     "note",
     "problems",
     "reason",
+    "then",
     "title",
     "titles",
 ];
@@ -159,6 +162,13 @@ mod tests {
             let within = json!({"list": [{name: "Rent"}]});
             assert_eq!(marks(within), json!([name]));
         }
+        let conflict = json!({
+            "message": "There is one called Rent already.", "next": "Rename that one first.",
+            "mine": {"did": "Added Rent", "input": {"what": "category", "note": "Mine"}},
+            "with": [{"did": "Renamed Rent", "then": "It also needs “Added Rent”."}],
+        });
+        let list = json!({"version": 1, "conflicts": [conflict]});
+        assert_eq!(marks(list), json!(["did", "message", "note", "then"]));
     }
 
     #[test]

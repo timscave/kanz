@@ -149,15 +149,21 @@ What is said of a change on a copy:
 | The connection comes and goes, so that the change never has its turn. `busy` | The refusal | The connection to the main server comes and goes, so nothing was changed. Try again in a moment. |
 | Kanz is told to stop before the change had its turn | The refusal | Kanz stops, so nothing was changed. Make the change again once it runs. |
 | The budget is already as the change would leave it, `nothing_to_do` | The refusal | The one it always was, such as: It is deleted already. |
+| It was set aside, and is sent again with its key | The refusal | The same thing was changed twice. It is kept under Conflicts, with the number 12. Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it. After a refusal of the main server it has that one's words around the middle sentence |
+| The same, and it waits for another one | The refusal | This change waits for another one that was set aside: “Added the category Sports in Everyday”. Choose for that one first. It is under Conflicts, with the number 12. |
+| The same, and it waits for several | The refusal | This change waits for others that were set aside: “Added the category Sports in Everyday” and 1 more. Choose for that one first. It is under Conflicts, with the number 12. |
+| It was left out, and is sent again with its key | The refusal | Theirs was kept, so this change was left out. To make it after all, keep mine for the number 12. |
 
-`message` and `next` of `list_conflicts`, and the short words for it in the list:
+`message` and `next` of `list_conflicts`, and the short words for it in the list, `short`:
 
 | `why` | In the list | `message` | `next` |
 |---|---|---|---|
 | `changed` | Changed twice | The same thing was changed twice. | Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it. |
-| `refused`, it would work now | Not in the budget | This change could not be made before. | Keep mine to try again, or keep theirs to go on without it. |
+| `changed`, and nothing is left in `theirs` | Not in the budget | This change could not be made before. | Keep mine to try again, or keep theirs to go on without it. |
+| `refused`, it would work now | Not in the budget | The same | The same |
 | `only_here`, `theirs` is empty | Not in the budget | The budget does not have this change. | Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it. |
 | `only_here`, with `theirs` | Changed twice | The budget does not have this change, and the same thing was changed there too. | Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it. |
+| `only_here`, and all of `theirs` was done on this computer | Changed twice | The budget does not have this change, and the same thing was changed since. | The same |
 | `unreadable`, a number that means nothing | Cannot be kept | What this change was about cannot be found any more. | If you still want it, make it again yourself. Then keep theirs to take it off this list. |
 | `unreadable`, the format | Cannot be kept | This version of Kanz cannot read this change. | The same |
 | `unreadable`, the input is gone | Cannot be kept | The budget does not have this change any more, and this computer did not keep what it needs to make it again. | The same |
@@ -179,19 +185,34 @@ What is said of a change on a copy:
 |---|---|
 | It waits for this one alone | It is made with mine, and dropped with theirs. |
 | It waits for another one too | It also needs “Added the category Sports in Everyday”. It is made once you keep mine in both, and dropped once you keep theirs in one of them. |
+| It waits for several others | It also needs “Added the category Sports in Everyday” and 1 more. It is made once you keep mine in all of them, and dropped once you keep theirs in one of them. |
 | The other one cannot be kept now | It also needs “Added the account Travel card, with 0.00”, which cannot be kept as the budget is now. It waits for that one after you keep mine, and is dropped once you keep theirs in one of them. |
 | The other one is `unreadable` | It also needs “Put −38.00 for Boulangerie in Eating out”, which cannot be kept. So it is not made, whatever you choose here. |
 | It has a reason of its own | It has a reason of its own to wait: The same thing was changed twice. It comes into this list after you keep mine, and is dropped with theirs. |
+| The same, and it waits for another one too | It has a reason of its own to wait: The same thing was changed twice. It also needs “Added the category Sports in Everyday”. It comes into this list once you keep mine in both, and is dropped once you keep theirs in one of them. |
 | This one cannot be kept | It is dropped with theirs. |
+
+The one that is named is the first in the order of the queue.
 
 The answers and refusals of `settle_conflict`:
 
 | When | `message`, or `did` | `next` |
 |---|---|---|
+| Keep mine | What the change did, on top of the budget as it is: Changed −48.00 for Taxi in Outings, it was −45.00 | |
 | Keep mine, and nothing is left to do | The budget has this already. Nothing was changed. | |
-| `stale`: something was changed there since the list was read | This conflict has changed. | Look at it again, then choose. |
+| The same, and something waited for it | The budget has this already. What waited for it was made. | |
+| Keep theirs | Kept theirs. 1 change was left out. With several: Kept theirs. 2 changes were left out. | |
+| Keep theirs, for one that was left out before | This change was left out before. Nothing was changed. | |
+| `stale`: something was changed there since the list was read, or before it could be made | This conflict has changed. | Look at it again, then choose. |
+| Keep mine, and it cannot be kept as the budget is | The `message` of the list | The `next` of the list |
+| Keep mine, and it waits for another one | This change needs another one that is not in the budget: “Added the category Sports in Everyday”. | Keep mine for that one first. It has the number 12. |
+| The same, and it waits for several | This change needs others that are not in the budget: “Added the category Sports in Everyday” and 1 more. | The same |
 | It is settled already, and the change is in the budget | This conflict is settled already. | To take the change back, undo it in History. |
 | It came with the log, or is not a conflict | There is no such conflict any more. | Look at the list again. |
+
+In a terminal `kanz conflicts list` has "Mine", "Theirs" and "Later" beside what was done and what each choice
+leaves, "The budget as it is, without this change." where the other side did nothing, and the command for each
+choice. Without conflicts it says "There are no conflicts."
 
 The refusals of `connect_main`. Nothing has changed on this computer after any of them.
 
@@ -219,9 +240,13 @@ The name of the kept file is not known before it is made, so `needs_choice` says
 `backups/`", and the answer of a `connect_main` that did it has the whole path in `kept`. When something
 waited, `kept_queue` has the path of its list.
 
-**Until [#126](https://github.com/timscave/kanz/issues/126)** one more is refused with `needs_choice`: the
-same budget with changes that the main server does not have. "The budget here has changes that the main
-server does not have." `next` is that of another budget.
+**Until [#126](https://github.com/timscave/kanz/issues/126)** the same budget is refused with `needs_choice`
+too, when it has changes that the main server does not have:
+
+| When | `message` | `next` |
+|---|---|---|
+| Nothing waits | The budget here has changes that the main server does not have. | To put the one of the main server in its place, connect with `replace`. The one that is here is kept in `backups/`. |
+| Changes or conflicts wait | The same, and: 3 changes are queued and 2 conflicts are not settled. If you replace the budget, they are set aside and never sent. They stay in the list of conflicts, so that you can make them again yourself. | The same, with: is kept in `backups/`, without them. |
 
 The refusals of `disconnect_main`:
 

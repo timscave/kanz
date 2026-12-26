@@ -49,7 +49,8 @@ pub enum Keep {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Mine {
     pub operation: String,
-    /// What it asks, with a number for each name. Nothing when this computer did not keep it.
+    /// What it asks, with a number for each name. Nothing when this computer did not keep it. When `why` is
+    /// `unreadable`, a number may stand for something else by now.
     pub input: Option<Map<String, Value>>,
     pub did: String,
     pub when: Moment,

@@ -242,6 +242,34 @@ export interface ColumnPart {
   readonly spent: Amount;
 }
 
+export interface Conflict {
+  /** Why `mine` is not among the choices. */
+  readonly cannot_keep?: string | null;
+  readonly choices: readonly Keep[];
+  /** Its number, for `settle_conflict`. */
+  readonly conflict: number;
+  /** What happened. */
+  readonly message: string;
+  readonly mine: Mine;
+  /** What can be done. */
+  readonly next: string;
+  /** The same in a few words. */
+  readonly short: string;
+  /** The oldest first. Empty when nothing was done to the same thing. */
+  readonly theirs: readonly Theirs[];
+  /** The figures of `mine.leaves` as they are without it. */
+  readonly theirs_leaves?: string | null;
+  readonly why: Reason;
+  readonly with: readonly With[];
+}
+
+export interface ConflictList {
+  /** The newest change first. */
+  readonly conflicts: readonly Conflict[];
+  /** The version of the budget that this was looked at on. `settle_conflict` takes it as `based_on`. */
+  readonly version: number;
+}
+
 export type ConnectAssistantInput = Readonly<Record<string, never>>;
 
 export interface ConnectMainInput {
@@ -564,6 +592,9 @@ export interface IncomeRow {
   readonly spent: Amount;
 }
 
+/** The two sides of a choice. */
+export type Keep = "mine" | "theirs";
+
 export interface KnownTitle {
   /** The day it was last used. */
   readonly last: Date;
@@ -610,6 +641,8 @@ export interface ListChangesInput {
   /** Words of the sentence. */
   readonly text?: string | null;
 }
+
+export type ListConflictsInput = Readonly<Record<string, never>>;
 
 export type ListDevicesInput = Readonly<Record<string, never>>;
 
@@ -756,6 +789,19 @@ export interface ManageSetupInput {
   /** The one to change, by name or number. Not for `add`. */
   readonly target?: Named | null;
   readonly what: What;
+}
+
+/** The change that waits for a choice. */
+export interface Mine {
+  readonly did: string;
+  /** Whether it was made on this computer. */
+  readonly here: boolean;
+  /** What it asks, with a number for each name. Nothing when this computer did not keep it. When `why` is `unreadable`, a number may stand for something else by now. */
+  readonly input?: {  } | null;
+  /** What there is left once it is kept, with those under `with` that are made at once. */
+  readonly leaves?: string | null;
+  readonly operation: string;
+  readonly when: Moment;
 }
 
 /** A moment, as a sentence has it: "today at 09:12", "yesterday at 19:30", "2 Dec at 08:00". */
@@ -924,6 +970,9 @@ export interface ReadyView {
   readonly overspent_before: Amount;
 }
 
+/** Why a change waits for somebody to choose. */
+export type Reason = "changed" | "refused" | "only_here" | "unreadable";
+
 export interface ReconcileInput {
   readonly account: Named;
   /** Adds what is missing or too much as an adjustment, when the balance differs. */
@@ -1056,6 +1105,25 @@ export interface SettingsView {
   readonly started: boolean;
   readonly today: Date;
   readonly week_starts: Weekday;
+}
+
+export interface SettleConflictInput {
+  /** The `version` of the list. `mine` is refused when something was done since that is not in it. */
+  readonly based_on?: number | null;
+  /** The number of the conflict, or of a change that was left out before. */
+  readonly conflict: number;
+  readonly keep: Keep;
+}
+
+/** What came of a choice. */
+export interface Settled {
+  /** The changes that were made of it, in their order. `undo` takes them. */
+  readonly changes: readonly number[];
+  /** How many conflicts are left. */
+  readonly conflicts: number;
+  readonly did: string;
+  /** Whether some of it still waits for the main server. */
+  readonly queued: boolean;
 }
 
 export interface Setup {
@@ -1247,6 +1315,16 @@ export interface TargetView {
   readonly yearly: boolean;
 }
 
+/** Something that was done since to what the change is about. The budget has it. */
+export interface Theirs {
+  /** Its number in History. Nothing while it waits for the main server and has none. */
+  readonly change?: number | null;
+  readonly did: string;
+  /** Whether it was made on this computer. */
+  readonly here: boolean;
+  readonly when: Moment;
+}
+
 export interface Titles {
   /** The one that is the text itself, then the last used first. */
   readonly titles: readonly KnownTitle[];
@@ -1337,6 +1415,19 @@ export interface WhatIf {
   readonly plan: LoanPlan;
   /** "1 417.95 less interest, at 1 950.00 a month". */
   readonly text: string;
+}
+
+/** A later change that waits for the choice. */
+export interface With {
+  /** The other conflicts in the list that it waits for. */
+  readonly also_needs: readonly number[];
+  readonly conflict: number;
+  readonly did: string;
+  /** What becomes of it after each choice. */
+  readonly then: string;
+  readonly when: Moment;
+  /** Its own reason to wait, so that it stays in the list when the other one is kept. */
+  readonly why?: Reason | null;
 }
 
 /** What a write did to the balances. */
@@ -1447,6 +1538,8 @@ export interface Syncs {
   connect_main: { input: ConnectMainInput; result: Connected };
   disconnect_main: { input: DisconnectMainInput; result: Connected };
   get_sync: { input: GetSyncInput; result: SyncView };
+  list_conflicts: { input: ListConflictsInput; result: ConflictList };
+  settle_conflict: { input: SettleConflictInput; result: Settled };
   sync_now: { input: SyncNowInput; result: SyncView };
 }
 
@@ -1484,6 +1577,7 @@ export const ROUTES: Readonly<
   get_sync: { method: "GET", path: "/v1/sync" },
   income_report: { method: "GET", path: "/v1/reports/income" },
   list_changes: { method: "GET", path: "/v1/changes" },
+  list_conflicts: { method: "GET", path: "/v1/sync/conflicts" },
   list_devices: { method: "GET", path: "/v1/admin/devices" },
   list_goals: { method: "GET", path: "/v1/goals" },
   list_titles: { method: "GET", path: "/v1/titles" },
@@ -1503,6 +1597,7 @@ export const ROUTES: Readonly<
   set_goal: { method: "PUT", path: "/v1/categories/{category}/goal" },
   set_loan: { method: "PATCH", path: "/v1/loans/{loan}" },
   set_note: { method: "PUT", path: "/v1/note" },
+  settle_conflict: { method: "POST", path: "/v1/sync/conflicts/{conflict}" },
   spending_report: { method: "GET", path: "/v1/reports/spending" },
   start_budget: { method: "POST", path: "/v1/start" },
   sync_now: { method: "POST", path: "/v1/sync/now" },

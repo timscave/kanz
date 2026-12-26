@@ -1051,6 +1051,101 @@
         ],
         "type": "object"
       },
+      "Conflict": {
+        "properties": {
+          "cannot_keep": {
+            "description": "Why `mine` is not among the choices.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/Keep"
+            },
+            "type": "array"
+          },
+          "conflict": {
+            "description": "Its number, for `settle_conflict`.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "message": {
+            "description": "What happened.",
+            "type": "string"
+          },
+          "mine": {
+            "$ref": "#/components/schemas/Mine"
+          },
+          "next": {
+            "description": "What can be done.",
+            "type": "string"
+          },
+          "short": {
+            "description": "The same in a few words.",
+            "type": "string"
+          },
+          "theirs": {
+            "description": "The oldest first. Empty when nothing was done to the same thing.",
+            "items": {
+              "$ref": "#/components/schemas/Theirs"
+            },
+            "type": "array"
+          },
+          "theirs_leaves": {
+            "description": "The figures of `mine.leaves` as they are without it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "why": {
+            "$ref": "#/components/schemas/Reason"
+          },
+          "with": {
+            "items": {
+              "$ref": "#/components/schemas/With"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "conflict",
+          "why",
+          "short",
+          "message",
+          "next",
+          "mine",
+          "theirs",
+          "with",
+          "choices"
+        ],
+        "type": "object"
+      },
+      "ConflictList": {
+        "properties": {
+          "conflicts": {
+            "description": "The newest change first.",
+            "items": {
+              "$ref": "#/components/schemas/Conflict"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "The version of the budget that this was looked at on. `settle_conflict` takes it as `based_on`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "conflicts"
+        ],
+        "title": "ConflictList",
+        "type": "object"
+      },
       "ConnectAssistantInput": {
         "additionalProperties": false,
         "title": "Nothing",
@@ -2370,6 +2465,21 @@
         ],
         "type": "object"
       },
+      "Keep": {
+        "description": "The two sides of a choice.",
+        "oneOf": [
+          {
+            "const": "mine",
+            "description": "The change is made on top of the budget as it is now, with those that wait for it.",
+            "type": "string"
+          },
+          {
+            "const": "theirs",
+            "description": "The budget stays as it is, without the change and without those that wait for it.",
+            "type": "string"
+          }
+        ]
+      },
       "KnownTitle": {
         "properties": {
           "last": {
@@ -2547,6 +2657,11 @@
           }
         },
         "title": "ListChangesInput",
+        "type": "object"
+      },
+      "ListConflictsInput": {
+        "additionalProperties": false,
+        "title": "NothingToSay",
         "type": "object"
       },
       "ListDevicesInput": {
@@ -3142,6 +3257,46 @@
         "title": "ManageSetupInput",
         "type": "object"
       },
+      "Mine": {
+        "description": "The change that waits for a choice.",
+        "properties": {
+          "did": {
+            "type": "string"
+          },
+          "here": {
+            "description": "Whether it was made on this computer.",
+            "type": "boolean"
+          },
+          "input": {
+            "additionalProperties": true,
+            "description": "What it asks, with a number for each name. Nothing when this computer did not keep it. When `why` is\n`unreadable`, a number may stand for something else by now.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "leaves": {
+            "description": "What there is left once it is kept, with those under `with` that are made at once.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operation": {
+            "type": "string"
+          },
+          "when": {
+            "$ref": "#/components/schemas/Moment"
+          }
+        },
+        "required": [
+          "operation",
+          "did",
+          "when",
+          "here"
+        ],
+        "type": "object"
+      },
       "Moment": {
         "description": "A moment, as a sentence has it: \"today at 09:12\", \"yesterday at 19:30\", \"2 Dec at 08:00\".",
         "properties": {
@@ -3720,6 +3875,31 @@
           "held_for_later"
         ],
         "type": "object"
+      },
+      "Reason": {
+        "description": "Why a change waits for somebody to choose.",
+        "oneOf": [
+          {
+            "const": "changed",
+            "description": "Somebody changed what it replaces.",
+            "type": "string"
+          },
+          {
+            "const": "refused",
+            "description": "The main server did not allow it.",
+            "type": "string"
+          },
+          {
+            "const": "only_here",
+            "description": "It was made on a main server that was replaced, or taken away by a backup.",
+            "type": "string"
+          },
+          {
+            "const": "unreadable",
+            "description": "It cannot be sent as it is.",
+            "type": "string"
+          }
+        ]
       },
       "ReconcileInput": {
         "additionalProperties": false,
@@ -4502,6 +4682,68 @@
           "today"
         ],
         "title": "SettingsView",
+        "type": "object"
+      },
+      "SettleConflictInput": {
+        "additionalProperties": false,
+        "properties": {
+          "based_on": {
+            "description": "The `version` of the list. `mine` is refused when something was done since that is not in it.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "conflict": {
+            "description": "The number of the conflict, or of a change that was left out before.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "keep": {
+            "$ref": "#/components/schemas/Keep"
+          }
+        },
+        "required": [
+          "conflict",
+          "keep"
+        ],
+        "title": "SettleConflictInput",
+        "type": "object"
+      },
+      "Settled": {
+        "description": "What came of a choice.",
+        "properties": {
+          "changes": {
+            "description": "The changes that were made of it, in their order. `undo` takes them.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "conflicts": {
+            "description": "How many conflicts are left.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "did": {
+            "type": "string"
+          },
+          "queued": {
+            "description": "Whether some of it still waits for the main server.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "did",
+          "changes",
+          "queued",
+          "conflicts"
+        ],
+        "title": "Settled",
         "type": "object"
       },
       "Setup": {
@@ -5360,6 +5602,35 @@
         ],
         "type": "object"
       },
+      "Theirs": {
+        "description": "Something that was done since to what the change is about. The budget has it.",
+        "properties": {
+          "change": {
+            "description": "Its number in History. Nothing while it waits for the main server and has none.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "did": {
+            "type": "string"
+          },
+          "here": {
+            "description": "Whether it was made on this computer.",
+            "type": "boolean"
+          },
+          "when": {
+            "$ref": "#/components/schemas/Moment"
+          }
+        },
+        "required": [
+          "did",
+          "when",
+          "here"
+        ],
+        "type": "object"
+      },
       "Titles": {
         "properties": {
           "titles": {
@@ -5832,6 +6103,52 @@
           "plan",
           "headline",
           "text"
+        ],
+        "type": "object"
+      },
+      "With": {
+        "description": "A later change that waits for the choice.",
+        "properties": {
+          "also_needs": {
+            "description": "The other conflicts in the list that it waits for.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "conflict": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "did": {
+            "type": "string"
+          },
+          "then": {
+            "description": "What becomes of it after each choice.",
+            "type": "string"
+          },
+          "when": {
+            "$ref": "#/components/schemas/Moment"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its own reason to wait, so that it stays in the list when the other one is kept."
+          }
+        },
+        "required": [
+          "conflict",
+          "did",
+          "when",
+          "also_needs",
+          "then"
         ],
         "type": "object"
       },
@@ -7751,6 +8068,82 @@
           "$ref": "#/components/schemas/GetSyncInput"
         },
         "x-kind": "read"
+      }
+    },
+    "/v1/sync/conflicts": {
+      "get": {
+        "description": "The changes of this computer that are in no budget, because somebody else changed the same thing or because they do not fit any more. Each has what was done here, what was done there, what waits with it, and the choices there are. A person chooses with `settle_conflict`.",
+        "operationId": "list_conflicts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictList"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Conflicts",
+        "x-input": {
+          "$ref": "#/components/schemas/ListConflictsInput"
+        },
+        "x-kind": "read"
+      }
+    },
+    "/v1/sync/conflicts/{conflict}": {
+      "post": {
+        "description": "Keeps `mine`, so that the change is made on top of the budget as it is, with those that wait for it. Or keeps `theirs`, so that it is left out with them. Ask the person first which one they want. What was left out can still be kept later, by its number.",
+        "operationId": "settle_conflict",
+        "parameters": [
+          {
+            "description": "The number of the conflict, or of a change that was left out before.",
+            "in": "path",
+            "name": "conflict",
+            "required": true,
+            "schema": {
+              "description": "The number of the conflict, or of a change that was left out before.",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleConflictInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settled"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Settle a conflict",
+        "x-input": {
+          "$ref": "#/components/schemas/SettleConflictInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
       }
     },
     "/v1/sync/main": {

@@ -217,6 +217,106 @@ fn an_assistant_goes_on_while_the_main_server_is_away() {
     assert_eq!(history(&copy), history(&main.kanz));
 }
 
+/// The number of a transaction of the sample, and what it cost.
+fn found(kanz: &Kanz, title: &str) -> (String, i64) {
+    let found = kanz.ask(&["find-transactions", "--text", title]);
+    let one = &found["transactions"][0];
+    (
+        one["id"].to_string(),
+        -one["amount"]["milli"].as_i64().unwrap() / 1000,
+    )
+}
+
+/// R23 to R30: both have changed the same things while they were apart. An assistant and a person at the command
+/// line see the same list and can do the same, whether a server runs here or not, and whether the main server is
+/// there or not.
+#[test]
+fn what_both_changed_is_settled_by_an_assistant_and_by_a_command() {
+    let (main, copy, relay) = with_a_copy();
+    relay.close();
+    for title in ["Taxi", "Parking"] {
+        let (number, _) = found(&copy, title);
+        let edit = |amount| ["edit-transaction", &*number, "--amount", amount];
+        assert_eq!(copy.ask(&edit("48"))["queued"], true);
+        main.kanz.ask(&edit("45"));
+    }
+    relay.open();
+    let sync = copy.ask(&["sync", "now"]);
+    assert_eq!(
+        (&sync["state"], &sync["conflicts"]),
+        (&json!("connected"), &json!(2)),
+        "{sync}"
+    );
+
+    // The newest is the first.
+    let list = copy.ask(&["conflicts", "list"]);
+    let [parking, taxi] = [0, 1].map(|place| list["conflicts"][place]["conflict"].clone());
+    let version = &list["version"];
+    let said = copy.run(&["conflicts", "list"]);
+    for line in [
+        format!("{taxi}  Changed twice"),
+        format!("To keep mine: kanz conflicts settle {taxi} --keep mine --based-on {version}"),
+        format!("To keep theirs: kanz conflicts settle {taxi} --keep theirs"),
+    ] {
+        assert!(said.out.lines().any(|one| one == line), "{line}: {said:?}");
+    }
+    let mut session = Session::start(&copy);
+    let mut told = session.call("list_conflicts", json!({})).unwrap();
+    let marks = told.as_object_mut().unwrap().remove("text_from_outside");
+    assert_eq!(marks, Some(json!(["did", "message"])));
+    assert_eq!(told, list);
+    let mine = json!({"conflict": parking, "keep": "mine", "based_on": version});
+    let settled = session.call("settle_conflict", mine).unwrap();
+    assert_eq!(
+        settled["did"],
+        "Changed −48.00 for Parking in Parking and tolls, it was −45.00"
+    );
+    assert_eq!(
+        (&settled["queued"], &settled["conflicts"]),
+        (&json!(false), &json!(1)),
+        "{settled}"
+    );
+    assert_eq!(found(&main.kanz, "Parking").1, 48);
+    let undo = json!({"change": settled["changes"][0]});
+    session.call("undo", undo).unwrap();
+    assert_eq!(found(&main.kanz, "Parking").1, 45);
+    drop(session);
+
+    // No server runs here now, and the main server is away.
+    relay.close();
+    let taxi = taxi.to_string();
+    let settle = |keep| copy.run(&["conflicts", "settle", &taxi, "--keep", keep]);
+    let said = settle("theirs");
+    assert_eq!(
+        said.out, "Kept theirs. 1 change was left out.\n",
+        "{said:?}"
+    );
+    let said = settle("mine");
+    let change = Numbers::TEMPORARY.change;
+    let did = "Changed −48.00 for Taxi in Outings, it was −45.00";
+    assert_eq!(
+        said.out,
+        format!("{QUEUED}{did}\nTo take it back: kanz undo --change {change}\n"),
+        "{said:?}"
+    );
+    let said = copy.run(&["conflicts", "list"]);
+    assert_eq!(said.out, "There are no conflicts.\n", "{said:?}");
+    assert_eq!(
+        (found(&copy, "Taxi").1, found(&main.kanz, "Taxi").1),
+        (48, 45)
+    );
+    relay.open();
+    assert_eq!(copy.ask(&["sync", "now"])["text"], "Up to date");
+    assert_eq!(found(&main.kanz, "Taxi").1, 48);
+    assert_eq!(history(&copy), history(&main.kanz));
+    let refused = settle("mine");
+    assert_eq!(refused.code, 1, "{refused:?}");
+    assert_eq!(
+        refused.err,
+        "This conflict is settled already.\nTo take the change back, undo it in History.\n"
+    );
+}
+
 /// A server whose disk is full for as long as somebody says so.
 struct OnADisk {
     serving: Serving,

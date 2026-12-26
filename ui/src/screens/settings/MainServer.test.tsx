@@ -6,7 +6,7 @@ import type { SyncView } from "../../api/generated";
 import {
   choiceOf,
   NOTHING_HERE,
-  OWN_CHANGES,
+  ownChangesOf,
   REFUSALS,
   SYNCS,
   type SyncName,
@@ -431,13 +431,14 @@ test("the question goes with the form, however that goes, and is asked again", a
 
 test("the sample asks in the words of the server", () => {
   const server = readFileSync(`${CRATES}/kanz-sync/src/join.rs`, "utf8");
-  expect(server).toContain(`"${OWN_CHANGES.message}"`);
+  expect(server).toContain(`"${ownChangesOf(SYNCS.connected).message}"`);
   expect(server).toContain('"This computer has another budget: {accounts} and {changes}{when}."');
   expect(server).toContain('format!(", last changed {}", when.text)');
   // The test there has the whole sentences, broken over lines.
   const whole = server.replace(/\\\n\s*/g, "");
   const waits = (queued: number, conflicts = 0) => ({ ...SYNCS.connected, queued, conflicts });
-  for (const { message, next } of [choiceOf(waits(1), false), choiceOf(waits(3, 2))]) {
+  const asked = [choiceOf(waits(1), false), choiceOf(waits(3, 2)), ownChangesOf(waits(3, 2))];
+  for (const { message, next } of asked) {
     const [here, ...others] = message.split(/(?<=\.) /);
     expect(whole).toContain(others.join(" "));
     if (here?.includes("missing")) expect(whole).toContain(`"${message}"`);
@@ -448,7 +449,7 @@ test("the sample asks in the words of the server", () => {
 
 test.each([
   ["other.kanz", "This computer has another budget: 6 accounts and 668 changes"],
-  ["changed.kanz", OWN_CHANGES.message],
+  ["changed.kanz", ownChangesOf(SYNCS.connected).message],
 ])("the question is true of another budget and of the same one: %s", async (file, sentence) => {
   const { connects } = await open({ at: "?open=connect" });
   await connects(file);
@@ -458,6 +459,23 @@ test.each([
   expect(question).toContain("What only this computer has is not in it.");
   expect(question).toContain("The budget that is here now is kept, in/home/sample");
   expect(question).not.toMatch(/[Dd]ifferent budget|Conflicts/);
+});
+
+test("what waits for the same budget stays in the list, and is said before", async () => {
+  const waits = { ...SYNCS.replaced, queued: 2, conflicts: 1 };
+  const { user, server, connects } = await open({ sync: waits, at: "?open=connect" });
+  await connects("changed.kanz");
+  const choice = await screen.findByRole("region", { name: QUESTION });
+  const question = said(choice) ?? "";
+  const [here, ...becomes] = ownChangesOf(waits).message.split(/(?<=\.) /);
+  expect(question).toContain(here);
+  expect(question).toContain(becomes.join(" "));
+  expect(question).toContain("What only this computer has is not in it.");
+  expect(question).not.toContain("does not use them again");
+  await readIt();
+  await user.click(within(choice).getByRole("button", { name: "Replace the budget here" }));
+  await waitFor(() => expect(server.follows.view.conflicts).toBe(3));
+  expect(server.follows.view.queued).toBe(0);
 });
 
 /** Holds the answer to one operation until the test lets it go. */

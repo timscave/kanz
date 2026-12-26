@@ -385,6 +385,30 @@
   },
   {
     "doors": [
+      "mcp",
+      "cli"
+    ],
+    "kind": "read",
+    "name": "list_conflicts",
+    "not_at": {
+      "app": "The app has no screen for it yet."
+    },
+    "route": "GET /v1/sync/conflicts"
+  },
+  {
+    "doors": [
+      "mcp",
+      "cli"
+    ],
+    "kind": "write",
+    "name": "settle_conflict",
+    "not_at": {
+      "app": "The app has no screen for it yet."
+    },
+    "route": "POST /v1/sync/conflicts/{conflict}"
+  },
+  {
+    "doors": [
       "app",
       "mcp",
       "cli"

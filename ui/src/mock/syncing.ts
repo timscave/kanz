@@ -155,30 +155,53 @@ export const NOT_A_FILE = refused(
   "Choose the one it made on the main server.",
 );
 
-const many = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
-
-/** What is asked when the budget is the same one, and has changes of this computer alone. */
-export const OWN_CHANGES = refused(
-  "The budget here has changes that the main server does not have.",
-  "To put the one of the main server in its place, connect with `replace`. The one that is here is kept in `backups/`.",
-  "needs_choice",
+export const NO_SUCH_CONFLICT = refused(
+  "There is no such conflict any more.",
+  "Look at the list again.",
+  "not_found",
 );
 
+const many = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+
+const KEPT_IN = "The one that is here is kept in `backups/`";
+const REPLACE = "To put the one of the main server in its place, connect with `replace`.";
+
+/** "3 changes are queued and 2 conflicts are not settled". Nothing when nothing waits. */
+function whatWaits({ queued, conflicts }: SyncView): string {
+  return [
+    queued > 0 && `${many(queued, "change")} ${queued === 1 ? "is" : "are"} queued`,
+    conflicts > 0 && `${many(conflicts, "conflict")} ${conflicts === 1 ? "is" : "are"} not settled`,
+  ]
+    .filter(Boolean)
+    .join(" and ");
+}
+
+/** What is asked when the budget is the same one, and has changes of this computer alone. What waits for
+ * it stays in the list of conflicts. */
+export function ownChangesOf(view: SyncView): Problem {
+  const here = "The budget here has changes that the main server does not have.";
+  const waits = whatWaits(view);
+  if (!waits) return refused(here, `${REPLACE} ${KEPT_IN}.`, "needs_choice");
+  const isOne = view.queued + view.conflicts === 1;
+  const stays = isOne
+    ? "it is set aside and never sent. It stays in the list of conflicts, so that you can make it again yourself."
+    : "they are set aside and never sent. They stay in the list of conflicts, so that you can make them again yourself.";
+  return refused(
+    `${here} ${waits}. If you replace the budget, ${stays}`,
+    `${REPLACE} ${KEPT_IN}, without ${isOne ? "it" : "them"}.`,
+    "needs_choice",
+  );
+}
+
 /** What is asked before another budget goes, with what waits for it. Its file may be missing. */
-export function choiceOf({ queued, conflicts }: SyncView, isHere = true): Problem {
+export function choiceOf(view: SyncView, isHere = true): Problem {
+  const { queued, conflicts } = view;
   const here = isHere
     ? "This computer has another budget: 6 accounts and 668 changes, last changed today at 09:12."
     : "This computer has another budget, and the file of it is missing or damaged.";
-  const kept = "The one that is here is kept in `backups/`";
   const replace = "connect with `replace`.";
-  if (queued + conflicts === 0) {
-    const next = `To put the one of the main server in its place, ${replace} ${kept}.`;
-    return refused(here, next, "needs_choice");
-  }
-  const waiting = [
-    queued > 0 && `${many(queued, "change")} ${queued === 1 ? "is" : "are"} queued`,
-    conflicts > 0 && `${many(conflicts, "conflict")} ${conflicts === 1 ? "is" : "are"} not settled`,
-  ].filter(Boolean);
+  const waits = whatWaits(view);
+  if (!waits) return refused(here, `${REPLACE} ${KEPT_IN}.`, "needs_choice");
   const isOne = queued + conflicts === 1;
   const leaves = isOne ? "it is never sent and leaves" : "they are never sent and leave";
   const them = isOne ? "it" : "them";
@@ -186,9 +209,9 @@ export function choiceOf({ queued, conflicts }: SyncView, isHere = true): Proble
   const first =
     queued > 0 ? `To have the ${changes} in this budget first, keep it and disconnect. ` : "";
   return refused(
-    `${here} ${waiting.join(" and ")}. If you replace the budget, ${leaves} the list.`,
+    `${here} ${waits}. If you replace the budget, ${leaves} the list.`,
     isHere
-      ? `${first}To replace it, ${replace} ${kept}, without ${them}.`
+      ? `${first}To replace it, ${replace} ${KEPT_IN}, without ${them}.`
       : `To keep ${them}, let this computer get its budget from its own main server again first: sync now. To replace the budget, ${replace} The list is kept in \`backups/\`.`,
     "needs_choice",
   );

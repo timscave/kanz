@@ -92,6 +92,8 @@ pub struct Sent {
     /// Which budget the machine had then, and which history.
     pub budget: Option<String>,
     pub history: String,
+    /// How often the machine knew that budget to be replaced.
+    pub replaced: i64,
     /// Whether the budget on that machine had the change by then.
     pub had_it: bool,
     /// What was told, and when.
@@ -187,6 +189,8 @@ pub struct Back {
     pub budget: String,
     pub who: usize,
     pub at: u32,
+    /// How often the budget was replaced by then, this time too.
+    pub replaced: i64,
 }
 
 /// A budget at the end.
@@ -361,23 +365,26 @@ impl Ledger {
         let gone: Vec<_> = self.gone.iter().filter(of_it).collect();
         let last_gone = gone.iter().map(|one| one.at).max();
         // In the order that they were heard.
-        let mut told: Vec<_> = sent.iter().filter_map(|one| one.told.as_ref()).collect();
-        told.sort_by_key(|(at, _)| *at);
+        let told = |one: &&Sent| one.told.clone().map(|(at, told)| (at, told, one.replaced));
+        let mut told: Vec<_> = sent.iter().filter_map(told).collect();
+        told.sort_by_key(|(at, ..)| *at);
         if made.is_some() {
             if sent.is_empty() {
                 let what = format!("{asked} was made in a budget that it was not asked for");
                 return Err(Failure::of("a change is of one budget", what));
             }
-            let last = told.iter().rfind(|(_, told)| told.says_it());
-            // A backup can bring a change back that was refused after another backup took it away.
-            let came_back = |after: u32| {
+            let last = told.iter().rfind(|(_, told, _)| told.says_it());
+            // A backup can bring a change back that was refused after another backup took it away. A
+            // copy that has not heard of that backup yet says what it knows.
+            let came_back = |after: u32, replaced: i64| {
                 self.back.iter().any(|one| {
                     let is_it = one.key == asked.full && one.budget == end.budget;
-                    is_it && one.who == end.who && one.at > after
+                    let is_news = one.at > after || one.replaced > replaced;
+                    is_it && one.who == end.who && is_news
                 })
             };
-            let was_refused = matches!(last, Some((at, Told::Refused(..) | Told::NothingToDo))
-                if !came_back(*at));
+            let was_refused = matches!(last, Some((at, Told::Refused(..) | Told::NothingToDo, replaced))
+                if !came_back(*at, *replaced));
             // Nobody ever said more than that it cannot be done now.
             if was_refused || (last.is_none() && !told.is_empty()) {
                 let what = format!("{asked} was made");

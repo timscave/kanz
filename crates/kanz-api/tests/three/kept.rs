@@ -103,6 +103,15 @@ fn the_file_that_was_set_aside_can_be_restored() {
     };
     let saved = write(MAIN, "add_transaction", &[], Some(0));
     holds(vec![saved, restore(MAIN), again, restore(MAIN)]);
+    // The copy has not heard of the last one yet when it says what it knows.
+    let saved = write(1, "delete_transaction", &[], None);
+    let more = write(MAIN, "add_transaction", &[], None);
+    let last = Step::Again {
+        before: 1,
+        waits: ToTheEnd,
+    };
+    let joins = connect(1, MAIN);
+    holds(vec![saved, restore(MAIN), more, joins, restore(MAIN), last]);
 }
 
 /// Two changes of one copy, each long on its way, and a retry of the second one that comes while that one

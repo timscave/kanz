@@ -380,6 +380,7 @@ impl World {
                 budget: budget.clone(),
                 who,
                 at,
+                replaced: after.replaced,
             });
             self.ledger.back.extend(back);
         }
@@ -680,6 +681,7 @@ impl World {
             at,
             budget: knows.budget,
             history: knows.history,
+            replaced: knows.replaced,
             had_it,
             told: None,
             answer: None,

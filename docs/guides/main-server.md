@@ -261,7 +261,14 @@ Changes that wait  1
 New transactions, and money that you add to a category, never get in each other's way: both computers have all
 of it in the end. When the same transaction, goal or name was changed on both, Kanz asks you. The change of this
 computer is set aside, with the later ones that need it. The budget is what the main server has, and all other
-changes are sent. `kanz sync status` counts them under Conflicts, and this shows both sides:
+changes are sent.
+
+In the app, Home has them as the first things to do, and the sidebar says how many there are and opens the
+whole list. Each shows what you did, what was done on the other computer, and what the budget has after each
+choice. **Keep mine** and **Keep theirs** are under the two sides. The notice after it has **Undo**, or **Keep
+mine after all** when you kept theirs, and Ctrl Z does the same.
+
+In a terminal, `kanz sync status` counts them under Conflicts, and this shows both sides:
 
 ```
 $ kanz conflicts list
@@ -283,8 +290,8 @@ To keep theirs: kanz conflicts settle 12 --keep theirs
   mine`. What you kept is a change in History, with Undo.
 - The number after `--based-on` stands for the budget that you looked at. When somebody changed the same thing
   again since, nothing is done, and you look once more.
-- Sometimes `mine` is not there, and the list says why. When a transaction was deleted on the main server, for
-  example, restore it first. Then the choice is there again.
+- Sometimes mine cannot be kept, and the app and the list say why. When a transaction was deleted on the main
+  server, for example, restore it first. Then the choice is there again.
 - An assistant that is connected to Kanz can list and settle them too. Tell it which one to keep.
 - **After a backup is restored on the main server,** what still waited on this computer cannot be sent any
   more. It is in this list, so that you see what it was and can make it again.

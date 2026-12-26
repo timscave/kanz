@@ -1,7 +1,6 @@
 import { Actions } from "../../parts/Band";
-import { Button } from "../../parts/Button";
 import type { Keep, Settling } from "../../store";
-import { AboutConflict, Sides } from "../conflicts/Choice";
+import { AboutConflict, ConflictButton, Sides } from "../conflicts/Choice";
 import type { OpenConflict } from "../conflicts/useOpenConflict";
 
 interface ToChooseProps {
@@ -24,10 +23,10 @@ export function ToChoose({ open, settling, onKeep, onNext, onClose }: ToChoosePr
         <div className="home-do">
           <div>
             <Actions>
-              {onNext && <Button onClick={onNext}>Next conflict</Button>}
-              <Button look="quiet" onClick={onClose}>
+              {onNext && <ConflictButton onClick={onNext}>Next conflict</ConflictButton>}
+              <ConflictButton look="quiet" onClick={onClose}>
                 Close
-              </Button>
+              </ConflictButton>
             </Actions>
           </div>
         </div>

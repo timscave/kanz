@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { render } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { createMemoryRouter, MemoryRouter } from "react-router";
 import { onTestFinished } from "vitest";
@@ -57,4 +58,17 @@ export async function renderOnSample(element: ReactNode) {
     </StoreContext>
   );
   return { ...sample, ...render(element, { wrapper: around }) };
+}
+
+const now = performance.now.bind(performance);
+let ahead = 0;
+
+/**
+ * Presses a button that somebody has looked at for a second. One that has just come takes no click of the
+ * pointer: `useMeant`. The clock never goes back after it.
+ */
+export async function press(user: UserEvent, button: Element) {
+  ahead += 1000;
+  performance.now = () => now() + ahead;
+  await user.click(button);
 }

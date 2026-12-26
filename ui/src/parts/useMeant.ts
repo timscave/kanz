@@ -1,0 +1,35 @@
+import { type MouseEvent, useCallback, useMemo, useRef } from "react";
+
+/** How long something has to be there before a click can be meant for it. */
+const MOMENT = 500;
+
+/**
+ * For what comes in the place of something that was just pressed. The second click of a double click, or
+ * an impatient one, was meant for what was there before. So a click counts only when the pointer went
+ * down once this had been there for a moment. Nothing shows it: who reads first does not notice. The
+ * keyboard needs no such wait, as the focus does not come to a button by itself.
+ *
+ * Call `begins` when it comes, and give `guard` to the button or to what is around it.
+ */
+export function useMeant() {
+  const since = useRef(Number.NEGATIVE_INFINITY);
+  const isEarly = useRef(false);
+  const begins = useCallback(() => {
+    since.current = performance.now();
+  }, []);
+  const guard = useMemo(
+    () => ({
+      onPointerDownCapture: () => {
+        isEarly.current = performance.now() - since.current < MOMENT;
+      },
+      onClickCapture: (event: MouseEvent) => {
+        const isOfKeys = event.detail === 0;
+        if (isOfKeys || !isEarly.current) return;
+        event.preventDefault();
+        event.stopPropagation();
+      },
+    }),
+    [],
+  );
+  return { begins, guard };
+}

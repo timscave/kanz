@@ -1,7 +1,15 @@
-import { type ReactNode, useEffect, useId, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useState,
+} from "react";
 import { Actions, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { capital } from "../../parts/formats";
+import { useMeant } from "../../parts/useMeant";
 import type { Conflict, Keep, Moment, Settling } from "../../store";
 import type { OpenConflict } from "./useOpenConflict";
 import "./Choice.css";
@@ -60,6 +68,16 @@ export function AboutConflict({ open, settling }: AboutProps) {
   );
 }
 
+/**
+ * A button about a conflict. After a choice the next conflict has its buttons where the ones before were,
+ * so a second click there is not for this one. Drawn anew with each conflict.
+ */
+export function ConflictButton(props: ComponentProps<typeof Button>) {
+  const { begins, guard } = useMeant();
+  useLayoutEffect(begins, [begins]);
+  return <Button {...props} {...guard} />;
+}
+
 interface SidesProps {
   readonly conflict: Conflict;
   readonly settling: Settling | undefined;
@@ -75,13 +93,13 @@ export function Sides({ conflict, settling, onKeep }: SidesProps) {
   const button = (keep: Keep, describedBy: string) => {
     const waits = settling?.keep === keep && settling.conflict === conflict.conflict;
     return (
-      <Button
+      <ConflictButton
         aria-disabled={settling !== undefined}
         aria-describedby={describedBy}
         onClick={() => settling === undefined && onKeep(keep)}
       >
         {waits ? KEEPS[keep].waits : KEEPS[keep].name}
-      </Button>
+      </ConflictButton>
     );
   };
   return (

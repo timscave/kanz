@@ -871,7 +871,12 @@ fn the_service_ends_for_an_update_while_a_copy_follows_the_log() {
     let args = ["serve", "--as-service", "--look-every", "1"];
     let mut command = computer.command_of(&computer.program, &args);
     let mut serving = Serving(command.stdout(Stdio::null()).spawn().unwrap());
-    wait(|| computer.address().is_some());
+    // Another program at this port would be asked in its place.
+    wait(|| {
+        computer
+            .address()
+            .is_some_and(|address| address["network"]["open"] == true)
+    });
     let file = computer.top().join("laptop.kanz");
     let add = ["devices", "add", "Laptop", "--to", file.to_str().unwrap()];
     assert_eq!(computer.run_of(&old, &add).code, 0);

@@ -142,8 +142,7 @@ fn nothing_is_lost(kanz: &Kanz, about: &str) {
     assert!(lets_in(&url, ASSISTANT), "{about}: the assistant is out");
     assert!(lets_in(&url, SHEET), "{about}: the sheet is out");
     assert!(!lets_in(&url, "a token of nobody"), "{about}");
-    // Something else may have had the port for a moment.
-    common::wait(|| lets_in(&network, &laptop()));
+    assert!(lets_in(&network, &laptop()), "{about}: the laptop is out");
     assert!(lets_in(&network, &desk()), "{about}: the desk is out");
     assert!(!lets_in(&network, SHEET), "{about}");
     for device in [laptop(), desk()] {
@@ -440,7 +439,7 @@ fn the_same_get_in(kanz: &Kanz, about: &str) {
     assert!(lets_in(&url, ASSISTANT), "{about}: the assistant is out");
     assert!(lets_in(&url, AFTER), "{about}: the new app is out");
     assert!(!lets_in(&url, SHEET), "{about}: a revoked app is in");
-    common::wait(|| lets_in(&network, &laptop()));
+    assert!(lets_in(&network, &laptop()), "{about}: the laptop is out");
     assert!(
         !lets_in(&network, &desk()),
         "{about}: a revoked device is in"

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use common::copying::{beside, came_to_it, cut, history, serve_until, times, with_a_copy};
 use common::session::Session;
-use common::{Kanz, Serving, faults, wait};
+use common::{Kanz, PATIENCE, Serving, faults, wait};
 use kanz_relay::{Does, Rule};
 use kanz_store::{Numbers, STEPS_OF_A_CHANGE, STEPS_OFFLINE};
 use rusqlite::Connection;
@@ -243,11 +243,7 @@ impl OnADisk {
             .env("KANZ_FAULT_FULL_WHILE", &is_full)
             .stdout(Stdio::null());
         let serving = Serving(command.spawn().unwrap());
-        wait(|| {
-            let address = std::fs::read(kanz.file("server.json")).unwrap_or_default();
-            let address: Value = serde_json::from_slice(&address).unwrap_or_default();
-            address["pid"] == serving.0.id()
-        });
+        kanz.has_its_ports(serving.0.id(), PATIENCE).unwrap();
         Self { serving, is_full }
     }
 

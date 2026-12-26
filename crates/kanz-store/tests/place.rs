@@ -740,6 +740,53 @@ fn a_file_that_was_only_touched_is_opened_again() {
     }
 }
 
+/// What was opened again after a touch is watched like before.
+#[test]
+fn a_file_that_was_opened_again_is_watched() {
+    let mut open = Open::new();
+    opened_again(&mut open);
+    moved(&open);
+    assert!(add(&mut open.store).is_err());
+    let kept = open.store.leave("today").unwrap().unwrap();
+    assert_eq!(version(&kept.whole.unwrap()), 3);
+}
+
+/// All of it is in the file by then.
+#[test]
+fn a_log_that_is_removed_while_it_is_empty_takes_nothing_with_it() {
+    let mut open = Open::new();
+    opened_again(&mut open);
+    let path = open.path();
+    fs::remove_file(path.with_file_name("kanz.db-wal")).unwrap();
+    touched(&path);
+    assert_eq!(open.store.leave("today").unwrap(), None);
+    add(&mut open.store).unwrap();
+    assert_eq!(open.store.place().look(), Found::AsLeft);
+    assert!(open.store.place().has_what_was_saved());
+    drop(open.store);
+    assert_eq!(version(&path), 4);
+}
+
+/// The log cannot be put into the file while somebody reads what was there before. Until then the file is not
+/// as it was left, whoever asks, and nothing is given up.
+#[test]
+fn a_touch_while_somebody_reads_is_settled_after_that() {
+    let mut open = Open::new();
+    let reads = reads(&open.path());
+    touched(&open.path());
+    for _ in 0..2 {
+        assert!(!open.store.leave("today").unwrap_err().is_damage());
+        assert_eq!(open.store.place().look(), Found::Written);
+        assert!(add(&mut open.store).is_err());
+    }
+    drop(reads);
+    assert_eq!(open.store.leave("today").unwrap(), None);
+    add(&mut open.store).unwrap();
+    let path = open.path();
+    drop(open.store);
+    assert_eq!(version(&path), 4);
+}
+
 /// A stop and a start, with what somebody does to the two files in between.
 fn starts_again(open: &mut Open, between: fn(&Path, &Path)) {
     let (path, other) = (open.path(), open.other());
@@ -868,8 +915,8 @@ fn what_a_reader_keeps_in_the_log_is_put_in_later() {
     }
 }
 
-/// Somebody writes over the file, and then it loses its name as well, before Kanz has looked. What is still open
-/// is shorter than it was, and no budget of this machine.
+/// Somebody writes over the file, and then it loses its name or its log as well, before Kanz has looked. What is
+/// still open is shorter than it was, and no budget of this machine.
 #[test]
 fn a_file_that_was_written_over_before_it_went_is_not_kept_as_the_budget() {
     let written: [(&str, Put); 3] = [
@@ -882,35 +929,46 @@ fn a_file_that_was_written_over_before_it_went_is_not_kept_as_the_budget() {
             fs::write(open.path(), page).unwrap();
         }),
     ];
-    for (what, writes) in written {
-        for (is_removed, asks) in [(true, true), (false, true), (true, false)] {
-            let mut open = Open::new();
-            fill(&open.store, 1000).unwrap();
-            open.store.puts_the_log_in();
-            // It has as many pages as the file, so what is read from it is a whole budget.
-            copies(&open.path(), &open.other());
-            add(&mut open.store).unwrap();
-            open.store.puts_the_log_in();
-            // SQLite remembers none of it, and reads it from the file.
-            let forgets = "PRAGMA shrink_memory; SELECT sum(length(bytes)) FROM pages";
-            open.store.connection().execute_batch(forgets).unwrap();
+    let went: [(&str, Put); 3] = [
+        ("removed", removed),
+        ("another one there", |open| {
             let another = open.other().with_file_name("another.db");
-            fs::copy(open.other(), &another).unwrap();
-            writes(&open);
-            if is_removed {
-                removed(&open);
-            } else {
-                fs::rename(another, open.path()).unwrap();
+            copies(&open.other(), &another);
+            fs::rename(another, open.path()).unwrap();
+        }),
+        ("without its log", |open| {
+            fs::remove_file(open.path().with_file_name("kanz.db-wal")).unwrap();
+        }),
+    ];
+    for (what, writes) in written {
+        for (how, goes) in went {
+            for asks in [true, false] {
+                let mut open = Open::new();
+                fill(&open.store, 1000).unwrap();
+                open.store.puts_the_log_in();
+                // It has as many pages as the file, so what is read from it is a whole budget.
+                copies(&open.path(), &open.other());
+                add(&mut open.store).unwrap();
+                open.store.puts_the_log_in();
+                // SQLite remembers none of it, and reads it from the file.
+                let forgets = "PRAGMA shrink_memory; SELECT sum(length(bytes)) FROM pages";
+                open.store.connection().execute_batch(forgets).unwrap();
+                writes(&open);
+                goes(&open);
+                let path = open.path();
+                let there = fs::read(&path).ok();
+                if asks {
+                    let kept = open.store.leave("today").unwrap().unwrap();
+                    // Or all of it, from what SQLite remembers.
+                    let is_right = kept.whole.as_ref().is_none_or(|whole| version(whole) == 4);
+                    assert!(is_right, "{what}, {how}");
+                    // The file is still there, so nobody needs a copy of it.
+                    let is_there = how == "without its log" && kept.whole.is_none();
+                    assert!(!is_there || in_backups(&path).is_empty(), "{what}, {how}");
+                }
+                drop(open.store);
+                assert!(fs::read(&path).ok() == there, "{what}, {how}");
             }
-            let path = open.path();
-            if asks {
-                let kept = open.store.leave("today").unwrap().unwrap();
-                // Or all of it, from what SQLite remembers.
-                let is_right = kept.whole.is_none_or(|whole| version(&whole) == 4);
-                assert!(is_right, "{what}, {is_removed}");
-            }
-            drop(open.store);
-            assert_eq!(path.exists(), !is_removed, "{what}");
         }
     }
 }

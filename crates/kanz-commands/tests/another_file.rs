@@ -613,6 +613,7 @@ fn a_change_from_right_before_the_budget_went_may_be_made() {
                 let says = "right before that may have been made. Look for it before you make it";
                 assert_eq!(refused.code, Code::NoBudget);
                 assert!(refused.message.contains(says), "{refused:?}");
+                assert_eq!(machine.commands.budget().version, saved - 1);
                 true
             })
         });

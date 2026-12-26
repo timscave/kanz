@@ -363,8 +363,7 @@ impl Commands {
                 return Ok(ConflictList { version, conflicts });
             }
             let conflicts = here.trying(store, |store, tried| {
-                if !tried.rows.is_empty() {
-                    let last = held(&here.machine).last_place().map_err(problem)?;
+                if let Some(last) = tried.last.filter(|_| !tried.rows.is_empty()) {
                     version = Seen::with(version, last);
                 }
                 here.look_at_all(store, tried, aside)
@@ -404,7 +403,13 @@ impl Commands {
         let done = store.attempt(false, |store| {
             let mut tried = Tried::default();
             if !self.is_offline() {
-                let waiting = held(&self.machine).waiting().map_err(problem)?;
+                let waiting = {
+                    // Both at the same moment: a change that is queued while these are tried is not among them, so
+                    // its place has to come after the last one, or it would count as seen (R25).
+                    let machine = held(&self.machine);
+                    tried.last = Some(machine.last_place().map_err(problem)?);
+                    machine.waiting().map_err(problem)?
+                };
                 for row in waiting {
                     // The log may be ahead of the row.
                     let is_there = log::by_key(store.connection(), &row.key).map_err(problem)?;

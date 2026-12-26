@@ -10,15 +10,19 @@ use kanz_commands::{ALL, Operation, new_device_token, token_hash};
 use kanz_core::{Budget, Date, Id, Snapshot};
 use kanz_ops::Code;
 use kanz_store::{Logged, open_reader};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
+use crate::already::instead;
 use crate::inputs::{Inputs, Seen};
 use crate::ledger::{Asked, Failure, Final, Gone, Ledger, Look, Sent, Told, named};
 use crate::machine::{Answer, Knows, Machine};
-use crate::net::{NAMES, Net, address, folder};
-use crate::steps::{Brought, COPIES, Loss, MACHINES, MAIN, OTHER, Step, Waits, needs_the_other};
+use crate::net::{NAMES, Net, address, damage, folder, write_effect};
+use crate::steps::{
+    Block, Brought, COPIES, Damage, Loss, MACHINES, MAIN, OTHER, Step, Waits, needs_the_other,
+};
 
 /// How long anything may take once all is well again.
 const LONGEST: Duration = Duration::from_secs(180);
@@ -29,11 +33,11 @@ const LONGEST: Duration = Duration::from_secs(180);
 const LEFT_OUT_THE_COUNT_OF_ANOTHER_BUDGET: bool = true;
 
 /// A copy whose `kanz.db` cannot be read any more while it runs says `unable`, and does not download it
-/// again before its next start.
+/// again before its next start: #177.
 const LEFT_OUT_A_FILE_SPOILT_WHILE_IT_RUNS: bool = true;
 
 /// Somebody put an older `kanz.db` on a copy by hand. Until the log has brought the rest, a retry of a
-/// change that it lacks is told that a restored backup took the change away.
+/// change that it lacks is told that a restored backup took the change away. #117 repairs it.
 const LEFT_OUT_A_RETRY_ON_AN_OLDER_FILE: bool = true;
 
 /// The budget of a machine as its owner sees it now.
@@ -92,8 +96,6 @@ pub struct World {
     /// What was in the file that it cannot read any more.
     spoilt: [Option<Vec<u8>>; MACHINES],
     before: [Option<Before>; MACHINES],
-    /// What a main server cannot read any more: the version and what was there.
-    damaged: Option<(i64, String)>,
     /// Which budget the main server has.
     budget: String,
     /// The highest count that a budget was ever given.
@@ -159,7 +161,6 @@ impl World {
             restoring: Default::default(),
             spoilt: Default::default(),
             before: Default::default(),
-            damaged: None,
             budget,
             counts: BTreeMap::new(),
             ticks: 0,
@@ -220,7 +221,7 @@ impl World {
 
     /// Starts a machine that is off. A person first goes on with what they were about to do.
     async fn starts(&mut self, who: usize) {
-        self.block(who, false);
+        self.block(who, None);
         if let Some(backup) = &self.restoring[who] {
             match self.machines[who].restores(backup) {
                 None => return,
@@ -371,11 +372,13 @@ impl World {
             }
             Step::SyncNow { on } => self.syncs_now(on).await,
             Step::LoseBudget { on, how } => self.loses_its_budget(on, how).await,
-            Step::Block { on, is_blocked } => self.block(on, is_blocked),
-            Step::Damage { who, is_damaged } => {
+            Step::Block { on, what } => self.block(on, what),
+            Step::Damage { who, what } => {
                 self.mends(who);
-                if is_damaged {
-                    self.damages(who);
+                match what {
+                    Some(Damage::Last) => self.damages(who),
+                    Some(Damage::Next) => self.net.damages_the_next(who),
+                    None => {}
                 }
             }
             Step::Disconnect { on, even_if_queued } => self.leaves(on, even_if_queued).await,
@@ -525,7 +528,12 @@ impl World {
             Waits::Until(long) => Duration::from_millis(long),
         };
         match tokio::time::timeout(long, &mut answer).await {
-            Ok(answer) => self.hears(which, sent, answer.unwrap_or(None).as_ref()),
+            Ok(answer) => {
+                self.hears(which, sent, answer.unwrap_or(None).as_ref());
+                if sent == 0 {
+                    self.has_it_already(which)?;
+                }
+            }
             Err(_) if waits == Waits::ToTheEnd => return Err(self.nobody_answers(which)),
             Err(_) => {
                 answer.abort();
@@ -533,6 +541,27 @@ impl World {
             }
         }
         Ok(())
+    }
+
+    /// Whoever is told that there was nothing to do has what they asked for.
+    fn has_it_already(&self, which: usize) -> Result<(), Failure> {
+        let asked = &self.ledger.asked[which];
+        let told = asked.sent.last().and_then(|one| one.told.as_ref());
+        let machine = &self.machines[asked.who];
+        if !matches!(told, Some((_, Told::NothingToDo))) || !machine.runs() {
+            return Ok(());
+        }
+        let Ok(sql) = open_reader(&machine.path()) else {
+            return Ok(());
+        };
+        let today = machine.clock.now().today.to_string();
+        match instead(asked, &sql, &today[..7]) {
+            None => Ok(()),
+            Some(instead) => {
+                let what = format!("{asked} and has {instead}");
+                Err(Failure::of("nothing to do", what))
+            }
+        }
     }
 
     fn nobody_answers(&self, which: usize) -> Failure {
@@ -646,33 +675,61 @@ impl World {
         }
     }
 
-    /// Puts something in the way of the file that comes, on a machine that runs, or takes it away.
-    fn block(&mut self, on: usize, is_blocked: bool) {
+    /// Puts something in the way of a machine that runs, or takes all of it away.
+    fn block(&mut self, on: usize, what: Option<Block>) {
         let machine = &self.machines[on];
         let coming = kanz_store::coming_file(&machine.path());
-        if is_blocked && machine.runs() && !coming.exists() {
-            std::fs::create_dir_all(coming.join("x")).unwrap();
-        } else if !is_blocked && coming.is_dir() {
-            std::fs::remove_dir_all(coming).unwrap();
+        let queue = machine.path().with_file_name("queue.db");
+        if coming.is_dir() {
+            std::fs::remove_dir_all(&coming).unwrap();
+        }
+        if queue.exists() {
+            Connection::open(&queue)
+                .unwrap()
+                .execute_batch(UNBLOCKED)
+                .unwrap();
+            if let Some(name) = machine.is_hidden() {
+                let back = format!("ALTER TABLE {name} RENAME TO machine");
+                Connection::open(&queue)
+                    .unwrap()
+                    .execute_batch(&back)
+                    .unwrap();
+            }
+        }
+        if !machine.runs() {
+            return;
+        }
+        match what {
+            None => {}
+            Some(Block::Coming) if coming.exists() => {}
+            Some(Block::Coming) => std::fs::create_dir_all(coming.join("x")).unwrap(),
+            Some(Block::Writing) => {
+                Connection::open(&queue)
+                    .unwrap()
+                    .execute_batch(BLOCKED)
+                    .unwrap();
+            }
+            Some(Block::Reading) => {
+                let hide = "ALTER TABLE machine RENAME TO hidden_machine";
+                Connection::open(&queue)
+                    .unwrap()
+                    .execute_batch(hide)
+                    .unwrap();
+            }
         }
     }
 
     /// The effect of the last change that has one cannot be read any more.
     fn damages(&mut self, who: usize) {
-        let sql = rusqlite::Connection::open(self.machines[who].path()).unwrap();
-        let last = "SELECT version, effect FROM applications WHERE effect IS NOT NULL
-             ORDER BY version DESC LIMIT 1";
-        let last = sql.query_row(last, [], |row| Ok((row.get(0)?, row.get(1)?)));
-        let last: (i64, String) = last.unwrap();
-        write_effect(&sql, last.0, "{\"month");
+        let version = damage(&self.machines[who].path());
         self.net
-            .note(format!("{} cannot read version {}", NAMES[who], last.0));
-        self.damaged = Some(last);
+            .note(format!("{} cannot read version {}", NAMES[who], version.0));
+        self.net.is_damaged(version);
     }
 
     fn mends(&mut self, who: usize) {
-        if let Some((version, effect)) = self.damaged.take() {
-            let sql = rusqlite::Connection::open(self.machines[who].path()).unwrap();
+        if let Some((version, effect)) = self.net.is_mended() {
+            let sql = Connection::open(self.machines[who].path()).unwrap();
             write_effect(&sql, version, &effect);
         }
     }
@@ -745,11 +802,16 @@ impl World {
     }
 }
 
-fn write_effect(sql: &rusqlite::Connection, version: i64, effect: &str) {
-    let update = "UPDATE applications SET effect = ?1 WHERE version = ?2";
-    let all = sql.execute(update, rusqlite::params![effect, version]);
-    assert_eq!(all.unwrap(), 1);
-}
+/// `queue.db` cannot be written any more, as on a disk that fails.
+const BLOCKED: &str = "
+    CREATE TRIGGER blocked_machine BEFORE UPDATE ON machine
+    BEGIN SELECT RAISE(ABORT, 'the disk failed'); END;
+    CREATE TRIGGER blocked_queue BEFORE INSERT ON queue
+    BEGIN SELECT RAISE(ABORT, 'the disk failed'); END;";
+
+const UNBLOCKED: &str = "
+    DROP TRIGGER IF EXISTS blocked_machine;
+    DROP TRIGGER IF EXISTS blocked_queue;";
 
 /// Nothing of the file can be read any more.
 fn spoil(path: &std::path::Path) {
@@ -772,7 +834,7 @@ impl World {
         self.back = self.back.map(|back| back.map(|_| 0));
         self.goes_on().await;
         for on in COPIES {
-            self.block(on, false);
+            self.block(on, None);
         }
         self.net.nothing_is_late().await;
         self.counts_are_given()?;

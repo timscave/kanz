@@ -18,12 +18,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::Instant;
 
+mod already;
 #[path = "../../../kanz-commands/tests/lifecycles/inputs.rs"]
 #[allow(dead_code)]
 mod inputs;
 mod kept;
 mod ledger;
 mod machine;
+mod moves;
 mod net;
 mod steps;
 mod world;
@@ -52,6 +54,9 @@ fn notes_the_panics() {
         }));
     });
 }
+
+/// So many runs with `KANZ_LONG`.
+const LONG: u64 = 10_000;
 
 struct Ran {
     failure: Option<Failure>,
@@ -142,7 +147,7 @@ fn shortest(steps: &[Step], rule: &str) -> Vec<Step> {
 struct All {
     reached: Reached,
     writes: u64,
-    failures: Vec<(u64, String)>,
+    failures: Vec<String>,
 }
 
 fn adds<K: Ord + Clone>(to: &mut BTreeMap<K, u32>, more: &BTreeMap<K, u32>) {
@@ -205,7 +210,7 @@ fn three_servers_have_the_same_in_the_end() {
         return;
     }
     let is_long = std::env::var_os("KANZ_LONG").is_some();
-    let runs = number("KANZ_RUNS").unwrap_or(if is_long { 10_000 } else { 200 });
+    let runs = number("KANZ_RUNS").unwrap_or(if is_long { LONG } else { 200 });
     let first = number("KANZ_FIRST").unwrap_or(0);
     let begun = Instant::now();
     let all = Mutex::new(All::default());
@@ -218,11 +223,9 @@ fn three_servers_have_the_same_in_the_end() {
         let failed = ran.failure.map(|failure| {
             let short = shortest(&steps, failure.rule);
             let failure = run(&short).failure.unwrap_or(failure);
-            {
-                let text = says(seed, &short, &failure);
-                println!("{text}");
-                (seed, text)
-            }
+            let text = says(seed, &short, &failure);
+            println!("{text}");
+            text
         });
         let mut all = all.lock().unwrap();
         all.writes += u64::from(ran.writes);
@@ -245,16 +248,19 @@ fn three_servers_have_the_same_in_the_end() {
             .map(|many| u64::from(*many))
             .sum::<u64>(),
     );
-    for ((from, by, to), many) in &all.reached.moves {
-        println!("{many:>8} {from} by {by}: {to}");
-    }
+    let count = moves::count(&all.reached.moves);
+    print!("{}", count.text);
     let reached = &all.reached;
     let more = reached.faults.iter().chain(&reached.cut_at);
     for (what, many) in more.chain(&reached.reasons) {
         println!("{many:>8} {what}");
     }
-    let failures: Vec<_> = all.failures.into_iter().map(|(_, text)| text).collect();
-    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    assert!(all.failures.is_empty(), "\n{}", all.failures.join("\n"));
+    assert!(count.wrong.is_empty(), "no such move: {:?}", count.wrong);
+    // Some are rare, so only many runs come to all of them.
+    if runs >= LONG {
+        assert!(count.missing.is_empty(), "never: {:?}", count.missing);
+    }
 }
 
 /// Where two runs of the same steps go apart.

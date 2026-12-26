@@ -81,6 +81,25 @@ pub enum Loss {
     Older,
 }
 
+/// What a machine cannot do while it runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Block {
+    /// Put the file that comes from the main server on the disk.
+    Coming,
+    /// Write to `queue.db`.
+    Writing,
+    /// Read who it is from `queue.db`.
+    Reading,
+}
+
+/// Which change a main server cannot read any more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Damage {
+    Last,
+    /// The next one that comes from a copy.
+    Next,
+}
+
 /// What a new computer is made the main server with, after the old one is lost for good.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Brought {
@@ -174,15 +193,15 @@ pub enum Step {
         on: usize,
         how: Loss,
     },
-    /// Something is in the way of the file that a copy downloads, or is not any more.
+    /// Something is in the way of a copy, or nothing is any more.
     Block {
         on: usize,
-        is_blocked: bool,
+        what: Option<Block>,
     },
-    /// A main server cannot read one of its last changes any more, or can again.
+    /// A main server cannot read one of its changes any more, or can again.
     Damage {
         who: usize,
-        is_damaged: bool,
+        what: Option<Damage>,
     },
     Disconnect {
         on: usize,
@@ -337,7 +356,7 @@ fn fate(dice: &mut Dice) -> Fate {
         5 => Fate::Twice(dice.one_of(&[0, 1, 20, 1000, 20_000])),
         6 | 7 => Fate::Late(dice.one_of(&[1, 20, 1000, 5000, 40_000])),
         8 => Fate::Slow(dice.one_of(&[1, 10, 200, 1500, 4000])),
-        _ => Fate::Says(dice.one_of(&[500, 500, 503, 507])),
+        _ => Fate::Says(dice.one_of(&[500, 500, 503, 507, 409])),
     }
 }
 
@@ -464,13 +483,18 @@ fn seldom(dice: &mut Dice) -> Step {
             },
             2 => Step::Damage {
                 who: MAIN,
-                is_damaged: !dice.rarely(3),
+                what: dice.one_of(&[Some(Damage::Last), Some(Damage::Next), None]),
             },
             _ => Step::Revoke { on: copy(dice) },
         },
         _ => Step::Block {
             on: copy(dice),
-            is_blocked: !dice.rarely(3),
+            what: dice.one_of(&[
+                Some(Block::Coming),
+                Some(Block::Writing),
+                Some(Block::Reading),
+                None,
+            ]),
         },
     }
 }

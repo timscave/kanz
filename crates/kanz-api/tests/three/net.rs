@@ -114,6 +114,10 @@ struct Inner {
     reasons: BTreeMap<String, u32>,
     /// Which version each change was made on that went to a queue, by its key.
     made_on: BTreeMap<String, u64>,
+    /// Whose next change cannot be read any more.
+    damages: Option<usize>,
+    /// What a main server cannot read any more: the version and what was there.
+    damaged: Option<(i64, String)>,
     /// Who is killed at which step.
     trap: Option<(usize, &'static str)>,
     /// The folders of those that were killed, as they were then.
@@ -294,6 +298,22 @@ impl Net {
         }
     }
 
+    /// The next change that a device sends to this one cannot be read once it is saved.
+    pub fn damages_the_next(&self, who: usize) {
+        self.inner().damages = Some(who);
+    }
+
+    pub fn is_damaged(&self, what: (i64, String)) {
+        self.inner().damaged = Some(what);
+    }
+
+    /// Gives what has to be put back.
+    pub fn is_mended(&self) -> Option<(i64, String)> {
+        let mut inner = self.inner();
+        inner.damages = None;
+        inner.damaged.take()
+    }
+
     /// Which version each change was made on that went to a queue, by its key.
     pub fn made_on(&self) -> BTreeMap<String, u64> {
         self.inner().made_on.clone()
@@ -326,6 +346,12 @@ impl Net {
             let (key, version) = last.unwrap();
             let version = u64::try_from(version).unwrap();
             self.inner().made_on.entry(key).or_insert(version);
+        }
+        if step == "the change of a device is saved" && self.inner().damages == Some(life.who) {
+            self.note(format!("{} cannot read what it saved", NAMES[life.who]));
+            let damaged = damage(&life.folder.join("kanz.db"));
+            let mut inner = self.inner();
+            (inner.damages, inner.damaged) = (None, Some(damaged));
         }
         let is_it = self.inner().trap == Some((life.who, step_of(step)));
         if is_it {
@@ -400,6 +426,24 @@ impl Net {
     }
 }
 
+/// The effect of the last change that has one cannot be read any more. Gives the version, and what was
+/// there.
+pub fn damage(path: &Path) -> (i64, String) {
+    let sql = rusqlite::Connection::open(path).unwrap();
+    let last = "SELECT version, effect FROM applications WHERE effect IS NOT NULL
+         ORDER BY version DESC LIMIT 1";
+    let last = sql.query_row(last, [], |row| Ok((row.get(0)?, row.get(1)?)));
+    let last: (i64, String) = last.unwrap();
+    write_effect(&sql, last.0, "{\"month");
+    last
+}
+
+pub fn write_effect(sql: &rusqlite::Connection, version: i64, effect: &str) {
+    let update = "UPDATE applications SET effect = ?1 WHERE version = ?2";
+    let all = sql.execute(update, rusqlite::params![effect, version]);
+    assert_eq!(all.unwrap(), 1);
+}
+
 /// The steps are known by their own text.
 fn step_of(step: &str) -> &'static str {
     let all = [
@@ -433,6 +477,7 @@ fn refusal(status: u16) -> Vec<u8> {
     let code = match status {
         503 => "busy",
         507 => "disk_full",
+        409 => "refused",
         _ => "internal",
     };
     let body = format!("{{\"code\":\"{code}\",\"message\":\"Something went wrong here.\"}}");

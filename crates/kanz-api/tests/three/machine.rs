@@ -182,9 +182,9 @@ impl Knows {
 
     fn read(path: &Path) -> Option<Self> {
         let sql = open_reader(path).ok()?;
-        let says = "SELECT name, budget, history, replaced, seen, main_address FROM machine";
-        let mut knows = sql
-            .query_row(says, [], |row| {
+        let read = |table: &str| {
+            let what = "name, budget, history, replaced, seen, main_address";
+            sql.query_row(&format!("SELECT {what} FROM {table}"), [], |row| {
                 Ok(Self {
                     name: row.get(0)?,
                     budget: row.get(1)?,
@@ -195,7 +195,10 @@ impl Knows {
                     queue: BTreeMap::new(),
                 })
             })
-            .ok()?;
+            .ok()
+        };
+        // It may be hidden from the machine just now.
+        let mut knows = read("machine").or_else(|| read("hidden_machine"))?;
         let mut rows = sql
             .prepare("SELECT key, state, based_on FROM queue")
             .unwrap();
@@ -249,6 +252,14 @@ impl Machine {
 
     pub fn knows(&self) -> Option<Knows> {
         Knows::read(&self.path().with_file_name("queue.db"))
+    }
+
+    /// What the table of who it is is called, while the machine must not find it.
+    pub fn is_hidden(&self) -> Option<String> {
+        let sql = open_reader(&self.path().with_file_name("queue.db")).ok()?;
+        let says =
+            "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'hidden_machine'";
+        sql.query_row(says, [], |row| row.get(0)).ok()
     }
 
     /// The backups and the budgets that were replaced, the newest first.

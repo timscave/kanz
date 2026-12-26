@@ -377,6 +377,12 @@ impl std::fmt::Display for Asked {
 }
 
 impl Asked {
+    /// The number that stood somewhere in what was asked.
+    pub fn number_in(&self, place: &str) -> Option<Id> {
+        let one = self.means.iter().find(|one| one.place == place);
+        one.map(|one| one.number)
+    }
+
     /// R49: a form of another history makes nothing, not even what only adds.
     fn is_of_its_history(&self, end: &Final<'_>) -> Result<(), Failure> {
         let history = self.look.opened.split('-').next();

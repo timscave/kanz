@@ -1,9 +1,14 @@
 .frame {
+  position: relative;
   display: grid;
   grid-template-columns: var(--sidebar) minmax(0, 1fr);
   height: 100%;
 }
+/* What is in the page follows the page's own width, whatever the sidebar takes: `close` is up to
+   1000 px, `narrow` up to 840 and `small` up to 700. No other widths: see docs/design/DESIGN.md. */
 .frame > main {
+  container: page / inline-size;
+  grid-column: 2;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -21,4 +26,9 @@
 }
 .band-place:not([hidden]) {
   display: contents;
+}
+@container page (max-width: 700px) {
+  .page {
+    padding-right: 24px;
+  }
 }

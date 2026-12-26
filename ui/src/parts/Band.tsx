@@ -1,4 +1,4 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useKeys } from "../frame/keys";
 import { IconButton } from "./Button";
@@ -45,7 +45,7 @@ export function Band({ label, onClose, columns, beside = false, children }: Band
       className="band"
       tabIndex={-1}
       aria-label={label}
-      style={{ gridTemplateColumns: columns }}
+      style={columns ? ({ "--band-columns": columns } as CSSProperties) : undefined}
     >
       {children}
       <div className="band-close">

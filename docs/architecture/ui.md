@@ -44,6 +44,13 @@ Search, Add transaction and Add account open over any screen. Each is one compon
 that takes `onClose`; Esc closes it too. Before the budget is started, `screens/first-run/` is in the
 place of the frame.
 
+Below a window of 1080 px the sidebar is a strip of icons, and its button Accounts opens the whole of it
+over the page. The elements are the same, so it is CSS but for being open. `main` is the container `page`,
+and the layouts in it change at 1000, 840 and 700 px of **its** width: `@container page (max-width: 840px)`.
+[DESIGN.md](../design/DESIGN.md#a-narrower-window) says what changes at each. In a screen a share of the
+width is written in `cqi`. `styles/widths.test.ts` holds both. The columns of a band go through
+`--band-columns`, so that `Band.css` can put the third part under the others.
+
 A screen is a `Page` with a `PageHeader` in it. A `Band` goes in the `band` of the `Page`: it stays
 at the bottom while the rest scrolls. A band that opens over any screen is the `band` of `FrameData`,
 as Add transaction is. The screen's own waits behind it with what was typed in it.
@@ -412,8 +419,8 @@ letter by letter.
   that is open. The conflict comes back with the list.
 - `Choice.tsx` has the two sides, for the band and for Home. A button that waits is `aria-disabled` and not
   `disabled`: it keeps the focus.
-- The third column is for later changes. Below 1060 pixels they are under the two sides, and below 820 the
-  sides are under each other. The part beside the list of Home is narrower, and does so below 1160.
+- The third column is for later changes. In a page of 840 pixels or less they are under the two
+  sides. The part beside the list of Home is narrower: there the sides are under each other from 1000.
 
 ### Settings
 
@@ -427,7 +434,7 @@ address takes the focus there, as the status in the sidebar does.
   field asks for the whole path.
 - `file_version` of `get_status` is 0 while a copy has no budget. Settings then promises nothing about
   changes that are kept.
-- Below 1060 pixels the three parts of these bands are under each other.
+- In a page of 840 pixels or less the third part of these bands is under the other two.
 
 ### Transactions
 

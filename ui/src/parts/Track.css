@@ -1,9 +1,9 @@
-/* In a narrow window every bar is shorter by the same share, so they still compare. */
+/* In a page that is not wide every bar is shorter by the same share, so they still compare. */
 :root {
   --track-zoom: 1;
 }
-@media (max-width: 1220px) {
-  :root {
+@container page (max-width: 1000px) {
+  main > * {
     --track-zoom: 0.6;
   }
 }
@@ -55,4 +55,10 @@
 }
 .track-words.need {
   color: var(--needs);
+}
+/* One column of groups has room for them again. */
+@container page (max-width: 840px) {
+  main > * {
+    --track-zoom: 1;
+  }
 }

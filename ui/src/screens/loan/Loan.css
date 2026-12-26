@@ -197,7 +197,7 @@
 .loan-about .hint {
   line-height: 1.35;
 }
-@media (max-width: 1220px) {
+@container page (max-width: 1000px) {
   .loan-two {
     grid-template-columns: minmax(0, 1fr) 300px;
     gap: 0 28px;
@@ -215,5 +215,11 @@
   }
   .loan-term.wide {
     grid-template-columns: 164px minmax(0, 1fr) auto;
+  }
+}
+@container page (max-width: 840px) {
+  .loan-two {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px 0;
   }
 }

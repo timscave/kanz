@@ -34,3 +34,15 @@
   padding: 0 18px;
   font-size: 17px;
 }
+@media (max-width: 1079px) {
+  .first-run {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+  .first-run aside {
+    padding: 14px 28px;
+  }
+  .first-run main {
+    padding: 40px 28px;
+  }
+}

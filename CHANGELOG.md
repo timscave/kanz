@@ -4,6 +4,8 @@ Every release, newest first. The notes are for the person who uses the app.
 
 ## 0.3.0 (not released yet)
 
+- **Kanz fits in a narrow window.** From 640 pixels nothing is cut off, as beside another window on a screen
+  that is split. The sidebar is a strip of icons then, and one of them opens the accounts.
 - **Your other computers**: Kanz can open an address on a private network such as Tailscale, where a
   machine that you let in reads and changes this budget. `kanz devices add laptop --to laptop.kanz` writes the
   file that lets one in, and `kanz devices revoke` cuts it off at once. It is closed until you open

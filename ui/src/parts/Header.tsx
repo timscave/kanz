@@ -60,7 +60,7 @@ export function Header(props: HeaderProps) {
           <Step name="Undo" icon="undo" step={undo} />
           <Step name="Redo" icon="redo" step={redo} />
           <Button look="main" icon="plus" onClick={onAddTransaction}>
-            Add transaction
+            <span className="add-words">Add transaction</span>
           </Button>
         </div>
       </div>

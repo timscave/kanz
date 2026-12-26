@@ -82,3 +82,18 @@
   font-size: 19px;
   font-weight: 700;
 }
+/* The title needs the room of the words: the plus says it, and its name is still there. */
+@container page (max-width: 700px) {
+  .header-tools .button.main {
+    justify-content: center;
+    width: 36px;
+    padding: 0;
+  }
+  .add-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

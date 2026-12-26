@@ -65,6 +65,10 @@ One instance: a second launch brings the first window forward. Size, place and w
 maximised are in `window.json`. A place that no screen shows any more is forgotten. The menu is not
 drawn and has no Edit menu, so Ctrl Z and Ctrl Shift Z reach the page.
 
+It opens with 640x480 at least. It has no minimum that the window manager knows of. A manager that tiles
+goes below it, and on Wayland Chromium then lays the page out at the minimum and leaves the rest outside of
+the window. So the page always has the width that the window has.
+
 `window.json`, `server-record` and `serve.log` are in Electron's profile, `~/.config/Kanz`.
 
 ## The packages
@@ -103,6 +107,11 @@ A package reads only the last one.
     A line of a long list is known by its place, since the list may draw it again as another element.
     The walk is tried itself on Spending and History: with the scrolls heard late, as when frames are
     slow, and with an arrow that skips a line, which it has to find.
+  - `widths.mjs` has the same screens, and the forms that the keys do not open there, in a window of 1280,
+    1100, 960, 800 and 640 px and back up. `fit.mjs` says what does not fit: something that scrolls
+    sideways, an amount that is cut off or covered, and a button that cannot be brought into view. Then
+    the walk with the keys at 640 px, where the accounts are in the sidebar that opens.
+    `conflicts.mjs` does the first for its own screens.
   - `month.mjs` is a month of budgeting from an empty budget, over three days, with nothing but what
     is on the screen. `assistant.mjs` asks for the same through `kanz mcp`, and both end with the same
     figures.

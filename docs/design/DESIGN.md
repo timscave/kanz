@@ -9,12 +9,13 @@ this file says how to read them.
 | [`logo.svg`](logo.svg) | the mark |
 | [`icons/`](icons) | 25 icons, one SVG each |
 | [`sample.json`](sample.json) | the invented budget every mock shows |
-| [`mocks/`](mocks) | 63 screens as plain HTML |
+| [`mocks/`](mocks) | 64 screens as plain HTML |
+| [`narrow.css`](narrow.css) | what six of the mocks do in a narrow window |
 | [`dark.css`](dark.css) | dark values of the tokens, tried in the mocks of syncing only |
-| [`screens/`](screens) | a picture of each mock at 1280x800, and the whole page for the long ones. `-dark` is the dark side of the mocks of syncing |
+| [`screens/`](screens) | a picture of each mock at 1280x800, and the whole page for the long ones. `-dark` is the dark side of the mocks of syncing, `-640`, `-800` and `-960` are windows of that width |
 
-Desktop only: one layout, built for 1280x800 and wider, that does not break down to about 1100 px.
-Light only. The mocks of [syncing](#syncing) also have a dark side, for a browser that asks for it, to
+Desktop only: drawn for 1280x800 and wider, and it fits in [a narrower window](#a-narrower-window) down
+to 640 px. Light only. The mocks of [syncing](#syncing) also have a dark side, for a browser that asks for it, to
 see that nothing in them depends on the light one. The app does not have it yet
 ([#139](https://github.com/timscave/kanz/issues/139)).
 
@@ -32,7 +33,7 @@ picture of the app can be laid over the mock.
 
 ## The look
 
-- **Layout.** A 240 px sidebar in pale blue (`--side`) on a white page. The sidebar holds the mark and
+- **Layout.** A 240 px sidebar in pale blue (`--side`) on a white page; below 1080 px it is [a strip](#a-narrower-window). The sidebar holds the mark and
   the name, the search field, six screens with icons, the accounts with their balances, and Settings
   at the bottom. The page has 20 px above, 28 px on the left and 36 px on the right.
 - **Type.** Barlow Semi Condensed, weights 400 to 700. Figures always tabular. Sizes in
@@ -52,6 +53,44 @@ picture of the app can be laid over the mock.
 - **The mark.** `logo.svg`: a tilted bar with a blue dot above and an ink dot below.
 - **Icons.** `icons/`: round strokes and one dot. In the sidebar the dot turns blue on the current
   screen. No icons beside the accounts.
+
+## A narrower window
+
+A window beside another one is often about 930 px wide. From 640 px nothing is cut off, nothing scrolls
+sideways and everything is still there, also while the window is made smaller. At 1280 px the screens are
+as in the mocks. `home`, `home-sidebar`, `budget-open`, `spending-open`, `settings` and `conflicts-open`
+follow the width of the window they are opened in.
+
+**The sidebar gives up its room first.** Below a window of 1080 px it is a strip of 56 px: the search, the
+six screens, the conflicts, the status and Settings as icons, each with its word beside it while the
+pointer or the focus is on it. The count of Home and of the conflicts stays on the icon. The accounts are
+behind one more icon, which opens the whole sidebar over the page, with a line and no shadow. It closes
+with Esc, with a press outside of it, when the focus leaves, and once something is chosen.
+
+- Why not smaller screens first: the page has the money. With the strip it has 874 px in a window of
+  930, as much as it had in one of 1114 before.
+- Why at 1080: the page beside the whole sidebar then has 840 px or more, and never becomes narrower and
+  then wider again while a window is made smaller.
+- Why icons and not a menu behind one button: a screen stays one click away, and the count in view.
+
+**What is in the page follows the width of the page**, not of the window: beside a strip there is more room
+than beside the sidebar. There are three widths, and a new screen uses these. They are container
+queries on `main`, and a test holds that there are no others.
+
+| The page is at most | Its name | What changes |
+|---|---|---|
+| 1000 px | close | Shorter bars, by one share for all. Less room between columns. The figures of Budget in one column. The sides of a conflict under each other on Home |
+| 840 px | narrow | One column of groups on Budget and in Settings, with the bars as long as before. The third part of a band under the other two, and a band takes at most 62% of the height and scrolls. The payments of a loan under its plan |
+| 700 px | small | Add transaction is a plus. What a setting is now goes under its name. The figure and the chart of a report over its list. Smaller columns in the lists of transactions |
+
+- An amount is never shortened and never under something else. A title, a category or a sentence may end
+  in three dots, and is read whole once it is open.
+- **Home keeps its two columns.** Under the list, the thing that was chosen would open below the edge of the
+  window, and a click would seem to do nothing. The bars of the pinned categories are left out below 700 px,
+  as they would be too short to compare.
+- In a list of conflicts the count of later changes goes first, then the time. Both are in the open one.
+- The app opens with 640x480 at least. The window manager is told of no minimum: one that tiles goes
+  below it all the same, and the page then kept the minimum and had its right side outside of the window.
 
 ## The parts every screen shares
 

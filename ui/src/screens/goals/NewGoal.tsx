@@ -21,7 +21,7 @@ import {
 } from "../../store";
 
 const COLUMNS =
-  "clamp(150px, 28.6vw - 136px, 230px) minmax(0, 1fr) clamp(180px, 25vw - 70px, 250px)";
+  "clamp(150px, 35.2cqi - 136px, 230px) minmax(0, 1fr) clamp(180px, 30.8cqi - 70px, 250px)";
 const TIMES = [
   { id: "once", name: "Once" },
   { id: "yearly", name: "Every year" },

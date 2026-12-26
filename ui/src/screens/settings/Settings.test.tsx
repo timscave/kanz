@@ -52,7 +52,9 @@ test("the books are checked, everything can be taken out, and a refusal is told"
 
 test("the sections are chosen from the bar", async () => {
   const { user, router } = await open();
-  await user.click(button("Accounts"));
+  // The narrow sidebar has a button of that name too, which the tests see without the styles.
+  const bar = within(screen.getByRole("group", { name: "Settings" }));
+  await user.click(bar.getByRole("button", { name: "Accounts" }));
   expect(router.state.location.pathname).toBe("/settings/accounts");
   await user.click(button("General"));
   expect(router.state.location.pathname).toBe("/settings");

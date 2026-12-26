@@ -280,7 +280,7 @@ async function goThrough(page, screen) {
  * left. `Type …` is
  * typed. `Tab to …` presses Tab, and the arrows in a list, until what has that name has the focus.
  */
-const SCREENS = [
+export const SCREENS = [
   ["Home", "/", "g", "h"],
   ["Home, covering a category", "/?open=cover-", "Tab to Eating out", "Enter"],
   ["Home, funding a target", "/?open=fund-", "Tab to New laptop", "Enter"],
@@ -352,7 +352,7 @@ export async function press(page, what) {
 }
 
 /** Waits until the page draws nothing new. */
-async function settle(page) {
+export async function settle(page) {
   let before;
   for (let same = 0; same < 2; ) {
     await page.waitForTimeout(40);
@@ -395,8 +395,8 @@ export async function getReady(page) {
   await settle(page);
 }
 
-/** Goes through screens of the sample budget, one after the other. */
-export async function goThroughAll(page, screens) {
+/** Goes to screens of the sample budget, one after the other, and through each with the keys. */
+export async function goThroughAll(page, screens, look = goThrough) {
   const wrong = [];
   for (const [name, address, ...keys] of screens) {
     for (const key of keys) {
@@ -406,7 +406,7 @@ export async function goThroughAll(page, screens) {
     const at = page.url().replace("kanz://app/#", "");
     const isThere = at.startsWith(address) && at.includes("?") === address.includes("?");
     assert(isThere || address === "/accounts/", `${name} is at ${at}`);
-    wrong.push(...(await goThrough(page, name)));
+    wrong.push(...(await look(page, name)));
   }
   return wrong;
 }

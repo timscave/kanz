@@ -3,7 +3,10 @@
   position: relative;
   flex: none;
   display: grid;
-  grid-template-columns: clamp(250px, 23.44vw, 300px) minmax(0, 1fr) clamp(210px, 19.54vw, 250px);
+  grid-template-columns: var(
+      --band-columns,
+      clamp(250px, 28.85cqi, 300px) minmax(0, 1fr) clamp(210px, 24.05cqi, 250px)
+    );
   gap: 0 28px;
   align-items: start;
   padding: 14px 36px 16px 28px;
@@ -148,4 +151,28 @@
 .lines b {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+/* The third part goes under the other two, and what is higher than the band may be scrolls in it. */
+@container page (max-width: 840px) {
+  .band {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    max-height: 62vh;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .band:not(:has(> .conflict-about)) > :nth-child(3):not(.band-close) {
+    grid-column: 1 / -1;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+}
+@container page (max-width: 700px) {
+  .band {
+    padding-right: 24px;
+  }
+  /* A long form takes more of the line than what it is about. */
+  .band:has(.add-account, .loan-terms, #new-goal) {
+    grid-template-columns: minmax(0, 0.5fr) minmax(0, 1fr);
+  }
 }

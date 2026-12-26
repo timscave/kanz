@@ -21,7 +21,7 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 1060px) {
+@container page (max-width: 840px) {
   .conflicts {
     --conflict-columns: minmax(0, 1fr) 122px 136px;
   }
@@ -29,7 +29,7 @@
     display: none;
   }
 }
-@media (max-width: 720px) {
+@container page (max-width: 700px) {
   .conflicts {
     --conflict-columns: minmax(0, 1fr) 122px;
   }

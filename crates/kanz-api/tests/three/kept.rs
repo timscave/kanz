@@ -8,7 +8,7 @@ use crate::steps::Waits::ToTheEnd;
 fn holds(steps: Vec<Step>) {
     notes_the_panics();
     let one = std::thread::Builder::new().name("three".to_owned());
-    let ran = one.spawn(move || crate::run(&steps)).unwrap().join();
+    let ran = one.spawn(move || crate::run(&steps, None)).unwrap().join();
     let ran = ran.unwrap();
     if let Some(failure) = ran.failure {
         let trace = ran.trace.join("\n");

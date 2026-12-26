@@ -4,7 +4,9 @@
 use std::sync::PoisonError;
 
 use kanz_ops::{Code, Problem};
-use kanz_store::{Follows, Last, Logged, Standing, StoreError, Waiting, step, twice};
+use kanz_store::{
+    Follows, Last, Logged, Rule, Standing, StoreError, Waiting, holds, step, twice,
+};
 
 use crate::admin::Moment;
 use crate::commands::{Role, held, said};
@@ -181,7 +183,8 @@ impl Commands {
     /// was written since.
     pub fn follow_main(&self, follows: &Follows, count: i64, did: &str) -> Result<bool, Problem> {
         let no_write = held(&self.store);
-        if no_write.last().map_err(problem)? != follows.last {
+        let is_as_it_was = no_write.last().map_err(problem)? == follows.last;
+        if !is_as_it_was && holds(Rule::ComparedAgain) {
             return Ok(false);
         }
         let at = self.clock().now().at;

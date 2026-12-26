@@ -18,7 +18,9 @@ fn later(place: Option<Place>, kind: Kind) -> Option<&'static str> {
             Some("#119, with `offline.db`")
         }
         (Kind::Mine | Kind::Theirs, _) => Some("#122, with the conflicts"),
-        (Kind::Gap, _) => Some("#177, a budget that cannot be read any more"),
+        (Kind::Gap, Some(Place::Offline | Place::NeedsAttention)) => {
+            Some("#177, a budget that cannot be read any more")
+        }
         _ => None,
     }
 }

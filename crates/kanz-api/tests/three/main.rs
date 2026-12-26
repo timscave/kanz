@@ -7,6 +7,8 @@
 //! | `KANZ_RUNS=500` | So many runs in place of 200 |
 //! | `KANZ_LONG=1` | 10 000 runs |
 //! | `KANZ_SEED=17` | Only this one, with all that happened in it |
+//! | `KANZ_FIRST=5000` | Begins with this one |
+//! | `KANZ_WITHOUT=Key` | Leaves a rule out, one of `broken::Without`, and so has to fail |
 
 #![cfg(debug_assertions)]
 
@@ -19,6 +21,7 @@ use std::sync::{Mutex, Once};
 use std::time::Instant;
 
 mod already;
+mod broken;
 #[path = "../../../kanz-commands/tests/lifecycles/inputs.rs"]
 #[allow(dead_code)]
 mod inputs;
@@ -30,6 +33,7 @@ mod net;
 mod steps;
 mod world;
 
+use broken::Without;
 use ledger::Failure;
 use net::Reached;
 use steps::{Step, steps};
@@ -65,8 +69,9 @@ struct Ran {
     writes: u32,
 }
 
-fn run(steps: &[Step]) -> Ran {
+fn run(steps: &[Step], without: Option<Without>) -> Ran {
     PANICS.take();
+    kanz_store::leave_out(without.and_then(Without::of_the_product));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .start_paused(true)
@@ -75,7 +80,7 @@ fn run(steps: &[Step]) -> Ran {
     let kept = RefCell::new(None);
     let ended = catch_unwind(AssertUnwindSafe(|| {
         runtime.block_on(async {
-            let mut world = World::new(steps).await;
+            let mut world = World::new(steps, without).await;
             kept.replace(Some(world.net.clone()));
             let net = world.net.clone();
             let ended = tokio::select! {
@@ -88,6 +93,7 @@ fn run(steps: &[Step]) -> Ran {
     }));
     drop(runtime);
     kanz_store::at_each_step(None);
+    kanz_store::leave_out(None);
     if let Some(net) = &*kept.borrow() {
         net.is_over();
     }
@@ -107,8 +113,11 @@ fn run(steps: &[Step]) -> Ran {
 }
 
 /// Leaves steps out for as long as the rest fails by the same rule, and then makes plainer what is left.
-fn shortest(steps: &[Step], rule: &str) -> Vec<Step> {
-    let fails = |steps: &[Step]| run(steps).failure.is_some_and(|one| one.rule == rule);
+fn shortest(steps: &[Step], without: Option<Without>, rule: &str) -> Vec<Step> {
+    let fails = |steps: &[Step]| {
+        let failure = run(steps, without).failure;
+        failure.is_some_and(|one| one.rule == rule)
+    };
     let mut steps = steps.to_vec();
     loop {
         let before = steps.clone();
@@ -200,7 +209,7 @@ fn three_servers_have_the_same_in_the_end() {
     if let Some(seed) = number("KANZ_SEED") {
         let one = std::thread::Builder::new().name("three".to_owned());
         let ran = one
-            .spawn(move || run(&steps(seed)))
+            .spawn(move || run(&steps(seed), broken::without()))
             .unwrap()
             .join()
             .unwrap();
@@ -212,6 +221,7 @@ fn three_servers_have_the_same_in_the_end() {
     let is_long = std::env::var_os("KANZ_LONG").is_some();
     let runs = number("KANZ_RUNS").unwrap_or(if is_long { LONG } else { 200 });
     let first = number("KANZ_FIRST").unwrap_or(0);
+    let without = broken::without();
     let begun = Instant::now();
     let all = Mutex::new(All::default());
     beside(first..first + runs, |seed| {
@@ -219,10 +229,10 @@ fn three_servers_have_the_same_in_the_end() {
             return;
         }
         let steps = steps(seed);
-        let ran = run(&steps);
+        let ran = run(&steps, without);
         let failed = ran.failure.map(|failure| {
-            let short = shortest(&steps, failure.rule);
-            let failure = run(&short).failure.unwrap_or(failure);
+            let short = shortest(&steps, without, failure.rule);
+            let failure = run(&short, without).failure.unwrap_or(failure);
             let text = says(seed, &short, &failure);
             println!("{text}");
             text
@@ -266,7 +276,7 @@ fn three_servers_have_the_same_in_the_end() {
 /// Where two runs of the same steps go apart.
 fn apart(seed: u64) -> Option<String> {
     let steps = steps(seed);
-    let (first, second) = (run(&steps).trace, run(&steps).trace);
+    let (first, second) = (run(&steps, None).trace, run(&steps, None).trace);
     let longest = first.len().max(second.len());
     let at = (0..longest).find(|at| first.get(*at) != second.get(*at))?;
     let around = |all: &[String]| all[at.saturating_sub(4)..(at + 3).min(all.len())].join("\n");

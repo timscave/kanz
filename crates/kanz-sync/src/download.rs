@@ -12,8 +12,8 @@ use hyper::body::Bytes;
 use kanz_commands::{Commands, Holds, Unopened, problem};
 use kanz_ops::{Code, Problem};
 use kanz_store::{
-    Follows, Last, MainServer, Replacement, Store, StoreError, coming_file, new_file, remove_whole,
-    step,
+    Follows, Last, MainServer, Replacement, Rule, Store, StoreError, coming_file, new_file,
+    remove_whole, step,
 };
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
@@ -280,6 +280,7 @@ pub(crate) fn put(
     // Nobody else has the budget now, so this stays as it is until it is closed.
     let is_as_it_was = |holds: &Holds| {
         let compared = by.compared.as_ref();
+        let compared = compared.filter(|_| kanz_store::holds(Rule::ComparedAgain));
         holds.joined == by.joined && compared.is_none_or(|compared| holds.last == *compared)
     };
     match commands.holds() {

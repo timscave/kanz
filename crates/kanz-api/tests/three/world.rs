@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
 use crate::already::instead;
+use crate::broken::Without;
 use crate::inputs::{Inputs, Seen};
 use crate::ledger::{Asked, Failure, Final, Gone, Ledger, Look, Sent, Told, named};
 use crate::machine::{Answer, Knows, Machine};
@@ -75,8 +76,26 @@ struct Before {
     keys: BTreeSet<String>,
     /// The keys of all that waits on any machine.
     waiting: BTreeSet<String>,
-    /// By a backup, on this machine.
-    is_restored: bool,
+    by: By,
+    at: u32,
+}
+
+/// Why a machine gets another budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum By {
+    /// A backup is restored on this machine.
+    Backup,
+    /// A person said that what is there may be replaced.
+    Choice,
+    /// It joins, and nobody said that anything may go.
+    Joining,
+}
+
+/// A machine that joins while the steps go on.
+struct Joins {
+    on: usize,
+    to: usize,
+    answer: JoinHandle<Option<Answer>>,
 }
 
 pub struct World {
@@ -89,6 +108,7 @@ pub struct World {
     looks: Vec<Vec<Look>>,
     ledger: Ledger,
     waiting: Vec<Waiting>,
+    joining: Vec<Joins>,
     /// The files with which a machine joins, and the backups that are brought somewhere.
     files: tempfile::TempDir,
     /// What a person is about to restore on a machine that is off.
@@ -144,8 +164,8 @@ fn method(operation: &Operation) -> Method {
 }
 
 impl World {
-    pub async fn new(steps: &[Step]) -> Self {
-        let net = Net::new();
+    pub async fn new(steps: &[Step], without: Option<Without>) -> Self {
+        let net = Net::new(without);
         net.hears();
         let machines: Vec<_> = (0..MACHINES).map(|who| Machine::new(&net, who)).collect();
         let budget = machines[MAIN].knows().unwrap().budget.unwrap();
@@ -157,6 +177,7 @@ impl World {
             looks: vec![Vec::new(); MACHINES],
             ledger: Ledger::default(),
             waiting: Vec::new(),
+            joining: Vec::new(),
             files: folder(),
             restoring: Default::default(),
             spoilt: Default::default(),
@@ -172,7 +193,7 @@ impl World {
             }
         }
         for on in COPIES {
-            world.connects(on, MAIN, false).await;
+            world.connects(on, MAIN, false, false).await;
         }
         world
     }
@@ -242,7 +263,7 @@ impl World {
     }
 
     /// Notes what a person is about to lose, or to leave.
-    fn is_about_to(&mut self, who: usize, is_restored: bool) {
+    fn is_about_to(&mut self, who: usize, by: By) {
         let Some(knows) = self.machines[who].knows() else {
             return;
         };
@@ -252,18 +273,20 @@ impl World {
         let all = self.machines.iter().filter_map(Machine::knows);
         let waiting = all.flat_map(|one| one.queue);
         let waiting = waiting.filter(|(_, row)| row.waits());
+        let waiting = waiting.map(|(key, _)| key).collect();
         self.before[who] = Some(Before {
             knows,
             keys: self.machines[who].keys(),
-            waiting: waiting.map(|(key, _)| key).collect(),
-            is_restored,
+            waiting,
+            by,
+            at: self.tick(),
         });
     }
 
     /// Notes what is gone, once the machine runs with the budget it has now.
     fn has_another_budget(&mut self, who: usize) {
         let machine = &self.machines[who];
-        if !machine.runs() {
+        if !machine.runs() || self.joining.iter().any(|one| one.on == who) {
             return;
         }
         let Some(before) = self.before[who].take() else {
@@ -276,9 +299,13 @@ impl World {
             return;
         };
         let at = self.tick();
-        if before.is_restored {
+        let is_restored = before.by == By::Backup;
+        if is_restored {
             let given = self.counts.entry(budget.clone()).or_default();
             *given = after.replaced.max(*given);
+        }
+        if before.by == By::Joining {
+            return;
         }
         let gone = |key: &String, is_restored| Gone {
             key: key.clone(),
@@ -291,15 +318,26 @@ impl World {
         let rows = before.knows.queue.keys();
         let rows = rows.filter(|key| !after.queue.contains_key(*key));
         self.ledger.gone.extend(rows.map(|key| gone(key, false)));
-        if before.is_restored {
+        if is_restored {
             // It was in the file that was put back.
             (self.ledger.gone).retain(|one| one.who != who || !keys.contains(&one.key));
         }
         // What a copy had is on its main server.
-        if before.is_restored || !before.knows.is_copy() {
+        if is_restored || !before.knows.is_copy() {
             let lost = before.keys.difference(&keys);
-            let lost = lost.map(|key| gone(key, before.is_restored));
+            let lost = lost.map(|key| gone(key, is_restored));
             self.ledger.gone.extend(lost);
+        }
+        if before.by == By::Choice {
+            // So may what was written while it joined: it is in the file that is kept.
+            let meanwhile = self.ledger.asked.iter().filter(|asked| {
+                let is_it = |one: &Sent| one.at > before.at && one.budget == before.knows.budget;
+                asked.who == who && asked.sent.iter().any(is_it)
+            });
+            let is_there = |key: &String| keys.contains(key) || after.queue.contains_key(key);
+            let lost = meanwhile.map(|asked| &asked.full);
+            let lost = lost.filter(|key| !is_there(key));
+            self.ledger.gone.extend(lost.map(|key| gone(key, false)));
         }
     }
 
@@ -312,6 +350,29 @@ impl World {
         for one in over {
             let answer: Option<Answer> = one.answer.await.unwrap_or(None);
             self.hears(one.asked, one.sent, answer.as_ref());
+        }
+        let (over, joining) = std::mem::take(&mut self.joining)
+            .into_iter()
+            .partition(|one| one.answer.is_finished());
+        self.joining = joining;
+        for one in over {
+            self.has_joined(one).await;
+        }
+    }
+
+    async fn has_joined(&mut self, one: Joins) {
+        let answer = one.answer.await.unwrap_or(None);
+        let told = answer.map(|one| (one.status, one.body["code"].clone()));
+        let (on, to) = (NAMES[one.on], NAMES[one.to]);
+        self.net.note(format!("{on} joins {to}: {told:?}"));
+        self.has_another_budget(one.on);
+    }
+
+    /// Waits until a machine is done with joining.
+    async fn joins_no_more(&mut self, on: usize) {
+        while let Some(at) = self.joining.iter().position(|one| one.on == on) {
+            let one = self.joining.remove(at);
+            self.has_joined(one).await;
         }
     }
 
@@ -382,7 +443,12 @@ impl World {
                 }
             }
             Step::Disconnect { on, even_if_queued } => self.leaves(on, even_if_queued).await,
-            Step::Connect { on, to, replace } => self.connects(on, to, replace).await,
+            Step::Connect {
+                on,
+                to,
+                replace,
+                beside,
+            } => self.connects(on, to, replace, beside).await,
             Step::BackUp { who } => {
                 let machine = &self.machines[who];
                 machine
@@ -572,7 +638,8 @@ impl World {
 
 /// What a person does at the machines.
 impl World {
-    async fn connects(&mut self, on: usize, to: usize, replace: bool) {
+    async fn connects(&mut self, on: usize, to: usize, replace: bool, beside: bool) {
+        self.joins_no_more(on).await;
         if !self.machines[on].runs() || !self.machines[to].runs() {
             return;
         }
@@ -595,21 +662,29 @@ impl World {
             "kanz": "device", "name": NAMES[on], "address": address(to), "token": token,
         });
         std::fs::write(&file, written.to_string()).unwrap();
-        self.is_about_to(on, false);
+        let by = match replace {
+            true => By::Choice,
+            false => By::Joining,
+        };
+        self.is_about_to(on, by);
         let input = json!({"file": file, "replace": replace});
-        let answer = self.machines[on].ask(Method::PUT, "/v1/sync/main", input);
-        let answer = answer.await;
-        let told = answer.map(|one| (one.status, one.body["code"].clone()));
-        self.net
-            .note(format!("{} joins {}: {told:?}", NAMES[on], NAMES[to]));
-        self.has_another_budget(on);
+        let path = "/v1/sync/main".to_owned();
+        let answer = self.machines[on].asks(Method::PUT, path, None, input);
+        self.joining.push(Joins {
+            on,
+            to,
+            answer: tokio::spawn(answer),
+        });
+        if !beside {
+            self.joins_no_more(on).await;
+        }
     }
 
     /// A person begins with an empty folder.
     async fn is_set_up_anew(&mut self, on: usize) {
         self.net
             .note(format!("{} begins with an empty folder", NAMES[on]));
-        self.is_about_to(on, false);
+        self.is_about_to(on, By::Choice);
         self.machines[on].stop().await;
         self.machines[on].is_new();
         self.starts(on).await;
@@ -746,6 +821,7 @@ impl World {
         if who == MAIN {
             self.mends(MAIN);
         }
+        self.joins_no_more(who).await;
         let backups = self.machines[who].backups();
         let Some(last) = backups.len().checked_sub(1) else {
             return;
@@ -757,7 +833,7 @@ impl World {
             return;
         };
         self.machines[who].stop().await;
-        self.is_about_to(who, true);
+        self.is_about_to(who, By::Backup);
         let knows = self.machines[who].knows().unwrap();
         // It is refused then, and the budget has to be there still.
         let is_refused = knows.is_copy() || knows.seen > knows.replaced;
@@ -791,7 +867,7 @@ impl World {
         let Some(backup) = self.brings(&from) else {
             return;
         };
-        self.is_about_to(MAIN, true);
+        self.is_about_to(MAIN, By::Backup);
         self.net.note("the main server is lost for good");
         self.machines[MAIN].kill();
         self.takes_the_killed();
@@ -837,6 +913,9 @@ impl World {
             self.block(on, None);
         }
         self.net.nothing_is_late().await;
+        for on in 0..MACHINES {
+            self.joins_no_more(on).await;
+        }
         self.counts_are_given()?;
         let main = self.main_in_the_end().await;
         for on in [MAIN, 1, 2] {
@@ -954,7 +1033,7 @@ impl World {
                     let what = format!("{} cannot join: {sync}", NAMES[on]);
                     return Err(Failure::of("it ends", what));
                 }
-                self.connects(on, main, true).await;
+                self.connects(on, main, true, false).await;
                 begun = Instant::now();
                 continue;
             }

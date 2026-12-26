@@ -68,6 +68,8 @@ pub enum Fate {
     Slow(u64),
     /// The main server answers with this status and did nothing.
     Says(u16),
+    /// One change of the log is lost, and what comes after it is not. A little later the log is cut.
+    Skips,
 }
 
 /// What becomes of `kanz.db` of a copy.
@@ -211,6 +213,8 @@ pub enum Step {
         on: usize,
         to: usize,
         replace: bool,
+        /// Whether the next steps go on meanwhile.
+        beside: bool,
     },
     /// The backup of the day is made again.
     BackUp {
@@ -318,6 +322,11 @@ impl Step {
                     }
                 });
             }
+            Self::Connect { .. } => with(&|one| {
+                if let Self::Connect { beside, .. } = one {
+                    *beside = false;
+                }
+            }),
             Self::NewMain { .. } => with(&|one| {
                 if let Self::NewMain { from } = one {
                     *from = Brought::Budget;
@@ -401,7 +410,7 @@ fn usual(dice: &mut Dice) -> Step {
             before: dice.one_of(&[0, 0, 0, 1, 2, 5]),
             waits: waits(dice),
         },
-        48..=62 => Step::Fault {
+        48..=61 => Step::Fault {
             on: copy(dice),
             kind: dice.one_of(&[
                 Kind::Change,
@@ -411,6 +420,11 @@ fn usual(dice: &mut Dice) -> Step {
                 Kind::File,
             ]),
             fate: fate(dice),
+        },
+        62 => Step::Fault {
+            on: copy(dice),
+            kind: Kind::Log,
+            fate: Fate::Skips,
         },
         63..=67 => Step::Way {
             on: copy(dice),
@@ -460,6 +474,7 @@ fn seldom(dice: &mut Dice) -> Step {
             on: copy(dice),
             to: dice.one_of(&[MAIN, MAIN, MAIN, OTHER]),
             replace: !dice.rarely(4),
+            beside: dice.rarely(2),
         },
         21 => Step::BackUp { who: any(dice) },
         22 | 23 => Step::Restore {

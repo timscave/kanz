@@ -19,6 +19,7 @@ use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until};
 
+use crate::broken::Without;
 use crate::steps::{Fate, Kind, MACHINES, Way};
 
 pub const NAMES: [&str; MACHINES] = ["main", "one", "two", "other"];
@@ -139,6 +140,8 @@ pub struct Net {
     too_much: Notify,
     /// Whether each note is printed at once.
     is_told: bool,
+    /// The rule that is left out.
+    without: Option<Without>,
 }
 
 /// What a run has reached.
@@ -183,7 +186,7 @@ fn state(state: Option<State>) -> &'static str {
 }
 
 impl Net {
-    pub fn new() -> Arc<Self> {
+    pub fn new(without: Option<Without>) -> Arc<Self> {
         let line = || Line {
             way: watch::Sender::new((Way::Open, 0)),
             faults: Vec::new(),
@@ -193,6 +196,7 @@ impl Net {
             works: AtomicU32::new(0),
             too_much: Notify::new(),
             is_told: std::env::var_os("KANZ_SEED").is_some(),
+            without,
             inner: Mutex::new(Inner {
                 lines: (0..MACHINES).map(|_| line()).collect(),
                 ..Inner::default()
@@ -327,6 +331,9 @@ impl Net {
     pub fn kill(&self, life: &Life) {
         let folder = folder();
         copy_folder(&life.folder, folder.path());
+        if self.without == Some(Without::Queueing) {
+            forget_what_waits(&folder.path().join("queue.db"));
+        }
         life.ends();
         self.note(format!("{} is killed", NAMES[life.who]));
         let mut inner = self.inner();
@@ -486,6 +493,84 @@ fn refusal(status: u16) -> Vec<u8> {
     format!("HTTP/1.1 {status} So\r\n{head}content-length: {length}\r\n\r\n{body}").into_bytes()
 }
 
+/// What waited was not on the disk yet.
+fn forget_what_waits(queue: &Path) {
+    let sql = rusqlite::Connection::open(queue).unwrap();
+    sql.execute("DELETE FROM queue WHERE state IN ('queued', 'sent')", [])
+        .unwrap();
+}
+
+/// A change as it is without its key.
+fn without_its_key(request: &[u8]) -> Vec<u8> {
+    let end = 4 + (request.windows(4).position(|four| four == b"\r\n\r\n")).unwrap();
+    let mut body: serde_json::Value = serde_json::from_slice(&request[end..]).unwrap();
+    body.as_object_mut().unwrap().remove("idempotency_key");
+    let body = body.to_string();
+    let head = String::from_utf8_lossy(&request[..end]);
+    let head = head.lines().filter(|line| !line.is_empty());
+    let length = format!("content-length: {}", body.len());
+    let head = head.map(
+        |line| match line.to_lowercase().starts_with("content-length:") {
+            true => length.clone(),
+            false => line.to_owned(),
+        },
+    );
+    let head: Vec<_> = head.collect();
+    format!("{}\r\n\r\n{body}", head.join("\r\n")).into_bytes()
+}
+
+/// Takes the first change out of a log. Every event is a chunk of its own there.
+struct Skips {
+    came: Vec<u8>,
+    is_in_the_log: bool,
+    /// When a change was taken out.
+    done: Option<Instant>,
+}
+
+impl Skips {
+    /// What goes on of what came.
+    fn takes(&mut self, part: &[u8]) -> Vec<u8> {
+        self.came.extend(part);
+        let end = |all: &[u8], of: &[u8]| {
+            let at = all.windows(of.len()).position(|some| some == of);
+            at.map(|at| at + of.len())
+        };
+        let mut goes_on = Vec::new();
+        while self.done.is_none() {
+            let head = match self.is_in_the_log {
+                true => end(&self.came, b"\r\n"),
+                false => end(&self.came, b"\r\n\r\n"),
+            };
+            let Some(head) = head else { return goes_on };
+            let mut whole = head;
+            if self.is_in_the_log {
+                let size = String::from_utf8_lossy(&self.came[..head - 2]).into_owned();
+                whole += 2 + usize::from_str_radix(&size, 16).unwrap();
+            }
+            if self.came.len() < whole {
+                return goes_on;
+            }
+            let one: Vec<_> = self.came.drain(..whole).collect();
+            if self.is_in_the_log && one[head..].starts_with(b"event: change") {
+                self.done = Some(Instant::now());
+            } else {
+                goes_on.extend(one);
+            }
+            self.is_in_the_log = true;
+        }
+        goes_on.append(&mut self.came);
+        goes_on
+    }
+
+    /// Ends a little after that.
+    async fn is_noticed(&self) {
+        match self.done {
+            Some(done) => sleep_until(done + Duration::from_millis(1500)).await,
+            None => std::future::pending().await,
+        }
+    }
+}
+
 /// Reads one request to its end.
 async fn request(from: &mut DuplexStream) -> Option<Vec<u8>> {
     let mut all = Vec::new();
@@ -562,6 +647,10 @@ impl Connection {
             return Ok(());
         };
         let kind = kind(&request);
+        let request = match self.net.without {
+            Some(Without::Key) if kind == Kind::Change => without_its_key(&request),
+            _ => request,
+        };
         let fate = self.net.fate(self.from.who, kind);
         let who = NAMES[self.from.who];
         let how = fate.map_or(String::new(), |fate| format!(", {fate:?}"));
@@ -597,6 +686,15 @@ impl Connection {
             Some(Fate::CutAt(most) | Fate::SilentAt(most)) => most,
             _ => usize::MAX,
         };
+        let mut skips = matches!(fate, Some(Fate::Skips)).then(|| Skips {
+            came: Vec::new(),
+            is_in_the_log: false,
+            done: None,
+        });
+        let is_noticed = async |skips: &Option<Skips>| match skips {
+            Some(skips) => skips.is_noticed().await,
+            None => std::future::pending().await,
+        };
         let (mut asks, mut hears) = split(near);
         let (mut part, mut nobody) = (vec![0; 1 << 16], [0; 64]);
         loop {
@@ -605,6 +703,7 @@ impl Connection {
                 () = self.is_cut() => return Err(Cut),
                 () = self.from.has_ended() => return Err(Cut),
                 () = there.has_ended() => return Err(Cut),
+                () = is_noticed(&skips) => return Err(Cut),
                 // Whoever asked has gone.
                 _ = asks.read(&mut nobody) => return Ok(()),
                 read = far.read(&mut part) => match read {
@@ -616,6 +715,12 @@ impl Connection {
                 return Err(Cut);
             }
             self.passes(takes).await?;
+            if let Some(skips) = &mut skips {
+                if hears.write_all(&skips.takes(&part[..read])).await.is_err() {
+                    return Ok(());
+                }
+                continue;
+            }
             let sent = read.min(most);
             most -= sent;
             if hears.write_all(&part[..sent]).await.is_err() {

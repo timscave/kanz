@@ -288,6 +288,13 @@ fn hears(events: &mut impl Iterator<Item = (String, Value)>) -> Value {
     view["conflicts"].clone()
 }
 
+/// The list is empty. What was said before can be said once more, since leaving a main server is looked at
+/// twice. The stream ends after a minute.
+fn hears_of_none(events: &mut impl Iterator<Item = (String, Value)>) {
+    let heard = events.any(|(name, view)| name == "sync" && view["conflicts"] == 0);
+    assert!(heard, "nobody said that the list is empty");
+}
+
 /// R43: a main server that was a copy before has its conflicts from then. A page hears of them when it opens,
 /// and of each that is settled, whoever does that.
 #[test]
@@ -305,7 +312,7 @@ fn a_main_server_tells_of_its_conflicts_too() {
     let (status, answer) = settles(&copy, &conflict, &json!({"keep": "mine"}));
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["queued"], false, "it is made here");
-    assert_eq!(hears(&mut events), 0);
+    hears_of_none(&mut events);
     assert_eq!(cost(&copy), 48);
     // There is nothing to say any more to one that opens now.
     let mut events = copy.events();
@@ -341,7 +348,7 @@ fn what_another_machine_sends_leaves_the_list_of_the_main_server() {
         .unwrap();
     let answer = sent.body_mut().read_to_string().unwrap();
     assert_eq!(sent.status(), 200, "{answer}");
-    assert_eq!(hears(&mut events), 0);
+    hears_of_none(&mut events);
     assert_eq!(conflicts(&copy).1, Vec::<Value>::new());
     assert_eq!(cost(&copy), 48);
 }

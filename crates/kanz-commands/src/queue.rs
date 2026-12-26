@@ -630,7 +630,7 @@ impl Commands {
             // What it is about can still be made, so it goes on waiting like that one.
             TakesBack::NothingYet if self.is_offline() => Ok(()),
             TakesBack::Nothing => {
-                let version = self.confirmed().budget().version;
+                let version = self.confirmed().last_version();
                 self.decide(row.id, Compared::NothingToDo, version)?;
                 Ok(())
             }
@@ -762,7 +762,7 @@ impl Commands {
         // Somebody put an older file here. The log brings the change again, unless a backup took it away
         // there too, and only a copy that has everything can tell the one from the other.
         let version = match self.is_offline() {
-            true => self.confirmed().budget().version,
+            true => self.confirmed().last_version(),
             false => store.budget().version,
         };
         let is_behind = row.version > Some(version);

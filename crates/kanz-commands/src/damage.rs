@@ -3,6 +3,7 @@
 //! to get it from: it stops, and says so.
 
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::{MutexGuard, PoisonError};
 
 use kanz_ops::{Code, Problem};
@@ -378,6 +379,7 @@ impl Commands {
 
     /// From now on nothing of the budget can be asked.
     fn has_none(&self, why: Problem) -> Problem {
+        self.had.fetch_max(self.budget().version, Ordering::AcqRel);
         *self.missing.write().unwrap_or_else(PoisonError::into_inner) = Some(why.clone());
         *self.latest.write().unwrap_or_else(PoisonError::into_inner) = Latest::default();
         let gone = self

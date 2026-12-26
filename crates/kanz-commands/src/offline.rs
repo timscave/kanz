@@ -216,7 +216,7 @@ impl Commands {
         store: &Store,
         aside: &[QueueRow],
     ) -> Result<bool, Problem> {
-        if self.is_behind() || offline.made_from != offline.confirmed.budget().version {
+        if self.is_behind() || offline.made_from != offline.confirmed.last_version() {
             return Ok(false);
         }
         for row in aside {
@@ -716,7 +716,7 @@ impl Commands {
             version = made_from.unwrap_or(version);
         }
         if let Some(offline) = &self.offline {
-            is_a_version(Some(version), offline.confirmed.budget().version)?;
+            is_a_version(Some(version), offline.confirmed.last_version())?;
         }
         Ok(Some(version))
     }

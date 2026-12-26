@@ -197,6 +197,8 @@ pub struct Commands {
     /// Why nothing of the budget can be asked: it still has to come to this copy, or another file took its
     /// place (R4). Nothing where it is here.
     pub(crate) missing: RwLock<Option<Problem>>,
+    /// The version of the budget that was here before that.
+    pub(crate) had: AtomicU64,
     /// Where the file is, and how this program left it.
     pub(crate) place: Arc<Place>,
     /// Whether the file of a copy can still be read. Whoever has this waits for nothing else here.
@@ -438,6 +440,7 @@ impl Commands {
             has_a_queue: Arc::new(AtomicBool::new(machine.has_a_queue().map_err(problem)?)),
             is_unmade: Arc::default(),
             missing: RwLock::new(missing),
+            had: AtomicU64::default(),
             place: Arc::clone(store.place()),
             known: Mutex::default(),
             clock,
@@ -523,6 +526,7 @@ impl Commands {
             has_a_queue: Arc::clone(&self.has_a_queue),
             is_unmade: Arc::clone(&self.is_unmade),
             missing: RwLock::default(),
+            had: AtomicU64::default(),
             place,
             known: Mutex::default(),
             words: Mutex::new(held(&self.words).clone()),
@@ -759,6 +763,12 @@ impl Commands {
 
     pub fn budget(&self) -> Arc<Budget> {
         self.latest().budget
+    }
+
+    /// The version of the budget here, or of the one that was here last when it is lost. An `offline.db` that was
+    /// made of it goes on, and what is asked there may name it.
+    pub(crate) fn last_version(&self) -> u64 {
+        self.budget().version.max(self.had.load(Ordering::Acquire))
     }
 
     fn latest(&self) -> Latest {

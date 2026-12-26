@@ -1178,6 +1178,40 @@ fn a_budget_that_only_kanz_cannot_read_is_lost() {
     }
 }
 
+/// R4, R22: `kanz.db` is written over while the `offline.db` made of it is served. Whoever saw the budget before can
+/// still name its version, and what was set aside is no reason to make the file again.
+#[test]
+fn the_version_of_a_budget_that_is_lost_is_still_known() {
+    let mut two = Two::new();
+    two.away();
+    let sets = json!({"category": "Groceries", "amount": 5, "idempotency_key": "set"});
+    two.makes("assign", sets);
+    let set = two.last_row().id;
+    two.makes("assign", json!({"category": "Fuel", "add": 2}));
+    two.there("assign", json!({"category": "Groceries", "amount": 900}));
+    two.bring();
+    two.start_again();
+    two.away();
+    assert_eq!(two.row(set).state, RowState::Conflict);
+    let version = two.here().confirmed().budget().version;
+
+    std::fs::write(&two.path, vec![0x55; 9_000]).unwrap();
+    assert!(two.here().confirmed().needs_a_budget().is_err());
+    assert!(!two.here().confirmed().has_a_budget());
+    assert!(!two.here().has_to_be_made_again().unwrap());
+    let adds = |based_on: u64| json!({"category": "Groceries", "add": 1, "based_on": based_on});
+    two.makes("assign", adds(version));
+    assert_eq!(two.assigned_here("Groceries"), 901_000);
+    assert_eq!((two.waits().queued, two.waits().conflicts), (2, 1));
+    let refused = two.refuses("assign", adds(version + 1));
+    assert_eq!(refused.code, Code::InvalidInput);
+    assert!(
+        refused.message.contains(&format!("version {version}.")),
+        "{refused}"
+    );
+    assert!(!two.here().has_to_be_made_again().unwrap());
+}
+
 /// R13, R31: the file still has the change that was refused, under the key that another one has by now. A retry
 /// of that one hears nothing of the first.
 #[test]

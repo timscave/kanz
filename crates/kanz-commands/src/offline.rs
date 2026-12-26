@@ -1,0 +1,492 @@
+//! A copy that works without its main server. What it changes then is queued and made on `offline.db`,
+//! which is `kanz.db` with all that waits made on it (R2, R20 to R22, R33 and R47 in
+//! `docs/architecture/sync.md`). `kanz-api` says which of the two is served.
+//!
+//! **What is in the file depends on `kanz.db`, on the queue and on the day, and on nothing else.** So it is
+//! the same whenever it is made again. Whatever else a change there needs has to be in the queue, and the
+//! budget adds what is due at one place only: before a change and after it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use kanz_core::{Change, Entity, Id, made};
+use kanz_ops::{Code, Plan, Problem, is_a_version, number_by_kind};
+use kanz_store::{
+    Given, Kept, Made, Numbered, Numbers, QueueRow, REAL_NUMBERS_END, Store, StoreError, Why, log,
+    step,
+};
+use rusqlite::Connection;
+use serde_json::Value;
+
+use crate::commands::{Caller, Way, Worked, Write, held, to_value};
+use crate::error::not_queued;
+use crate::numbers::{replace, temporary_numbers};
+use crate::queue::{as_json, is_of_the_machine, no_main_server, unreadable};
+use crate::{Answered, Commands, Envelope, Now, Operation, problem};
+
+/// What there is more of an `offline.db` than of the budget of this machine.
+///
+/// Whoever has its store may read `kanz.db` through [`Commands::in_kanz_db`], and never while it has the
+/// machine: the log has a change in the file before the memory, and takes the machine in between.
+pub(crate) struct Offline {
+    /// `kanz.db`, as the main server has it. The log goes on there, and what waits is sent from there.
+    pub(crate) confirmed: Arc<Commands>,
+    /// The version of `kanz.db` that this file was made from (R49).
+    made_from: u64,
+    /// The version it had before anything was made on it.
+    began: u64,
+    /// Something in the queue could not be made here, as on a full disk.
+    is_behind: AtomicBool,
+    /// The numbers that are given while the file is made. `queue.db` gets them before anybody sees one.
+    new: Mutex<Option<BTreeMap<String, Given>>>,
+}
+
+/// The number of a transaction, among those of a change.
+const TRANSACTION: Numbered = Numbered::Record(Entity::Transaction);
+
+/// Gives the records of a plan the numbers they had, and new ones where they had none (R20).
+pub(crate) fn number(plan: &mut Plan, had: &Given, next: Id) {
+    let mut next = next..;
+    number_by_kind(plan, |entity, place| {
+        let had = had.get(Numbered::Record(entity), place);
+        had.or_else(|| next.next()).unwrap_or(Id::MAX)
+    });
+}
+
+/// Has the store give the next change the numbers it had: its own, and those of the transactions of a
+/// balance, which nobody plans outside of it.
+pub(crate) fn keep(store: &mut Store, had: &Given) {
+    store.keep(Kept {
+        change: had.get(Numbered::Change, 0),
+        transactions: had.of(TRANSACTION).collect(),
+    });
+}
+
+/// Refuses what is about interest that only `offline.db` has, whether it would change it or not. The main
+/// server adds its own, and nothing that is sent there can point to this one (R33).
+pub(crate) fn is_final(
+    store: &Store,
+    operation: &Operation,
+    worked: &Worked,
+) -> Result<(), Problem> {
+    let sql = store.connection();
+    let changed = worked.changes.iter().filter_map(|change| match change {
+        Change::Transaction(delta) if delta.before.is_some() => Some(change.id()),
+        _ => None,
+    });
+    let named = temporary_numbers(operation, &worked.exact);
+    for id in named.into_iter().chain(changed) {
+        let is_from_here = id > REAL_NUMBERS_END;
+        let is_by_itself = || match id < Numbers::TEMPORARY.change {
+            true => log::added_by_itself(sql, id).map(|added| added.is_some()),
+            false => log::head(sql, id).map(|head| head.automatic),
+        };
+        if is_from_here && is_by_itself().map_err(problem)? {
+            return Err(Problem::refused(
+                "This interest is not final until the main server has added it.",
+            )
+            .next("Change it once this computer is up to date again."));
+        }
+    }
+    Ok(())
+}
+
+/// The numbers that are new in a change, and the next ones after it. A record that comes back has the one
+/// it had.
+fn new_numbers(store: &Store, had: &Given, worked: &Worked) -> Result<(Given, Numbers), Problem> {
+    let mut next = store.next_numbers().map_err(problem)?;
+    let mut new = Given::default();
+    let first = next.record;
+    for (entity, place, id) in made(&worked.changes) {
+        if id >= first {
+            new.give(Numbered::Record(entity), place, id);
+            next.record = next.record.max(id + 1);
+        }
+    }
+    let is_new = matches!(worked.way, Way::New(_));
+    if is_new && had.get(Numbered::Change, 0).is_none() {
+        new.give(Numbered::Change, 0, next.change);
+        next.change += 1;
+    }
+    next.version += worked.versions;
+    Ok((new, next))
+}
+
+impl Commands {
+    /// Whether it is an `offline.db`.
+    pub fn is_offline(&self) -> bool {
+        self.offline.is_some()
+    }
+
+    /// The budget as the main server has it: `kanz.db`, whichever is served.
+    pub fn confirmed(&self) -> &Self {
+        (self.offline.as_ref()).map_or(self, |offline| &offline.confirmed)
+    }
+
+    /// The same, to be served.
+    pub fn to_confirmed(self: &Arc<Self>) -> Arc<Self> {
+        Arc::clone((self.offline.as_ref()).map_or(self, |offline| &offline.confirmed))
+    }
+
+    /// Whether something waits that this `offline.db` does not have. It has to be made again.
+    pub fn is_behind(&self) -> bool {
+        (self.offline.as_ref()).is_some_and(|offline| offline.is_behind.load(Ordering::Acquire))
+    }
+
+    /// How many times the budget here changed, whoever made it.
+    pub(crate) fn how_many_changes(&self) -> u64 {
+        let version = self.budget().version;
+        match &self.offline {
+            Some(offline) => offline.made_from + (version - offline.began),
+            None => version,
+        }
+    }
+
+    /// Reads `kanz.db`, whichever file this is.
+    pub(crate) fn in_kanz_db<T>(
+        &self,
+        store: &Store,
+        read: impl FnOnce(&Connection) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
+        match &self.offline {
+            Some(offline) => offline.confirmed.reading(|reading| read(reading.sql)),
+            None => read(store.connection()),
+        }
+    }
+
+    /// Makes `offline.db` of the budget here and of all that waits, in its order (R2, R46). It is what is
+    /// served from then on, until [`Self::leave_offline`]. Nobody may have an older one.
+    pub fn go_offline(self: &Arc<Self>) -> Result<Self, Problem> {
+        self.needs_a_budget()?;
+        // The log writes nothing meanwhile, and nobody joins or leaves.
+        let store = held(&self.store);
+        let first = held(&self.machine).next_numbers().map_err(problem)?;
+        let copy = store.go_offline(first).map_err(problem)?;
+        let offline = Offline {
+            confirmed: Arc::clone(self),
+            made_from: store.budget().version,
+            began: copy.budget().version,
+            is_behind: AtomicBool::new(false),
+            new: Mutex::new(Some(BTreeMap::new())),
+        };
+        let made = self.with_offline(copy, offline);
+        match made.make_what_was_queued(&store) {
+            Ok(()) => Ok(made),
+            Err(problem) => {
+                made.leave_offline();
+                Err(problem)
+            }
+        }
+    }
+
+    fn make_what_was_queued(&self, confirmed: &Store) -> Result<(), Problem> {
+        let Some(offline) = &self.offline else {
+            return Ok(());
+        };
+        let mut store = held(&self.store);
+        let waiting = held(&self.machine).waiting().map_err(problem)?;
+        let mut here = BTreeSet::new();
+        for row in &waiting {
+            self.make_once_more(offline, &mut store, confirmed, row, &mut here)?;
+        }
+        let now = self.clock().now();
+        self.add_all_interest(&mut store, now, now.today)?;
+        let new = held(&offline.new).take().unwrap_or_default();
+        let next = store.next_numbers().map_err(problem)?;
+        held(&self.machine)
+            .give_to_a_file(offline.began, offline.made_from, &Vec::from_iter(new), next)
+            .map_err(problem)?;
+        step("offline.db is made");
+        Ok(())
+    }
+
+    /// Makes a change that waits on a new `offline.db`, with the numbers it had. It is compared and planned
+    /// again first, and one that does not fit any more is set aside, as before it is sent (R25). `here`
+    /// has the temporary numbers that are in the file.
+    fn make_once_more(
+        &self,
+        offline: &Offline,
+        store: &mut Store,
+        confirmed: &Store,
+        row: &QueueRow,
+        here: &mut BTreeSet<Id>,
+    ) -> Result<(), Problem> {
+        let set_aside = |why, refused: &Problem| {
+            let why_not = as_json(refused)?;
+            let machine = held(&self.machine);
+            machine.set_aside(row.id, why, &why_not).map_err(problem)
+        };
+        let Some((operation, input)) = self.asks(row, here)? else {
+            return set_aside(Why::Unreadable, &unreadable());
+        };
+        let now = Now {
+            at: row.made_at,
+            ..self.clock().now()
+        };
+        let made_then = Made {
+            at: Some(row.made_at),
+            on: row.made_on,
+        };
+        // Whoever made it saw the interest of the months until then (R33).
+        let day = row.made_on.min(now.today);
+        self.add_all_interest(store, now, day)?;
+        let write = Write {
+            request: row.request.clone(),
+            now,
+            had: self.given(offline, &row.key)?,
+            ..self.write_of(row, operation, made_then)
+        };
+        let mut why = Why::Refused;
+        let mut records = Vec::new();
+        let done = self.make_in(store, &write, input, |store, worked| {
+            let others = self.done_by_others(confirmed.connection(), row, operation, worked)?;
+            if !others.is_empty() {
+                why = Why::Changed;
+                return Err(problem(StoreError::Stale(others)));
+            }
+            records = made(&worked.changes);
+            let (new, next) = new_numbers(store, &write.had, worked)?;
+            self.give(offline, row.key.clone(), new, next)
+        });
+        match done {
+            Ok(answer) => {
+                here.extend(records.into_iter().map(|(_, _, id)| id));
+                here.extend(answer.change);
+                self.add_all_interest(store, now, day)
+            }
+            // Perhaps one before it did the same, and that one can still be refused. So it goes on
+            // waiting, and is looked at again before it is sent.
+            Err(refused) if refused.code == Code::NothingToDo => Ok(()),
+            Err(refused) if is_of_the_machine(&refused) => Err(refused),
+            Err(refused) => set_aside(why, &refused),
+        }
+    }
+
+    /// A write on `offline.db`: it is checked, queued, and made here before the next one is checked (R47).
+    #[expect(clippy::too_many_arguments, reason = "all of it is one write")]
+    pub(crate) fn write_offline(
+        &self,
+        offline: &Offline,
+        mut store: MutexGuard<'_, Store>,
+        operation: &Operation,
+        request: String,
+        envelope: Envelope,
+        input: Value,
+        caller: Caller,
+    ) -> Result<Answered, Problem> {
+        // Another machine sends its own to the main server.
+        if caller.who.is_a_device() {
+            return Err(no_main_server());
+        }
+        if self.is_behind() {
+            // What is made here has to be planned on everything before it (R47).
+            return Err(Problem::new(
+                Code::Busy,
+                "The budget on this computer does not have your last change yet, so nothing was changed.",
+            )
+            .next("Try again in a moment."));
+        }
+        is_a_version(envelope.based_on, store.budget().version)?;
+        let (dry_run, patch) = (envelope.dry_run, envelope.patch);
+        let now = self.clock().now();
+        self.keep_up(&mut store, now);
+        let made = self.made_here(&store, None)?;
+        let write = Write {
+            operation,
+            request,
+            key: self.key_of(&envelope),
+            envelope,
+            caller,
+            now: Now {
+                at: made.at.unwrap_or(now.at),
+                ..now
+            },
+            made,
+            is_counted: false,
+            names_it: true,
+            had: Given::default(),
+        };
+        let mut queued = None;
+        let done = self.make_in(&mut store, &write, input, |store, worked| {
+            let (new, next) = new_numbers(store, &write.had, worked)?;
+            // Others changed what this file does not have yet, so it is compared from there (R49).
+            let row = self.row_of(&write, worked, offline.made_from)?;
+            let row = held(&self.machine).queue_with(&row, &new, next);
+            queued = Some(row.map_err(not_queued)?);
+            self.has_a_queue.store(true, Ordering::Release);
+            Ok(())
+        });
+        match (done, queued) {
+            (Ok(answer), _) => {
+                if !dry_run {
+                    self.keep_up(&mut store, now);
+                    step("the change is in offline.db");
+                }
+                to_value(&answer).map(Answered::here)
+            }
+            // It is safe, and it is sent. Only the budget here does not show it.
+            (Err(_), Some(row)) => {
+                offline.is_behind.store(true, Ordering::Release);
+                self.is_queued_in(store.connection(), row, patch)
+            }
+            (Err(refused), None) => Err(refused),
+        }
+    }
+
+    /// Adds the interest that is due by now. Nobody waits for what is thrown away again, as on a full
+    /// disk: the next request tries it once more.
+    fn keep_up(&self, store: &mut Store, now: Now) {
+        if self.add_all_interest(store, now, now.today).is_err() {
+            *held(&self.looked) = None;
+        }
+    }
+
+    /// Gives the interest of a month its numbers, which are those it had when the file is made again (R20).
+    /// Answers with the moment that it is added at: the month began then.
+    pub(crate) fn number_interest(
+        &self,
+        offline: &Offline,
+        store: &mut Store,
+        loan: Id,
+        plan: &mut Plan,
+    ) -> Result<i64, Problem> {
+        let key = format!("interest/{loan}/{}", plan.month);
+        let had = self.given(offline, &key)?;
+        let is_made_again = held(&offline.new).is_some();
+        // A loan that was changed since can have the interest of one month a second time. And what is given
+        // while others look on is new, since History has its changes in the order of their numbers.
+        let is_taken = |change| match log::head(store.connection(), change) {
+            Ok(_) => Ok(true),
+            Err(StoreError::UnknownChange(_)) => Ok(!is_made_again),
+            Err(error) => Err(problem(error)),
+        };
+        let mut place = 0;
+        while let Some(change) = had.get(Numbered::Change, place)
+            && is_taken(change)?
+        {
+            place += 1;
+        }
+        let mut next = store.next_numbers().map_err(problem)?;
+        let mut new = Given::default();
+        let mut one_of = |what, next: &mut Id| {
+            had.get(what, place).unwrap_or_else(|| {
+                new.give(what, place, *next);
+                *next += 1;
+                *next - 1
+            })
+        };
+        let change = one_of(Numbered::Change, &mut next.change);
+        let transaction = one_of(TRANSACTION, &mut next.record);
+        next.version += 1;
+        self.give(offline, key, new, next)?;
+        number_by_kind(plan, |_, _| transaction);
+        store.keep(Kept {
+            change: Some(change),
+            transactions: Vec::new(),
+        });
+        let began = self.clock().moment(plan.month.first_day(), 0, 0);
+        let last = log::last_saved(store.connection()).map_err(problem)?;
+        Ok(began.max(last.unwrap_or(began)))
+    }
+
+    /// The numbers that something had on an `offline.db`, this one included.
+    fn given(&self, offline: &Offline, key: &str) -> Result<Given, Problem> {
+        let mut given = held(&self.machine).given(key).map_err(problem)?;
+        let new = held(&offline.new);
+        given.add((new.as_ref().and_then(|new| new.get(key).cloned())).unwrap_or_default());
+        Ok(given)
+    }
+
+    /// Notes numbers before anybody can see them. While the file is made nobody can, so that is done at
+    /// once for all of them.
+    fn give(
+        &self,
+        offline: &Offline,
+        key: String,
+        new: Given,
+        next: Numbers,
+    ) -> Result<(), Problem> {
+        if let Some(all) = &mut *held(&offline.new) {
+            all.entry(key).or_default().add(new);
+            return Ok(());
+        }
+        let machine = held(&self.machine);
+        machine.give(&[(key, new)], next).map_err(problem)
+    }
+
+    /// The numbers that `kanz.db` has for temporary ones, as far as the file here has them.
+    fn real_numbers(&self, temporary: BTreeSet<Id>) -> Result<BTreeMap<Id, Id>, Problem> {
+        let mut found = BTreeMap::new();
+        if temporary.is_empty() {
+            // Another program may hold up `queue.db`, and most inputs have none.
+            return Ok(found);
+        }
+        // What was saved since still has its temporary number here.
+        let until = (self.offline.as_ref()).map_or(u64::MAX, |offline| offline.made_from);
+        let machine = held(&self.machine);
+        for id in temporary {
+            let real = machine.real(id).map_err(problem)?;
+            found.extend(
+                real.filter(|real| real.since <= until)
+                    .map(|real| (id, real.number)),
+            );
+        }
+        Ok(found)
+    }
+
+    /// An input that somebody sends, with the numbers that the file here has: somebody may still have a
+    /// temporary one after the main server gave the record its own (R22).
+    pub(crate) fn in_numbers_here(
+        &self,
+        operation: &Operation,
+        input: Value,
+    ) -> Result<Value, Problem> {
+        let known = self.real_numbers(temporary_numbers(operation, &input))?;
+        if known.is_empty() {
+            return Ok(input);
+        }
+        Ok(replace(operation, input, &known).0)
+    }
+
+    /// What a row asks, with the numbers that the file here has (R21). `here` has the temporary ones that
+    /// it has. Nothing when this version of Kanz cannot read it, or when it is about something that has
+    /// no number here.
+    pub(crate) fn asks(
+        &self,
+        row: &QueueRow,
+        here: &BTreeSet<Id>,
+    ) -> Result<Option<(&'static Operation, Value)>, Problem> {
+        let Some((operation, input)) = crate::queue::asks(row) else {
+            return Ok(None);
+        };
+        let temporary = temporary_numbers(operation, &input);
+        let (here, others): (BTreeSet<_>, _) =
+            temporary.into_iter().partition(|id| here.contains(id));
+        let mut known = self.real_numbers(others)?;
+        known.extend(here.into_iter().map(|id| (id, id)));
+        let (input, left) = replace(operation, input, &known);
+        Ok(left.is_empty().then_some((operation, input)))
+    }
+
+    /// The version of the file here that a write is compared from, for one of any file of this history
+    /// (R22, R49). A budget that somebody saw offline is the one that it was made from, for all that was
+    /// not made on it.
+    pub(crate) fn version_here(&self, based_on: Option<u64>) -> Result<Option<u64>, Problem> {
+        let Some(version) = based_on else {
+            return Ok(None);
+        };
+        if (self.offline.as_ref()).is_some_and(|offline| version >= offline.began) {
+            return Ok(based_on);
+        }
+        let mut version = version;
+        if version >= Numbers::TEMPORARY.version {
+            let made_from = held(&self.machine).made_from(version).map_err(problem)?;
+            version = made_from.unwrap_or(version);
+        }
+        if let Some(offline) = &self.offline {
+            is_a_version(Some(version), offline.confirmed.budget().version)?;
+        }
+        Ok(Some(version))
+    }
+}

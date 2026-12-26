@@ -375,7 +375,7 @@ fn a_retry_gets_the_first_answer() {
         assert!(matches!(two.here().find(&asks), Ok(Some(Found::Queued(same))) if same == id));
         two.start_again();
     }
-    let queued = two.here().is_queued(id).unwrap().value;
+    let queued = two.here().is_queued(id, false).unwrap().value;
     assert_eq!(queued["queued"], json!(true));
     assert_eq!(
         (&queued["change"], &queued["undo"]),
@@ -439,7 +439,7 @@ fn a_change_that_an_older_file_lacks_is_waited_for() {
             panic!("the log has not brought it yet");
         };
         assert!(two.here().answer(id, false, false).unwrap().is_none());
-        let queued = two.here().is_queued(id).unwrap().value;
+        let queued = two.here().is_queued(id, false).unwrap().value;
         assert_eq!(
             (&queued["queued"], &queued["did"]),
             (&json!(true), &first["did"])

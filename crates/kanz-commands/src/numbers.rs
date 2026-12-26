@@ -260,25 +260,36 @@ pub fn renumber(
     input: &Value,
     real: &BTreeMap<Id, Id>,
 ) -> Result<Value, NoRealNumber> {
-    let mut input = input.clone();
-    let mut without = BTreeSet::new();
+    let mut real = real.clone();
+    real.retain(|_, real| Numbered::temporary(*real).is_none());
+    let (input, left) = replace(operation, input.clone(), &real);
+    if left.is_empty() {
+        Ok(input)
+    } else {
+        Err(NoRealNumber(left))
+    }
+}
+
+/// An input with the numbers that `known` has in the place of temporary ones, and the temporary ones that
+/// it does not have. Those stay as they are, and so does one of the wrong kind: the number of a change in
+/// the place of a record is about nothing.
+pub(crate) fn replace(
+    operation: &Operation,
+    mut input: Value,
+    known: &BTreeMap<Id, Id>,
+) -> (Value, BTreeSet<Id>) {
+    let mut left = BTreeSet::new();
     shape(operation).each(&mut input, &mut |what, id| {
         let Some(given_to) = Numbered::temporary(id) else {
             return id;
         };
-        // The number of a change in the place of a record is about nothing.
-        let known = real.get(&id).filter(|_| given_to == what);
-        match known.filter(|real| Numbered::temporary(**real).is_none()) {
-            Some(real) => *real,
+        match known.get(&id).filter(|_| given_to == what) {
+            Some(known) => *known,
             None => {
-                without.insert(id);
+                left.insert(id);
                 id
             }
         }
     });
-    if without.is_empty() {
-        Ok(input)
-    } else {
-        Err(NoRealNumber(without))
-    }
+    (input, left)
 }

@@ -3,10 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jiff::tz::TimeZone;
 use kanz_commands::{
-    ALL, Caller, Clock, Commands, Limits, NoRealNumber, Numbered, Operation, fields_with_numbers,
-    operation, renumber, temporary_numbers,
+    ALL, NoRealNumber, Numbered, Operation, fields_with_numbers, operation, renumber,
+    temporary_numbers,
 };
 use kanz_core::Id;
 use kanz_ops::Problem;
@@ -281,39 +280,4 @@ fn what_has_no_real_number_is_said() {
         "The main server does not know what this is about: the number 5000000000003 was given here \
          and has no real one yet."
     );
-}
-
-/// R20: what is made from then on has temporary numbers, and so has the budget before.
-#[test]
-fn a_budget_goes_on_with_temporary_numbers() {
-    let folder = tempfile::tempdir().unwrap();
-    let clock = Clock::fixed(TimeZone::UTC, 0);
-    let path = folder.path().join("offline.db");
-    let commands = Commands::open(&path, clock, Limits::default()).unwrap();
-    let call = |name, input| commands.call(name, input, Caller::OWNER).unwrap();
-    let account = json!({"name": "Current", "balance": 100});
-    call(
-        "start_budget",
-        json!({"currency": "MAD", "account": account}),
-    );
-    let real = commands.budget().version;
-
-    let first = Numbers::TEMPORARY;
-    commands.number_from(first);
-    assert_eq!(commands.start().unwrap().version, first.version);
-    // Whoever had the version of the main server starts again. Nobody else has missed anything.
-    assert!(commands.missed(real).unwrap().is_none());
-    assert_eq!(commands.missed(first.version).unwrap().unwrap().len(), 0);
-
-    let made = call(
-        "add_transaction",
-        json!({"amount": 5, "account": "Current"}),
-    );
-    assert_eq!(made["record"], first.record);
-    assert_eq!(made["change"], first.change);
-    assert_eq!(made["version"], first.version + 1);
-    let missed = commands.missed(first.version).unwrap().unwrap();
-    assert_eq!(missed.len(), 1);
-    assert!(commands.missed(real).unwrap().is_none());
-    assert!(commands.check().unwrap().is_empty());
 }

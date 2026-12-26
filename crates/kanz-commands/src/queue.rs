@@ -2,17 +2,23 @@
 //! the log has brought it (R12 to R31 in `docs/architecture/sync.md`). `kanz-sync` sends it and says
 //! what came of that.
 
-use std::collections::BTreeMap;
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 
 use kanz_core::{Change, Date, Entity, Id};
-use kanz_ops::{Code, Door, Problem};
-use kanz_store::{Did, Made, QueueRow, Queued, RowState, Store, StoreError, Touch, Why, log};
+use kanz_ops::{Code, Door, Problem, is_a_version};
+use kanz_store::{
+    ChangeHead, Did, Given, Made, QueueRow, Queued, REAL_NUMBERS_END, RowState, Store, StoreError,
+    Touch, Why, log,
+};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::commands::{
     Before, Caller, Role, Who, Worked, Write, first_answer, held, kept, request, to_value,
 };
+use crate::error::not_queued;
 use crate::registry::operation;
 use crate::{
     Answered, Commands, DATA_FORMAT, Envelope, LARGEST_BODY, Operation, WriteEffect, WriteResult,
@@ -101,14 +107,7 @@ fn touches(operation: &Operation, exact: &Value, changes: &[Change]) -> Vec<Touc
         given("amount") || given("like")
     };
     let touch = |change: &Change| {
-        let is_new = match change {
-            Change::Account(delta) => delta.before.is_none(),
-            Change::Group(delta) => delta.before.is_none(),
-            Change::Category(delta) => delta.before.is_none(),
-            Change::Transaction(delta) => delta.before.is_none(),
-            _ => false,
-        };
-        let adds = is_new || (change.entity() == Entity::Assignment && !sets);
+        let adds = change.makes_a_record() || (change.entity() == Entity::Assignment && !sets);
         Touch::of(change, !adds)
     };
     changes.iter().map(touch).collect()
@@ -143,7 +142,7 @@ fn body(mut input: Value, key: &str, reason: Option<&str>, based_on: u64, made: 
     input
 }
 
-fn no_main_server() -> Problem {
+pub(crate) fn no_main_server() -> Problem {
     Problem::new(
         Code::Replaced,
         "This computer is not the main server, so nothing was changed.",
@@ -159,12 +158,12 @@ fn is_gone() -> Problem {
 }
 
 /// A row that this version of Kanz cannot send as it is.
-fn unreadable() -> Problem {
+pub(crate) fn unreadable() -> Problem {
     Problem::refused("This change cannot be sent as it is.")
         .next("Make it again on the budget as it is now.")
 }
 
-fn as_json(problem: &Problem) -> Result<String, Problem> {
+pub(crate) fn as_json(problem: &Problem) -> Result<String, Problem> {
     Ok(to_value(problem)?.to_string())
 }
 
@@ -176,8 +175,9 @@ pub fn is_of_the_machine(problem: &Problem) -> bool {
     )
 }
 
-/// What a row asks, when this version of Kanz can read it.
-fn asks(row: &QueueRow) -> Option<(&'static Operation, Value)> {
+/// What a row asks, when this version of Kanz can read it. It has the numbers of the file that it was made
+/// on: see [`Commands::asks`].
+pub(crate) fn asks(row: &QueueRow) -> Option<(&'static Operation, Value)> {
     let input = serde_json::from_str(row.input.as_deref()?).ok()?;
     let operation = operation(&row.operation).filter(|one| one.writes())?;
     (row.format == DATA_FORMAT).then_some((operation, input))
@@ -215,7 +215,7 @@ impl Commands {
     /// compared while nobody can join or leave: what is made for one main server never goes to another.
     pub fn queue(&self, asked: &Asked, main: Option<&Main>) -> Result<Option<Found>, Problem> {
         let mut input = asked.input.clone();
-        let envelope = Envelope::take(&mut input)?;
+        let mut envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, asked.caller.who)?;
         let request = request(asked.operation.name(), &input);
         let store = self.store_for(asked.caller.who)?;
@@ -229,8 +229,10 @@ impl Commands {
             return Ok(None);
         }
         self.is_for_this(&asked.history)?;
+        let input = self.in_numbers_here(asked.operation, input)?;
+        envelope.based_on = self.version_here(envelope.based_on)?;
         let version = store.budget().version;
-        kanz_ops::is_a_version(envelope.based_on, version)?;
+        is_a_version(envelope.based_on, version)?;
         let key = self.key_of(&envelope);
         let write = Write {
             operation: asked.operation,
@@ -242,36 +244,48 @@ impl Commands {
             made: self.made_here(&store, main.map(|main| main.day))?,
             is_counted: false,
             names_it: true,
+            had: Given::default(),
         };
         let worked = self.work_out(&store, version, &write, input)?;
-        let Write { key, made, .. } = &write;
+        let row = self.row_of(&write, &worked, version)?;
+        let id = held(&self.machine).queue(&row).map_err(not_queued)?;
+        self.has_a_queue.store(true, Ordering::Release);
+        Ok(Some(Found::Queued(id)))
+    }
+
+    /// What the queue keeps of a write. `based_on` is the version of `kanz.db` that others are compared
+    /// from. One that is larger than the main server takes is refused.
+    pub(crate) fn row_of(
+        &self,
+        write: &Write<'_>,
+        worked: &Worked,
+        based_on: u64,
+    ) -> Result<Queued, Problem> {
         let row = Queued {
-            key: key.clone().unwrap_or_default(),
+            key: write.key.clone().unwrap_or_default(),
             format: DATA_FORMAT,
-            operation: asked.operation.name().to_owned(),
+            operation: write.operation.name().to_owned(),
             input: worked.exact.to_string(),
             request: write.request.clone(),
             reason: write.envelope.reason.clone(),
-            made_at: made.at.unwrap_or(write.now.at),
-            made_on: made.on,
-            door: asked.caller.door.word().to_owned(),
-            connection: asked.caller.who.connection(),
-            did: did(asked.operation, &worked, version)?,
+            made_at: write.made.at.unwrap_or(write.now.at),
+            made_on: write.made.on,
+            door: write.caller.door.word().to_owned(),
+            connection: write.caller.who.connection(),
+            did: did(write.operation, worked, based_on)?,
         };
         // One that never gets there would hold up every other one. It is measured with the longest numbers,
         // since the version and the moment are those of the day when it is sent.
         let longest = Made {
             at: Some(i64::MIN),
-            on: made.on,
+            on: write.made.on,
         };
         let reason = row.reason.as_deref();
-        let sent = body(worked.exact, &row.key, reason, u64::MAX, longest);
+        let sent = body(worked.exact.clone(), &row.key, reason, u64::MAX, longest);
         if sent.to_string().len() > LARGEST_BODY {
             return Err(too_large());
         }
-        let id = held(&self.machine).queue(&row).map_err(problem)?;
-        self.has_a_queue.store(true, Ordering::Release);
-        Ok(Some(Found::Queued(id)))
+        Ok(row)
     }
 
     /// Whether what hello said is still of the main server of this machine. Whoever asks has the budget,
@@ -284,7 +298,7 @@ impl Commands {
 
     /// When a change is made on this copy (R19). It was not made before the last version that is here,
     /// so a clock that says so is wrong.
-    fn made_here(&self, store: &Store, main: Option<ThatDay>) -> Result<Made, Problem> {
+    pub(crate) fn made_here(&self, store: &Store, main: Option<ThatDay>) -> Result<Made, Problem> {
         let now = self.clock().now();
         let last = log::last_saved(store.connection()).map_err(problem)?;
         let made = match last.filter(|last| *last > now.at) {
@@ -343,7 +357,8 @@ impl Commands {
             return Ok(Next::Over);
         }
         let version = store.budget().version;
-        let Some((operation, input)) = asks(&row) else {
+        // R21: what was made on an `offline.db` is sent with the numbers that it has by now.
+        let Some((operation, input)) = self.asks(&row, &BTreeSet::new())? else {
             let why = as_json(&unreadable())?;
             machine()
                 .set_aside(id, Why::Unreadable, &why)
@@ -372,15 +387,17 @@ impl Commands {
         })))
     }
 
-    /// Whether the budget has the change of a row. Then the row is over (R14).
+    /// Whether `kanz.db` has the change of a row. Then the row is over (R14).
     fn is_here(&self, store: &Store, row: &QueueRow) -> Result<bool, Problem> {
-        let done = log::by_key(store.connection(), &row.key).map_err(problem)?;
-        let Some(done) = done else { return Ok(false) };
         let at = self.clock().now().at;
-        held(&self.machine)
-            .is_over(store.connection(), &row.key, done.version, at)
-            .map_err(problem)?;
-        Ok(true)
+        self.in_kanz_db(store, |sql| {
+            let done = log::by_key(sql, &row.key).map_err(problem)?;
+            let Some(done) = done else { return Ok(false) };
+            held(&self.machine)
+                .is_over(sql, &row.key, done.version, at)
+                .map_err(problem)?;
+            Ok(true)
+        })
     }
 
     /// Works a new change out again on the budget as it is now, for a caller who waits. A refusal is for
@@ -394,7 +411,9 @@ impl Commands {
         exact: Value,
     ) -> Result<(), Problem> {
         let mut input = asked.input.clone();
-        let envelope = Envelope::take(&mut input)?;
+        let mut envelope = Envelope::take(&mut input)?;
+        let input = self.in_numbers_here(asked.operation, input)?;
+        envelope.based_on = self.version_here(envelope.based_on)?;
         let write = Write {
             operation: asked.operation,
             request: row.request.clone(),
@@ -405,6 +424,7 @@ impl Commands {
             made,
             is_counted: true,
             names_it: !input["change"].is_null(),
+            had: Given::default(),
         };
         let version = store.budget().version;
         let worked = match self.work_out(store, version, &write, exact) {
@@ -457,7 +477,12 @@ impl Commands {
 
     /// The write of a row, for a caller who does not wait any more. Nobody has a limit now: it was held
     /// to one when it was made (R34).
-    fn write_of<'a>(&self, row: &QueueRow, operation: &'a Operation, made: Made) -> Write<'a> {
+    pub(crate) fn write_of<'a>(
+        &self,
+        row: &QueueRow,
+        operation: &'a Operation,
+        made: Made,
+    ) -> Write<'a> {
         let door = Door::read(&row.door).unwrap_or(Door::Api);
         Write {
             operation,
@@ -479,6 +504,7 @@ impl Commands {
             made,
             is_counted: false,
             names_it: true,
+            had: Given::default(),
         }
     }
 
@@ -494,7 +520,6 @@ impl Commands {
     ) -> Result<bool, Problem> {
         let machine = || held(&self.machine);
         let version = store.budget().version;
-        let account = worked_out_from(operation, &input);
         let write = self.write_of(row, operation, made);
         let worked = match self.work_out(store, version, &write, input) {
             Ok(worked) => worked,
@@ -512,13 +537,49 @@ impl Commands {
                 return Ok(false);
             }
         };
-        // R24: what it replaced when it was made, and what it would replace now.
+        let others = self.done_by_others(store.connection(), row, operation, &worked)?;
+        if others.is_empty() {
+            return Ok(true);
+        }
+        let why = as_json(&problem(StoreError::Stale(others)))?;
+        machine()
+            .set_aside(row.id, Why::Changed, &why)
+            .map_err(problem)?;
+        Ok(false)
+    }
+
+    /// What others did, since the version a change was made from, to what it rests on (R25): to what it
+    /// replaced when it was made, and to what it would replace now (R24). `sql` is `kanz.db`.
+    pub(crate) fn done_by_others(
+        &self,
+        sql: &Connection,
+        row: &QueueRow,
+        operation: &Operation,
+        worked: &Worked,
+    ) -> Result<Vec<ChangeHead>, Problem> {
+        let failed = Cell::new(None);
+        // Nobody there can have changed what `kanz.db` does not have.
+        let known = |id| {
+            let real = held(&self.machine).real(id);
+            real.map_err(|error| failed.set(Some(error)))
+                .ok()
+                .flatten()
+                .map(|real| real.number)
+        };
         let now = touches(operation, &worked.exact, &worked.changes);
         let rests_on: BTreeMap<_, _> = (row.did.touches.iter().chain(&now))
             .filter(|touch| touch.replaces)
+            .filter_map(|touch| touch.in_another(known))
             .map(|touch| ((touch.entity, touch.record), ()))
             .collect();
-        let sql = store.connection();
+        let account = worked_out_from(operation, &worked.exact);
+        let account = account.and_then(|id| match id > REAL_NUMBERS_END {
+            true => known(id),
+            false => Some(id),
+        });
+        if let Some(error) = failed.take() {
+            return Err(problem(error));
+        }
         let since = row.did.based_on;
         let mut later = Vec::new();
         for &(entity, record) in rests_on.keys() {
@@ -530,22 +591,14 @@ impl Commands {
         let mut of_others = Vec::new();
         for one in later {
             let is_own = match &one.key {
-                Some(key) => machine().sent_itself(key).map_err(problem)?,
+                Some(key) => held(&self.machine).sent_itself(key).map_err(problem)?,
                 None => false,
             };
             if !is_own {
                 of_others.push(one.change);
             }
         }
-        if of_others.is_empty() {
-            return Ok(true);
-        }
-        let of_others = log::newest_first(sql, of_others).map_err(problem)?;
-        let why = as_json(&problem(StoreError::Stale(of_others)))?;
-        machine()
-            .set_aside(row.id, Why::Changed, &why)
-            .map_err(problem)?;
-        Ok(false)
+        log::newest_first(sql, of_others).map_err(problem)
     }
 
     /// Whether the queue has a row with this number, whatever became of it.
@@ -611,7 +664,11 @@ impl Commands {
         }
         // Somebody put an older file here. The log brings the change again, unless a backup took it away
         // there too, and only a copy that has everything can tell the one from the other.
-        let is_behind = row.version > Some(store.budget().version);
+        let version = match self.is_offline() {
+            true => self.confirmed().budget().version,
+            false => store.budget().version,
+        };
+        let is_behind = row.version > Some(version);
         if is_behind && !has_all && self.role() == Role::Copy {
             return Ok(Before::Waits(row.id));
         }
@@ -642,36 +699,63 @@ impl Commands {
 
     /// The answer to a write that is in the queue and that nobody waits for: it is safe here, and the
     /// main server gets it (R13).
-    pub fn is_queued(&self, id: Id) -> Result<Answered, Problem> {
+    pub fn is_queued(&self, id: Id, patch: bool) -> Result<Answered, Problem> {
+        self.reading(|reading| self.is_queued_in(reading.sql, id, patch))
+    }
+
+    /// The same for somebody who has the budget. On `offline.db` it is the first answer, with the numbers
+    /// that the change has there. It has none where it is in no budget.
+    pub(crate) fn is_queued_in(
+        &self,
+        budget: &Connection,
+        id: Id,
+        patch: bool,
+    ) -> Result<Answered, Problem> {
         let row = held(&self.machine).queued(id).map_err(problem)?;
         let row = row.ok_or_else(is_gone)?;
         let unreadable = |_| Problem::new(Code::Internal, "The first result cannot be read.");
-        let effect: kanz_ops::Effect = serde_json::from_str(&row.did.effect).map_err(unreadable)?;
-        let leaves = effect.leaves();
-        let mut effect = WriteEffect::from(effect);
-        // What it adds has a number that this machine guessed. By the time the main server has the change
-        // that may be the number of something else.
-        for (entity, all) in [
-            (Entity::Account, &mut effect.accounts),
-            (Entity::Category, &mut effect.categories),
-        ] {
-            for one in all {
-                if one.id.is_some_and(|id| is_guessed(&row, entity, id)) {
-                    one.id = None;
+        let first = match self.is_offline() {
+            true => first_answer(budget, &row.key, None, patch)?,
+            false => None,
+        };
+        let answer = match first {
+            Some(mut first) => {
+                add_the_notes(&mut first.effect.notes, &row.did.effect);
+                WriteResult {
+                    queued: true,
+                    ..first
                 }
             }
-        }
-        let answer = WriteResult {
-            did: row.did.did,
-            leaves,
-            effect,
-            undo: None,
-            change: None,
-            version: self.budget().version,
-            dry_run: false,
-            queued: true,
-            record: None,
-            patch: None,
+            None => {
+                let effect: kanz_ops::Effect =
+                    serde_json::from_str(&row.did.effect).map_err(unreadable)?;
+                let leaves = effect.leaves();
+                let mut effect = WriteEffect::from(effect);
+                // What it adds has a number that this machine guessed. By the time the main server has the
+                // change that may be the number of something else.
+                for (entity, all) in [
+                    (Entity::Account, &mut effect.accounts),
+                    (Entity::Category, &mut effect.categories),
+                ] {
+                    for one in all {
+                        if one.id.is_some_and(|id| is_guessed(&row, entity, id)) {
+                            one.id = None;
+                        }
+                    }
+                }
+                WriteResult {
+                    did: row.did.did,
+                    leaves,
+                    effect,
+                    undo: None,
+                    change: None,
+                    version: self.budget().version,
+                    dry_run: false,
+                    queued: true,
+                    record: None,
+                    patch: None,
+                }
+            }
         };
         to_value(&answer).map(Answered::here)
     }
@@ -705,13 +789,14 @@ impl Commands {
         let waiting = held(&self.machine).waiting().map_err(problem)?;
         if !waiting.is_empty() {
             // The interest of the months that began since comes first, whatever waits (R32).
-            self.add_all_interest(store, self.clock().now())?;
+            let now = self.clock().now();
+            self.add_all_interest(store, now, now.today)?;
         }
         for row in waiting {
             if self.is_here(store, &row)? {
                 continue;
             }
-            let Some((operation, input)) = asks(&row) else {
+            let Some((operation, input)) = self.asks(&row, &BTreeSet::new())? else {
                 let why = as_json(&unreadable())?;
                 held(&self.machine)
                     .set_aside(row.id, Why::Unreadable, &why)
@@ -735,33 +820,22 @@ impl Commands {
             held(&self.machine).mark_sent(row.id).map_err(problem)?;
             let write = self.write_of(&row, operation, made);
             // It says that the row is over too.
-            self.make_in(store, &write, input)?;
+            self.make_in(store, &write, input, |_, _| Ok(()))?;
         }
         Ok(())
     }
 
-    /// The answer that a file has to the change of a row.
+    /// The answer that `kanz.db` has to the change of a row.
     fn in_the_budget(
         &self,
         store: &Store,
         row: &QueueRow,
         patch: bool,
     ) -> Result<Option<Kept>, Problem> {
-        let main = self.path().with_file_name(kanz_store::BUDGET_FILE);
-        if main != self.path() && main.exists() {
-            let sql = kanz_store::open_reader(&main).map_err(problem)?;
-            let answer = first_answer(&sql, &row.key, None, patch)?;
-            if let Some(value) = answer {
-                return Ok(Some(Kept {
-                    value,
-                    of_this_file: false,
-                }));
-            }
-        }
-        let answer = first_answer(store.connection(), &row.key, None, patch)?;
+        let answer = self.in_kanz_db(store, |sql| first_answer(sql, &row.key, None, patch))?;
         Ok(answer.map(|value| Kept {
             value,
-            of_this_file: true,
+            of_this_file: !self.is_offline(),
         }))
     }
 }

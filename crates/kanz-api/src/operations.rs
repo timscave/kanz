@@ -165,7 +165,7 @@ fn write(operation: &'static Operation) -> MethodRouter<State> {
             let answer = file.run(move |commands| {
                 let answered = match commands.answer(row, patch, has_all)? {
                     Some(answered) => answered,
-                    None => commands.is_queued(row)?,
+                    None => commands.is_queued(row, patch)?,
                 };
                 written(&answered, &history)
             });

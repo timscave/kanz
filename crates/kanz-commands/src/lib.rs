@@ -25,6 +25,7 @@ mod limits;
 mod log;
 mod made;
 mod numbers;
+mod offline;
 mod opener;
 pub mod queue;
 mod register;

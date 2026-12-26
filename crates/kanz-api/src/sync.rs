@@ -84,6 +84,10 @@ impl kanz_sync::Server for Host {
         self.file.is_offline()
     }
 
+    fn serves(&self, opened: &str) -> bool {
+        (self.file.now()).is_some_and(|file| file.opened == opened)
+    }
+
     fn clock(&self) -> &Clock {
         &self.clock
     }

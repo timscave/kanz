@@ -1228,7 +1228,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 | `stale` | It was answered with `stale` |
 | `fault` | It was answered with a 5xx other than 507 and `busy` |
 | `full` | The disk is full here, or the main server answered 507 |
-| `unable` | A file on this machine cannot be read or written, and the disk is not full. Or `kanz.db` came again less than 24 hours ago, and is lost once more. It says nothing about the main server, so it is not `silent` |
+| `unable` | A file on this machine cannot be read or written, and the disk is not full. Or `kanz.db` came again less than 24 hours ago, and is lost once more. It says nothing about the main server, so it is not `silent`. What failed on an `offline.db` that is not served any more does not count: another one was made |
 | `able` | This machine could not write, and now it can: a change was made on `offline.db` or that file was made, or the disk that was full has a megabyte again as hello is said |
 | `empty` | `kanz.db` has the version hello named and no row is `queued` or `sent`, while `offline.db` is served |
 | `done` | The same, while `kanz.db` is served |

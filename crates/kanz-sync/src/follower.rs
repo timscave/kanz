@@ -59,8 +59,8 @@ pub(crate) enum Order {
     Made,
     /// One is in the queue, and not in the `offline.db`.
     Lacks,
-    /// A request found something wrong with this machine.
-    Failed(Event),
+    /// A request found something wrong with this machine, while the file with this name was served.
+    Failed(Event, String),
     Connect(ConnectMainInput, oneshot::Sender<Result<Did, Problem>>),
     Disconnect(DisconnectMainInput, oneshot::Sender<Result<Did, Problem>>),
     /// A change of a copy.
@@ -604,8 +604,11 @@ impl<S: Server> Follower<S> {
                 self.raise(Event::Able).await;
             }
             Order::Lacks => (self.told, self.may_lack) = (None, true),
+            // Several can find at once that the file is damaged. It is made again for the first one, and what the
+            // others say is of a file that is gone.
+            Order::Failed(_, opened) if !self.server.serves(&opened) => {}
             // When it is the `offline.db`, that is made again before anybody hears of this.
-            Order::Failed(event) => self.raise(event).await,
+            Order::Failed(event, _) => self.raise(event).await,
             Order::Connect(input, answer) => {
                 let mut stopped = self.stopped.clone();
                 let answered = tokio::select! {
@@ -1315,6 +1318,10 @@ mod tests {
 
         fn is_offline(&self) -> bool {
             false
+        }
+
+        fn serves(&self, _: &str) -> bool {
+            true
         }
 
         fn clock(&self) -> &kanz_commands::Clock {

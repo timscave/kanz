@@ -97,7 +97,7 @@ fn made(
         if let Err(problem) = &answer
             && file.commands.is_offline()
         {
-            state.following().failed(problem);
+            state.following().failed(problem, &file.opened);
         }
         Ok(answer?)
     };
@@ -175,7 +175,7 @@ async fn make(state: &State, mut file: Taken, asked: Asked) -> Result<Response, 
         if let Err(problem) = &here
             && file.commands.is_offline()
         {
-            state.following().failed(problem);
+            state.following().failed(problem, &file.opened);
         }
         let found = match here? {
             Here::Done(answer) => return Ok(of(&file.opened, answer)),

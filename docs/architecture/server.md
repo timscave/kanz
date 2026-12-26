@@ -514,6 +514,11 @@ soon as something waits for the main server, and `kanz.db` otherwise (R2, R46 an
 | `show_what_waits` | The connection went, or a try came to nothing | The same, only when something waits that is not shown |
 | `come_back` | The queue is empty | A swap to `kanz.db`, unless something is queued by the time the writes are stopped. `offline.db` is removed |
 
+A request that finds something wrong while an `offline.db` is served tells the follower, with the name of the
+file that it had. When that one is damaged, another one is made before the state says anything. Several requests
+can find it at once. What the others say is of a file that is gone by then, and a person who was told to look at
+the disk for that would find nothing.
+
 One of these runs at a time, and each goes on when whoever asked for it is gone. `Commands` of an
 `offline.db` have those of `kanz.db` in them (`Commands::confirmed`). The log is written there and the queue is
 sent from there, whichever is served, so a page that shows `offline.db` hears nothing of what the main server

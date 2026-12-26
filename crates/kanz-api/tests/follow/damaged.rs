@@ -27,14 +27,17 @@ pub fn spoil(path: &Path) {
     file.write_all(&vec![SPOILT; length]).unwrap();
 }
 
-/// The same for all that a computer has of its budget: also what the log brought, and what SQLite has in its
-/// memory. It reads a file again when another program wrote to it.
-pub fn spoil_all(pc: &Pc) {
-    let another = Connection::open(pc.budget()).unwrap();
+/// The same for all that there is of one of the files of a computer: also what was written to it last, and what
+/// SQLite has in its memory. It reads a file again when another program wrote to it.
+pub fn spoil_all(pc: &Pc, name: &str) {
+    let another = Connection::open(pc.file(name)).unwrap();
     let writes = "CREATE TABLE another (one); DROP TABLE another";
     another.execute_batch(writes).unwrap();
-    for name in ["kanz.db", "kanz.db-wal"] {
-        spoil(&pc.file(name));
+    for name in [name.to_owned(), format!("{name}-wal")] {
+        let path = pc.file(&name);
+        if path.exists() {
+            spoil(&path);
+        }
     }
 }
 
@@ -301,7 +304,7 @@ fn a_change_that_is_sent_is_queued_while_the_budget_here_is_lost() {
             if is_revoked {
                 revoke_all(&main);
             }
-            spoil_all(&copy);
+            spoil_all(&copy, "kanz.db");
             first.join().unwrap()
         });
         let is_queued = |(status, answer): (u16, Value), add: i64| {

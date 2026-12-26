@@ -68,6 +68,9 @@ pub trait Server: Clone + Send + Sync + 'static {
     /// Whether an `offline.db` is served.
     fn is_offline(&self) -> bool;
 
+    /// Whether the file with this name is served now. Each one gets a name of its own as it is served (R50).
+    fn serves(&self, opened: &str) -> bool;
+
     /// The clock of the budget, also while none is served.
     fn clock(&self) -> &Clock;
 
@@ -153,11 +156,12 @@ impl<S: Server> Following<S> {
         let _ = self.orders.try_send(Order::Lacks);
     }
 
-    /// Something could not be read or written while an `offline.db` is served. A person has to hear of it, unless
-    /// it was that file, which is made again.
-    pub fn failed(&self, problem: &Problem) {
+    /// Something could not be read or written while the `offline.db` with this name was served. A person has to
+    /// hear of it, unless it was that file, which is made again.
+    pub fn failed(&self, problem: &Problem, opened: &str) {
         if is_of_the_machine(problem) {
-            let _ = self.orders.try_send(Order::Failed(of_here(problem)));
+            let failed = Order::Failed(of_here(problem), opened.to_owned());
+            let _ = self.orders.try_send(failed);
         }
     }
 

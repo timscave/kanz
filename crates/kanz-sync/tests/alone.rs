@@ -22,6 +22,10 @@ struct Here {
     /// Whether an `offline.db` finds no room. There is room for something small all the same.
     is_full: Arc<AtomicBool>,
     is_offline: Arc<AtomicBool>,
+    /// How many files were served before the one that is served now. That is its name here.
+    file: Arc<AtomicUsize>,
+    /// Whether that one is damaged.
+    is_damaged: Arc<AtomicBool>,
     /// Whether its files cannot be read.
     is_broken: Arc<AtomicBool>,
     /// How often one was to be made.
@@ -48,6 +52,8 @@ impl Here {
             commands: Arc::new(commands),
             is_full: Arc::new(AtomicBool::new(true)),
             is_offline: Arc::default(),
+            file: Arc::default(),
+            is_damaged: Arc::default(),
             is_broken: Arc::default(),
             tries: Arc::default(),
             told: Arc::default(),
@@ -98,6 +104,10 @@ impl Server for Here {
     }
 
     async fn show_what_waits(&self) -> Result<bool, Problem> {
+        if self.is_damaged.swap(false, Ordering::SeqCst) {
+            self.file.fetch_add(1, Ordering::SeqCst);
+            return Ok(true);
+        }
         match self.is_offline() || !self.commands.has_what_waits()? {
             true => Ok(false),
             false => self.go_offline().await,
@@ -110,6 +120,10 @@ impl Server for Here {
 
     fn is_offline(&self) -> bool {
         self.is_offline.load(Ordering::SeqCst)
+    }
+
+    fn serves(&self, opened: &str) -> bool {
+        self.file.load(Ordering::SeqCst).to_string() == opened
     }
 
     fn clock(&self) -> &Clock {
@@ -195,6 +209,31 @@ async fn a_change_that_was_made_ends_what_kept_this_computer_from_it() {
         assert!(begun.elapsed().as_secs() < 20, "{}", how().await);
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     }
+}
+
+/// Several requests find at the same moment that the `offline.db` is damaged. It is made again for the first of them,
+/// and nobody is told to look after a disk that is fine. What fails on the file that is there then is something else.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_gone_calls_for_nobody() {
+    let folder = tempfile::tempdir().unwrap();
+    let here = Here::new(folder.path());
+    here.is_offline.store(true, Ordering::SeqCst);
+    let (_stop, stopped) = watch::channel(false);
+    let following = Following::start(here.clone(), true, stopped);
+    // Whatever was said before it is heard before it.
+    let try_now = async || following.call(Ask::SyncNow, Value::Null).await.unwrap();
+    assert_eq!(try_now().await["state"], "offline");
+    here.is_damaged.store(true, Ordering::SeqCst);
+    let damaged = Problem::new(Code::Internal, "The budget file is damaged.");
+    for _ in 0..3 {
+        following.failed(&damaged, "0");
+    }
+    assert_eq!(try_now().await["state"], "offline");
+    assert_eq!(here.file.load(Ordering::SeqCst), 1);
+    assert_eq!(here.told(), ["offline "]);
+
+    following.failed(&damaged, "1");
+    assert_eq!(try_now().await["reason"], "unable");
 }
 
 /// R13: a write that comes with no row, since its first try had none when somebody looked. What is said of it is

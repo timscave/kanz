@@ -1,8 +1,10 @@
 //! A copy goes on while its main server is away. What is changed then is queued and made on an
 //! `offline.db`, and all of it is on the main server later (R1, R2, R12, R13, R20, R31, R46 to R51).
 
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::net::TcpStream;
+use std::sync::Barrier;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -566,6 +568,52 @@ fn a_file_that_is_damaged_while_it_is_served_is_made_again() {
     assert_eq!(assigned(&main), all);
 }
 
+/// Several look at the same moment, and all of them find that the file is damaged before another one is there. It is
+/// made again for the first one. The others say so of a file that is gone, and nobody is told to look after a disk
+/// that is fine: not for a moment, and not until somebody asks.
+#[test]
+fn several_who_find_a_damaged_file_call_for_nobody() {
+    let (main, copy, relay) = two();
+    goes_away(&copy, &relay);
+    queues(&copy, "POST", ASSIGN, &with_key(5, "before"));
+    let before = assigned(&copy);
+    let is_over = AtomicBool::new(false);
+    let seen = thread::scope(|scope| {
+        let states = scope.spawn(|| {
+            let mut states = BTreeSet::new();
+            while !is_over.load(Ordering::Relaxed) {
+                states.insert(copy.state());
+            }
+            states
+        });
+        // It takes two of them.
+        until("two find it at once", || {
+            let opened = copy.opened();
+            spoil_all(&copy, "offline.db");
+            let all = Barrier::new(8);
+            let look = || {
+                all.wait();
+                copy.ask("GET", "/v1/transactions?text=market", &Value::Null)
+                    .0
+            };
+            let told: Vec<_> = thread::scope(|scope| {
+                let all: Vec<_> = (0..8).map(|_| scope.spawn(look)).collect();
+                all.into_iter().map(|one| one.join().unwrap()).collect()
+            });
+            until("it is made again", || copy.opened() != opened);
+            told.iter().filter(|status| **status == 500).count() >= 2
+        });
+        // What was said before this is heard before this.
+        copy.sync_now();
+        is_over.store(true, Ordering::Relaxed);
+        states.join().unwrap()
+    });
+    assert_eq!(copy.state(), "offline");
+    assert_eq!(seen, BTreeSet::from(["offline".to_owned()]));
+    assert_eq!(assigned(&copy), before);
+    is_in_sync(&main, &copy, &relay);
+}
+
 /// R4: it is `kanz.db` that is damaged, under an `offline.db` that is whole. What is shown stays, and changes go on,
 /// with a key as well as without. A retry gets the answer that it had (R13). The budget comes again once the
 /// main server answers, and what waits is sent after that.
@@ -577,7 +625,7 @@ fn a_damaged_budget_under_an_offline_file_comes_again() {
     goes_away(&copy, &relay);
     let before = assigned(&copy);
     let queued = queues(&copy, "POST", ASSIGN, &with_key(5, "before"));
-    spoil_all(&copy);
+    spoil_all(&copy, "kanz.db");
     let add = json!({"category": "Groceries", "add": 2});
     queues(&copy, "POST", ASSIGN, &add);
     queues(&copy, "POST", ASSIGN, &with_key(3, "after"));

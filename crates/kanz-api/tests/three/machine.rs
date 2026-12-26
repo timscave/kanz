@@ -431,7 +431,13 @@ impl Machine {
             return;
         }
         let around = Computer::new(&self.net, &life);
-        let api = Api::within(Arc::new(commands), TOKEN.to_owned(), Arc::new(around));
+        // It makes an `offline.db` of what waits, and can set some of that aside.
+        let api = as_one(&life, || {
+            Api::within(Arc::new(commands), TOKEN.to_owned(), Arc::new(around))
+        });
+        if life.is_over() {
+            return;
+        }
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let (stop, stopped) = oneshot::channel();
         let serve = api.clone().serve(listener, async {

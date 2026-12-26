@@ -1254,6 +1254,9 @@ impl World {
         }
         self.counts_are_given()?;
         let main = self.main_in_the_end().await;
+        // Somebody looks at it. The interest of the months that a clock went on by comes with that, and nobody else
+        // may have asked for anything since.
+        self.machines[main].get("/v1/snapshot").await;
         // It makes what is kept at once. The others settle once they have all of it.
         while self.settles_the_next(main).await? {}
         for on in self.all() {

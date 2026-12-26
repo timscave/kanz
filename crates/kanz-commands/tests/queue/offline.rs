@@ -4,7 +4,7 @@
 use std::sync::{Arc, Barrier};
 
 use kanz_commands::conflicts::Reason;
-use kanz_commands::queue::Found;
+use kanz_commands::queue::{Found, Main, Next, answer_without_a_budget};
 use kanz_commands::{Caller, Commands, Door, Limit, Limits, Who};
 use kanz_core::{Id, Money};
 use kanz_ops::{Code, Problem};
@@ -12,7 +12,7 @@ use kanz_store::{Numbers, REAL_NUMBERS_END, RowState, can_be_read};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
-use crate::{NOW, Two, asked, log};
+use crate::{LAPTOP, NOW, Two, asked, log};
 
 /// Nothing can be saved on the `offline.db`, as on a full disk.
 const NO_ROOM: &str = "CREATE TRIGGER no_room BEFORE INSERT ON applications
@@ -449,6 +449,36 @@ impl Two {
     }
 }
 
+/// R12: no budget here can be opened, and the queue says what became of a change. When another main server is
+/// followed since, the queue left with the budget from before, and nothing here knows of the change.
+#[test]
+fn a_change_is_answered_without_a_budget() {
+    let (two, other) = (Two::new(), Two::new());
+    let id = two.queued(&two.asks("assign", json!({"category": "Groceries", "add": 5})));
+    let answer = |of: &Two| {
+        let failed = Problem::new(Code::Internal, "The budget cannot be opened.");
+        answer_without_a_budget(&of.path, id, 7, failed)
+    };
+    let queued = answer(&two).unwrap().value;
+    assert_eq!(
+        (&queued["queued"], &queued["change"]),
+        (&json!(true), &Value::Null)
+    );
+
+    let next = |of: &Two| answer(of).err().and_then(|refused| refused.next).unwrap();
+    assert_eq!(
+        next(&other),
+        "Your change may have gone with the budget that was here before. Look on its main server before you \
+         make it again."
+    );
+    let queue = Connection::open(two.path.with_file_name("queue.db")).unwrap();
+    queue.execute("UPDATE queue SET effect = 'x'", []).unwrap();
+    assert_eq!(
+        next(&two),
+        "Your change is kept on this computer. Look at the budget before you make it again."
+    );
+}
+
 /// R33: loans look right, and nothing in the queue is about interest that the main server does not have.
 #[test]
 fn interest_that_is_only_here_is_not_final() {
@@ -511,6 +541,124 @@ fn interest_that_is_only_here_is_not_final() {
     assert!(number(&added["id"]) <= REAL_NUMBERS_END);
     two.done("delete_transaction", json!({"transaction": added["id"]}));
     two.are_the_same();
+}
+
+/// What is on the car loan, in thousandths.
+fn owes(of: &Commands) -> i64 {
+    let budget = of.budget();
+    let loan = budget.loans().find(|loan| loan.rate > 0).unwrap();
+    budget.balance(loan.account).milli()
+}
+
+/// A loan that is reconciled on the first of January, with the interest that the copy shows.
+fn reconciled_on_the_first() -> (Two, Id) {
+    let mut two = Two::new();
+    two.here().clock().set("2027-01-01".parse().unwrap(), 9, 0);
+    two.away();
+    let owes = owes(two.here());
+    assert!(owes < self::owes(&two.there), "the interest is in it");
+    let balance = Money::from_milli(owes).to_string();
+    two.makes(
+        "reconcile",
+        json!({"account": "Car loan", "balance": balance}),
+    );
+    let id = two.last_row().id;
+    (two, id)
+}
+
+/// The main server, where it is still December.
+fn the_day_before(two: &Two) -> Main {
+    let mut main = two.main();
+    main.day.today = "2026-12-31".parse().unwrap();
+    main
+}
+
+/// R25, R32: the month begins at the copy first, as in another time zone. The main server adds the interest before the
+/// change, so it is no difference for the copy either.
+#[test]
+fn a_loan_reconciled_on_the_first_goes_to_a_main_server_that_is_a_day_behind() {
+    for is_paid_there in [false, true] {
+        let (mut two, id) = reconciled_on_the_first();
+        two.there.clock().set("2026-12-31".parse().unwrap(), 9, 0);
+        if is_paid_there {
+            let payment = json!({"loan": "Car loan", "amount": 50});
+            two.there("record_loan_payment", payment);
+            two.bring();
+        }
+        let version = two.here().confirmed().budget().version;
+        let next = two
+            .here()
+            .confirmed()
+            .next(id, None, Some(&the_day_before(&two)));
+        assert_eq!(two.here().confirmed().budget().version, version, "R5");
+        let row = two.row(id);
+        if is_paid_there {
+            assert!(matches!(next, Ok(Next::Over)));
+            assert_eq!(row.state, RowState::Conflict, "{:?}", row.problem);
+            continue;
+        }
+        let Ok(Next::Send(change)) = next else {
+            panic!("{:?}: {:?}", row.state, row.problem);
+        };
+        let device = Caller {
+            door: Door::Api,
+            who: Who::Device(LAPTOP),
+        };
+        (two.there)
+            .call(change.operation.name(), change.body, device)
+            .unwrap();
+        two.bring();
+        assert_eq!(two.row(id).state, RowState::Saved);
+        two.back();
+        two.are_the_same();
+        let new = log(&two.there, version);
+        let interest = new.iter().filter(|one| one.change.automatic);
+        assert_eq!(interest.count(), 1, "the interest is there once");
+    }
+}
+
+/// R26: the same for a change that somebody waits for, when the budget moved on. It is compared with the interest, and
+/// it is still made on the version that `kanz.db` has.
+#[test]
+fn a_new_change_on_the_first_is_checked_with_the_interest() {
+    let two = Two::new();
+    two.here().clock().set("2027-01-01".parse().unwrap(), 9, 0);
+    let balance = |of: i64| {
+        let balance = Money::from_milli(of).to_string();
+        json!({"account": "Car loan", "balance": balance})
+    };
+    let before = owes(&two.there);
+    let loan = two.asks("reconcile", balance(before));
+    let assign = two.asks("assign", json!({"category": "Groceries", "add": 1}));
+    let [loan_id, assign_id] = [&loan, &assign].map(|asked| two.queued(asked));
+    two.there("assign", json!({"category": "Fuel", "add": 1}));
+    two.bring();
+    let version = two.here().budget().version;
+    let main = the_day_before(&two);
+
+    let refused = two.here().next(loan_id, Some(&loan), Some(&main));
+    let refused = refused.err().map(|problem| problem.code);
+    assert_eq!(refused, Some(Code::Differs), "the interest");
+    let next = two.here().next(assign_id, Some(&assign), Some(&main));
+    let Ok(Next::Send(change)) = next else {
+        panic!("it is not sent");
+    };
+    assert_eq!(change.based_on, version);
+    assert_eq!(change.body["based_on"], json!(version));
+    assert_eq!(two.row(assign_id).did.based_on, version);
+    assert_eq!(two.here().budget().version, version, "R5");
+}
+
+/// The same when this machine is the main server by then, and its clock was put right.
+#[test]
+fn a_loan_reconciled_on_the_first_is_made_on_the_day_before() {
+    let (mut two, id) = reconciled_on_the_first();
+    two.back();
+    two.here().clock().set("2026-12-31".parse().unwrap(), 9, 0);
+    two.here().leave_main("Disconnected").unwrap();
+    let row = two.row(id);
+    assert_eq!(row.state, RowState::Saved, "{:?}", row.problem);
+    assert_eq!(two.here().check().unwrap(), Vec::<String>::new());
 }
 
 /// R2, R25, R30: when the file is made again, each change is compared with what others did since.

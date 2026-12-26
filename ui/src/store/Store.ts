@@ -90,6 +90,8 @@ export interface StoreNotice {
   readonly settles?: "mine" | "theirs";
 }
 
+type More = Partial<Pick<StoreNotice, "undo" | "settles">>;
+
 /** A choice that is on its way to the server. */
 export interface Settling {
   readonly conflict: number;
@@ -456,11 +458,7 @@ export class Store {
   }
 
   /** A notice about something that is no write. Undo does not take it back, unless it says how. */
-  #inform(
-    text: string,
-    refused: boolean,
-    more: Partial<Pick<StoreNotice, "undo" | "settles">> = {},
-  ) {
+  #inform(text: string, refused: boolean, more: More = {}) {
     this.#writes += 1;
     this.#notice = { id: this.#writes, text, refused, undo: undefined, ...more };
     this.#tell();
@@ -686,7 +684,8 @@ export class Store {
 
   /**
    * Keeps one of the two sides, as the list had them that was `seen`. Ends once the list is there as it
-   * is after that. On a copy it can take 10 seconds to keep mine, since the main server is waited for.
+   * is after that. The notice comes then and not before, so that its button and Ctrl Z work at once. On a
+   * copy it can take 10 seconds to keep mine, since the main server is waited for.
    */
   readonly settle = async (
     { conflict, choices }: Pick<Conflict, "conflict" | "choices">,
@@ -705,15 +704,16 @@ export class Store {
     const afterAll = keep === "theirs" && choices.includes("mine") ? after : undefined;
     const isUnsure = problem !== undefined && mayBeDone(problem);
     const hasLeft = isUnsure && (await this.#hasLeft(conflict, history));
+    let says: readonly [string, boolean, More] | undefined;
     if (this.#status.history !== history || (opened && historyOf(opened) !== history)) {
       // It says nothing about the budget that is here by now.
       if (this.#status.history === history) this.#sayReplaced(false);
     } else if (hasLeft) {
       this.#settled.add(conflict);
-      this.#inform(MAY_BE_KEPT[keep], true, { settles: keep, undo: afterAll });
+      says = [MAY_BE_KEPT[keep], true, { settles: keep, undo: afterAll }];
     } else if (problem) {
       this.#settled.delete(conflict);
-      this.#inform(told(problem), true, { settles: keep });
+      says = [told(problem), true, { settles: keep }];
     } else {
       const result = reply.result as Settled;
       this.#settled.add(conflict);
@@ -722,13 +722,14 @@ export class Store {
       // Without a number it is in no budget yet.
       const waits = result.queued && result.changes.length === 0;
       const text = waits ? inTheQueue(result.did) : result.did;
-      this.#inform(text, false, { settles: keep, undo });
+      says = [text, false, { settles: keep, undo }];
     }
     this.#heard(opened);
     await this.#looks.again(CONFLICTS);
     this.#settling = undefined;
     this.#cameBack();
-    this.#tell();
+    if (says && this.#status.history === history) this.#inform(...says);
+    else this.#tell();
   };
 
   /**

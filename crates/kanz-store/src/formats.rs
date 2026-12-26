@@ -2,14 +2,16 @@
 //! `docs/architecture/sync.md`). What a step from one format to the next does is not known here:
 //! `kanz-commands` has the steps.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use rusqlite::params;
 
+use crate::conflicts::take_out;
 use crate::machine::{beside, is_free};
 use crate::queue::Why;
 use crate::schema::{copy_before_format, open_reader};
-use crate::{Machine, Result};
+use crate::{Machine, Result, Uses};
 
 /// What a change asks, as one data format has it. It is private, so nothing prints it.
 #[derive(Clone, PartialEq, Eq)]
@@ -52,7 +54,8 @@ impl Machine {
     ///
     /// `bring` answers with nothing for an input that cannot be brought there. That change is set aside
     /// for a person and keeps its input as it is, for a version that can read it. That one looks at it
-    /// again also when it is in its own format: a version in between could not read it.
+    /// again also when it is in its own format: a version in between could not read it. What depends on it
+    /// waits for it (R29), and `uses` reads that from the inputs as they are by then.
     ///
     /// The file is copied first when there is something to do: see [`Self::keep_what_was_asked`].
     pub fn bring_to(
@@ -60,6 +63,7 @@ impl Machine {
         to: i64,
         told: Told<'_>,
         bring: impl Fn(&Asks) -> Option<Asks>,
+        uses: Uses<'_>,
     ) -> Result<()> {
         let mut all = Vec::new();
         self.with(|sql| {
@@ -99,8 +103,8 @@ impl Machine {
             return Ok(());
         }
         self.keep_what_was_asked(&all)?;
-        self.with(|sql| {
-            let whole = sql.unchecked_transaction()?;
+        self.at_once(|whole| {
+            let mut out = BTreeSet::new();
             for Row { id, becomes, .. } in &all {
                 if let Becomes::Asks(now) | Becomes::ReadableAgain(now) = becomes {
                     whole
@@ -114,14 +118,21 @@ impl Machine {
                     Becomes::ReadableAgain(_) => (Why::Refused, told.readable_again),
                     Becomes::Unreadable => (Why::Unreadable, told.unreadable),
                 };
+                let says = "SELECT 1 FROM queue WHERE id = ?1 AND state IN ('queued', 'sent')";
+                if whole.prepare_cached(says)?.exists([id])? {
+                    out.insert(*id);
+                }
+                // What it needs is found again below.
                 whole
                     .prepare_cached(
                         "UPDATE queue SET state = iif(state = 'dropped', state, 'conflict'),
-                             why = ?2, problem = ?3 WHERE id = ?1",
+                             why = ?2, problem = ?3, waits_for = '[]',
+                             until = coalesce(until, (SELECT max(position) FROM queue))
+                         WHERE id = ?1",
                     )?
                     .execute(params![id, why.word(), problem])?;
             }
-            Ok(whole.commit()?)
+            take_out(whole, &out, uses)
         })
     }
 

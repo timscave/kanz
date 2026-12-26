@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::Method;
-use kanz_commands::{Operation, new_device_token, token_hash};
+use kanz_commands::{Now, Operation, new_device_token, token_hash};
 use kanz_core::{Budget, Date, Id, Snapshot};
 use kanz_ops::Code;
 use kanz_store::{Logged, OFFLINE_FILE, offline_file, open_reader};
@@ -18,7 +18,7 @@ use tokio::time::{Instant, sleep};
 
 use crate::inputs::{Inputs, Seen};
 use crate::judge::{Ended, Why, shown_by};
-use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, named};
+use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, days, named};
 use crate::machine::{Answer, Knows, Machine, has};
 use crate::net::{NAMES, Net, address, damage, folder, write_effect};
 use crate::runs::How;
@@ -925,8 +925,21 @@ impl World {
             // Another file took the place of the one that said so.
             return Ok(());
         }
-        let ended = Ended::at_once(folder, asked.who, machine.clock.now(), asked);
-        match ended.and_then(|ended| ended.is_wrong(asked)) {
+        let now = machine.clock.now();
+        // R19: a copy whose clock is far from the one of its main server plans on the day of that one.
+        let heard = self.net.heard_days();
+        let heard = heard.iter().rfind(|(who, ..)| *who == asked.who);
+        let heard = heard.map(|(.., day)| *day);
+        let heard = heard.filter(|day| days(*day, now.today) > 2);
+        let mut wrong = None;
+        for today in std::iter::once(now.today).chain(heard) {
+            let ended = Ended::at_once(folder, asked.who, Now { today, ..now }, asked);
+            wrong = ended.and_then(|ended| ended.is_wrong(asked));
+            if wrong.is_none() {
+                break;
+            }
+        }
+        match wrong {
             None => Ok(()),
             Some(wrong) => {
                 let what = format!("{asked} {wrong}");

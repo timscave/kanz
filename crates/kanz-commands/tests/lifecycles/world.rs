@@ -8,7 +8,7 @@ use jiff::tz::TimeZone;
 use kanz_commands::{Caller, Clock, Commands, Door, Limits, Published, Who, token_hash};
 use kanz_core::{Budget, Date, Id, LoanKind, Snapshot};
 use kanz_ops::{Code, Problem};
-use kanz_store::Numbers;
+use kanz_store::{Follows, MainServer};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -31,7 +31,7 @@ pub const DEVICE: Caller = Caller {
 };
 
 pub struct World {
-    pub commands: Commands,
+    pub commands: Arc<Commands>,
     /// What was published and not applied to the page yet.
     heard: Arc<Mutex<Vec<Arc<Published>>>>,
     /// The budget of a client that started once and applied every patch since.
@@ -69,7 +69,24 @@ pub fn rolls() -> impl Strategy<Value = Rolls> {
 impl World {
     /// Nothing yet, on 5 January 2027.
     pub fn empty() -> Self {
-        Self::in_folder(tempfile::tempdir().unwrap())
+        let first = "2027-01-05".parse().unwrap();
+        Self::in_folder(tempfile::tempdir().unwrap(), first)
+    }
+
+    /// A copy of the budget of another one, which follows that one.
+    pub fn copy_of(main: &Self) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        kanz_store::copy_file(main.commands.path(), &folder.path().join("kanz.db")).unwrap();
+        let copy = Self::in_folder(folder, main.today());
+        let follows = Follows {
+            main: MainServer {
+                address: "http://100.64.0.10:4765".to_owned(),
+                token: "the token of the device".to_owned(),
+            },
+            last: copy.commands.holds().unwrap().last,
+        };
+        assert!(copy.commands.follow_main(&follows, 0, "Connected").unwrap());
+        copy
     }
 
     /// A budget that an earlier version of Kanz left, as SQL.
@@ -78,30 +95,38 @@ impl World {
         let file = rusqlite::Connection::open(folder.path().join("kanz.db")).unwrap();
         file.execute_batch(dump).unwrap();
         drop(file);
-        let world = Self::in_folder(folder);
+        let world = Self::in_folder(folder, "2027-01-05".parse().unwrap());
         world.sound();
         world
     }
 
-    fn in_folder(folder: tempfile::TempDir) -> Self {
+    fn in_folder(folder: tempfile::TempDir, today: Date) -> Self {
         let clock = Clock::fixed(TimeZone::UTC, 0);
-        clock.set("2027-01-05".parse().unwrap(), 9, 0);
+        clock.set(today, 9, 0);
         let path = folder.path().join("kanz.db");
         let commands = Commands::open(&path, clock, Limits::default()).unwrap();
         let hash = token_hash("laptop");
-        commands.add_device("Laptop", &hash).unwrap();
-        let heard = Arc::new(Mutex::new(Vec::new()));
-        let page = RefCell::new(Budget::from(commands.start().unwrap().snapshot));
-        let hears = Arc::clone(&heard);
-        commands.follow(move |one| hears.lock().unwrap().push(one));
-        Self {
-            commands,
-            heard,
-            page,
+        if commands.device(&hash).is_none() {
+            commands.add_device("Laptop", &hash).unwrap();
+        }
+        let mut world = Self {
+            commands: Arc::new(commands),
+            heard: Arc::default(),
+            page: RefCell::default(),
             told: RefCell::default(),
             balanced: RefCell::default(),
             folder,
-        }
+        };
+        world.follows();
+        world
+    }
+
+    /// A client starts with the budget that is served now, and follows it.
+    fn follows(&mut self) {
+        let hears = Arc::clone(&self.heard);
+        (self.commands).follow(move |one| hears.lock().unwrap().push(one));
+        (self.page).replace(Budget::from(self.commands.budget().snapshot()));
+        self.commands.new_day().unwrap();
     }
 
     /// A budget with 10 000.00 in a current account, some in cash, and four categories.
@@ -133,12 +158,44 @@ impl World {
         world
     }
 
-    /// From here on, what it makes has temporary numbers, and a client starts again.
-    pub fn away(&self) {
-        self.commands.number_from(Numbers::TEMPORARY);
-        self.page
-            .replace(Budget::from(self.commands.start().unwrap().snapshot));
+    /// The main server is away: what is made from here on is on an `offline.db`.
+    pub fn away(&mut self) {
+        // What the log brings from now on is not in the budget that is shown.
+        self.commands.follow(|_| {});
+        self.commands = Arc::new(self.commands.go_offline().unwrap());
+        self.follows();
         self.sound();
+    }
+
+    /// The main server is back, and nothing waits any more.
+    pub fn back(&mut self) {
+        let confirmed = self.commands.to_confirmed();
+        let offline = std::mem::replace(&mut self.commands, confirmed);
+        drop(Arc::into_inner(offline).unwrap().leave_offline());
+        self.follows();
+        self.sound();
+    }
+
+    /// The program ends without a word, and is started again.
+    pub fn starts_again(self) -> Self {
+        let Self {
+            commands,
+            told,
+            balanced,
+            folder,
+            ..
+        } = self;
+        let (today, was_away) = (commands.clock().now().today, commands.is_offline());
+        drop(commands);
+        let mut again = Self {
+            told,
+            balanced,
+            ..Self::in_folder(folder, today)
+        };
+        if was_away {
+            again.away();
+        }
+        again
     }
 
     pub fn today(&self) -> Date {

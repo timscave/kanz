@@ -112,7 +112,7 @@ the state. Settings shows both.
 | `disk_full`, here | The disk of this computer is full | Make room on it. No change can be made here until then. |
 | `disk_full`, there | The disk of the main server is full | Make room on the main server. What you change meanwhile is kept here. |
 | `revoked` | This computer has lost its access | Make a new file on the main server with `kanz devices add`, and connect again with it. What you change meanwhile is kept here. |
-| `unable` | This computer cannot write the budget | Look that the folder `<folder>` and all that is in it are yours, that you may write there, and that the disk works. Then sync now. What you change meanwhile is kept here. |
+| `unable` | This computer cannot write the budget | Look that the folder `<folder>` and all that is in it are yours, that you may write there, and that the disk works. Then sync now. |
 | `damaged` | What came from the main server does not add up | Run `kanz check` on the main server. Once the budget adds up there, sync now. What you change meanwhile is kept here. |
 
 - One of them is "1 change queued".
@@ -121,9 +121,9 @@ the state. Settings shows both.
 - "Sync now" is the button, `sync_now` and `kanz sync now`. After `damaged` Kanz goes on by itself only
   once the main server has something else, such as a restored backup. A repair that changes nothing else
   is not seen from here, so the sentence asks for it.
-- **Until [#119](https://github.com/timscave/kanz/issues/119)** a copy makes no change without its main
-  server, so its sentences have "You can look at the budget here meanwhile, and change nothing." in the
-  place of "What you change meanwhile is kept here.".
+- `unable` promises nothing about changes, since nobody knows which file cannot be written. Whoever makes one
+  hears whether it was kept. `disk_full` here and `unable` are over as soon as this computer can write again,
+  whether the main server answers or not: it is `offline` then.
 - Words of Settings alone: while `offline`, under `text`, "The main server does not answer. Go on as
   usual: what you change is kept here until it is back." and "Last synced today at 09:12." With a
   queue and "Needs attention", "3 changes queued." comes before `next`.
@@ -140,13 +140,13 @@ What is said of a change on a copy:
 
 | When | Where | What |
 |---|---|---|
-| It is in the queue, and the main server has not answered. It has no number yet | The notice in the app, without Undo, and the first line of the command | Queued until the main server answers: Assigned 25.00 to Groceries |
-| Undo was pressed in the app before it was known that the change is only queued | The notice | The change is still queued, so it cannot be taken back yet. Do it in History once the main server has answered. |
-| It is in the queue and was made on the budget here, so it has a number. From #119 on | The notice in the app, with Undo | The same as for any change: Assigned 25.00 to Groceries |
+| It is in the queue and was made on the budget here, so it has a number | The notice in the app, with Undo | The same as for any change: Assigned 25.00 to Groceries |
+| The same | The first line of the command. An assistant is told by `queued` | Queued until the main server answers: Assigned 25.00 to Groceries |
 | The same | Its line in History, and what a screen reader says after it | Queued. The main server has not confirmed it yet. The line shows the first word |
 | The same | Its band in History | Queued. It is saved on this computer. The main server has not confirmed it yet. |
-| The main server is not there. Until #119 | The refusal | The main server does not answer, so nothing was changed. Try again once it does. `kanz sync status` says how it is. |
-| The copy needs attention. Until #119 | The refusal | The disk of this computer is full, so nothing was changed. With the `next` of that reason |
+| It is in the queue and could not be put into the budget here, as on a full disk. It has no number yet | The notice in the app, without Undo, and the first line of the command | Queued until the main server answers: Assigned 25.00 to Groceries |
+| Undo was pressed in the app before it was known that the change is only queued | The notice | The change is still queued, so it cannot be taken back yet. Do it in History once the main server has answered. |
+| The connection comes and goes, so that the change never has its turn. `busy` | The refusal | The connection to the main server comes and goes, so nothing was changed. Try again in a moment. |
 | Kanz is told to stop before the change had its turn | The refusal | Kanz stops, so nothing was changed. Make the change again once it runs. |
 | The budget is already as the change would leave it, `nothing_to_do` | The refusal | The one it always was, such as: It is deleted already. |
 

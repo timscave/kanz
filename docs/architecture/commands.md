@@ -98,15 +98,36 @@ write at a time, and has the network.
 
 | Function | What it does |
 |---|---|
-| `find` | Looks for the key, in every state of the copy |
+| `find` | Looks for the key, in every state of the copy, also when it has no budget |
 | `queue` | Steps 1 to 7 on the budget of the copy, while it still follows the main server of that join (R54). The exact input goes into `queue.db` in the place of the commit. The limits of an assistant and of a script are looked at here, with what waits in the queue |
 | `next` | Looks whether the budget has the change by now, compares it, and marks it as sent. It gives what is sent |
-| `was_refused` | The row goes when somebody waits, and is set aside when nobody does |
-| `answer`, `is_queued` | What the caller gets, from the log or from the row |
+| `was_refused` | The row goes with its numbers when somebody waits, and is set aside when nobody does |
+| `answer`, `is_queued` | What the caller gets, from the log, from `offline.db` or from the row. A budget that cannot be read counts as one that does not have it (R12) |
 | `make_what_waits` | On a main server: makes what is left from when it was a copy |
 
 `Commands::accept` says that a row is over when the log brings its change. The rules are
 [R12 to R31](sync.md#the-rules).
+
+**`src/offline.rs` is a copy without its main server.** `go_offline` makes `offline.db` of the budget and of all
+that waits, and gives `Commands` for it that have those of `kanz.db` in them. They do everything the
+others do, and differ in this:
+
+- A write is worked out, queued, and made here, in this order and before the next one (R47). Once it is in the
+  queue, nothing that is wrong with the file is an error of it (R12): the answer is `queued` without a number,
+  and `is_behind` is true, since the file has to be made again. `write_here` answers nothing at all when that
+  was so before, and then nothing was done.
+- Each change that waits is made with the numbers it had, by the steps of any other write: compared, planned
+  and saved. `queue.db` notes new numbers before anybody can see them, and nothing else gets them from then on,
+  also when the change is only tried or cannot be saved (R20).
+- Interest is added before a change and after it, and nowhere else. So a file that is made again has it at the
+  same places. Whoever touches interest that is only here is refused (R33).
+- `in_kanz_db` reads the budget as the main server has it: for a key, for what others changed, and for whether
+  a row is over. Whoever holds the store of an `offline.db` may take the one of `kanz.db`, and never the other
+  way round. When that one is damaged, `was_in_kanz_db` looks for a key in the `offline.db`. A change with a
+  temporary version does not count there: it is in the queue, or it was refused since (R13).
+- A backup, `check_books` and the size of the file are of `kanz.db`. An export has what is shown.
+
+`leave_offline` closes the file, removes it, and gives back the others.
 
 ## By itself
 
@@ -126,7 +147,7 @@ with a main server. [`kanz-sync`](sync.md) says when. `src/sync.rs` defines the 
 they are not in History, so they have a list of their own, `SYNC`.
 
 A copy can be without its budget, or have one that is damaged. `Commands::open` gives it all the same, and
-what needs the budget is refused with `no_budget`.
+what needs the budget is refused with `no_budget`. A change that is in the queue needs none to be found.
 
 **Whether the file of a copy is still whole** is in `src/damage.rs`. `holds` looks there, and says of a
 damaged one that it is not here. The whole file is read only when it was written since the last time or
@@ -144,9 +165,9 @@ interest (`looked`). Another order has two threads wait for each other.
 ## Temporary numbers
 
 What is made while the main server is away has numbers from ranges of its own (R20 in
-[`sync.md`](sync.md)): `Commands::number_from` begins there. `renumber` puts the real numbers in an
-input, for every operation and every field, and refuses one that has no real number yet.
-`temporary_numbers` says which ones it needs.
+[`sync.md`](sync.md)). `renumber` puts the numbers that a file has for them in an input, for every
+operation and every field, and says which ones it has none for. `temporary_numbers` says which ones an
+input needs.
 
 Which fields hold a number is read from the schemas of the registry. A field of the type `Named` is
 the number of a record. For another field that takes a whole number of any size, `Numbered::in_field`

@@ -1,19 +1,22 @@
 //! What became of a change that was not made. Its row in `queue.db` says why, and nobody has to believe
 //! that: it is held against the budget as it was just then.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use jiff::tz::TimeZone;
 use kanz_commands::{Caller, Clock, Commands, Limits, Now};
 use kanz_core::{Change, Date, Entity, Id};
 use kanz_ops::{Code, Problem};
-use kanz_store::{Logged, LoggedRow, open_reader};
+use kanz_store::{
+    Logged, LoggedRow, Numbers, OFFLINE_FILE, REAL_NUMBERS_END, offline_file, open_reader,
+};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::already::instead;
-use crate::ledger::{Asked, record};
-use crate::machine::{Knows, log_of};
+use crate::ledger::{Asked, Made, Maker, record};
+use crate::machine::{Knows, has, log_of};
 use crate::net::folder;
 
 /// Why a change was not made.
@@ -24,7 +27,8 @@ pub enum Why {
     /// Somebody else changed what it replaces (R24).
     Changed,
     Refused,
-    /// The history that it was made for was replaced, so its numbers mean nothing any more (R44).
+    /// The history that it was made for was replaced, so its numbers mean nothing any more (R44). Or what it is
+    /// about was made by a change that is not going to be made, until #122.
     Unreadable,
 }
 
@@ -87,6 +91,16 @@ pub fn version_of(folder: &Path) -> u64 {
     read()
         .and_then(|version| u64::try_from(version).ok())
         .unwrap_or(0)
+}
+
+/// The budget file that a machine shows, and its last version. An `offline.db` is there only while it is shown.
+pub fn shown_by(folder: &Path) -> (&'static str, u64) {
+    let budget = folder.join("kanz.db");
+    let more = has(&offline_file(&budget)).map(|(_, more)| more);
+    match more {
+        Some(more) => (OFFLINE_FILE, more.version.unwrap_or(0)),
+        None => ("kanz.db", version_of(folder)),
+    }
 }
 
 /// Whether the budget in a folder has a version with this stamp.
@@ -152,6 +166,10 @@ pub struct Ended {
     /// Whether that one had another version than the one that the change was compared with, before it
     /// answered and after.
     is_at_another_version: bool,
+    /// The numbers in the budget for the temporary ones that it does not have.
+    numbers: BTreeMap<Id, Id>,
+    /// Whether it is about something that is in no budget and that nothing in the queue is going to make.
+    is_about_nothing: bool,
     budget: tempfile::TempDir,
 }
 
@@ -165,9 +183,69 @@ fn copied(from: &Path) -> tempfile::TempDir {
     folder
 }
 
+/// The numbers that a budget has for the temporary ones that are not in it. What each was given for is in
+/// `queue.db`: a row keeps its temporary numbers, also when the change before it was saved long ago. Which number
+/// that has by now is read from the log of the budget, and not from the pairs that the machine noted.
+fn numbers(budget: &Path, queue: &Connection) -> BTreeMap<Id, Id> {
+    let (Some((_, here)), Some(log)) = (has(budget), log_of(budget)) else {
+        return BTreeMap::new();
+    };
+    let made = Made::of(&log);
+    let says = "SELECT temporary, key, kind, place FROM numbers WHERE kind <> 'version'";
+    let mut given = queue.prepare(says).unwrap();
+    let given = given.query_map([], |row| {
+        let (kind, place): (String, i64) = (row.get(2)?, row.get(3)?);
+        let maker = Maker {
+            key: row.get(1)?,
+            // A change has no kind.
+            what: serde_json::from_value(json!(kind)).ok(),
+            place: usize::try_from(place).unwrap(),
+        };
+        Ok((row.get(0)?, maker))
+    });
+    let given = given.unwrap().map(Result::unwrap);
+    given
+        .filter(|(temporary, _)| !here.made.contains_key(temporary))
+        .filter_map(|(temporary, maker)| Some((temporary, made.number_of(&maker)?)))
+        .collect()
+}
+
+/// Gives every temporary number in a value the one that a budget has for it.
+fn with_the_numbers(value: &mut Value, numbers: &BTreeMap<Id, Id>) {
+    match value {
+        Value::Number(number) => {
+            let real = number.as_i64().and_then(|number| numbers.get(&number));
+            if let Some(real) = real {
+                *value = json!(real);
+            }
+        }
+        Value::Array(all) => all
+            .iter_mut()
+            .for_each(|one| with_the_numbers(one, numbers)),
+        Value::Object(fields) => fields
+            .values_mut()
+            .for_each(|one| with_the_numbers(one, numbers)),
+        _ => {}
+    }
+}
+
+/// The temporary numbers in a value.
+fn temporary(value: &Value) -> Vec<Id> {
+    match value {
+        Value::Number(number) => {
+            let number = number.as_i64().filter(|number| *number > REAL_NUMBERS_END);
+            number.into_iter().collect()
+        }
+        Value::Array(all) => all.iter().flat_map(temporary).collect(),
+        Value::Object(fields) => fields.values().flat_map(temporary).collect(),
+        _ => Vec::new(),
+    }
+}
+
 impl Ended {
-    /// The rows of a machine that ended since somebody looked, without their change being made.
-    pub fn new_ones(from: &Path, who: usize, known: &mut BTreeSet<End>) -> Vec<Self> {
+    /// The rows of a machine that ended since somebody looked, without their change being made. `file` is the
+    /// budget that they were compared with.
+    pub fn new_ones(from: &Path, file: &str, who: usize, known: &mut BTreeSet<End>) -> Vec<Self> {
         let sql = open_reader(&from.join("queue.db")).unwrap();
         let own = "SELECT key FROM queue WHERE state IN ('sent', 'saved')";
         let mut own = sql.prepare(own).unwrap();
@@ -181,10 +259,8 @@ impl Ended {
             let (based_on, touches): (i64, String) = (row.get(3)?, row.get(6)?);
             let why = Why::of(why.as_deref());
             let input = input.map_or(Value::Null, |text| serde_json::from_str(&text).unwrap());
-            let touches: Vec<Vec<Value>> = serde_json::from_str(&touches).unwrap();
-            let replaces = touches
-                .iter()
-                .filter(|one| one.last() == Some(&json!("replaces")));
+            let mut touches: Vec<Vec<Value>> = serde_json::from_str(&touches).unwrap();
+            touches.retain(|one| one.last() == Some(&json!("replaces")));
             let id: i64 = row.get(0)?;
             Ok((
                 id,
@@ -195,23 +271,46 @@ impl Ended {
                     based_on: u64::try_from(based_on).unwrap(),
                     made_on: row.get(4)?,
                     input,
-                    replaces: replaces.map(|one| named(one)).collect(),
+                    replaces: BTreeSet::new(),
                     own: own.clone(),
                     made_at: row.get(7)?,
                     there: None,
                     is_at_another_version: false,
+                    numbers: BTreeMap::new(),
+                    is_about_nothing: false,
                     budget: folder(),
                 },
+                touches,
             ))
         });
         let mut new = Vec::new();
-        for (id, one) in rows.unwrap().map(Result::unwrap) {
+        for (id, one, touches) in rows.unwrap().map(Result::unwrap) {
             if known.insert((one.key.clone(), id, one.why)) {
-                let budget = copied(&from.join("kanz.db"));
-                new.push(Self { budget, ..one });
+                let budget = copied(&from.join(file));
+                new.push(Self { budget, ..one }.in_its_numbers(touches, &sql));
             }
         }
         new
+    }
+
+    /// The same in the numbers of the budget that it was compared with.
+    fn in_its_numbers(mut self, touches: Vec<Vec<Value>>, queue: &Connection) -> Self {
+        let budget = self.budget.path().join("kanz.db");
+        self.numbers = numbers(&budget, queue);
+        with_the_numbers(&mut self.input, &self.numbers);
+        for touch in touches {
+            let mut touch = Value::Array(touch);
+            with_the_numbers(&mut touch, &self.numbers);
+            self.replaces.insert(named(touch.as_array().unwrap()));
+        }
+        let (_, here) = has(&budget).unwrap_or_default();
+        let is_made = "SELECT 1 FROM numbers n JOIN queue q ON q.key = n.key WHERE n.temporary = ?1
+             AND (q.state IN ('queued', 'sent') OR q.version IS NOT NULL)";
+        let is_made = |number: &Id| queue.prepare(is_made).unwrap().exists([number]).unwrap();
+        let mut left = temporary(&self.input);
+        left.retain(|number| !here.made.contains_key(number));
+        self.is_about_nothing = !left.iter().all(is_made);
+        self
     }
 
     /// What a main server said of a change that came to it when it had version `before`. Nothing when it has
@@ -246,14 +345,19 @@ impl Ended {
             made_at,
             there: Some(today),
             is_at_another_version: before != based_on,
+            numbers: BTreeMap::new(),
+            is_about_nothing: false,
             budget: copied(&from.join("kanz.db")),
         })
     }
 
-    /// What somebody was told at once: that there is nothing to do. Nothing when the budget cannot be read.
+    /// What somebody was told at once: that there is nothing to do in the budget that is shown. Nothing when that
+    /// cannot be read.
     pub fn at_once(from: &Path, who: usize, now: Now, asked: &Asked) -> Option<Self> {
         let budget = folder();
-        kanz_store::copy_file(&from.join("kanz.db"), &budget.path().join("kanz.db")).ok()?;
+        let to = budget.path().join("kanz.db");
+        kanz_store::copy_file(&from.join(shown_by(from).0), &to).ok()?;
+        let queue = open_reader(&from.join("queue.db")).ok()?;
         Some(Self {
             key: asked.full.clone(),
             who,
@@ -266,6 +370,8 @@ impl Ended {
             made_at: now.at,
             there: None,
             is_at_another_version: false,
+            numbers: numbers(&to, &queue),
+            is_about_nothing: false,
             budget,
         })
     }
@@ -287,13 +393,18 @@ impl Ended {
     /// What the change would do to that budget.
     fn would(&self, asked: &Asked) -> Result<Value, Problem> {
         let clock = Clock::fixed(TimeZone::UTC, self.made_at);
+        // The day it was where it was made, which can be of another month.
+        if let Ok(day) = self.made_on.parse() {
+            clock.set(day, 12, 0);
+        }
         let path = self.budget.path().join("kanz.db");
         let commands = Commands::open(&path, clock, Limits::default()).unwrap();
         // The exact input is gone when nothing was left to do.
         let mut input = match self.input.is_null() {
-            true => asked.body.clone(),
+            true => asked.input.clone(),
             false => self.input.clone(),
         };
+        with_the_numbers(&mut input, &self.numbers);
         let fields = input.as_object_mut().unwrap();
         for of_the_way in [
             "idempotency_key",
@@ -351,7 +462,7 @@ impl Ended {
             Why::NothingToDo => {
                 let month = self.made_on.get(..7).unwrap_or_default();
                 let sql = open_reader(&path).unwrap();
-                let has = match instead(asked, &sql, month) {
+                let has = match instead(asked, &self.numbers, &sql, month) {
                     Some(has) => has?,
                     // It is not known here, so the budget is asked once more.
                     None => self.would(asked).ok()?["did"].to_string(),
@@ -361,9 +472,11 @@ impl Ended {
             Why::Changed => {
                 let log = log_of(&path).unwrap();
                 // What the budget does by itself is in nobody's way, and neither is what this machine sent.
+                // Nobody else made what only an `offline.db` has.
                 let is_later = |one: &&Logged| {
                     let is_own = one.key.as_ref().is_some_and(|key| self.own.contains(key));
-                    one.version > self.based_on && !one.change.automatic && !is_own
+                    let is_there = one.version < Numbers::TEMPORARY.version;
+                    is_there && one.version > self.based_on && !one.change.automatic && !is_own
                 };
                 let mut rows = log.iter().filter(is_later).flat_map(|one| &one.rows);
                 // What it replaced when it was made, and what it would replace now (R24).
@@ -393,6 +506,7 @@ impl Ended {
                 let done = self.would(asked).ok()?;
                 Some(format!("was refused, and could be done: {}", done["did"]))
             }
+            Why::Unreadable if self.is_about_nothing => None,
             Why::Unreadable => Some("cannot be read".to_owned()),
         }
     }

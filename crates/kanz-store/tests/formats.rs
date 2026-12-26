@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use kanz_core::{Category, Change, Entity};
 use kanz_store::{
     Asks, Did, Follows, Last, MACHINE_FILE, Machine, MainServer, Queued, RowState, Told, Touch,
-    Why, copy_before_format, file_version, open_here,
+    Why, copy_before_format, file_version, open_here, open_reader,
 };
 use rusqlite::Connection;
 
@@ -34,6 +34,10 @@ impl Folder {
 
     fn open(&self) -> Machine {
         open_here(&self.file("kanz.db"), WHEN).unwrap().0
+    }
+
+    fn budget(&self) -> Connection {
+        open_reader(&self.file("kanz.db")).unwrap()
     }
 
     fn sql(&self) -> Connection {
@@ -145,7 +149,8 @@ fn every_change_that_has_its_input_is_brought_along() {
         .unwrap();
     add("m/dropped");
     machine.mark_sent(add("m/saved")).unwrap();
-    machine.is_over("m/saved", 850, 9).unwrap();
+    let budget = folder.budget();
+    machine.is_over(&budget, "m/saved", 850, 9).unwrap();
     queue(&machine, "m/now", 2, NEW);
     let follows = Follows {
         main: MainServer {
@@ -274,7 +279,8 @@ fn a_change_that_cannot_be_brought_along_is_kept_for_a_person() {
     assert_eq!(folder.rows(), after);
 
     // The log takes it out of the list when the main server had it all the same (R14).
-    machine.is_over("m/sent", 850, 9).unwrap();
+    let budget = folder.budget();
+    machine.is_over(&budget, "m/sent", 850, 9).unwrap();
     let row = machine.queued_as("m/sent").unwrap().unwrap();
     assert_eq!((row.state, row.version), (RowState::Dropped, Some(850)));
 }

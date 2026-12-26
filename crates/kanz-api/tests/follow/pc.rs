@@ -76,6 +76,23 @@ pub fn until(what: &str, mut is_so: impl FnMut() -> bool) -> Duration {
     begun.elapsed()
 }
 
+/// Everything the log of a budget has, as it is in the file.
+pub fn log_of(path: &Path) -> Vec<String> {
+    let sql = open_reader(path).unwrap();
+    let mut all: Vec<Logged> = Vec::new();
+    loop {
+        let after = all.last().map_or(0, |last| last.version);
+        let page = whole_after(&sql, after).unwrap();
+        if page.is_empty() {
+            break;
+        }
+        all.extend(page);
+    }
+    all.iter()
+        .map(|one| serde_json::to_string(one).unwrap())
+        .collect()
+}
+
 impl Pc {
     /// One with this data folder.
     pub fn on(folder: tempfile::TempDir) -> Self {
@@ -313,19 +330,7 @@ impl Pc {
 
     /// Everything its log has, as it is in the file.
     pub fn log(&self) -> Vec<String> {
-        let sql = open_reader(&self.budget()).unwrap();
-        let mut all: Vec<Logged> = Vec::new();
-        loop {
-            let after = all.last().map_or(0, |last| last.version);
-            let page = whole_after(&sql, after).unwrap();
-            if page.is_empty() {
-                break;
-            }
-            all.extend(page);
-        }
-        all.iter()
-            .map(|one| serde_json::to_string(one).unwrap())
-            .collect()
+        log_of(&self.budget())
     }
 
     /// That it adds up and has what another one has.

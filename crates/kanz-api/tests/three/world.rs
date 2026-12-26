@@ -9,7 +9,7 @@ use axum::http::Method;
 use kanz_commands::{Operation, new_device_token, token_hash};
 use kanz_core::{Budget, Date, Id, Snapshot};
 use kanz_ops::Code;
-use kanz_store::{Logged, open_reader};
+use kanz_store::{Logged, OFFLINE_FILE, offline_file, open_reader};
 use kanz_sync::states::{Reason, Side};
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -17,9 +17,9 @@ use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
 use crate::inputs::{Inputs, Seen};
-use crate::judge::Ended;
+use crate::judge::{Ended, Why, shown_by};
 use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, named};
-use crate::machine::{Answer, Knows, Machine};
+use crate::machine::{Answer, Knows, Machine, has};
 use crate::net::{NAMES, Net, address, damage, folder, write_effect};
 use crate::runs::How;
 use crate::steps::{
@@ -33,10 +33,6 @@ const LONGEST: Duration = Duration::from_secs(180);
 /// A retry is told that its key was used for another write. The change is in the log only, which has the
 /// request in the words of the main server, and not in those of the caller. Against R13.
 pub const LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER: bool = true;
-
-/// A change is on its way, or made, and its caller hears that Kanz could not do it: the budget that has the
-/// answer was damaged meanwhile, and no other one comes by itself.
-pub const LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ: bool = true;
 
 /// The budget of a machine as its owner sees it now.
 struct Screen {
@@ -295,8 +291,11 @@ impl World {
                 let what = format!("{asked} {wrong}, as {} has it", NAMES[one.who]);
                 return Err(Failure::of("what is not made is not to be made", what));
             }
-            self.net
-                .is_true(format!("a change is not made, {:?}", one.why));
+            self.net.is_true(match one.why {
+                // The others of these lost their numbers with their history.
+                Why::Unreadable => "a change is not made, nor what it is about".to_owned(),
+                why => format!("a change is not made, {why:?}"),
+            });
             self.ledger.judged.insert((one.key, one.why));
         }
         for alarm in self.net.alarms() {
@@ -613,12 +612,6 @@ impl World {
         {
             told = Told::Nothing;
         }
-        if LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ
-            && self.lost[asked.who] > 0
-            && matches!(&told, Told::Refused(Code::Internal, why) if why.contains("could not do it"))
-        {
-            told = Told::Nothing;
-        }
         if let Some(answer) = answer.filter(|_| matches!(told, Told::Saved | Told::Queued)) {
             // It may have come to another file than the one that was there when it was asked.
             let history = answer.opened.split('-').next().unwrap_or_default();
@@ -739,8 +732,10 @@ impl World {
         }
         let snapshot: Snapshot = serde_json::from_value(answer.body["snapshot"].clone()).unwrap();
         snapshot.settings.as_ref()?;
-        // Somebody may have spoilt the file since.
-        let sql = open_reader(&machine.path()).ok()?;
+        let version = snapshot.version;
+        let file = machine.file_of(version);
+        // Somebody may have spoilt the file since, or it is not served any more.
+        let sql = open_reader(&file).ok()?;
         let numbers = |table: &str| {
             let sql = sql.prepare(&format!("SELECT id FROM {table} ORDER BY id DESC"));
             let mut sql = sql.ok()?;
@@ -751,19 +746,37 @@ impl World {
             ("transactions", numbers("transactions")?),
             ("changes", numbers("changes")?),
         ];
-        let version = snapshot.version;
-        if machine.stamps().len() as u64 != version {
+        let (stamps, mut more) = has(&file)?;
+        let is_of_an_offline_file = file != machine.path();
+        let last = match more.version {
+            // Nothing was made on it yet.
+            None if is_of_an_offline_file => version,
+            None => stamps.len() as u64,
+            Some(last) => last,
+        };
+        if last != version {
             // Something came since, and the numbers are newer than what is on the screen.
             return Box::pin(self.looks(on)).await;
         }
         self.net
             .note(format!("{} looks at version {version}", NAMES[on]));
-        let mut stamps = machine.stamps();
-        stamps.truncate(usize::try_from(version).unwrap());
+        if is_of_an_offline_file {
+            self.net.is_done("somebody looks at an offline.db");
+        }
+        let queue = machine
+            .knows()
+            .map_or_else(BTreeMap::new, |knows| knows.queue);
+        for (key, row) in queue {
+            if row.waits() {
+                more.waited.insert(key.clone());
+            }
+            more.rows.insert(key, row.id);
+        }
         self.looks[on].push(Look {
             version,
             opened: answer.opened,
             stamps: stamps.into(),
+            more: Arc::new(more),
         });
         let screen = Arc::new(Screen {
             budget: Arc::new(Budget::from(snapshot)),
@@ -797,6 +810,7 @@ impl World {
         let operation = all.into_iter().find(|one| one.name() == what).unwrap();
         let mut input = Inputs::new(&*screen, rolls).of(operation.name());
         let means = named(&input);
+        let whole = input.clone();
         let path = address_of(operation, &mut input);
         let key = format!("w{}", self.ledger.asked.len());
         input["idempotency_key"] = json!(key);
@@ -818,6 +832,7 @@ impl World {
             method: method(operation),
             path,
             body: input,
+            input: whole,
             means,
             screen: looks[last].clone(),
             look,
@@ -842,6 +857,7 @@ impl World {
         let (day, now) = (clock.today, clock.at);
         let had_it = !asked.sent.is_empty() && machine.keys().contains(&asked.full);
         let opened = asked.says_it.then(|| asked.look.opened.clone());
+        let shown = shown_by(machine.folder.path());
         let answer = machine.asks(
             asked.method.clone(),
             asked.path.clone(),
@@ -859,6 +875,7 @@ impl World {
             replaced: knows.replaced,
             had_it,
             is_copy,
+            shown,
             was_replaced: !is_copy && knows.seen > knows.replaced,
             day,
             until: None,
@@ -902,8 +919,13 @@ impl World {
         if !matches!(told, Some((_, Told::NothingToDo))) || !machine.runs() {
             return Ok(());
         }
-        let folder = machine.path().with_file_name("");
-        let ended = Ended::at_once(&folder, asked.who, machine.clock.now(), asked);
+        let folder = machine.folder.path();
+        let (before, now) = (asked.sent.last().unwrap().shown, shown_by(folder));
+        if before != now && [before, now].iter().any(|(file, _)| *file == OFFLINE_FILE) {
+            // Another file took the place of the one that said so.
+            return Ok(());
+        }
+        let ended = Ended::at_once(folder, asked.who, machine.clock.now(), asked);
         match ended.and_then(|ended| ended.is_wrong(asked)) {
             None => Ok(()),
             Some(wrong) => {
@@ -1159,6 +1181,7 @@ impl World {
         self.takes_the_killed();
         self.back[MAIN] = None;
         self.machines[MAIN].is_new();
+        self.net.may_go_back(MAIN);
         self.restoring[MAIN] = Some(backup);
         self.starts(MAIN).await;
     }
@@ -1248,6 +1271,18 @@ impl World {
             if on != OTHER {
                 same(on, &logs[main], &logs[on])?;
             }
+            // R48: nothing waits any more, so everybody is shown what the main server has.
+            let shows = machine.get("/v1/snapshot").await.unwrap();
+            let version = shows.body["snapshot"]["version"].as_u64();
+            let is_there = offline_file(&machine.path()).exists();
+            if is_there || version != Some(logs[on].len() as u64) {
+                let what = format!(
+                    "{} shows version {version:?} of {}, and there is an `offline.db`: {is_there}",
+                    NAMES[on],
+                    logs[on].len()
+                );
+                return Err(Failure::of("an offline.db goes when nothing waits", what));
+            }
         }
         let knows: Vec<_> = self.machines.iter().map(Machine::knows).collect();
         self.ledger.made_on = self.net.made_on();
@@ -1257,6 +1292,10 @@ impl World {
                 let budget = knows[who].as_ref().unwrap().budget.clone().unwrap();
                 let log = &logs[who];
                 self.ledger.holds(&Final { budget, who, log }, &knows)?;
+                for _ in 0..self.ledger.of_temporary_numbers(log) {
+                    self.net
+                        .is_done("a change is made for what had a temporary number");
+                }
             }
         }
         self.false_alarm.take().map_or(Ok(()), Err)

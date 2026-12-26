@@ -39,8 +39,8 @@ pub(crate) fn remove_sending(path: &Path) -> Result<()> {
     remove_whole(&sending_file(path))
 }
 
-/// What has to be free beside the two copies, so that the changes made meanwhile have room.
-const SPARE: u64 = 16 << 20;
+/// What has to be free beside a copy of the budget, so that the changes made meanwhile have room.
+pub(crate) const SPARE: u64 = 16 << 20;
 
 /// Copies the budget at `path` for another machine, while it is in use. No write waits for it. Make
 /// one at a time.

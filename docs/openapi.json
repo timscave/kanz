@@ -5886,7 +5886,7 @@
             "$ref": "#/components/schemas/Amount"
           },
           "id": {
-            "description": "Nothing for one that a queued change adds: the main server gives it its number.",
+            "description": "Nothing for one that a queued change adds and that is in no budget here yet.",
             "format": "int64",
             "type": [
               "integer",
@@ -5907,7 +5907,7 @@
       "WriteResult": {
         "properties": {
           "change": {
-            "description": "The number of the change in History. Nothing for a dry run.",
+            "description": "The number of the change in History. Nothing for a dry run, and for a queued one that is in no budget\nhere yet.",
             "format": "int64",
             "type": [
               "integer",
@@ -5940,7 +5940,7 @@
             ]
           },
           "queued": {
-            "description": "Whether it is kept here and not on the main server yet. Then it has no number, and its figures\nare not in the budget here before it is.",
+            "description": "Whether it is kept here and goes to the main server later, by itself. It is in the budget here\nalready, with numbers that become other ones then. When it has no number in `change`, it could not\nbe made here yet, and its figures are not in the budget.",
             "type": "boolean"
           },
           "record": {

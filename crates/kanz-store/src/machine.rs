@@ -15,6 +15,8 @@ use rusqlite::{Connection, OptionalExtension, ToSql, params};
 use crate::connections::numbers_of;
 use crate::error::twice;
 use crate::log;
+use crate::numbers::{undo_the_pairs, write_next};
+use crate::offline::offline_file;
 use crate::queue;
 use crate::schema::{
     self, FILE_VERSION, Opening, WITH_IDENTITY, file_version, has_a_journal, on_the_disk,
@@ -156,8 +158,10 @@ pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Option<Store>)> {
     Ok((machine, store))
 }
 
-/// Removes what Kanz was sending, getting or keeping when it was killed.
+/// Removes what Kanz was sending, getting or keeping when it was killed, and the `offline.db` it worked
+/// on. That one is made again of what is in `queue.db` (R2).
 fn remove_left(path: &Path) -> Result<()> {
+    remove_whole(&offline_file(path))?;
     remove_sending(path)?;
     remove_whole(&coming_file(path))?;
     // What was to be kept of `queue.db` has the token of the main server until it is done (R3). It may be
@@ -841,14 +845,9 @@ impl Machine {
         })
     }
 
-    /// Notes that the numbers before these were given. One that was given once is never given again,
-    /// so they only go up.
+    /// Notes that the numbers before these were given.
     pub fn given_until(&self, next: Numbers) -> Result<()> {
-        self.set(
-            "next_record = max(next_record, ?1), next_change = max(next_change, ?2),
-             next_version = max(next_version, ?3)",
-            &[&next.record, &next.change, &log::number(next.version)],
-        )
+        self.with(|sql| write_next(sql, next))
     }
 
     /// Opens the budget file, and brings it and `queue.db` to say the same of it.
@@ -918,6 +917,7 @@ impl Machine {
                 queue::empty(&all)?;
             } else if !by.same_history {
                 queue::lose_the_numbers(&all)?;
+                undo_the_pairs(&all)?;
             }
             // The right sides see the row from before: `budget` there is the one that goes.
             all.execute(

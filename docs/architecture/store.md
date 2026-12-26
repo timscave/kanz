@@ -23,7 +23,8 @@ changes ──► a second Budget ── apply ──► proved ──► one SQ
 A dry run stops after step 3.
 
 `Store::attempt` writes several changes in one transaction. When it fails, or nothing is to be kept,
-the file, the memory and the next numbers are as they were.
+the file, the memory and the next numbers are as they were. Only an `offline.db` does not get its numbers
+back, since `queue.db` may have noted them by then (R20 in [`sync.md`](sync.md)).
 
 ## The file
 
@@ -85,6 +86,13 @@ format of this version, in one transaction and after a copy of the file:
 **The queue** is in `src/queue.rs`: the rows of `queue`, the states they go through, and what of the log
 each one rests on. A row stays for good, so its key does. It has no words for a person. `Debug` of a
 row leaves the input out, since it is private.
+
+**`offline.db`** is in `src/offline.rs`. `Store::go_offline` copies the budget with what is in its log, and gives a
+`Store` for the copy that nobody waits for: it is not brought to the disk, since nothing is only in it. It asks
+for the room first. What is made in it gets numbers from ranges of its own. `src/numbers.rs` has these, and
+`Machine::given`, `give_to_a_file` and `queue_with` note in `queue.db` which ones each change had. When the
+main server has saved a change, `is_over` pairs them with the real ones, and `real` finds those. Before
+numbers are noted, `Store::given_until` says that they are given, so nothing else in the file gets them.
 
 ## The change log
 

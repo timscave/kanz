@@ -149,6 +149,19 @@ pub(crate) fn connect(path: &Path) -> Result<Connection> {
     Ok(connection)
 }
 
+/// The connection to a file that nobody needs after a crash. It never waits for the disk, and puts nothing
+/// in order when it is closed.
+pub(crate) fn open_unsaved(path: &Path) -> Result<Connection> {
+    let connection = Connection::open(path)?;
+    keep_the_log(&connection, true)?;
+    tune(&connection)?;
+    // First, or the change to the `-wal` is waited for.
+    connection.pragma_update(None, "synchronous", "off")?;
+    connection.pragma_update(None, "journal_mode", "wal")?;
+    connection.pragma_update(None, "foreign_keys", true)?;
+    Ok(connection)
+}
+
 /// Moves the `-wal` into the file and empties it, when there is something in it. What a migration took
 /// out of the file is still in its pages until then. A reader keeps it from that, and is waited for
 /// half a second only: closing the file does it too, or else the next start.

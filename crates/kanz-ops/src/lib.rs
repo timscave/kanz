@@ -16,6 +16,7 @@ use serde_json::Value;
 mod amount;
 mod effect;
 mod names;
+mod numbers;
 mod opened;
 mod path;
 mod problem;
@@ -26,6 +27,7 @@ pub mod writes;
 pub use amount::{Amount, AmountInput};
 pub use effect::{Effect, Figures, Moved, effect};
 pub use names::{Named, Place, account, category, fit, group, place};
+pub use numbers::{PROVISIONAL, number_by_kind};
 pub use opened::{OPENED, history, replaced};
 pub use path::{CURRENT, escape, in_words};
 pub use problem::{Candidate, Code, LaterChange, Problem, is_a_version};
@@ -62,7 +64,7 @@ pub struct Context<'a> {
     /// Another machine of the owner's says when it was made, and `today` is that day. The budget can
     /// be further by now.
     pub made_before: bool,
-    /// The number the next record gets. The page takes numbers below zero.
+    /// The number the next record gets. From [`PROVISIONAL`] on they are for [`number_by_kind`].
     pub next_id: Id,
 }
 

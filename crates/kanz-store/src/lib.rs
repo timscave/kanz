@@ -20,6 +20,7 @@ mod error;
 pub mod log;
 mod machine;
 mod numbers;
+mod queue;
 mod records;
 mod room;
 mod schema;
@@ -42,11 +43,12 @@ pub use machine::{
     coming_file, is_there, new_file, open_here, open_to_replace, remove_whole, take_the_place,
 };
 pub use numbers::{Numbers, REAL_NUMBERS_END};
+pub use queue::{Did, QueueRow, Queued, RowState, Touch, Waiting, Why};
 pub use records::{TRANSACTION, read_transactions, transaction};
 pub use room::has_room;
 pub use schema::{FILE_VERSION, WITH_IDENTITY, copy_before_migration, file_version, open_reader};
 pub use sending::{ToSend, sending_file, to_send};
-pub use step::{STEPS, STEPS_OF_A_COPY, step};
+pub use step::{STEPS, STEPS_OF_A_CHANGE, STEPS_OF_A_COPY, step};
 pub use undo::{How, Outcome};
 pub use whole::{Logged, LoggedChange, LoggedRow, whole_after};
 

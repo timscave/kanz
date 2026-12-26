@@ -80,8 +80,8 @@ pub struct Made {
 pub struct Asked {
     /// As JSON.
     pub input: String,
-    /// The data format of the input. 0 while it is as the caller wrote it, with names and amounts
-    /// as texts, and not exact (R18).
+    /// The data format of the input. 0 for one that is as the caller wrote it, with names and amounts
+    /// as texts, and not exact (R18): the log had those once.
     pub format: i64,
 }
 
@@ -715,6 +715,52 @@ fn touching_between(
         })?
         .collect::<Result<_, _>>()?;
     Ok(changes)
+}
+
+/// One time somebody did something to a record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Later {
+    pub change: Id,
+    /// The key it was sent with. An undo that takes later changes with it is several applications, and
+    /// all have the key of the last one here. Nothing for what is older than the keys of every write.
+    pub key: Option<String>,
+}
+
+/// What was done after a version to records that `which` finds in the rows `r`. What the budget did by
+/// itself is left out (R25).
+fn later(sql: &Connection, which: &str, params: impl rusqlite::Params) -> Result<Vec<Later>> {
+    let later = sql
+        .prepare_cached(&format!(
+            "SELECT DISTINCT a.change_id, coalesce(a.idempotency_key, (
+                 SELECT n.idempotency_key FROM applications n
+                 WHERE n.version > a.version AND n.idempotency_key IS NOT NULL
+                 ORDER BY n.version LIMIT 1))
+             FROM application_rows r
+             JOIN applications a ON a.version = r.version
+             JOIN changes c ON c.id = a.change_id
+             WHERE r.version > ?1 AND {which} AND NOT (c.automatic AND a.kind = 'do')"
+        ))?
+        .query_map(params, |row| {
+            Ok(Later {
+                change: row.get(0)?,
+                key: row.get(1)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(later)
+}
+
+/// What somebody did to a record after a version.
+pub fn done_to(sql: &Connection, entity: Entity, id: Id, after: u64) -> Result<Vec<Later>> {
+    let which = "r.entity = ?2 AND r.record_id = ?3";
+    later(sql, which, params![number(after), entity_word(entity)?, id])
+}
+
+/// What somebody did to any transaction of an account after a version.
+pub fn done_in(sql: &Connection, account: Id, after: u64) -> Result<Vec<Later>> {
+    let which = "r.entity = 'transaction' AND ?2 IN (json_extract(r.before, '$.account'),
+         json_extract(r.after, '$.account'))";
+    later(sql, which, params![number(after), account])
 }
 
 pub fn newest_first(sql: &Connection, mut changes: Vec<Id>) -> Result<Vec<ChangeHead>> {

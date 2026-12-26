@@ -100,7 +100,7 @@ pub struct Sent {
     pub is_copy: bool,
     /// Whether it was a main server that another one had taken the place of.
     pub was_replaced: bool,
-    /// The day it was there, and the day it was at the main server. Nothing when that one was off.
+    /// The day it was there, and the one it was at the main server when that one last said hello.
     pub day: Date,
     pub there: Option<Date>,
     /// What was told, and when.

@@ -1552,6 +1552,14 @@ their queues.
   - a change that had nothing left to do left the budget as it would have;
   - a retry got the first answer;
   - a list of changes that left with its budget was named in the answer to the person who joined;
+  - a change that was told `queued` and is not in History has a row that says why, and the test found it to
+    be so on the budget of that moment: nothing was left to do, somebody else had changed the same, it
+    could not be done, or the machine took a budget with another history (R44);
+  - nobody was told to look after a main server for `revoked`, `replaced` or `other_budget` without
+    somebody having revoked, restored or replaced something, and a copy that can go on by itself does so
+    without being told;
+  - a restored backup counts more than all that the machine knew of (R40), a main server that was told of a
+    higher count makes nothing (R41), and a change keeps the day it was made on (R19);
   - no machine undid a restored backup by itself, and none knows of a replacement that nobody made;
   - no change had to be given up while the one it needs was still in the queue. This one comes with
     [#122](https://github.com/timscave/kanz/issues/122).
@@ -1562,13 +1570,26 @@ their queues.
   asks came at the same time, and 100 runs have to come to each of these. Swaps between `kanz.db` and
   `offline.db` come with [#119](https://github.com/timscave/kanz/issues/119).
 - A run goes the same way each time. Names, stamps, tokens and histories are random in it, and no order
-  depends on them. What the test cannot give is the order in which the runtime wakes several who wait for
-  one thing, so a run of the second kind can go another way in a rare case. A run that fails is made as short as it can be and printed, and one that found
-  something becomes a test in `kept.rs`. A number stands for other steps once the steps of a run are
-  made in another way.
+  depends on them. A run that fails is made as short as it can be and printed, one of the second kind with
+  its order and with all that happened. One that found something becomes a test in `kept.rs`. A number
+  stands for other steps once the steps of a run are made in another way.
 - `broken.rs` leaves out each rule that can be left out, and needs the run to fail: R4, R10, R12, R13,
   R24, R43 and R44. Most are broken from the outside, by the connection or by a trigger in `queue.db`. For
   R4 and R10 `kanz-store` has a switch that only a test can call. A release has none, and
   does not compile with one (`crates/kanz-api/tests/timing.rs`).
 - The runs count how often each row of the table was taken, and fail when the table says that it cannot
   happen. 10 000 runs have to come to every row. `moves.rs` names the rows that wait for an issue.
+
+These rules are held by other tests, and the random runs do not look at them, or only by the way:
+
+| Rule | Held by |
+|---|---|
+| R3 | `neither_the_file_nor_the_log_has_anything_of_this_machine` in `crates/kanz-api/tests/copy.rs`, `a_device_gets_in_whichever_file_is_served` in `network.rs` |
+| R5 | `a_copy_makes_no_backup_of_the_day` in `crates/kanz-commands/tests/follow.rs`, `a_file_with_temporary_numbers_is_no_backup` in `restore.rs`, `a_copy_that_leaves_backs_up_on_that_day` in `crates/kanz-api/tests/swap.rs` |
+| R9 | No test yet. There is one version of hello so far |
+| R16 | `what_waits_comes_back_in_its_order_after_a_start` in `crates/kanz-store/tests/queue.rs`, `changes_that_are_made_at_once_go_one_after_the_other` in `crates/kanz-api/tests/follow/writing.rs` |
+| R18 | `crates/kanz-commands/tests/exact.rs`. The random runs follow the numbers in an input, and no names |
+| R34 | `an_assistant_is_held_to_its_limits_before_anything_is_queued` in `crates/kanz-commands/tests/queue.rs` |
+| R35 | `a_refusal_goes_to_the_caller_and_the_row_goes` in `crates/kanz-api/tests/follow/writing.rs` |
+| R36 | `crates/kanz-commands/tests/data_format.rs` |
+| R39 | No test yet. It comes with the first migration that it is about |

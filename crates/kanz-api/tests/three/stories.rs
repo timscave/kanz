@@ -226,9 +226,10 @@ fn another_takes_its_place(dice: &mut Dice, on: usize) -> Vec<Step> {
             even_if_queued: true,
             beside: false,
         },
+        // The newest is what the copy had before it joined.
         Step::Restore {
             who: on,
-            which: 0,
+            which: 1,
             is_spoilt: false,
         },
         joins(on),

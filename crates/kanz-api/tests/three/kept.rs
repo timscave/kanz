@@ -182,3 +182,34 @@ fn a_refusal_is_of_the_file_that_it_came_to() {
         ],
     );
 }
+
+/// R41: a copy goes on alone, gets an older budget back, and is the main server from then on. The one before
+/// hears of it from the other copy, and makes nothing any more.
+#[test]
+fn a_main_server_that_was_replaced_makes_nothing() {
+    let joins = |to| Step::Connect {
+        on: 2,
+        to,
+        replace: true,
+        beside: false,
+    };
+    let leaves = Step::Disconnect {
+        on: 1,
+        even_if_queued: true,
+        beside: false,
+    };
+    let trace = holds(vec![
+        Step::BackUp { who: 1 },
+        leaves,
+        // The newest is what the copy had before it joined.
+        Step::Restore {
+            who: 1,
+            which: 1,
+            is_spoilt: false,
+        },
+        joins(1),
+        joins(MAIN),
+        write(MAIN, "add_transaction", &[], None),
+    ]);
+    assert!(trace.contains("w0: Refused(Replaced"), "{trace}");
+}

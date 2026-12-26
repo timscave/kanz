@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use kanz_api::ForDevices;
 use kanz_commands::Clock;
+use kanz_core::Date;
 use kanz_ops::Code;
 use kanz_sync::states::{Event, Reason, State};
 use kanz_sync::{Address, Around, Connects, Stream};
@@ -203,6 +204,9 @@ struct Inner {
     meets: BTreeMap<&'static str, u32>,
     /// What the machines said by themselves and was found to be true.
     judged: BTreeMap<String, u32>,
+    /// The day it was at the main server of each copy when that one last said hello. No time goes by in a
+    /// run while the days do, so a copy cannot know better.
+    heard_day: [Option<Date>; MACHINES],
     /// How often a step did what it says.
     done: BTreeMap<&'static str, u32>,
     /// The first answers.
@@ -568,6 +572,10 @@ impl Net {
         let (ended, settled) = (&mut inner.ended, BTreeSet::new());
         let ended = std::mem::take(ended);
         (ended, std::mem::replace(&mut inner.settled, settled))
+    }
+
+    pub fn heard_day(&self, who: usize) -> Option<Date> {
+        self.inner().heard_day[who]
     }
 
     /// A step did what it says.
@@ -1148,6 +1156,10 @@ impl Connection {
                 return Err(Cut);
             }
             let mut refused = None;
+            if kind == Kind::Hello {
+                let today = there.clock.now().today;
+                self.net.inner().heard_day[self.from.who] = Some(today);
+            }
             if kind == Kind::Change {
                 answer.extend(&part[..read]);
                 refused = self.net.is_refused(&there, &request, &answer);

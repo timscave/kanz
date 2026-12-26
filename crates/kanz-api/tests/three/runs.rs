@@ -245,13 +245,17 @@ pub fn many(usual: u64, makes: Makes<'_>) -> Option<All> {
     let first = number("KANZ_FIRST").unwrap_or(0);
     let begun = Instant::now();
     let all = Mutex::new(All::default());
+    let only_counts = std::env::var_os("KANZ_COUNT").is_some();
     beside(first..first + runs, |seed| {
-        if all.lock().unwrap().failures.len() >= 5 {
+        if all.lock().unwrap().failures.len() >= 5 && !only_counts {
             return;
         }
         let (steps, how) = makes(seed);
         let ran = run(&steps, how);
         let failed = ran.failure.map(|failure| {
+            if only_counts {
+                return format!("seed {seed}: {}", failure.rule);
+            }
             let short = shortest(&steps, how, failure.rule);
             let again = run(&short, how);
             let text = match again.failure {

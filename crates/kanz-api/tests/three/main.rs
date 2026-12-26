@@ -10,6 +10,7 @@
 //! | `KANZ_LONG=1` | 10 000 runs |
 //! | `KANZ_SEED=17` | Only this one, with all that happened in it |
 //! | `KANZ_FIRST=5000` | Begins with this one |
+//! | `KANZ_COUNT=1` | Goes through all runs, and only says which ones fail and by which rule |
 //! | `KANZ_GOES=60` | How often a run is held against the first one with its number, in place of once |
 //! | `KANZ_WITHOUT=Key` | Leaves a rule out, one of `broken::Without`, and so has to fail |
 

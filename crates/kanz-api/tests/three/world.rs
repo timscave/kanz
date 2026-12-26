@@ -782,12 +782,11 @@ impl World {
             return Ok(());
         }
         self.writes += 1;
-        let day = machine.clock.now().today;
-        let main = (0..MACHINES).find(|who| knows.main == Some(address(*who)));
-        let there = main.map_or(Some(day), |who| {
-            let main = &self.machines[who];
-            main.runs().then(|| main.clock.now().today)
-        });
+        let (day, is_copy) = (machine.clock.now().today, knows.is_copy());
+        let there = match knows.is_copy() {
+            true => self.net.heard_day(asked.who),
+            false => Some(day),
+        };
         let had_it = !asked.sent.is_empty() && machine.keys().contains(&asked.full);
         let opened = asked.says_it.then(|| asked.look.opened.clone());
         let answer = machine.asks(
@@ -806,8 +805,8 @@ impl World {
             history: knows.history,
             replaced: knows.replaced,
             had_it,
-            is_copy: knows.main.is_some(),
-            was_replaced: knows.main.is_none() && knows.seen > knows.replaced,
+            is_copy,
+            was_replaced: !is_copy && knows.seen > knows.replaced,
             day,
             there,
             told: None,

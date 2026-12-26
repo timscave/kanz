@@ -33,10 +33,6 @@ const LONGEST: Duration = Duration::from_secs(180);
 /// again before its next start: #177.
 const LEFT_OUT_A_FILE_SPOILT_WHILE_IT_RUNS: bool = true;
 
-/// Somebody put an older `kanz.db` on a copy by hand. Until the log has brought the rest, a retry of a
-/// change that it lacks is told that a restored backup took the change away. #117 repairs it.
-const LEFT_OUT_A_RETRY_ON_AN_OLDER_FILE: bool = true;
-
 /// A retry came while its first try still waited for its turn, and has no row of its own. When the
 /// connection goes or the server stops, it is told that nothing was changed, though the first one is in
 /// the queue by then and is made. Against R13.
@@ -793,9 +789,6 @@ impl World {
         };
         let older = self.machines[MAIN].backups().pop();
         if how == Loss::Older && (main != address(MAIN) || older.is_none()) {
-            return;
-        }
-        if how == Loss::Older && LEFT_OUT_A_RETRY_ON_AN_OLDER_FILE {
             return;
         }
         let was_on = machine.runs();

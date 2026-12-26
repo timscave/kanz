@@ -753,6 +753,28 @@ fn a_file_that_was_opened_again_is_watched() {
     assert_eq!(version(&kept.whole.unwrap()), 3);
 }
 
+/// The first commit after that goes into an empty log, which cannot be read just when it is noted. It is still
+/// Kanz's own.
+#[test]
+fn a_log_that_could_not_be_read_for_a_moment_is_its_own() {
+    let mut open = Open::new();
+    opened_again(&mut open);
+    let (path, log) = (open.path(), open.path().with_file_name("kanz.db-wal"));
+    let may_be_read = |mode| fs::set_permissions(&log, Permissions::from_mode(mode)).unwrap();
+    may_be_read(0o000);
+    if File::open(&log).is_ok() {
+        eprintln!("This user reads everything, so nothing can be tried here.");
+        return;
+    }
+    add(&mut open.store).unwrap();
+    may_be_read(0o600);
+    touched(&path);
+    assert_eq!(open.store.leave("today").unwrap(), None);
+    add(&mut open.store).unwrap();
+    drop(open.store);
+    assert_eq!(version(&path), 5);
+}
+
 /// All of it is in the file by then.
 #[test]
 fn a_log_that_is_removed_while_it_is_empty_takes_nothing_with_it() {

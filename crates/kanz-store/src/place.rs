@@ -253,6 +253,8 @@ struct Left {
     log: Option<(u64, u64)>,
     /// Of the log. Nothing while no commit is in it.
     mark: Option<Mark>,
+    /// A commit is in it that could not be noted, since the log could not be read just then.
+    lacks_its_mark: bool,
     /// The log is being put into the file. What somebody else writes there meanwhile cannot be told from
     /// that.
     is_put_in: bool,
@@ -271,6 +273,7 @@ impl Place {
                 is_ahead: false,
                 log: None,
                 mark: None,
+                lacks_its_mark: false,
                 is_put_in: false,
             }),
             touches: AtomicU64::new(0),
@@ -286,6 +289,7 @@ impl Place {
         left.log = written(&log).ok().flatten().map(|log| log.file);
         let last = File::open(&log).and_then(|log| Mark::last(&log));
         left.mark = last.unwrap_or_default();
+        left.lacks_its_mark = false;
     }
 
     /// Has the connection that writes tell what it does, whoever writes with it.
@@ -432,12 +436,22 @@ impl Place {
         left.is_ahead = true;
         // Somebody may have put another log there since. Without a new mark it is still known by the commit
         // before.
-        if let Ok(pages) = u32::try_from(pages)
-            && let Ok(mark) = Mark::of(&self.log(), pages, left.log)
-            && (left.mark)
-                .is_none_or(|last| last.salt == mark.salt || is_after(mark.salt, last.salt))
-        {
-            left.mark = Some(mark);
+        let Ok(pages) = u32::try_from(pages) else {
+            return;
+        };
+        match Mark::of(&self.log(), pages, left.log) {
+            Ok(mark)
+                if left.mark.is_none_or(|last| {
+                    last.salt == mark.salt || is_after(mark.salt, last.salt)
+                }) =>
+            {
+                left.mark = Some(mark);
+                left.lacks_its_mark = false;
+            }
+            Ok(_) => {}
+            // It is another log by now, and nothing of this program is in that.
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => left.lacks_its_mark = left.mark.is_none(),
         }
     }
 
@@ -448,7 +462,10 @@ impl Place {
 
     /// Whose log is beside the file now.
     pub(crate) fn whose_log(&self) -> Log {
-        let mark = self.left().mark;
+        let (mark, lacks_its_mark) = {
+            let left = self.left();
+            (left.mark, left.lacks_its_mark)
+        };
         let look = || {
             let log = File::open(self.log())?;
             if log.metadata()?.len() == 0 {
@@ -456,7 +473,11 @@ impl Place {
             }
             let Some(mark) = mark else {
                 // Nothing was saved here since it was empty. A commit that is in it is of somebody else.
-                return Ok(Mark::last(&log)?.map_or(Log::Empty, |_| Log::Others));
+                let whose = match lacks_its_mark {
+                    true => Log::Unknown,
+                    false => Log::Others,
+                };
+                return Ok(Mark::last(&log)?.map_or(Log::Empty, |_| whose));
             };
             let head = Head::of(&log)?;
             // A change began it again and did not get to its end. What was saved before is in the file.

@@ -104,6 +104,7 @@ the state. Settings shows both.
 | `syncing`, the file is downloaded | Getting the whole budget | |
 | `offline` | Offline | |
 | `offline`, with a queue | Offline, 3 changes queued | |
+| `offline`, and `kanz.db` of the copy is damaged | Offline, 3 changes queued, and the budget file here is damaged | The budget file on this computer is damaged. The 3 changes that wait are safe, and a new file comes by itself once this computer syncs again. A whole one is kept in `<folder>`/offline.db. |
 | `other_format`, older here | Kanz is older here than on the main server | Update Kanz on this computer. What you change meanwhile is kept here. |
 | `other_format`, older there | Kanz is older on the main server than here | Update Kanz on the main server. What you change meanwhile is kept here. |
 | `other_budget` | The main server has another budget | Make a file there with `kanz devices add`, connect again with it, and choose which budget to keep. What you change meanwhile is kept here. |
@@ -117,7 +118,13 @@ the state. Settings shows both.
 
 - One of them is "1 change queued".
 - **On a copy without a budget** `next` has "No change can be made here until the budget is here." in
-  the place of "What you change meanwhile is kept here.".
+  the place of "What you change meanwhile is kept here.". An `offline.db` that is served is a budget.
+- **A budget file here that is damaged** is told until another one takes its place. One that is not there
+  any more "is gone". When nothing waits it is "Offline, and the budget file here is damaged" and "A new
+  one comes by itself once this computer syncs again.". With one change, "The change that waits is safe".
+  The last sentence is left out when nothing whole is left. With "Needs attention" all of `next` comes
+  after what a person has to do. The same sentences are `damage` in `get_status`, and the end of the refusal
+  to disconnect. A copy without a budget has them in the refusal of whatever needs one.
 - "Sync now" is the button, `sync_now` and `kanz sync now`. After `damaged` Kanz goes on by itself only
   once the main server has something else, such as a restored backup. A repair that changes nothing else
   is not seen from here, so the sentence asks for it.
@@ -125,8 +132,9 @@ the state. Settings shows both.
   hears whether it was kept. `disk_full` here and `unable` are over as soon as this computer can write again,
   whether the main server answers or not: it is `offline` then.
 - Words of Settings alone: while `offline`, under `text`, "The main server does not answer. Go on as
-  usual: what you change is kept here until it is back." and "Last synced today at 09:12." With a
-  queue and "Needs attention", "3 changes queued." comes before `next`.
+  usual: what you change is kept here until it is back." and "Last synced today at 09:12.", with `next`
+  between the two when there is one. With a queue and "Needs attention", "3 changes queued." comes
+  before `next`.
 - Disconnect says "What is changed here from then on is not on the main server. You can connect again
   with a new file. Kanz then asks which budget stays here." With
   [#126](https://github.com/timscave/kanz/issues/126) such changes come up under Conflicts and nothing is
@@ -264,7 +272,8 @@ The refusals of any other write that come from syncing:
 |---|---|---|
 | `disk_full`: the disk here is full | The disk of this computer is full, so nothing was changed. | Make room on it, then try again. |
 | `replaced`: this main server was replaced | This computer is not the main server any more, so nothing was changed. | Make a file with `kanz devices add` on the new main server, and connect with it. |
-| `no_budget`: a copy without its budget | The budget is not on this computer yet. | It comes by itself once the main server answers. When something is asked, the `next` of `get_sync`. |
+| `no_budget`: a copy without its budget | The budget is not on this computer yet. | The `next` of `get_sync`. Where that one has none: It comes by itself once the main server answers. |
+| `no_budget`: a change is queued that the `offline.db` could not take, and `kanz.db` is lost, so no other one can be made | The budget on this computer does not have your last change yet, so nothing was changed. | `damage` of `get_status` |
 | Interest that the main server has not added yet (R33) | This interest is not final until the main server has added it. | Change it once this computer is up to date again. |
 | A write for a budget that is not here any more (R49) | The budget was replaced by another one in the meantime. | Look at it again, then make the change again. A number may stand for something else now. |
 | The same, for a change that was in the queue already | The budget was replaced by another one in the meantime. | The main server from before may have your change. Look at the budget here before you make it again. |

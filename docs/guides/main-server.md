@@ -257,6 +257,23 @@ Changes that wait  1
 - When the disk of this computer is full, what you changed meanwhile may be missing in the figures until there is
   room again. Nothing is lost: it still waits, and the main server gets it.
 
+**When the budget file on this computer is damaged meanwhile,** Kanz tells you, in the app, with `kanz status` and
+with `kanz sync status`:
+
+```
+$ kanz sync status
+Offline, 2 changes queued, and the budget file here is damaged
+The budget file on this computer is damaged. The 2 changes that wait are safe, and a new file comes by itself once this computer syncs again. A whole one is kept in /home/you/.local/share/kanz/offline-2026-12-15-1797325920.db.
+```
+
+You need not do anything. While Kanz runs it goes on with the whole budget that it shows, called `offline.db` then.
+After a start there is no budget on this computer until the main server is back, and no change can be made here. Then
+the new file comes, and what waited is sent.
+
+The file that is kept is for the day on which the main server never comes back. It is no backup, and Kanz cannot open it
+by itself yet: that comes with [#214](https://github.com/timscave/kanz/issues/214). Do not put it in the place of
+`kanz.db`. Nothing deletes it. Once `kanz sync status` says "Up to date" you can.
+
 ### When both changed the same thing
 
 New transactions, and money that you add to a category, never get in each other's way: both computers have all

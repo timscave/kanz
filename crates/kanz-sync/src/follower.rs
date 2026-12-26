@@ -533,8 +533,9 @@ impl<S: Server> Follower<S> {
     }
 
     async fn tell(&mut self, shown: Shown) {
+        let is_offline = self.server.is_offline();
         let view = self.server.run(move |commands| {
-            let view = view(commands, &shown)?;
+            let view = view(commands, &shown, is_offline)?;
             // What a request gets that needs the budget before it is here.
             commands.waits_for(view.next.as_deref());
             Ok(view)
@@ -1173,11 +1174,13 @@ fn may_leave(commands: &Commands, even_if_queued: bool) -> Result<(), Problem> {
         ));
     }
     if !holds.is_here {
+        let lost = commands.lost()?.map(|lost| format!(" {}", lost.says()));
+        let next = "Disconnect once the budget is here.";
         return Err(Problem::new(
             Code::NoBudget,
             "The budget is not on this computer yet, so it cannot go on by itself.",
         )
-        .next("Disconnect once the budget is here."));
+        .next(format!("{next}{}", lost.unwrap_or_default())));
     }
     let waiting = commands.waiting()?.len();
     if waiting > 0 && !even_if_queued {

@@ -4,17 +4,20 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::copying::{beside, came_to_it, cut, history, serve_until, times, with_a_copy};
+use common::copying::{Main, beside, came_to_it, cut, history, serve_until, times, with_a_copy};
 use common::session::Session;
-use common::{Kanz, PATIENCE, Serving, faults, wait};
-use kanz_relay::{Does, Rule};
-use kanz_store::{Numbers, STEPS_OF_A_CHANGE, STEPS_OFFLINE};
+use common::{Kanz, PATIENCE, Said, Serving, again, faults, wait};
+use kanz_relay::{Does, Relay, Rule};
+use kanz_store::{
+    Numbers, STEPS_OF_A_CHANGE, STEPS_OF_A_LOSS, STEPS_OFFLINE, can_be_read, open_reader,
+};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -505,4 +508,168 @@ fn a_computer_with_only_commands_sends_what_waits_with_the_next_change() {
     assert_eq!(copy.ask(&["sync", "now"])["text"], "Up to date");
     assert_eq!(times(&main.kanz, "last"), 1);
     assert_eq!(history(&copy), history(&main.kanz));
+}
+
+/// Two changes wait on a copy, and its server runs with an `offline.db`.
+fn with_two_that_wait() -> (Main, Kanz, Relay, Serving) {
+    let (main, copy, relay) = with_a_copy();
+    relay.close();
+    for (add, key) in [("3", "first"), ("5", "second")] {
+        assert_eq!(copy.ask(&assign(add, key))["queued"], true, "{key}");
+    }
+    let serving = copy.serve();
+    (main, copy, relay, serving)
+}
+
+/// Nothing of the budget file can be read any more, nor of its log. SQLite reads a file again that another program
+/// wrote to.
+fn spoil(kanz: &Kanz) {
+    let another = Connection::open(kanz.file("kanz.db")).unwrap();
+    let writes = "CREATE TABLE another (one); DROP TABLE another";
+    another.execute_batch(writes).unwrap();
+    for name in ["kanz.db", "kanz.db-wal"] {
+        if let Ok(found) = std::fs::metadata(kanz.file(name)) {
+            // It stays as long as it was, and is the same file.
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(kanz.file(name))
+                .unwrap();
+            let spoilt = vec![0x55; usize::try_from(found.len()).unwrap()];
+            file.write_all(&spoilt).unwrap();
+        }
+    }
+}
+
+/// The last whole budget: its name, and which of the two changes it has. There is one and no other.
+fn last_whole(kanz: &Kanz) -> (String, Vec<String>) {
+    let names = std::fs::read_dir(kanz.data()).unwrap();
+    let names = names.map(|one| one.unwrap().file_name().into_string().unwrap());
+    let is_one = |name: &String| name.starts_with("offline") && name.ends_with(".db");
+    let mut names: Vec<_> = names.filter(is_one).collect();
+    let name = names.pop().unwrap();
+    assert!(names.is_empty(), "{name} and {names:?}");
+    let path = kanz.file(&name);
+    assert!(can_be_read(&path).unwrap(), "{name}");
+    let sql = open_reader(&path).unwrap();
+    let says = "SELECT substr(idempotency_key, instr(idempotency_key, '/') + 1) FROM applications
+         WHERE version >= ?1 ORDER BY version";
+    let mut read = sql.prepare(says).unwrap();
+    let first = i64::try_from(Numbers::TEMPORARY.version).unwrap();
+    let keys = read.query_map([first], |row| row.get(0));
+    (name, keys.unwrap().map(Result::unwrap).collect())
+}
+
+/// What everyone is told of it.
+fn lost(kanz: &Kanz, kept: &str) -> String {
+    format!(
+        "The budget file on this computer is damaged. The 2 changes that wait are safe, and a new file \
+         comes by itself once this computer syncs again. A whole one is kept in {}.",
+        kanz.file(kept).display()
+    )
+}
+
+/// `kanz.db` is damaged while the copy goes on. `kanz status`, `kanz sync status` and an assistant say so in the same
+/// words, also after the program was killed and started again. What they name is whole and is no backup.
+#[test]
+fn a_lost_budget_is_told_by_every_program_in_the_same_words() {
+    let (main, copy, relay, serving) = with_two_that_wait();
+    let before = assigned(&copy);
+    let text = "Offline, 2 changes queued, and the budget file here is damaged";
+    let all_say = |lost: &str| {
+        let status = copy.run(&["status"]);
+        assert!(
+            status.out.lines().any(|line| line.ends_with(lost)),
+            "{lost}\n{status:?}"
+        );
+        let sync = copy.run(&["sync", "status"]);
+        let said: Vec<_> = sync.out.lines().take(2).collect();
+        assert_eq!(said, [text, lost]);
+        let mut session = Session::start(&copy);
+        let sync = session.call("get_sync", json!({})).unwrap();
+        assert_eq!((&sync["text"], &sync["next"]), (&json!(text), &json!(lost)));
+        let status = session.call("get_status", json!({})).unwrap();
+        assert_eq!(status["damage"], lost);
+    };
+    assert_eq!(copy.ask(&["sync", "status"])["next"], Value::Null);
+    spoil(&copy);
+    all_say(&lost(&copy, "offline.db"));
+    assert_eq!(assigned(&copy), before, "it is shown all the same");
+
+    drop(serving);
+    let _ = std::fs::remove_file(copy.file("server.json"));
+    let serving = copy.serve();
+    let (kept, keys) = last_whole(&copy);
+    assert!(kept.starts_with("offline-2026-12-15-"), "{kept}");
+    assert_eq!(keys, ["first", "second"]);
+    all_say(&lost(&copy, &kept));
+    let refused = copy.run(&["get-category", "Groceries"]);
+    assert!(refused.err.contains(&lost(&copy, &kept)), "{refused:?}");
+    let backups = copy.run(&["backups", "list"]);
+    assert!(!backups.out.contains("offline"), "{backups:?}");
+    let path = copy.file(&kept).display().to_string();
+    let another = Kanz::with_the_sample();
+    let refused = another.run(&["backups", "restore", &path]);
+    assert_eq!(refused.code, 1, "{refused:?}");
+
+    relay.open();
+    wait(|| copy.ask(&["sync", "now"])["text"] == "Up to date");
+    assert_eq!(copy.ask(&["status"])["damage"], Value::Null);
+    assert_eq!(assigned(&copy), before);
+    assert_eq!(history(&copy), history(&main.kanz));
+    assert_eq!(last_whole(&copy), (kept, keys), "nothing removes it");
+    drop(serving);
+}
+
+/// R2: a start finds the damage and keeps what is whole. It is killed at each step of that, and the disk is full from
+/// the first write on, from the second on, and so on. There is always one whole budget with both changes, and the
+/// next start says where.
+#[test]
+fn the_last_whole_budget_stays_whole_wherever_a_start_is_cut() {
+    let (main, copy, relay, serving) = with_two_that_wait();
+    drop(serving);
+    let _ = std::fs::remove_file(copy.file("server.json"));
+    spoil(&copy);
+    let starts_well = |copy: &Kanz, how: &str| {
+        let status = copy.ask(&["status"]);
+        let (kept, keys) = last_whole(copy);
+        assert_eq!(keys, ["first", "second"], "{how}");
+        assert!(kept.starts_with("offline-"), "{how}: {kept}");
+        assert_eq!(status["damage"], lost(copy, &kept), "{how}");
+    };
+    beside(&STEPS_OF_A_LOSS, |step| {
+        let copy = again(&copy);
+        assert!(cut(&copy, &["status"], step), "{step}");
+        assert_eq!(last_whole(&copy).1, ["first", "second"], "{step}");
+        starts_well(&copy, step);
+    });
+
+    let (_folder, library) = faults();
+    // What the file was called after a start that had no room for so many writes.
+    let names = Mutex::new(BTreeSet::new());
+    let writes: Vec<_> = (1..=80).collect();
+    beside(&writes, |first| {
+        let copy = again(&copy);
+        let mut command = copy.command(&["status"]);
+        command
+            .env("LD_PRELOAD", &library)
+            .env("KANZ_FAULT_DIR", copy.data().canonicalize().unwrap())
+            .env("KANZ_FAULT_FULL", first.to_string());
+        let said: Said = command.output().unwrap().into();
+        let how = format!("full from write {first} on");
+        let (name, keys) = last_whole(&copy);
+        assert_eq!(keys, ["first", "second"], "{how}: {said:?}");
+        names.lock().unwrap().insert(name == "offline.db");
+        starts_well(&copy, &how);
+    });
+    let names = names.into_inner().unwrap();
+    assert_eq!(
+        names,
+        BTreeSet::from([false, true]),
+        "it was full too early or too late"
+    );
+
+    relay.open();
+    wait(|| copy.ask(&["sync", "now"])["text"] == "Up to date");
+    assert_eq!(history(&copy), history(&main.kanz));
+    assert_eq!(last_whole(&copy).1, ["first", "second"]);
 }

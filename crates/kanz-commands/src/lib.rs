@@ -26,6 +26,7 @@ mod gone;
 mod ledger;
 mod limits;
 mod log;
+mod lost;
 mod made;
 mod numbers;
 mod offline;
@@ -56,6 +57,7 @@ pub use log::{
     ChangeDetail, ChangeList, ChangeMonth, ChangeView, Choice, ChoiceView, ExplainInput, Explained,
     GetChangeInput, ListChangesInput, Part, RedoInput, UndoInput,
 };
+pub use lost::Lost;
 pub use numbers::{Numbered, fields_with_numbers, renumber, temporary_numbers};
 pub use registry::{ALL, Operation, Run, operation};
 pub use token::{is_device_token, new_device_token, new_token, token_hash};

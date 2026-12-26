@@ -9,6 +9,7 @@ mod cuts;
 mod damaged;
 mod formats;
 mod joining;
+mod lost;
 #[path = "../common/over.rs"]
 mod over;
 mod pc;

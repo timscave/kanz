@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use kanz_commands::sync::{MainView, Role, Sending, SyncReason, SyncState, SyncView, Synced};
-use kanz_commands::{Commands, Holds, problem};
+use kanz_commands::{Commands, Holds, Lost, problem};
 use kanz_ops::Problem;
 use kanz_store::Waiting;
 
@@ -28,13 +28,22 @@ pub(crate) struct Shown {
     pub(crate) sending: Option<Sending>,
 }
 
+/// What there is of the budget on this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Here {
+    /// What became of `kanz.db`, when it cannot be read.
+    lost: Option<Lost>,
+    /// Whether a budget is served. That is so also with a lost one, for as long as an `offline.db` is.
+    is_shown: bool,
+}
+
 const NEW_FILE: &str = "Make a new file on the main server with `kanz devices add`, and connect again \
                         with it.";
 
 /// What a person can do meanwhile, as far as anybody can promise it. A change that has no room on this disk is
 /// not kept.
-const fn meanwhile(reason: Reason, is_here: bool) -> &'static str {
-    match (is_here, reason) {
+const fn meanwhile(reason: Reason, is_shown: bool) -> &'static str {
+    match (is_shown, reason) {
         (false, _) => " No change can be made here until the budget is here.",
         (true, Reason::DiskFull(Side::Here)) => " No change can be made here until then.",
         // Nobody knows which file it cannot write. Whoever makes a change hears whether it was kept.
@@ -52,8 +61,8 @@ const fn meanwhile(reason: Reason, is_here: bool) -> &'static str {
 }
 
 /// The sentence of a reason, and what to do.
-fn attention(reason: Reason, is_here: bool, folder: &Path) -> (SyncReason, &'static str, String) {
-    let meanwhile = meanwhile(reason, is_here);
+fn attention(reason: Reason, is_shown: bool, folder: &Path) -> (SyncReason, &'static str, String) {
+    let meanwhile = meanwhile(reason, is_shown);
     let (reason, text, next) = match reason {
         Reason::Revoked => (
             SyncReason::Revoked,
@@ -122,13 +131,14 @@ fn with_the_queue(text: &str, queued: u32) -> String {
 /// The state, the reason, the sentence and what to do, on a copy.
 fn of_a_copy(
     shown: &Shown,
-    is_here: bool,
+    here: &Here,
     queued: u32,
     folder: &Path,
 ) -> (SyncState, Option<SyncReason>, String, Option<String>) {
+    let lost = here.lost.as_ref();
     match shown.state {
         // The file was damaged since the follower looked, and it is about to look again.
-        Some(State::Connected) if !is_here => {
+        Some(State::Connected) if lost.is_some() => {
             let text = "Getting the whole budget".to_owned();
             (SyncState::Syncing, None, text, None)
         }
@@ -146,10 +156,17 @@ fn of_a_copy(
         // It has not looked yet.
         Some(State::Offline) | None => {
             let text = with_the_queue("Offline", queued);
-            (SyncState::Offline, None, text, None)
+            let (text, next) = match lost {
+                None => (text, None),
+                Some(lost) => (lost.in_the_state(&text), Some(lost.says())),
+            };
+            (SyncState::Offline, None, text, next)
         }
         Some(State::NeedsAttention(reason)) => {
-            let (reason, text, next) = attention(reason, is_here, folder);
+            let (reason, text, mut next) = attention(reason, here.is_shown, folder);
+            if let Some(lost) = lost {
+                next = format!("{next} {}", lost.says());
+            }
             let state = SyncState::NeedsAttention;
             (state, Some(reason), text.to_owned(), Some(next))
         }
@@ -161,9 +178,17 @@ fn folder_of(commands: &Commands) -> &Path {
     commands.path().parent().unwrap_or(Path::new("."))
 }
 
-/// The answer of `get_sync`. The token is not in it.
-pub(crate) fn view(commands: &Commands, shown: &Shown) -> Result<SyncView, Problem> {
+/// The answer of `get_sync`. The token is not in it. `is_offline` is whether an `offline.db` is served.
+pub(crate) fn view(
+    commands: &Commands,
+    shown: &Shown,
+    is_offline: bool,
+) -> Result<SyncView, Problem> {
     let holds = commands.holds()?;
+    let here = Here {
+        lost: commands.lost()?,
+        is_shown: holds.is_here || is_offline,
+    };
     let waiting = commands.machine().how_many_wait();
     let Waiting { queued, conflicts } = waiting.map_err(problem)?;
     Ok(match &holds.follows {
@@ -173,8 +198,7 @@ pub(crate) fn view(commands: &Commands, shown: &Shown) -> Result<SyncView, Probl
             ..of_a_main_server(&holds)
         },
         Some(follows) => {
-            let (state, reason, text, next) =
-                of_a_copy(shown, holds.is_here, queued, folder_of(commands));
+            let (state, reason, text, next) = of_a_copy(shown, &here, queued, folder_of(commands));
             let version = holds.last.as_ref().map(|last| last.version);
             SyncView {
                 role: Role::Copy,
@@ -233,7 +257,11 @@ mod tests {
                 sending,
                 ..Shown::default()
             };
-            of_a_copy(&shown, true, queued, Path::new("/data")).2
+            let here = Here {
+                lost: None,
+                is_shown: true,
+            };
+            of_a_copy(&shown, &here, queued, Path::new("/data")).2
         };
         let sending = |number, of| Some(Sending { number, of });
         for (state, sending, queued, text) in [
@@ -251,9 +279,46 @@ mod tests {
         }
     }
 
+    /// It goes on as before when an `offline.db` is served, and nobody is asked for anything.
+    #[test]
+    fn a_lost_budget_is_told_with_the_state() {
+        let gone = Lost {
+            is_gone: true,
+            queued: 2,
+            kept: Some("/data/offline.db".into()),
+        };
+        let says = |state, is_shown| {
+            let shown = Shown {
+                state: Some(state),
+                ..Shown::default()
+            };
+            let here = Here {
+                lost: Some(gone.clone()),
+                is_shown,
+            };
+            let (state, _, text, next) = of_a_copy(&shown, &here, 2, Path::new("/data"));
+            (state, text, next.unwrap_or_default())
+        };
+        let lost = gone.says();
+        let text = "Offline, 2 changes queued, and the budget file here is gone";
+        for is_shown in [true, false] {
+            let expected = (SyncState::Offline, text.to_owned(), lost.clone());
+            assert_eq!(says(State::Offline, is_shown), expected);
+        }
+        let revoked = |is_shown| says(State::NeedsAttention(Reason::Revoked), is_shown).2;
+        let kept = "What you change meanwhile is kept here.";
+        assert_eq!(revoked(true), format!("{NEW_FILE} {kept} {lost}"));
+        let kept = "No change can be made here until the budget is here.";
+        assert_eq!(revoked(false), format!("{NEW_FILE} {kept} {lost}"));
+        // A new one is about to come.
+        let text = "Getting the whole budget".to_owned();
+        let expected = (SyncState::Syncing, text, String::new());
+        assert_eq!(says(State::Connected, false), expected);
+    }
+
     #[test]
     fn it_says_whether_a_change_is_kept_meanwhile() {
-        let says = |reason, is_here| attention(reason, is_here, Path::new("/data")).2;
+        let says = |reason, is_shown| attention(reason, is_shown, Path::new("/data")).2;
         for reason in [Reason::Revoked, Reason::DiskFull(Side::There)] {
             let text = says(reason, true);
             assert!(

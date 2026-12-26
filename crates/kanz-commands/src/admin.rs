@@ -142,8 +142,12 @@ pub struct Status {
     /// Of Kanz.
     pub version: String,
     pub file: String,
+    /// What became of the file when it is damaged or gone and comes again from the main server, and where a
+    /// whole one is kept. Nothing while all is well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damage: Option<String>,
     pub bytes: u64,
-    /// Of the file's tables. 0 while the budget is not here yet.
+    /// Of the file's tables. 0 while the budget is not here yet, or cannot be read.
     pub file_version: u32,
     /// How many times the budget changed.
     pub changes: u64,
@@ -464,17 +468,20 @@ fn outcome(problems: usize) -> String {
 
 fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Problem> {
     let connections = connections(&commands.machine()).map_err(problem)?;
-    // A copy that waits for its budget has all the rest, such as the apps that somebody wants to cut
-    // off.
-    let (file_version, last_change) = if commands.has_a_budget() {
-        commands.reading(|reading| {
-            Ok((
-                file_version(reading.sql).map_err(problem)?,
-                kanz_store::log::latest(reading.sql, true).map_err(problem)?,
-            ))
-        })?
-    } else {
-        (0, None)
+    let read = commands.reading(|reading| {
+        Ok((
+            file_version(reading.sql).map_err(problem)?,
+            kanz_store::log::latest(reading.sql, true).map_err(problem)?,
+        ))
+    });
+    // After the read, which finds out.
+    let lost = commands.lost()?;
+    let (file_version, last_change) = match read {
+        Ok(read) => read,
+        // A copy that waits for its budget has all the rest, such as the apps that somebody wants to cut
+        // off.
+        Err(_) if lost.is_some() => (0, None),
+        Err(problem) => return Err(problem),
     };
     // An `offline.db` is only for as long as something waits. The budget is in the other file.
     let file = commands.confirmed().path();
@@ -487,6 +494,7 @@ fn get_status(_: Nothing, commands: &Commands, who: Who) -> Result<Status, Probl
     Ok(Status {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         file: file.display().to_string(),
+        damage: lost.map(|lost| lost.says()),
         bytes: std::fs::metadata(file).map_or(0, |file| file.len()),
         file_version: u32::try_from(file_version).unwrap_or(u32::MAX),
         changes: commands.how_many_changes(),

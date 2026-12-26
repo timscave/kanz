@@ -53,7 +53,12 @@ export function useFrameData(): FrameData {
   const conflicts = view?.conflicts ?? 0;
   const toDo = (overview?.to_do.count ?? 0) + conflicts;
   const undid = status.undo?.did;
-  const sync = useMemo(() => (state && text ? { state, text } : undefined), [state, text]);
+  // Offline asks for nothing. It has more to say only when the budget file here is lost.
+  const isLost = view?.state === "offline" && Boolean(view.next);
+  const sync = useMemo(
+    () => (state && text ? { state, text, isLost } : undefined),
+    [state, text, isLost],
+  );
 
   return useMemo(() => {
     const close = () => setOver(undefined);

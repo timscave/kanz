@@ -129,7 +129,9 @@ others do, and differ in this:
   temporary version does not count there: it is in the queue, or it was refused since (R13).
 - A backup, `check_books` and the size of the file are of `kanz.db`. An export has what is shown.
 
-`leave_offline` closes the file, removes it, and gives back the others.
+`leave_offline` closes the file and gives back the others. It removes the file once `kanz.db` could be read, and
+keeps it otherwise (R2). `close_offline` leaves it for whoever knows what comes next, and `forget_offline`
+decides then. `may_be_made_again` refuses to make one again while it is the last whole budget.
 
 ## Conflicts
 
@@ -173,7 +175,9 @@ what needs the budget is refused with `no_budget`. A change that is in the queue
 
 **Whether the file of a copy is still whole** is in `src/damage.rs`. `holds` looks there, and says of a
 damaged one that it is not here. The whole file is read only when it was written since the last time or
-when a read of the budget failed. On a main server nothing looks: there an error is an error.
+when a read of the budget failed. `can_be_read` in the store decides, for a start as well. On a main
+server nothing looks: there an error is an error.
+`src/lost.rs` has what a person is told of a damaged one, for `get_sync`, `get_status` and each refusal.
 
 What the machine is, main server or copy, is kept in memory. It is read again whenever `queue.db` was
 asked to change it, **also when that failed**: a commit may be there although what came after it is not.

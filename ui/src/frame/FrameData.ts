@@ -27,6 +27,8 @@ export interface FrameSync {
   readonly state: "connected" | "syncing" | "offline" | "needs_attention";
   /** The state in the words of the server. */
   readonly text: string;
+  /** Whether they say that the budget file here is damaged or gone. */
+  readonly isLost?: boolean;
 }
 
 /** What the frame shows and what its buttons do. The store gives it, and the screens may read it. */

@@ -16,7 +16,7 @@ use crate::connections::numbers_of;
 use crate::error::twice;
 use crate::log;
 use crate::numbers::{undo_the_pairs, write_next};
-use crate::offline::offline_file;
+use crate::offline::{keep_offline, leave_offline, offline_file};
 use crate::queue;
 use crate::schema::{
     self, FILE_VERSION, Opening, WITH_IDENTITY, file_version, has_a_journal, on_the_disk,
@@ -24,7 +24,7 @@ use crate::schema::{
 };
 use crate::sending::remove_sending;
 use crate::step::step;
-use crate::{Numbers, Result, Store, StoreError};
+use crate::{Numbers, Result, Store, StoreError, can_be_read};
 
 /// Its name, beside the budget file.
 pub const MACHINE_FILE: &str = "queue.db";
@@ -143,9 +143,11 @@ pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Option<Store>)> {
     let standing = machine.standing()?;
     if !standing.is_copy {
         let store = machine.budget(path)?;
+        leave_offline(path, when, true)?;
         return Ok((machine, Some(store)));
     }
     if !path.exists() {
+        leave_offline(path, when, false)?;
         return Ok((machine, None));
     }
     let store = match twice(|| machine.budget(path)) {
@@ -155,13 +157,13 @@ pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Option<Store>)> {
         Err(error) if error.is_damage() => None,
         Err(error) => return Err(error),
     };
-    Ok((machine, store))
+    // The one that is left is made again of the budget here and of what is in `queue.db` (R2).
+    let is_here = leave_offline(path, when, store.is_some())?;
+    Ok((machine, store.filter(|_| is_here)))
 }
 
-/// Removes what Kanz was sending, getting or keeping when it was killed, and the `offline.db` it worked
-/// on. That one is made again of what is in `queue.db` (R2).
+/// Removes what Kanz was sending, getting or keeping when it was killed.
 fn remove_left(path: &Path) -> Result<()> {
-    remove_whole(&offline_file(path))?;
     remove_sending(path)?;
     remove_whole(&coming_file(path))?;
     // What was to be kept of `queue.db` has the token of the main server until it is done (R3). It may be
@@ -903,6 +905,12 @@ impl Machine {
         let new = new_file(path);
         if beside(&new, "-wal").exists() {
             return Err(std::io::Error::other("the new file is still open").into());
+        }
+        // What comes does not have all of the history here. When that is lost, the `offline.db` made of it is
+        // the last whole one, and after this nobody could tell.
+        let is_lost = || !path.exists() || !can_be_read(path).unwrap_or(false);
+        if !by.same_history && offline_file(path).exists() && is_lost() {
+            keep_offline(path, when)?;
         }
         on_the_disk(&new)?;
         step("kanz.new.db is ready");

@@ -34,11 +34,13 @@ function under(view: SyncView, isHere: IsHere) {
   return state === "offline" ? whileAway(view, isHere) : undefined;
 }
 
-function whileAway({ synced }: SyncView, isHere: IsHere) {
+function whileAway({ state, synced, next }: SyncView, isHere: IsHere) {
   return sentences(
     "The main server does not answer.",
     isHere === true && "Go on as usual: what you change is kept here until it is back.",
     isHere === false && "No change can be made here until the budget is here.",
+    // What became of a budget file here that is lost. In every other state it is about something else.
+    state === "offline" && next,
     synced && `Last synced ${synced.when.text}.`,
   );
 }

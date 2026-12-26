@@ -68,6 +68,9 @@ pub const STEPS_OFFLINE: [&str; 5] = [
     "offline.db is left",
 ];
 
+/// Those of a copy whose `kanz.db` is lost, and whose `offline.db` is kept for that.
+pub const STEPS_OF_A_LOSS: [&str; 2] = ["offline.db is one file", "the whole budget is kept"];
+
 /// Comes to a step in the next commit of a connection, once SQLite has begun it. With no name it does
 /// not any more.
 pub(crate) fn step_in_the_commit(sql: &mut Connection, name: Option<&'static str>) -> Result<()> {
@@ -107,7 +110,8 @@ pub fn step(name: &str) {
             &STEPS_OF_A_CHANGE,
             &STEPS_OF_AN_END,
             &STEPS_OF_A_CHOICE,
-            &STEPS_OFFLINE
+            &STEPS_OFFLINE,
+            &STEPS_OF_A_LOSS
         ]
         .iter()
         .any(|steps| steps.contains(&name)),

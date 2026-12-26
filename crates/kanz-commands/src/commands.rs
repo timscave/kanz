@@ -11,7 +11,7 @@ use kanz_store::log::{self, ApplicationHead, Words};
 use kanz_store::{
     Act, ApplicationKind, Applied, Asked, ChangeHead, Connected, Entry, Given, How, Keyed, Machine,
     Made, Outcome, Standing, Store, StoreError, device_hashes, find_connection, is_connected,
-    open_here, open_reader, step, twice,
+    leave_offline, open_here, open_reader, step, twice,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -514,18 +514,38 @@ impl Commands {
         }
     }
 
-    /// Leaves an `offline.db` that nobody has any more. It is removed, and the budget that it was made from
-    /// is what there is. The one of this machine stays as it is.
-    pub fn leave_offline(mut self) -> Arc<Self> {
+    /// Leaves an `offline.db` that nobody has any more, and the budget that it was made from is what there is.
+    /// The one of this machine stays as it is.
+    pub fn leave_offline(self) -> Arc<Self> {
+        let is_one = self.is_offline();
+        let confirmed = self.close_offline();
+        if is_one {
+            confirmed.forget_offline();
+            step("offline.db is left");
+        }
+        confirmed
+    }
+
+    /// The same, and the file stays until somebody says what becomes of it: another budget may be about to come.
+    pub fn close_offline(mut self) -> Arc<Self> {
         let Some(offline) = self.offline.take() else {
             return Arc::new(self);
         };
         let Self { readers, store, .. } = self;
         drop(readers);
-        // One that stays, as on a disk that fails, is removed at the next start (R2).
-        let _ = (store.into_inner().unwrap_or_else(PoisonError::into_inner)).discard();
-        step("offline.db is left");
+        (store.into_inner().unwrap_or_else(PoisonError::into_inner)).close_offline();
         offline.confirmed
+    }
+
+    /// Removes an `offline.db` that was left, once all of the budget here can be read. Otherwise it is the last
+    /// whole one, and it is kept (R2). Nobody may have it open.
+    pub fn forget_offline(&self) {
+        let when = self.clock().now().name();
+        // One that stays, as on a disk that fails, is looked at again by the next start.
+        let is_here = leave_offline(self.path(), &when, self.has_a_budget());
+        if is_here.is_ok_and(|is_here| !is_here) {
+            self.has_found_damage();
+        }
     }
 
     pub(crate) fn role(&self) -> Role {
@@ -861,6 +881,18 @@ impl Commands {
         read: impl FnOnce(&Reading<'_>) -> Result<T, Problem>,
     ) -> Result<T, Problem> {
         self.needs_a_budget()?;
+        let answer = self.reading_the_file(read);
+        // Also when it could not even be opened. Whoever looks next goes by this.
+        if (answer.as_ref()).is_err_and(|problem| problem.code == Code::Internal) {
+            self.doubts_its_file();
+        }
+        answer
+    }
+
+    fn reading_the_file<T>(
+        &self,
+        read: impl FnOnce(&Reading<'_>) -> Result<T, Problem>,
+    ) -> Result<T, Problem> {
         let kept = held(&self.readers).pop();
         let sql = match kept {
             Some(sql) => sql,
@@ -872,9 +904,6 @@ impl Commands {
             if readers.len() < READERS_KEPT {
                 readers.push(sql);
             }
-        }
-        if (answer.as_ref()).is_err_and(|problem| problem.code == Code::Internal) {
-            self.doubts_its_file();
         }
         answer
     }

@@ -62,6 +62,8 @@ list as `based_on`, so that nothing is kept over something they did not see. Whe
 `mine`, `next` says what to do first. A change that was left out can still be kept later, by its number. A \
 change that is kept is in History like any other, and `undo` takes it back.
 
+When the budget file on this computer is damaged or gone, `text` and `next` say so, and `damage` in \
+`get_status` does: tell the person, and where a whole one is kept. Never move, change or restore that file. \
 `connect_main` makes this computer a copy, with a file that `kanz devices add` wrote on the main \
 server, and `disconnect_main` ends that. Do either only when the person asks for it. When it says that \
 another budget is here, tell them what it says before you go on with `replace`. None of these are in \

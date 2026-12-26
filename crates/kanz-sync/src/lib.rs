@@ -274,8 +274,11 @@ impl<S: Server> Following<S> {
         match self.server.run(move |commands| commands.find(&again)).await {
             Ok(Some(Found::Queued(id))) => Ok(Wrote::Queued(id)),
             Ok(Some(Found::Answered(_))) => Ok(Wrote::Again),
-            // Nobody knows, and so nobody says that nothing was done.
-            Err(problem) if is_of_the_machine(&problem) => Err(problem),
+            // Nobody knows, and so nobody says that nothing was done. When it is refused for want of a
+            // budget it is not in the queue, and it was looked for in the `offline.db` before it came here.
+            Err(problem) if is_of_the_machine(&problem) && refused.code != Code::NoBudget => {
+                Err(problem)
+            }
             Ok(None) | Err(_) => Err(refused),
         }
     }
@@ -312,8 +315,9 @@ impl<S: Server> Following<S> {
 
     async fn view(&self) -> Result<SyncView, Problem> {
         let shown = self.seen.borrow().shown.clone();
+        let is_offline = self.server.is_offline();
         self.server
-            .run(move |commands| view::view(commands, &shown))
+            .run(move |commands| view::view(commands, &shown, is_offline))
             .await
     }
 }

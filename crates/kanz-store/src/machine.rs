@@ -840,6 +840,7 @@ impl Machine {
     /// above every count that is known of this budget, `above` included (R40). The main server that a copy
     /// followed is the old one from then on. Nothing may write a change meanwhile.
     pub fn take_over(&self, store: &mut Store, above: i64, at: i64, did: &str) -> Result<()> {
+        self.catch_up()?;
         let above = above.max(store.replaced());
         self.with(|sql| {
             let all = sql.unchecked_transaction()?;

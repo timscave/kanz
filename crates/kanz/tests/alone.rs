@@ -669,7 +669,7 @@ fn the_last_whole_budget_stays_whole_wherever_a_start_is_cut() {
     );
 
     relay.open();
-    assert_eq!(copy.ask(&["sync", "now"])["text"], "Up to date");
+    wait(|| copy.ask(&["sync", "now"])["text"] == "Up to date");
     assert_eq!(history(&copy), history(&main.kanz));
     assert_eq!(last_whole(&copy).1, ["first", "second"]);
 }

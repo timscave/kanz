@@ -133,9 +133,14 @@ fn a_connect_that_is_refused_changes_nothing_for_the_one_before() {
     assert_eq!(copy.sync(), before);
     main.assign(1);
     copy.gets_all_of(&main);
-    // It may be told again how it is, and nobody is told that it is another way.
-    let mut before_the_change = events.by_ref().take_while(|(name, _)| name != "change");
-    assert!(before_the_change.all(|(name, told)| name == "sync" && told == before));
+    // It may be told again how it is, and nobody is told that it is another way. That the copy has the change can
+    // be told before the change itself.
+    let mut after = before.clone();
+    after["synced"]["version"] = json!(main.version());
+    for (name, told) in events.by_ref().take_while(|(name, _)| name != "change") {
+        let is_right = name == "sync" && [&before, &after].contains(&&told);
+        assert!(is_right, "{name}: {told}\nbefore: {before}");
+    }
     copy.is_like(&main);
     assert_eq!(asked_for(&relay, "/v1/copy/file"), 1, "only as it joined");
 }

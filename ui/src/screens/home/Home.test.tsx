@@ -280,6 +280,27 @@ test("a conflict that changed on Home says so, and has no button with the focus"
   hasFocus(await pane(/^This conflict has changed\./));
 });
 
+test("while the conflicts are not known Home says why, and the open one comes back", async () => {
+  const { server } = await withConflicts(7, "/?open=conflict-16");
+  await pane(TWICE);
+  settle("Keep mine").focus();
+  const { opened } = await server.call("get_sync", {});
+  const message = "The budget file cannot be read.";
+  const { call } = server;
+  const failing = vi.spyOn(server, "call").mockImplementation(async (name, input) => {
+    if (name !== "list_conflicts") return call(name, input);
+    return { problem: { code: "internal", message }, opened };
+  });
+  await act(() => server.follows.lists(server.follows.conflicts));
+  hasFocus(await pane(message));
+  within(await pane(message)).getByText(message);
+  expect(screen.queryByRole("button", { name: /^Keep/ })).toBeNull();
+  failing.mockRestore();
+  await act(() => server.follows.lists(server.follows.conflicts));
+  hasFocus(await pane(TWICE));
+  settle("Keep mine");
+});
+
 test("of very many conflicts Home has the first ones, and leads to all of them", async () => {
   const { user, router } = await withConflicts(2000, "/");
   expect(toDo().getAllByRole("button", { name: /for|Added|Changed|Put/ }).length).toBeLessThan(20);

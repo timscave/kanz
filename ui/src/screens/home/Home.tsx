@@ -39,7 +39,10 @@ function Today({ view }: { readonly view: Overview }) {
     (thing) => thing.kind === "conflict" && !wasSettledHere(thing.conflict.conflict),
   );
   const conflict = chosen?.kind === "conflict" ? chosen.conflict.conflict : undefined;
-  const open = useOpenConflict(conflict, conflicts);
+  const held = useOpenConflict(conflict, conflicts);
+  // Nothing can be chosen while the list is not known. The conflict is here again once it is.
+  const unknown = held && !list ? problem : undefined;
+  const open = unknown ? undefined : held;
   const pane = useRef<HTMLDivElement>(null);
   const onChoose = useCallback(({ key }: Thing) => navigate(homeAt(key)), [navigate]);
 
@@ -84,7 +87,9 @@ function Today({ view }: { readonly view: Overview }) {
             ref={pane}
             tabIndex={-1}
             {...guard}
-            aria-label={open ? wordsOf(open) : (chosen?.name ?? "Nothing to do")}
+            aria-label={
+              open ? wordsOf(open) : (unknown?.message ?? chosen?.name ?? "Nothing to do")
+            }
           >
             {open && (
               <ToChoose
@@ -96,6 +101,7 @@ function Today({ view }: { readonly view: Overview }) {
                 onClose={leave}
               />
             )}
+            {unknown && <EmptyState sentence={unknown.message} />}
             {chosen && chosen.kind !== "conflict" && (
               <ToSettle key={chosen.key} thing={chosen} month={month} settle={settle} />
             )}

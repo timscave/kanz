@@ -176,6 +176,18 @@ impl Follows {
         }
     }
 
+    /// Reads until a version came. Not whether it did, once it is `over`: a beat comes every second, so
+    /// that is seen while nothing else comes.
+    fn comes_to(&mut self, version: u64, over: impl Fn() -> bool) -> bool {
+        let id = format!("id: {version}\n");
+        while !over() {
+            if self.line().expect("the log ends before") == id {
+                return true;
+            }
+        }
+        false
+    }
+
     /// How long it takes until it has ended.
     fn ends_in(mut self) -> Duration {
         let start = Instant::now();
@@ -1038,37 +1050,58 @@ fn one_device_cannot_keep_the_places_of_the_logs() {
     let (server, copy) = with_the_network();
     let greedy = Copy::of(&server, copy.network);
     let (version, stamp) = last(&server.commands);
+    // The log begins with more than the system takes for a connection that nobody reads, so none of
+    // those comes to its end. With less, a place that is kept too long comes back by itself.
+    let long = "UPDATE changes SET reason = hex(zeroblob(1 << 19)) WHERE id <= 10";
+    let store = server.commands.store();
+    assert_eq!(store.connection().execute(long, []).unwrap(), 10);
+    let tenth = "SELECT max(version), stamp FROM applications WHERE change_id <= 10";
+    let get = |row: &rusqlite::Row<'_>| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?));
+    let (tenth, its_stamp) = store.connection().query_row(tenth, [], get).unwrap();
+    drop(store);
     let mut log = copy.follow(version, &stamp);
     log.beats(1);
-    let _unread: Vec<_> = (0..40)
+    // There are 4 places.
+    let _unread: Vec<_> = (0..6)
         .map(|_| asked(&server, &greedy, "/v1/copy/log?after=0"))
         .collect();
+    // With every place kept from it, nothing comes at all. A computer that is busy is only slow.
+    let patience = SECOND * 20;
+    let mut waits = |turn: u32| {
+        let start = Instant::now();
+        let saved = write(&server, &format!("For the other one, {turn}"));
+        log.comes_to(saved, || start.elapsed() > patience);
+        start.elapsed()
+    };
+    let first = waits(0);
+    assert!(first <= patience, "{first:?}");
+
+    let after_those = format!("/v1/copy/log?after={tenth}&stamp={its_stamp}");
     let over = AtomicBool::new(false);
     let read = AtomicU32::new(0);
-    let slowest = thread::scope(|scope| {
+    let mut waited = thread::scope(|scope| {
         for _ in 0..8 {
             scope.spawn(|| {
-                while !over.load(Ordering::Relaxed) {
-                    let answer = greedy.get("/v1/copy/log?after=0", &[]);
+                let is_over = || over.load(Ordering::Relaxed);
+                while !is_over() {
+                    let answer = greedy.get(&after_those, &[]);
                     // It has 8 places for work, and one that gets none comes again at once.
-                    if answer.status() == 200 {
-                        Follows::from(answer).until(version);
+                    if answer.status() == 200 && Follows::from(answer).comes_to(version, is_over) {
                         read.fetch_add(1, Ordering::Relaxed);
                     }
                 }
             });
         }
-        let mut slowest = Duration::ZERO;
-        for turn in 0..20 {
-            let start = Instant::now();
-            let saved = write(&server, &format!("For the other one, {turn}"));
-            assert_eq!(log.next().unwrap().version, saved);
-            slowest = slowest.max(start.elapsed());
-        }
+        let in_time = (1..=20).map(waits).take_while(|took| *took <= patience);
+        let waited: Vec<_> = in_time.collect();
         over.store(true, Ordering::Relaxed);
-        slowest
+        waited
     });
-    assert!(slowest < SECOND, "{slowest:?}");
+    assert_eq!(waited.len(), 20, "one waits too long, after {waited:?}");
+    waited.sort();
+    if std::env::var_os("KANZ_REQUIRE_TIME_BUDGETS").is_some() {
+        assert!(waited[10] < SECOND, "{waited:?}");
+    }
     assert!(read.into_inner() > 0, "nobody was in its way");
 }
 

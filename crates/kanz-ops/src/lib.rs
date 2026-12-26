@@ -27,7 +27,7 @@ pub mod writes;
 pub use amount::{Amount, AmountInput};
 pub use effect::{Effect, Figures, Moved, effect};
 pub use names::{Named, Place, account, category, fit, group, place};
-pub use numbers::{PROVISIONAL, made, number_by_kind, places};
+pub use numbers::{PROVISIONAL, number_by_kind};
 pub use opened::{OPENED, history, replaced};
 pub use path::{CURRENT, escape, in_words};
 pub use problem::{Candidate, Code, LaterChange, Problem, is_a_version};

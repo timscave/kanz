@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use kanz_core::{Change, Entity, Id};
+use kanz_core::{Entity, Id, made};
 
 use crate::Plan;
 
@@ -12,42 +12,13 @@ use crate::Plan;
 /// number below zero, and the number of an assignment in such a category still fits.
 pub const PROVISIONAL: Id = -4_000_000_000_000;
 
-/// The records that take a number of their own, in the order they are made. In the changes of an undo or
-/// a redo these are also the ones that come back, which have a number.
-pub fn made(changes: &[Change]) -> Vec<(Entity, Id)> {
-    let own = |change: &Change| match change {
-        Change::Account(delta) => delta.before.is_none(),
-        Change::Group(delta) => delta.before.is_none(),
-        Change::Category(delta) => delta.before.is_none(),
-        Change::Transaction(delta) => delta.before.is_none(),
-        Change::Settings(_)
-        | Change::Loan(_)
-        | Change::Target(_)
-        | Change::Assignment(_)
-        | Change::Note(_) => false,
-    };
-    let own = changes.iter().filter(|change| own(change));
-    own.map(|change| (change.entity(), change.id())).collect()
-}
-
-/// The place of each new record among those of its kind.
-pub fn places(made: &[(Entity, Id)]) -> Vec<(Entity, usize, Id)> {
-    let mut counts = BTreeMap::new();
-    let place = |&(entity, id): &(Entity, Id)| {
-        let count = counts.entry(entity).or_insert(0);
-        *count += 1;
-        (entity, *count - 1, id)
-    };
-    made.iter().map(place).collect()
-}
-
 /// Gives each new record of a plan the number that `number` has for its kind and its place in that kind.
 ///
 /// The kinds are counted apart from each other. A write that is planned again when something else changed
 /// may make fewer records by then, and the others keep their numbers: a form or a later write may have
 /// them. The plan has to be made with a [`crate::Context::next_id`] from [`PROVISIONAL`] on.
 pub fn number_by_kind(plan: &mut Plan, mut number: impl FnMut(Entity, usize) -> Id) {
-    let names: BTreeMap<_, _> = places(&made(&plan.changes))
+    let names: BTreeMap<_, _> = made(&plan.changes)
         .into_iter()
         .map(|(entity, place, id)| (id, number(entity, place)))
         .collect();
@@ -61,7 +32,8 @@ pub fn number_by_kind(plan: &mut Plan, mut number: impl FnMut(Entity, usize) -> 
 #[cfg(test)]
 mod tests {
     use kanz_core::{
-        Category, Counts, Date, Group, Line, Money, Month, Transaction, TransactionKind, Transfer,
+        Category, Change, Counts, Date, Group, Line, Money, Month, Transaction, TransactionKind,
+        Transfer,
     };
 
     use super::*;
@@ -155,7 +127,12 @@ mod tests {
         assert_eq!(asked, of.into_iter().zip([0, 0, 1, 0]).collect::<Vec<_>>());
         assert_eq!(
             made(&plan.changes),
-            of.into_iter().zip([100, 300, 301, 200]).collect::<Vec<_>>()
+            [
+                (Entity::Group, 0, 100),
+                (Entity::Transaction, 0, 300),
+                (Entity::Transaction, 1, 301),
+                (Entity::Category, 0, 200),
+            ]
         );
         assert_eq!(
             plan.changes[1],

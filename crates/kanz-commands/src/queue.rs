@@ -378,7 +378,7 @@ impl Commands {
         let Some(done) = done else { return Ok(false) };
         let at = self.clock().now().at;
         held(&self.machine)
-            .is_over(&row.key, done.version, at)
+            .is_over(store.connection(), &row.key, done.version, at)
             .map_err(problem)?;
         Ok(true)
     }
@@ -681,10 +681,12 @@ impl Commands {
     pub(crate) fn look_for_the_queue(&self, store: &Store) -> Result<(), Problem> {
         let machine = held(&self.machine);
         let keys = machine.keys_without_a_version().map_err(problem)?;
+        let budget = store.connection();
         for key in keys {
-            if let Some(done) = log::by_key(store.connection(), &key).map_err(problem)? {
+            if let Some(done) = log::by_key(budget, &key).map_err(problem)? {
                 let at = self.clock().now().at;
-                machine.is_over(&key, done.version, at).map_err(problem)?;
+                let over = machine.is_over(budget, &key, done.version, at);
+                over.map_err(problem)?;
             }
         }
         Ok(())

@@ -1143,7 +1143,8 @@ impl Commands {
         self.publish_undo(store, applied, &answer.did);
         if let Some(key) = write.key.as_ref().filter(|_| self.has_a_queue()) {
             // R14. It is saved, whatever becomes of the row: the next start looks at it again.
-            let _ = held(&self.machine).is_over(key, answer.version, now.at);
+            let budget = store.connection();
+            let _ = held(&self.machine).is_over(budget, key, answer.version, now.at);
         }
         Ok(answer)
     }

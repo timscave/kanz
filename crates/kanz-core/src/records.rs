@@ -405,6 +405,22 @@ impl Change {
         })
     }
 
+    /// Whether it makes a record that takes a number of its own. So does a record that comes back, which
+    /// has its number already.
+    pub fn makes_a_record(&self) -> bool {
+        match self {
+            Self::Account(delta) => delta.before.is_none(),
+            Self::Group(delta) => delta.before.is_none(),
+            Self::Category(delta) => delta.before.is_none(),
+            Self::Transaction(delta) => delta.before.is_none(),
+            Self::Settings(_)
+            | Self::Loan(_)
+            | Self::Target(_)
+            | Self::Assignment(_)
+            | Self::Note(_) => false,
+        }
+    }
+
     /// Gives the records in it other numbers: the one that changed, and the ones it names. `number` has
     /// the new number of each. The fields are gone through by name, because an amount may be as large as
     /// any number of a record.
@@ -444,6 +460,22 @@ impl Change {
             }),
         }
     }
+}
+
+/// The records that changes make, in their order: what each is, its place among the new ones of its
+/// kind, and its number.
+///
+/// Two machines that make the same change give its records other numbers. This is how they are found in
+/// each other's.
+pub fn made(changes: &[Change]) -> Vec<(Entity, usize, Id)> {
+    let mut counts = std::collections::BTreeMap::new();
+    let new = changes.iter().filter(|change| change.makes_a_record());
+    new.map(|change| {
+        let count = counts.entry(change.entity()).or_insert(0);
+        *count += 1;
+        (change.entity(), *count - 1, change.id())
+    })
+    .collect()
 }
 
 #[cfg(test)]

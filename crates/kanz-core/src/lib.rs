@@ -28,7 +28,7 @@ pub use money::Money;
 pub use records::{
     Account, AccountKind, Assignment, Category, CategoryTarget, Change, Delta, Entity, Group, Id,
     Line, Loan, LoanKind, Note, READY_TO_ASSIGN, Record, Settings, TargetKind, Transaction,
-    TransactionKind, Transfer, from_number, to_number,
+    TransactionKind, Transfer, from_number, made, to_number,
 };
 pub use report::{IncomeAndSpending, Parts, Spent, Window, average, parts};
 pub use state::{AccountMonth, Broken, Budget, LastUse, Snapshot, Touched, Unfit};

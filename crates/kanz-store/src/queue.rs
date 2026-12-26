@@ -7,12 +7,13 @@ use std::fmt;
 
 use kanz_core::{Assignment, Change, Date, Entity, Id, Month};
 use rusqlite::types::Type;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 use crate::log::{number, read_version};
+use crate::numbers::{REAL_NUMBERS_END, pair, write_given, write_next};
 use crate::step::step;
-use crate::{Machine, Result, StoreError};
+use crate::{Given, Machine, Numbers, Result, StoreError};
 
 /// A record that a change touches, and how (R23).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +39,28 @@ impl Touch {
             assigned: assigned.map(|one| (one.category, one.month)),
             replaces,
         }
+    }
+
+    /// The same with the numbers that another file has for its records. `known` has them for the temporary
+    /// ones. Nothing for a record that is not there: nobody can have changed it.
+    pub fn in_another(self, known: impl Fn(Id) -> Option<Id>) -> Option<Self> {
+        let number = |id| match id > REAL_NUMBERS_END {
+            true => known(id),
+            false => Some(id),
+        };
+        let assigned = match self.assigned {
+            Some((category, month)) => Some((number(category)?, month)),
+            None => None,
+        };
+        let record = match assigned {
+            Some((category, month)) => Assignment::id(category, month),
+            None => number(self.record)?,
+        };
+        Some(Self {
+            record,
+            assigned,
+            ..self
+        })
     }
 
     fn write(self) -> Value {
@@ -283,34 +306,52 @@ pub struct Waiting {
     pub conflicts: u32,
 }
 
+/// Writes a new row at the end of the queue.
+fn insert(sql: &Connection, change: &Queued) -> Result<Id> {
+    sql.prepare_cached(
+        "INSERT INTO queue (position, key, format, operation, input, request, reason, made_at,
+             made_on, door, connection_id, based_on, did, effect, touches, state)
+         VALUES ((SELECT coalesce(max(position), 0) + 1 FROM queue), ?1, ?2, ?3, ?4, ?5, ?6,
+             ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'queued')",
+    )?
+    .execute(params![
+        change.key,
+        change.format,
+        change.operation,
+        change.input,
+        change.request,
+        change.reason,
+        change.made_at,
+        change.made_on.to_string(),
+        change.door,
+        change.connection,
+        number(change.did.based_on),
+        change.did.did,
+        change.did.effect,
+        write_touches(&change.did.touches),
+    ])?;
+    Ok(sql.last_insert_rowid())
+}
+
 impl Machine {
     /// Puts a change at the end of the queue, before a byte of it is sent (R12). Answers with its
     /// number.
     pub fn queue(&self, change: &Queued) -> Result<Id> {
+        let id = self.with(|sql| insert(sql, change))?;
+        step("the change is queued");
+        Ok(id)
+    }
+
+    /// The same for one that is about to be made on `offline.db`, with the numbers it gets there. Those
+    /// before `next` are given then. After a crash it has the same ones again (R20).
+    pub fn queue_with(&self, change: &Queued, given: &Given, next: Numbers) -> Result<Id> {
         let id = self.with(|sql| {
-            sql.prepare_cached(
-                "INSERT INTO queue (position, key, format, operation, input, request, reason, made_at,
-                     made_on, door, connection_id, based_on, did, effect, touches, state)
-                 VALUES ((SELECT coalesce(max(position), 0) + 1 FROM queue), ?1, ?2, ?3, ?4, ?5, ?6,
-                     ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'queued')",
-            )?
-            .execute(params![
-                change.key,
-                change.format,
-                change.operation,
-                change.input,
-                change.request,
-                change.reason,
-                change.made_at,
-                change.made_on.to_string(),
-                change.door,
-                change.connection,
-                number(change.did.based_on),
-                change.did.did,
-                change.did.effect,
-                write_touches(&change.did.touches),
-            ])?;
-            Ok(sql.last_insert_rowid())
+            let all = sql.unchecked_transaction()?;
+            let id = insert(&all, change)?;
+            write_given(&all, &change.key, given)?;
+            write_next(&all, next)?;
+            all.commit()?;
+            Ok(id)
         })?;
         step("the change is queued");
         Ok(id)
@@ -382,31 +423,36 @@ impl Machine {
     }
 
     /// `kanz.db` has a change, so its row is over, whatever it was (R14). One that another machine sent
-    /// is not this machine's own. The input is in `kanz.db` now.
+    /// is not this machine's own. The input is in `kanz.db` now. The numbers that the change made here
+    /// stand for the ones it has there from now on (R21), which `budget` says.
     ///
     /// Answers whether there is such a row and something about it changed.
-    pub fn is_over(&self, key: &str, version: u64, at: i64) -> Result<bool> {
+    pub fn is_over(&self, budget: &Connection, key: &str, version: u64, at: i64) -> Result<bool> {
         let changed = self.with(|sql| {
             let which = "key = ?1 AND (version IS NULL OR version <> ?2)";
             let found = params![key, number(version)];
             // Another program may hold up a write to this file, and most changes have no row.
             let look = format!("SELECT 1 FROM queue WHERE {which}");
             if !sql.prepare_cached(&look)?.exists(found)? {
-                return Ok(0);
+                return Ok(false);
             }
-            Ok(sql
-                .prepare_cached(&format!(
-                    "UPDATE queue SET state = iif(state IN ('sent', 'saved'), 'saved', 'dropped'),
-                         version = ?2, input = NULL, why = NULL, problem = NULL, waits_for = '[]',
-                         ended = ?3
-                     WHERE {which}"
-                ))?
-                .execute(params![key, number(version), at])?)
+            // It reads before it writes, and nobody may write in between.
+            let all = Transaction::new_unchecked(sql, TransactionBehavior::Immediate)?;
+            pair(&all, budget, key, version)?;
+            all.prepare_cached(&format!(
+                "UPDATE queue SET state = iif(state IN ('sent', 'saved'), 'saved', 'dropped'),
+                     version = ?2, input = NULL, why = NULL, problem = NULL, waits_for = '[]',
+                     ended = ?3
+                 WHERE {which}"
+            ))?
+            .execute(params![key, number(version), at])?;
+            all.commit()?;
+            Ok(true)
         })?;
-        if changed > 0 {
+        if changed {
             step("the row is saved");
         }
-        Ok(changed > 0)
+        Ok(changed)
     }
 
     /// The budget was already as a change would have left it (R27).

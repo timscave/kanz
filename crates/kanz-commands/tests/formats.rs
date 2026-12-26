@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use jiff::tz::TimeZone;
+use kanz_commands::conflicts::{Chosen, Keep, SettleConflictInput};
 use kanz_commands::formats::{Step, Write, bring_the_queue_by, to_this_format};
 use kanz_commands::queue::{Asked, Found, Next};
 use kanz_commands::{
@@ -287,6 +288,55 @@ fn a_change_that_cannot_be_converted_is_for_a_person() {
         "This version of Kanz cannot read this change."
     );
     assert_eq!(two.here.waiting().unwrap(), [other], "the others go on");
+}
+
+/// R30, R38: what was set aside before an update is in the list after it, with the same reason and in the words
+/// of now. It can be kept.
+#[test]
+fn a_conflict_is_still_there_after_an_update() {
+    let two = Two::new();
+    let (refused, before) = lunch(&two);
+    let (later, mut also) = lunch(&two);
+    let why = Problem::refused("This account is closed.").next("Open it again first.");
+    assert!(two.here.was_refused(refused, &why, false).unwrap());
+    let list = || two.here.list_conflicts().unwrap();
+    let before_it = list();
+    assert_eq!(before_it.conflicts.len(), 1);
+    two.as_before(refused, &before);
+    also["memo"] = json!("Coffee");
+    two.as_before(later, &also);
+    two.convert();
+
+    let aside = (RowState::Conflict, Some("refused".to_owned()));
+    assert_eq!(two.state(refused), aside);
+    let after = list();
+    let [one] = &after.conflicts[..] else {
+        panic!("{after:?}")
+    };
+    assert_eq!(one.choices, [Keep::Mine, Keep::Theirs]);
+    assert_eq!(one.mine.did, before_it.conflicts[0].mine.did);
+    let input = one.mine.input.as_ref().unwrap();
+    assert_eq!(input["title"], "Marjane (Lunch)");
+    let input = SettleConflictInput {
+        conflict: one.conflict,
+        keep: Keep::Mine,
+        based_on: Some(after.version),
+    };
+    let chosen = two.here.settle(two.here.history(), &input, Who::Owner);
+    assert!(matches!(chosen, Ok(Chosen::Kept(kept)) if kept == [refused]));
+    let waiting = two.here.waiting().unwrap();
+    assert_eq!(waiting, [later, refused], "it is what was decided last");
+    for id in waiting {
+        two.send(id).unwrap();
+        two.bring();
+    }
+    assert_eq!(list().conflicts, []);
+    assert_eq!(
+        titles(&two.there),
+        ["Marjane (Lunch)", "Marjane (Coffee)"],
+        "the newest first"
+    );
+    assert_eq!(titles(&two.here), titles(&two.there));
 }
 
 /// The steps are taken whenever a budget is opened, before anything of the queue is looked at. No step

@@ -1,13 +1,17 @@
 //! Changes that are made on a copy while its main server is away, and sent to it later: with the
 //! real numbers in the place of the temporary ones (R21), and on the day they were made (R19, R32).
 //! Meanwhile the copy has them in its `offline.db`, which is made again at any moment (R2, R20).
+//!
+//! In a second walk the budget is changed on the main server too, and a person settles what comes of it (R23
+//! to R31).
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use kanz_commands::conflicts::{Chosen, Keep, Reason, SettleConflictInput};
 use kanz_commands::queue::{Main, Next, ThatDay};
-use kanz_commands::{ALL, Operation, Published, SqlLedger, operation};
+use kanz_commands::{ALL, Operation, Published, SqlLedger, Who, operation};
 use kanz_core::Id;
 use kanz_ops::{Code, Context};
 use kanz_store::{Logged, REAL_NUMBERS_END, RowState, Waiting, open_reader, whole_after};
@@ -25,11 +29,15 @@ use crate::world::{DEVICE, World, same};
 enum Step {
     Write(Index, Rolls),
     Undo(Rolls),
+    /// Somebody changes something on the main server.
+    There(Index, Rolls),
     Wait(u8),
     /// The program of the copy ends without a word, and is started again.
     StartsAgain,
     /// The main server is there for so many changes, and then it is away again.
     Send(u8),
+    /// A person looks at what was set aside. There is a bit for each choice.
+    Settle(u32),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -42,6 +50,19 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
+/// The same with somebody at the main server.
+fn step_of_two() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        16 => (any::<Index>(), rolls()).prop_map(|(at, rolls)| Step::Write(at, rolls)),
+        3 => rolls().prop_map(Step::Undo),
+        8 => (any::<Index>(), rolls()).prop_map(|(at, rolls)| Step::There(at, rolls)),
+        1 => (1..10_u8).prop_map(Step::Wait),
+        1 => Just(Step::StartsAgain),
+        2 => (1..6_u8).prop_map(Step::Send),
+        2 => any::<u32>().prop_map(Step::Settle),
+    ]
+}
+
 /// The two machines, and what is known of both.
 struct Two {
     copy: World,
@@ -49,6 +70,8 @@ struct Two {
     /// How many days the clock of the main server is before the one of the copy: some when it gets the
     /// changes later, none or less when time zones are apart.
     ahead: i32,
+    /// Whether nobody changes anything on the main server.
+    is_alone: bool,
     /// How often something was made again.
     times: usize,
 }
@@ -100,6 +123,12 @@ fn seen(world: &World) -> Value {
 }
 
 impl Two {
+    /// Whether a change can be one that does not fit any more: somebody else was there, or the interest is
+    /// another one (R33).
+    fn may_be_set_aside(&self) -> bool {
+        self.ahead > 0 || !self.is_alone
+    }
+
     /// The numbers of the copy that have a real one by now.
     fn real(&self) -> BTreeMap<Id, Id> {
         let mut real = BTreeMap::new();
@@ -118,8 +147,7 @@ impl Two {
         let (before, was) = (seen(&self.copy), interest(&self.copy));
         let waiting = self.copy.commands.waiting().unwrap();
         self.copy = self.copy.starts_again();
-        if self.ahead > 0 {
-            // The interest there can be another one (R33), and then something may not fit any more.
+        if self.may_be_set_aside() {
             return self;
         }
         assert_eq!(self.copy.commands.waiting().unwrap(), waiting);
@@ -143,9 +171,71 @@ impl Two {
         self
     }
 
-    fn conflicts(&self) -> u32 {
+    fn conflicts(&self) -> usize {
         let waiting: Waiting = self.copy.commands.machine().how_many_wait().unwrap();
-        waiting.conflicts
+        waiting.conflicts as usize
+    }
+
+    /// Chooses for each conflict, until there is none. The bits of `mine` say where mine is kept, when that is
+    /// among the choices. What is kept is sent with the rest.
+    fn settle(mut self, mut mine: u32, done: &RefCell<BTreeSet<&'static str>>) -> Self {
+        if self.conflicts() == 0 {
+            return self;
+        }
+        loop {
+            let list = self.copy.commands.list_conflicts().unwrap();
+            assert_eq!(list.conflicts.len(), self.conflicts());
+            let Some(one) = list.conflicts.first() else {
+                // The budget that is shown is made again with what was kept.
+                self.copy = self.copy.starts_again();
+                return self;
+            };
+            let keep = match mine & 1 == 1 && one.choices.contains(&Keep::Mine) {
+                true => Keep::Mine,
+                false => Keep::Theirs,
+            };
+            mine >>= 1;
+            let input = SettleConflictInput {
+                conflict: one.conflict,
+                keep,
+                based_on: Some(list.version),
+            };
+            let commands = &self.copy.commands;
+            let chosen = commands.settle(commands.history(), &input, Who::Owner);
+            let is_kept = matches!(chosen.unwrap(), Chosen::Kept(_));
+            assert_eq!(is_kept, keep == Keep::Mine);
+            let mut done = done.borrow_mut();
+            done.insert(match (keep, one.why) {
+                (Keep::Mine, Reason::Changed) => "mine, changed twice",
+                (Keep::Mine, _) => "mine, refused before",
+                (Keep::Theirs, _) if one.choices.contains(&Keep::Mine) => "theirs, by choice",
+                (Keep::Theirs, _) => "theirs, since mine cannot be kept",
+            });
+            if !one.with.is_empty() {
+                done.insert("with a later one");
+            }
+        }
+    }
+
+    /// Everything was decided: it is on the main server once, or it is not there.
+    fn is_decided(&self) {
+        let queue = open_reader(&self.copy.commands.path().with_file_name("queue.db")).unwrap();
+        let mut rows = queue
+            .prepare("SELECT key, state, version FROM queue")
+            .unwrap();
+        let rows = rows.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)));
+        let main = open_reader(self.main.commands.path()).unwrap();
+        for row in rows.unwrap() {
+            let (key, state, version): (String, String, Option<i64>) = row.unwrap();
+            let says = "SELECT count(*) FROM applications WHERE idempotency_key = ?1";
+            let times: i64 = main.query_row(says, [&key], |row| row.get(0)).unwrap();
+            let expected = match (&*state, version) {
+                ("saved", Some(_)) => 1,
+                ("saved" | "dropped", None) => 0,
+                other => panic!("{key}: {other:?}"),
+            };
+            assert_eq!(times, expected, "{key} is {state}");
+        }
     }
 
     /// Sends what waits, in its order, or the first ones of it. The copy goes on with its `offline.db`.
@@ -170,9 +260,13 @@ impl Two {
                 Next::Send(next) => next,
                 Next::Another => panic!("it follows another one"),
                 Next::Over => {
-                    // The interest came before it there, so it may not fit any more.
                     let row = confirmed.machine().queued(id).unwrap().unwrap();
-                    assert!(self.ahead > 0, "{:?}: {:?}", row.state, row.problem);
+                    assert!(
+                        self.may_be_set_aside(),
+                        "{:?}: {:?}",
+                        row.state,
+                        row.problem
+                    );
                     continue;
                 }
             };
@@ -182,7 +276,7 @@ impl Two {
             match self.main.call_as(DEVICE, name, next.body) {
                 Ok(_) => self.bring(),
                 Err(refused) => {
-                    assert!(self.ahead > 0, "{name}: {refused}");
+                    assert!(self.may_be_set_aside(), "{name}: {refused}");
                     assert_ne!(refused.code, Code::Internal, "{name}: {refused}");
                     confirmed.was_refused(id, &refused, false).unwrap();
                     continue;
@@ -242,6 +336,11 @@ fn make(mut two: Two, steps: &[Step], done: &RefCell<BTreeSet<&'static str>>) ->
         let (operation, rolls) = match step {
             Step::Write(at, rolls) => (*at.get(&writes), rolls),
             Step::Undo(rolls) => (operation("undo").unwrap(), rolls),
+            Step::There(at, rolls) => {
+                let name = at.get(&writes).name();
+                let _ = two.main.call(name, Inputs::new(&two.main, rolls).of(name));
+                continue;
+            }
             Step::Wait(days) => {
                 two.copy.wait(*days);
                 continue;
@@ -252,20 +351,23 @@ fn make(mut two: Two, steps: &[Step], done: &RefCell<BTreeSet<&'static str>>) ->
             }
             Step::Send(many) => {
                 two = two.send(usize::from(*many));
-                if two.conflicts() > 0 {
-                    // What waits for one that is set aside waits too:
-                    // https://github.com/timscave/kanz/issues/122
-                    return two;
-                }
+                continue;
+            }
+            Step::Settle(mine) => {
+                two = two.settle(*mine, done);
                 continue;
             }
         };
         let name = operation.name();
         let input = Inputs::new(&two.copy, rolls).of(name);
-        let waiting = || two.copy.commands.waiting().unwrap().len();
-        let before = waiting();
+        // What needs one that is set aside, and that the budget here still shows, is not sent before that one.
+        let kept = || {
+            let machine = two.copy.commands.machine();
+            machine.waiting().unwrap().len() + machine.aside().unwrap().len()
+        };
+        let before = kept();
         let answer = two.copy.call(name, input);
-        assert_eq!(waiting(), before + usize::from(answer.is_ok()), "{name}");
+        assert_eq!(kept(), before + usize::from(answer.is_ok()), "{name}");
         if let Ok(answer) = answer {
             assert_eq!(answer["queued"], true);
             done.borrow_mut().insert(name);
@@ -295,7 +397,7 @@ fn same_story(copy: &[Arc<Published>], main: &[Arc<Published>]) {
     }
 }
 
-fn walk(done: &RefCell<BTreeSet<&'static str>>, ahead: i32, steps: &[Step]) {
+fn walk(done: &RefCell<BTreeSet<&'static str>>, ahead: i32, is_alone: bool, steps: &[Step]) {
     let main = busy();
     let mut copy = World::copy_of(&main);
     main.told();
@@ -305,11 +407,18 @@ fn walk(done: &RefCell<BTreeSet<&'static str>>, ahead: i32, steps: &[Step]) {
         copy,
         main,
         ahead,
+        is_alone,
         times: 0,
     };
     let mut two = make(two, steps, done).starts_again().send(usize::MAX);
+    let mut mine = 0b1011_0110;
+    while two.conflicts() > 0 {
+        two = two.settle(mine, done).send(usize::MAX);
+        mine >>= 1;
+    }
     assert!(two.copy.commands.waiting().unwrap().is_empty());
-    if ahead <= 0 {
+    two.is_decided();
+    if !two.may_be_set_aside() {
         // The interest since the last change.
         two.main.go_to(two.copy.today());
         two.bring();
@@ -361,7 +470,36 @@ fn changes_made_on_a_copy_are_the_same_on_the_main_server() {
     walk_until(
         60,
         steps,
-        |(ahead, steps)| walk(&done, *ahead, steps),
+        |(ahead, steps)| walk(&done, *ahead, true, steps),
+        missing,
+    );
+}
+
+/// R23 to R31: whatever two people do, each change of the copy is on the main server once, or a person left it
+/// out, and both have the same budget in the end.
+#[test]
+fn changes_made_on_both_are_settled() {
+    let done = RefCell::new(BTreeSet::new());
+    let expected = [
+        "mine, changed twice",
+        "mine, refused before",
+        "theirs, by choice",
+        "theirs, since mine cannot be kept",
+        "with a later one",
+    ];
+    let missing = || {
+        let done = done.borrow();
+        let never = expected.iter().filter(|one| !done.contains(*one));
+        never.map(|&one| one.to_owned()).collect()
+    };
+    let steps = (
+        prop::sample::select(vec![0, 0, 0, 3]),
+        prop::collection::vec(step_of_two(), 4..30),
+    );
+    walk_until(
+        60,
+        steps,
+        |(ahead, steps)| walk(&done, *ahead, false, steps),
         missing,
     );
 }

@@ -25,6 +25,10 @@ const OPEN: Duration = Duration::from_millis(250);
 const SWAP: Duration = Duration::from_millis(50);
 /// Of the 100 ms from the key press to the confirmed result. The page has the rest, to draw it.
 const ON_A_COPY: Duration = Duration::from_millis(80);
+/// For the first change without the main server, which has `offline.db` made.
+const ALONE: Duration = Duration::from_millis(300);
+/// From the start of the server to the budget with what waits in it: the file is opened, and `offline.db` made.
+const STARTED_ALONE: Duration = Duration::from_millis(600);
 /// How much later each part of an answer comes over a network at home.
 const NETWORK: Duration = Duration::from_millis(3);
 const LOG: &str = "/v1/copy/log";
@@ -207,4 +211,69 @@ fn a_write_on_a_copy_is_confirmed_at_once() {
         assert_eq!(answer["version"], version + writes, "{answer}");
     });
     assert_eq!(main.version(), version + writes);
+}
+
+/// The main server is away. The first change has the whole budget copied and waits for that, and the next ones
+/// are as fast as on a main server. Nobody waits for a try to reach it, also at a start.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "makes 30 000 transactions one by one")]
+fn a_copy_without_its_main_server_is_fast() {
+    let folder = tempfile::tempdir().unwrap();
+    kanz_store::copy_file(&LARGE.budget, &folder.path().join("kanz.db")).unwrap();
+    let (main, mut copy) = (Pc::on(folder), Pc::empty());
+    let relay = copy.follow(&main);
+    let food = "Food, every day";
+    let queue = |copy: &Pc, path: &str, body: &Value| {
+        let start = Instant::now();
+        let (status, answer) = copy.ask("POST", path, body);
+        let took = start.elapsed();
+        assert_eq!((status, &answer["queued"]), (200, &json!(true)), "{answer}");
+        took
+    };
+    let assign = json!({"category": food, "add": 1});
+    measured_by("the first change without the main server", ALONE, || {
+        relay.open();
+        copy.sync_now();
+        until("nothing waits", || copy.state() == "connected");
+        copy.stop();
+        relay.close();
+        copy.start();
+        until("it is offline", || copy.state() == "offline");
+        assert!(!copy.file("offline.db").exists());
+        queue(&copy, "/v1/assign", &assign)
+    });
+
+    let add = json!({"amount": 12, "title": "Market North", "account": "Cash", "category": food});
+    for (path, body) in [
+        ("/v1/assign", &assign),
+        ("/v1/transactions", &add),
+        ("/v1/undo", &json!({})),
+        ("/v1/redo", &json!({})),
+    ] {
+        let what = format!("POST {path}, without the main server");
+        measured_by(&what, WRITE, || queue(&copy, path, body));
+    }
+    for path in ["/v1/months/current", "/v1/transactions?text=market"] {
+        let what = format!("{path}, without the main server");
+        measured(&what, READ, || {
+            copy.get(path);
+        });
+    }
+
+    // It is there and says nothing, so the first try lasts three seconds.
+    relay.open();
+    relay.hold();
+    let waits = copy.sync()["queued"].clone();
+    measured_by(
+        "the first page at a start, without the main server",
+        STARTED_ALONE,
+        || {
+            copy.stop();
+            let start = Instant::now();
+            copy.start();
+            copy.get("/v1/snapshot");
+            start.elapsed()
+        },
+    );
+    assert_eq!(copy.sync()["queued"], waits);
 }

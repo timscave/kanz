@@ -153,9 +153,10 @@ adopt() {
   fi
 }
 
-# The same while something else uses the budget: a command without a server is one for a moment.
+# The same while something else uses the budget: a command without a server is one for a moment. On a disk that
+# others keep busy a start can take 20 seconds, since it waits for the disk about ten times.
 serve_again() {
-  local until=$(($(now_ms) + 30000))
+  local until=$(($(now_ms) + 180000))
   while :; do
     adopt
     if serve "$@" 2>/dev/null; then return; fi

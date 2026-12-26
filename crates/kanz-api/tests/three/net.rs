@@ -842,7 +842,9 @@ impl Net {
         if life.is_over() {
             return;
         }
-        if step == "the change is queued" {
+        // One that goes at once is `sent` from the start. The last row is known by then when an older one
+        // is marked.
+        if ["the change is queued", "the change is marked as sent"].contains(&step) {
             let sql = kanz_store::open_reader(&life.folder.join("queue.db")).unwrap();
             let last = "SELECT key, based_on FROM queue ORDER BY id DESC LIMIT 1";
             let last = sql.query_row(last, [], |row| Ok((row.get(0)?, row.get::<_, i64>(1)?)));

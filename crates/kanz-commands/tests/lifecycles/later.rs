@@ -218,6 +218,8 @@ impl Two {
 
     /// Everything was decided: it is on the main server once, or it is not there.
     fn is_decided(&self) {
+        // R14: that a change is over is written a moment later, as soon as nothing more comes.
+        self.copy.commands.machine().catch_up().unwrap();
         let queue = open_reader(&self.copy.commands.path().with_file_name("queue.db")).unwrap();
         let mut rows = queue
             .prepare("SELECT key, state, version FROM queue")

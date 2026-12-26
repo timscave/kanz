@@ -3,8 +3,11 @@
 
 use std::sync::PoisonError;
 
+use kanz_core::Id;
 use kanz_ops::{Code, Problem};
-use kanz_store::{Accepted, Follows, Last, Logged, Standing, StoreError, Waiting, step, twice};
+use kanz_store::{
+    Accepted, Follows, Last, Logged, Standing, Store, StoreError, Waiting, step, twice,
+};
 
 use crate::admin::Moment;
 use crate::commands::{Role, held, said};
@@ -148,7 +151,7 @@ impl Commands {
             are_queued_again |= self.accept_together(joined, part)?;
         }
         if let Some(at) = synced.filter(|_| !all.is_empty()) {
-            held(&self.machine).set_synced_at(joined, at)?;
+            held(&self.machine).is_synced_at(joined, at);
         }
         Ok(are_queued_again)
     }
@@ -187,10 +190,8 @@ impl Commands {
         let (mut over, mut released) = (Ok(()), Vec::new());
         for logged in &all[..applied.len()] {
             if let Some(key) = logged.key.as_ref().filter(|key| waiting.contains(key)) {
-                let over_now =
-                    held(&self.machine).is_over(store.connection(), key, logged.version, at);
-                match over_now {
-                    Ok(waited) => released.extend(waited.unwrap_or_default()),
+                match self.is_over(&store, key, logged.version, at) {
+                    Ok(waited) => released.extend(waited),
                     Err(error) => over = over.and(Err(error)),
                 }
             }
@@ -201,6 +202,23 @@ impl Commands {
         let are_queued_again = self.let_go(&released);
         over?;
         stopped.map_or(Ok(are_queued_again), Err)
+    }
+
+    /// `kanz.db` has a change of this machine. Its row says so soon, or at once where something may need it.
+    /// Answers with those that waited for it alone.
+    fn is_over(
+        &self,
+        store: &Store,
+        key: &str,
+        version: u64,
+        at: i64,
+    ) -> Result<Vec<Id>, StoreError> {
+        let machine = held(&self.machine);
+        if machine.is_over_soon(key, version, at)? {
+            return Ok(Vec::new());
+        }
+        let released = machine.is_over(store.connection(), key, version, at)?;
+        Ok(released.unwrap_or_default())
     }
 
     /// Makes this machine a copy, with the budget as it is: the main server has all of its history.

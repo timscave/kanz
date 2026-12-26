@@ -152,6 +152,9 @@ test("a second click in the same place does not settle the conflict that comes t
   const next = button("Keep theirs");
   await user.click(next);
   await user.click(button("Keep mine"));
+  // The focus is on no button after it, so Enter settles nothing either.
+  hasFocus(band());
+  await user.keyboard("{Enter}");
   expect(choices()).toEqual([14]);
   // It looks as it always does, and is there for the keyboard.
   expect(next.getAttribute("aria-disabled")).toBe("false");

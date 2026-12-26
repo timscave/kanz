@@ -1,6 +1,7 @@
 //! How often this program waits for the disk, and for which file. A disk that is slow, or that fails, is
-//! made here too.
+//! made here too, and what a power cut leaves of it.
 
+use std::collections::BTreeMap;
 use std::ffi::c_int;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -18,11 +19,15 @@ struct Disk {
     /// The files that were waited for, in their order.
     waits: Vec<PathBuf>,
     bad: Vec<(PathBuf, Does)>,
+    /// What is on the disk of each file in the folders that somebody looks at: it as it was when it was
+    /// waited for last.
+    has: BTreeMap<PathBuf, BTreeMap<PathBuf, Vec<u8>>>,
 }
 
 static DISK: Mutex<Disk> = Mutex::new(Disk {
     waits: Vec::new(),
     bad: Vec::new(),
+    has: BTreeMap::new(),
 });
 static CHANGED: Condvar = Condvar::new();
 
@@ -52,6 +57,10 @@ fn wait_for(file: c_int) -> c_int {
             };
             *after = less;
         }
+    }
+    let folder = path.parent().and_then(|folder| disk.has.get_mut(folder));
+    if let (Some(has), Ok(now)) = (folder, std::fs::read(&path)) {
+        has.insert(path, now);
     }
     0
 }
@@ -135,5 +144,41 @@ impl Drop for Bad {
     fn drop(&mut self) {
         disk().bad.retain(|(path, _)| *path != self.0);
         CHANGED.notify_all();
+    }
+}
+
+/// The disk of a machine whose power may go. That takes all that nobody waited for.
+pub struct Power(PathBuf);
+
+impl Power {
+    /// What the databases in this folder have by now is on the disk. Nothing may be writing to them.
+    pub fn of(folder: &Path) -> Self {
+        let folder = folder.canonicalize().unwrap();
+        let all = std::fs::read_dir(&folder).unwrap();
+        let is_kept = |path: &PathBuf| {
+            let name = path.to_string_lossy();
+            name.ends_with(".db") || name.ends_with(".db-wal")
+        };
+        let all = all.map(|one| one.unwrap().path()).filter(is_kept);
+        let has = all.map(|path| (path.clone(), std::fs::read(path).unwrap()));
+        let has = has.collect();
+        disk().has.insert(folder.clone(), has);
+        Self(folder)
+    }
+
+    /// What there would be if the power went now.
+    pub fn goes(&self) -> tempfile::TempDir {
+        let left = disk().has[&self.0].clone();
+        let folder = tempfile::tempdir().unwrap();
+        for (path, has) in left {
+            std::fs::write(folder.path().join(path.file_name().unwrap()), has).unwrap();
+        }
+        folder
+    }
+}
+
+impl Drop for Power {
+    fn drop(&mut self) {
+        disk().has.remove(&self.0);
     }
 }

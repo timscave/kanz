@@ -5,10 +5,12 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
+use kanz_commands::TOGETHER;
 use rusqlite::Connection;
 use serde_json::json;
 
-use crate::disk::{Bad, Waits};
+use crate::alone::{is_in_sync, queues};
+use crate::disk::{Bad, Power, Waits};
 use crate::pc::{Pc, until};
 use crate::writing::{ASSIGN, asked_for, log_is_behind, rows, times, two, with_key};
 
@@ -182,4 +184,98 @@ fn a_row_that_is_not_written_yet_is_over_for_everybody() {
     );
     copy.start();
     assert_eq!(times(&main, "once"), 1);
+}
+
+/// What the files in a folder say, before anything is made of them: how often `kanz.db` has a change, its
+/// version, and the one that `queue.db` knows.
+fn on_the_disk(folder: &Path, key: &str) -> (i64, u64, u64) {
+    let one = |file: &str, says: &str| -> i64 {
+        let sql = Connection::open(folder.join(file)).unwrap();
+        sql.query_row(says, [], |row| row.get(0)).unwrap()
+    };
+    let has = format!("SELECT count(*) FROM applications WHERE idempotency_key LIKE '%/{key}'");
+    let version = |file, says| u64::try_from(one(file, says)).unwrap();
+    (
+        one("kanz.db", &has),
+        version("kanz.db", "SELECT max(version) FROM applications"),
+        version("queue.db", "SELECT version FROM machine"),
+    )
+}
+
+/// R12, R14, R15: the power goes at the moment that somebody has the answer. A change that was saved is in
+/// `kanz.db`, also when nothing says yet that its row is over. One that was queued is in `queue.db`. Both are
+/// there without the main server, a retry gets the same answer, and each is made once.
+#[test]
+fn a_change_that_was_answered_is_there_after_a_power_cut() {
+    let (main, mut copy, relay) = two();
+    thread::sleep(Duration::from_millis(300));
+    let power = Power::of(copy.folder.path());
+    // Its row and the version before the budget. That it is over never gets there.
+    let bad = Bad::fails_after(&copy.file("queue.db-wal"), 2);
+    let saved = copy.ask("POST", ASSIGN, &with_key(1, "saved"));
+    assert_eq!(saved.0, 200, "{}", saved.1);
+    assert!(saved.1.get("queued").is_none(), "{}", saved.1);
+    let folder = power.goes();
+    drop((power, bad));
+    assert_eq!(on_the_disk(folder.path(), "saved").0, 1);
+    assert_eq!(in_the_file(folder.path()), ["sent"], "this is what it took");
+
+    copy.stop();
+    relay.close();
+    let mut copy = Pc::on(folder);
+    until("it is offline", || copy.state() == "offline");
+    assert_eq!(copy.sync()["queued"], 0);
+    assert_eq!(copy.ask("POST", ASSIGN, &with_key(1, "saved")), saved);
+
+    thread::sleep(Duration::from_millis(300));
+    let power = Power::of(copy.folder.path());
+    let queued = queues(&copy, "POST", ASSIGN, &with_key(2, "queued"));
+    let folder = power.goes();
+    drop(power);
+    assert_eq!(in_the_file(folder.path()), ["saved", "queued"]);
+
+    copy.stop();
+    let copy = Pc::on(folder);
+    until("it is offline", || copy.state() == "offline");
+    assert_eq!(copy.sync()["queued"], 1);
+    let again = copy.ask("POST", ASSIGN, &with_key(2, "queued"));
+    assert_eq!(again.1["change"], queued["change"], "{}", again.1);
+    is_in_sync(&main, &copy, &relay);
+    for key in ["saved", "queued"] {
+        assert_eq!((times(&main, key), times(&copy, key)), (1, 1), "{key}");
+    }
+}
+
+/// R10: the power goes at any moment while many changes of the log are written together. All that anybody
+/// could read by then is there, and `queue.db` knows of as much as `kanz.db` has, or of one part more.
+#[test]
+fn what_was_seen_of_the_log_is_there_after_a_power_cut() {
+    let (main, mut copy, _relay) = two();
+    copy.stop();
+    for _ in 0..5 * TOGETHER {
+        main.assign(1);
+    }
+    let power = Power::of(copy.folder.path());
+    copy.start();
+    let last = main.version();
+    let mut parts = Vec::new();
+    until("it has everything", || {
+        let seen = copy.version();
+        let folder = power.goes();
+        let (_, has, knows) = on_the_disk(folder.path(), "");
+        assert!(has >= seen, "somebody saw {seen}, and {has} is there");
+        let most = has + TOGETHER as u64;
+        assert!((has..=most).contains(&knows), "{knows} with {has}");
+        if parts.last() != Some(&has) {
+            parts.push(has);
+        }
+        seen == last
+    });
+    println!("the power went with {parts:?}");
+    let folder = power.goes();
+    drop(power);
+    copy.stop();
+    let copy = Pc::on(folder);
+    copy.gets_all_of(&main);
+    copy.is_like(&main);
 }

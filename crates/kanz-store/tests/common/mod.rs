@@ -76,13 +76,16 @@ pub fn is_built_again_from_its_log(path: &Path) {
         if page.is_empty() {
             break;
         }
-        for one in page {
-            // As it goes over the network.
-            let text = serde_json::to_string(&one).unwrap();
-            let one: Logged = serde_json::from_str(&text).unwrap();
-            store
-                .accept(&one)
-                .unwrap_or_else(|error| panic!("{error}: {text}"));
+        // As they go over the network, and some of them together.
+        let page: Vec<Logged> = page
+            .iter()
+            .map(|one| serde_json::from_str(&serde_json::to_string(one).unwrap()).unwrap())
+            .collect();
+        for some in page.chunks(7) {
+            let accepted = store.accept_all(some).unwrap();
+            if let Some(error) = accepted.stopped {
+                panic!("{error}: {:?}", some[accepted.applied.len()]);
+            }
         }
     }
     assert_eq!(store.budget().version, made.version);

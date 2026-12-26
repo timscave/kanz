@@ -34,6 +34,8 @@ impl Commands {
         *known = match written(self.path()) {
             Ok(None) => Known::Damaged,
             Ok(Some(now)) if *known == Known::Whole(now) => return false,
+            // It is written with each change, and nobody trusts it for long. It is read when something failed.
+            Ok(Some(_)) if self.is_offline() && *known != Known::Nothing => return false,
             Ok(Some(now)) => match can_be_read(self.path()) {
                 Ok(true) => Known::Whole(now),
                 Ok(false) => Known::Damaged,
@@ -58,6 +60,17 @@ impl Commands {
     pub fn has_lost_its_file(&self) -> bool {
         self.doubts_its_file();
         self.is_damaged()
+    }
+
+    /// Notes that the file was just made here, so that nobody has to read it for that.
+    pub(crate) fn has_a_new_file(&self) {
+        if let Ok(Some(now)) = written(self.path()) {
+            *held(&self.known) = Known::Whole(now);
+        }
+    }
+
+    pub(crate) fn is_known_to_be_damaged(&self) -> bool {
+        *held(&self.known) == Known::Damaged
     }
 
     pub(crate) fn has_found_damage(&self) {

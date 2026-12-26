@@ -55,6 +55,16 @@ pub const STEPS_OF_A_CHANGE: [&str; 6] = [
 /// to see for itself that this is right. No test ends the program here.
 pub const STEPS_OF_AN_END: [&str; 2] = ["it had nothing to do", "it is set aside"];
 
+/// Those of a copy that works without its main server, in their order: a new `offline.db`, a change that is
+/// made on it, and the way back.
+pub const STEPS_OFFLINE: [&str; 5] = [
+    "offline.db is copied",
+    "the numbers are given",
+    "offline.db is made",
+    "the change is in offline.db",
+    "offline.db is left",
+];
+
 /// Comes to a step in the next commit of a connection, once SQLite has begun it. With no name it does
 /// not any more.
 pub(crate) fn step_in_the_commit(sql: &mut Connection, name: Option<&'static str>) -> Result<()> {
@@ -92,7 +102,8 @@ pub fn step(name: &str) {
             &STEPS[..],
             &STEPS_OF_A_COPY,
             &STEPS_OF_A_CHANGE,
-            &STEPS_OF_AN_END
+            &STEPS_OF_AN_END,
+            &STEPS_OFFLINE
         ]
         .iter()
         .any(|steps| steps.contains(&name)),

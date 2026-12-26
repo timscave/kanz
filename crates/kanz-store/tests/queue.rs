@@ -113,7 +113,11 @@ fn what_waits_comes_back_in_its_order_after_a_start() {
 #[test]
 fn a_row_is_over_when_the_budget_has_its_change() {
     let folder = Folder::new();
-    let (machine, _) = folder.open();
+    let (machine, store) = folder.open();
+    let is_over = |key, version, at| {
+        let over = machine.is_over(store.connection(), key, version, at);
+        over.unwrap()
+    };
     let add = |key| machine.queue(&change(key)).unwrap();
     machine.mark_sent(add("m/sent")).unwrap();
     add("m/queued");
@@ -136,20 +140,74 @@ fn a_row_is_over_when_the_budget_has_its_change() {
         ("m/aside", RowState::Dropped),
         ("m/nothing", RowState::Saved),
     ] {
-        assert!(machine.is_over(key, 850, 9).unwrap());
+        assert!(is_over(key, 850, 9));
         assert_eq!(state(&machine, key), (becomes, Some(850), false), "{key}");
-        assert!(!machine.is_over(key, 850, 10).unwrap(), "once is enough");
+        assert!(!is_over(key, 850, 10), "once is enough");
         assert_eq!(machine.queued_as(key).unwrap().unwrap().problem, None);
         // R25: another machine sent the ones that this one never did.
         let own = machine.sent_itself(key).unwrap();
         assert_eq!(own, becomes == RowState::Saved, "{key}");
     }
-    assert!(!machine.is_over("m/of somebody else", 851, 9).unwrap());
+    assert!(!is_over("m/of somebody else", 851, 9));
     assert!(!machine.sent_itself("m/of somebody else").unwrap());
     assert_eq!(
         machine.keys_without_a_version().unwrap(),
         Vec::<String>::new()
     );
+}
+
+/// R14: only a row that was sent and that nothing else needs is written later. Until then this machine says of
+/// it what the file will say.
+#[test]
+fn a_row_that_nothing_needs_is_over_before_the_file_has_it() {
+    let folder = Folder::new();
+    let (machine, store) = folder.open();
+    let add = |key| machine.queue(&change(key)).unwrap();
+    machine.mark_sent(add("m/first")).unwrap();
+    machine.queue_as_sent(&change("m/sent")).unwrap();
+    add("m/queued");
+    machine
+        .set_aside(add("m/aside"), Why::Changed, r#"{"code":"stale"}"#)
+        .unwrap();
+    machine.had_nothing_to_do(add("m/nothing"), 5).unwrap();
+    let in_the_file = |key: &str| {
+        let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+        let state = "SELECT state FROM queue WHERE key = ?1";
+        let state: String = queue.query_row(state, [key], |row| row.get(0)).unwrap();
+        state
+    };
+    let queued = || machine.how_many_wait().unwrap().queued;
+    assert_eq!(queued(), 3);
+    for key in ["m/queued", "m/aside", "m/nothing", "m/of somebody else"] {
+        assert!(!machine.is_over_soon(key, 852, 9).unwrap(), "{key}");
+    }
+    assert_eq!(queued(), 3);
+    for (key, version) in [("m/first", 850), ("m/sent", 851)] {
+        for _ in 0..2 {
+            assert!(machine.is_over_soon(key, version, 9).unwrap());
+        }
+        assert_eq!(
+            state(&machine, key),
+            (RowState::Saved, Some(version), false)
+        );
+        assert_eq!(in_the_file(key), "sent");
+    }
+    assert_eq!(queued(), 1);
+    // The one is written on its own, and the other one with what was put off.
+    assert!(
+        machine
+            .is_over(store.connection(), "m/first", 850, 9)
+            .unwrap()
+    );
+    assert_eq!((queued(), &*in_the_file("m/first")), (1, "saved"));
+    assert_eq!(in_the_file("m/sent"), "sent");
+    machine.catch_up().unwrap();
+    assert_eq!((queued(), &*in_the_file("m/sent")), (1, "saved"));
+    assert_eq!(
+        state(&machine, "m/sent"),
+        (RowState::Saved, Some(851), false)
+    );
+    machine.catch_up().unwrap();
 }
 
 /// R23, R24.
@@ -192,7 +250,7 @@ fn a_row_knows_what_it_touches() {
 #[test]
 fn the_changes_of_an_app_are_counted_by_when_they_were_made() {
     let folder = Folder::new();
-    let (machine, _) = folder.open();
+    let (machine, store) = folder.open();
     for (key, connection, at) in [("m/a", 1, 100), ("m/b", 1, 200), ("m/c", 2, 200)] {
         let one = Queued {
             connection: Some(connection),
@@ -201,7 +259,8 @@ fn the_changes_of_an_app_are_counted_by_when_they_were_made() {
         };
         machine.queue(&one).unwrap();
     }
-    machine.is_over("m/b", 850, 300).unwrap();
+    let budget = store.connection();
+    machine.is_over(budget, "m/b", 850, 300).unwrap();
     let since = |connection, at| machine.queued_since(connection, at).unwrap();
     assert_eq!((since(1, 0), since(1, 100), since(1, 200)), (2, 1, 0));
     assert_eq!((since(2, 0), since(3, 0)), (1, 0));
@@ -240,14 +299,15 @@ fn replaced(folder: &Folder, same_budget: bool, same_history: bool) {
 fn a_change_is_never_sent_to_another_history() {
     let with_rows = || {
         let folder = Folder::new();
-        let (machine, _) = folder.open();
+        let (machine, store) = folder.open();
         for key in ["m/queued", "m/sent", "m/over"] {
             let id = machine.queue(&change(key)).unwrap();
             if key != "m/queued" {
                 machine.mark_sent(id).unwrap();
             }
         }
-        machine.is_over("m/over", 850, 9).unwrap();
+        let budget = store.connection();
+        machine.is_over(budget, "m/over", 850, 9).unwrap();
         folder
     };
     let same = with_rows();

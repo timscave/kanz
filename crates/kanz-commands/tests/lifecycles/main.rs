@@ -5,6 +5,8 @@
 //! `PROPTEST_CASES` sets how many walks each test makes.
 
 mod change;
+#[path = "../common/mod.rs"]
+mod common;
 mod diagram;
 mod everything;
 mod goal;

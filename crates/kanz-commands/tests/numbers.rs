@@ -3,13 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use jiff::tz::TimeZone;
 use kanz_commands::{
-    ALL, Caller, Clock, Commands, Limits, NoRealNumber, Numbered, Operation, fields_with_numbers,
-    operation, renumber, temporary_numbers,
+    ALL, Numbered, Operation, fields_with_numbers, operation, renumber, temporary_numbers,
 };
 use kanz_core::Id;
-use kanz_ops::Problem;
 use kanz_store::{Numbers, REAL_NUMBERS_END};
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -225,14 +222,16 @@ proptest! {
             let name = operation.name();
             let temporary: BTreeSet<Id> = real.keys().copied().collect();
             prop_assert_eq!(&temporary_numbers(operation, &given), &temporary, "{}: {}", name, given);
-            prop_assert_eq!(renumber(operation, &given, &real), Ok(sent.clone()), "{}", name);
+            let all = (sent.clone(), BTreeSet::new());
+            prop_assert_eq!(renumber(operation, given.clone(), &real), all, "{}", name);
             prop_assert!(temporary_numbers(operation, &sent).is_empty());
-            // One without a real number is found, and told alone.
+            // One without a real number is found, is told alone and stays as it is.
             if !temporary.is_empty() {
                 let lost = *without.get(&temporary.into_iter().collect::<Vec<_>>());
                 real.remove(&lost);
-                let refused = renumber(operation, &given, &real);
-                prop_assert_eq!(refused, Err(NoRealNumber(BTreeSet::from([lost]))), "{}", name);
+                let (now, left) = renumber(operation, given, &real);
+                prop_assert_eq!(&left, &BTreeSet::from([lost]), "{}", name);
+                prop_assert_eq!(temporary_numbers(operation, &now), left, "{}", name);
             }
         }
     }
@@ -249,15 +248,14 @@ fn a_number_is_never_guessed() {
     let change = Numbers::TEMPORARY.change;
     let lost = |input: Value, real: &[(Id, Id)]| {
         let real = real.iter().copied().collect();
-        let NoRealNumber(lost) = renumber(edit, &input, &real).unwrap_err();
+        let (_, lost) = renumber(edit, input, &real);
         lost.into_iter().collect::<Vec<_>>()
     };
     let input = json!({"transaction": record, "category": record + 1, "amount": record});
     assert_eq!(lost(input.clone(), &[]), [record, record + 1]);
     assert_eq!(lost(input.clone(), &[(record, 12)]), [record + 1]);
-    // The pair is a temporary number itself.
-    let pairs = [(record, 12), (record + 1, record + 2)];
-    assert_eq!(lost(input, &pairs), [record + 1]);
+    // What an offline.db has under its temporary number stays under it.
+    assert!(lost(input, &[(record, 12), (record + 1, record + 1)]).is_empty());
     // The number of a change where the one of a record belongs.
     let input = json!({"transaction": change});
     assert_eq!(lost(input, &[(change, 12)]), [change]);
@@ -267,53 +265,8 @@ fn a_number_is_never_guessed() {
     assert_eq!(lost(input, &[]), [Id::MAX]);
     // The last real number stays.
     let input = json!({"transaction": REAL_NUMBERS_END});
-    assert_eq!(renumber(edit, &input, &BTreeMap::new()), Ok(input));
-}
-
-#[test]
-fn what_has_no_real_number_is_said() {
-    let undo = named("undo");
-    let input = json!({"change": 5_000_000_000_003_i64});
-    let refused = renumber(undo, &input, &BTreeMap::new()).unwrap_err();
-    let problem = Problem::from(refused);
     assert_eq!(
-        problem.message,
-        "The main server does not know what this is about: the number 5000000000003 was given here \
-         and has no real one yet."
+        renumber(edit, input.clone(), &BTreeMap::new()),
+        (input, BTreeSet::new())
     );
-}
-
-/// R20: what is made from then on has temporary numbers, and so has the budget before.
-#[test]
-fn a_budget_goes_on_with_temporary_numbers() {
-    let folder = tempfile::tempdir().unwrap();
-    let clock = Clock::fixed(TimeZone::UTC, 0);
-    let path = folder.path().join("offline.db");
-    let commands = Commands::open(&path, clock, Limits::default()).unwrap();
-    let call = |name, input| commands.call(name, input, Caller::OWNER).unwrap();
-    let account = json!({"name": "Current", "balance": 100});
-    call(
-        "start_budget",
-        json!({"currency": "MAD", "account": account}),
-    );
-    let real = commands.budget().version;
-
-    let first = Numbers::TEMPORARY;
-    commands.number_from(first);
-    assert_eq!(commands.start().unwrap().version, first.version);
-    // Whoever had the version of the main server starts again. Nobody else has missed anything.
-    assert!(commands.missed(real).unwrap().is_none());
-    assert_eq!(commands.missed(first.version).unwrap().unwrap().len(), 0);
-
-    let made = call(
-        "add_transaction",
-        json!({"amount": 5, "account": "Current"}),
-    );
-    assert_eq!(made["record"], first.record);
-    assert_eq!(made["change"], first.change);
-    assert_eq!(made["version"], first.version + 1);
-    let missed = commands.missed(first.version).unwrap().unwrap();
-    assert_eq!(missed.len(), 1);
-    assert!(commands.missed(real).unwrap().is_none());
-    assert!(commands.check().unwrap().is_empty());
 }

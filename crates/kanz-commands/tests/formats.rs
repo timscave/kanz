@@ -7,7 +7,7 @@ mod examples;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use jiff::tz::TimeZone;
 use kanz_commands::formats::{Step, Write, bring_the_queue_by, to_this_format};
@@ -232,6 +232,21 @@ fn a_change_of_an_older_format_is_converted_and_saved() {
     }
 }
 
+/// R2, R38: a copy that is alone shows it in the words of now.
+#[test]
+fn a_change_of_an_older_format_is_in_the_budget_that_is_shown() {
+    let two = Two::new();
+    let (id, before) = lunch(&two);
+    two.as_before(id, &before);
+    two.convert();
+    let here = Arc::new(two.here);
+    let shown = here.go_offline().unwrap();
+    let lunch = "Marjane (Lunch)".to_owned();
+    assert!(titles(&shown).contains(&lunch));
+    assert!(!titles(&here).contains(&lunch), "it waits");
+    assert_eq!(here.waiting().unwrap(), [id]);
+}
+
 /// R17, R38: the main server saved it and the answer got lost, and then Kanz was updated. It is asked
 /// for in other words now, under the same key.
 #[test]
@@ -373,6 +388,8 @@ fn queue_of_now() -> String {
     two.send(saved).unwrap();
     two.bring();
     assert_eq!(two.state(saved), (RowState::Saved, None));
+    // What is over is written a moment later, and the file is read here.
+    two.here.machine().catch_up().unwrap();
     let dropped = of("Dropped");
     let sql = queue_of(&two.path);
     sql.execute(
@@ -416,7 +433,7 @@ fn open_queue(dump: &str) -> (BTreeSet<String>, Vec<String>) {
         );
         let Some(input) = row.input else {
             // It is over. A caller who asks again with its key is answered from the row.
-            let Answered { value, .. } = here.is_queued(row.id).unwrap();
+            let Answered { value, .. } = here.is_queued(row.id, false).unwrap();
             assert_eq!(value["did"], json!(row.did.did), "{about}");
             continue;
         };

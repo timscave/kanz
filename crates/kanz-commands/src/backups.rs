@@ -63,7 +63,11 @@ pub(crate) fn list(commands: &Commands) -> Result<Backups, Problem> {
 
 /// Makes the backup of the day, checks it, and removes the oldest past the ones kept. `again` makes
 /// it also when there is one.
+///
+/// It is always of `kanz.db`. A backup has only its day for a name, so one of an `offline.db` would take the
+/// place of the one of the budget (R5).
 pub(crate) fn make(commands: &Commands, who: Who, again: bool) -> Result<(), Problem> {
+    let commands = commands.confirmed();
     commands.needs_a_budget()?;
     let _alone = held(&commands.backing_up);
     let folder = folder(commands);

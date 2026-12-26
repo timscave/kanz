@@ -4,16 +4,19 @@
 //!
 //! What is in the queue is on the disk, and none of it is lost here. A caller that cannot be told what
 //! became of its change is told that it is queued.
+//!
+//! While the main server is away an `offline.db` is served, and changes are made there without this. Here
+//! it is made for the first of them, and left once all of them are sent (R46, R48).
 
 use std::collections::VecDeque;
 use std::future::pending;
 use std::time::Duration;
 
-use kanz_commands::queue::{Asked, Found, Main, Next, ThatDay, is_of_the_machine};
+use kanz_commands::queue::{Asked, Begun, Found, Main, Next, ThatDay, ToSend, is_of_the_machine};
 use kanz_commands::sync::Sending;
 use kanz_commands::{Clock, Commands};
 use kanz_core::{Date, Id};
-use kanz_ops::Problem;
+use kanz_ops::{Code, Problem};
 use kanz_store::step;
 use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep_until};
@@ -22,7 +25,6 @@ use crate::Server;
 use crate::client::{Reply, SILENCE, Trouble};
 use crate::follower::{Follower, Later, SOON, There, event_of, of_here};
 use crate::states::{Event, State};
-use crate::view;
 
 /// How long after a failure of the main server a change is sent again.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -39,8 +41,8 @@ pub enum Wrote {
     Over(Id),
     /// It is in the queue, and nobody knows more yet.
     Queued(Id),
-    /// Nothing was done with it here. The answer is in the budget already, or this machine is no copy
-    /// any more. Begin again.
+    /// Nothing was done with it here. The answer is in the budget already, it is to be made on the
+    /// `offline.db` that is served now, or this machine is no copy any more. Begin again.
     Again,
 }
 
@@ -235,11 +237,7 @@ impl<S: Server> Follower<S> {
                     return;
                 }
                 Some(State::Offline | State::NeedsAttention(_)) => {
-                    self.over(Wrote::Queued);
-                    (self.writes.sent, self.writes.of) = (0, 0);
-                    if !self.is_trying() {
-                        self.refuse_all().await;
-                    }
+                    self.work_alone().await;
                     return;
                 }
                 Some(State::Connected | State::Syncing) => {}
@@ -279,9 +277,17 @@ impl<S: Server> Follower<S> {
             let left = u32::try_from(waiting.len()).unwrap_or(u32::MAX);
             self.writes.of = self.writes.sent.saturating_add(left);
             self.writes.on_its_way = Some(OnItsWay::new(*first, None, Vec::new()));
-        } else {
-            (self.writes.sent, self.writes.of) = (0, 0);
+            return;
+        }
+        (self.writes.sent, self.writes.of) = (0, 0);
+        if !self.server.is_offline() {
             self.is_done().await;
+            return;
+        }
+        self.raise(Event::Empty).await;
+        // The queue is looked at again after this (R48). It stays when something came in meanwhile.
+        if let Err(problem) = self.server.come_back().await {
+            self.raise(of_here(&problem)).await;
         }
     }
 
@@ -315,18 +321,22 @@ impl<S: Server> Follower<S> {
         let asked = writer.asked.clone();
         let found = self
             .server
-            .run(move |commands| commands.queue(&asked, main.as_ref()));
+            .run(move |commands| commands.begin(&asked, main.as_ref()));
         match found.await {
             Ok(None) => {
                 // R54: it follows another one by now, or none. The change has its turn there.
                 self.writes.turn.push_front(writer);
                 self.begin_anew().await;
             }
-            Ok(Some(Found::Answered(_))) => drop(writer.answer.send(Ok(Wrote::Again))),
-            Ok(Some(Found::Queued(id))) => {
-                let mut callers = vec![writer.answer];
-                callers.extend(self.others_for(id).await);
-                self.writes.on_its_way = Some(OnItsWay::new(id, Some(writer.asked), callers));
+            Ok(Some(Begun::Found(Found::Answered(_)))) => {
+                drop(writer.answer.send(Ok(Wrote::Again)));
+            }
+            Ok(Some(Begun::Found(Found::Queued(id)))) => {
+                self.has_a_row(id, writer).await;
+            }
+            Ok(Some(Begun::Sends(id, change))) => {
+                self.has_a_row(id, writer).await;
+                self.goes(*change);
             }
             Err(problem) if is_of_the_machine(&problem) => {
                 let event = self.failed_here(&problem).await;
@@ -341,6 +351,13 @@ impl<S: Server> Follower<S> {
             }
             Err(problem) => drop(writer.answer.send(Err(problem))),
         }
+    }
+
+    /// A change with a caller has its turn, and this is its row.
+    async fn has_a_row(&mut self, id: Id, writer: Writer) {
+        let mut callers = vec![writer.answer];
+        callers.extend(self.others_for(id).await);
+        self.writes.on_its_way = Some(OnItsWay::new(id, Some(writer.asked), callers));
     }
 
     /// Those who wait for their turn with the change that has got this row. They asked before there was
@@ -387,21 +404,26 @@ impl<S: Server> Follower<S> {
         match next.await {
             Ok(Next::Over) => self.over(Wrote::Over),
             Ok(Next::Another) => self.begin_anew().await,
-            Ok(Next::Send(change)) => {
-                if one.sent.is_none() {
-                    one.was_heard();
-                }
-                one.sent = Some((change.key.clone(), change.based_on));
-                let (client, says) = (there.client.clone(), there.says());
-                one.step =
-                    Step::Reply(Box::pin(async move { client.change(&says, *change).await }));
-            }
+            Ok(Next::Send(change)) => self.goes(*change),
             Err(problem) if is_of_the_machine(&problem) => {
                 let event = self.failed_here(&problem).await;
                 self.raise(event).await;
             }
             Err(problem) => self.is_refused(problem).await,
         }
+    }
+
+    /// Sends the change on its way. It is `sent` on the disk (R12).
+    fn goes(&mut self, change: ToSend) {
+        let (Some(one), Some(there)) = (&mut self.writes.on_its_way, &self.there) else {
+            return;
+        };
+        if one.sent.is_none() {
+            one.was_heard();
+        }
+        one.sent = Some((change.key.clone(), change.based_on));
+        let (client, says) = (there.client.clone(), there.says());
+        one.step = Step::Reply(Box::pin(async move { client.change(&says, change).await }));
     }
 
     /// What was heard of the change on its way.
@@ -525,19 +547,46 @@ impl<S: Server> Follower<S> {
         }
     }
 
-    /// Without a main server that answers nothing can be changed here, until
-    /// <https://github.com/timscave/kanz/issues/119>. Nothing was done with these, and what was sent
-    /// before stays in the queue.
-    async fn refuse_all(&mut self) {
-        if self.writes.turn.is_empty() {
+    /// Nothing goes to the main server now. An `offline.db` shows what waits, and what has its turn is made
+    /// there (R46). When there can be none, what is in the queue is safe all the same, and the rest is
+    /// refused.
+    async fn work_alone(&mut self) {
+        (self.writes.sent, self.writes.of) = (0, 0);
+        // Whoever gave up needs nothing here.
+        (self.writes.turn).retain(|one| !one.answer.is_closed());
+        let has_a_turn = !self.is_held_back() && !self.writes.turn.is_empty();
+        let made = if has_a_turn {
+            self.raise(Event::Write).await;
+            self.server.go_offline().await
+        } else if self.writes.on_its_way.is_some() || self.may_lack {
+            self.server.show_what_waits().await
+        } else {
             return;
+        };
+        self.over(Wrote::Queued);
+        match made {
+            Ok(is_new) => {
+                if has_a_turn {
+                    for one in self.writes.turn.drain(..) {
+                        let _ = one.answer.send(Ok(Wrote::Again));
+                    }
+                }
+                if is_new {
+                    self.raise(Event::Able).await;
+                }
+            }
+            Err(problem) => {
+                if has_a_turn {
+                    self.end_the_turns(&problem);
+                }
+                if matches!(problem.code, Code::DiskFull | Code::Internal) {
+                    let event = self.failed_here(&problem).await;
+                    self.raise(event).await;
+                }
+            }
         }
-        let state = self.machine.state();
-        let why = self
-            .server
-            .run(move |commands| Ok(view::not_now(state, view::folder_of(commands))));
-        let problem = why.await.unwrap_or_else(|problem| problem);
-        self.end_the_turns(&problem);
+        // After the next try, and not before: each of these events sets the time of that one.
+        self.may_lack = false;
     }
 
     /// Nobody can say what this machine is. What is on its way stays in the queue.

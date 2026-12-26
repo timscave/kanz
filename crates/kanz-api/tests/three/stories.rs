@@ -158,6 +158,37 @@ fn a_number_is_given_again(dice: &mut Dice, on: usize) -> Vec<Step> {
     all
 }
 
+/// A copy works on what it made itself while its main server is away, so what it names has temporary numbers (R20
+/// to R22). Its `offline.db` may be made again in between, or somebody changes something there.
+fn it_works_on_what_waits(dice: &mut Dice, on: usize) -> Vec<Step> {
+    let away = dice.one_of(&[Way::Down, Way::Silent]);
+    let mut all = vec![
+        Step::Way { on, way: away },
+        write(dice, on, "add_transaction", &[0], Waits::ToTheEnd),
+    ];
+    for _ in 0..2 + dice.below(3) {
+        // The first in every list is what was made last.
+        let name = dice.one_of(&[
+            "edit_transaction",
+            "edit_transaction",
+            "set_category",
+            "delete_transaction",
+            "undo",
+            "add_transaction",
+        ]);
+        all.push(write(dice, on, name, &[0, 0], Waits::ToTheEnd));
+        match dice.below(8) {
+            0 => all.push(Step::Stop { who: on, back: 0 }),
+            1 => all.push(Step::Kill { who: on, back: 0 }),
+            2 => all.push(some(dice, MAIN)),
+            _ => {}
+        }
+    }
+    all.push(Step::Way { on, way: Way::Open });
+    all.push(Step::Wait(dice.one_of(&[700, 6000, 40_000])));
+    all
+}
+
 /// The main server has no room on its disk, and has none half a minute later.
 fn its_disk_is_full(dice: &mut Dice, on: usize) -> Vec<Step> {
     let full = Step::Fault {
@@ -297,7 +328,7 @@ fn two_change_one_place(dice: &mut Dice, on: usize) -> Vec<Step> {
 /// One of them, now and then with something else in the middle.
 pub fn story(dice: &mut Dice) -> Vec<Step> {
     let on = dice.one_of(&COPIES);
-    let all = match dice.below(20) {
+    let all = match dice.below(24) {
         0 => a_change_is_missing(dice, on),
         1 => it_is_changed_while_it_joins(dice, on),
         2 => one_of_several_is_split(dice, on),
@@ -307,6 +338,7 @@ pub fn story(dice: &mut Dice) -> Vec<Step> {
         8..=13 => it_does_not_fit_any_more(dice, on),
         14 | 15 => another_takes_its_place(dice, on),
         16 | 17 => it_joins_again_with_what_waits(dice, on),
+        18..=21 => it_works_on_what_waits(dice, on),
         _ => a_number_is_given_again(dice, on),
     };
     let mut with_more = Vec::new();

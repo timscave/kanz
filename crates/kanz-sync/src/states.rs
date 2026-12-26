@@ -57,6 +57,7 @@ words! {
         Fault = "fault",
         Full = "full",
         Unable = "unable",
+        Able = "able",
         Empty = "empty",
         Done = "done",
         Mine = "mine",
@@ -164,6 +165,7 @@ pub enum Event {
     Fault,
     Full(Side),
     Unable,
+    Able,
     Empty,
     Done,
     Mine,
@@ -199,6 +201,7 @@ impl Event {
             Self::Fault => Kind::Fault,
             Self::Full(_) => Kind::Full,
             Self::Unable => Kind::Unable,
+            Self::Able => Kind::Able,
             Self::Empty => Kind::Empty,
             Self::Done => Kind::Done,
             Self::Mine => Kind::Mine,
@@ -226,9 +229,8 @@ pub enum Do {
 /// The states of this machine and the time of the next try. Times are counted from any one moment that
 /// stays the same.
 ///
-/// A copy serves no `offline.db` until [#119](https://github.com/timscave/kanz/issues/119), and settles no
-/// conflict until [#122](https://github.com/timscave/kanz/issues/122). So nothing raises `empty`, `mine` and
-/// `theirs` yet. They lead where the table says, and nothing is done for them.
+/// A copy settles no conflict until [#122](https://github.com/timscave/kanz/issues/122). So nothing raises
+/// `mine` and `theirs` yet. They lead where the table says, and nothing is done for them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Machine {
     /// Nothing on a machine that is no copy.
@@ -296,6 +298,24 @@ impl Machine {
             Event::Unauthorized => self.needs(Reason::Revoked, now),
             Event::Full(side) => self.needs(Reason::DiskFull(side), now),
             Event::Unable => self.needs(Reason::Unable, now),
+            Event::Able => match state {
+                State::NeedsAttention(Reason::DiskFull(Side::Here) | Reason::Unable) => {
+                    self.failed = 0;
+                    self.stop(State::Offline, Some(now + TRIES[0]))
+                }
+                // Another reason has nothing to do with the disk here.
+                State::NeedsAttention(
+                    Reason::Revoked
+                    | Reason::OtherBudget
+                    | Reason::OtherFormat(_)
+                    | Reason::Replaced
+                    | Reason::DiskFull(Side::There)
+                    | Reason::Damaged,
+                )
+                | State::Connected
+                | State::Syncing
+                | State::Offline => Vec::new(),
+            },
             Event::Silent => match state {
                 State::Connected | State::Syncing | State::Offline => {
                     let after = TRIES.get(self.failed).copied().unwrap_or(SLOWEST);
@@ -375,6 +395,7 @@ impl Machine {
             | Event::Fault
             | Event::Full(_)
             | Event::Unable
+            | Event::Able
             | Event::Empty
             | Event::Done
             | Event::Mine

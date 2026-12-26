@@ -6,6 +6,7 @@
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Full};
@@ -15,10 +16,11 @@ use hyper::header::{ACCEPT_ENCODING, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TY
 use hyper::{HeaderMap, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use kanz_commands::queue::ToSend;
-use kanz_commands::{DATA_FORMAT, Hello, too_large};
+use kanz_commands::{DATA_FORMAT, Hello, TOGETHER, too_large};
 use kanz_ops::{Code, OPENED, Problem};
 use kanz_store::Last;
 use serde_json::{Map, Value};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, timeout, timeout_at};
 
@@ -305,9 +307,15 @@ impl Client {
         let after = last.map_or_else(|| "?after=0".to_owned(), |last| query("after", Some(last)));
         let path = format!("/v1/copy/log{after}");
         let answer = self.ask(&path, says, SILENCE).await?;
+        let (read, parts) = mpsc::channel(TOGETHER);
+        let unread = Arc::default();
+        // It ends with the connection.
+        tokio::spawn(read_on(answer.body, read, Arc::clone(&unread)));
         Ok(Log {
-            body: answer.body,
+            parts,
+            unread,
             events: Events::default(),
+            is_none: false,
             heard: Instant::now(),
             _connection: answer.connection,
         })
@@ -331,28 +339,65 @@ impl Client {
     }
 }
 
+/// Reads what the log says while the budget is written, so that what came meanwhile is there together.
+async fn read_on(mut body: Incoming, parts: mpsc::Sender<Bytes>, unread: Arc<AtomicUsize>) {
+    while let Some(Ok(frame)) = body.frame().await {
+        let part = frame.into_data().unwrap_or_default();
+        unread.fetch_add(1, Ordering::Relaxed);
+        if parts.send(part).await.is_err() {
+            return;
+        }
+    }
+}
+
 /// The log of a main server, open.
 pub(crate) struct Log {
-    body: Incoming,
+    parts: mpsc::Receiver<Bytes>,
+    /// How many parts came and were not looked at, with the one that has no room in `parts` yet.
+    unread: Arc<AtomicUsize>,
     events: Events,
+    /// Whether something came that is no log of Kanz.
+    is_none: bool,
     /// When anything came last.
     heard: Instant,
     _connection: Connection,
 }
 
 impl Log {
-    /// What it said next. Waiting for it can be given up at any time, and nothing is lost: the silence is
-    /// counted from what was heard last.
+    /// What it said next, with all that is there by then: a change is not held back to see whether more
+    /// come. Waiting for it can be given up at any time, and nothing is lost: the silence is counted from
+    /// what was heard last.
     pub(crate) async fn next(&mut self) -> Result<Heard, Trouble> {
-        let frame = timeout_at(self.heard + SILENCE, self.body.frame()).await;
+        if self.is_none {
+            return Err(Trouble::Silent);
+        }
+        let part = timeout_at(self.heard + SILENCE, self.parts.recv()).await;
         self.heard = Instant::now();
         // It ended, as it does when the main server stops.
-        let part = match frame {
-            Ok(Some(Ok(frame))) => frame.into_data(),
-            Ok(Some(Err(_)) | None) | Err(_) => return Err(Trouble::Silent),
+        let Ok(Some(part)) = part else {
+            return Err(Trouble::Silent);
         };
-        let part = part.unwrap_or_default();
-        self.events.read(&part).map_err(|_| Trouble::Silent)
+        self.unread.fetch_sub(1, Ordering::Relaxed);
+        let mut heard = self.events.read(&part).map_err(|_| Trouble::Silent)?;
+        while heard.said.len() < TOGETHER
+            && let Ok(part) = self.parts.try_recv()
+        {
+            self.unread.fetch_sub(1, Ordering::Relaxed);
+            match self.events.read(&part) {
+                Ok(more) => heard.add(more),
+                // What came before it counts.
+                Err(_) => {
+                    self.is_none = true;
+                    break;
+                }
+            }
+        }
+        Ok(heard)
+    }
+
+    /// Whether it said something that was not read yet.
+    pub(crate) fn has_more(&self) -> bool {
+        self.unread.load(Ordering::Relaxed) > 0
     }
 }
 
@@ -594,6 +639,52 @@ mod tests {
         assert_eq!(said, Err(Trouble::Silent));
         let took = begun.elapsed();
         assert!(took >= SILENCE && took < SILENCE * 2, "{took:?}");
+    }
+
+    /// Each part of the log in a chunk of its own, as a main server sends them.
+    async fn log_of(parts: impl Iterator<Item = &str>) -> (Log, JoinHandle<String>) {
+        let chunks: String = parts
+            .map(|part| format!("{:x}\r\n{part}\r\n", part.len()))
+            .collect();
+        let head = "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n";
+        let (client, asked) = answers(format!("{head}{chunks}")).await;
+        let log = client.log(&Says::default(), None).await.unwrap();
+        // All of it comes while the copy does something else.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        (log, asked)
+    }
+
+    /// R10: what came while the budget was written is there together, up to what is written together.
+    #[tokio::test]
+    async fn a_log_says_all_that_is_there_by_then() {
+        const ONE: &str = "event: damaged\ndata: {}\n\n";
+        let many = TOGETHER + 9;
+        let (mut log, _asked) = log_of(std::iter::repeat_n(ONE, many)).await;
+        assert!(log.has_more());
+        assert_eq!(log.next().await.unwrap().said.len(), TOGETHER);
+        assert!(log.has_more());
+        assert_eq!(log.next().await.unwrap().said.len(), 9);
+        assert!(!log.has_more());
+        let more = timeout(Duration::from_millis(100), log.next()).await;
+        assert!(more.is_err(), "it waits for what comes next");
+
+        // The half of one counts for nothing, and the rest of it may be in the next part.
+        let (first, second) = ONE.split_at(9);
+        let (mut log, _asked) = log_of([ONE, first, second, first].into_iter()).await;
+        let heard = log.next().await.unwrap();
+        assert_eq!((heard.said.len(), heard.is_whole), (2, true));
+    }
+
+    /// Something on the way breaks into it. What came before that is not lost.
+    #[tokio::test]
+    async fn what_is_no_log_ends_it_after_what_came_before() {
+        const ONE: &str = "event: damaged\ndata: {}\n\n";
+        let html = "<html>Sign in to this network</html>\n";
+        let (mut log, _asked) = log_of([ONE, ONE, html, ONE].into_iter()).await;
+        assert_eq!(log.next().await.unwrap().said.len(), 2);
+        for _ in 0..2 {
+            assert_eq!(log.next().await.err(), Some(Trouble::Silent));
+        }
     }
 
     /// Whoever waits for the log does other things meanwhile, and begins to wait again.

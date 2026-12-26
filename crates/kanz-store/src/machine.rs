@@ -2,6 +2,7 @@
 //! `docs/architecture/sync.md`). And how a budget file takes the place of the one of this machine
 //! (R4).
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, OpenOptions, Permissions};
@@ -15,7 +16,9 @@ use rusqlite::{Connection, OptionalExtension, ToSql, params};
 use crate::connections::numbers_of;
 use crate::error::twice;
 use crate::log;
-use crate::queue;
+use crate::numbers::{undo_the_pairs, write_next};
+use crate::offline::offline_file;
+use crate::queue::{self, PutOff};
 use crate::schema::{
     self, FILE_VERSION, Opening, WITH_IDENTITY, file_version, has_a_journal, on_the_disk,
     open_reader, take_back,
@@ -40,6 +43,14 @@ const MAKING: &str = ".making";
 /// The file of this machine, open.
 pub struct Machine {
     sql: Connection,
+    pub(crate) put_off: RefCell<PutOff>,
+}
+
+impl Drop for Machine {
+    /// What fails now is found again at the next start (R14).
+    fn drop(&mut self) {
+        let _ = self.catch_up();
+    }
 }
 
 /// What `queue.db` says of this machine and of the budget here.
@@ -156,8 +167,10 @@ pub fn open_here(path: &Path, when: &str) -> Result<(Machine, Option<Store>)> {
     Ok((machine, store))
 }
 
-/// Removes what Kanz was sending, getting or keeping when it was killed.
+/// Removes what Kanz was sending, getting or keeping when it was killed, and the `offline.db` it worked
+/// on. That one is made again of what is in `queue.db` (R2).
 fn remove_left(path: &Path) -> Result<()> {
+    remove_whole(&offline_file(path))?;
     remove_sending(path)?;
     remove_whole(&coming_file(path))?;
     // What was to be kept of `queue.db` has the token of the main server until it is done (R3). It may be
@@ -514,7 +527,10 @@ impl Machine {
         let path = budget.with_file_name(MACHINE_FILE);
         private(&path)?;
         let sql = schema::open_machine(&path).map_err(StoreError::of_machine)?;
-        let machine = Self { sql };
+        let machine = Self {
+            sql,
+            put_off: RefCell::default(),
+        };
         let says: Option<(bool, bool)> = machine.with(|sql| {
             let says = "SELECT incoming, main_address IS NOT NULL FROM machine";
             Ok(sql
@@ -685,6 +701,11 @@ impl Machine {
 
     /// When a copy last had everything the main server had.
     pub fn synced_at(&self) -> Result<Option<i64>> {
+        if let Some((joined, at)) = &self.put_off.borrow().synced
+            && self.joined()?.as_ref() == Some(joined)
+        {
+            return Ok(Some(*at));
+        }
         let row = "SELECT synced_at FROM machine";
         self.with(|sql| Ok(sql.query_row(row, [], |row| row.get(0))?))
     }
@@ -722,6 +743,11 @@ impl Machine {
         self.set_for(joined, "synced_at = ?1", &[&at])
     }
 
+    /// The same for the eye alone: it is written with [`Self::catch_up`], and nobody waits for that.
+    pub fn is_synced_at(&self, joined: &str, at: i64) {
+        self.put_off.borrow_mut().synced = Some((joined.to_owned(), at));
+    }
+
     /// Notes the last version that a copy is about to have, before `kanz.db` gets it. So it is known
     /// when that file is lost, and what the main server says of it (R10).
     pub fn comes_to(&self, joined: &str, last: &Last) -> Result<()> {
@@ -746,6 +772,7 @@ impl Machine {
     /// Makes this machine a copy of a main server that has all of the history here, so the budget stays
     /// as it is. Nothing may write a change meanwhile. `did` is for the admin log.
     pub fn follow(&self, follows: &Follows, count: i64, at: i64, did: &str) -> Result<()> {
+        self.catch_up()?;
         self.with(|sql| {
             let all = sql.unchecked_transaction()?;
             all.execute(
@@ -763,6 +790,7 @@ impl Machine {
     /// Makes a copy a main server of its own, with the budget it has. Nothing may write a change
     /// meanwhile.
     pub fn leave(&self, store: &mut Store, at: i64, did: &str) -> Result<()> {
+        self.catch_up()?;
         self.with(|sql| {
             let all = sql.unchecked_transaction()?;
             all.execute(
@@ -791,6 +819,7 @@ impl Machine {
     /// other main servers. `more` is SQL that takes out something else. The copy has its name only when
     /// it is whole and on the disk, and the next start removes what is left of one that was cut.
     pub(crate) fn copy_without(&self, place: &Path, more: &str) -> Result<()> {
+        self.catch_up()?;
         let making = beside(place, MAKING);
         let clean = beside(&making, "-clean");
         for left in [&making, &clean] {
@@ -841,14 +870,9 @@ impl Machine {
         })
     }
 
-    /// Notes that the numbers before these were given. One that was given once is never given again,
-    /// so they only go up.
+    /// Notes that the numbers before these were given.
     pub fn given_until(&self, next: Numbers) -> Result<()> {
-        self.set(
-            "next_record = max(next_record, ?1), next_change = max(next_change, ?2),
-             next_version = max(next_version, ?3)",
-            &[&next.record, &next.change, &log::number(next.version)],
-        )
+        self.with(|sql| write_next(sql, next))
     }
 
     /// Opens the budget file, and brings it and `queue.db` to say the same of it.
@@ -901,6 +925,7 @@ impl Machine {
         by: &Replacement<'_>,
         when: &str,
     ) -> Result<Option<PathBuf>> {
+        self.catch_up()?;
         let new = new_file(path);
         if beside(&new, "-wal").exists() {
             return Err(std::io::Error::other("the new file is still open").into());
@@ -918,6 +943,7 @@ impl Machine {
                 queue::empty(&all)?;
             } else if !by.same_history {
                 queue::lose_the_numbers(&all)?;
+                undo_the_pairs(&all)?;
             }
             // The right sides see the row from before: `budget` there is the one that goes.
             all.execute(

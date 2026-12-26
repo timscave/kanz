@@ -83,6 +83,7 @@ export const SYNCS = {
     "unable",
     "This computer cannot write the budget",
     "Look that the folder /home/sample/.local/share/kanz and all that is in it are yours, that you may write there, and that the disk works. Then sync now.",
+    "",
   ),
   damaged: asks(
     "damaged",

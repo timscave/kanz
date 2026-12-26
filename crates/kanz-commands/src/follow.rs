@@ -4,11 +4,19 @@
 use std::sync::PoisonError;
 
 use kanz_ops::{Code, Problem};
-use kanz_store::{Follows, Last, Logged, Standing, StoreError, Waiting, step, twice};
+use kanz_store::{
+    Accepted, Follows, Last, Logged, Standing, Store, StoreError, Waiting, step, twice,
+};
 
 use crate::admin::Moment;
 use crate::commands::{Role, held, said};
 use crate::{Commands, problem};
+
+/// How many changes of the log are written together at most. Nobody else gets the budget meanwhile. To work
+/// one out takes about an eighth of a millisecond, so 64 of them take less than a single wait for a slow
+/// disk, and the budget is hardly held longer than for one. A copy takes in about a thousand a second that
+/// way, and an import on the main server saves less than a hundred.
+pub const TOGETHER: usize = 64;
 
 /// What this machine has, for a main server to be compared with.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,13 +134,24 @@ impl Commands {
     /// that is none of this machine any more, writes nothing.
     ///
     /// It stops at the first that does not follow the budget here or does not fit it. Those before it
-    /// stay.
+    /// stay. Those that are written together are on the disk before anybody sees one of them, and when
+    /// they do not get there the budget is the one from before.
     pub fn accept(
         &self,
         joined: &str,
         all: &[Logged],
         synced: Option<i64>,
     ) -> Result<(), StoreError> {
+        for part in all.chunks(TOGETHER) {
+            self.accept_together(joined, part)?;
+        }
+        if let Some(at) = synced.filter(|_| !all.is_empty()) {
+            held(&self.machine).is_synced_at(joined, at);
+        }
+        Ok(())
+    }
+
+    fn accept_together(&self, joined: &str, all: &[Logged]) -> Result<(), StoreError> {
         let (Some(first), Some(last)) = (all.first(), all.last()) else {
             return Ok(());
         };
@@ -159,22 +178,28 @@ impl Commands {
         };
         held(&self.machine).comes_to(joined, &last)?;
         let waiting = held(&self.machine).keys_without_a_version()?;
-        for logged in all {
-            let applied = store.accept(logged)?;
-            step("the log is in kanz.db");
-            // R14: whoever waits for it is answered from here on, and finds it in the budget.
-            let own = logged.key.as_ref().filter(|key| waiting.contains(key));
-            let over = own.map_or(Ok(false), |key| {
-                let at = self.clock().now().at;
-                held(&self.machine).is_over(key, logged.version, at)
-            });
-            // It is in the budget, whatever became of the row. That is looked for again (R14).
-            let did = said(logged.kind, &logged.change.did);
-            self.publish(store.connection(), vec![applied], &did);
-            over?;
+        let Accepted { applied, stopped } = store.accept_all(all)?;
+        step("the log is in kanz.db");
+        // R14: whoever waits for one of these is answered from here on, and finds it in the budget.
+        let at = self.clock().now().at;
+        let mut over = Ok(());
+        for logged in &all[..applied.len()] {
+            if let Some(key) = logged.key.as_ref().filter(|key| waiting.contains(key)) {
+                over = over.and(self.is_over(&store, key, logged.version, at));
+            }
         }
-        if let Some(at) = synced {
-            held(&self.machine).set_synced_at(joined, at)?;
+        // They are in the budget, whatever became of the rows. Those are looked for again (R14).
+        let said = all.iter().map(|one| said(one.kind, &one.change.did));
+        self.publish_all(store.connection(), applied.into_iter().zip(said).collect());
+        over?;
+        stopped.map_or(Ok(()), Err)
+    }
+
+    /// `kanz.db` has a change of this machine. Its row says so soon, or at once where something may need it.
+    fn is_over(&self, store: &Store, key: &str, version: u64, at: i64) -> Result<(), StoreError> {
+        let machine = held(&self.machine);
+        if !machine.is_over_soon(key, version, at)? {
+            machine.is_over(store.connection(), key, version, at)?;
         }
         Ok(())
     }

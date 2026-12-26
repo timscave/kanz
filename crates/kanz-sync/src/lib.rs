@@ -34,13 +34,14 @@ pub use address::{Address, is_private};
 pub use around::{Around, Connects, Stream, away, computer};
 pub use sending::Wrote;
 
-use follower::{Did, Follower, Order, Seen};
+use follower::{Did, Follower, Order, Seen, of_here};
 use sending::Writer;
 
 /// The server whose budget follows another one. A clone is of the same.
 pub trait Server: Clone + Send + Sync + 'static {
-    /// Runs something on the budget that is served. The budget is let go of when that is over, whether
-    /// or not anybody waits for this: [`Self::replace`] waits until nobody has it.
+    /// Runs something on the budget as the main server has it, `kanz.db`, whichever file is served. The
+    /// budget is let go of when that is over, whether or not anybody waits for this: [`Self::replace`]
+    /// waits until nobody has it.
     fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
@@ -52,6 +53,20 @@ pub trait Server: Clone + Send + Sync + 'static {
         &self,
         work: impl FnOnce(Commands) -> (T, Result<Commands, Box<Unopened>>) + Send + 'static,
     ) -> impl Future<Output = Result<T, Problem>> + Send;
+
+    /// Serves an `offline.db` from now on: the budget with all that is in the queue made on it (R2, R46).
+    /// Nothing is done where one is served that has it all. Answers whether one was made.
+    fn go_offline(&self) -> impl Future<Output = Result<bool, Problem>> + Send;
+
+    /// The same when something waits that the file does not have which is served, as when there was no
+    /// room for it.
+    fn show_what_waits(&self) -> impl Future<Output = Result<bool, Problem>> + Send;
+
+    /// Serves the budget as the main server has it again, unless something waits (R48).
+    fn come_back(&self) -> impl Future<Output = Result<(), Problem>> + Send;
+
+    /// Whether an `offline.db` is served.
+    fn is_offline(&self) -> bool;
 
     /// The clock of the budget, also while none is served.
     fn clock(&self) -> &Clock;
@@ -78,6 +93,7 @@ pub struct Following<S> {
     server: S,
     orders: mpsc::Sender<Order>,
     seen: watch::Receiver<Seen>,
+    stays: bool,
     task: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -91,8 +107,9 @@ fn to_value(answer: &impl serde::Serialize) -> Result<Value, Problem> {
 }
 
 impl<S: Server> Following<S> {
-    /// Starts it. It ends once `stopped` is true.
-    pub fn start(server: S, stopped: watch::Receiver<bool>) -> Self {
+    /// Starts it. It ends once `stopped` is true. `stays` is false for a server that lives as long as one
+    /// command: it has no other time to send a change than that of its first try.
+    pub fn start(server: S, stays: bool, stopped: watch::Receiver<bool>) -> Self {
         let (orders, received) = mpsc::channel(8);
         let first = Seen {
             is_trying: true,
@@ -100,11 +117,12 @@ impl<S: Server> Following<S> {
             ..Seen::default()
         };
         let (see, seen) = watch::channel(first);
-        let follower = Follower::new(server.clone(), see, stopped);
+        let follower = Follower::new(server.clone(), stays, see, stopped);
         Self {
             server,
             orders,
             seen,
+            stays,
             task: Mutex::new(Some(tokio::spawn(follower.run(received)))),
         }
     }
@@ -123,6 +141,24 @@ impl<S: Server> Following<S> {
     pub fn look(&self) {
         // One that is not taken now has as many before it that say the same.
         let _ = self.orders.try_send(Order::Look);
+    }
+
+    /// A change was made on the `offline.db`, and waits for the main server.
+    pub fn made(&self) {
+        let _ = self.orders.try_send(Order::Made);
+    }
+
+    /// A change is in the queue, and the `offline.db` that is served does not have it.
+    pub fn lacks(&self) {
+        let _ = self.orders.try_send(Order::Lacks);
+    }
+
+    /// Something could not be read or written while an `offline.db` is served. A person has to hear of it, unless
+    /// it was that file, which is made again.
+    pub fn failed(&self, problem: &Problem) {
+        if is_of_the_machine(problem) {
+            let _ = self.orders.try_send(Order::Failed(of_here(problem)));
+        }
     }
 
     /// Runs one of [`kanz_commands::sync::SYNC`]. Never have the budget while you wait for it: it may be
@@ -155,6 +191,12 @@ impl<S: Server> Following<S> {
                 self.done(answered.await.map_err(|_| stopped())??).await
             }
         }
+    }
+
+    /// Whether a change waits for the first try after the start, also when an `offline.db` is served. It does
+    /// only where the server ends with it: nothing would ever be sent there otherwise.
+    pub fn waits_for_the_first_try(&self) -> bool {
+        !self.stays && self.seen.borrow().is_first
     }
 
     /// Hands a write of a copy to the main server, and says what came of it. `found` is its row, when it

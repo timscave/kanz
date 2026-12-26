@@ -82,7 +82,7 @@ impl Server {
     }
 
     pub fn swap(&self, next: Arc<Commands>) -> Result<(), Problem> {
-        self.runtime.block_on(self.api.swap(next))
+        self.runtime.block_on(self.api.swap(|_| Ok(next)))
     }
 
     /// The status and the answer.

@@ -1,14 +1,17 @@
 //! A copy that follows its main server: two real servers in one process, over 127.0.0.1, with a relay
 //! between them. The rules are those of `docs/architecture/sync.md`.
 
+mod alone;
 mod another;
 mod asleep;
 mod cuts;
 mod damaged;
+mod disk;
 mod formats;
 mod joining;
 mod pc;
 mod trouble;
+mod waits;
 mod writing;
 
 use std::time::{Duration, Instant};

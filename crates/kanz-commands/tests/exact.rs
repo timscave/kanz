@@ -1,17 +1,20 @@
 //! What a write meant when it was asked for, whatever the budget is called by the time it is made
-//! (R18 and R27 in `docs/architecture/sync.md`).
+//! (R18 and R27 in `docs/architecture/sync.md`). And that every operation gives the same on a copy
+//! whose main server is away.
 
+mod common;
 mod examples;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use common::{made_by, pair, with_real};
 use jiff::tz::TimeZone;
 use kanz_commands::{ALL, Caller, Clock, Commands, DATA_FORMAT, Door, Limits, Who, sample};
-use kanz_core::Id;
+use kanz_core::{Change, Id};
 use kanz_ops::{Code, Problem};
-use kanz_store::{Logged, open_reader, whole_after};
+use kanz_store::{Follows, Logged, MainServer, open_reader, whole_after};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -24,7 +27,7 @@ const DEVICE: Caller = Caller {
 };
 
 struct Machine {
-    commands: Commands,
+    commands: Arc<Commands>,
     path: PathBuf,
 }
 
@@ -37,7 +40,27 @@ impl Machine {
         let clock = Clock::fixed(TimeZone::UTC, NOW);
         let commands = Commands::open(&path, clock, Limits::default()).unwrap();
         commands.add_device("Laptop", &"0".repeat(64)).unwrap();
-        Self { commands, path }
+        Self {
+            commands: Arc::new(commands),
+            path,
+        }
+    }
+
+    /// The same as a copy, while its main server is away.
+    fn away(self) -> Self {
+        let follows = Follows {
+            main: MainServer {
+                address: "http://100.64.0.10:4765".to_owned(),
+                token: "the token of the device".to_owned(),
+            },
+            last: self.commands.holds().unwrap().last,
+        };
+        assert!(self.commands.follow_main(&follows, 0, "Connected").unwrap());
+        let offline = self.commands.go_offline().unwrap();
+        Self {
+            commands: Arc::new(offline),
+            ..self
+        }
     }
 
     fn call(&self, name: &str, input: &Value) -> Result<Value, Problem> {
@@ -225,6 +248,140 @@ fn an_exact_input_means_the_same_on_another_budget() {
     });
 }
 
+/// Every read there is, about what the writes above change. `change` is the last one.
+fn reads(change: &Value) -> Vec<(&'static str, Value)> {
+    vec![
+        ("get_overview", json!({})),
+        ("get_month", json!({"month": "2026-11"})),
+        ("get_month", json!({})),
+        ("get_month", json!({"month": "2027-01"})),
+        ("get_category", json!({"category": "Groceries"})),
+        ("get_category", json!({"category": "Fuel"})),
+        ("list_goals", json!({})),
+        ("get_loan", json!({"loan": "Car loan", "extra": 50})),
+        ("spending_report", json!({})),
+        ("income_report", json!({})),
+        ("get_settings", json!({})),
+        ("get_setup", json!({})),
+        ("search", json!({"text": "a"})),
+        ("list_titles", json!({})),
+        ("find_transactions", json!({"limit": 40})),
+        ("find_transactions", json!({"show": "deleted"})),
+        ("find_transactions", json!({"show": "needs_category"})),
+        ("list_changes", json!({"limit": 20})),
+        ("get_change", json!({ "change": change })),
+        ("explain", json!({})),
+        ("explain", json!({"category": "Groceries"})),
+        ("explain", json!({"account": "Cash"})),
+    ]
+}
+
+/// An answer without what tells the two apart: the version, and that it is queued.
+fn plain(answer: Result<Value, Problem>, real: &BTreeMap<Id, Id>) -> Value {
+    fn without(value: &mut Value) {
+        if let Some(fields) = value.as_object_mut() {
+            fields.remove("queued");
+            fields.remove("version");
+            fields.values_mut().for_each(without);
+        } else if let Some(all) = value.as_array_mut() {
+            all.iter_mut().for_each(without);
+        }
+    }
+    let mut answer = answer.unwrap_or_else(|problem| json!(problem));
+    with_real(&mut answer, real);
+    without(&mut answer);
+    answer
+}
+
+/// Notes the numbers of what a dry run would make: the next one on each, at the same place.
+fn pair_all(real: &mut BTreeMap<Id, Id>, mine: &Value, theirs: &Value) {
+    match (mine, theirs) {
+        (Value::Object(mine), Value::Object(theirs)) => {
+            for (field, mine) in mine {
+                let Some(theirs) = theirs.get(field) else {
+                    continue;
+                };
+                match (field.as_str(), mine.as_i64(), theirs.as_i64()) {
+                    ("id" | "record", Some(here), Some(there)) => pair(real, here, there),
+                    _ => pair_all(real, mine, theirs),
+                }
+            }
+        }
+        (Value::Array(mine), Value::Array(theirs)) => {
+            for (mine, theirs) in mine.iter().zip(theirs) {
+                pair_all(real, mine, theirs);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every operation gives the same offline as online, for the same budget: what a write answers, with a dry
+/// run before it, and what every read has after it. Only the numbers of what is new are other ones.
+#[test]
+fn every_operation_gives_the_same_while_the_main_server_is_away() {
+    let two = Two::get();
+    for operation in ALL.iter().filter(|one| !one.writes()) {
+        let name = operation.name();
+        assert!(
+            reads(&json!(1)).iter().any(|(read, _)| *read == name),
+            "{name}"
+        );
+    }
+    let mut all = examples::inputs(&two.machine("offline to look").commands);
+    let start = json!({"currency": "MAD", "account": {"name": "Cash", "balance": 5}});
+    all.push(("start_budget", start));
+    // Each is refused in the same words too.
+    let wrong = ALL.iter().filter(|one| one.writes());
+    all.extend(wrong.map(|one| (one.name(), json!({"nonsense": 1}))));
+    let all: Vec<_> = all.into_iter().enumerate().collect();
+    beside(&all, |(at, (name, input))| {
+        let online = two.machine(&format!("online {at}"));
+        let offline = two.machine(&format!("offline {at}")).away();
+        let about = format!("{name} {input}");
+        let with = |field: &str| {
+            let mut input = input.clone();
+            input[field] = json!(true);
+            input
+        };
+        let mut real = BTreeMap::new();
+        let dry = [&online, &offline].map(|on| on.call(name, &with("dry_run")));
+        let [theirs, mut mine] = dry.map(|answer| plain(answer, &real));
+        let mut would_be = BTreeMap::new();
+        pair_all(&mut would_be, &mine, &theirs);
+        with_real(&mut mine, &would_be);
+        assert_eq!(mine, theirs, "a dry run of {about}");
+        let [theirs, mine] = [&online, &offline].map(|on| on.call(name, &with("patch")));
+        if let (Ok(theirs), Ok(mine)) = (&theirs, &mine) {
+            assert_eq!(mine["queued"], true, "{about}");
+            assert_eq!(theirs.get("queued"), None, "{about}");
+            let number = |answer: &Value| answer["change"].as_i64().unwrap();
+            pair(&mut real, number(mine), number(theirs));
+            let [here, there] = [mine, theirs].map(|answer| {
+                let patch: Vec<Change> = serde_json::from_value(answer["patch"].clone()).unwrap();
+                made_by(&patch)
+            });
+            assert_eq!(here.len(), there.len(), "{about}");
+            for (here, there) in here.into_iter().zip(there) {
+                pair(&mut real, here, there);
+            }
+        }
+        let change = |answer: &Result<Value, Problem>| match answer {
+            Ok(answer) => answer["change"].clone(),
+            Err(_) => json!(1),
+        };
+        let changes = [change(&theirs), change(&mine)];
+        assert_eq!(plain(mine, &real), plain(theirs, &real), "{about}");
+        let [there, here] = changes.map(|change| reads(&change));
+        for ((read, there), (_, here)) in there.iter().zip(&here) {
+            let answers = [offline.call(read, here), online.call(read, there)];
+            let [mine, theirs] = answers.map(|answer| plain(answer, &real));
+            assert_eq!(mine, theirs, "{read} after {about}");
+        }
+        assert!(offline.commands.check().unwrap().is_empty(), "{about}");
+    });
+}
+
 /// The balance of the first account is read in the format that is chosen with it.
 #[test]
 fn a_budget_starts_from_an_exact_input() {
@@ -234,7 +391,10 @@ fn a_budget_starts_from_an_exact_input() {
         std::fs::create_dir(path.parent().unwrap()).unwrap();
         let clock = Clock::fixed(TimeZone::UTC, NOW);
         let commands = Commands::open(&path, clock, Limits::default()).unwrap();
-        let machine = Machine { commands, path };
+        let machine = Machine {
+            commands: Arc::new(commands),
+            path,
+        };
         machine.done("start_budget", &input);
         machine.last()
     };

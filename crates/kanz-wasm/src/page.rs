@@ -12,13 +12,13 @@
 
 use std::collections::BTreeMap;
 
-use kanz_core::{Budget, Change, Date, Entity, Id, Snapshot};
-use kanz_ops::{Context, LaterChange, Problem, history};
+use kanz_core::{Budget, Change, Date, Entity, Id, Snapshot, made};
+use kanz_ops::{Context, LaterChange, PROVISIONAL, Problem, history};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::at_hand::{AtHand, Known};
-use crate::plan::{No, Planned, WriteResult, made, plan};
+use crate::plan::{No, Planned, WriteResult, plan};
 use crate::{Answer, Call};
 
 /// What the server gives to start from.
@@ -102,7 +102,7 @@ struct Waiting {
     /// The number its first new record gets.
     first: Id,
     /// The records it makes, as it was planned last.
-    made: Vec<(Entity, Id)>,
+    made: Vec<(Entity, usize, Id)>,
 }
 
 /// A budget as it came, and which opening of a file it is of.
@@ -117,8 +117,8 @@ struct Arrived {
     next: Option<Next>,
 }
 
-/// Predicted records are far below zero, where no amount and no other number is.
-const PREDICTED: Id = -4_000_000_000_000;
+/// Predicted records are far below zero, where no other number of an input is.
+const PREDICTED: Id = PROVISIONAL;
 /// The most records one write makes of a kind, times the kinds there are.
 const APART: Id = 100_000;
 const HIGHEST_PREDICTED: Id = -1_000_000_000_000;
@@ -346,9 +346,9 @@ impl Page {
             let since = if is_here { version } else { 0 };
             let real = made(patch.as_deref().unwrap_or_default());
             for entity in Entity::ALL {
-                let of = |all: &[(Entity, Id)]| -> Vec<Id> {
-                    let some = all.iter().filter(|(one, _)| one == entity);
-                    some.map(|&(_, id)| id).collect()
+                let of = |all: &[(Entity, usize, Id)]| -> Vec<Id> {
+                    let some = all.iter().filter(|(one, ..)| one == entity);
+                    some.map(|&(.., id)| id).collect()
                 };
                 let (predicted, real) = (of(&one.made), of(&real));
                 // The server may have made fewer. Which is which is then not told.

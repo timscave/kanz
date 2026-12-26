@@ -2,6 +2,9 @@
 //! `docs/architecture/sync.md`. What `kanz-sync` does between the two is done here by hand, one step at
 //! a time.
 
+mod offline;
+mod put_off;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -26,7 +29,7 @@ fn open(path: &Path, limits: Limits) -> Commands {
 
 /// A copy and its main server.
 struct Two {
-    here: Option<Commands>,
+    here: Option<Arc<Commands>>,
     there: Commands,
     limits: Limits,
     path: PathBuf,
@@ -85,7 +88,7 @@ impl Two {
             kanz_store::copy_file(&seed.path().join("kanz.db"), path).unwrap();
         }
         let two = Self {
-            here: Some(open(&here, limits)),
+            here: Some(Arc::new(open(&here, limits))),
             there: open(&there, Limits::default()),
             limits,
             path: here,
@@ -127,7 +130,7 @@ impl Two {
     /// The program of the copy is started again.
     fn start_again(&mut self) {
         drop(self.here.take());
-        self.here = Some(open(&self.path, self.limits));
+        self.here = Some(Arc::new(open(&self.path, self.limits)));
     }
 
     fn asks(&self, name: &str, input: Value) -> Asked {
@@ -151,7 +154,7 @@ impl Two {
 
     /// Sends a change. Nothing when it was over before.
     fn send(&self, id: Id, asked: Option<&Asked>) -> Option<Result<Value, Problem>> {
-        match self.here().next(id, asked, None).unwrap() {
+        match self.here().confirmed().next(id, asked, None).unwrap() {
             Next::Over => None,
             Next::Another => panic!("it follows another one"),
             Next::Send(change) => {
@@ -172,10 +175,10 @@ impl Two {
 
     /// The log brings everything.
     fn bring(&self) {
-        let after = self.here().budget().version;
-        let joined = self.here().holds().unwrap().joined.unwrap();
-        self.here()
-            .accept(&joined, &log(&self.there, after), Some(NOW))
+        let here = self.here().confirmed();
+        let after = here.budget().version;
+        let joined = here.holds().unwrap().joined.unwrap();
+        here.accept(&joined, &log(&self.there, after), Some(NOW))
             .unwrap();
     }
 
@@ -351,7 +354,11 @@ fn a_queued_answer_tells_the_numbers_that_are_known() {
     assert_eq!(&made["effect"]["accounts"][0]["id"], id);
     for name in ["undo", "redo"] {
         let asks = two.asks(name, json!({}));
-        let queued = two.here().is_queued(two.queued(&asks)).unwrap().value;
+        let queued = two
+            .here()
+            .is_queued(two.queued(&asks), false)
+            .unwrap()
+            .value;
         assert_eq!(
             &queued["effect"]["accounts"][0]["id"], id,
             "{name}: {queued}"
@@ -359,7 +366,7 @@ fn a_queued_answer_tells_the_numbers_that_are_known() {
         two.write(&asks).unwrap();
     }
     let add = two.asks("assign", json!({"category": "Groceries", "add": 1}));
-    let queued = two.here().is_queued(two.queued(&add)).unwrap().value;
+    let queued = two.here().is_queued(two.queued(&add), false).unwrap().value;
     assert!(queued["effect"]["categories"][0]["id"].is_i64(), "{queued}");
 }
 
@@ -375,7 +382,7 @@ fn a_retry_gets_the_first_answer() {
         assert!(matches!(two.here().find(&asks), Ok(Some(Found::Queued(same))) if same == id));
         two.start_again();
     }
-    let queued = two.here().is_queued(id).unwrap().value;
+    let queued = two.here().is_queued(id, false).unwrap().value;
     assert_eq!(queued["queued"], json!(true));
     assert_eq!(
         (&queued["change"], &queued["undo"]),
@@ -439,7 +446,7 @@ fn a_change_that_an_older_file_lacks_is_waited_for() {
             panic!("the log has not brought it yet");
         };
         assert!(two.here().answer(id, false, false).unwrap().is_none());
-        let queued = two.here().is_queued(id).unwrap().value;
+        let queued = two.here().is_queued(id, false).unwrap().value;
         assert_eq!(
             (&queued["queued"], &queued["did"]),
             (&json!(true), &first["did"])

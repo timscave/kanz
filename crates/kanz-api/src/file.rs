@@ -8,6 +8,9 @@
 //!   on the old file end there.
 //! - **A replacement** is for a file that takes the very name of the old one (R4 in
 //!   `docs/architecture/sync.md`). Nothing is served meanwhile, so reads wait too.
+//!
+//! **While something waits for a main server, an `offline.db` is served.** It is made of the budget and the
+//! queue whenever a file is about to be served (R2), and at the first change that is made here (R46).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -138,6 +141,9 @@ pub(crate) struct Served {
     /// Shared by the writes, and had alone by what changes the file. Whoever asked first goes first, so
     /// a swap waits for the writes before it and for no other.
     turns: Arc<tokio::sync::RwLock<()>>,
+    /// Had from the beginning of a change of the file until the old one is closed: every `offline.db` has
+    /// the same name.
+    changes: tokio::sync::Mutex<()>,
     tell: Tell,
     around: Arc<dyn Around>,
 }
@@ -158,6 +164,25 @@ fn another(next: &Commands, current: &File) -> Result<(), Problem> {
         )));
     }
     Ok(())
+}
+
+/// What is served of a budget: an `offline.db` once something waits (R2). Where none can be made, as on a
+/// full disk, it is the budget as the main server has it, and what waits is only in the queue.
+fn to_show(commands: Arc<Commands>) -> Arc<Commands> {
+    let lacks_something =
+        !commands.is_offline() && commands.has_what_waits().is_ok_and(|waits| waits);
+    match lacks_something.then(|| commands.go_offline()) {
+        Some(Ok(offline)) => Arc::new(offline),
+        Some(Err(_)) | None => commands,
+    }
+}
+
+/// Closes a file that is not served any more. An `offline.db` is removed with that, and the budget it was
+/// made from stays open.
+fn leave(commands: Arc<Commands>) {
+    if let Some(commands) = Arc::into_inner(commands) {
+        commands.leave_offline();
+    }
 }
 
 /// Ends a pause however it ends: nobody may wait for a file that never comes.
@@ -185,10 +210,11 @@ impl Served {
         let served = Self {
             slot: watch::Sender::new(Slot::Nothing(String::new())),
             turns: Arc::default(),
+            changes: tokio::sync::Mutex::default(),
             tell: Box::new(tell),
             around,
         };
-        served.serve(commands);
+        served.serve(to_show(commands));
         served
     }
 
@@ -249,31 +275,38 @@ impl Served {
         })
     }
 
-    /// See [`crate::Api::swap`].
-    pub(crate) async fn swap(&self, next: Arc<Commands>) -> Result<(), Problem> {
-        // All that can fail comes first, while the old file is served as before. Two that have one
-        // file open would each miss what the other writes, so that is asked before anything is
-        // written.
-        let (current, made_ready) = (self.current().await?, Arc::clone(&next));
-        away(&*self.around, move || {
-            another(&made_ready, &current)?;
-            made_ready.ready()
-        })
-        .await?;
+    /// See [`crate::Api::swap`]. The file that is served stays when `make` gives none. Answers whether it
+    /// gave one.
+    pub(crate) async fn swap(
+        &self,
+        make: impl FnOnce(&Arc<Commands>) -> Result<Option<Arc<Commands>>, Problem> + Send + 'static,
+    ) -> Result<bool, Problem> {
+        let _one = self.changes.lock().await;
         let old = {
             let _alone = self.turns.write().await;
-            // Until now somebody could be let in while the old file was served.
-            let made_ready = Arc::clone(&next);
-            away(&*self.around, move || made_ready.read_machine()).await?;
-            // Another swap may have come first.
-            another(&next, &*self.current().await?)?;
+            let current = self.current().await?;
+            // All that can fail comes first, while the old file is served as before.
+            let next = away(&*self.around, move || {
+                let Some(next) = make(&current.commands)? else {
+                    return Ok(None);
+                };
+                // Two that have one file open would each miss what the other writes.
+                another(&next, &current)?;
+                // Until now somebody could be let in while the old file was served.
+                next.read_machine()?;
+                next.ready()?;
+                Ok(Some(next))
+            });
+            let Some(next) = next.await? else {
+                return Ok(false);
+            };
             // Nothing is waited for from here on, so that it happens whole or not at all, also when
             // whoever asked for the swap gives it up.
             let next = self.file(next);
             self.slot.send_replace(Slot::File(next))
         };
         let Slot::File(old) = old else {
-            return Ok(());
+            return Ok(true);
         };
         // The clients come back for the snapshot, and the new file is there by now.
         let gone = old.events.replace();
@@ -282,10 +315,68 @@ impl Served {
         gone.await;
         // SQLite moves its log into the file as it closes.
         away(&*self.around, move || {
-            drop(commands);
-            Ok(())
+            leave(commands);
+            Ok(true)
         })
         .await
+    }
+
+    /// Whether an `offline.db` is served.
+    pub(crate) fn is_offline(&self) -> bool {
+        (self.now()).is_some_and(|file| file.commands.is_offline())
+    }
+
+    /// Serves an `offline.db` from now on, with all that is in the queue by then (R46). Nothing is done
+    /// where one is served that has it all. Answers whether one was made.
+    pub(crate) async fn go_offline(self: &Arc<Self>) -> Result<bool, Problem> {
+        let is_behind = (self.now()).is_some_and(|file| file.commands.is_behind());
+        if is_behind {
+            // It has the name of the next one, which is made of what waits once this is gone.
+            self.replace(|commands| ((), Ok(commands))).await?;
+        }
+        let swap = self.swap_to_the_end(|current| match current.is_offline() {
+            true => Ok(None),
+            false => Ok(Some(Arc::new(current.go_offline()?))),
+        });
+        Ok(swap.await? || is_behind)
+    }
+
+    /// The same when something waits that the file does not have which is served. There was no room for it.
+    pub(crate) async fn show_what_waits(self: &Arc<Self>) -> Result<bool, Problem> {
+        let file = self.to_read().await?;
+        let has_all = file.run(|commands| match commands.is_offline() {
+            true => Ok(!commands.has_to_be_made_again()),
+            false => Ok(!commands.has_what_waits()?),
+        });
+        let has_all = has_all.await?;
+        drop(file);
+        match has_all {
+            true => Ok(false),
+            false => self.go_offline().await,
+        }
+    }
+
+    /// Serves the budget as the main server has it again, unless something waits: no write runs while that
+    /// is looked at (R48). The `offline.db` is removed.
+    pub(crate) async fn come_back(self: &Arc<Self>) -> Result<(), Problem> {
+        self.swap_to_the_end(|current| {
+            let is_over = current.is_offline() && !current.has_what_waits()?;
+            Ok(is_over.then(|| current.to_confirmed()))
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// A swap that goes on when whoever asked for it gives up, so that no `offline.db` is made or removed
+    /// beside another one.
+    async fn swap_to_the_end(
+        self: &Arc<Self>,
+        make: impl FnOnce(&Arc<Commands>) -> Result<Option<Arc<Commands>>, Problem> + Send + 'static,
+    ) -> Result<bool, Problem> {
+        let served = Arc::clone(self);
+        tokio::spawn(async move { served.swap(make).await })
+            .await
+            .unwrap_or_else(|_| Err(stopped()))
     }
 
     /// See [`crate::Api::replace`].
@@ -304,6 +395,7 @@ impl Served {
         &self,
         work: impl FnOnce(Commands) -> (T, Result<Commands, Box<Unopened>>) + Send + 'static,
     ) -> Result<T, Problem> {
+        let _one = self.changes.lock().await;
         let _alone = self.turns.write().await;
         let old = self.current().await?;
         let _pause = Pause(self, old.commands.to_open_again());
@@ -313,10 +405,16 @@ impl Served {
         let commands = Arc::clone(&old.commands);
         drop(old);
         gone.await;
-        let commands = match Arc::try_unwrap(commands) {
+        // An `offline.db` that is served goes first, and is made again of what comes.
+        let commands =
+            away(&*self.around, move || {
+                Ok(Arc::try_unwrap(commands)
+                    .and_then(|served| Arc::try_unwrap(served.leave_offline())))
+            });
+        let commands = match commands.await? {
             Ok(commands) => commands,
             Err(kept) => {
-                self.serve(kept);
+                self.serve(away(&*self.around, move || Ok(to_show(kept))).await?);
                 return Err(Problem::new(
                     Code::Internal,
                     "Something else in Kanz has the budget open, so it was not replaced.",
@@ -324,13 +422,13 @@ impl Served {
             }
         };
         let (answer, next) = away(&*self.around, move || Ok(work(commands))).await?;
-        self.put(next);
+        self.put(next).await?;
         Ok(answer)
     }
 
-    fn put(&self, next: Result<Commands, Box<Unopened>>) {
+    async fn put(&self, next: Result<Commands, Box<Unopened>>) -> Result<(), Problem> {
         match next {
-            Ok(next) => self.serve(Arc::new(next)),
+            Ok(next) => self.serve(away(&*self.around, move || Ok(to_show(Arc::new(next)))).await?),
             Err(failed) => {
                 let Unopened { problem, again } = *failed;
                 self.slot.send_modify(|slot| {
@@ -339,6 +437,7 @@ impl Served {
                 });
             }
         }
+        Ok(())
     }
 
     /// Opens the budget once more, when it could not be opened after another file took its place.
@@ -346,13 +445,15 @@ impl Served {
         if !matches!(&*self.slot.borrow(), Slot::Unopened(..)) {
             return;
         }
+        let _one = self.changes.lock().await;
         let _alone = self.turns.write().await;
         let again = match &*self.slot.borrow() {
             Slot::Unopened(_, again, _) => again.clone(),
             _ => return,
         };
         if let Ok(next) = away(&*self.around, move || Ok(again.open())).await {
-            self.put(next);
+            // What stops in the middle is tried again.
+            let _ = self.put(next).await;
         }
     }
 }
@@ -363,7 +464,10 @@ mod tests {
     use std::time::Duration;
 
     use jiff::tz::TimeZone;
-    use kanz_commands::{Clock, Limits};
+    use kanz_commands::queue::Asked;
+    use kanz_commands::{Caller, Clock, Limits, operation, sample};
+    use kanz_store::{Follows, MainServer};
+    use serde_json::{Value, json};
     use tokio::time::{sleep, timeout};
 
     use super::*;
@@ -381,6 +485,43 @@ mod tests {
                 kanz_sync::computer(),
             )),
         )
+    }
+
+    /// A copy of the sample budget, whose main server is not there.
+    fn a_copy() -> (tempfile::TempDir, Arc<Served>) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("kanz.db");
+        drop(sample::seed(&path, TimeZone::UTC).unwrap());
+        let clock = Clock::fixed(TimeZone::UTC, 1_797_325_920);
+        let commands = Commands::open(&path, clock, Limits::default()).unwrap();
+        let follows = Follows {
+            main: MainServer {
+                address: "http://127.0.0.1:1".to_owned(),
+                token: "of the device".to_owned(),
+            },
+            last: commands.holds().unwrap().last,
+        };
+        assert!(commands.follow_main(&follows, 0, "Connected").unwrap());
+        let served = Served::new(Arc::new(commands), |_| {}, kanz_sync::computer());
+        (folder, Arc::new(served))
+    }
+
+    fn seven() -> Value {
+        json!({"category": "Groceries", "add": 7})
+    }
+
+    /// What is assigned to Groceries in the file that is served.
+    async fn assigned(served: &Served) -> i64 {
+        let read = served.to_read().await.unwrap();
+        let ask = |commands: &Commands| {
+            commands.call(
+                "get_category",
+                json!({"category": "Groceries"}),
+                Caller::OWNER,
+            )
+        };
+        let found = read.run(ask).await.unwrap();
+        found["category"]["assigned"]["milli"].as_i64().unwrap() / 1000
     }
 
     /// Whether something has to wait.
@@ -493,5 +634,111 @@ mod tests {
         assert!(served.to_read().await.is_err());
         served.try_again().await;
         assert!(is_well(&served).await);
+    }
+
+    /// R46: a write that has the file when the connection goes may still add to the queue. The swap waits for
+    /// it, and what it has added is in the new file.
+    #[tokio::test]
+    async fn what_is_queued_before_the_writes_stop_is_in_the_new_file() {
+        let (_folder, served) = a_copy();
+        let before = assigned(&served).await;
+        let write = served.to_write().await.unwrap();
+        // Given up by whoever asked for it, and it goes on.
+        assert!(waits(served.go_offline()).await);
+        assert!(!served.is_offline(), "a write has its turn first");
+        let queue = |commands: &Commands| {
+            let asked = Asked {
+                history: commands.history().to_owned(),
+                operation: operation("assign").unwrap(),
+                input: seven(),
+                caller: Caller::OWNER,
+            };
+            commands.queue(&asked, None)
+        };
+        assert!(write.run(queue).await.unwrap().is_some());
+        assert!(!served.is_offline());
+        drop(write);
+        assert!(served.to_write().await.unwrap().commands.is_offline());
+        assert_eq!(assigned(&served).await, before + 7);
+    }
+
+    /// R48: the last change was sent, and the next one has the file by then. It is queued, so the file stays
+    /// until that one was sent too.
+    #[tokio::test]
+    async fn a_change_that_comes_as_the_queue_is_empty_keeps_its_file() {
+        let (folder, served) = a_copy();
+        served.go_offline().await.unwrap();
+        let before = assigned(&served).await;
+        let opened = served.now().unwrap().opened.clone();
+        let write = served.to_write().await.unwrap();
+        assert!(waits(served.come_back()).await);
+        let made = write.run(|commands| commands.call("assign", seven(), Caller::OWNER));
+        assert_eq!(made.await.unwrap()["queued"], true);
+        drop(write);
+        drop(served.to_write().await.unwrap());
+        assert_eq!(served.now().unwrap().opened, opened);
+        assert_eq!(assigned(&served).await, before + 7);
+
+        let over = |commands: &Commands| {
+            let refused = Problem::refused("The main server does not want it.");
+            let row = commands.waiting()?[0];
+            commands.confirmed().was_refused(row, &refused, true)
+        };
+        assert!(served.to_read().await.unwrap().run(over).await.unwrap());
+        served.come_back().await.unwrap();
+        assert!(!served.is_offline() && !folder.path().join("offline.db").exists());
+        assert_eq!(assigned(&served).await, before);
+    }
+
+    /// R12, R47: a change that is in the queue could not be made on the file, as on a disk that was full. The
+    /// file is made again, under the same name, before anything else is made.
+    #[tokio::test]
+    async fn a_file_that_lacks_a_change_is_made_again() {
+        let (_folder, served) = a_copy();
+        served.go_offline().await.unwrap();
+        let before = assigned(&served).await;
+        let change = |commands: &Commands| {
+            let full = "CREATE TEMP TRIGGER full BEFORE INSERT ON changes
+                 BEGIN SELECT RAISE(ABORT, 'the disk is full'); END";
+            commands.store().connection().execute_batch(full).unwrap();
+            commands.call("assign", seven(), Caller::OWNER)
+        };
+        let made = served.to_write().await.unwrap().run(change).await.unwrap();
+        assert_eq!(
+            (&made["queued"], &made["change"]),
+            (&json!(true), &Value::Null)
+        );
+        assert_eq!(assigned(&served).await, before);
+        for _ in 0..2 {
+            served.show_what_waits().await.unwrap();
+            let file = served.now().unwrap();
+            assert!(file.commands.is_offline() && !file.commands.is_behind());
+            assert_eq!(assigned(&served).await, before + 7);
+        }
+    }
+
+    /// R2: whatever is served first has what waits. A budget that nothing waits for is served as it is.
+    #[tokio::test]
+    async fn what_waits_is_in_the_file_that_is_served_first() {
+        let (_folder, served) = a_copy();
+        served.replace(|commands| ((), Ok(commands))).await.unwrap();
+        assert!(!served.is_offline());
+        served.go_offline().await.unwrap();
+        let made = served.to_write().await.unwrap();
+        let make = |commands: &Commands| commands.call("assign", seven(), Caller::OWNER);
+        made.run(make).await.unwrap();
+        drop(made);
+        let after = assigned(&served).await;
+        let opened = served.now().unwrap().opened.clone();
+        served
+            .replace(|commands| {
+                assert!(!commands.is_offline(), "it is the budget that is replaced");
+                ((), commands.close().open())
+            })
+            .await
+            .unwrap();
+        assert!(served.is_offline());
+        assert_ne!(served.now().unwrap().opened, opened);
+        assert_eq!(assigned(&served).await, after);
     }
 }

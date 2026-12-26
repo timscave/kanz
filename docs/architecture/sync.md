@@ -42,18 +42,16 @@ corrects this file where the code turned out otherwise.
 A machine is a copy when its `queue.db` has the address of a main server. Every other machine is a
 main server, also one that never heard of syncing.
 
-**Until [#119](https://github.com/timscave/kanz/issues/119) a copy cannot work alone.** There is no
-`offline.db`, so what this file says of it is not built yet:
+**Until [#122](https://github.com/timscave/kanz/issues/122) nobody can settle a conflict.** The queue is
+sent, and what this file says of conflicts is built as far as this:
 
-- A change is made while the main server answers. One that comes during a try waits for it. Otherwise it
-  is refused with the reason, and nothing is queued: "The main server does not answer, so nothing was
-  changed."
-- When the connection goes while a change is on its way, the change stays in the queue. Its caller is
-  told `queued`, and the copy goes on serving `kanz.db`, which does not have the change yet.
-- What is in the queue is sent on `kanz.db`, before any new change. One that does not fit any more is set
-  aside, and is counted in `conflicts`. The list of them comes with
-  [#122](https://github.com/timscave/kanz/issues/122) and
-  [#126](https://github.com/timscave/kanz/issues/126).
+- A change that does not fit any more is set aside, when `offline.db` is made again or before it is sent. It
+  is in no budget then, and it is counted in `conflicts`. The list of them and the choices come with #122
+  and [#126](https://github.com/timscave/kanz/issues/126).
+- One that uses the number of a record or a change that was set aside does not wait for it yet (R29). It is
+  set aside too, as `unreadable`.
+- Two that each made a category with the same name are not taken for one (R28). The second is refused as on
+  one machine, and set aside.
 
 ## The files
 
@@ -68,6 +66,15 @@ main server, also one that never heard of syncing.
 - **R2.** `offline.db` is never trusted: it is made again from `kanz.db` and the queue at each
   start. Nothing is only in `offline.db`. Each change is compared and planned again then, as before
   it is sent (R25), and set aside when it does not fit any more.
+  - What is in it depends on `kanz.db`, on the queue and on the day, and on nothing else. So it is the same
+    whenever it is made, with the same numbers (R20), and only its versions are new.
+  - A change that has nothing left to do then is only left out of the file. It stays in the queue and is
+    decided when it is sent (R27), since the one before it that did the same can still be refused. Until
+    then it is counted in `queued`, and it is in no figure and not in History.
+  - One rule says what a copy serves: `offline.db` as soon as something waits, and `kanz.db` otherwise. It
+    goes for a start, also of a single `kanz` command, for a budget that was replaced, and for each move to
+    `offline` and to `needs_attention`. When the file cannot be made, `kanz.db` is served, and the state
+    says why.
 - **R3. What belongs to the machine stays on the machine.** Its tokens and the address of its main
   server are in `queue.db` and nowhere else. No budget file, backup or download has one of them, so
   none can arrive with a file. Its name is there too, and a budget file has it in one place only: as
@@ -96,7 +103,8 @@ main server, also one that never heard of syncing.
      left of a damaged one and a `-journal` that could not be taken back, and `kanz.new.db` is renamed over it.
      There is a `kanz.db` at every moment. Then `queue.db` says that it is finished. When
      `kanz.new.db` is gone already, this is all that is left to do. When it cannot be done, such as
-     on a full disk, the answer says that it is decided and that the next start finishes it.
+     on a full disk, the answer says that it is decided. A server that runs finishes it as soon as it can,
+     and so does the next start.
   6. The new file is opened and served, or an `offline.db` that is made from it when changes wait.
      The requests go on.
 
@@ -127,8 +135,9 @@ main server, also one that never heard of syncing.
   damaged: a copy starts without it. A main server says what is wrong and does not start, since nobody
   else has its budget. Until the file is here the server of a copy
   answers 503 with the code `no_budget`, and takes no change, since nothing could be checked or
-  shown. The queue stays. A file of another budget that somebody put there counts as missing. A read
-  that failed does not, since the file may be whole.
+  shown. The queue stays, and whoever asks again for a change that is in it is answered (R12). A file of
+  another budget that somebody put there counts as missing. A read that failed does not, since the file
+  may be whole.
 - **The same goes for a `kanz.db` that is damaged or removed while it is served.** The copy gets it
   again with no new start, also when the main server has nothing new. The damaged one is kept in
   `backups/`, as in step 5. `get_sync` answers the whole time.
@@ -146,7 +155,8 @@ main server, also one that never heard of syncing.
     start.
   - *A change that meets it.* With a key it waits like any other that has its turn, and is checked and
     queued on the file that comes. Without one it is refused with what the disk said: something may have
-    been written before that, and nobody could tell a second try from a second change.
+    been written before that, and nobody could tell a second try from a second change. While an
+    `offline.db` is served, which is another file, changes go on with a key as well as without.
 - **R5. Only a confirmed budget is backed up.** The backup of the day is made by a main server, of
   its `kanz.db`, and by no copy. One that is asked for on a copy is of its `kanz.db`, also while
   `offline.db` is served. `offline.db` and `queue.db` never go to `backups/` under the name of a
@@ -352,7 +362,8 @@ CREATE TABLE numbers (
 
 **A row is never removed,** so its key is known for good (R13), and what this machine sent is known
 as its own (R25). Only the input goes, once `kanz.db` has the change. The one row that goes is that
-of a new change which is refused while its caller waits (R31). `numbers` stays too.
+of a new change which is refused while its caller waits (R31), and its numbers go with it. All the others
+stay in `numbers` too.
 
 ## Who may ask what
 
@@ -541,10 +552,16 @@ their own to read in, so they take none of the 16 for requests. A log has one on
 read from the disk, and none while it is sent or waits. Whoever has waited longest gets the next. So a
 device with many logs can make the others wait for a moment, and keeps no place from them.
 
-- **R10.** A copy writes the log to `kanz.db` in order, each application in one transaction, with
-  every number as the main server gave it, after proving the balance identity. A version that is not
-  the next one is refused. The version and the stamp go to `queue.db` first, once for all that came
-  together.
+- **R10.** A copy writes the log to `kanz.db` in order, with every number as the main server gave it, after
+  proving the balance identity of each application. A version that is not the next one is refused. What came
+  together is written together: all that is there by then, up to 64, in one transaction, and nothing waits
+  to see whether more comes. The version and the stamp of the last one go to `queue.db` first. So the disk
+  is waited for twice, for one application as for 64.
+
+  One that does not fit leaves those before it, and nothing of its own. Everybody reads the budget of the
+  last one once all of them are on the disk, and is told of each in its order. When they do not get there
+  the budget is the one of before, and nobody hears of it. After a crash `queue.db` can be up to 64 versions
+  ahead of `kanz.db`: the log goes on after the version that `kanz.db` has.
 - **R11.** A budget made from the log alone is the one the file has, and so is every other table. The
   connected app that asked is in neither. This goes for a budget that began with 0.1.0 or 0.2.0 too.
   `Store::accept` writes an application as R10 says.
@@ -647,11 +664,11 @@ the owner and the assistant. A device on the network has none of them.
   make: what waits for another conflict is part of it.
 
 A write that is not on the main server yet answers with `"queued": true` beside its usual fields.
-What it adds has temporary numbers from [#119](https://github.com/timscave/kanz/issues/119) on, which
-the copy knows later too (R22). Until then it has none: `record`, and the `id` of a new account or
-category in `effect`, are null. The next free number here can be another record's by the time the
-change is saved. `list_changes` has the same field on a change whose latest version is a temporary
-one. Interest never has it, since it is not sent.
+The change, and what it adds, have temporary numbers, which the copy knows later too (R22). Undo and Redo
+take them. When no `offline.db` could be made, as on a full disk, the change is safe in the queue and in no
+budget: `change`, `undo`, `record`, and the `id` of a new account or category in `effect`, are null then.
+`list_changes` has the same field on a change whose latest version is a temporary one. Interest never has
+it, since it is not sent.
 
 ### `list_conflicts`
 
@@ -790,14 +807,22 @@ finds what only it has.
 ### A change is saved once
 
 - **R12. Queue first.** A change is in `queue.db`, on the disk, before its first byte is sent and
-  before its caller is told `queued`. A row is `sent` on the disk before the bytes go. A change that
-  would be larger than the 2 MB that a server takes is refused before it is queued: one that never gets
-  there would hold up every other one.
+  before its caller is told `queued`. A row is `sent` on the disk before the bytes go. A new one is written
+  when it has its turn, as `sent` from the start, so the disk is waited for once. One that is made without a
+  connection is `queued`, and becomes `sent` when it goes. A change that would be larger than the 2 MB that a
+  server takes is refused before it is queued: one that never gets there would hold up every other one.
+
+  Once it is there, nothing that is wrong with a budget file here is an error of the change. Its caller is
+  told `queued`, without a number when no file here has one, and the file is made again. Whoever asks again
+  with its key is told the same, also when the main server has the change by then, or when the copy is
+  without its budget. A machine refuses a change for its own files, or begins it again on another one, only
+  when nothing of it is in the queue. Otherwise it would be made twice.
 - **R13. A retry gets the first answer, across every swap.** The key never changes, however often
   and in whatever form the change is sent (R7). Every machine looks for the key of a caller in
   `queue.db` first and then in `kanz.db`, whichever file is served, and never only in the served
-  one. It looks once the retry has its file, so a first try that still runs is found, and before it
-  compares `based_on` or `Kanz-Opened`:
+  one. When `kanz.db` cannot be read, an `offline.db` that is served has what was in it when that one was
+  made, and `queue.db` has what this machine changed since. It looks once the retry has its file, so a
+  first try that still runs is found, and before it compares `based_on` or `Kanz-Opened`:
 
   | Found | The answer to a retry |
   |---|---|
@@ -806,6 +831,7 @@ finds what only it has.
   | `queued` or `sent`, without a connection | The first answer, with `queued` |
   | A row with a `version`, or in `kanz.db` alone | The first answer, with the numbers of the main server |
   | A row with a `version` that `kanz.db` has not reached, as when somebody put an older file there | It waits for the log like one that is `sent`. Without a connection the answer is the first one, with `queued` |
+  | A row with a `version`, and no budget here that can be read | The first answer, with `queued` and without numbers |
   | A row with a `version`, and a copy that has everything has not got the change | A backup that was restored took it away, or a join with `replace` did. It is refused with "The budget that is here now does not have it", and `next` says to make it again with another key |
   | `saved` without a version | `nothing_to_do` |
   | `conflict`, or `dropped` without a version | The refusal in `problem`. `next` names the conflict |
@@ -823,6 +849,16 @@ finds what only it has.
   another machine sent that change. What waited for it alone is queued again, at the end of the
   queue (R29), unless it has a reason of its own. This is looked at when a change comes with the
   log, when a main server saves one, and for every row at each start.
+
+  Nobody waits for the disk because of a row that was `sent` and is over: the caller is answered from
+  `kanz.db` (R15), and the row is written once nothing happened for a tenth of a second, after two seconds at
+  the latest, or as the server stops. Until then the server that has the file knows it, and says so to
+  everyone who asks: `get_sync` counts it no more, and a retry gets the first answer. A crash in between
+  leaves a row that is `sent`, and the next start finds its key in `kanz.db`. A row that was never sent from
+  here is written at once, and so is one with temporary numbers, since what comes after it needs the real
+  ones (R21).
+
+  When a copy last had everything (`synced_at`) is written with it. It is for the eye alone.
 - **R15. The log, never the answer.** What the main server answers to a write is not applied to
   anything. The caller's answer is read from `kanz.db`, by the key, once the log has brought it.
 - **R16. One at a time.** Changes are sent in the order of `position`. The next one goes when
@@ -866,7 +902,14 @@ finds what only it has.
   ranges, so that no number can be taken for one of another kind or for a real one. Each is given
   once. When `offline.db` is made again, every change gets the numbers it had. Its budget has a
   temporary version before its first change. So a page that follows it finds every version one after
-  the other, and one that still has the version of `kanz.db` starts again.
+  the other, and one that still has the version of `kanz.db` starts again. The numbers of a change are
+  noted in the transaction that queues it, so a crash gives none of them to something else. Interest that
+  the file adds by itself has numbers too, and they are kept by its loan and its month.
+
+  The number of a record or of a change is used up once it is given, whatever becomes of what it was for.
+  A change may be refused after that, or only be tried, and a full disk may save nothing. That leaves a
+  gap. Interest that could not be saved gets new numbers the next time, and they take the place of the
+  first ones.
 - **R21.** No temporary number is sent. When a change is saved, the numbers it made there are paired
   with the ones it made here, in order within each kind. The inputs in the queue keep the temporary
   ones, and the real ones take their place each time an input is planned or sent. Which fields hold
@@ -938,7 +981,10 @@ finds what only it has.
 - **R31.** While the caller of a new change waits for the main server, a refusal goes to that caller
   and the row is removed. A row that was in the list and is refused again after `mine` goes back to
   the list. Without a caller it is set aside. A caller waits only for a change that was made on
-  `kanz.db`.
+  `kanz.db`, or asked again for one that is being sent (R13).
+
+  The temporary numbers of a row that is removed stand for nothing from then on. Its key is free, and what
+  the next change with it makes has other numbers. Whoever still has one of the first finds nothing.
 
 ### Interest, limits and dry runs
 
@@ -983,7 +1029,8 @@ finds what only it has.
   queues.
 - **R38.** When `queue.db` is opened by a newer version, every row that still has its input is
   brought from format to format, one step for each, whatever its state. It is done in one
-  transaction, before anything of the queue is looked at, and after a copy of the file. The key
+  transaction, before anything of the queue is looked at, and after a copy of the file. So `offline.db`
+  is made of the rows as they are then. The key
   stays. So one that the main server had saved already is not made again: it is refused there with
   `key_reused`, since it is asked in other words now, and the log ends the row (R17).
 
@@ -1058,6 +1105,12 @@ the file that is served.
   - The first change offline: the writes stop, `offline.db` is made of `kanz.db` and all that is in
     the queue by then, and it is swapped to. Then the change takes its file. It looks at the state
     again once it has it, and starts over when the state is another one.
+  - From then on a change is made on `offline.db` at once and nobody is asked, also while the queue is sent.
+  - A change that comes right after the start waits for the first try, since the main server may be there. On
+    a server that stays that is half a second at most, and nothing when an `offline.db` is served: it sends
+    the change later by itself. The server of a single `kanz` command waits until the try is over, 3 seconds
+    when nobody answers. It has no other time to send anything, and it sends all that waits before the new
+    change. A command that only reads asks nobody and waits for nobody.
   - A change that waits for the main server has let go of its file. Its row in the queue is what is
     left of it. For its answer it takes the file that is served then.
   - `connect_main`, `disconnect_main` and `settle_conflict` have no file while they wait for one to
@@ -1068,9 +1121,10 @@ the file that is served.
   on one machine see each other, and the second is refused with `stale` as it would be on a main
   server. A change that waits for its turn is not in the queue yet. When the connection goes, it is
   made on `offline.db` like a new one.
-- **R48. The queue is looked at again after a swap.** A write that had its file before the swap can
-  still add to the queue. So the copy looks once more when the swap to `kanz.db` has returned, and
-  only an empty queue makes the state `connected` and deletes `offline.db`.
+- **R48. The queue is looked at again for the way back.** A write that had its file before the swap can
+  still add to the queue. So the swap to `kanz.db` looks once the writes have stopped, and `offline.db` stays
+  when something waits. After it the copy looks once more, and only an empty queue makes the state
+  `connected`.
 - **R49. `based_on` is a version of one file.** The snapshot and every other answer say with
   `Kanz-Opened` which file they are of, at both addresses. A 401 does not, since it goes to somebody
   who may be a stranger. A client sends it with each write, with the value it had
@@ -1157,8 +1211,8 @@ clock: a state, an event and the time go in, and the next state and what to do c
 `enum`, and no `match` on one has an arm for "the rest". So whoever adds one is asked by the compiler
 what it means at each place. `tests/states.rs` reads the tables below and holds it against them.
 
-`offline.db` is made at the first change that needs it, or when the connection goes while one waits,
-so someone who only looks pays nothing. It goes when nothing waits any more (R48). An `offline.db`
+`offline.db` is made at the first change that needs it, when the connection goes while one waits, or at a
+start with something in the queue. So someone who only looks pays nothing. It goes when nothing waits any more (R48). An `offline.db`
 that is not served any more is over: it is deleted, and the next one is made new. A swap sends
 `restart` to the page, which reads the budget again.
 
@@ -1192,6 +1246,7 @@ When several are true, the first in this order is named: `revoked`, `other_budge
 | `fault` | It was answered with a 5xx other than 507 and `busy` |
 | `full` | The disk is full here, or the main server answered 507 |
 | `unable` | A file on this machine cannot be read or written, and the disk is not full. Or `kanz.db` came again less than 24 hours ago, and is lost once more. It says nothing about the main server, so it is not `silent` |
+| `able` | This machine could not write, and now it can: a change was made on `offline.db` or that file was made, or the disk that was full has a megabyte again as hello is said |
 | `empty` | `kanz.db` has the version hello named and no row is `queued` or `sent`, while `offline.db` is served |
 | `done` | The same, while `kanz.db` is served |
 | `mine` | A conflict, or a change that was dropped, was settled with `mine` |
@@ -1220,6 +1275,7 @@ happen are in the table with what is done should they come all the same.
 | `connected` | `fault` | `connected` | It is sent again. The third time it is as `refused` |
 | `connected` | `full` | `needs_attention` | A change that is not in the queue is refused. When one is on its way, as for `silent`, without the next try. When it is the disk here that is full, its caller is told `queued` all the same |
 | `connected` | `unable` | `needs_attention` | As for `silent`, without the next try. A change that cannot be written to the queue is refused |
+| `connected` | `able` | `connected` | Nothing |
 | `connected` | `empty` | `connected` | Cannot happen: `offline.db` is not served. It is left |
 | `connected` | `done` | `connected` | Nothing |
 | `connected` | `mine` | `syncing` | The rows go to the end of the queue and are sent |
@@ -1241,8 +1297,9 @@ happen are in the table with what is done should they come all the same.
 | `syncing` | `fault` | `syncing` | It is sent again. The third time it is as `refused` |
 | `syncing` | `full` | `needs_attention` | As for `unfit`, and as from `connected` when it is the disk here |
 | `syncing` | `unable` | `needs_attention` | The same |
-| `syncing` | `empty` | `syncing` | The server swaps to `kanz.db`, and the queue is looked at again (R48). What came in meanwhile is sent |
-| `syncing` | `done` | `connected` | `offline.db` is deleted. The changes that wait for their turn go on |
+| `syncing` | `able` | `syncing` | Nothing |
+| `syncing` | `empty` | `syncing` | The server swaps to `kanz.db` and deletes `offline.db`, unless something came in meanwhile. The queue is looked at again (R48) |
+| `syncing` | `done` | `connected` | The changes that wait for their turn go on |
 | `syncing` | `mine` | `syncing` | The rows go to the end of the queue. If there is an `offline.db`, it is made again |
 | `syncing` | `theirs` | `syncing` | The rows are dropped. If there is an `offline.db`, it is made again |
 | `syncing` | `connect` | `syncing` | It starts again with the new main server |
@@ -1262,6 +1319,7 @@ happen are in the table with what is done should they come all the same.
 | `offline` | `fault` | `offline` | Cannot happen. It is left in the same way |
 | `offline` | `full` | `needs_attention` | The change that found it full is refused |
 | `offline` | `unable` | `needs_attention` | It could not even look at what it has. A change that cannot be written to the queue is refused |
+| `offline` | `able` | `offline` | Nothing |
 | `offline` | `empty` | `offline` | Cannot happen without hello. It is left |
 | `offline` | `done` | `offline` | Cannot happen without hello. It is left |
 | `offline` | `mine` | `offline` | The rows go to the end of the queue. `offline.db` is made, or made again |
@@ -1272,7 +1330,7 @@ happen are in the table with what is done should they come all the same.
 | `needs_attention` | `fits` | `syncing` | What was wrong is over. As from `offline` |
 | `needs_attention` | `unfit` | `needs_attention` | With the reason of now |
 | `needs_attention` | `unauthorized` | `needs_attention` | With `revoked` |
-| `needs_attention` | `silent` | `needs_attention` | The reason stays: it is not over because nobody answers |
+| `needs_attention` | `silent` | `needs_attention` | The reason stays: it is not over because nobody answers. What this machine could not do is over with `able` |
 | `needs_attention` | `record` | `needs_attention` | Cannot happen: the log is closed. It is left |
 | `needs_attention` | `gap` | `needs_attention` | As from `offline` |
 | `needs_attention` | `broken` | `needs_attention` | Nothing has changed on the main server since. The next try is set |
@@ -1283,6 +1341,7 @@ happen are in the table with what is done should they come all the same.
 | `needs_attention` | `fault` | `needs_attention` | Cannot happen. It is left |
 | `needs_attention` | `full` | `needs_attention` | With `disk_full` |
 | `needs_attention` | `unable` | `needs_attention` | With `unable` |
+| `needs_attention` | `able` | `offline` | After `disk_full` here and after `unable`, which are over. A try comes in a second. Every other reason stays |
 | `needs_attention` | `empty` | `needs_attention` | Cannot happen without hello. It is left |
 | `needs_attention` | `done` | `needs_attention` | Cannot happen without hello. It is left |
 | `needs_attention` | `mine` | `needs_attention` | As from `offline` |
@@ -1292,10 +1351,13 @@ happen are in the table with what is done should they come all the same.
 
 ## When something fails
 
-The steps of a write that waits for the main server: **1** check and make exact, **2** queue, **3**
-mark as sent and send, **4** the main server saves and answers, **5** the log brings it to
-`kanz.db`, **6** the row is saved, **7** the caller is answered. Offline they are 1 and 2, then
-**3** make it on `offline.db` and **4** answer.
+The steps of a write that waits for the main server: **1** check and make exact, **2** queue it as
+sent, **3** send, **4** the main server saves and answers, **5** the log brings it to `kanz.db`, **6** the
+caller is answered, **7** the row is saved. One that had to wait is queued in 2, and marked as sent in 3
+before it goes. Offline they are 1 and 2, then **3** make it on `offline.db` and **4** answer.
+
+The disk is waited for four times before 6: for the row, for the main server, for the version that
+`queue.db` knows first (R10), and for `kanz.db`.
 
 | Failure | What is on the disks | What happens |
 |---|---|---|
@@ -1304,9 +1366,12 @@ mark as sent and send, **4** the main server saves and answers, **5** the log br
 | Cut while sending | `sent`, nothing on the main server | The same. It is sent again with the same key |
 | Cut before the answer | `sent`, saved on the main server | The log brings the key and the row is saved. If it is sent again first, the main server answers with the first result and writes nothing |
 | Crash between 3 and 5 | `sent` | At the start it is as after a cut |
-| Crash after the answer, between 5 and 6 | `sent`, and `kanz.db` has it | At the start its key is found in `kanz.db` and the row is saved |
-| Crash between 6 and 7 | `saved` | The caller asks again with its key and gets the answer |
+| Crash while several changes of the log are written | `queue.db` knows the last version, and `kanz.db` has all of them or none | The log goes on after what `kanz.db` has |
+| Crash between 5 and 7, before the caller was answered or after it | `sent`, and `kanz.db` has it | At the start its key is found in `kanz.db` and the row is saved. The caller asks again with its key and gets the answer |
+| 7 cannot be written, as on a full disk | `sent`, and `kanz.db` has it | Nobody hears of it. It is written with what comes next, or found at the next start |
 | Crash offline, between 2 and 4 | `queued` | `offline.db` is made again with it |
+| No room for `offline.db`, or it cannot be made | `queued` or `sent`, or nothing of a new change | Whoever waits for a change that is in the queue is told `queued`, without a number. A new one is refused. The file is looked at again after each try, and then what waits is shown |
+| Offline, the change is queued and cannot be made on `offline.db`, or cannot be read there | `queued` | The same (R12). The file is made again before the next change |
 | Power cut on the copy | Every row, and every change the log brought: both files are written in full (R8) | As after a crash |
 | `kanz.db` of the copy is lost | `queue.db` has the rows, and the last version with its stamp | It is downloaded again. When the main server does not have that stamp, see [Joining](#joining-a-main-server) |
 | `queue.db` of the copy is lost | `kanz.db` | What was not sent is lost. The machine is a main server with a new name, and `kanz connect` makes it a copy again |
@@ -1330,7 +1395,16 @@ Each was walked through the table above.
   made all the same, the log takes it out of the list (R14).
 - **The main server is changed all the time,** by an import or an assistant. Each `stale` means that
   another change was saved there, and the next try has that one. The queue goes slower and nothing
-  is wrong.
+  is wrong. A copy follows as fast as it can work the changes out, since it writes those that came together
+  at once (R10). A change of its own is only sent when nothing of the log waits to be read, because it would
+  be `stale` for sure. So the queue goes on once the changes there come more slowly than one round to the
+  main server takes: from `kanz.db` to the main server, which compares it, and back.
+
+  Measured on a copy where one wait for the disk takes 19 ms: it takes in 1 000 changes that came together
+  in about a second. With 40 changes a second on the main server it stays a fifteenth of a second behind. One
+  round takes about as long there, since the disk is waited for twice for the log and once for what the
+  change does now. So with 10 changes a second a change of its own is saved after about a tenth of a second,
+  and with 15 it waits until they come more slowly.
 - **An update between sending and the answer.** The row is brought to the new format and sent with
   the same key. A main server that has it answers `key_reused`, and the log brings it (R17).
 - **A change made while the queue is sent.** It is made on `offline.db`, with the `based_on` that
@@ -1521,14 +1595,25 @@ their queues.
   a machine joins, a join that is decided and cannot be finished, a sleep, and each reason of
   `needs_attention`. `writing.rs` there has the changes of a copy: an answer that is cut at any byte, one
   that never comes and its retry a restart later, a main server that saves something of its own first,
-  many changes at once, and a copy that leaves or joins another budget while one waits.
+  many changes at once, and a copy that leaves or joins another budget while one waits. `waits.rs` counts how
+  often the disk is waited for, by the file: for 3 000 changes that come together, for one of the main server
+  and for one of the copy. There a disk is slow or fails too.
 - `crates/kanz/tests/sync.rs` kills the program at every step of joining and of leaving, the copy at every
-  step of a change, and the main server when it has saved one and told nobody.
-- `crates/kanz-commands/tests/queue.rs` has the rules of the queue without a network, and `exact.rs` holds
-  R18 for every operation.
+  step of a change and while it writes many of the log together, and the main server when it has saved one and
+  told nobody.
+- `alone.rs` in the same folder has a copy that works without its main server: a day of changes and a
+  restart in it, first changes at the same moment, a change on its way when the connection goes, retries in
+  either file, a budget that comes again while something waits, and writers that go on while the connection
+  comes and goes. `crates/kanz/tests/alone.rs` has the same as programs: killed at every step, a disk that is
+  full on either side, `kanz mcp` and the command line side by side, and a computer with no server.
+- `crates/kanz-sync/tests/alone.rs` has a copy that finds no room for `offline.db`, and what it says of itself.
+- `crates/kanz-commands/tests/queue/` has the rules of the queue and of `offline.db` without a network.
+  `exact.rs` holds R18 for every operation, and that each one does the same on an `offline.db` as online.
+  `lifecycles/later.rs` makes random changes on a copy, starts it again at any moment and sends them: the main
+  server has the same budget as if they had been made there.
 - `crates/kanz-commands/tests/formats.rs` has a made-up format, and opens the queue of every release:
   `tests/files/queue-X.Y.Z.sql`, which `scripts/release.sh` writes. `follow/formats.rs` has a relay that
-  says another format in hello, in both directions.
+  says another format in hello, in both directions, and a copy that works on meanwhile.
 - `scripts/between-versions.sh` runs `crates/kanz/tests/updated.rs` with an older program and this one:
   the last release that can sync, or develop before the pull request while there is none. A change waits
   while both are updated, in either order. CI runs it with every pull request.
@@ -1539,22 +1624,26 @@ their queues.
   after. The test takes the place of `Around` in `kanz-sync`: the network, and the threads for files. A
   run is made from a number: writes and retries on every machine, kills at each step of a write or of
   a download, lost and damaged files, restored backups, a new main server from a backup or from a budget
-  that was brought, joining, leaving, revoked devices and wrong clocks. Then all is well again and
-  everybody connects. At the end all have the same budget and the same stamps, `check` finds nothing,
-  and these hold:
+  that was brought, joining, leaving, revoked devices and wrong clocks. A copy that is away goes on with its
+  `offline.db`, and works on what it made there. Then all is well again and everybody connects. At the end all
+  have the same budget and the same stamps, `check` finds nothing, no `offline.db` is left (R48), and these
+  hold:
   - every change someone made is in History once, had nothing left to do, was taken away by a
     restored backup, or was dropped by a person. One that a person dropped was not made after that;
   - no change replaced what its maker had not seen, or left out a part of what it was made for,
     unless a person chose it. This goes for the changes of its own machine too. A part is what the
     change had something to do for when it was made. It counts as left out only when that happened while
     the change was in the queue: whoever waits for the answer reads it in the note there;
-  - every change touched the record its maker meant, whatever its number is now;
+  - every change touched the record its maker meant, whatever its number is now. For one that had a temporary
+    number on the screen, that is what the same change made at the main server (R21);
   - a change that had nothing left to do left the budget as it would have;
   - a retry got the first answer;
   - a list of changes that left with its budget was named in the answer to the person who joined;
   - a change that was told `queued` and is not in History has a row that says why, and the test found it to
-    be so on the budget of that moment: nothing was left to do, somebody else had changed the same, it
-    could not be done, or the machine took a budget with another history (R44);
+    be so on the budget of that moment, which is the new `offline.db` for one that is made again there: nothing
+    was left to do, somebody else had changed the same, it could not be done, the machine took a budget with
+    another history (R44), or what it is about was made by a change that ended in this way itself. The last
+    one is until [#122](https://github.com/timscave/kanz/issues/122);
   - nobody was told to look after a main server for `revoked`, `replaced` or `other_budget` without
     somebody having revoked, restored or replaced something, and a copy that can go on by itself does so
     without being told;
@@ -1566,9 +1655,9 @@ their queues.
 - A second kind of run has one copy. Its requests, retries, joins, the work on its files and the connection
   go on step by step, and what goes first is random. Nothing waits for ever, two changes at once
   see each other, a retry gets the first answer, and no answer is of a file that another one took the
-  place of. It counts how often two changes, a retry and its first try, or a new file and somebody who
-  asks came at the same time, and 100 runs have to come to each of these. Swaps between `kanz.db` and
-  `offline.db` come with [#119](https://github.com/timscave/kanz/issues/119).
+  place of. After a swap between `kanz.db` and `offline.db` only somebody who had asked before may still have the
+  other file. It counts how often two changes, a retry and its first try, a new file and somebody who
+  asks, or a swap and somebody who looks came at the same time, and 100 runs have to come to each of these.
 - A run goes the same way each time. Names, stamps, tokens and histories are random in it, and no order
   depends on them. A run that fails is made as short as it can be and printed, one of the second kind with
   its order and with all that happened. One that found something becomes a test in `kept.rs`. A number
@@ -1577,10 +1666,9 @@ their queues.
   R24, R43 and R44. Most are broken from the outside, by the connection or by a trigger in `queue.db`. For
   R4 and R10 `kanz-store` has a switch that only a test can call. A release has none, and
   does not compile with one (`crates/kanz-api/tests/timing.rs`).
-- Two faults are known and left out by a switch in `world.rs`, each only where it can be the cause, with its
-  steps in `kept.rs`: `LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER` until
-  [#199](https://github.com/timscave/kanz/issues/199), and `LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ` until
-  [#119](https://github.com/timscave/kanz/issues/119). Whoever closes one of them takes its switch away.
+- One fault is known and left out by a switch in `world.rs`, only where it can be the cause, with its steps in
+  `kept.rs`: `LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER` until
+  [#199](https://github.com/timscave/kanz/issues/199). Whoever closes that takes the switch away.
 - The runs count how often each row of the table was taken, and fail when the table says that it cannot
   happen. 10 000 runs have to come to every row. `moves.rs` names the rows that wait for an issue.
 

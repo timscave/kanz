@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use kanz_core::Id;
-use kanz_ops::{Code, Problem};
 use kanz_store::{Numbers, REAL_NUMBERS_END};
 use serde_json::Value;
 
@@ -230,55 +229,26 @@ pub fn temporary_numbers(operation: &Operation, input: &Value) -> BTreeSet<Id> {
     found
 }
 
-/// Temporary numbers that have no real one yet. An input that has one is not sent.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NoRealNumber(pub BTreeSet<Id>);
-
-impl From<NoRealNumber> for Problem {
-    fn from(NoRealNumber(numbers): NoRealNumber) -> Self {
-        let numbers: Vec<_> = numbers.iter().map(Id::to_string).collect();
-        let one = if numbers.len() == 1 {
-            "number"
-        } else {
-            "numbers"
-        };
-        Self::new(
-            Code::NotFound,
-            format!(
-                "The main server does not know what this is about: the {one} {} was given here and \
-                 has no real one yet.",
-                numbers.join(", ")
-            ),
-        )
-    }
-}
-
-/// An input with the real number in the place of each temporary one. `real` has them by the
-/// temporary ones. The input itself stays as it is, for the queue to keep.
+/// An input with the numbers that `known` has in the place of temporary ones, and the temporary ones that
+/// it does not have. Those stay as they are, and so does one of the wrong kind: the number of a change in
+/// the place of a record is about nothing.
 pub fn renumber(
     operation: &Operation,
-    input: &Value,
-    real: &BTreeMap<Id, Id>,
-) -> Result<Value, NoRealNumber> {
-    let mut input = input.clone();
-    let mut without = BTreeSet::new();
+    mut input: Value,
+    known: &BTreeMap<Id, Id>,
+) -> (Value, BTreeSet<Id>) {
+    let mut left = BTreeSet::new();
     shape(operation).each(&mut input, &mut |what, id| {
         let Some(given_to) = Numbered::temporary(id) else {
             return id;
         };
-        // The number of a change in the place of a record is about nothing.
-        let known = real.get(&id).filter(|_| given_to == what);
-        match known.filter(|real| Numbered::temporary(**real).is_none()) {
-            Some(real) => *real,
+        match known.get(&id).filter(|_| given_to == what) {
+            Some(known) => *known,
             None => {
-                without.insert(id);
+                left.insert(id);
                 id
             }
         }
     });
-    if without.is_empty() {
-        Ok(input)
-    } else {
-        Err(NoRealNumber(without))
-    }
+    (input, left)
 }

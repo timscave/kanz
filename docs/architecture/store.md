@@ -23,7 +23,8 @@ changes ──► a second Budget ── apply ──► proved ──► one SQ
 A dry run stops after step 3.
 
 `Store::attempt` writes several changes in one transaction. When it fails, or nothing is to be kept,
-the file, the memory and the next numbers are as they were.
+the file, the memory and the next numbers are as they were. Only an `offline.db` does not get its numbers
+back, since `queue.db` may have noted them by then (R20 in [`sync.md`](sync.md)).
 
 ## The file
 
@@ -86,6 +87,13 @@ format of this version, in one transaction and after a copy of the file:
 each one rests on. A row stays for good, so its key does. It has no words for a person. `Debug` of a
 row leaves the input out, since it is private.
 
+**`offline.db`** is in `src/offline.rs`. `Store::go_offline` copies the budget with what is in its log, and gives a
+`Store` for the copy that nobody waits for: it is not brought to the disk, since nothing is only in it. It asks
+for the room first. What is made in it gets numbers from ranges of its own. `src/numbers.rs` has these, and
+`Machine::given`, `give_to_a_file` and `queue_with` note in `queue.db` which ones each change had. When the
+main server has saved a change, `is_over` pairs them with the real ones, and `real` finds those. Before
+numbers are noted, `Store::given_until` says that they are given, so nothing else in the file gets them.
+
 ## The change log
 
 | Table | Holds |
@@ -102,7 +110,8 @@ another machine because it cannot be read.
 `src/whole.rs` has one application with everything that is kept of it, as another machine gets it.
 `whole_after` reads them a page at a time, and `Store::accept` writes the next one with the numbers, the
 stamp and the texts it has. It refuses a version that is not the next, a record that is not as the
-application found it, and a budget that does not add up. **What is in `Logged` belongs to the data
+application found it, and a budget that does not add up. `Store::accept_all` writes several in one
+transaction, each in a savepoint of its own, and stops before the first that does not fit. **What is in `Logged` belongs to the data
 format,** as every record does: see [the operations](commands.md#the-data-format).
 
 `src/sending.rs` makes the file that another machine gets, and `src/room.rs` asks whether the disk has

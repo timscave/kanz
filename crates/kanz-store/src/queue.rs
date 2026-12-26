@@ -7,12 +7,13 @@ use std::fmt;
 
 use kanz_core::{Assignment, Change, Date, Entity, Id, Month};
 use rusqlite::types::Type;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde_json::{Value, json};
 
 use crate::log::{number, read_version};
+use crate::numbers::{REAL_NUMBERS_END, pair, write_given, write_next};
 use crate::step::step;
-use crate::{Machine, Result, StoreError};
+use crate::{Given, Machine, Numbers, Result, StoreError};
 
 /// A record that a change touches, and how (R23).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +39,28 @@ impl Touch {
             assigned: assigned.map(|one| (one.category, one.month)),
             replaces,
         }
+    }
+
+    /// The same with the numbers that another file has for its records. `known` has them for the temporary
+    /// ones. Nothing for a record that is not there: nobody can have changed it.
+    pub fn in_another(self, known: impl Fn(Id) -> Option<Id>) -> Option<Self> {
+        let number = |id| match id > REAL_NUMBERS_END {
+            true => known(id),
+            false => Some(id),
+        };
+        let assigned = match self.assigned {
+            Some((category, month)) => Some((number(category)?, month)),
+            None => None,
+        };
+        let record = match assigned {
+            Some((category, month)) => Assignment::id(category, month),
+            None => number(self.record)?,
+        };
+        Some(Self {
+            record,
+            assigned,
+            ..self
+        })
     }
 
     fn write(self) -> Value {
@@ -283,34 +306,116 @@ pub struct Waiting {
     pub conflicts: u32,
 }
 
+/// Writes a new row at the end of the queue.
+fn insert(sql: &Connection, change: &Queued, state: RowState) -> Result<Id> {
+    sql.prepare_cached(
+        "INSERT INTO queue (position, key, format, operation, input, request, reason, made_at,
+             made_on, door, connection_id, based_on, did, effect, touches, state)
+         VALUES ((SELECT coalesce(max(position), 0) + 1 FROM queue), ?1, ?2, ?3, ?4, ?5, ?6,
+             ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+    )?
+    .execute(params![
+        change.key,
+        change.format,
+        change.operation,
+        change.input,
+        change.request,
+        change.reason,
+        change.made_at,
+        change.made_on.to_string(),
+        change.door,
+        change.connection,
+        number(change.did.based_on),
+        change.did.did,
+        change.did.effect,
+        write_touches(&change.did.touches),
+        state.word(),
+    ])?;
+    Ok(sql.last_insert_rowid())
+}
+
+/// Writes that the row of a change is over (R14).
+fn end(sql: &Connection, key: &str, version: u64, at: i64) -> Result<usize> {
+    let update = format!(
+        "UPDATE queue SET state = iif(state IN ('sent', 'saved'), 'saved', 'dropped'),
+             version = ?2, input = NULL, why = NULL, problem = NULL, waits_for = '[]', ended = ?3
+         WHERE {NOT_OVER}"
+    );
+    Ok(sql
+        .prepare_cached(&update)?
+        .execute(params![key, number(version), at])?)
+}
+
+/// The row of a key that is not over yet, or not with this version.
+const NOT_OVER: &str = "key = ?1 AND (version IS NULL OR version <> ?2)";
+
+/// A change that `kanz.db` has, and whose row does not say so yet.
+struct Over {
+    key: String,
+    version: u64,
+    at: i64,
+}
+
+/// What is so by now and is not in this file yet. Nobody waits for the disk because of it, and whoever asks
+/// this machine gets it as if it was written. Nothing is lost with it: each start looks for every row in
+/// `kanz.db` (R14), and the moment is only for the eye.
+#[derive(Default)]
+pub(crate) struct PutOff {
+    over: Vec<Over>,
+    /// The last moment when this machine had all that its main server has, and the join it was so for.
+    pub(crate) synced: Option<(String, i64)>,
+}
+
+impl PutOff {
+    fn is_nothing(&self) -> bool {
+        self.over.is_empty() && self.synced.is_none()
+    }
+
+    fn of(&self, key: &str) -> Option<&Over> {
+        self.over.iter().find(|one| one.key == key)
+    }
+
+    /// A row as it is by now.
+    fn as_it_is(&self, row: QueueRow) -> QueueRow {
+        match self.of(&row.key) {
+            Some(over) => QueueRow {
+                state: RowState::Saved,
+                version: Some(over.version),
+                input: None,
+                ..row
+            },
+            None => row,
+        }
+    }
+}
+
 impl Machine {
     /// Puts a change at the end of the queue, before a byte of it is sent (R12). Answers with its
     /// number.
     pub fn queue(&self, change: &Queued) -> Result<Id> {
+        let id = self.with(|sql| insert(sql, change, RowState::Queued))?;
+        step("the change is queued");
+        Ok(id)
+    }
+
+    /// The same for one that goes to the main server at once. It is `sent` from the start, so the disk is
+    /// waited for once, and is so before a byte of it goes (R12).
+    pub fn queue_as_sent(&self, change: &Queued) -> Result<Id> {
+        let id = self.with(|sql| insert(sql, change, RowState::Sent))?;
+        step("the change is marked as sent");
+        Ok(id)
+    }
+
+    /// The same for one that is about to be made on `offline.db`, with the numbers it gets there. Those
+    /// before `next` are given then. After a crash it has the same ones again (R20).
+    pub fn queue_with(&self, change: &Queued, given: &Given, next: Numbers) -> Result<Id> {
         let id = self.with(|sql| {
-            sql.prepare_cached(
-                "INSERT INTO queue (position, key, format, operation, input, request, reason, made_at,
-                     made_on, door, connection_id, based_on, did, effect, touches, state)
-                 VALUES ((SELECT coalesce(max(position), 0) + 1 FROM queue), ?1, ?2, ?3, ?4, ?5, ?6,
-                     ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'queued')",
-            )?
-            .execute(params![
-                change.key,
-                change.format,
-                change.operation,
-                change.input,
-                change.request,
-                change.reason,
-                change.made_at,
-                change.made_on.to_string(),
-                change.door,
-                change.connection,
-                number(change.did.based_on),
-                change.did.did,
-                change.did.effect,
-                write_touches(&change.did.touches),
-            ])?;
-            Ok(sql.last_insert_rowid())
+            let all = sql.unchecked_transaction()?;
+            let id = insert(&all, change, RowState::Queued)?;
+            write_given(&all, &change.key, given)?;
+            write_next(&all, next)?;
+            all.commit()?;
+            Ok(id)
         })?;
         step("the change is queued");
         Ok(id)
@@ -326,22 +431,26 @@ impl Machine {
     }
 
     fn one_row(&self, rest: &str, params: &[&dyn rusqlite::ToSql]) -> Result<Option<QueueRow>> {
-        self.with(|sql| {
+        let row = self.with(|sql| {
             Ok(sql
                 .prepare_cached(&format!("{ROW} {rest}"))?
                 .query_row(params, read_row)
                 .optional()?)
-        })
+        })?;
+        Ok(row.map(|row| self.put_off.borrow().as_it_is(row)))
     }
 
     /// What still has to get to the main server, in its order.
     pub fn waiting(&self) -> Result<Vec<QueueRow>> {
-        self.with(|sql| {
+        let mut waiting = self.with(|sql| {
             Ok(sql
                 .prepare_cached(&format!("{ROW} {WAIT}"))?
                 .query_map([], read_row)?
-                .collect::<Result<_, _>>()?)
-        })
+                .collect::<Result<Vec<_>, _>>()?)
+        })?;
+        let put_off = self.put_off.borrow();
+        waiting.retain(|row| put_off.of(&row.key).is_none());
+        Ok(waiting)
     }
 
     /// Whether a change of this machine ever was in the queue.
@@ -350,13 +459,19 @@ impl Machine {
     }
 
     pub fn how_many_wait(&self) -> Result<Waiting> {
-        self.with(|sql| {
+        let waiting = self.with(|sql| {
             Ok(sql.prepare_cached(HOW_MANY)?.query_row([], |row| {
                 Ok(Waiting {
                     queued: row.get(0)?,
                     conflicts: row.get(1)?,
                 })
             })?)
+        })?;
+        // Each of these is `sent` in the file.
+        let over = u32::try_from(self.put_off.borrow().over.len()).unwrap_or(u32::MAX);
+        Ok(Waiting {
+            queued: waiting.queued.saturating_sub(over),
+            ..waiting
         })
     }
 
@@ -382,31 +497,77 @@ impl Machine {
     }
 
     /// `kanz.db` has a change, so its row is over, whatever it was (R14). One that another machine sent
-    /// is not this machine's own. The input is in `kanz.db` now.
+    /// is not this machine's own. The input is in `kanz.db` now. The numbers that the change made here
+    /// stand for the ones it has there from now on (R21), which `budget` says.
     ///
     /// Answers whether there is such a row and something about it changed.
-    pub fn is_over(&self, key: &str, version: u64, at: i64) -> Result<bool> {
+    pub fn is_over(&self, budget: &Connection, key: &str, version: u64, at: i64) -> Result<bool> {
         let changed = self.with(|sql| {
-            let which = "key = ?1 AND (version IS NULL OR version <> ?2)";
             let found = params![key, number(version)];
             // Another program may hold up a write to this file, and most changes have no row.
-            let look = format!("SELECT 1 FROM queue WHERE {which}");
+            let look = format!("SELECT 1 FROM queue WHERE {NOT_OVER}");
             if !sql.prepare_cached(&look)?.exists(found)? {
-                return Ok(0);
+                return Ok(false);
             }
-            Ok(sql
-                .prepare_cached(&format!(
-                    "UPDATE queue SET state = iif(state IN ('sent', 'saved'), 'saved', 'dropped'),
-                         version = ?2, input = NULL, why = NULL, problem = NULL, waits_for = '[]',
-                         ended = ?3
-                     WHERE {which}"
-                ))?
-                .execute(params![key, number(version), at])?)
+            // It reads before it writes, and nobody may write in between.
+            let all = Transaction::new_unchecked(sql, TransactionBehavior::Immediate)?;
+            pair(&all, budget, key, version)?;
+            end(&all, key, version, at)?;
+            all.commit()?;
+            Ok(true)
         })?;
-        if changed > 0 {
+        self.put_off.borrow_mut().over.retain(|one| one.key != key);
+        if changed {
             step("the row is saved");
         }
-        Ok(changed > 0)
+        Ok(changed)
+    }
+
+    /// The same for a change whose caller waits for its answer: it is read from `kanz.db` (R15), so the row can
+    /// be written after it, with [`Self::catch_up`]. Until then everybody who asks here gets it as over.
+    ///
+    /// False, and nothing is done, when the row has to say so before anything else happens: one that was never
+    /// sent from here, and one with temporary numbers, which what comes after it may need (R21).
+    pub fn is_over_soon(&self, key: &str, version: u64, at: i64) -> Result<bool> {
+        let can_wait = self.with(|sql| {
+            let says = "SELECT 1 FROM queue WHERE key = ?1 AND state = 'sent' AND version IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM numbers WHERE key = ?1)";
+            Ok(sql.prepare_cached(says)?.exists([key])?)
+        })?;
+        let mut put_off = self.put_off.borrow_mut();
+        if can_wait && put_off.of(key).is_none() {
+            let key = key.to_owned();
+            put_off.over.push(Over { key, version, at });
+        }
+        Ok(can_wait)
+    }
+
+    /// Writes what was put off, all of it at once. When that fails it stays put off.
+    pub fn catch_up(&self) -> Result<()> {
+        if self.put_off.borrow().is_nothing() {
+            return Ok(());
+        }
+        let mut is_new = false;
+        self.with(|sql| {
+            let all = sql.unchecked_transaction()?;
+            let put_off = self.put_off.borrow();
+            for one in &put_off.over {
+                is_new |= end(&all, &one.key, one.version, one.at)? > 0;
+            }
+            if let Some((joined, at)) = &put_off.synced {
+                match self.set_synced_at(joined, *at) {
+                    // It follows nobody any more, or another one, and that was for the one before.
+                    Ok(()) | Err(StoreError::NotFollowed) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(all.commit()?)
+        })?;
+        self.put_off.take();
+        if is_new {
+            step("the row is saved");
+        }
+        Ok(())
     }
 
     /// The budget was already as a change would have left it (R27).
@@ -429,12 +590,19 @@ impl Machine {
         Ok(())
     }
 
-    /// Removes a new change that was refused while its caller waits: the only row that ever goes (R31).
+    /// Removes a new change that was refused while its caller waits: the only row that ever goes (R31). What its
+    /// numbers stood for goes with it. The next change with this key has others, and nobody who still has
+    /// one of these may get to what that one made.
     pub fn was_refused(&self, id: Id) -> Result<()> {
         self.with(|sql| {
-            sql.prepare_cached("DELETE FROM queue WHERE id = ?1")?
+            let both = sql.unchecked_transaction()?;
+            both.prepare_cached(
+                "DELETE FROM numbers WHERE key = (SELECT key FROM queue WHERE id = ?1)",
+            )?
+            .execute([id])?;
+            both.prepare_cached("DELETE FROM queue WHERE id = ?1")?
                 .execute([id])?;
-            Ok(())
+            Ok(both.commit()?)
         })
     }
 
@@ -471,12 +639,15 @@ impl Machine {
 
     /// The keys of every row that `kanz.db` may have by now: at a start each is looked for there (R14).
     pub fn keys_without_a_version(&self) -> Result<Vec<String>> {
-        self.with(|sql| {
+        let mut keys = self.with(|sql| {
             Ok(sql
                 .prepare(WITHOUT_A_VERSION)?
                 .query_map([], |row| row.get(0))?
-                .collect::<Result<_, _>>()?)
-        })
+                .collect::<Result<Vec<String>, _>>()?)
+        })?;
+        let put_off = self.put_off.borrow();
+        keys.retain(|key| put_off.of(key).is_none());
+        Ok(keys)
     }
 }
 

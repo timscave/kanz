@@ -3,9 +3,7 @@
 use crate::runs::{How, alone};
 use crate::steps::Waits::{Beside, ToTheEnd};
 use crate::steps::{Fate, Kind, Loss, MAIN, OTHER, Step, Way};
-use crate::world::{
-    LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER, LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ,
-};
+use crate::world::LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER;
 
 /// Goes through some steps and says what went wrong, with all that happened. Gives what happened.
 fn holds(steps: Vec<Step>) -> String {
@@ -294,9 +292,6 @@ fn a_retry_gets_its_answer_from_the_log_alone() {
 /// The budget is damaged while a change is on its way, for the second time that day.
 #[test]
 fn nobody_hears_that_a_change_could_not_be_done_when_it_was() {
-    if LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ {
-        return;
-    }
     holds(vec![
         loses(2, Loss::Gone),
         Step::Wait(12_000),

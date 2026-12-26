@@ -1577,6 +1577,10 @@ their queues.
   R24, R43 and R44. Most are broken from the outside, by the connection or by a trigger in `queue.db`. For
   R4 and R10 `kanz-store` has a switch that only a test can call. A release has none, and
   does not compile with one (`crates/kanz-api/tests/timing.rs`).
+- Two faults are known and left out by a switch in `world.rs`, each only where it can be the cause, with its
+  steps in `kept.rs`: `LEFT_OUT_A_RETRY_IN_THE_WORDS_OF_ITS_CALLER` until
+  [#199](https://github.com/timscave/kanz/issues/199), and `LEFT_OUT_AN_ANSWER_THAT_CANNOT_BE_READ` until
+  [#119](https://github.com/timscave/kanz/issues/119). Whoever closes one of them takes its switch away.
 - The runs count how often each row of the table was taken, and fail when the table says that it cannot
   happen. 10 000 runs have to come to every row. `moves.rs` names the rows that wait for an issue.
 

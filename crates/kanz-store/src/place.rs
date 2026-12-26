@@ -16,7 +16,7 @@ use rusqlite::hooks::Wal;
 use rusqlite::wal::CheckpointMode;
 
 use crate::machine::{beside, free_for_a_log, remove};
-use crate::schema::{on_the_disk, open_alone, put_the_log_in};
+use crate::schema::{on_the_disk, open_alone, open_to_compare, put_the_log_in};
 use crate::{Last, Result, StoreError, log};
 
 /// Which file is at a path, when it was last written, and how long it is.
@@ -60,18 +60,29 @@ pub(crate) fn still_in_use() -> StoreError {
     std::io::Error::new(ErrorKind::ResourceBusy, why).into()
 }
 
-/// Which budget a file has when it is read alone, without the log beside it.
+/// Which budget is in a file, and how far it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Alone {
+pub(crate) struct Says {
     pub(crate) identity: String,
     pub(crate) replaced: i64,
+    /// SQLite counts here how often the tables were changed. A backup of Kanz has another number.
+    pub(crate) schema: i64,
     /// Nothing for a budget that was not started.
     pub(crate) last: Option<Last>,
 }
 
-impl Alone {
-    pub(crate) fn of(path: &Path) -> Result<Self> {
-        let file = open_alone(path)?;
+impl Says {
+    /// Read alone, without the log beside it.
+    pub(crate) fn alone(path: &Path) -> Result<Self> {
+        Self::of(&open_alone(path)?)
+    }
+
+    /// Together with the log, as SQLite reads it.
+    fn with_the_log(path: &Path) -> Result<Self> {
+        Self::of(&open_to_compare(path)?)
+    }
+
+    fn of(file: &Connection) -> Result<Self> {
         let (identity, replaced) =
             file.query_row("SELECT identity, replaced FROM budget", [], |row| {
                 Ok((row.get(0)?, row.get(1)?))
@@ -79,8 +90,20 @@ impl Alone {
         Ok(Self {
             identity,
             replaced,
-            last: log::last(&file)?,
+            schema: file.pragma_query_value(None, "schema_version", |row| row.get(0))?,
+            last: log::last(file)?,
         })
+    }
+
+    pub(crate) fn version(&self) -> u64 {
+        self.last.as_ref().map_or(0, |last| last.version)
+    }
+
+    /// Whether it can be what another one becomes, with more of the log in it.
+    fn goes_on_from(&self, other: &Self) -> bool {
+        let is_the_same = |one: &Self| (one.identity.clone(), one.replaced, one.schema);
+        is_the_same(self) == is_the_same(other)
+            && (self.version() > other.version() || self.last == other.last)
     }
 }
 
@@ -246,7 +269,7 @@ pub struct Place {
 struct Left {
     file: Option<Written>,
     /// Which budget is in the file since the log was put into it last. Nothing when that cannot be told.
-    alone: Option<Alone>,
+    alone: Option<Says>,
     /// The log has a commit that is not in the file.
     is_ahead: bool,
     /// Which file the log is. SQLite goes on with that one, whatever has its name by now.
@@ -300,11 +323,13 @@ impl Place {
             after.has_written(pages);
             if pages >= LONG {
                 // While somebody reads, a part of it stays. The next commit tries again.
-                let _ = after.puts_in(|| {
+                let is_all = |put: &rusqlite::Result<bool>| matches!(put, Ok(true));
+                let put = || {
                     let (pages, put_in) = log.checkpoint_v2(CheckpointMode::PASSIVE)?;
-                    after.left().is_ahead = pages != put_in;
-                    Ok::<_, rusqlite::Error>(())
-                });
+                    Ok(pages == put_in)
+                };
+                let put_in = after.puts_in(put, is_all);
+                after.left().is_ahead = !put_in.as_ref().is_some_and(is_all);
             }
             Ok(())
         }))?;
@@ -343,28 +368,55 @@ impl Place {
         self.found(&self.left())
     }
 
-    /// Puts the log into the file, unless that is not as it was left. This is all that writes to it.
-    pub(crate) fn puts_in<T>(&self, put: impl FnOnce() -> T) -> Option<T> {
-        {
+    /// Puts the log into the file, unless that is not as it was left. This is all that writes to it. `is_all`
+    /// says whether nothing of the log is left to put in after that.
+    ///
+    /// **How the file is then is noted only when it has what was put in.** Somebody may write over it before it
+    /// is looked at. Taken for the own work, that file would lose what was saved: SQLite begins the log again
+    /// after that. With the note from before, the next look finds that it was written, and it is compared.
+    pub(crate) fn puts_in<T>(
+        &self,
+        put: impl FnOnce() -> T,
+        is_all: impl FnOnce(&T) -> bool,
+    ) -> Option<T> {
+        // What it has to have. Read first, and looked at once more right before anything is written.
+        let whole = Says::with_the_log(&self.path);
+        let alone_before = Says::alone(&self.path).ok();
+        let before = {
             let mut left = self.left();
             if self.found(&left) != Found::AsLeft {
                 return None;
             }
             left.is_put_in = true;
+            left.alone.clone()
         }
+        .or(alone_before);
         let done = put();
+        let is_all = is_all(&done);
         let now = written(&self.path);
-        let alone = Alone::of(&self.path);
+        let alone = Says::alone(&self.path);
+        let is_steady = matches!((&now, written(&self.path)), (Ok(now), Ok(then)) if *now == then);
+        let is_own = match (&whole, &alone) {
+            (Ok(whole), Ok(alone)) if is_all => alone == whole,
+            // Somebody reads, and a part of the log stays. Each page is as it was or a later one.
+            (Ok(whole), Ok(alone)) => {
+                whole.goes_on_from(alone)
+                    && before
+                        .as_ref()
+                        .is_some_and(|before| alone.goes_on_from(before))
+            }
+            // With only some of the pages in it, it may add up to nothing by itself.
+            (Ok(_), Err(error)) => error.is_damage() && !is_all,
+            (Err(_), _) => false,
+        };
         let mut left = self.left();
         left.is_put_in = false;
-        // When the disk does not answer now, the file is taken for written by somebody else from the next look
-        // on. Then what is in it says whose it is, and it is opened again.
-        if let Ok(Some(now)) = now
+        if let (Ok(Some(now)), true) = (now, is_steady && is_own)
             && left.file.is_some_and(|before| before.file == now.file)
         {
             left.file = Some(now);
+            left.alone = alone.ok().or(before);
         }
-        left.alone = alone.ok();
         Some(done)
     }
 
@@ -373,14 +425,17 @@ impl Place {
     pub(crate) fn puts_in_what_waits(&self, connection: &Connection) {
         if self.left().is_ahead {
             // What stays in the log is put in later. Nothing is lost when the disk is full.
-            let put_in = self.puts_in(|| put_the_log_in(connection));
-            self.left().is_ahead = !matches!(put_in, Some(Ok(true)));
+            let is_all = |put_in: &Result<bool>| matches!(put_in, Ok(true));
+            let put_in = self.puts_in(|| put_the_log_in(connection), is_all);
+            self.left().is_ahead = !put_in.as_ref().is_some_and(is_all);
         }
     }
 
-    /// Whether this is what was put into the file here last.
-    pub(crate) fn has_left(&self, alone: &Alone) -> bool {
-        self.left().alone.as_ref() == Some(alone)
+    /// Whether this is older than what was put into the file here last, or of another budget. False when that
+    /// cannot be told: then the file and the log together say what it is.
+    pub(crate) fn is_before_what_was_left(&self, alone: &Says) -> bool {
+        let left = self.left();
+        (left.alone.as_ref()).is_some_and(|left| !alone.goes_on_from(left))
     }
 
     /// How often the file was written by somebody else, had the same budget and was opened again. What is
@@ -397,7 +452,7 @@ impl Place {
         open: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         let before = self.left().file.replace(now);
-        let opened = self.puts_in(open).unwrap_or_else(|| Err(still_in_use()));
+        let opened = (self.puts_in(open, Result::is_ok)).unwrap_or_else(|| Err(still_in_use()));
         if opened.is_ok() {
             self.has_its_log();
             self.touches.fetch_add(1, Ordering::Release);
@@ -425,6 +480,10 @@ impl Place {
     /// Where SQLite keeps the log.
     pub(crate) fn log(&self) -> PathBuf {
         beside(&self.real, "-wal")
+    }
+
+    pub(crate) fn has_an_empty_log(&self) -> bool {
+        written(&self.log()).is_ok_and(|log| log.is_none_or(|log| log.length == 0))
     }
 
     /// Whose log is beside the file now.
@@ -609,7 +668,7 @@ mod tests {
     use rusqlite::Connection;
 
     use super::*;
-    use crate::{Store, copy_file, open_reader, schema};
+    use crate::{Act, Area, Entry, Store, copy_file, open_reader, schema};
 
     fn reads(path: &Path) -> Connection {
         let reader = open_reader(path).unwrap();
@@ -689,6 +748,47 @@ mod tests {
         }
     }
 
+    /// Somebody copies an older file there once the log was put in, and before Kanz has noted how the file is. That
+    /// one is not taken for the own work: what was saved would be gone. Once by hand, and once in the hook of the
+    /// log, where nobody else knows the version.
+    #[test]
+    fn an_older_file_that_comes_right_after_the_log_is_not_noted_as_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("kanz.db");
+        let mut store = Store::open(&path).unwrap();
+        let older = fs::read(&path).unwrap();
+        let saves = |store: &mut Store| {
+            let entry = Entry {
+                operation: "test".into(),
+                area: Area::Budget,
+                did: "Nothing".into(),
+                reason: None,
+                automatic: false,
+                door: "app".into(),
+            };
+            let saved = store.commit(&entry, &Act::default(), Vec::new(), None);
+            saved.unwrap().version
+        };
+        let saved = saves(&mut store);
+        let put_in = store.place().puts_in(
+            || {
+                assert!(put_the_log_in(&store.connection).unwrap());
+                fs::write(&path, &older).unwrap();
+            },
+            |()| true,
+        );
+        assert_eq!(put_in, Some(()));
+        assert_eq!(store.place().look(), Found::Written);
+        // What is not there any more is told, and the log that has it is kept.
+        let log = store.leave("today").unwrap().unwrap().log.unwrap();
+        drop(store);
+        assert!(fs::read(&path).unwrap() == older);
+        let whole = folder.path().join("whole.db");
+        fs::copy(&path, &whole).unwrap();
+        fs::copy(log, beside(&whole, "-wal")).unwrap();
+        assert_eq!(Store::open(&whole).unwrap().budget().version, saved);
+    }
+
     /// The disk does not answer right after the log was put into the file, so nobody knows how the file was
     /// left. That is no other file: it has the budget, and is opened again.
     #[test]
@@ -702,10 +802,13 @@ mod tests {
             fs::set_permissions(folder.path(), mode).unwrap();
             written(&path).is_ok()
         };
-        let answered = store.place().puts_in(|| {
-            schema::move_the_log(&store.connection).unwrap();
-            answers(0)
-        });
+        let answered = store.place().puts_in(
+            || {
+                schema::move_the_log(&store.connection).unwrap();
+                answers(0)
+            },
+            |_| true,
+        );
         assert!(answers(0o700));
         if answered == Some(true) {
             eprintln!("This user reads everything, so this cannot be tried here.");

@@ -755,7 +755,7 @@ fn copies(from: &Path, to: &Path) {
 /// Somebody wants the budget as it was then. The log here has what an older file lacks, so the two together
 /// can be the very budget that is open. The older one is known all the same once the last changes were put
 /// into the file, which happens every 2 seconds. Before that nothing can tell it from the file when it has
-/// the very same bytes.
+/// the very same bytes, or from one that another program put a part of the log into.
 #[test]
 fn an_older_file_is_another_one() {
     let older: [(&str, Did, bool); 6] = [
@@ -792,7 +792,7 @@ fn an_older_file_is_another_one() {
                 let count: i64 = there.query_row(count, [], |row| row.get(0)).unwrap();
                 assert_eq!(count, 3);
             },
-            false,
+            true,
         ),
         ("a backup of Kanz", |open| packed(open), false),
         (
@@ -804,7 +804,7 @@ fn an_older_file_is_another_one() {
             false,
         ),
     ];
-    for (what, makes, has_the_same_bytes) in older {
+    for (what, makes, is_known_later) in older {
         for is_put_in in [true, false] {
             let what = format!("{what}, {is_put_in}");
             let mut open = Open::new();
@@ -817,7 +817,7 @@ fn an_older_file_is_another_one() {
             copied(&open);
             let (path, there) = (open.path(), fs::read(open.path()).unwrap());
             let left = open.store.leave("today").unwrap();
-            if has_the_same_bytes && !is_put_in {
+            if is_known_later && !is_put_in {
                 assert_eq!(left, None, "{what}");
                 add(&mut open.store).unwrap();
                 drop(open.store);
@@ -915,6 +915,101 @@ fn a_file_that_was_written_over_before_it_went_is_not_kept_as_the_budget() {
     }
 }
 
+/// Another program puts a part of the log into the file while a third one reads what was there before. The file is
+/// between the two versions then, and it is no older one. What was saved stays, now and at the next start.
+#[test]
+fn a_part_of_the_log_that_another_program_put_in_is_no_older_file() {
+    for from_the_end in [0, 1, 3] {
+        let mut open = Open::new();
+        open.store.puts_the_log_in();
+        let path = open.path();
+        // Each on a page of its own, so that the version is on one that is not changed again.
+        for _ in 0..40 {
+            add(&mut open.store).unwrap();
+        }
+        let reads = reads(&path);
+        for _ in 0..from_the_end {
+            open.store.set_replaced(0).unwrap();
+        }
+        let other = Connection::open(&path).unwrap();
+        let puts_in = "PRAGMA wal_checkpoint(PASSIVE)";
+        other.query_row(puts_in, [], |_| Ok(())).unwrap();
+        assert_eq!(open.store.place().look(), Found::Written);
+        // It cannot be opened again while somebody reads. Nothing is taken away for that.
+        let _ = open.store.leave("today");
+        assert_eq!(open.in_backups(), Vec::<PathBuf>::new(), "{from_the_end}");
+        drop((reads, other));
+        assert_eq!(open.store.leave("today").unwrap(), None, "{from_the_end}");
+        assert_eq!(add(&mut open.store).unwrap(), 44);
+        drop(open.store);
+        assert_eq!(version(&path), 44, "{from_the_end}");
+    }
+}
+
+/// A file that has more than what Kanz put into it, and less than all of the budget. Only the comparison can tell what
+/// that is.
+#[test]
+fn a_file_between_the_two_versions_is_no_older_one() {
+    let mut open = Open::new();
+    open.store.puts_the_log_in();
+    let path = open.path();
+    add(&mut open.store).unwrap();
+    // As it is after a part of the log: with the pages of the fourth change, and the log has the fifth.
+    let own = open.folder.path().join("own.db");
+    for end in ["", "-wal"] {
+        copies(
+            &PathBuf::from(format!("{}{end}", path.display())),
+            &PathBuf::from(format!("{}{end}", own.display())),
+        );
+    }
+    Connection::open(&own)
+        .unwrap()
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        .unwrap();
+    add(&mut open.store).unwrap();
+    copies(&own, &path);
+    assert_eq!(open.store.leave("today").unwrap(), None);
+    assert_eq!(open.in_backups(), Vec::<PathBuf>::new());
+    drop(open.store);
+    assert_eq!(version(&path), 5);
+}
+
+/// A program puts the log in three times a second and writes nothing of its own. Kanz waits for a moment each time and
+/// saves nothing meanwhile. So there is nothing to put in, and it goes on.
+#[test]
+fn a_program_that_puts_the_log_in_again_and_again_stops_nobody() {
+    let mut open = Open::new();
+    let path = open.path();
+    let is_over = Arc::new(AtomicBool::new(false));
+    let puts_in = thread::spawn({
+        let (path, is_over) = (path.clone(), Arc::clone(&is_over));
+        move || {
+            let other = Connection::open(path).unwrap();
+            while !is_over.load(Ordering::Relaxed) {
+                let _ = other.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+                thread::sleep(Duration::from_millis(330));
+            }
+        }
+    });
+    let mut saved = 3;
+    for _ in 0..25 {
+        // It may be met in the very middle, and is asked again.
+        if open.store.leave("today").is_ok_and(|left| left.is_none())
+            && add(&mut open.store).is_ok()
+        {
+            saved += 1;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    is_over.store(true, Ordering::Relaxed);
+    puts_in.join().unwrap();
+    assert!(saved > 8, "{saved}");
+    assert_eq!(open.store.leave("today").unwrap(), None);
+    assert_eq!(open.in_backups(), Vec::<PathBuf>::new());
+    drop(open.store);
+    assert_eq!(version(&path), saved);
+}
+
 /// Nothing was saved since it was made, so it has all of the budget. Kanz cannot go on with a file that says
 /// that it has no log, and the next start can.
 #[test]
@@ -948,6 +1043,8 @@ fn a_file_with_all_changes_is_the_same_budget() {
             other.query_row(puts_in, [], |_| Ok(())).unwrap();
         }),
         ("a part of it", |open| {
+            fill(&open.store, 10).unwrap();
+            open.store.puts_the_log_in();
             fill(&open.store, 10).unwrap();
             let reads = reads(&open.path());
             add(&mut open.store).unwrap();

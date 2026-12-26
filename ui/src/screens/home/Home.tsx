@@ -31,8 +31,9 @@ function Today({ view }: { readonly view: Overview }) {
   const conflicts = useConflicts();
   const { list, problem, wasSettledHere } = conflicts;
   const things = thingsOf(to_do, list ?? []);
-  // They are the first ones, so what opens by itself waits for them.
-  const isWhole = list !== undefined || problem !== undefined || toDo <= to_do.count;
+  // They are the first ones, so what opens by itself waits for them. Every server has the list, also a
+  // main server that says nothing of how it syncs.
+  const isWhole = list !== undefined || problem !== undefined;
   const { chosen, leave } = useChosen(
     isWhole ? things : undefined,
     (thing) => thing.kind === "conflict" && !wasSettledHere(thing.conflict.conflict),

@@ -11,7 +11,7 @@ use kanz_store::{Did, Made, QueueRow, Queued, RowState, Store, StoreError, Touch
 use serde_json::{Value, json};
 
 use crate::commands::{
-    Before, Caller, Role, Who, Worked, Write, first_answer, held, kept, request, to_value,
+    Before, Caller, Role, Wanted, Who, Worked, Write, first_answer, held, kept, to_value,
 };
 use crate::registry::operation;
 use crate::{
@@ -196,8 +196,8 @@ impl Commands {
         let envelope = Envelope::take(&mut input)?;
         if envelope.key().is_some() {
             let store = self.store_for(asked.caller.who)?;
-            let request = request(asked.operation.name(), &input);
-            if let Some(before) = self.before(&store, &envelope, &request, false)? {
+            let wanted = Wanted::new(asked.operation, &input);
+            if let Some(before) = self.before(&store, &envelope, &wanted, false)? {
                 return Ok(Some(before.into()));
             }
         }
@@ -217,9 +217,9 @@ impl Commands {
         let mut input = asked.input.clone();
         let envelope = Envelope::take(&mut input)?;
         made::may_tell(&envelope, asked.caller.who)?;
-        let request = request(asked.operation.name(), &input);
+        let wanted = Wanted::new(asked.operation, &input);
         let store = self.store_for(asked.caller.who)?;
-        if let Some(before) = self.before(&store, &envelope, &request, true)? {
+        if let Some(before) = self.before(&store, &envelope, &wanted, true)? {
             return Ok(Some(before.into()));
         }
         if asked.caller.who.is_a_device() {
@@ -234,7 +234,7 @@ impl Commands {
         let key = self.key_of(&envelope);
         let write = Write {
             operation: asked.operation,
-            request,
+            request: wanted.request,
             key,
             envelope,
             caller: asked.caller,
@@ -748,7 +748,7 @@ impl Commands {
         let main = self.path().with_file_name(kanz_store::BUDGET_FILE);
         if main != self.path() && main.exists() {
             let sql = kanz_store::open_reader(&main).map_err(problem)?;
-            let answer = first_answer(&sql, &row.key, None, patch)?;
+            let answer = first_answer(&sql, &row.key, patch)?;
             if let Some(value) = answer {
                 return Ok(Some(Kept {
                     value,
@@ -756,7 +756,7 @@ impl Commands {
                 }));
             }
         }
-        let answer = first_answer(store.connection(), &row.key, None, patch)?;
+        let answer = first_answer(store.connection(), &row.key, patch)?;
         Ok(answer.map(|value| Kept {
             value,
             of_this_file: true,

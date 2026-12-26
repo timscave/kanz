@@ -805,6 +805,7 @@ finds what only it has.
   | `queued` or `sent`, and the copy reaches the main server or tries to | It waits until the queue is sent, and gets what the row is then |
   | `queued` or `sent`, without a connection | The first answer, with `queued` |
   | A row with a `version`, or in `kanz.db` alone | The first answer, with the numbers of the main server |
+  | In `kanz.db` alone, and it cannot be told to be the same | `key_reused`, with what was done with this key. `next` says that it is done if that was meant, so nobody does it again |
   | A row with a `version` that `kanz.db` has not reached, as when somebody put an older file there | It waits for the log like one that is `sent`. Without a connection the answer is the first one, with `queued` |
   | A row with a `version`, and a copy that has everything has not got the change | A backup that was restored took it away, or a join with `replace` did. It is refused with "The budget that is here now does not have it", and `next` says to make it again with another key |
   | `saved` without a version | `nothing_to_do` |
@@ -815,9 +816,13 @@ finds what only it has.
   all who wait with the same key get what it gets, at the same time. And before anybody is refused, the key
   is looked for once more: nobody is told that nothing was changed when the change is in the queue.
 
-  The same key with another `request` is `key_reused`, as ever. A key from before `0004` has no name
-  and is looked for as it was given. A change that a restored backup took away is in no `kanz.db`:
-  when it was made on the main server it is a new one when it is sent again.
+  The same key with another `request` is `key_reused`, as ever. The queue has the words of the caller. The
+  log has those of the main server, where nothing is left to look up (R18). So when only the log has the
+  key, the words of the caller are made exact on the budget of now, and compared with it. A name that means
+  something else by now cannot be told to be the same.
+
+  A key from before `0004` has no name and is looked for as it was given. A change that a restored backup
+  took away is in no `kanz.db`: when it was made on the main server it is a new one when it is sent again.
 - **R14. The log wins.** When `kanz.db` has the key of a row, the row is over, whatever its state,
   and gets the version. One that is `sent` becomes `saved`. Any other one becomes `dropped`, since
   another machine sent that change. What waited for it alone is queued again, at the end of the

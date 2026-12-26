@@ -147,6 +147,7 @@ Somebody can put another file in the place of `kanz.db` while it is open, or rem
   looking and planning is in it. A write goes through `saves`, in one transaction. That runs again only when
   all of it went back and the file was touched. Whatever a look says after the commit decides only what the
   caller is told and what comes next. The same goes for a row that is put into `queue.db`.
+- **Nobody waits for ever for a file that is touched again and again.** After five tries the answer is `busy`.
 - **A read waits for a write at most a second.** The version in the file and the one in memory differ while
   a write is between the two. When they still differ with no write under way, another program wrote there,
   and that is refused as well. So no read waits for ever, whatever the file says.

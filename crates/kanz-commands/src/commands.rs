@@ -423,6 +423,7 @@ impl Commands {
         opened.read_machine()?;
         if opened.has_a_budget() {
             opened.look_for_the_queue(&held(&opened.store))?;
+            opened.keeps_a_log_from_before();
         }
         Ok(opened)
     }

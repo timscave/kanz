@@ -641,6 +641,39 @@ fn the_log_beside_an_empty_file_is_kept() {
     );
 }
 
+/// Kanz is killed while it compares the file. When SQLite had just removed the log beside an empty one, the
+/// second name is all that is left of it, and somebody goes on putting another file there.
+#[test]
+fn a_log_that_has_only_its_second_name_is_kept_by_the_next_start() {
+    for is_gone in [true, false] {
+        let open = Open::new();
+        let killed = open.folder.path().join("killed/kanz.db");
+        fs::create_dir(killed.parent().unwrap()).unwrap();
+        let [from, log] = [&open.path(), &killed].map(|path| path.with_file_name("kanz.db-wal"));
+        let second = killed.with_file_name("kanz.db-wal.held-1");
+        fs::copy(open.path(), &killed).unwrap();
+        fs::copy(&from, &log).unwrap();
+        fs::hard_link(&log, &second).unwrap();
+        if is_gone {
+            fs::remove_file(&log).unwrap();
+            fs::copy(open.other(), &killed).unwrap();
+        }
+        let after = Store::open(&killed).unwrap();
+        assert_eq!(after.budget().version, if is_gone { 1 } else { 3 });
+        let kept = after.place().keeps_a_log_from_before("today").unwrap();
+        assert!(!second.exists());
+        assert_eq!(kept.is_some(), is_gone, "{kept:?}");
+        if let Some(kept) = kept {
+            assert_eq!(kept.parent(), Some(&*killed.with_file_name("backups")));
+            assert!(fs::read(kept).unwrap() == fs::read(from).unwrap());
+        }
+        assert_eq!(
+            after.place().keeps_a_log_from_before("today").unwrap(),
+            None
+        );
+    }
+}
+
 /// Somebody touched the file, or wrote the same budget into it, which may have other pages. A start would
 /// open just that, and so it is opened again. Part of the budget may be in the log.
 #[test]

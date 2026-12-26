@@ -2,6 +2,7 @@
 //! `docs/architecture/sync.md`). A copy gets its budget again when it is not. A main server has nobody
 //! to get it from: it stops, and says so.
 
+use std::path::Path;
 use std::sync::{MutexGuard, PoisonError};
 
 use kanz_ops::{Code, Problem};
@@ -20,6 +21,18 @@ pub(crate) enum Known {
     Whole,
     /// It is damaged or gone. Nothing repairs it but another file in its place.
     Damaged,
+}
+
+/// How often something is done again for a file that is touched once more each time. Nobody waits for ever.
+const TRIES: usize = 5;
+
+/// Nothing was done, or all of it went back.
+fn is_never_at_rest() -> Problem {
+    Problem::new(
+        Code::Busy,
+        "Another program writes to kanz.db again and again, so this was not done.",
+    )
+    .next("Find out which program that is, such as one that syncs files, and try again.")
 }
 
 /// In a sentence.
@@ -60,13 +73,15 @@ fn is_another(found: Found, kept: &str) -> Problem {
 /// Nobody knows yet whether the file has another budget, or the log could not be moved away from it. So
 /// nothing is given up, and it is looked at again.
 fn is_not_known(error: &StoreError) -> Problem {
-    let happened = happened(Found::Written);
     Problem::new(
         Code::NoBudget,
-        format!("{happened} Kanz cannot go on, and cannot let go of the file yet: {error}."),
+        format!(
+            "Something else than Kanz wrote kanz.db while Kanz was running. Kanz cannot go on, and cannot \
+             let go of the file yet: {error}."
+        ),
     )
     .next(
-        "It is tried again every few seconds. If this stays, see whether another program still writes to \
+        "It is tried again every few seconds. If this stays, see whether another program still uses \
          kanz.db, whether the disk can be read, and whether there is room in backups/. Until then \
          kanz.db-wal may have changes that are in no other file. Do not delete it.",
     )
@@ -101,17 +116,36 @@ fn kept(left: Result<&Kept, &StoreError>) -> String {
             whole.display()
         );
     }
+    if whole.is_none() {
+        says += " The budget that was open was written over, and could not be kept. Look for its latest backup \
+                 in backups/.";
+    }
     if let Some(log) = log {
-        says += &format!(
-            " The last changes from before that are kept in {}, and may be in no other file. Do not delete \
-             it before you know that nothing is missing.",
-            log.display()
-        );
+        says += &last_changes(log);
     }
     says
 }
 
+fn last_changes(log: &Path) -> String {
+    format!(
+        " The last changes from before that are kept in {}, and may be in no other file. Do not delete it \
+         before you know that nothing is missing.",
+        log.display()
+    )
+}
+
 impl Commands {
+    /// Kanz may have been ended while it compared the file, right when the log had lost its name. The start
+    /// after that finds it, and says so.
+    pub(crate) fn keeps_a_log_from_before(&self) {
+        let when = self.clock().now().name();
+        // What cannot be kept now is found by the next start.
+        if let Ok(Some(log)) = self.place.keeps_a_log_from_before(&when) {
+            let happened = "Kanz was ended while something else than Kanz wrote kanz.db.";
+            let _ = self.log_admin(Who::Owner, &format!("{happened}{}", last_changes(&log)));
+        }
+    }
+
     /// Refuses what needs the budget while it is not here: on a copy that waits for it, and when
     /// another file is in its place. **Whatever reads the file or writes to it asks this first**, and
     /// asks again before it says what it read.
@@ -140,7 +174,7 @@ impl Commands {
         &self,
         read: impl Fn() -> Result<T, Problem>,
     ) -> Result<T, Problem> {
-        loop {
+        for _ in 0..TRIES {
             self.needs_a_budget()?;
             let touches = self.place.touches();
             let read = read();
@@ -149,6 +183,7 @@ impl Commands {
                 return read;
             }
         }
+        Err(is_never_at_rest())
     }
 
     /// Does something with the store and looks at the file, and does it again when that was touched meanwhile.
@@ -159,6 +194,7 @@ impl Commands {
         mut run: impl FnMut(&mut Store) -> T,
         may_repeat: impl Fn(&T) -> bool,
     ) -> (T, Result<(), Problem>) {
+        let mut tries = 1;
         loop {
             let touches = self.place.touches();
             let did = run(store);
@@ -166,6 +202,10 @@ impl Commands {
             if there.is_err() || self.place.touches() == touches || !may_repeat(&did) {
                 return (did, there);
             }
+            if tries == TRIES {
+                return (did, Err(is_never_at_rest()));
+            }
+            tries += 1;
         }
     }
 
@@ -360,7 +400,6 @@ impl Commands {
 mod tests {
     use std::cell::Cell;
     use std::fs;
-    use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::thread;
     use std::time::{Duration, SystemTime};
@@ -430,6 +469,28 @@ mod tests {
                 assert_eq!(done.is_err(), fails && !is_touched);
                 commands.needs_a_budget().unwrap();
             }
+        }
+    }
+
+    /// Each time there is a moment of rest, and it is touched again before the answer is there.
+    #[test]
+    fn nobody_waits_for_ever_while_it_is_touched_again_and_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let commands = sample::seed(&folder.path().join("kanz.db"), TimeZone::UTC).unwrap();
+        let path = commands.path();
+        let times = Cell::new(0);
+        let touches = || {
+            times.set(times.get() + 1);
+            fs::write(path, fs::read(path).unwrap()).unwrap();
+            Ok(())
+        };
+        let read = || commands.reading(|_| touches());
+        let ask = || commands.steadily(&mut held(&commands.store), |_| touches());
+        for does in [&read as &dyn Fn() -> Result<(), Problem>, &ask] {
+            times.set(0);
+            assert_eq!(does().unwrap_err().code, Code::Busy);
+            assert_eq!(times.get(), TRIES);
+            commands.needs_a_budget().unwrap();
         }
     }
 

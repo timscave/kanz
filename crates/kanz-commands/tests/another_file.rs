@@ -196,6 +196,13 @@ fn is_refused(why: &Problem, way: Way) {
     assert!(why.message.starts_with(says), "{way:?}: {why:?}");
     let next = why.next.as_deref().unwrap();
     assert!(next.contains("`kanz backups restore`"), "{way:?}: {next}");
+    // What is lost is said, and where the rest of it may be.
+    assert_eq!(is_lost(why), way == Way::Copied, "{way:?}: {next}");
+}
+
+fn is_lost(why: &Problem) -> bool {
+    let says = "The budget that was open was written over, and could not be kept. Look for its latest backup";
+    why.next.as_deref().is_some_and(|next| next.contains(says))
 }
 
 /// The worst that can happen: a change that is answered as saved, and is in a file that nobody finds
@@ -664,9 +671,11 @@ fn a_change_of_another_program_is_no_reason_to_wait() {
     let read = answered(&machine.commands, |here| {
         here.call("get_overview", json!({}), Caller::OWNER)
     });
-    is_refused(&read.unwrap_err(), Way::Copied);
     let written = answered(&machine.commands, |here| buy(here, "Meanwhile"));
-    is_refused(&written.unwrap_err(), Way::Copied);
+    for refused in [read.unwrap_err(), written.unwrap_err()] {
+        assert_eq!(refused.code, Code::NoBudget, "{refused:?}");
+        assert!(!is_lost(&refused), "it is all there: {refused:?}");
+    }
     let after = files(machine.data());
     for name in ["kanz.db", "kanz.db-wal"] {
         assert!(before[name] == after[name], "{name}");
@@ -775,6 +784,26 @@ fn it_never_becomes_the_backup_of_the_day() {
         let mut others = names.filter(|path| !path.to_str().unwrap().contains("/replaced-"));
         assert_eq!(others.next(), None, "{way:?}");
     }
+}
+
+/// Kanz was killed while it compared the file, and the log has only its second name. The next start says where
+/// it is.
+#[test]
+fn a_log_from_before_a_crash_is_told() {
+    let machine = Machine::new();
+    let path = machine.path().to_owned();
+    let _folder = machine.close();
+    fs::write(path.with_file_name("kanz.db-wal.held-1"), "The log").unwrap();
+    let told = told(&open(&path));
+    let kept = path
+        .with_file_name("backups")
+        .join("replaced-2026-12-15-1797325920.db-wal");
+    assert_eq!(fs::read(&kept).unwrap(), b"The log");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains(&format!("are kept in {}", kept.display())),
+        "{told:?}"
+    );
 }
 
 /// There is no room for it. It stays open, and is kept once there is some.

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use rusqlite::Connection;
 use rusqlite::hooks::Wal;
 
-use crate::machine::{beside, remove};
+use crate::machine::{beside, free_for_a_log, remove};
 use crate::schema::on_the_disk;
 use crate::{Result, StoreError};
 
@@ -443,13 +443,33 @@ impl Place {
         }
     }
 
+    /// Finds a log that has only its second name from [`Self::holds_the_log`], since Kanz was ended in the middle
+    /// of that. It may have changes that are nowhere else, so it goes to `backups/`. Whoever asks tells of it.
+    pub fn keeps_a_log_from_before(&self, when: &str) -> Result<Option<PathBuf>> {
+        let own = written(&self.log())?.map(|log| log.file);
+        let mut kept = None;
+        for second in second_names(&self.log()) {
+            let Some(found) = written(&second)? else {
+                break;
+            };
+            // It is the log that is there, or was, and all of it is in the file by now.
+            if found.length == 0 || own == Some(found.file) {
+                remove(&second)?;
+            } else {
+                let to = free_for_a_log(&self.path, when);
+                moves(&second, &to)?;
+                kept = Some(to);
+            }
+        }
+        Ok(kept)
+    }
+
     /// Runs something that opens the file, and the log is there afterwards whatever happens. SQLite removes
     /// the log beside an empty file as soon as somebody reads that, and `cp` makes a file empty first.
     pub(crate) fn holds_the_log<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
         let log = self.log();
         // One that is there already is what a crash left in the middle of this.
-        let names = (1..).map(|number| beside(&log, &format!(".held-{number}")));
-        let mut free = names.filter(|name| !name.exists());
+        let mut free = second_names(&log).filter(|name| !name.exists());
         let second = free.next().unwrap_or_else(|| beside(&log, ".held"));
         let held = match fs::hard_link(&log, &second) {
             Err(error) if error.kind() == ErrorKind::NotFound => return run(),
@@ -496,17 +516,7 @@ impl Place {
 
     fn moves_the_log(&self, to: &Path) -> Result<()> {
         let log = self.log();
-        if to.try_exists()? {
-            return Err(std::io::Error::from(ErrorKind::AlreadyExists).into());
-        }
-        if fs::rename(&log, to).is_err() {
-            // A symbolic link may have led to another disk.
-            let copied = fs::copy(&log, to).map_err(Into::into);
-            if let Err(error) = copied.and_then(|_| on_the_disk(to)) {
-                let _ = remove(to);
-                return Err(error);
-            }
-        }
+        moves(&log, to)?;
         self.removes(&log)
     }
 
@@ -514,6 +524,28 @@ impl Place {
         remove(log)?;
         remove(&beside(&self.real, "-shm"))
     }
+}
+
+fn second_names(log: &Path) -> impl Iterator<Item = PathBuf> {
+    let log = log.to_owned();
+    (1..).map(move |number| beside(&log, &format!(".held-{number}")))
+}
+
+/// Moves a file to a name that is free.
+fn moves(from: &Path, to: &Path) -> Result<()> {
+    if to.try_exists()? {
+        return Err(std::io::Error::from(ErrorKind::AlreadyExists).into());
+    }
+    if fs::rename(from, to).is_err() {
+        // A symbolic link may have led to another disk.
+        let copied = fs::copy(from, to).map_err(Into::into);
+        if let Err(error) = copied.and_then(|_| on_the_disk(to)) {
+            let _ = remove(to);
+            return Err(error);
+        }
+        remove(from)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

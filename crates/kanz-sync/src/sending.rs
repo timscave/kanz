@@ -175,29 +175,14 @@ fn that_day(there: &There, slept: Duration) -> ThatDay {
 impl<S: Server> Follower<S> {
     /// Somebody asks for a write.
     pub(crate) async fn asked(&mut self, writer: Writer) {
-        let Some(id) = writer.found else {
-            self.writes.turn.push_back(writer);
-            return;
-        };
         if let Some(one) = &mut self.writes.on_its_way
-            && one.id == id
+            && writer.found == Some(one.id)
             && one.somebody_waits()
         {
             // R13: it gets the answer of the first one, at the same time.
             one.callers.push(writer.answer);
-            return;
-        }
-        let is_there = self
-            .server
-            .run(move |commands| commands.is_in_the_queue(id));
-        match is_there.await {
-            Ok(true) => drop(writer.answer.send(Ok(Wrote::Queued(id)))),
-            // It was refused a moment ago, and its caller told so.
-            Ok(false) => self.writes.turn.push_back(Writer {
-                found: None,
-                ..writer
-            }),
-            Err(problem) => drop(writer.answer.send(Err(problem))),
+        } else {
+            self.writes.turn.push_back(writer);
         }
     }
 
@@ -266,6 +251,24 @@ impl<S: Server> Follower<S> {
         if writer.answer.is_closed() {
             // Whoever asked gave up, and nothing was done yet.
             return;
+        }
+        if let Some(id) = writer.found {
+            // What waited is sent before this has its turn, so it is known what became of it.
+            let is_there = self
+                .server
+                .run(move |commands| commands.is_in_the_queue(id));
+            match is_there.await {
+                Ok(true) => {
+                    let _ = writer.answer.send(Ok(Wrote::Over(id)));
+                    return;
+                }
+                // It was refused a moment ago, and its caller told so. This is a new change.
+                Ok(false) => {}
+                Err(problem) => {
+                    let _ = writer.answer.send(Err(problem));
+                    return;
+                }
+            }
         }
         self.raise(Event::Write).await;
         let slept = self.server.clock().slept();
@@ -451,7 +454,8 @@ impl<S: Server> Follower<S> {
     }
 
     /// Without a main server that answers nothing can be changed here, until
-    /// <https://github.com/timscave/kanz/issues/119>. Nothing was done with these.
+    /// <https://github.com/timscave/kanz/issues/119>. Nothing was done with these, and what was sent
+    /// before stays in the queue.
     async fn refuse_all(&mut self) {
         if self.writes.turn.is_empty() {
             return;
@@ -461,8 +465,13 @@ impl<S: Server> Follower<S> {
             .server
             .run(move |commands| Ok(view::not_now(state, view::folder_of(commands))));
         let problem = why.await.unwrap_or_else(|problem| problem);
+        self.end_the_turns(&problem);
+    }
+
+    fn end_the_turns(&mut self, problem: &Problem) {
         for one in self.writes.turn.drain(..) {
-            let _ = one.answer.send(Err(problem.clone()));
+            let queued = one.found.map(Wrote::Queued);
+            let _ = one.answer.send(queued.ok_or_else(|| problem.clone()));
         }
     }
 
@@ -471,8 +480,6 @@ impl<S: Server> Follower<S> {
         self.over(Wrote::Queued);
         let problem = Problem::refused("Kanz stops, so nothing was changed.")
             .next("Make the change again once it runs.");
-        for one in self.writes.turn.drain(..) {
-            let _ = one.answer.send(Err(problem.clone()));
-        }
+        self.end_the_turns(&problem);
     }
 }

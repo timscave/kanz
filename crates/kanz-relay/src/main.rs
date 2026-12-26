@@ -5,6 +5,7 @@
 //! cut-after 1000 /v1/copy/file
 //! silent-after 0 /v1/copy/log
 //! wait 200
+//! lose /v1/assign
 //! rules
 //! cut
 //! close
@@ -13,7 +14,8 @@
 //! ```
 //!
 //! `cut-after`, `silent-after` and `wait` take the bytes or the milliseconds, and then a text that the
-//! first line of the request has to have. Each one is added to those before. `rules` forgets them all.
+//! first line of the request has to have. `lose` takes the text alone: such a request gets nowhere. Each
+//! one is added to those before. `rules` forgets them all.
 
 use std::io::BufRead;
 use std::net::SocketAddr;
@@ -27,11 +29,13 @@ const USAGE: &str = "kanz-relay <address to listen at> <address of the main serv
 /// A rule as it is written on a line.
 fn rule(line: &str) -> Option<Rule> {
     let mut words = line.split_whitespace();
-    let (what, number) = (words.next()?, words.next()?.parse().ok()?);
+    let what = words.next()?;
+    let mut number = || words.next()?.parse().ok();
     let does = match what {
-        "cut-after" => Does::CutsAfter(number),
-        "silent-after" => Does::IsSilentAfter(number),
-        "wait" => Does::Waits(Duration::from_millis(number)),
+        "cut-after" => Does::CutsAfter(number()?),
+        "silent-after" => Does::IsSilentAfter(number()?),
+        "wait" => Does::Waits(Duration::from_millis(number()?)),
+        "lose" => Does::Loses,
         _ => return None,
     };
     let of = words.next().unwrap_or_default();

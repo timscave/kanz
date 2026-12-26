@@ -87,6 +87,15 @@ fn it_goes_silent_and_waits() {
 }
 
 #[test]
+fn it_loses_a_request() {
+    let relay = Relay::start(server()).unwrap();
+    relay.set([Rule::once("/file", Does::Loses)]);
+    assert_eq!(ask(&relay, "/file"), (Vec::new(), false));
+    assert!(relay.passed().is_empty(), "it got there");
+    assert_eq!(ask(&relay, "/file").0, ANSWER);
+}
+
+#[test]
 fn it_ends_what_is_open_and_lets_nobody_in() {
     let relay = Relay::start(server()).unwrap();
     let mut stream = TcpStream::connect(relay.address()).unwrap();

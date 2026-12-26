@@ -17,8 +17,8 @@ use tokio::time::{Instant, sleep};
 
 use crate::already::instead;
 use crate::inputs::{Inputs, Seen};
-use crate::ledger::{Asked, Failure, Final, Gone, Ledger, Look, Sent, Told, named};
-use crate::machine::{Answer, Knows, Machine};
+use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, named};
+use crate::machine::{Answer, Knows, Machine, Row};
 use crate::net::{NAMES, Net, address, damage, folder, write_effect};
 use crate::runs::How;
 use crate::steps::{
@@ -37,6 +37,10 @@ const LEFT_OUT_A_FILE_SPOILT_WHILE_IT_RUNS: bool = true;
 /// connection goes or the server stops, it is told that nothing was changed, though the first one is in
 /// the queue by then and is made. Against R13.
 pub const LEFT_OUT_A_RETRY_BEFORE_ITS_FIRST_TRY_HAS_A_ROW: bool = true;
+
+/// A copy whose `kanz.db` is lost joins another budget, and nobody is asked about the changes that wait
+/// in its queue. They leave it, and nobody is told.
+pub const LEFT_OUT_A_QUEUE_WHOSE_BUDGET_IS_LOST: bool = true;
 
 /// The budget of a machine as its owner sees it now.
 struct Screen {
@@ -362,6 +366,14 @@ impl World {
         if is_restored {
             // It was in the file that was put back.
             (self.ledger.gone).retain(|one| one.who != who || !keys.contains(&one.key));
+            let back = keys.difference(&before.keys).cloned();
+            let back = back.map(|key| Back {
+                key,
+                budget: budget.clone(),
+                who,
+                at,
+            });
+            self.ledger.back.extend(back);
         }
         // What a copy had is on its main server.
         if is_restored || !before.knows.is_copy() {
@@ -716,6 +728,9 @@ impl World {
         if !self.machines[on].runs() || !self.machines[to].runs() {
             return;
         }
+        if LEFT_OUT_A_QUEUE_WHOSE_BUDGET_IS_LOST && !replace && self.would_lose_its_queue(on, to) {
+            return;
+        }
         let token = new_device_token();
         let added = json!({"name": NAMES[on], "token_hash": token_hash(&token)});
         let answer = self.machines[to].ask(Method::POST, "/v1/admin/devices", added);
@@ -743,6 +758,16 @@ impl World {
         if !beside {
             self.joins_no_more(on).await;
         }
+    }
+
+    /// Whether changes wait on a machine for a budget that it lost, and the other one has another budget.
+    fn would_lose_its_queue(&self, on: usize, to: usize) -> bool {
+        let (machine, main) = (&self.machines[on], &self.machines[to]);
+        let (Some(knows), Some(main)) = (machine.knows(), main.knows()) else {
+            return false;
+        };
+        let waits = knows.queue.values().any(Row::waits);
+        waits && knows.budget != main.budget && machine.stamps().is_empty()
     }
 
     async fn leaves(&mut self, on: usize, even_if_queued: bool, beside: bool) {

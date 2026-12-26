@@ -180,6 +180,15 @@ pub struct Gone {
     pub is_restored: bool,
 }
 
+/// A change that a restored backup brought back to a machine that had lost it.
+#[derive(Clone, Debug)]
+pub struct Back {
+    pub key: String,
+    pub budget: String,
+    pub who: usize,
+    pub at: u32,
+}
+
 /// A budget at the end.
 pub struct Final<'a> {
     pub budget: String,
@@ -192,6 +201,7 @@ pub struct Final<'a> {
 pub struct Ledger {
     pub asked: Vec<Asked>,
     pub gone: Vec<Gone>,
+    pub back: Vec<Back>,
     /// Which version each change was made on that went to a queue, by its key.
     pub made_on: BTreeMap<String, u64>,
 }
@@ -350,7 +360,15 @@ impl Ledger {
                 return Err(Failure::of("a change is of one budget", what));
             }
             let last = told.iter().rfind(|(_, told)| told.says_it());
-            let was_refused = matches!(last, Some((_, Told::Refused(..) | Told::NothingToDo)));
+            // A backup can bring a change back that was refused after another backup took it away.
+            let came_back = |after: u32| {
+                self.back.iter().any(|one| {
+                    let is_it = one.key == asked.full && one.budget == end.budget;
+                    is_it && one.who == end.who && one.at > after
+                })
+            };
+            let was_refused = matches!(last, Some((at, Told::Refused(..) | Told::NothingToDo))
+                if !came_back(*at));
             // Nobody ever said more than that it cannot be done now.
             if was_refused || (last.is_none() && !told.is_empty()) {
                 let what = format!("{asked} was made");

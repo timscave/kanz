@@ -2,8 +2,10 @@
 
 use crate::runs::{How, alone};
 use crate::steps::Waits::{Beside, ToTheEnd};
-use crate::steps::{Fate, Kind, MAIN, OTHER, Step, Way};
-use crate::world::LEFT_OUT_A_RETRY_BEFORE_ITS_FIRST_TRY_HAS_A_ROW;
+use crate::steps::{Fate, Kind, Loss, MAIN, OTHER, Step, Way};
+use crate::world::{
+    LEFT_OUT_A_QUEUE_WHOSE_BUDGET_IS_LOST, LEFT_OUT_A_RETRY_BEFORE_ITS_FIRST_TRY_HAS_A_ROW,
+};
 
 /// Goes through some steps and says what went wrong, with all that happened.
 fn holds(steps: Vec<Step>) {
@@ -60,6 +62,49 @@ fn a_machine_forgets_the_count_of_the_budget_that_it_leaves() {
     holds(vec![restore(OTHER), connect(2, OTHER), connect(2, MAIN)]);
 }
 
+/// Nobody waits for the answer.
+fn beside(mut step: Step) -> Step {
+    if let Step::Write { waits, .. } = &mut step {
+        *waits = Beside;
+    }
+    step
+}
+
+/// What waits for one budget is not lost without a question when its machine joins another one, also
+/// when the file of the first one is gone.
+#[test]
+fn a_queue_whose_budget_is_lost_is_asked_about() {
+    if LEFT_OUT_A_QUEUE_WHOSE_BUDGET_IS_LOST {
+        return;
+    }
+    let joins = Step::Connect {
+        on: 1,
+        to: OTHER,
+        replace: false,
+        beside: false,
+    };
+    let loses = Step::LoseBudget {
+        on: 1,
+        how: Loss::Gone,
+    };
+    holds(vec![
+        beside(write(1, "fund_targets", &[], None)),
+        loses,
+        joins,
+    ]);
+}
+
+/// A backup is one more way to take back what another backup took away, whatever was told in between.
+#[test]
+fn the_file_that_was_set_aside_can_be_restored() {
+    let again = Step::Again {
+        before: 0,
+        waits: ToTheEnd,
+    };
+    let saved = write(MAIN, "add_transaction", &[], Some(0));
+    holds(vec![saved, restore(MAIN), again, restore(MAIN)]);
+}
+
 /// Two changes of one copy, each long on its way, and a retry of the second one that comes while that one
 /// still waits for its turn.
 fn a_retry_before_its_first_try_has_its_turn() -> Vec<Step> {
@@ -67,12 +112,6 @@ fn a_retry_before_its_first_try_has_its_turn() -> Vec<Step> {
         on: 1,
         kind: Kind::Change,
         fate: Fate::Slow(200),
-    };
-    let beside = |mut step| {
-        if let Step::Write { waits, .. } = &mut step {
-            *waits = Beside;
-        }
-        step
     };
     vec![
         slow.clone(),

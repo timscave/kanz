@@ -382,7 +382,7 @@ fn queue_of_now() -> String {
     let problem = r#"{"code":"stale","message":"It was changed."}"#;
     two.here
         .machine()
-        .set_aside(aside, Why::Changed, problem)
+        .set_aside(aside, Why::Changed, problem, &|_| BTreeSet::new())
         .unwrap();
     let saved = of("Saved");
     two.send(saved).unwrap();

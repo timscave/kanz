@@ -252,6 +252,19 @@ fn a_change_depends_on_records_and_not_on_what_they_are_called() {
     queue.set_aside(guessed, Why::Refused);
     assert_eq!(queue.is(other), QUEUED);
 
+    // An `offline.db` that was made since gave it a temporary one, and that is the one others know it by.
+    let category = |id, does| Touch {
+        on: Subject::Record(Entity::Category, id),
+        does,
+    };
+    let guessed = queue.add("m/new", &[], vec![category(57, Does::Makes)]);
+    let there = category(queue.made("m/new"), Does::Replaces);
+    let moves_it = queue.add("m/moves it", &[], vec![there]);
+    let other = queue.add("m/another", &[], vec![category(57, Does::Replaces)]);
+    queue.set_aside(guessed, Why::Refused);
+    assert_eq!(queue.is(moves_it), waits(&[guessed]));
+    assert_eq!(queue.is(other), QUEUED);
+
     // A category that has its real number by now, and two changes from before and after it.
     let maker = queue.add("m/maker", &[], vec![]);
     let temporary = queue.made("m/maker");

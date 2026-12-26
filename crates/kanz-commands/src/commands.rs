@@ -1,6 +1,6 @@
 //! Runs the operations on one budget: reads side by side, writes one at a time.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
@@ -17,6 +17,7 @@ use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::compare::unchanged_since;
 use crate::damage::Known;
 use crate::details::details;
 use crate::log::{
@@ -228,6 +229,8 @@ pub(crate) struct Write<'a> {
     pub(crate) names_it: bool,
     /// The numbers it had on an `offline.db` before, which it gets again there (R20).
     pub(crate) had: Given,
+    /// The groups and categories in it that its caller has never seen: see [`Commands::as_it_is_here`].
+    pub(crate) of_others: BTreeSet<Id>,
 }
 
 /// What a write would do to the budget, worked out and not saved.
@@ -896,7 +899,10 @@ impl Commands {
             Some(_) => vec![given.to_owned()],
             None => vec![self.key_here(given), given.to_owned()],
         };
-        for key in keys.iter().filter(|_| self.has_a_queue()) {
+        // What was set aside here can come from another machine, where a person kept it. Then it is made, and
+        // the row is over (R14). So for that one only the budget says whether it was made before.
+        let is_asked_here = envelope.made_at.is_none();
+        for key in keys.iter().filter(|_| is_asked_here && self.has_a_queue()) {
             let row = held(&self.machine).queued_as(key).map_err(problem)?;
             if let Some(row) = row {
                 is_the_same(&row.request, request)?;
@@ -999,9 +1005,9 @@ impl Commands {
             None => {}
         }
         self.is_for_this(history)?;
-        let input = self.in_numbers_here(operation, input)?;
-        envelope.based_on = self.version_here(envelope.based_on)?;
+        let (input, of_others) = self.as_it_is_here(operation, input, &mut envelope)?;
         if let Some(offline) = &self.offline {
+            let input = (input, of_others);
             return self.write_offline(offline, store, operation, request, envelope, input, caller);
         }
         self.may_change(&envelope)?;
@@ -1023,6 +1029,7 @@ impl Commands {
             is_counted: false,
             names_it: true,
             had: Given::default(),
+            of_others,
         };
         self.make(store, &write, input).map(Some)
     }
@@ -1081,8 +1088,7 @@ impl Commands {
         kanz_ops::writes::fits(&before, &after, &plan.changes)?;
         let effect = effect(&before, &after, plan.month, plan.notes);
         if let Some(based_on) = write.envelope.based_on.filter(|_| !write.envelope.dry_run) {
-            let unchanged = store.unchanged_since(&plan.changes, based_on, seen);
-            unchanged.map_err(problem)?;
+            unchanged_since(store, &plan.changes, based_on, seen, &write.of_others)?;
         }
         Ok(Worked {
             did: plan.did,
@@ -1155,6 +1161,11 @@ impl Commands {
         input: Value,
     ) -> Result<Answered, Problem> {
         let answer = self.make_in(&mut store, write, input, |_, _| Ok(()))?;
+        if self.ends_its_row(&store, write, &answer) {
+            // Another machine sent what was set aside here. Nobody else makes what waited for it, and one
+            // that fails now still waits.
+            let _ = self.make_all(&mut store);
+        }
         drop(store);
         if !write.envelope.dry_run && write.made.on.month() < write.now.today.month() {
             // The months since then can have interest now that they had not.
@@ -1216,14 +1227,24 @@ impl Commands {
             self.publish(store.connection(), vec![one], &did);
         }
         self.publish_undo(store, applied, &answer.did);
-        // Nothing is over because of an `offline.db`.
-        let has_a_row = !self.is_offline() && self.has_a_queue();
-        if let Some(key) = write.key.as_ref().filter(|_| has_a_row) {
-            // R14. It is saved, whatever becomes of the row: the next start looks at it again.
-            let budget = store.connection();
-            let _ = held(&self.machine).is_over(budget, key, answer.version, now.at);
-        }
         Ok(answer)
+    }
+
+    /// Notes in the queue that a change was made on this main server (R14), and answers whether others that
+    /// waited for it are queued again. It is saved, whatever becomes of its row: the next start looks at
+    /// it again.
+    pub(crate) fn ends_its_row(
+        &self,
+        store: &Store,
+        write: &Write<'_>,
+        answer: &WriteResult,
+    ) -> bool {
+        let Some(key) = write.key.as_ref().filter(|_| self.has_a_queue()) else {
+            return false;
+        };
+        let (budget, at) = (store.connection(), write.now.at);
+        let released = held(&self.machine).is_over(budget, key, answer.version, at);
+        released.is_ok_and(|released| released.is_some_and(|released| !released.is_empty()))
     }
 
     /// Refuses what is over a limit of who asks. The owner has none, and neither has another machine

@@ -15,13 +15,13 @@ use crate::{NOW, Two, asked, log};
 
 impl Two {
     /// The main server does not answer any more. What waits is in the budget from here on.
-    fn away(&mut self) {
+    pub(crate) fn away(&mut self) {
         let offline = self.here.as_ref().unwrap().go_offline().unwrap();
         self.here = Some(Arc::new(offline));
     }
 
     /// Nothing waits any more, so the copy is back on the budget of the main server.
-    fn back(&mut self) {
+    pub(crate) fn back(&mut self) {
         let offline = self.here.take().unwrap();
         self.here = Some(Arc::into_inner(offline).unwrap().leave_offline());
     }
@@ -35,7 +35,7 @@ impl Two {
         self.here().call(name, input, Caller::OWNER)
     }
 
-    fn makes(&self, name: &str, input: Value) -> Value {
+    pub(crate) fn makes(&self, name: &str, input: Value) -> Value {
         self.does(name, input)
             .unwrap_or_else(|problem| panic!("{name}: {problem}"))
     }
@@ -48,7 +48,7 @@ impl Two {
     }
 
     /// Sends everything that waits.
-    fn sends_all(&self) {
+    pub(crate) fn sends_all(&self) {
         self.bring();
         for id in self.here().waiting().unwrap() {
             if let Some(sent) = self.send(id, None) {
@@ -59,7 +59,7 @@ impl Two {
     }
 
     /// What is assigned to a category in the budget that is shown here.
-    fn assigned_here(&self, category: &str) -> i64 {
+    pub(crate) fn assigned_here(&self, category: &str) -> i64 {
         let found = self.makes("get_category", json!({"category": category}));
         found["category"]["assigned"]["milli"].as_i64().unwrap()
     }
@@ -347,9 +347,10 @@ fn what_others_changed_meanwhile_sets_a_change_aside() {
     assert_eq!(row.state, RowState::Conflict);
     let why: Problem = serde_json::from_str(row.problem.as_deref().unwrap()).unwrap();
     assert_eq!((why.code, why.changes.len()), (Code::Stale, 1));
-    assert_eq!(two.assigned_here("Groceries"), 901_000);
+    // R29: what was added to the amount that was set waits with it.
+    assert_eq!(two.assigned_here("Groceries"), 900_000);
     assert_eq!(two.assigned_here("Fuel"), fuel + 2_000);
-    assert_eq!((two.waits().queued, two.waits().conflicts), (2, 1));
+    assert_eq!((two.waits().queued, two.waits().conflicts), (1, 1));
     // Whoever asks again hears of it, and where it is.
     let again = two.refuses("assign", keyed("Groceries", "amount", 5, "set"));
     let kept = format!(
@@ -363,10 +364,14 @@ fn what_others_changed_meanwhile_sets_a_change_aside() {
     assert_eq!(again, told);
 
     // What this machine did itself is nobody else's, also once it is saved there (R25).
+    two.makes("assign", json!({"category": "Groceries", "add": 3}));
     two.makes("assign", json!({"category": "Groceries", "amount": 950}));
     let waiting = two.here().waiting().unwrap();
-    assert!(two.send(waiting[0], None).unwrap().is_ok());
-    two.bring();
+    assert_eq!(waiting.len(), 3);
+    for id in &waiting[..2] {
+        assert!(two.send(*id, None).unwrap().is_ok());
+        two.bring();
+    }
     two.start_again();
     two.away();
     assert_eq!(two.waits().conflicts, 1);

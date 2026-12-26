@@ -127,14 +127,17 @@ impl Commands {
     ///
     /// It stops at the first that does not follow the budget here or does not fit it. Those before it
     /// stay.
+    ///
+    /// Answers whether changes of this machine are queued again: they waited for one that was set aside, and
+    /// that one came from another machine (R29).
     pub fn accept(
         &self,
         joined: &str,
         all: &[Logged],
         synced: Option<i64>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
         let (Some(first), Some(last)) = (all.first(), all.last()) else {
-            return Ok(());
+            return Ok(false);
         };
         // Whoever joins or leaves has this too, or has the budget alone.
         let mut store = held(&self.store);
@@ -156,12 +159,13 @@ impl Commands {
         };
         held(&self.machine).comes_to(joined, &last)?;
         let waiting = held(&self.machine).keys_without_a_version()?;
+        let mut are_queued_again = false;
         for logged in all {
             let applied = store.accept(logged)?;
             step("the log is in kanz.db");
             // R14: whoever waits for it is answered from here on, and finds it in the budget.
             let own = logged.key.as_ref().filter(|key| waiting.contains(key));
-            let over = own.map_or(Ok(false), |key| {
+            let over = own.map_or(Ok(None), |key| {
                 let at = self.clock().now().at;
                 let budget = store.connection();
                 held(&self.machine).is_over(budget, key, logged.version, at)
@@ -169,12 +173,12 @@ impl Commands {
             // It is in the budget, whatever became of the row. That is looked for again (R14).
             let did = said(logged.kind, &logged.change.did);
             self.publish(store.connection(), vec![applied], &did);
-            over?;
+            are_queued_again |= over?.is_some_and(|released| !released.is_empty());
         }
         if let Some(at) = synced {
             held(&self.machine).set_synced_at(joined, at)?;
         }
-        Ok(())
+        Ok(are_queued_again)
     }
 
     /// Makes this machine a copy, with the budget as it is: the main server has all of its history.

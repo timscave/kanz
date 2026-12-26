@@ -9,6 +9,7 @@ use kanz_store::{Asks, Machine, Told};
 use serde_json::Value;
 
 use crate::commands::to_value;
+use crate::compare::uses;
 use crate::{DATA_FORMAT, problem};
 
 /// What was asked for: an operation by its name, and its exact input. It is private, so nothing prints
@@ -87,5 +88,5 @@ pub fn bring_the_queue_by(machine: &Machine, steps: &[Step]) -> Result<(), Probl
             input: now.input.to_string(),
         })
     };
-    machine.bring_to(DATA_FORMAT, told, bring).map_err(problem)
+    (machine.bring_to(DATA_FORMAT, told, bring, &uses)).map_err(problem)
 }

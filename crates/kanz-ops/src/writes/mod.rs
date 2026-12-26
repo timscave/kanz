@@ -19,6 +19,7 @@ pub use goals::{PinCategoryInput, SetGoalInput, SetNoteInput};
 pub use money::{AssignInput, CoverOverspendingInput, FundTargetsInput, Like, MoveMoneyInput};
 pub use setup::{
     Action, FirstAccount, ManageSetupInput, Position, StartBudgetInput, UpdateSettingsInput, What,
+    namesake,
 };
 pub use transactions::{
     AddTransactionInput, DeleteTransactionInput, Direction, EditTransactionInput,

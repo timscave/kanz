@@ -272,7 +272,7 @@ pub(crate) fn write_given(sql: &Connection, key: &str, given: &Given) -> Result<
     Ok(())
 }
 
-fn read_given(sql: &Connection, key: &str) -> Result<Given> {
+pub(crate) fn read_given(sql: &Connection, key: &str) -> Result<Given> {
     let mut given = Given::default();
     let mut found =
         sql.prepare_cached("SELECT kind, place, temporary FROM numbers WHERE key = ?1")?;

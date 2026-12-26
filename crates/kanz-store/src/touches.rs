@@ -1,12 +1,12 @@
 //! What a change touches, and whether it adds to that or replaces it (R23 and R24 in
 //! `docs/architecture/sync.md`). Two changes depend on each other, or are in each other's way, by this.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kanz_core::{Assignment, Change, Entity, Id, Month};
 use serde_json::{Value, json};
 
-use crate::numbers::REAL_NUMBERS_END;
+use crate::numbers::{Given, Numbered, REAL_NUMBERS_END};
 
 /// Something that a change touches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -138,6 +138,28 @@ pub fn guessed(touches: &[Touch]) -> BTreeSet<Id> {
     (touches.iter().filter(guessed))
         .map(|touch| touch.on.number())
         .collect()
+}
+
+/// What a change touches, with the temporary numbers of what it makes in the place of those that this machine
+/// guessed. A change that was planned on `kanz.db` has none until an `offline.db` is made.
+pub(crate) fn as_given(touches: &[Touch], given: &Given) -> Vec<Touch> {
+    let (mut places, mut known) = (BTreeMap::new(), BTreeMap::new());
+    for touch in touches {
+        if let Subject::Record(entity, id) = touch.on
+            && touch.does == Does::Makes
+        {
+            let place = places.entry(entity).or_insert(0);
+            let temporary = given.get(Numbered::Record(entity), *place);
+            known.extend(temporary.map(|temporary| (id, temporary)));
+            *place += 1;
+        }
+    }
+    let number = |id| Some(known.get(&id).copied().unwrap_or(id));
+    let with = |touch: &Touch| {
+        let on = touch.on.numbered(number)?;
+        Some(Touch { on, ..*touch })
+    };
+    touches.iter().filter_map(with).collect()
 }
 
 /// What a change touches, with the numbers of a file. `known` has them for the temporary ones. What is not

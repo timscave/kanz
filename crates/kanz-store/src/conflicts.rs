@@ -10,9 +10,9 @@ use kanz_core::{Entity, Id};
 use rusqlite::{Connection, params};
 
 use crate::log::{entity_word, number};
-use crate::numbers::real;
+use crate::numbers::{read_given, real};
 use crate::queue::{ASIDE, DEPENDS, NOT_OVER, read_one, read_rows};
-use crate::touches::{Touch, depend, in_the_numbers_of};
+use crate::touches::{Touch, as_given, depend, in_the_numbers_of};
 use crate::{Machine, QueueRow, Result, RowState, StoreError, Why};
 
 /// The temporary numbers that the input of a row has.
@@ -76,15 +76,14 @@ fn makers(sql: &Connection) -> Result<BTreeMap<Id, Id>> {
 /// What a change touches, by one number for each thing: the one that `kanz.db` has, and the temporary one
 /// while it has none.
 fn touched(sql: &Connection, row: &QueueRow) -> Result<Vec<Touch>> {
+    let touches = as_given(&row.did.touches, &read_given(sql, &row.key)?);
     let mut known = BTreeMap::new();
-    for touch in &row.did.touches {
+    for touch in &touches {
         let id = touch.on.number();
         let real = real(sql, id)?.map(|real| real.number);
         known.insert(id, real.unwrap_or(id));
     }
-    Ok(in_the_numbers_of(&row.did.touches, |id| {
-        known.get(&id).copied()
-    }))
+    Ok(in_the_numbers_of(&touches, |id| known.get(&id).copied()))
 }
 
 /// These changes are in no budget here from now on, for a reason of their own. What depends on one of them

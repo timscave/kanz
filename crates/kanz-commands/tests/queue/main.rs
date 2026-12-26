@@ -2,6 +2,7 @@
 //! `docs/architecture/sync.md`. What `kanz-sync` does between the two is done here by hand, one step at
 //! a time.
 
+mod conflicts;
 mod offline;
 
 use std::path::{Path, PathBuf};
@@ -689,15 +690,18 @@ fn a_change_that_waited_never_replaces_what_its_maker_did_not_see() {
     assert_eq!(outcome("add_transaction", new.clone(), &by_other), saved);
     // R27: both made the same change.
     assert_eq!(outcome("assign", assign("amount", 900), &by_other), saved);
-    // What it needs is gone.
-    let closed = [(
-        "manage_setup",
-        json!({"action": "add", "what": "group", "name": "Later"}),
-    )];
+    // R28: both made the same group.
     let group = json!({"action": "add", "what": "group", "name": "Later"});
+    let by_both = [("manage_setup", group.clone())];
+    assert_eq!(outcome("manage_setup", group, &by_both), saved);
+    // What it needs is gone.
+    let gone = [(
+        "manage_setup",
+        json!({"action": "delete", "what": "category", "target": "Groceries", "into": "Fuel"}),
+    )];
     assert_eq!(
-        outcome("manage_setup", group, &closed).0,
-        RowState::Conflict
+        outcome("add_transaction", new.clone(), &gone),
+        conflict(Code::NotFound, 0)
     );
     // An adjustment is worked out from every transaction of the account.
     let count = json!({"account": "Cash", "balance": 1, "adjust": true});

@@ -1,9 +1,9 @@
 //! The accounts, groups and categories of a budget, its settings and its start.
 
 use kanz_core::{
-    Account, AccountKind, Category, CategoryTarget, Change, Counts, DateFormat, Group, Id, Line,
-    Loan, LoanKind, Money, Month, NumberFormat, Settings, TargetKind, Transaction, TransactionKind,
-    Weekday, fold,
+    Account, AccountKind, Budget, Category, CategoryTarget, Change, Counts, DateFormat, Entity,
+    Group, Id, Line, Loan, LoanKind, Money, Month, NumberFormat, Settings, TargetKind, Transaction,
+    TransactionKind, Weekday, fold,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -204,6 +204,48 @@ fn name(input: &ManageSetupInput) -> Result<&str, Problem> {
         .ok_or_else(|| Problem::invalid("Give it a name."))
 }
 
+/// Another one of its kind that has a name, by its number. A category shares its names with those of its
+/// group alone.
+fn another_called(
+    budget: &Budget,
+    what: What,
+    name: &str,
+    within: Option<Id>,
+    except: Option<Id>,
+) -> Option<Id> {
+    let typed = fold(name);
+    let has_it = |id: Id, other: &str| Some(id) != except && fold(other) == typed;
+    match what {
+        What::Account => (budget.accounts().iter())
+            .find(|one| has_it(one.id, &one.name))
+            .map(|one| one.id),
+        What::Group => (budget.groups().iter())
+            .find(|one| has_it(one.id, &one.name))
+            .map(|one| one.id),
+        What::Category => (budget.categories().iter())
+            .find(|one| Some(one.group) == within && has_it(one.id, &one.name))
+            .map(|one| one.id),
+    }
+}
+
+/// The group or the category that has the name which a new one was to get, so that the new one is refused.
+/// Two people can each make the same one: see R28 in `docs/architecture/sync.md`.
+pub fn namesake(input: &ManageSetupInput, budget: &Budget) -> Option<(Entity, Id)> {
+    let name = input.name.as_deref()?;
+    let (entity, within) = match (input.action, input.what) {
+        (Action::Add, What::Group) => (Entity::Group, None),
+        (Action::Add, What::Category) => {
+            let within = group(budget, input.group.as_ref()?).ok()?;
+            (Entity::Category, Some(within.id))
+        }
+        _ => return None,
+    };
+    Some((
+        entity,
+        another_called(budget, input.what, name, within, None)?,
+    ))
+}
+
 /// A name, trimmed, that no other one of its kind has.
 fn free_name(
     context: &Context<'_>,
@@ -220,23 +262,12 @@ fn free_name(
             What::Category => "Give the category a name.",
         }));
     }
-    let typed = fold(&name);
-    if typed == "ready to assign" {
+    if fold(&name) == "ready to assign" {
         return Err(Problem::invalid(
             "Ready to assign is taken. Choose another name.",
         ));
     }
-    let budget = context.budget;
-    let taken = |id: Id, other: &str| Some(id) != except && fold(other) == typed;
-    let found = match what {
-        What::Account => budget.accounts().iter().any(|one| taken(one.id, &one.name)),
-        What::Group => budget.groups().iter().any(|one| taken(one.id, &one.name)),
-        What::Category => budget
-            .categories()
-            .iter()
-            .any(|one| Some(one.group) == within && taken(one.id, &one.name)),
-    };
-    if found {
+    if another_called(context.budget, what, &name, within, except).is_some() {
         return Err(
             Problem::refused(format!("There is one called {name} already."))
                 .next("Choose another name."),

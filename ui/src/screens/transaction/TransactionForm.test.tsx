@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import type { Found } from "../../store";
-import { openApp } from "../../test/page";
+import { openApp, press } from "../../test/page";
 
 const CAFE = 502;
 const SUPERMARCHE = 501;
@@ -28,7 +28,7 @@ async function open(at: string) {
   const app = await openApp(at);
   await screen.findByRole("heading", { level: 1 });
   const undo = async (did: string) => {
-    await user.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
+    await press(user, within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
     await said(`Undone: ${did}`);
   };
   return { user, undo, ...app };

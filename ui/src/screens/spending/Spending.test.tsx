@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
-import { openApp } from "../../test/page";
+import { openApp, press } from "../../test/page";
 
 const list = () => screen.findByRole("list", { name: "Transactions" });
 const rows = async () =>
@@ -169,7 +169,7 @@ test("several are chosen from the keyboard and get a category in one change", as
   await user.click(screen.getByRole("button", { name: "Give" }));
   await said("Put 2 transactions in Household");
   await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
-  await user.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
+  await press(user, within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(store.status().redo?.did).toContain("Put 2 transactions"));
 });
 
@@ -189,7 +189,7 @@ test("several are chosen with the pointer and get a category", async () => {
   const did = "Put 2 transactions in Medical";
   await said(did);
   await screen.findByRole("region", { name: "Café du coin" });
-  await user.click(within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
+  await press(user, within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
   await said(`Undone: ${did}`);
 });
 

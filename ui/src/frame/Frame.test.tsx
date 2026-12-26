@@ -5,7 +5,7 @@ import { expect, test, vi } from "vitest";
 import { accounts } from "../gallery/sample";
 import { routes } from "../routes";
 import { StoreContext } from "../store/context";
-import { openSample } from "../test/page";
+import { openSample, press } from "../test/page";
 import { EMPTY_FRAME, FrameContext, type FrameData } from "./FrameData";
 
 const FRAME: FrameData = { ...EMPTY_FRAME, accounts, toDo: 9 };
@@ -95,6 +95,6 @@ test("a notice shows what was done, with Undo", async () => {
   await open("/", { notice: { id: 1, did, onUndo } });
   const notice = screen.getByRole("status");
   expect(notice.textContent).toContain(did);
-  await user.click(within(notice).getByRole("button", { name: "Undo" }));
+  await press(user, within(notice).getByRole("button", { name: "Undo" }));
   expect(onUndo).toHaveBeenCalledOnce();
 });

@@ -182,7 +182,11 @@ async function middle(me) {
   await me.has("Undo: Reconciled Savings at 800.00");
 
   await me.spend("500", { Title: "Landlord", Category: "Rent", ...current });
-  await me.press("Undo", me.page.getByRole("status"));
+  // A notice takes no click in the first half second after it came.
+  const notice = me.page.getByRole("status").filter({ hasText: "Landlord" });
+  await notice.waitFor();
+  await me.page.waitForTimeout(600);
+  await me.press("Undo", notice);
 
   await me.account(/^Current account/);
   await me.reconcile("Current account", "1867.50");

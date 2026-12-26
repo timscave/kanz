@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { classes } from "./classes";
 import { Icon } from "./Icon";
+import { useMeant } from "./useMeant";
 import { Words } from "./Words";
 import "./Notice.css";
 
@@ -30,6 +31,8 @@ interface NoticeProps {
 /**
  * What a change did, with Undo. Give it the change's number as its `key`, so each starts its own
  * time. It stays while the pointer or the focus is on it.
+ *
+ * It can come down where a button was just pressed, so a second click there is not for it.
  */
 export function Notice(props: NoticeProps) {
   const { did, refused = false, onUndo, button, waits = false, onDismiss } = props;
@@ -41,6 +44,8 @@ export function Notice(props: NoticeProps) {
     const timer = setTimeout(onDismiss, stays);
     return () => clearTimeout(timer);
   }, [held, isKept, onDismiss, stays]);
+  const { begins, guard } = useMeant();
+  useLayoutEffect(begins, [begins]);
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it is a `status` or an `alert`
     <div
@@ -50,6 +55,7 @@ export function Notice(props: NoticeProps) {
       onPointerLeave={() => setHeld(false)}
       onFocus={() => setHeld(true)}
       onBlur={() => setHeld(false)}
+      {...guard}
     >
       {!refused && <Icon name="check" size={16} stroke={2.2} />}
       <span>

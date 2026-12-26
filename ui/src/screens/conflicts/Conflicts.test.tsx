@@ -170,6 +170,21 @@ test("a second click in the same place does not settle the conflict that comes t
   expect(choices()).toEqual([14, 12]);
 });
 
+test("a second click after the last conflict does not press the notice that comes there", async () => {
+  const { server, user } = await open(1, "/conflicts?open=14");
+  const sent = vi.spyOn(server, "call");
+  const keeps = () =>
+    sent.mock.calls.filter(([name]) => name === "settle_conflict").map(([, { keep }]) => keep);
+  await press(user, await waitFor(() => button("Keep theirs")));
+  const afterAll = await screen.findByRole("button", { name: "Keep mine after all" });
+  await user.click(afterAll);
+  await user.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(keeps()).toEqual(["theirs"]);
+  expect(afterAll.isConnected).toBe(true);
+  await press(user, afterAll);
+  await waitFor(() => expect(keeps()).toEqual(["theirs", "mine"]));
+});
+
 test("Ctrl Z works as soon as the notice is there", async () => {
   const { server, user } = await open(7, "/conflicts?open=16");
   await waitFor(() => button("Keep theirs"));
@@ -336,7 +351,7 @@ test("a choice whose answer was lost blames nobody else, and theirs can be taken
   await waitFor(() => expect(band().textContent).toContain(CAFE));
   expect(band().textContent).not.toContain("elsewhere");
   lost.mockRestore();
-  await user.click(await screen.findByRole("button", { name: "Keep mine after all" }));
+  await press(user, await screen.findByRole("button", { name: "Keep mine after all" }));
   await waitFor(() => expect(notice()?.textContent).toMatch(/Groceries.*Undo/));
 });
 

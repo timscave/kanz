@@ -1,6 +1,6 @@
 import type { Syncs } from "../api/generated";
 import type { Input, Reply } from "../store/server";
-import { choiceOf, NOT_A_FILE, OWN_CHANGES, REFUSALS, SYNCS } from "./syncing";
+import { choiceOf, NO_SUCH_CONFLICT, NOT_A_FILE, ownChangesOf, REFUSALS, SYNCS } from "./syncing";
 
 const KEPT = "/home/sample/.local/share/kanz/backups/replaced-2026-12-15.db";
 const KEPT_QUEUE = KEPT.replace(/db$/, "queue.db");
@@ -34,6 +34,11 @@ export class Follows {
         return this.#connect(String(input.file), input.replace === true);
       case "disconnect_main":
         return this.#disconnect(input.even_if_queued === true);
+      // They come into the sample with their screen: https://github.com/timscave/kanz/issues/124.
+      case "list_conflicts":
+        return { result: { version: 0, conflicts: [] } };
+      case "settle_conflict":
+        return { problem: NO_SUCH_CONFLICT };
     }
   }
 
@@ -48,9 +53,12 @@ export class Follows {
     const hasQueue = name === "other" && queued + conflicts > 0;
     // What is lost cannot be kept, and is no reason to ask. What waits for it is one.
     if (isOther && !replaces && (this.isHere || hasQueue)) {
-      return { problem: name === "other" ? choiceOf(this.#view, this.isHere) : OWN_CHANGES };
+      const asks = name === "other" ? choiceOf(this.#view, this.isHere) : ownChangesOf(this.#view);
+      return { problem: asks };
     }
-    this.is(SYNCS.connected);
+    // What waited for another budget goes with that one.
+    const stays = name === "changed" ? queued + conflicts : 0;
+    this.is({ ...SYNCS.connected, conflicts: stays });
     const did = "Connected to the main server. This computer has a copy of its budget.";
     const kept = isOther && this.isHere ? KEPT : null;
     this.isHere = true;

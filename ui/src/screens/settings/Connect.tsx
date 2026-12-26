@@ -161,8 +161,9 @@ function Form({ file: asked = "", waits, unsure, problem, onConnect, onCancel }:
 
 /**
  * What the server asks, for a person who answers with a button. Its first sentence is what is here,
- * and the others are what is lost with it. Its `next` begins with how to keep that, when there is a
- * way, and goes on with how to replace it from a terminal.
+ * and the others are what becomes of all that waits for it. That is lost with another budget, and stays
+ * in the list of conflicts when the budget is the same one. Its `next` begins with how to keep it, when
+ * there is a way, and goes on with how to replace the budget from a terminal.
  */
 function asks({ message, next }: Problem) {
   const end = message.indexOf(". ") + 1;
@@ -170,7 +171,8 @@ function asks({ message, next }: Problem) {
   const keep = next?.split(/To (?:replace|put) /)[0]?.trim();
   const isLost = here.includes("missing or damaged");
   const title = isLost ? LOST_BUDGET : ONE_BUDGET;
-  return { title, here, lost: end > 0 ? message.slice(end + 1) : "", keep, isLost };
+  const waits = end > 0 ? message.slice(end + 1) : "";
+  return { title, here, waits, stays: waits.includes("in the list of conflicts"), keep, isLost };
 }
 
 interface ReplaceProps {
@@ -193,10 +195,10 @@ function Replace({ choice, waits, folder, onReplace, onKeep }: ReplaceProps) {
     if (performance.now() - since >= TO_READ) answer();
   };
 
-  const { title: name, here, lost, keep, isLost } = asks(choice);
+  const { title: name, here, waits: waiting, stays, keep, isLost } = asks(choice);
   const after = isLost
     ? "This computer gets a copy of the budget on the main server. The list of what waits is kept, and Kanz does not use it again. It is in"
-    : lost
+    : waiting && !stays
       ? "The budget that is here now is kept without them. Kanz keeps the queue and the conflicts beside it and does not use them again."
       : "This computer gets a copy of the budget on the main server. What only this computer has is not in it. The budget that is here now is kept, in";
 
@@ -213,7 +215,7 @@ function Replace({ choice, waits, folder, onReplace, onKeep }: ReplaceProps) {
       <div>
         <Lead>On this computer now</Lead>
         <p className="here-now">{here}</p>
-        {(lost || keep) && <Lead need>{[lost, keep].filter(Boolean).join(" ")}</Lead>}
+        {(waiting || keep) && <Lead need>{[waiting, keep].filter(Boolean).join(" ")}</Lead>}
         {waits && <Says text={GETTING} />}
         <Apart>
           {!waits && (

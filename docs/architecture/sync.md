@@ -42,12 +42,6 @@ corrects this file where the code turned out otherwise.
 A machine is a copy when its `queue.db` has the address of a main server. Every other machine is a
 main server, also one that never heard of syncing.
 
-**What is still missing of conflicts.** The app has no screen for them before
-[#124](https://github.com/timscave/kanz/issues/124). An assistant and `kanz conflicts` list and settle them.
-[#126](https://github.com/timscave/kanz/issues/126) brings those that are `only_here`, and finds out which
-numbers still mean the same once a history was replaced (R44). Until then every change that waits here is
-`unreadable` after that.
-
 ## The files
 
 | File | What is in it | Who writes it | When it is lost |
@@ -423,7 +417,11 @@ CREATE TABLE queue (
     -- Whether a version of Kanz set it aside because it could not read it, and none could since (R38).
     for_its_format INTEGER NOT NULL DEFAULT 0,
     -- Whether it was `sent` when that happened.
-    was_sent INTEGER NOT NULL DEFAULT 0
+    was_sent INTEGER NOT NULL DEFAULT 0,
+    -- For a change that was here while the history was replaced (R44): the numbers of the rows whose changes
+    -- were made after the last common version, and that were in front of whoever made this one. From the first
+    -- to the last of each run: [[20, 27], [3, 3]].
+    knew TEXT
 ) STRICT;
 
 -- Every temporary number that was given for a change, and the real one once it is known.
@@ -1148,8 +1146,12 @@ finds what only it has.
     meantime too. Its maker had not seen it.
   - Both numbers are right after a restart, after an update that brings the queue to another format, and
     whenever `offline.db` is made again. **Whoever takes a change out of the budget here sets `until`,** and
-    one that comes into it again gets a new place. After another history they mean nothing, and such a row
-    is not compared (R44).
+    one that comes into it again gets a new place.
+  - **When the history is replaced (R44)** many changes get a row that never had one here, with a number that
+    is higher than that of a later change. So `knew` says which of those were in front of a maker. For a
+    change that waits it is each that has a version up to its `based_on`, and each that the places say it of.
+    For one that was saved it is each before it, since it was compared with those as it was saved (R26). Where
+    nobody noted it, a person is asked. So they can be asked once too often, and never too seldom.
   - **An earlier change covers what it was put over.** When a change of this machine replaced the same thing,
     was in front of the maker, and is in the budget, then all that was done to that thing before it is known
     too: somebody chose it over the others, and this one was made on top of it. That goes for one that is
@@ -1320,8 +1322,10 @@ finds what only it has.
     it is over, and there are two ways out. `kanz promote --yes` once more, on the machine that says so, puts its
     count above both, and the other one stops. Or one of the two joins the other one.
   - **A main server that joins another one of the same budget** may have the higher count. It says hello without
-    a count first, since that would stop the other one before anybody chose. When the person has said which
-    budget goes, it says hello with `Kanz-Joins`, and the one that stays goes above the count it is told. A
+    a count first, since that would stop the other one also when the join is refused. Whoever connects it has
+    chosen: what only this one has comes into its list (R44). So it says hello with `Kanz-Joins` then, and the
+    one that stays goes above the count it is told. `get_sync` says before what connecting does, and the answer
+    says after it how many changes are in the list. A
     machine that was made the main server after the other one is refused, as in
     [Joining](#joining-a-main-server): its `heard` is as high as the count there.
   - **It refuses the token:** nobody can tell it, and it may go on as a main server, or be a copy by now.
@@ -1359,12 +1363,21 @@ finds what only it has.
   `based_on` becomes that version when it was later. A pair in `numbers` that pointed to one of them
   is undone, and made again when the history has its key. `history` becomes another text. All of it
   is in the transaction of R4, and the pairs are looked at again at each start.
-  - What names nothing from after that version stays queued, and is compared like every other. What does is a
-    conflict with `unreadable` (R21). It says what the person did, so that they can make it again, and
-    `mine` is not among its choices.
-  - **Until [#126](https://github.com/timscave/kanz/issues/126)** nobody looks for that version. Every row
-    that still has its input becomes a conflict with `unreadable`, whatever it names, and one that was
-    dropped stays dropped. `connect_main` says how many changes that are before the budget is replaced.
+  - **Which numbers were given later.** A number only goes up. So each one from the first that was given after
+    that version on is of a later record or change, and what made it is in the log of the file that goes. It gets
+    the temporary number that it had here, or a new one, with the key of the change that made it. When the
+    history that comes has that change too, its number there takes the place at once. The number of a note is its
+    month, and the settings have one number for good, so those stay.
+  - What names nothing from after that version stays queued, and is compared like every other. What does waits
+    for the change that made it (R29), which is a conflict with `only_here` by then. What is about something that
+    no change made which could be kept, such as interest that the budget added, is a conflict with `unreadable`
+    (R21). It says what the person did, so that they can make it again, and `mine` is not among its choices.
+  - **Who can say what a number stood for.** The file here, when it has the last version that `queue.db` knows
+    of. When it is an older one or one from before the last join, or is lost, nobody can, unless the history that
+    comes has that version. See [Joining](#joining-a-main-server).
+  - **What both have.** A change with its key in both was brought there by another machine. A row of it is
+    `dropped`, with the version it has there (R14), and one that has none here gets one when something that was
+    made after it waits. So nobody is asked about it, and it covers nothing (R25).
 - **R45.** A restored backup takes the later changes away on that machine. A row that was `saved` and whose
   key the backup does not have becomes `dropped` in the same transaction, without a version and with that as
   its `problem`, so nothing undoes a backup by itself. It is taken out of the budget here, so its `until` is
@@ -1764,8 +1777,9 @@ Each was walked through the table above.
 - **A backup is restored on the main server.** The count goes up. A copy that is no further than the
   backup goes on. One that is further needs attention with `replaced`, also when the file was put
   back by hand and the count is the same, since its last stamp is not there. Connecting again puts
-  the changes that only it has in the list of conflicts. What was queued stays queued as long as it names
-  nothing that was made after the backup. The rest is in the list too, and has to be made again by hand (R44).
+  the changes that only it has in the list of conflicts. What was queued stays queued, and is sent, as long as
+  it has nothing to do with what was made after the backup. The rest waits for that in the list, and is made
+  with it (R44).
 - **An old main server comes back.** The new one keeps its address and tells it, so it stops (R41), also when
   a backup was restored there and it counts more. Until then both make changes: who promotes a copy is told to change nothing there.
   Its copies hear of it from its hello, where `current` is false. When it joins, what only it has
@@ -1835,22 +1849,23 @@ machines would have one name.
      no budget to make the changes in, so `next` says to get it from its own main server again first.
      With `replace` it goes on, and the queue is kept also when there is no budget file to keep.
    - **The same budget:** nothing to ask either, since nothing is lost: what only it has comes into the
-     list of conflicts with [#126](https://github.com/timscave/kanz/issues/126). Until then a budget with
-     changes that the main server does not have is refused with `needs_choice` too, and is kept in
-     `backups/` with `replace`. The message says how many changes are queued, that these are set aside then,
-     and that they stay in the list (R44). When the file here is lost there is nothing to keep, so nothing is
-     asked: they are set aside, and the answer has their number in `conflicts`.
+     list of conflicts, and the file is kept in `backups/`. The answer says how many changes that are, in
+     `only_here`. When the file of a main server cannot be read, it is refused and nothing changes: nobody
+     would hear of what only that one had. A copy whose file is lost gets the budget all the same.
 3. The file is downloaded beside `kanz.db`, and checked. When hello said `known` and
    `kanz.db` can be read, this is not needed: one transaction in `queue.db` writes the address, the
    token, the count, and the last version of `kanz.db` with its stamp, and the machine is a copy.
 4. From here on it is the replacement of R4. Nothing is served, so no write can come between the
-   comparison and the new file. When a change was made since hello was said, 1 to 3 are done again: three
-   times, and then the answer is `stale`. With `replace` that is not looked at, since every change is in
-   the file that is kept. Its one transaction in `queue.db` does all of this:
+   comparison and the new file. A change of the same budget that was made since hello was said is one of
+   those that only it has. A budget that was started here since then is another one: the answer is `stale`, and
+   nothing is done, but with `replace`. When the budget here is to stay as it is, and was changed since, 1 to 3
+   are done again, three times. All that is needed of the file here is read first. The one transaction in
+   `queue.db` does all of this:
    - The last version with the same stamp in both files is found. The numbers given after it become
      temporary (R44).
    - Each application after it that has a key, and whose key the downloaded history does not have,
-     becomes a conflict with `only_here`, with its own key and before the rows that are there. Its
+     becomes a conflict with `only_here`, with its own key and before the rows that are there. An undo
+     that took later changes with it is several applications and one change. Its
      `based_on` is the last version with the same stamp, unless it has an earlier one. If it
      has a row here already, that row is used, and loses its version. One from before `0004` has no
      `input`: it is `unreadable`, with `old/<stamp>` as its key.
@@ -1997,7 +2012,8 @@ that computer can run it, and has the same numbers to show and the same two yese
   after. The test takes the place of `Around` in `kanz-sync`: the network, and the threads for files. A
   run is made from a number: writes and retries on every machine, kills at each step of a write or of
   a download, lost and damaged files, restored backups, a new main server from a backup or from a budget
-  that was brought, joining, leaving, revoked devices and wrong clocks. A copy that is away goes on with its
+  that was brought, joining, leaving, a copy that is promoted while the old main server is lost or goes on, an
+  old main server that comes back, revoked devices and wrong clocks. A copy that is away goes on with its
   `offline.db`, and works on what it made there. Then all is well again and everybody connects. At the end all
   have the same budget and the same stamps, `check` finds nothing, no `offline.db` is left (R48), and these
   hold. The machine that knows of the most replacements is promoted for that, when it is a copy or was stopped.
@@ -2027,6 +2043,8 @@ that computer can run it, and has the same numbers to show and the same two yese
     without being told;
   - a restored backup counts more than all that the machine knew of (R40), a main server that was told of a
     higher count makes nothing (R41), and a change keeps the day it was made on (R19);
+  - when a history is replaced, each change that only the old one had is in the list, nothing comes into it after
+    a restored backup, and nothing loses its numbers while a file still says what they meant (R44, R45);
   - no change was set aside on a file that is older than the one it was made on;
   - no machine undid a restored backup by itself, and none knows of a replacement that nobody made;
   - no change had to be given up while the one it needs was still in the queue, also when that one is set aside.
@@ -2042,9 +2060,9 @@ that computer can run it, and has the same numbers to show and the same two yese
   depends on them. A run that fails is made as short as it can be and printed, one of the second kind with
   its order and with all that happened. One that found something becomes a test in `kept.rs`. A number
   stands for other steps once the steps of a run are made in another way.
-- `broken.rs` leaves out each rule that can be left out, and needs the run to fail: R4, R10, R12, R13,
+- `broken.rs` leaves out each rule that can be left out, and needs the run to fail: R10, R12, R13,
   R16, R24, R25, R43 and R44. Most are broken from the outside, by the connection or by a trigger in
-  `queue.db`. For R4 and R10 `kanz-store` has a switch that only a test can call. A release has none, and
+  `queue.db`. For R10 `kanz-store` has a switch that only a test can call. A release has none, and
   does not compile with one (`crates/kanz-api/tests/timing.rs`).
 - The runs count how often each row of the table was taken, and fail when the table says that it cannot
   happen. Some rows are so rare that thousands of runs miss them, so `rows.rs` has a short run for each kind of

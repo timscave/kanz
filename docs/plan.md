@@ -138,9 +138,11 @@ the state. Settings shows both.
   between the two when there is one. With a queue and "Needs attention", "3 changes queued." comes
   before `next`.
 - Disconnect says "What is changed here from then on is not on the main server. You can connect again
-  with a new file. Kanz then asks which budget stays here." With
-  [#126](https://github.com/timscave/kanz/issues/126) such changes come up under Conflicts and nothing is
-  asked, so that issue changes the last sentence.
+  with a new file. What only this computer has then comes up under Conflicts."
+- The form to connect says "This computer gets a copy of the budget, which also works while the main server
+  is off. What only this computer has of the same budget comes up under Conflicts." The answer of
+  `connect_main` ends with "3 changes that only this computer had are under Conflicts.", or "1 change that only
+  this computer had is under Conflicts.", and the notice of the app says the same.
 - The line above it is "Has the budget" or "Has a copy of the budget", and "Has the budget as it was"
   on a main server that was replaced. A computer that is no copy has "This computer is the main
   server", with copies or without. Backups are "One a day, the last 30 are kept" there, and "Made on
@@ -253,13 +255,7 @@ The name of the kept file is not known before it is made, so `needs_choice` says
 `backups/`", and the answer of a `connect_main` that did it has the whole path in `kept`. When something
 waited, `kept_queue` has the path of its list.
 
-**Until [#126](https://github.com/timscave/kanz/issues/126)** the same budget is refused with `needs_choice`
-too, when it has changes that the main server does not have:
-
-| When | `message` | `next` |
-|---|---|---|
-| Nothing waits | The budget here has changes that the main server does not have. | To put the one of the main server in its place, connect with `replace`. The one that is here is kept in `backups/`. |
-| Changes or conflicts wait | The same, and: 3 changes are queued and 2 conflicts are not settled. If you replace the budget, they are set aside and never sent. They stay in the list of conflicts, so that you can make them again yourself. | The same, with: is kept in `backups/`, without them. |
+Nothing is asked about the same budget. What only this computer has of it comes into the list of conflicts.
 
 The refusals of `disconnect_main`:
 

@@ -33,8 +33,21 @@ impl Two {
         here.close()
     }
 
+    fn makes_if(&self, is_so: bool, name: &str, input: Value) {
+        if is_so {
+            self.makes(name, input);
+        }
+    }
+
     /// It gets the whole budget of the other one, and is a copy of that from then on.
     fn comes_back(&mut self) {
+        let failed = self.tries_to_come_back();
+        assert!(failed.is_none(), "{failed:?}");
+        assert_eq!(self.here().budget().version, self.there.budget().version);
+    }
+
+    /// The same, with the reason why it could not.
+    fn tries_to_come_back(&mut self) -> Option<kanz_ops::Problem> {
         let there = self.there.holds().unwrap();
         let closed = self.closes();
         copy_file(self.there.path(), &new_file(&self.path)).unwrap();
@@ -54,10 +67,10 @@ impl Two {
             at: NOW,
             did: "Connected",
         };
-        closed.machine().replace(&self.path, &by, WHEN).unwrap();
+        let done = closed.machine().replace(&self.path, &by, WHEN);
         let opened = closed.open().map_err(|failed| failed.problem).unwrap();
         self.here = Some(Arc::new(opened));
-        assert_eq!(self.here().budget().version, self.there.budget().version);
+        done.err().map(kanz_commands::problem)
     }
 
     /// The main server goes back to the backup that `backs_up` made.
@@ -473,6 +486,40 @@ fn without_a_file_only_what_was_made_here_is_known() {
     assert_eq!(two.assigned("Chess"), 0);
     assert_eq!(two.waits().queued, 0);
     two.are_the_same();
+}
+
+/// A main server whose History cannot be read may have changes that nobody else has. Nobody would hear of them, so
+/// nothing is done. A copy has nothing of its own in that file.
+#[test]
+fn a_main_server_that_cannot_say_what_it_has_is_not_replaced() {
+    for is_copy in [false, true] {
+        let mut two = Two::new();
+        if !is_copy {
+            two.goes_its_own_way();
+        }
+        two.makes_if(!is_copy, "assign", json!({"category": "Fuel", "add": 3}));
+        two.there("assign", json!({"category": "Fuel", "add": 5}));
+        two.there("assign", json!({"category": "Fuel", "add": 6}));
+        if is_copy {
+            two.bring();
+            // The main server went back, so the histories go apart all the same.
+            let backup = two.path.with_file_name("sample.db");
+            copy_file(&two._seed.path().join("kanz.db"), &backup).unwrap();
+            two.restores(&backup);
+        }
+        let spoils = "UPDATE applications SET kind = 'x' WHERE version = (SELECT max(version) FROM applications)";
+        let sql = rusqlite::Connection::open(&two.path).unwrap();
+        sql.execute(spoils, []).unwrap();
+        drop(sql);
+        let before = two.here().machine().standing().unwrap();
+        let failed = two.tries_to_come_back();
+        let after = two.here().machine().standing().unwrap();
+        assert_eq!(failed.is_some(), !is_copy, "{failed:?}");
+        assert_eq!(before == after, !is_copy);
+        if let Some(failed) = failed {
+            assert!(failed.message.contains("the budget file"), "{failed}");
+        }
+    }
 }
 
 /// What the budget did by itself is no change of a person. The other one does the same.

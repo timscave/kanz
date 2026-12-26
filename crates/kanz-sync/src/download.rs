@@ -1,0 +1,598 @@
+//! The whole budget as it comes from the main server. It is written beside the one here, unpacked,
+//! checked and closed, and only then put in its place, while nothing is served (R4).
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use flate2::write::GzDecoder;
+use hyper::body::Bytes;
+use kanz_commands::{Commands, Holds, Unopened, problem};
+use kanz_ops::{Code, Problem};
+use kanz_store::{
+    Follows, Last, MainServer, Replacement, Store, StoreError, coming_file, new_file, remove_whole,
+    step,
+};
+use tokio::sync::{Mutex, OwnedMutexGuard, mpsc};
+
+use crate::client::{Client, Says, Trouble};
+
+/// The largest budget that is taken, as it is on the disk. What is sent is packed, and little of it
+/// could become more than the disk has.
+const LARGEST: u64 = 1 << 30;
+
+/// Why there is no budget to put in the place of the one here. That one was not touched.
+#[derive(Debug)]
+pub(crate) enum Failed {
+    /// It did not come whole, or not at all.
+    Trouble(Trouble),
+    /// It came whole and does not add up.
+    Damaged,
+    /// There is no room for it here.
+    Full,
+    /// Something else on this machine.
+    Here {
+        problem: Problem,
+        /// Whether the main server had made the file for it.
+        was_asked: bool,
+    },
+}
+
+impl Failed {
+    fn here(problem: Problem) -> Self {
+        Self::Here {
+            problem,
+            was_asked: true,
+        }
+    }
+}
+
+impl From<StoreError> for Failed {
+    fn from(error: StoreError) -> Self {
+        match error {
+            error if error.is_full() => Self::Full,
+            error if error.is_damage() => Self::Damaged,
+            error => Self::here(problem(error)),
+        }
+    }
+}
+
+impl From<io::Error> for Failed {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            // Of what unpacks it.
+            ErrorKind::InvalidInput
+            | ErrorKind::InvalidData
+            | ErrorKind::UnexpectedEof
+            | ErrorKind::WriteZero => Self::Damaged,
+            _ => StoreError::from(error).into(),
+        }
+    }
+}
+
+/// One budget is written at a time. Whoever gave one up may still be writing it.
+pub(crate) type Alone = Arc<Mutex<()>>;
+
+/// A budget that came whole and adds up, closed. It is removed when nobody puts it in its place.
+pub(crate) struct Coming {
+    path: PathBuf,
+    identity: String,
+    pub(crate) last: Option<Last>,
+    /// Whether it has all of the history that this machine had.
+    same_history: bool,
+    _alone: OwnedMutexGuard<()>,
+}
+
+impl Drop for Coming {
+    fn drop(&mut self) {
+        let _ = remove_whole(&self.path);
+    }
+}
+
+/// The file while it is written.
+struct Making {
+    path: PathBuf,
+    alone: OwnedMutexGuard<()>,
+}
+
+/// A file that may only get so large.
+struct Limited {
+    file: File,
+    left: u64,
+}
+
+impl Write for Limited {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() as u64 > self.left {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let written = self.file.write(bytes)?;
+        self.left -= written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+/// A part of the file, or nothing after the last one. A sender that is gone without that was cut.
+type Part = Option<Bytes>;
+
+/// Makes the file that is written, for its owner alone.
+fn make(to: &Path) -> Result<File, Failed> {
+    remove_whole(to)?;
+    let made = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(to);
+    Ok(made?)
+}
+
+fn unpack(parts: &mut mpsc::Receiver<Part>, file: File, largest: u64) -> Result<(), Failed> {
+    let mut unpacked = GzDecoder::new(Limited {
+        file,
+        left: largest,
+    });
+    loop {
+        match parts.blocking_recv() {
+            Some(Some(part)) => unpacked.write_all(&part)?,
+            Some(None) => break,
+            None => return Err(Failed::Trouble(Trouble::Silent)),
+        }
+    }
+    unpacked.finish()?;
+    Ok(())
+}
+
+/// What the file is to be compared with.
+#[derive(Clone, Debug)]
+pub(crate) struct Expected {
+    /// The budget that hello named.
+    pub(crate) budget: String,
+    /// The replacement count that it named.
+    pub(crate) count: i64,
+    /// The last version that this machine had, of the same budget.
+    pub(crate) last: Option<Last>,
+}
+
+/// Looks at a file that came whole: whose it is, and whether it adds up.
+fn look(made: Making, expected: &Expected) -> Result<Coming, Failed> {
+    let store = Store::open_copy(&made.path, None)?;
+    if store.identity() != expected.budget || store.replaced() > expected.count {
+        // Another one is served there by now, or it was replaced since, and hello says so.
+        return Err(Failed::Trouble(Trouble::Silent));
+    }
+    if !store.check()?.problems.is_empty() || store.has_temporary_numbers()? {
+        return Err(Failed::Damaged);
+    }
+    let same_history = match &expected.last {
+        Some(last) => store.has(last)?,
+        None => false,
+    };
+    let last = store.last()?;
+    let identity = store.identity().to_owned();
+    store.close()?;
+    step("the budget came");
+    Ok(Coming {
+        path: made.path,
+        identity,
+        last,
+        same_history,
+        _alone: made.alone,
+    })
+}
+
+fn write(
+    mut parts: mpsc::Receiver<Part>,
+    file: File,
+    made: Making,
+    expected: &Expected,
+) -> Result<Coming, Failed> {
+    let path = made.path.clone();
+    let whole = unpack(&mut parts, file, LARGEST).and_then(|()| look(made, expected));
+    if whole.is_err() {
+        // The next start would remove it too.
+        let _ = remove_whole(&path);
+    }
+    whole
+}
+
+/// Gets the budget of a main server, for the machine whose budget is at `budget`. Given up at any time,
+/// nothing is left of it.
+pub(crate) async fn download(
+    client: Client,
+    says: Says,
+    budget: PathBuf,
+    expected: Expected,
+    alone: Alone,
+) -> Result<Coming, Failed> {
+    let alone = alone.lock_owned().await;
+    let stopped = |_| {
+        Failed::here(Problem::new(
+            Code::Internal,
+            "Kanz stopped in the middle of it.",
+        ))
+    };
+    let path = coming_file(&budget);
+    // First, so that nobody makes a file there that has no place here.
+    let to = path.clone();
+    let place = tokio::task::spawn_blocking(move || make(&to)).await;
+    let file = place.map_err(stopped)?.map_err(|failed| match failed {
+        Failed::Here { problem, .. } => Failed::Here {
+            problem,
+            was_asked: false,
+        },
+        failed => failed,
+    })?;
+    let made = Making { path, alone };
+    let mut parts = match client.file(&says).await {
+        Ok(parts) => parts,
+        Err(trouble) => {
+            let _ = remove_whole(&made.path);
+            return Err(Failed::Trouble(trouble));
+        }
+    };
+    let (to_write, received) = mpsc::channel(4);
+    let written = tokio::task::spawn_blocking(move || write(received, file, made, &expected));
+    loop {
+        // A cut ends this function, and with it the sender: the other end sees that it is not whole.
+        let part = match parts.next().await {
+            Ok(part) => part,
+            Err(trouble) => {
+                drop(to_write);
+                // Nobody else writes there once this has returned.
+                let _ = written.await;
+                return Err(Failed::Trouble(trouble));
+            }
+        };
+        let is_last = part.is_none();
+        // When nobody takes it, what is written has failed, and says why.
+        if to_write.send(part).await.is_err() || is_last {
+            break;
+        }
+    }
+    written.await.map_err(stopped)?
+}
+
+/// How a budget that came takes the place of the one here.
+pub(crate) struct Put {
+    pub(crate) main: MainServer,
+    /// The join by which this machine followed when the budget was asked for. Nothing on one that was no
+    /// copy. When it is another one by now, nothing is replaced.
+    pub(crate) joined: Option<String>,
+    /// The replacement count of the main server.
+    pub(crate) count: i64,
+    /// Whether `queue.db` is about the budget that goes. Then it is kept beside that one.
+    pub(crate) keeps_the_queue: bool,
+    /// What was compared with the main server, when nobody was asked about the budget that goes. When
+    /// something was changed here since, nothing is replaced. A copy needs none: nothing but the log
+    /// changes it.
+    pub(crate) compared: Option<Option<Last>>,
+    /// For the admin log.
+    pub(crate) did: String,
+}
+
+/// Something was changed here since the comparison, or since the budget was asked for, so nothing was
+/// done.
+pub(crate) fn changed() -> Problem {
+    Problem::new(
+        Code::Stale,
+        "The budget here was changed in the meantime, so nothing was done.",
+    )
+    .next("Connect again.")
+}
+
+/// Puts a budget that came in the place of the one here, while nothing is served. Answers with where the
+/// old one is kept.
+pub(crate) fn put(
+    commands: Commands,
+    coming: &Coming,
+    by: &Put,
+) -> (
+    Result<Option<PathBuf>, Problem>,
+    Result<Commands, Box<Unopened>>,
+) {
+    // Nobody else has the budget now, so this stays as it is until it is closed.
+    let is_as_it_was = |holds: &Holds| {
+        let compared = by.compared.as_ref();
+        holds.joined == by.joined && compared.is_none_or(|compared| holds.last == *compared)
+    };
+    match commands.holds() {
+        Ok(holds) if is_as_it_was(&holds) => {}
+        Ok(_) => return (Err(changed()), Ok(commands)),
+        Err(problem) => return (Err(problem), Ok(commands)),
+    }
+    let now = commands.clock().now();
+    let closed = commands.close();
+    let path = &closed.again.path;
+    let replace = || {
+        let when = now.name();
+        if by.keeps_the_queue {
+            closed.machine.keep_a_copy(path, &when)?;
+        }
+        fs::rename(&coming.path, new_file(path))?;
+        let follows = Follows {
+            main: by.main.clone(),
+            last: coming.last.clone(),
+        };
+        let replacement = Replacement {
+            identity: &coming.identity,
+            replaced: by.count,
+            same_history: coming.same_history,
+            follows: Some(&follows),
+            at: now.at,
+            did: &by.did,
+        };
+        closed.machine.replace(path, &replacement, &when)
+    };
+    let replaced = replace();
+    let next = closed.open();
+    let replaced = match replaced {
+        // It was finished just now, as the file was opened.
+        Err(StoreError::Decided(_)) if next.is_ok() => Ok(None),
+        replaced => replaced.map_err(problem),
+    };
+    (replaced, next)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::LazyLock;
+
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use jiff::tz::TimeZone;
+    use kanz_commands::sample::seed;
+    use kanz_commands::{Clock, Limits};
+    use kanz_store::{REAL_NUMBERS_END, copy_file};
+
+    use super::*;
+
+    /// Unpacks what is sent in parts, with nothing after the last one or a cut.
+    fn unpacked(sent: &[u8], is_cut: bool, largest: u64) -> Result<Vec<u8>, Failed> {
+        let folder = tempfile::tempdir().unwrap();
+        let to = folder.path().join("kanz.db.coming");
+        let (sender, mut parts) = mpsc::channel(sent.len() / 100 + 2);
+        for part in sent.chunks(100) {
+            sender.try_send(Some(Bytes::copy_from_slice(part))).unwrap();
+        }
+        if !is_cut {
+            sender.try_send(None).unwrap();
+        }
+        drop(sender);
+        unpack(&mut parts, make(&to).unwrap(), largest).map(|()| fs::read(&to).unwrap())
+    }
+
+    #[test]
+    fn a_file_is_whole_or_it_is_an_error() {
+        let content: Vec<u8> = (0..200_000_u32).flat_map(u32::to_le_bytes).collect();
+        let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+        packed.write_all(&content).unwrap();
+        let packed = packed.finish().unwrap();
+        assert_eq!(unpacked(&packed, false, LARGEST).unwrap(), content);
+
+        let cut = unpacked(&packed, true, LARGEST);
+        assert!(matches!(cut, Err(Failed::Trouble(Trouble::Silent))));
+        let half = unpacked(&packed[..packed.len() / 2], false, LARGEST);
+        assert!(matches!(half, Err(Failed::Damaged)), "{half:?}");
+        let last = unpacked(&packed[..packed.len() - 1], false, LARGEST);
+        assert!(matches!(last, Err(Failed::Damaged)), "{last:?}");
+        let mut other = packed.clone();
+        *other.last_mut().unwrap() ^= 1;
+        let other = unpacked(&other, false, LARGEST);
+        assert!(matches!(other, Err(Failed::Damaged)), "{other:?}");
+        let more = [&packed[..], b"more"].concat();
+        let more = unpacked(&more, false, LARGEST);
+        assert!(matches!(more, Err(Failed::Damaged)), "{more:?}");
+        let html = unpacked(b"<html></html>", false, LARGEST);
+        assert!(matches!(html, Err(Failed::Damaged)), "{html:?}");
+    }
+
+    /// A few bytes can stand for more than the disk has.
+    #[test]
+    fn what_becomes_too_large_is_not_unpacked_to_its_end() {
+        let mut packed = GzEncoder::new(Vec::new(), Compression::best());
+        packed.write_all(&vec![0; 1 << 20]).unwrap();
+        let packed = packed.finish().unwrap();
+        assert!(packed.len() < 2000);
+        assert!(unpacked(&packed, false, 1 << 20).is_ok());
+        let failed = unpacked(&packed, false, (1 << 20) - 1);
+        assert!(matches!(failed, Err(Failed::Damaged)), "{failed:?}");
+    }
+
+    /// The whole budget is in it, before anyone knows whether it is taken.
+    #[test]
+    fn the_file_is_the_owners_alone_from_its_first_byte() {
+        let folder = tempfile::tempdir().unwrap();
+        let to = folder.path().join("kanz.db.coming");
+        let is_alone = || {
+            make(&to).unwrap();
+            assert_eq!(to.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        };
+        is_alone();
+        // Whatever is left of another one goes first, with who may read it.
+        fs::set_permissions(&to, fs::Permissions::from_mode(0o644)).unwrap();
+        is_alone();
+    }
+
+    /// Nobody makes a budget for a machine that has no place for it.
+    #[tokio::test]
+    async fn the_place_is_made_before_anyone_is_asked() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::create_dir_all(folder.path().join("kanz.db.coming/x")).unwrap();
+        let nobody = crate::Address::read("http://127.0.0.1:1").unwrap();
+        let expected = Expected {
+            budget: "one".into(),
+            count: 0,
+            last: None,
+        };
+        let budget = folder.path().join("kanz.db");
+        let client = Client::new(nobody, "token".into());
+        let failed = download(client, Says::default(), budget, expected, Alone::default()).await;
+        let failed = failed.map(|_| ()).unwrap_err();
+        let was_asked = match &failed {
+            Failed::Here { was_asked, .. } => *was_asked,
+            _ => true,
+        };
+        assert!(!was_asked, "{failed:?}");
+    }
+
+    static SAMPLE: LazyLock<Vec<u8>> = LazyLock::new(|| {
+        let folder = tempfile::tempdir().unwrap();
+        let [there, copied] = ["kanz.db", "copied.db"].map(|name| folder.path().join(name));
+        drop(seed(&there, TimeZone::UTC).unwrap());
+        copy_file(&there, &copied).unwrap();
+        fs::read(copied).unwrap()
+    });
+
+    /// The sample budget as it came, after this was done to it at the main server or on the way.
+    fn came(changes: &str, expected: impl FnOnce(&mut Expected)) -> Result<Coming, Failed> {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("kanz.db.coming");
+        fs::write(&path, &*SAMPLE).unwrap();
+        let store = Store::open_copy(&path, None).unwrap();
+        (store.connection().execute_batch(changes)).unwrap();
+        let mut as_expected = Expected {
+            budget: store.identity().to_owned(),
+            count: 0,
+            last: store.last().unwrap(),
+        };
+        store.close().unwrap();
+        expected(&mut as_expected);
+        let alone = Alone::default().try_lock_owned().unwrap();
+        look(Making { path, alone }, &as_expected)
+    }
+
+    #[test]
+    fn a_budget_that_came_whole_says_what_it_has() {
+        let last = |came: &Coming| came.last.as_ref().unwrap().version;
+        let all = came("", |_| {}).unwrap();
+        assert!(all.same_history && last(&all) > 100);
+        let new = came("", |expected| expected.last = None).unwrap();
+        assert!(!new.same_history);
+        // The version that this machine had is there, and is another one.
+        let other = came("", |expected| {
+            expected.last.as_mut().unwrap().stamp = "another".into();
+        });
+        assert!(!other.unwrap().same_history);
+        // It was replaced since that file was made, and nobody here has to know.
+        assert!(came("", |expected| expected.count = 1).is_ok());
+    }
+
+    /// R54: a download that ends after this machine has joined another main server, or after it was
+    /// changed when nobody was asked, replaces nothing.
+    #[test]
+    fn what_comes_too_late_takes_no_place() {
+        let folder = tempfile::tempdir().unwrap();
+        let [path, to] = ["kanz.db", "kanz.db.coming"].map(|name| folder.path().join(name));
+        fs::write(&path, &*SAMPLE).unwrap();
+        let clock = Clock::fixed(TimeZone::UTC, 1_797_325_920);
+        let mut commands = Commands::open(&path, clock, Limits::default()).unwrap();
+        let main = |address: &str| MainServer {
+            address: address.to_owned(),
+            token: "token".to_owned(),
+        };
+        let last = commands.holds().unwrap().last;
+        let joins = |commands: &Commands, address: &str| {
+            let follows = Follows {
+                main: main(address),
+                last: last.clone(),
+            };
+            assert!(commands.follow_main(&follows, 0, "Connected").unwrap());
+            commands.holds().unwrap().joined
+        };
+        let first = joins(&commands, "http://100.64.0.10:4765");
+        let second = joins(&commands, "http://100.64.0.11:4765");
+        // Another join of the very same main server is another one too: somebody disconnected between.
+        let third = joins(&commands, "http://100.64.0.11:4765");
+        let coming = |identity: &str| {
+            fs::write(&to, &*SAMPLE).unwrap();
+            Coming {
+                path: to.clone(),
+                identity: identity.to_owned(),
+                last: last.clone(),
+                same_history: true,
+                _alone: Alone::default().try_lock_owned().unwrap(),
+            }
+        };
+        let put_by = |commands: Commands, joined: &Option<String>, compared| {
+            let by = Put {
+                main: main("http://100.64.0.10:4765"),
+                joined: joined.clone(),
+                count: 0,
+                keeps_the_queue: false,
+                compared,
+                did: "Got the whole budget from the main server again".to_owned(),
+            };
+            let identity = commands.holds().unwrap().standing.budget.unwrap();
+            let (done, commands) = put(commands, &coming(&identity), &by);
+            (done, commands.map_err(|failed| failed.problem).unwrap())
+        };
+        for (joined, compared) in [
+            (&first, None),
+            (&second, None),
+            (&None, None),
+            (&third, Some(None)),
+        ] {
+            let (done, next) = put_by(commands, joined, compared);
+            assert_eq!(done.unwrap_err().code, Code::Stale);
+            assert_eq!(next.holds().unwrap().joined, third);
+            assert!(!folder.path().join("backups").exists());
+            commands = next;
+        }
+        let (done, commands) = put_by(commands, &third, None);
+        assert!(done.unwrap().is_some_and(|kept| kept.is_file()));
+        let joined = commands.holds().unwrap().joined;
+        assert!(
+            joined.is_some() && joined != third,
+            "each has a name of its own"
+        );
+    }
+
+    /// Between hello and the file the main server may have become another one. Hello says so next.
+    #[test]
+    fn a_budget_that_hello_did_not_name_is_not_taken() {
+        let is_silence = |came: Result<Coming, Failed>| {
+            let failed = came.map(|_| ()).unwrap_err();
+            let is_it = matches!(failed, Failed::Trouble(Trouble::Silent));
+            assert!(is_it, "{failed:?}");
+        };
+        is_silence(came("", |expected| expected.budget = "another".into()));
+        is_silence(came("UPDATE budget SET replaced = 1", |_| {}));
+        is_silence(came(
+            "UPDATE budget SET replaced = 9223372036854775807",
+            |_| {},
+        ));
+    }
+
+    /// R4, R5: a figure that is wrong here would be believed, since it is the one of the main server.
+    #[test]
+    fn a_budget_that_does_not_add_up_is_not_taken() {
+        let max = "(SELECT max(change_id) FROM applications)";
+        let temporary = REAL_NUMBERS_END + 1;
+        let changes = [
+            "UPDATE category_months SET assigned = assigned + 1000 WHERE (category_id, month) IN
+             (SELECT category_id, month FROM category_months WHERE assigned > 0 LIMIT 1)"
+                .to_owned(),
+            "DELETE FROM application_rows WHERE version = 100".to_owned(),
+            // It adds up, and has a number that no main server gives.
+            format!(
+                "BEGIN; PRAGMA defer_foreign_keys = ON;
+                 UPDATE changes SET id = {temporary} WHERE id = {max};
+                 UPDATE applications SET change_id = {temporary} WHERE change_id = {max};
+                 COMMIT"
+            ),
+        ];
+        for change in changes {
+            let came = came(&change, |_| {}).map(|_| ());
+            let failed = came.expect_err(&change);
+            assert!(matches!(failed, Failed::Damaged), "{change}: {failed:?}");
+        }
+        assert!(came("", |_| {}).is_ok());
+    }
+}

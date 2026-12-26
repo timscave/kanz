@@ -8,7 +8,7 @@ use kanz_core::Date;
 use kanz_ops::Problem;
 use kanz_store::{
     Here, Replacement, Standing, Store, WITH_IDENTITY, copy_file, file_version, first_stamp,
-    new_file, open_reader, open_to_replace, remove_whole,
+    new_file, open_reader, open_to_replace, remove_whole, take_the_place,
 };
 
 use crate::admin::{Backup, Backups};
@@ -85,7 +85,7 @@ pub(crate) fn make(commands: &Commands, who: Who, again: bool) -> Result<(), Pro
         let _ = fs::remove_file(&making);
         return Err(refused);
     }
-    fs::rename(&making, &backup).map_err(fault)?;
+    take_the_place(&making, &backup).map_err(problem)?;
     for old in backups_in(&folder).into_iter().skip(KEPT) {
         fs::remove_file(folder.join(old.name)).map_err(fault)?;
     }
@@ -99,21 +99,21 @@ pub struct Restored {
     pub kept: Option<PathBuf>,
 }
 
-/// Refuses to restore anything on a machine whose budget another one decides about.
-fn may_restore(here: &Standing) -> Result<(), Problem> {
-    if here.is_copy {
-        return Err(
-            Problem::refused("This machine has a copy of the budget of a main server.")
-                .next("Restore the backup on the main server."),
-        );
+/// The count of a budget that is restored, whose file has `count`: one above all that this machine
+/// knows of it. Both counts in `queue.db` are of the budget that it names there, and say nothing about
+/// another one. Refuses it where another machine is the main server of that budget.
+fn next_count(here: &Standing, identity: &str, count: i64) -> Result<i64, Problem> {
+    let mut highest = count;
+    if here.budget.as_deref() == Some(identity) {
+        if here.was_replaced() {
+            return Err(
+                Problem::refused("Another machine is the main server of this budget now.")
+                    .next("Restore the backup there."),
+            );
+        }
+        highest = highest.max(here.replaced);
     }
-    if here.was_replaced() {
-        return Err(
-            Problem::refused("Another machine is the main server of this budget now.")
-                .next("Restore the backup there."),
-        );
-    }
-    Ok(())
+    Ok(highest.saturating_add(1))
 }
 
 fn of_another() -> Problem {
@@ -182,13 +182,18 @@ pub fn restore(path: &Path, backup: &Path, now: Now) -> Result<Restored, Problem
         )
     })?;
     let standing = machine.standing().map_err(problem)?;
-    may_restore(&standing)?;
+    if standing.is_copy {
+        return Err(
+            Problem::refused("This machine has a copy of the budget of a main server.")
+                .next("Restore the backup on the main server."),
+        );
+    }
     // A budget that was not started counts as none. One that is lost or damaged is still the one
     // that `queue.db` names.
-    let (there, known) = match &here {
-        Here::Budget(store) => (store.budget().settings().is_some(), store.replaced()),
-        Here::Damaged => (true, 0),
-        Here::Nothing => (false, 0),
+    let there = match &here {
+        Here::Budget(store) => store.budget().settings().is_some(),
+        Here::Damaged => true,
+        Here::Nothing => false,
     };
     let first = match &here {
         Here::Budget(store) => first_stamp(store.connection()).map_err(problem)?,
@@ -216,8 +221,7 @@ pub fn restore(path: &Path, backup: &Path, now: Now) -> Result<Restored, Problem
         if !same {
             store.forget_connections().map_err(problem)?;
         }
-        let highest = [standing.replaced, standing.seen, known, store.replaced()];
-        let replaced = highest.into_iter().max().unwrap_or(0) + 1;
+        let replaced = next_count(&standing, store.identity(), store.replaced())?;
         store.set_replaced(replaced).map_err(problem)?;
         let identity = store.identity().to_owned();
         store.close().map_err(problem)?;

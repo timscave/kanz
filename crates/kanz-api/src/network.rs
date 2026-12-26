@@ -18,13 +18,13 @@ use hyper::service::{Service, service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
 use kanz_core::Id;
+use kanz_sync::is_private;
 use rustix::net::sockopt::set_tcp_user_timeout;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use tokio::task::JoinSet;
 
 use crate::State;
-use crate::address::is_private;
 use crate::connections::{Connections, Shown};
 use crate::places::Places;
 use crate::tries::Tries;
@@ -133,7 +133,7 @@ impl Network {
 async fn write(state: State, lines: Vec<String>) {
     for line in lines {
         // A disk that is full must not end anything here.
-        if let Ok(file) = state.file.to_read().await {
+        if let Ok(file) = state.host.file.to_read().await {
             let _ = file.run(move |commands| commands.log_network(&line)).await;
         }
     }
@@ -141,9 +141,9 @@ async fn write(state: State, lines: Vec<String>) {
 
 /// Notes a request without the token of a device, and returns once it may have its refusal.
 pub(crate) async fn refused(state: &State, peer: Peer) {
-    held(&state.network.connections).refused(peer.number);
-    let wait = held(&state.network.tries).wrong(peer.from, Instant::now());
-    let lines = state.network.lines();
+    held(&state.host.network.connections).refused(peer.number);
+    let wait = held(&state.host.network.tries).wrong(peer.from, Instant::now());
+    let lines = state.host.network.lines();
     if !lines.is_empty() {
         // Apart, so that no stranger waits for the file either.
         tokio::spawn(write(state.clone(), lines));
@@ -153,8 +153,8 @@ pub(crate) async fn refused(state: &State, peer: Peer) {
 
 /// The same for a request that came while no budget can be opened. Whose token it has cannot be known.
 pub(crate) async fn unopened(state: &State, peer: Peer) {
-    held(&state.network.connections).refused(peer.number);
-    let wait = held(&state.network.tries).slow(peer.from, Instant::now());
+    held(&state.host.network.connections).refused(peer.number);
+    let wait = held(&state.host.network.tries).slow(peer.from, Instant::now());
     tokio::time::sleep(wait).await;
 }
 
@@ -181,7 +181,7 @@ async fn answer(
     peer: Peer,
     closed: oneshot::Receiver<()>,
 ) {
-    let _leaves = Leaves(Arc::clone(&state.network), peer);
+    let _leaves = Leaves(Arc::clone(&state.host.network), peer);
     let router = TowerToHyperService::new(router);
     let service = service_fn(move |mut request: hyper::Request<_>| {
         request.extensions_mut().insert(peer);
@@ -201,7 +201,7 @@ async fn answer(
     let mut connection = pin!(connection);
     let is_a_stranger_for_too_long = async {
         tokio::time::sleep(STRANGER).await;
-        if !held(&state.network.connections).is_a_strangers(peer.number) {
+        if !held(&state.host.network.connections).is_a_strangers(peer.number) {
             std::future::pending::<()>().await;
         }
     };
@@ -225,7 +225,7 @@ pub(crate) async fn serve(state: State, router: Router, listener: TcpListener) {
     let mut look = tokio::time::interval(LOOK);
     // Apart, since a long write would hold up those who come.
     let tell = |answered: &mut JoinSet<()>| {
-        let lines = state.network.lines();
+        let lines = state.host.network.lines();
         if !lines.is_empty() {
             answered.spawn(write(state.clone(), lines));
         }
@@ -244,14 +244,14 @@ pub(crate) async fn serve(state: State, router: Router, listener: TcpListener) {
             Ok((stream, from)) if is_private(from.ip()) => {
                 let _ = stream.set_nodelay(true);
                 ends_unread(&stream, NOT_TAKEN);
-                let (peer, closed) = state.network.enter(from.ip());
+                let (peer, closed) = state.host.network.enter(from.ip());
                 let (state, router) = (state.clone(), router.clone());
                 answered.spawn(answer(state, router, stream, peer, closed));
             }
             // It came through a hole in the network, such as an open port of a router, and gets no
             // answer. The owner learns of the hole.
             Ok((_, from)) => {
-                held(&state.network.tries).outside(from.ip());
+                held(&state.host.network.tries).outside(from.ip());
                 tell(&mut answered);
             }
             // It left before it was answered.

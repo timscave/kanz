@@ -10,7 +10,7 @@ use axum::extract::{Extension, RawQuery, State as Extract};
 use axum::http::HeaderMap;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use kanz_commands::{Caller, Commands, Published};
+use kanz_commands::{Caller, Commands, Published, Who};
 use kanz_core::{Date, Id};
 use kanz_ops::Problem;
 use tokio::sync::{broadcast, watch};
@@ -19,6 +19,7 @@ use crate::State;
 use crate::file::Taken;
 use crate::operations::json;
 use crate::refusal::Refusal;
+use crate::sync::Told;
 
 /// A client that falls further behind than this starts again.
 const KEPT: usize = 1024;
@@ -149,6 +150,8 @@ struct Stream {
     /// The connection whose token opened it. The owner has none.
     of: Option<Id>,
     revoked: watch::Receiver<HashSet<Id>>,
+    /// How the copy is here. Nothing for a device, which has a server of its own to ask.
+    told: Option<watch::Receiver<Told>>,
     /// The last version that was sent, or was there at the start.
     version: u64,
     over: bool,
@@ -182,6 +185,10 @@ impl Stream {
                 _ = self.revoked.wait_for(is_out) => return None,
                 Ok(_) = self.replaced.wait_for(|replaced| *replaced) => None,
                 _ = self.stopped.wait_for(|stopped| *stopped) => return None,
+                Some(view) = is_told(self.told.as_mut()) => {
+                    self.waiting.push_back(of_syncing(&view));
+                    continue;
+                }
                 sent = self.receiver.recv() => Some(sent),
             };
             let Some(sent) = sent else {
@@ -203,6 +210,17 @@ impl Stream {
             }
         }
     }
+}
+
+/// The next `event: sync`.
+async fn is_told(told: Option<&mut watch::Receiver<Told>>) -> Option<Arc<str>> {
+    let told = told?;
+    told.changed().await.ok()?;
+    told.borrow_and_update().view.clone()
+}
+
+fn of_syncing(view: &str) -> Event {
+    Event::default().event("sync").data(view)
 }
 
 pub(crate) async fn stream(
@@ -231,9 +249,16 @@ pub(crate) async fn stream(
         stopped: state.stopped.clone(),
         of: caller.who.connection(),
         revoked: state.revoked.subscribe(),
+        told: (!matches!(caller.who, Who::Device(_))).then(|| state.host.told.subscribe()),
         version: missed.0,
         over: false,
     };
+    if let Some(told) = &mut stream.told {
+        let now = told.borrow_and_update().clone();
+        if let Some(view) = now.view.filter(|_| now.is_first) {
+            stream.waiting.push_back(of_syncing(&view));
+        }
+    }
     match missed.1 {
         Some(missed) => {
             for published in &missed {
@@ -254,9 +279,9 @@ pub(crate) async fn days(state: State) {
     let mut told = None;
     let mut done = None;
     loop {
-        state.file.try_again().await;
+        state.host.file.try_again().await;
         // The file is let go before the sleep, or a swap would wait for it.
-        let now = match state.file.to_read().await {
+        let now = match state.host.file.to_read().await {
             Ok(file) => {
                 let now = file.commands.clock().now().today;
                 // Until it has worked: a disk that is full may be emptied. A copy has nothing to do,
@@ -270,7 +295,7 @@ pub(crate) async fn days(state: State) {
             Err(_) => told,
         };
         if let Some(now) = now.filter(|now| told.replace(*now).is_some_and(|told| told != *now))
-            && let Some(file) = state.file.now()
+            && let Some(file) = state.host.file.now()
         {
             let _ = file.events.sender.send(Sent::Day(now));
         }

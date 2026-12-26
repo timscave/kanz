@@ -8,7 +8,8 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
 
 use crate::error::twice;
-use crate::step::step;
+use crate::machine::{BUDGET_FILE, beside};
+use crate::step::{step, step_in_the_commit};
 use crate::{Result, StoreError, records};
 
 /// Each brings the budget file from the version before it. One that was released is never edited.
@@ -20,7 +21,10 @@ const MIGRATIONS: &[&str] = &[
 ];
 
 /// The same for `queue.db`.
-const MACHINE_MIGRATIONS: &[&str] = &[include_str!("../migrations/queue/0001_machine.sql")];
+const MACHINE_MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/queue/0001_machine.sql"),
+    include_str!("../migrations/queue/0002_joined.sql"),
+];
 
 /// The version of the file this program writes.
 pub const FILE_VERSION: usize = MIGRATIONS.len();
@@ -68,22 +72,50 @@ pub(crate) fn open_writer(path: &Path, opening: Opening<'_>) -> Result<Connectio
 /// The connection to `queue.db`. Creates the file when there is none.
 pub(crate) fn open_machine(path: &Path) -> Result<Connection> {
     let mut connection = connect(path)?;
-    let back_up = Some(|_: &Path| Ok(()));
-    migrate(&mut connection, path, MACHINE_MIGRATIONS, back_up, |_| {
+    // It is not backed up. The copy would have the token of the main server (R3), and an app that was
+    // revoked since would get in again with it.
+    let no_backup = None::<fn(&Path) -> Result<()>>;
+    migrate(&mut connection, path, MACHINE_MIGRATIONS, no_backup, |_| {
         Ok(())
     })?;
     keep_the_log(&connection, false)?;
     Ok(connection)
 }
 
-/// A connection that only reads.
+/// A connection that only reads. What was cut in the middle is taken back first.
 pub fn open_reader(path: &Path) -> Result<Connection> {
+    take_back(path);
     let connection = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     tune(&connection)?;
     Ok(connection)
+}
+
+/// Whether a write to the file at `path` was cut, or goes on.
+pub(crate) fn has_a_journal(path: &Path) -> bool {
+    std::fs::metadata(beside(path, "-journal")).is_ok_and(|journal| journal.len() > 0)
+}
+
+/// Takes back a write that was cut in the middle of the file. The file is then half of one thing and half
+/// of another, and what it was is in the `-journal` beside it. SQLite puts that back as soon as somebody
+/// opens the file to write, and lets nobody read it before.
+///
+/// It leaves a write that goes on alone, since that one holds a lock. When it cannot be done, whoever
+/// opens the file is told why.
+pub(crate) fn take_back(path: &Path) {
+    if !has_a_journal(path) {
+        return;
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let taken = || -> Result<i64> {
+        let connection = Connection::open_with_flags(path, flags)?;
+        connection.pragma_update(None, "busy_timeout", BUSY)?;
+        // Opening alone does not look at the file.
+        Ok(connection.query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get(0))?)
+    };
+    let _ = taken();
 }
 
 fn tune(connection: &Connection) -> Result<()> {
@@ -96,11 +128,18 @@ fn tune(connection: &Connection) -> Result<()> {
 }
 
 pub(crate) fn connect(path: &Path) -> Result<Connection> {
-    let connection = Connection::open(path)?;
+    let mut connection = Connection::open(path)?;
     // A file that turns out to be damaged keeps its `-wal`, which may be all that is good of it.
     keep_the_log(&connection, true)?;
     tune(&connection)?;
+    // It is written in the file itself that it has a `-wal` from now on.
+    let is_the_budget = path.file_name().is_some_and(|name| name == BUDGET_FILE);
+    step_in_the_commit(
+        &mut connection,
+        is_the_budget.then_some("in the middle of opening the budget"),
+    )?;
     connection.pragma_update(None, "journal_mode", "wal")?;
+    step_in_the_commit(&mut connection, None)?;
     // A commit is on the disk before it is answered (R8): another machine may have it a moment
     // later.
     connection.pragma_update(None, "synchronous", "full")?;

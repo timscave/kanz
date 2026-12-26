@@ -242,6 +242,20 @@ export interface ColumnPart {
 
 export type ConnectAssistantInput = Readonly<Record<string, never>>;
 
+export interface ConnectMainInput {
+  /** The file that `kanz devices add` wrote on the main server: the whole path of it, on this computer. */
+  readonly file: string;
+  /** Put the budget of the main server in the place of another one that is here. That one is kept in `backups/`. */
+  readonly replace?: boolean;
+}
+
+export interface Connected {
+  readonly did: string;
+  /** Where the budget is kept that was replaced. */
+  readonly kept?: string | null;
+  readonly sync: SyncView;
+}
+
 export interface Connection {
   readonly created: Moment;
   readonly id: number;
@@ -307,6 +321,11 @@ export interface Devices {
 
 /** Which way the money went. */
 export type Direction = "spent" | "received";
+
+export interface DisconnectMainInput {
+  /** Do it also when changes are queued. They are made in the budget here then, and sent no more. */
+  readonly even_if_queued?: boolean;
+}
 
 export interface Done {
   readonly did: string;
@@ -479,6 +498,8 @@ export type GetSettingsInput = Readonly<Record<string, never>>;
 export type GetSetupInput = Readonly<Record<string, never>>;
 
 export type GetStatusInput = Readonly<Record<string, never>>;
+
+export type GetSyncInput = Readonly<Record<string, never>>;
 
 export interface Goals {
   /** How many need more this month. */
@@ -697,6 +718,13 @@ export interface MadeOn {
   readonly date: Date;
   /** "Made yesterday" or "Made Thu 31 Dec". */
   readonly text: string;
+}
+
+/** The main server that a copy follows. */
+export interface MainView {
+  readonly address: string;
+  /** Its version of Kanz. Nothing before it answered once. */
+  readonly kanz?: string | null;
 }
 
 export type MakeBackupInput = Readonly<Record<string, never>>;
@@ -938,6 +966,9 @@ export interface RevokeDeviceInput {
   readonly device: number;
 }
 
+/** What this machine is to the budget. */
+export type Role = "main" | "copy";
+
 export interface SearchInput {
   /** How many of each kind, 8 when left out. */
   readonly limit?: number | null;
@@ -948,6 +979,12 @@ export interface SearchInput {
 export interface SearchResults {
   readonly accounts: readonly AccountView[];
   readonly categories: readonly FoundCategory[];
+}
+
+/** The change that is on its way. */
+export interface Sending {
+  readonly number: number;
+  readonly of: number;
 }
 
 export interface SetCategoryInput {
@@ -1139,6 +1176,41 @@ export interface StripPart {
   readonly spent: Amount;
 }
 
+export type SyncNowInput = Readonly<Record<string, never>>;
+
+export type SyncReason = "revoked" | "other_budget" | "other_format" | "replaced" | "disk_full" | "damaged" | "unable";
+
+export type SyncState = "connected" | "syncing" | "offline" | "needs_attention";
+
+/** Where the budget here comes from, and how far it is. */
+export interface SyncView {
+  /** How many choices there are to make. */
+  readonly conflicts: number;
+  /** Nothing on a main server. */
+  readonly main?: MainView | null;
+  /** What to do, when there is something to do. */
+  readonly next?: string | null;
+  /** How many changes are not on the main server yet. */
+  readonly queued: number;
+  /** Why a person has to do something. A main server has one when another machine took its place. */
+  readonly reason?: SyncReason | null;
+  readonly role: Role;
+  readonly sending?: Sending | null;
+  /** Nothing on a main server. */
+  readonly state?: SyncState | null;
+  /** Nothing on a main server, and before the first time. */
+  readonly synced?: Synced | null;
+  /** The state in a sentence. */
+  readonly text: string;
+}
+
+/** When a copy last had everything the main server had. */
+export interface Synced {
+  /** The version of the budget here. */
+  readonly version: number;
+  readonly when: Moment;
+}
+
 export type TargetKind = "monthly" | "refill" | "by_date" | "pay_off" | "payment";
 
 export type TargetState = "on_track" | "behind" | "reached" | "paused";
@@ -1293,6 +1365,7 @@ export interface Reads {
   get_overview: { input: GetOverviewInput; result: Overview };
   get_settings: { input: GetSettingsInput; result: SettingsView };
   get_setup: { input: GetSetupInput; result: Setup };
+  get_sync: { input: GetSyncInput; result: SyncView };
   income_report: { input: IncomeReportInput; result: IncomeReport };
   list_changes: { input: ListChangesInput; result: ChangeList };
   list_goals: { input: ListGoalsInput; result: Goals };
@@ -1305,8 +1378,10 @@ export interface Reads {
 export interface Writes {
   add_transaction: AddTransactionInput;
   assign: AssignInput;
+  connect_main: ConnectMainInput;
   cover_overspending: CoverOverspendingInput;
   delete_transaction: DeleteTransactionInput;
+  disconnect_main: DisconnectMainInput;
   edit_transaction: EditTransactionInput;
   fund_targets: FundTargetsInput;
   manage_setup: ManageSetupInput;
@@ -1321,6 +1396,7 @@ export interface Writes {
   set_loan: SetLoanInput;
   set_note: SetNoteInput;
   start_budget: StartBudgetInput;
+  sync_now: SyncNowInput;
   transfer: TransferInput;
   undo: UndoInput;
   update_settings: UpdateSettingsInput;
@@ -1355,8 +1431,10 @@ export const ROUTES: Readonly<
   assign: { method: "POST", path: "/v1/assign" },
   check_books: { method: "POST", path: "/v1/admin/check" },
   connect_assistant: { method: "POST", path: "/v1/admin/assistant" },
+  connect_main: { method: "PUT", path: "/v1/sync/main" },
   cover_overspending: { method: "POST", path: "/v1/months/{month}/cover-overspending" },
   delete_transaction: { method: "DELETE", path: "/v1/transactions/{transaction}" },
+  disconnect_main: { method: "DELETE", path: "/v1/sync/main" },
   edit_transaction: { method: "PATCH", path: "/v1/transactions/{transaction}" },
   explain: { method: "GET", path: "/v1/explain" },
   export_budget: { method: "POST", path: "/v1/admin/export" },
@@ -1371,6 +1449,7 @@ export const ROUTES: Readonly<
   get_settings: { method: "GET", path: "/v1/settings" },
   get_setup: { method: "GET", path: "/v1/setup" },
   get_status: { method: "GET", path: "/v1/admin/status" },
+  get_sync: { method: "GET", path: "/v1/sync" },
   income_report: { method: "GET", path: "/v1/reports/income" },
   list_changes: { method: "GET", path: "/v1/changes" },
   list_devices: { method: "GET", path: "/v1/admin/devices" },
@@ -1394,6 +1473,7 @@ export const ROUTES: Readonly<
   set_note: { method: "PUT", path: "/v1/note" },
   spending_report: { method: "GET", path: "/v1/reports/spending" },
   start_budget: { method: "POST", path: "/v1/start" },
+  sync_now: { method: "POST", path: "/v1/sync/now" },
   transfer: { method: "POST", path: "/v1/transfers" },
   undo: { method: "POST", path: "/v1/undo" },
   update_settings: { method: "PATCH", path: "/v1/settings" },

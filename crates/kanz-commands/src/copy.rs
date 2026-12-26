@@ -24,6 +24,12 @@ pub const DATA_FORMAT: i64 = 1;
 /// server for good.
 const MOST_ABOVE: i64 = 1000;
 
+/// Whether a budget can have been replaced so often, when it was `known` times before. The count of a
+/// budget that is not known here is `known` as 0.
+pub fn is_possible(count: i64, known: i64) -> bool {
+    count >= 0 && count <= known.saturating_add(MOST_ABOVE)
+}
+
 /// What has to be free for a main server to say that it can take changes.
 pub const ROOM: u64 = 1 << 20;
 
@@ -102,7 +108,7 @@ impl Commands {
         }
         let machine = self.machine();
         let before = machine.standing().map_err(problem)?;
-        if count <= before.seen.max(before.replaced) || count > before.replaced + MOST_ABOVE {
+        if count <= before.seen.max(before.replaced) || !is_possible(count, before.replaced) {
             return Ok(());
         }
         machine.heard_of(count).map_err(problem)?;
@@ -144,7 +150,7 @@ impl Commands {
                     "Kanz-Replaced is the count of a budget, and Kanz-Budget does not say of which.",
                 ));
             }
-            if count > standing.replaced + MOST_ABOVE {
+            if !is_possible(count, standing.replaced) {
                 return Err(Problem::invalid(format!(
                     "The budget was replaced {} times, and never {count} times.",
                     standing.replaced

@@ -9,9 +9,14 @@ use kanz_store::{
     Connected, FILE_VERSION, Follows, Here, Last, MACHINE_FILE, Machine, MainServer, Numbers,
     REAL_NUMBERS_END, Replacement, Store, StoreError, admin_log, connections,
     copy_before_migration, copy_file, device_hashes, find_connection, is_there, new_file,
-    open_here, open_to_replace,
+    open_here, open_reader, open_to_replace, to_send,
 };
 use rusqlite::Connection;
+
+#[path = "common/cut.rs"]
+mod cut;
+
+use cut::{cut, journal, write_a_part};
 
 const OF_0_2_0: &str = include_str!("files/budget-0.2.0.sql");
 const WHEN: &str = "2026-12-15-1";
@@ -498,7 +503,8 @@ fn a_machine_follows_and_stops_to_follow_with_the_budget_it_has() {
     let before = machine.standing().unwrap();
     let follows = main_server();
     machine.follow(&follows, 4, 9, "Connected").unwrap();
-    machine.set_synced_at(10).unwrap();
+    let joined = machine.joined().unwrap().unwrap();
+    machine.set_synced_at(&joined, 10).unwrap();
     drop((machine, store));
 
     let (machine, store) = folder.open();
@@ -509,14 +515,14 @@ fn a_machine_follows_and_stops_to_follow_with_the_budget_it_has() {
     assert_eq!((now.replaced, now.seen), (4, 4));
     assert_eq!((&now.name, &now.history), (&before.name, &before.history));
     assert_eq!(store.replaced(), 0, "the log alone writes the budget");
-    machine.takes_the_count(6).unwrap();
-    machine.takes_the_count(5).unwrap();
+    machine.takes_the_count(&joined, 6).unwrap();
+    machine.takes_the_count(&joined, 5).unwrap();
     assert_eq!(machine.standing().unwrap().replaced, 6);
     let next = Last {
         version: 18,
         stamp: "the next".into(),
     };
-    machine.comes_to(&next).unwrap();
+    machine.comes_to(&joined, &next).unwrap();
     assert_eq!(machine.follows().unwrap().unwrap().last, Some(next));
     assert!(!format!("{follows:?}").contains("the token"));
 
@@ -532,6 +538,77 @@ fn a_machine_follows_and_stops_to_follow_with_the_budget_it_has() {
     let log = admin_log(&machine, 10).unwrap();
     let did: Vec<_> = log.iter().map(|line| &*line.did).collect();
     assert_eq!(did[..2], ["Disconnected", "Connected"]);
+}
+
+/// R54: what a main server said is noted only while this machine follows it by the same join.
+#[test]
+fn what_comes_late_from_another_main_server_is_not_noted() {
+    let folder = Folder::of_0_2_0();
+    let (machine, mut store) = folder.open();
+    assert_eq!(machine.joined().unwrap(), None);
+    let joins = |machine: &Machine| {
+        machine.follow(&main_server(), 4, 9, "Connected").unwrap();
+        machine.joined().unwrap().unwrap()
+    };
+    let first = joins(&machine);
+    // With the very same file, so the address and the token are the same.
+    let second = joins(&machine);
+    assert_ne!(first, second);
+    let next = Last {
+        version: 18,
+        stamp: "of another history".into(),
+    };
+    let refuses = |machine: &Machine, joined: &str| {
+        for said in [
+            machine.comes_to(joined, &next),
+            machine.takes_the_count(joined, 900),
+            machine.set_synced_at(joined, 10),
+        ] {
+            assert!(matches!(said, Err(StoreError::NotFollowed)), "{said:?}");
+        }
+    };
+    refuses(&machine, &first);
+    assert_eq!(machine.follows().unwrap(), Some(main_server()));
+    assert_eq!(machine.standing().unwrap().seen, 4);
+    assert_eq!(machine.synced_at().unwrap(), None);
+    machine.comes_to(&second, &next).unwrap();
+
+    machine.leave(&mut store, 11, "Disconnected").unwrap();
+    assert_eq!(machine.joined().unwrap(), None);
+    refuses(&machine, &second);
+    assert_eq!(machine.standing().unwrap().seen, 4);
+}
+
+/// A `queue.db` of a build before joins had names. R3: no copy of it stays, with the token in it.
+#[test]
+fn a_copy_from_before_joins_had_names_gets_one() {
+    for (address, is_copy) in [
+        ("'http://127.0.0.1:1', 'a token'", true),
+        ("NULL, NULL", false),
+    ] {
+        let folder = Folder::empty();
+        let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+        queue
+            .execute_batch(include_str!("../migrations/queue/0001_machine.sql"))
+            .unwrap();
+        queue.pragma_update(None, "user_version", 1).unwrap();
+        let row = format!(
+            "INSERT INTO machine (id, name, history, replaced, seen, version, incoming, next_record,
+                 next_change, next_version, main_address, main_token)
+             VALUES (1, 'laptop', 'h', 0, 0, 0, 0, 1, 1, 1, {address})"
+        );
+        queue.execute(&row, []).unwrap();
+        drop(queue);
+        let (machine, _) = open_here(&folder.budget(), WHEN).unwrap();
+        assert_eq!(machine.standing().unwrap().name, "laptop");
+        assert_eq!(machine.joined().unwrap().is_some(), is_copy);
+        drop(machine);
+        let (again, _) = open_here(&folder.budget(), WHEN).unwrap();
+        assert_eq!(again.joined().unwrap().is_some(), is_copy);
+        let names = std::fs::read_dir(folder.0.path()).unwrap().flatten();
+        let copies = names.filter(|one| one.file_name().to_string_lossy().contains("version"));
+        assert_eq!(copies.count(), 0);
+    }
 }
 
 /// R4: an empty budget in the place of a lost one would be followed as if it were the budget.
@@ -680,6 +757,10 @@ fn a_machine_that_lost_its_file_gives_no_number_a_second_meaning() {
 fn replace(folder: &Folder, from: &Folder) -> Option<PathBuf> {
     let (machine, here) = open_to_replace(&folder.budget(), WHEN).unwrap();
     drop(here);
+    put(&machine, folder, from)
+}
+
+fn put(machine: &Machine, folder: &Folder, from: &Folder) -> Option<PathBuf> {
     let new = new_file(&folder.budget());
     copy_file(&from.budget(), &new).unwrap();
     let store = Store::open_copy(&new, None).unwrap();
@@ -694,6 +775,32 @@ fn replace(folder: &Folder, from: &Folder) -> Option<PathBuf> {
         did: "Restored",
     };
     machine.replace(&folder.budget(), &by, WHEN).unwrap()
+}
+
+/// R41: `seen` is about one budget. A main server that is told of the count of another one would stop.
+#[test]
+fn the_highest_count_stays_with_its_budget() {
+    let other = Folder::empty();
+    drop(other.open());
+    let counts_after = |from: Option<&Folder>| {
+        let (folder, own) = (Folder::of_0_2_0(), Folder::empty());
+        drop(folder.open());
+        copy_file(&folder.budget(), &own.budget()).unwrap();
+        let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+        let count = "UPDATE machine SET replaced = 5, seen = 8";
+        queue.execute(count, []).unwrap();
+        drop(queue);
+        replace(&folder, from.unwrap_or(&own)).unwrap();
+        let standing = folder.open().0.standing().unwrap();
+        (standing.replaced, standing.seen)
+    };
+    assert_eq!(counts_after(Some(&other)), (1, 1), "with another budget");
+    assert_eq!(counts_after(None), (1, 8), "with the same one");
+    // Where no budget was before.
+    let empty = Folder::empty();
+    replace(&empty, &other);
+    let standing = empty.open().0.standing().unwrap();
+    assert_eq!((standing.replaced, standing.seen), (1, 1));
 }
 
 /// R4.
@@ -737,6 +844,139 @@ fn nothing_of_a_lost_budget_gets_into_the_next_one() {
     let (_, store) = folder.open();
     assert_eq!(store.check().unwrap().problems, Vec::<String>::new());
     assert_eq!(store.budget().version, 17);
+}
+
+/// What a budget has, as every reader sees it.
+fn changes(path: &Path) -> i64 {
+    let count = "SELECT count(*) FROM application_rows";
+    let reader = open_reader(path).unwrap();
+    reader.query_row(count, [], |row| row.get(0)).unwrap()
+}
+
+/// A way to the budget, with its name.
+type Door = (&'static str, fn(&Path));
+
+/// SQLite reads no file whose write was cut, before somebody opens it to write. Whoever comes first may
+/// only want to read: every way to the file begins so.
+#[test]
+fn a_write_that_was_cut_is_taken_back_by_whoever_comes_first() {
+    let folder = Folder::of_0_2_0();
+    drop(folder.open());
+    let before = changes(&folder.budget());
+    let doors: [Door; 5] = [
+        ("read", |path| drop(open_reader(path).unwrap())),
+        ("open", |path| {
+            assert!(open_here(path, WHEN).unwrap().1.is_some());
+        }),
+        ("replace", |path| {
+            let here = open_to_replace(path, WHEN).unwrap().1;
+            assert!(matches!(here, Here::Budget(_)));
+        }),
+        ("copy", |path| {
+            let copy = path.with_file_name("copy.db");
+            copy_file(path, &copy).unwrap();
+            assert_eq!(changes(&copy), changes(path));
+            std::fs::remove_file(copy).unwrap();
+        }),
+        ("send", |path| drop(to_send(path).unwrap())),
+    ];
+    for (name, comes) in doors {
+        cut(&folder.budget(), "application_rows");
+        comes(&folder.budget());
+        assert!(!journal(&folder.budget()).exists(), "{name}");
+        assert_eq!(changes(&folder.budget()), before, "{name}");
+        let (_, store) = folder.open();
+        let problems = store.check().unwrap().problems;
+        assert_eq!(problems, Vec::<String>::new(), "{name}");
+    }
+
+    // A cut before the first byte of the `-journal` leaves the file as it was.
+    std::fs::write(journal(&folder.budget()), [0; 512]).unwrap();
+    assert_eq!(changes(&folder.budget()), before);
+    let (_, store) = folder.open();
+    assert_eq!(store.budget().version, 17);
+}
+
+/// Without `queue.db` nobody would know that a budget is on its way.
+#[test]
+fn a_cut_in_the_file_of_the_machine_is_taken_back_too() {
+    let folder = Folder::of_0_2_0();
+    let (machine, store) = folder.open();
+    machine.follow(&main_server(), 0, 9, "Connected").unwrap();
+    drop((machine, store));
+    std::fs::remove_file(folder.budget()).unwrap();
+    // Many lines, so that it writes before the end.
+    let queue = Connection::open(folder.file(MACHINE_FILE)).unwrap();
+    queue
+        .execute_batch(
+            "WITH RECURSIVE many (one) AS (SELECT 1 UNION ALL SELECT one + 1 FROM many WHERE one < 5000)
+             INSERT INTO admin_log (at, did) SELECT one, 'Did something, and this is a line' FROM many",
+        )
+        .unwrap();
+    drop(queue);
+    cut(&folder.file(MACHINE_FILE), "admin_log");
+    assert!(is_there(&folder.budget()));
+    let (machine, store) = open_here(&folder.budget(), WHEN).unwrap();
+    assert!(store.is_none());
+    assert_eq!(machine.follows().unwrap(), Some(main_server()));
+}
+
+/// SQLite takes a `-journal` for one of the file that has its name, whoever wrote it.
+#[test]
+fn what_is_left_of_a_cut_gets_into_no_other_file() {
+    let (whole, folder) = (Folder::of_0_2_0(), Folder::of_0_2_0());
+    drop((folder.open(), whole.open()));
+    cut(&folder.budget(), "application_rows");
+    let left = std::fs::read(journal(&folder.budget())).unwrap();
+    let (machine, here) = open_to_replace(&folder.budget(), WHEN).unwrap();
+    drop((machine, here));
+    // Somebody removed the budget and not what is beside it.
+    std::fs::remove_file(folder.budget()).unwrap();
+    std::fs::write(journal(&folder.budget()), left).unwrap();
+    assert_eq!(replace(&folder, &whole), None);
+    assert!(!journal(&folder.budget()).exists());
+    let (_, store) = folder.open();
+    assert_eq!(store.check().unwrap().problems, Vec::<String>::new());
+    assert_eq!(store.budget().version, 17);
+}
+
+/// The old budget is put away after a crash too, and its write may have been cut by the same one. It is kept
+/// as what it was, so that whoever opens it with something else finds all of it.
+#[test]
+fn a_budget_that_was_cut_is_whole_before_it_is_kept() {
+    let (whole, folder) = (Folder::of_0_2_0(), Folder::of_0_2_0());
+    drop((folder.open(), whole.open()));
+    let before = changes(&folder.budget());
+    let (machine, here) = open_to_replace(&folder.budget(), WHEN).unwrap();
+    drop(here);
+    cut(&folder.budget(), "application_rows");
+    let kept = put(&machine, &folder, &whole).unwrap();
+    assert!(!journal(&kept).exists() && !journal(&folder.budget()).exists());
+    assert_eq!(changes(&kept), before);
+    let (_, store) = folder.open();
+    assert_eq!(store.check().unwrap().problems, Vec::<String>::new());
+}
+
+/// Another program may be in the middle of a write, and it cannot be taken back then. The file is half of
+/// something, so what it was is kept with it.
+#[test]
+fn a_file_in_the_middle_of_a_write_is_kept_with_what_it_was() {
+    let (whole, folder) = (Folder::of_0_2_0(), Folder::of_0_2_0());
+    drop((folder.open(), whole.open()));
+    let before = changes(&folder.budget());
+    let (machine, here) = open_to_replace(&folder.budget(), WHEN).unwrap();
+    drop(here);
+    let writes = write_a_part(&folder.budget(), "application_rows");
+    let kept = put(&machine, &folder, &whole).unwrap();
+    assert!(!journal(&folder.budget()).exists());
+    // As it is found once that program was ended: nothing holds the file any more.
+    let found = folder.file("found.db");
+    std::fs::copy(&kept, &found).unwrap();
+    std::fs::copy(journal(&kept), journal(&found)).unwrap();
+    assert_eq!(changes(&found), before);
+    drop(writes);
+    let (_, store) = folder.open();
+    assert_eq!(store.check().unwrap().problems, Vec::<String>::new());
 }
 
 #[test]

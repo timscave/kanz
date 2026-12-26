@@ -361,6 +361,46 @@ fn a_machine_that_does_not_decide_about_the_budget_restores_nothing() {
     );
 }
 
+/// R40, R41: a count is of one budget. That of the one that was lost says nothing about the next one, nor
+/// does it matter who is the main server of the lost one.
+#[test]
+fn a_backup_of_another_budget_goes_on_with_its_own_count() {
+    let another = Folder::sample();
+    let first = another.backup();
+    another.restore(&first).unwrap();
+    std::fs::remove_file(first).unwrap();
+    let another_backup = another.backup();
+    for (counts, own_after) in [
+        ("replaced = 5, seen = 5", Some(6)),
+        ("replaced = 5, seen = 8", None),
+    ] {
+        let folder = Folder::sample();
+        let own_backup = folder.backup();
+        drop(folder.open());
+        folder.tell(&format!("UPDATE machine SET {counts}"));
+        std::fs::remove_file(folder.budget()).unwrap();
+        // Without the budget, `queue.db` still knows which one it was.
+        match (folder.restore(&own_backup), own_after) {
+            (Ok(_), Some(count)) => {
+                assert_eq!(folder.standing().replaced, count);
+                std::fs::remove_file(folder.budget()).unwrap();
+            }
+            (Err(problem), None) => assert_eq!(
+                problem.message,
+                "Another machine is the main server of this budget now."
+            ),
+            (restored, _) => panic!("{counts}: {restored:?}"),
+        }
+        folder.restore(&another_backup).unwrap();
+        let commands = folder.open();
+        let standing = commands.machine().standing().unwrap();
+        assert_eq!((standing.replaced, standing.seen), (2, 2), "{counts}");
+        assert_eq!(commands.store().replaced(), 2);
+        assert_eq!(identity(&commands), identity(&another.open()));
+        spend(&commands, "It is a main server");
+    }
+}
+
 #[test]
 fn what_is_no_whole_budget_is_refused() {
     let folder = Folder::sample();

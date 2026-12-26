@@ -5,6 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use kanz_commands::ALL;
 use kanz_commands::admin::ADMIN;
+use kanz_commands::sync::{SYNC, syncing};
 use kanz_ops::{Definition, Door, Kind, Problem};
 use rmcp::model::{JsonObject, Tool, ToolAnnotations};
 use serde_json::{Value, json};
@@ -55,7 +56,11 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
     let of_the_file = ADMIN
         .iter()
         .map(|one| (one.definition, one.input_schema(), one.output_schema()));
+    let of_the_main_server = SYNC
+        .iter()
+        .map(|one| (one.definition, one.input_schema(), one.output_schema()));
     of_the_budget
+        .chain(of_the_main_server)
         .chain(of_the_file)
         .filter(|(definition, ..)| definition.is_at(Door::Mcp))
         .map(|(definition, input, output)| tool(definition, input, output))
@@ -66,8 +71,10 @@ static TOOLS: LazyLock<Vec<Tool>> = LazyLock::new(|| {
 pub(crate) fn find(name: &str) -> Option<Definition> {
     let of_the_budget = || kanz_commands::operation(name).map(|one| one.definition);
     let of_the_file = || kanz_commands::admin::admin(name).map(|one| one.definition);
+    let of_the_main_server = || syncing(name).map(|one| one.definition);
     of_the_budget()
         .or_else(of_the_file)
+        .or_else(of_the_main_server)
         .filter(|definition| definition.is_at(Door::Mcp))
 }
 

@@ -73,6 +73,11 @@ const TABLE: &[(&str, &str)] = &[
     ("POST /v1/transactions/{transaction}/restore", ALL),
     ("POST /v1/transfers", ALL),
     ("POST /v1/undo", ALL),
+    // What this computer has to do with its main server. Another machine asks its own.
+    ("DELETE /v1/sync/main", TWO),
+    ("PUT /v1/sync/main", TWO),
+    ("POST /v1/sync/now", TWO),
+    ("GET /v1/sync", HERE),
     ("POST /v1/admin/assistant", OWNER),
     ("POST /v1/admin/backups", TWO),
     ("POST /v1/admin/backups/open", TWO),

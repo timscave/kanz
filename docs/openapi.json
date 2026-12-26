@@ -1047,6 +1047,48 @@
         "title": "Nothing",
         "type": "object"
       },
+      "ConnectMainInput": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "The file that `kanz devices add` wrote on the main server: the whole path of it, on this\ncomputer.",
+            "type": "string"
+          },
+          "replace": {
+            "default": false,
+            "description": "Put the budget of the main server in the place of another one that is here. That one is kept in\n`backups/`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "ConnectMainInput",
+        "type": "object"
+      },
+      "Connected": {
+        "properties": {
+          "did": {
+            "type": "string"
+          },
+          "kept": {
+            "description": "Where the budget is kept that was replaced.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sync": {
+            "$ref": "#/components/schemas/SyncView"
+          }
+        },
+        "required": [
+          "did",
+          "sync"
+        ],
+        "title": "Connected",
+        "type": "object"
+      },
       "Connection": {
         "properties": {
           "created": {
@@ -1371,6 +1413,18 @@
           "received"
         ],
         "type": "string"
+      },
+      "DisconnectMainInput": {
+        "additionalProperties": false,
+        "properties": {
+          "even_if_queued": {
+            "default": false,
+            "description": "Do it also when changes are queued. They are made in the budget here then, and sent no more.",
+            "type": "boolean"
+          }
+        },
+        "title": "DisconnectMainInput",
+        "type": "object"
       },
       "Done": {
         "properties": {
@@ -2090,6 +2144,11 @@
       "GetStatusInput": {
         "additionalProperties": false,
         "title": "Nothing",
+        "type": "object"
+      },
+      "GetSyncInput": {
+        "additionalProperties": false,
+        "title": "NothingToSay",
         "type": "object"
       },
       "Goals": {
@@ -2891,6 +2950,25 @@
         "required": [
           "date",
           "text"
+        ],
+        "type": "object"
+      },
+      "MainView": {
+        "description": "The main server that a copy follows.",
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "kanz": {
+            "description": "Its version of Kanz. Nothing before it answered once.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "address"
         ],
         "type": "object"
       },
@@ -3920,6 +3998,21 @@
         "title": "RevokeDeviceInput",
         "type": "object"
       },
+      "Role": {
+        "description": "What this machine is to the budget.",
+        "oneOf": [
+          {
+            "const": "main",
+            "description": "It has the budget.",
+            "type": "string"
+          },
+          {
+            "const": "copy",
+            "description": "It follows a main server.",
+            "type": "string"
+          }
+        ]
+      },
       "SearchInput": {
         "additionalProperties": false,
         "properties": {
@@ -3964,6 +4057,26 @@
           "accounts"
         ],
         "title": "SearchResults",
+        "type": "object"
+      },
+      "Sending": {
+        "description": "The change that is on its way.",
+        "properties": {
+          "number": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "of": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "of"
+        ],
         "type": "object"
       },
       "SetCategoryInput": {
@@ -4896,6 +5009,185 @@
           "groups",
           "assigned",
           "spent"
+        ],
+        "type": "object"
+      },
+      "SyncNowInput": {
+        "additionalProperties": false,
+        "title": "NothingToSay",
+        "type": "object"
+      },
+      "SyncReason": {
+        "oneOf": [
+          {
+            "const": "revoked",
+            "description": "The main server does not take the token of this machine any more.",
+            "type": "string"
+          },
+          {
+            "const": "other_budget",
+            "description": "The main server has another budget.",
+            "type": "string"
+          },
+          {
+            "const": "other_format",
+            "description": "The two versions of Kanz do not understand each other.",
+            "type": "string"
+          },
+          {
+            "const": "replaced",
+            "description": "The main server is another one now, or has another history.",
+            "type": "string"
+          },
+          {
+            "const": "disk_full",
+            "description": "One of the two has no room on its disk.",
+            "type": "string"
+          },
+          {
+            "const": "damaged",
+            "description": "The budget of the main server does not add up.",
+            "type": "string"
+          },
+          {
+            "const": "unable",
+            "description": "This computer cannot read or write the files of the budget.",
+            "type": "string"
+          }
+        ]
+      },
+      "SyncState": {
+        "oneOf": [
+          {
+            "const": "connected",
+            "description": "It has everything the main server has.",
+            "type": "string"
+          },
+          {
+            "const": "syncing",
+            "description": "It is getting there.",
+            "type": "string"
+          },
+          {
+            "const": "offline",
+            "description": "The main server does not answer.",
+            "type": "string"
+          },
+          {
+            "const": "needs_attention",
+            "description": "A person has to do something. `reason` says why and `next` what.",
+            "type": "string"
+          }
+        ]
+      },
+      "SyncView": {
+        "description": "Where the budget here comes from, and how far it is.",
+        "properties": {
+          "conflicts": {
+            "description": "How many choices there are to make.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "main": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MainView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nothing on a main server."
+          },
+          "next": {
+            "description": "What to do, when there is something to do.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "queued": {
+            "description": "How many changes are not on the main server yet.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a person has to do something. A main server has one when another machine took its place."
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "sending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sending"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nothing on a main server."
+          },
+          "synced": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Synced"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nothing on a main server, and before the first time."
+          },
+          "text": {
+            "description": "The state in a sentence.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "text",
+          "queued",
+          "conflicts"
+        ],
+        "type": "object"
+      },
+      "Synced": {
+        "description": "When a copy last had everything the main server had.",
+        "properties": {
+          "version": {
+            "description": "The version of the budget here.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "when": {
+            "$ref": "#/components/schemas/Moment"
+          }
+        },
+        "required": [
+          "version",
+          "when"
         ],
         "type": "object"
       },
@@ -7343,6 +7635,142 @@
           "$ref": "#/components/schemas/StartBudgetInput"
         },
         "x-kind": "write"
+      }
+    },
+    "/v1/sync": {
+      "get": {
+        "description": "Whether the budget here is a copy of one on a main server, how far it is, and what to do when it cannot go on.",
+        "operationId": "get_sync",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncView"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Syncing",
+        "x-input": {
+          "$ref": "#/components/schemas/GetSyncInput"
+        },
+        "x-kind": "read"
+      }
+    },
+    "/v1/sync/main": {
+      "delete": {
+        "description": "Lets this computer go on by itself, with the budget as it is here. What is changed on one of the two is not on the other any more.",
+        "operationId": "disconnect_main",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisconnectMainInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connected"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Disconnect from the main server",
+        "x-input": {
+          "$ref": "#/components/schemas/DisconnectMainInput"
+        },
+        "x-kind": "destructive",
+        "x-owner": true
+      },
+      "put": {
+        "description": "Makes this computer a copy of the budget on a main server, with the file that `kanz devices add` wrote there. When another budget is here, it is refused with what would happen to that one, and `replace` goes on.",
+        "operationId": "connect_main",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectMainInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connected"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Connect to a main server",
+        "x-input": {
+          "$ref": "#/components/schemas/ConnectMainInput"
+        },
+        "x-kind": "destructive",
+        "x-owner": true
+      }
+    },
+    "/v1/sync/now": {
+      "post": {
+        "description": "Asks the main server now, instead of waiting for the next try. Answers once that is over, or after 10 seconds.",
+        "operationId": "sync_now",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncNowInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncView"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Sync now",
+        "x-input": {
+          "$ref": "#/components/schemas/SyncNowInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
       }
     },
     "/v1/titles": {

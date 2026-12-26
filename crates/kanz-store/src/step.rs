@@ -2,6 +2,10 @@
 //! `KANZ_END_AT` names, as if it was killed there: nothing is closed and nothing is told. A release
 //! has none of this.
 
+use rusqlite::Connection;
+
+use crate::Result;
+
 /// Every step between two that are each whole or not there. A test ends the program at each.
 pub const STEPS: [&str; 13] = [
     "queue.db is empty",
@@ -19,15 +23,34 @@ pub const STEPS: [&str; 13] = [
     "the new file is in its place",
 ];
 
-/// Those that only a machine comes to that is a copy, or becomes or was one.
-pub const STEPS_OF_A_COPY: [&str; 6] = [
+/// Those that only a machine comes to that is a copy, or becomes or was one. The two in the middle of a
+/// commit are for every machine: there SQLite has begun its `-journal`, and the file is as it was.
+pub const STEPS_OF_A_COPY: [&str; 8] = [
     "the budget came",
+    "in the middle of closing the budget",
+    "in the middle of opening the budget",
     "the queue is copied",
     "the queue is kept",
     "the machine is a copy",
     "the machine is no copy",
     "the last version is in queue.db",
 ];
+
+/// Comes to a step in the next commit of a connection, once SQLite has begun it. With no name it does
+/// not any more.
+pub(crate) fn step_in_the_commit(sql: &mut Connection, name: Option<&'static str>) -> Result<()> {
+    #[cfg(debug_assertions)]
+    sql.commit_hook(name.map(|name| {
+        move || {
+            step(name);
+            // It goes on.
+            false
+        }
+    }))?;
+    #[cfg(not(debug_assertions))]
+    let _ = (sql, name);
+    Ok(())
+}
 
 /// The work comes to a step. The crates above this one have some of their own.
 pub fn step(name: &str) {

@@ -16,6 +16,9 @@ pub struct Holds {
     pub standing: Standing,
     /// Nothing on a machine that is no copy.
     pub follows: Option<Follows>,
+    /// The name of the join by which it follows. What the main server says is written only for the one
+    /// it was asked for: see [`Commands::accept`].
+    pub joined: Option<String>,
     /// Whether there is a budget that can be read.
     pub is_here: bool,
     /// Whether one was started in it. One that was not counts as none.
@@ -83,6 +86,7 @@ impl Commands {
             is_started,
             last: last.or_else(|| follows.as_ref()?.last.clone()),
             synced_at: machine.synced_at().map_err(problem)?,
+            joined: machine.joined().map_err(problem)?,
             follows,
         })
     }
@@ -104,13 +108,27 @@ impl Commands {
     /// Writes what the log of the main server brought, in order, and tells about each. `synced` is the
     /// moment, when this is all that the main server has.
     ///
+    /// `joined` is the join that the log was opened for, from [`Self::holds`]. It is compared with the
+    /// one in `queue.db` while nobody else can write or join: a log that comes late, from a main server
+    /// that is none of this machine any more, writes nothing.
+    ///
     /// It stops at the first that does not follow the budget here or does not fit it. Those before it
     /// stay.
-    pub fn accept(&self, all: &[Logged], synced: Option<i64>) -> Result<(), StoreError> {
+    pub fn accept(
+        &self,
+        joined: &str,
+        all: &[Logged],
+        synced: Option<i64>,
+    ) -> Result<(), StoreError> {
         let (Some(first), Some(last)) = (all.first(), all.last()) else {
             return Ok(());
         };
+        // Whoever joins or leaves has this too, or has the budget alone.
         let mut store = held(&self.store);
+        // Before the versions, which say nothing about the history of another one.
+        if held(&self.machine).joined()?.as_deref() != Some(joined) {
+            return Err(StoreError::NotFollowed);
+        }
         let after = store.budget().version;
         if first.version != after + 1 {
             return Err(StoreError::NotNext {
@@ -119,17 +137,18 @@ impl Commands {
             });
         }
         // Once for all of them (R10). The versions in between are known by the file.
-        held(&self.machine).comes_to(&Last {
+        let last = Last {
             version: last.version,
             stamp: last.stamp.clone(),
-        })?;
+        };
+        held(&self.machine).comes_to(joined, &last)?;
         for logged in all {
             let applied = store.accept(logged)?;
             let did = said(logged.kind, &logged.change.did);
             self.publish(store.connection(), vec![applied], &did);
         }
         if let Some(at) = synced {
-            held(&self.machine).set_synced_at(at)?;
+            held(&self.machine).set_synced_at(joined, at)?;
         }
         Ok(())
     }

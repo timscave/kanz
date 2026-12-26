@@ -24,6 +24,11 @@ no server still does 2.
 
 `init`, `migrate`, `seed` and `backups restore` work on the file itself, under the lock.
 
+`connect`, `disconnect` and `sync` are clients like the others. `connect` may be the first thing Kanz does
+on a computer, so it makes the data directory. A server that is only there for one command (2) looks at
+the main server when it is asked about it, and not for any other command. A copy follows while a server
+stays: a window, `kanz serve` or the service.
+
 ## Commands
 
 Every operation of the registry is a command, with its name in dashes: `kanz get-month 2026-12`,
@@ -41,6 +46,8 @@ says what one takes.
 | `tokens create\|list\|revoke` | Tokens for scripts |
 | `connections list\|revoke\|assistant` | The apps that may connect; `assistant` lets `kanz mcp` in again |
 | `devices add NAME --to FILE`, `list`, `revoke` | Your other machines. `add` writes the file that lets one in, and prints nothing secret |
+| `connect FILE [--replace]`, `disconnect` | Makes this computer [a copy](sync.md) of the main server that wrote the file, and ends that |
+| `sync status\|now` | How the copy is, and a try at once |
 | `service install\|status\|remove` | [The service](server.md#the-service): the server with no window and nobody signed in |
 | `export [--format json\|csv] [--to FILE]` | Everything, never over a file that is there |
 | `log [--limit N] [--admin]` | The changes, or what was done to the file and the connections |
@@ -78,6 +85,8 @@ command.
 - **What it does not have**: `connect_assistant`, because one that was cut off must not let itself in
   again, what only the command line has, like `backups restore` and `service`, and the devices: an assistant is not
   told that there are any.
+- **Syncing** is there too: `get_sync`, `sync_now`, `connect_main` and `disconnect_main`. `connect_main`
+  takes the path of the file and never a token.
 - **Resources**: `budget://overview`, `budget://setup` and `budget://month/2026-12`.
 - **Prompts**: `monthly-review`, `weekly-check-in`, `clear-to-dos` and `can-i-afford`.
 - **Text from outside.** An answer with titles, notes or sentences that quote them has a field
@@ -97,8 +106,15 @@ change log in the file keeps the door it came by.
 
 `crates/kanz/tests` runs the binary. With `crates/kanz-api/tests/api.rs` it holds the routes, the
 tools and the commands against the registry, so an operation that lacks one of them fails the build.
-`docs/parity.json` has the operations. `service`, `init`, `serve` and the like are no operations but
+`docs/parity.json` has the operations, and those of syncing. `service`, `init`, `serve` and the like are no operations but
 tasks of the command line, so they are not in it.
+
+`tests/sync.rs` has two servers that are programs of their own: a copy that follows with no window, the
+same answer of `get_sync` over HTTP, MCP and the command line, a copy that is killed at every step of
+joining and of leaving, and one that lost its budget.
+
+`tests/journal.rs` leaves the budget as a power cut does in the middle of a write to the file, and goes
+through every command with it.
 
 `tests/service.rs` has a stand-in for systemd, `tests/files/systemctl`. `KANZ_REAL_SYSTEMD=1` runs the
 same tests with the systemd of the user: each has a unit with a name of its own, a temporary data

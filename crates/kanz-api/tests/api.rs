@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use common::{Server, TOKEN, device};
 use kanz_commands::admin::ADMIN;
+use kanz_commands::sync::SYNC;
 use kanz_commands::{ALL, Caller, Who};
 use kanz_core::{Budget, Change, Snapshot};
 use kanz_ops::Method;
@@ -25,7 +26,11 @@ fn the_document_has_every_operation() {
     for (path, methods) in document["paths"].as_object().unwrap() {
         for (method, one) in methods.as_object().unwrap() {
             if one["x-owner"] == true {
-                assert!(path.starts_with("/v1/admin/"), "{path}");
+                let is_of_the_owner = |at: &&str| path.starts_with(*at);
+                assert!(
+                    ["/v1/admin/", "/v1/sync/"].iter().any(is_of_the_owner),
+                    "{path}"
+                );
                 continue;
             }
             let route = format!("{} {path}", method.to_uppercase());
@@ -35,10 +40,11 @@ fn the_document_has_every_operation() {
     found.sort();
     let mut wanted: Vec<_> = ALL
         .iter()
-        .map(|one| {
-            let definition = one.definition;
+        .map(|one| one.definition)
+        .chain((SYNC.iter().filter(|one| one.is_for(Who::Script(0)))).map(|one| one.definition))
+        .map(|definition| {
             let route = format!("{} /v1{}", definition.method.word(), definition.path);
-            (one.name().to_owned(), route)
+            (definition.name.to_owned(), route)
         })
         .collect();
     wanted.sort();

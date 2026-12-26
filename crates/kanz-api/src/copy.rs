@@ -147,7 +147,7 @@ pub(crate) async fn hello(
     let query = query.as_deref();
     let last = last(field(query, "version"), field(query, "stamp"))?;
     let says = says_at_least(&headers);
-    let network = Arc::clone(&state.network);
+    let network = Arc::clone(&state.host.network);
     let hello = file
         .run(move |commands| commands.hello(&says, last.as_ref(), || network.is_replaced()))
         .await?;
@@ -331,14 +331,14 @@ pub(crate) async fn log(
     // Before anything is looked at, so that nothing falls between the two.
     let follows = Follows {
         file: taken.which(),
-        network: Arc::clone(&state.network),
+        network: Arc::clone(&state.host.network),
         version,
         waiting: VecDeque::new(),
         is_over: false,
         versions: taken.events.versions(),
         ends: Ends {
             file: taken.events.ends(),
-            machine: state.network.replaced(),
+            machine: state.host.network.replaced(),
             server: state.stopped.clone(),
         },
     };

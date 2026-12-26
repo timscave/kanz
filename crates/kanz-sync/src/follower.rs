@@ -1,0 +1,1188 @@
+//! The one task that has to do with the main server. It says hello, gets the file, reads the log,
+//! joins and leaves, one after the other. So none of them has to look out for another one.
+//!
+//! What comes next is decided by [`Machine`]. This raises the events, and does what comes of them.
+
+use std::collections::VecDeque;
+use std::future::{Future, pending};
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::time::Duration;
+
+use kanz_commands::sync::{ConnectMainInput, SyncView};
+use kanz_commands::{Commands, Contents, DATA_FORMAT, Hello, Holds, ROOM, is_possible};
+use kanz_ops::{Code, Problem};
+use kanz_store::{FILE_VERSION, Follows, Last, Logged, MainServer, StoreError, has_room};
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout};
+
+use crate::client::{Client, Log, SILENCE, Trouble};
+use crate::download::{Alone, Coming, Expected, Failed, Put, changed, download, put};
+use crate::events::{Heard, Said};
+use crate::join::{self, Way, compare, count, says};
+use crate::states::{Do, Event, Machine, Reason, Side, State, Unfit};
+use crate::view::{Shown, view};
+use crate::{Server, device};
+
+/// How long after a short cut it says hello, and says it again when nobody answered.
+const SOON: Duration = Duration::from_millis(250);
+/// How often it looks whether the computer slept.
+const LOOK: Duration = Duration::from_secs(2);
+/// A budget that is changed all the time while it joins.
+const TIMES: usize = 3;
+/// How many logs may end one after the other before they said anything whole, and count as a short cut. A
+/// main server that is started again twice does that. One that always does it is not there.
+const EMPTY: usize = 3;
+
+/// What was done, for the one who asked.
+#[derive(Debug)]
+pub(crate) struct Did {
+    pub(crate) did: String,
+    /// Where the budget is that was here.
+    pub(crate) kept: Option<PathBuf>,
+}
+
+/// What somebody asks of the task.
+pub(crate) enum Order {
+    /// Try now. It is answered once that is over.
+    Now(oneshot::Sender<()>),
+    /// Something changed about this machine that the task did not do.
+    Look,
+    Connect(ConnectMainInput, oneshot::Sender<Result<Did, Problem>>),
+    Disconnect(oneshot::Sender<Result<Did, Problem>>),
+}
+
+/// What everyone else may see of it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Seen {
+    pub(crate) shown: Shown,
+    /// Whether a try is under way, or the first one was not made yet.
+    pub(crate) is_trying: bool,
+    /// Whether the first one is not over. Nobody knows how it is until then.
+    pub(crate) is_first: bool,
+}
+
+/// How a try to say hello ended.
+struct Greeted {
+    holds: Holds,
+    path: PathBuf,
+    /// Whether this machine can write anything. Only looked at after its disk was full.
+    has_room: bool,
+    hello: Result<Hello, Trouble>,
+}
+
+type Later<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+
+/// What it is waiting for.
+enum Doing {
+    /// The next try, if there is one.
+    Nothing,
+    Hello(Later<Result<Box<Greeted>, Problem>>),
+    Download(Later<Result<Coming, Failed>>),
+    Opening(Later<Result<Log, Trouble>>),
+    Log(Box<Log>),
+}
+
+/// What came of it.
+enum Came {
+    Try,
+    Greeted(Result<Box<Greeted>, Problem>),
+    Downloaded(Result<Coming, Failed>),
+    Opened(Result<Log, Trouble>),
+    Said(Result<Heard, Trouble>),
+}
+
+/// The main server that hello fits.
+struct There {
+    client: Client,
+    main: MainServer,
+    /// The join it was asked for. Nothing it says is written for another one.
+    joined: String,
+    hello: Hello,
+    /// The budget file of this machine.
+    path: PathBuf,
+    /// The last version here.
+    last: Option<Last>,
+}
+
+impl There {
+    fn version_here(&self) -> u64 {
+        self.last.as_ref().map_or(0, |last| last.version)
+    }
+
+    fn says(&self) -> crate::client::Says {
+        crate::client::Says {
+            budget: Some((self.hello.budget.clone(), self.hello.replaced)),
+        }
+    }
+}
+
+/// A moment that is also told how long ago it was when the computer slept since.
+#[derive(Clone, Copy, Debug)]
+struct Moment {
+    at: Instant,
+    /// How long the computer had slept by then.
+    slept: Duration,
+}
+
+impl Moment {
+    /// The clock that measures stands still while the computer sleeps.
+    fn ago(self, slept: Duration) -> Duration {
+        self.at.elapsed() + slept.saturating_sub(self.slept)
+    }
+}
+
+/// Why nothing more of the log is written.
+enum Stop {
+    Event(Event),
+    /// This machine follows another one by now, or by another join.
+    Another,
+}
+
+pub(crate) struct Follower<S> {
+    server: S,
+    /// The join by which this machine follows, as `queue.db` had it when that was looked at last.
+    joined: Option<String>,
+    /// Whether nobody could look there since somebody connected or disconnected, or since the start.
+    is_unknown: bool,
+    machine: Machine,
+    /// The moment that the times of the machine are counted from.
+    began: Instant,
+    doing: Doing,
+    there: Option<There>,
+    /// The version of Kanz on the main server.
+    kanz: Option<String>,
+    /// When the main server was last heard.
+    heard: Moment,
+    /// Hello is said after a short cut: the state is what it was, for as long as nobody is silent for too
+    /// long. This is what the silence is counted from.
+    cut: Option<Instant>,
+    /// How many logs were opened since one of them said anything whole.
+    empty: usize,
+    /// Whether somebody asked for the try that is under way.
+    was_asked: bool,
+    /// Whether the main server was asked at all.
+    was_tried: bool,
+    /// Whether the first try is over. Until then nobody knows how it is.
+    is_known: bool,
+    /// Whether nothing of the log was written since the file was downloaded.
+    is_fresh: bool,
+    /// The version and the count of the main server when what came from it did not add up.
+    broken: Option<(u64, i64)>,
+    /// Whether the budget came for nothing, for something on this machine. The main server makes the
+    /// whole file for each one that asks, so it is asked again when somebody here says so.
+    was_unable: bool,
+    alone: Alone,
+    seen: watch::Sender<Seen>,
+    waiting: Vec<oneshot::Sender<()>>,
+    /// What was told last.
+    told: Option<SyncView>,
+    /// How long the computer has slept since it was started.
+    slept: Duration,
+    stopped: watch::Receiver<bool>,
+}
+
+/// Whether the computer slept since `before`. The two clocks are not read in one moment.
+fn has_slept(before: Duration, now: Duration) -> bool {
+    now.saturating_sub(before) > Duration::from_secs(1)
+}
+
+/// What hello means for a machine that follows. `broken` is what the main server had when something from
+/// it did not add up, unless somebody asked to try again.
+fn judge(hello: &Hello, holds: &Holds, broken: Option<(u64, i64)>) -> Event {
+    if holds.standing.budget.as_deref() != Some(hello.budget.as_str()) {
+        return Event::Unfit(Unfit::OtherBudget);
+    }
+    if hello.format != DATA_FORMAT {
+        let older = if hello.format > DATA_FORMAT {
+            Side::Here
+        } else {
+            Side::There
+        };
+        return Event::Unfit(Unfit::OtherFormat(older));
+    }
+    // Kanz says no such thing.
+    if !is_possible(hello.replaced, count(holds)) {
+        return Event::Silent;
+    }
+    // R42: a higher count is taken over when the history here is the beginning of the one there.
+    if !hello.current || !hello.known || hello.replaced < count(holds) {
+        return Event::Unfit(Unfit::Replaced);
+    }
+    if !holds.is_here && hello.file > FILE_VERSION {
+        return Event::Unfit(Unfit::OtherFormat(Side::Here));
+    }
+    if broken == Some((hello.version, hello.replaced)) {
+        return Event::Broken;
+    }
+    Event::Fits {
+        is_here: holds.is_here,
+    }
+}
+
+const fn event_of(trouble: Trouble) -> Event {
+    match trouble {
+        Trouble::Unauthorized => Event::Unauthorized,
+        Trouble::Full => Event::Full(Side::There),
+        Trouble::Silent => Event::Silent,
+    }
+}
+
+/// What keeps this machine from doing its part.
+fn of_here(problem: &Problem) -> Event {
+    match problem.code {
+        Code::DiskFull => Event::Full(Side::Here),
+        _ => Event::Unable,
+    }
+}
+
+/// Says hello as the machine is now.
+async fn greet<S: Server>(
+    server: S,
+    wait: Duration,
+    patience: Duration,
+) -> Result<Box<Greeted>, Problem> {
+    sleep(wait).await;
+    let here = server
+        .run(|commands| {
+            let (holds, path) = (commands.holds()?, commands.path().to_owned());
+            let folder = path.parent();
+            let has_room = folder.is_none_or(|folder| has_room(folder, ROOM).unwrap_or(true));
+            Ok((holds, path, has_room))
+        })
+        .await;
+    let (holds, path, has_room) = here?;
+    let hello = async {
+        let main = &holds.follows.as_ref().ok_or(Trouble::Silent)?.main;
+        client(main)?
+            .hello(&says(&holds), holds.last.as_ref())
+            .await
+    };
+    let hello = timeout(patience, hello)
+        .await
+        .unwrap_or(Err(Trouble::Silent));
+    Ok(Box::new(Greeted {
+        hello,
+        holds,
+        path,
+        has_room,
+    }))
+}
+
+/// It was a private address when it was written down. One that is none now is never connected to.
+fn client(main: &MainServer) -> Result<Client, Trouble> {
+    let address = crate::Address::read(&main.address).ok_or(Trouble::Silent)?;
+    Ok(Client::new(address, main.token.clone()))
+}
+
+impl<S: Server> Follower<S> {
+    pub(crate) fn new(
+        server: S,
+        seen: watch::Sender<Seen>,
+        stopped: watch::Receiver<bool>,
+    ) -> Self {
+        let now = Instant::now();
+        let slept = server.clock().slept();
+        Self {
+            server,
+            joined: None,
+            is_unknown: true,
+            machine: Machine::main(),
+            began: now,
+            doing: Doing::Nothing,
+            there: None,
+            kanz: None,
+            heard: Moment { at: now, slept },
+            cut: None,
+            empty: 0,
+            was_asked: false,
+            was_tried: false,
+            is_known: false,
+            is_fresh: false,
+            broken: None,
+            was_unable: false,
+            alone: Alone::default(),
+            seen,
+            waiting: Vec::new(),
+            told: None,
+            slept,
+            stopped,
+        }
+    }
+
+    fn now(&self) -> Duration {
+        self.began.elapsed()
+    }
+
+    /// Goes on until the server stops.
+    pub(crate) async fn run(mut self, mut orders: mpsc::Receiver<Order>) {
+        self.begin().await;
+        let mut stopped = self.stopped.clone();
+        let mut look = interval(LOOK);
+        look.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            self.show().await;
+            let looks = self.is_unknown || self.machine.state().is_some();
+            debug_assert!(
+                self.goes_on(),
+                "nothing would ever happen again in {:?}",
+                self.machine
+            );
+            tokio::select! {
+                biased;
+                () = is_true(&mut stopped) => break,
+                order = orders.recv() => match order {
+                    Some(order) => self.order(order).await,
+                    None => break,
+                },
+                _ = look.tick(), if looks => self.look().await,
+                came = came(&mut self.doing, self.machine.next_try().map(|at| self.began + at)) => {
+                    self.on(came).await;
+                }
+            }
+        }
+        if self.machine.state() == Some(State::Connected) {
+            self.was_synced().await;
+        }
+    }
+
+    /// Whether something is waited for, on a copy that nobody has to give a new token.
+    fn goes_on(&self) -> bool {
+        match self.machine.state() {
+            None | Some(State::NeedsAttention(Reason::Revoked)) => true,
+            Some(_) => !matches!(self.doing, Doing::Nothing) || self.machine.next_try().is_some(),
+        }
+    }
+
+    /// What was heard is as of now.
+    fn hears(&mut self) {
+        self.heard = Moment {
+            at: Instant::now(),
+            slept: self.server.clock().slept(),
+        };
+    }
+
+    /// Reads from `queue.db` whom this machine follows, as it starts.
+    async fn begin(&mut self) {
+        self.let_go();
+        let Ok(holds) = self.server.run(Commands::holds).await else {
+            // The budget cannot be opened. The server tries it again, and this looks again.
+            (self.is_unknown, self.machine) = (true, Machine::main());
+            return;
+        };
+        self.is_unknown = false;
+        self.machine = match holds.follows {
+            Some(_) => Machine::copy(self.now()),
+            None => Machine::main(),
+        };
+        self.is_with(holds.joined);
+    }
+
+    /// Reads from `queue.db` whom this machine follows after somebody connected or disconnected, also when
+    /// that failed: it may be decided all the same. Nothing that was open before is read any more.
+    async fn begin_anew(&mut self) {
+        self.let_go();
+        let Ok(holds) = self.server.run(Commands::holds).await else {
+            (self.is_unknown, self.machine) = (true, Machine::main());
+            return;
+        };
+        self.is_unknown = false;
+        let is_copy = holds.follows.is_some();
+        if self.is_with(holds.joined) {
+            let event = if is_copy {
+                Event::Connect
+            } else {
+                Event::Disconnect
+            };
+            self.raise(event).await;
+            return;
+        }
+        // It follows the same one, or none, as before.
+        match self.machine.state() {
+            Some(State::Connected | State::Syncing) => {
+                self.cut = Some(Instant::now());
+                self.greet_after_a_cut(Duration::ZERO);
+            }
+            Some(State::Offline | State::NeedsAttention(_)) if self.machine.is_trying() => {
+                self.greet_now();
+            }
+            // The next try is set.
+            Some(State::Offline | State::NeedsAttention(_)) | None => {}
+        }
+    }
+
+    /// Ends what is open to a main server, and forgets what that one said.
+    fn let_go(&mut self) {
+        (self.doing, self.there, self.cut) = (Doing::Nothing, None, None);
+    }
+
+    /// Notes the join. Whether it is another one than before.
+    fn is_with(&mut self, joined: Option<String>) -> bool {
+        if self.joined == joined {
+            return false;
+        }
+        self.joined = joined;
+        (self.kanz, self.broken, self.told) = (None, None, None);
+        (self.empty, self.was_unable) = (0, false);
+        // Nobody looked while this was a main server.
+        self.slept = self.server.clock().slept();
+        self.server.changed_its_role();
+        true
+    }
+
+    /// Tells everyone what has changed.
+    async fn show(&mut self) {
+        let shown = Shown {
+            state: self.machine.state(),
+            downloads: matches!(self.doing, Doing::Download(_)),
+            kanz: self.kanz.clone(),
+        };
+        let is_copy = self.machine.state().is_some();
+        let tries = self.machine.is_trying() || self.cut.is_some() || !self.was_tried;
+        let is_trying = self.is_unknown || (is_copy && tries);
+        self.is_known |= !is_trying;
+        let seen = Seen {
+            shown: shown.clone(),
+            is_trying,
+            is_first: !self.is_known,
+        };
+        let is_new = self.seen.send_if_modified(|last| {
+            let is_new = *last != seen;
+            *last = seen;
+            is_new
+        });
+        if !is_trying {
+            for one in self.waiting.drain(..) {
+                let _ = one.send(());
+            }
+        }
+        if is_new || self.told.is_none() {
+            self.tell(shown).await;
+        }
+    }
+
+    async fn tell(&mut self, shown: Shown) {
+        let view = self.server.run(move |commands| {
+            let view = view(commands, &shown)?;
+            // What a request gets that needs the budget before it is here.
+            commands.waits_for(view.next.as_deref());
+            Ok(view)
+        });
+        if let Ok(view) = view.await
+            && self.told.as_ref() != Some(&view)
+        {
+            self.server.tell(&view);
+            self.told = Some(view);
+        }
+    }
+
+    /// Looks whether the computer slept. Whatever was open is cut then, and nobody has to wait for the
+    /// silence.
+    async fn look(&mut self) {
+        if self.is_unknown {
+            self.begin().await;
+            return;
+        }
+        let now = self.server.clock().slept();
+        let woke = has_slept(self.slept, now);
+        self.slept = now;
+        if !woke {
+            return;
+        }
+        if matches!(self.doing, Doing::Log(_) | Doing::Opening(_)) {
+            // It gets as long to answer as after any cut. When it was last heard stays what it was.
+            self.cut = Some(Instant::now());
+            self.greet_after_a_cut(Duration::ZERO);
+        } else {
+            self.raise(Event::Try { asked: true }).await;
+        }
+    }
+
+    async fn order(&mut self, order: Order) {
+        match order {
+            Order::Now(answer) => {
+                self.raise(Event::Try { asked: true }).await;
+                self.waiting.push(answer);
+            }
+            Order::Look => self.told = None,
+            Order::Connect(input, answer) => {
+                let mut stopped = self.stopped.clone();
+                let answered = tokio::select! {
+                    biased;
+                    () = is_true(&mut stopped) => return,
+                    answered = self.connect(input) => answered,
+                };
+                self.begin_anew().await;
+                self.show().await;
+                let _ = answer.send(answered);
+            }
+            Order::Disconnect(answer) => {
+                let answered = self.disconnect().await;
+                self.begin_anew().await;
+                self.show().await;
+                let _ = answer.send(answered);
+            }
+        }
+    }
+
+    /// What came of what it was doing.
+    async fn on(&mut self, came: Came) {
+        match came {
+            Came::Try => self.raise(Event::Try { asked: false }).await,
+            Came::Greeted(greeted) => self.greeted(greeted).await,
+            Came::Opened(Ok(log)) => {
+                self.hears();
+                self.cut = None;
+                self.doing = Doing::Log(Box::new(log));
+                self.empty += 1;
+                self.look_whether_done().await;
+            }
+            Came::Opened(Err(trouble)) => self.raise(event_of(trouble)).await,
+            Came::Downloaded(Ok(coming)) => self.replace(coming).await,
+            Came::Downloaded(Err(failed)) => {
+                let event = self.did_not_come(failed);
+                self.raise(event).await;
+            }
+            Came::Said(Ok(heard)) => self.heard(heard).await,
+            Came::Said(Err(_)) => {
+                if self.empty <= EMPTY && self.heard.at.elapsed() < SILENCE {
+                    // Always a little later: whatever cuts every log would be asked without end.
+                    self.greet_after_a_cut(SOON);
+                } else {
+                    self.raise(Event::Silent).await;
+                }
+            }
+        }
+    }
+
+    /// Has the machine decide, and does what comes of it.
+    async fn raise(&mut self, event: Event) {
+        let mut events = VecDeque::from([event]);
+        while let Some(event) = events.pop_front() {
+            if let Event::Try { asked } = event {
+                self.was_asked |= asked;
+            }
+            let before = self.machine.state();
+            let all = self.machine.on(event, self.now());
+            // What is known of another main server says nothing about when this one was heard.
+            let is_another = matches!(event, Event::Connect | Event::Disconnect);
+            if before == Some(State::Connected) && self.machine.state() != before && !is_another {
+                self.was_synced().await;
+            }
+            for one in all {
+                match one {
+                    Do::Close => {
+                        self.doing = Doing::Nothing;
+                        self.cut = None;
+                    }
+                    Do::Hello => self.greet_now(),
+                    Do::Follow => self.open_the_log(),
+                    Do::Download => events.extend(self.start_the_download()),
+                }
+            }
+        }
+    }
+
+    fn greet_now(&mut self) {
+        let hello = greet(self.server.clone(), Duration::ZERO, SILENCE);
+        self.doing = Doing::Hello(Box::pin(hello));
+    }
+
+    /// Hello after a connection that was good a moment ago. The main server may only have started again.
+    fn greet_after_a_cut(&mut self, wait: Duration) {
+        let since = *self.cut.get_or_insert(self.heard.at);
+        let left = SILENCE.saturating_sub(since.elapsed() + wait);
+        self.doing = Doing::Hello(Box::pin(greet(self.server.clone(), wait, left)));
+    }
+
+    async fn greeted(&mut self, greeted: Result<Box<Greeted>, Problem>) {
+        self.doing = Doing::Nothing;
+        self.was_tried = true;
+        let was_asked = std::mem::take(&mut self.was_asked);
+        let greeted = match greeted {
+            Ok(greeted) => greeted,
+            Err(problem) => {
+                self.raise(of_here(&problem)).await;
+                return;
+            }
+        };
+        if greeted.holds.joined != self.joined {
+            self.begin_anew().await;
+            return;
+        }
+        if was_asked {
+            self.was_unable = false;
+        }
+        let was_full =
+            self.machine.state() == Some(State::NeedsAttention(Reason::DiskFull(Side::Here)));
+        if was_full && !greeted.has_room {
+            self.raise(Event::Full(Side::Here)).await;
+            return;
+        }
+        let hello = match greeted.hello {
+            Ok(hello) => hello,
+            Err(Trouble::Silent)
+                if (self.cut).is_some_and(|since| since.elapsed() + SOON < SILENCE) =>
+            {
+                self.greet_after_a_cut(SOON);
+                return;
+            }
+            Err(trouble) => {
+                self.raise(event_of(trouble)).await;
+                return;
+            }
+        };
+        self.hears();
+        let holds = greeted.holds;
+        let is_broken = self.machine.state() == Some(State::NeedsAttention(Reason::Damaged));
+        let event = judge(
+            &hello,
+            &holds,
+            self.broken.filter(|_| is_broken && !was_asked),
+        );
+        let main = holds.follows.map(|follows| follows.main);
+        let there = main.and_then(|main| Some((client(&main).ok()?, main, holds.joined?)));
+        let Some((client, main, joined)) = there else {
+            self.raise(Event::Silent).await;
+            return;
+        };
+        if matches!(event, Event::Fits { .. }) && hello.replaced > holds.standing.replaced {
+            let (higher, joined) = (hello.replaced, joined.clone());
+            let taken = self.server.run(move |commands| {
+                let taken = commands.machine().takes_the_count(&joined, higher);
+                taken.map_err(kanz_commands::problem)
+            });
+            if let Err(problem) = taken.await {
+                self.raise(of_here(&problem)).await;
+                return;
+            }
+        }
+        self.kanz = Some(hello.kanz.clone());
+        self.there = Some(There {
+            client,
+            main,
+            joined,
+            hello,
+            path: greeted.path,
+            last: holds.last,
+        });
+        self.raise(event).await;
+    }
+
+    fn open_the_log(&mut self) {
+        let Some(there) = &self.there else { return };
+        let (client, says, last) = (there.client.clone(), there.says(), there.last.clone());
+        self.doing = Doing::Opening(Box::pin(
+            async move { client.log(&says, last.as_ref()).await },
+        ));
+    }
+
+    /// Nothing when it was started.
+    fn start_the_download(&mut self) -> Option<Event> {
+        let Some(there) = &self.there else {
+            return Some(Event::Silent);
+        };
+        if self.was_unable {
+            return Some(Event::Unable);
+        }
+        if there.hello.file > FILE_VERSION {
+            return Some(Event::Unfit(Unfit::OtherFormat(Side::Here)));
+        }
+        self.doing = Doing::Download(Box::pin(download(
+            there.client.clone(),
+            there.says(),
+            there.path.clone(),
+            Expected {
+                budget: there.hello.budget.clone(),
+                count: there.hello.replaced,
+                last: there.last.clone(),
+            },
+            self.alone.clone(),
+        )));
+        None
+    }
+
+    fn did_not_come(&mut self, failed: Failed) -> Event {
+        match failed {
+            Failed::Trouble(trouble) => event_of(trouble),
+            Failed::Damaged => self.broke(),
+            Failed::Full => Event::Full(Side::Here),
+            Failed::Here { problem, was_asked } => {
+                self.was_unable = was_asked;
+                of_here(&problem)
+            }
+        }
+    }
+
+    /// Puts the budget that came in its place, and opens the log after it.
+    async fn replace(&mut self, coming: Coming) {
+        self.doing = Doing::Nothing;
+        let Some(there) = &self.there else {
+            self.raise(Event::Silent).await;
+            return;
+        };
+        let by = Put {
+            main: there.main.clone(),
+            joined: Some(there.joined.clone()),
+            count: there.hello.replaced,
+            keeps_the_queue: false,
+            compared: None,
+            did: "Got the whole budget from the main server again".to_owned(),
+        };
+        let replaced = self
+            .server
+            .replace(move |commands| put(commands, &coming, &by))
+            .await;
+        match replaced.and_then(|replaced| replaced) {
+            Ok(_) => self.is_replaced().await,
+            // This machine follows another one by now.
+            Err(problem) if problem.code == Code::Stale => self.begin_anew().await,
+            Err(problem) => {
+                let event = of_here(&problem);
+                self.was_unable = event == Event::Unable;
+                self.raise(event).await;
+            }
+        }
+    }
+
+    /// The budget that came is served, and has a join of its own.
+    async fn is_replaced(&mut self) {
+        let holds = self.server.run(Commands::holds).await;
+        let (Ok(holds), Some(there)) = (holds, &mut self.there) else {
+            // It could not be opened yet, or not even be put in its place. The server goes on with it.
+            self.let_go();
+            (self.is_unknown, self.machine) = (true, Machine::main());
+            return;
+        };
+        there.last = holds.last;
+        there.joined = holds.joined.clone().unwrap_or_default();
+        self.joined = holds.joined;
+        self.is_fresh = true;
+        self.told = None;
+        self.open_the_log();
+    }
+
+    /// What came from the main server does not add up. It is as it is for as long as the main server has
+    /// nothing else.
+    fn broke(&mut self) -> Event {
+        let there = self.there.as_ref();
+        self.broken = there.map(|there| (there.hello.version, there.hello.replaced));
+        Event::Broken
+    }
+
+    /// The main server said something in its log.
+    async fn heard(&mut self, heard: Heard) {
+        self.hears();
+        if heard.is_whole {
+            self.empty = 0;
+        }
+        let mut changes = Vec::new();
+        let mut is_damaged = false;
+        for one in heard.said {
+            match one {
+                Said::Change(logged) => changes.push(*logged),
+                Said::Damaged => is_damaged = true,
+            }
+        }
+        if !changes.is_empty() {
+            match self.write(changes).await {
+                Ok(()) => {}
+                Err(Stop::Another) => {
+                    self.begin_anew().await;
+                    return;
+                }
+                Err(Stop::Event(event)) => {
+                    self.raise(event).await;
+                    return;
+                }
+            }
+        }
+        if is_damaged {
+            let event = self.broke();
+            self.raise(event).await;
+        }
+    }
+
+    /// Writes what the log brought.
+    async fn write(&mut self, changes: Vec<Logged>) -> Result<(), Stop> {
+        let there = self.there.as_ref();
+        let Some(joined) = there.map(|there| there.joined.clone()) else {
+            return Err(Stop::Another);
+        };
+        let is_synced = self.machine.state() == Some(State::Connected) && self.has_all();
+        let last = changes.last().map(|last| Last {
+            version: last.version,
+            stamp: last.stamp.clone(),
+        });
+        let written = self.server.run(move |commands| {
+            let at = commands.clock().now().at;
+            Ok(commands.accept(&joined, &changes, is_synced.then_some(at)))
+        });
+        match written.await {
+            Ok(Ok(())) => {}
+            Ok(Err(StoreError::NotFollowed)) => return Err(Stop::Another),
+            Ok(Err(error)) if error.is_full() => {
+                return Err(Stop::Event(Event::Full(Side::Here)));
+            }
+            Ok(Err(error)) if error.is_damage() || matches!(error, StoreError::NotNext { .. }) => {
+                // The file was downloaded a moment ago, and another one would be no better.
+                return Err(Stop::Event(if self.is_fresh {
+                    self.broke()
+                } else {
+                    Event::Gap
+                }));
+            }
+            Ok(Err(_)) | Err(_) => return Err(Stop::Event(Event::Unable)),
+        }
+        self.is_fresh = false;
+        if let Some(there) = &mut self.there {
+            there.last = last;
+        }
+        self.raise(Event::Record).await;
+        if is_synced {
+            // The version in it is another one.
+            self.told = None;
+        } else {
+            self.look_whether_done().await;
+        }
+        Ok(())
+    }
+
+    /// Whether the budget here has what hello named.
+    fn has_all(&self) -> bool {
+        let there = self.there.as_ref();
+        there.is_some_and(|there| there.version_here() >= there.hello.version)
+    }
+
+    async fn look_whether_done(&mut self) {
+        if self.has_all() {
+            self.broken = None;
+            self.raise(Event::Done).await;
+            self.was_synced().await;
+            self.told = None;
+        }
+    }
+
+    /// Notes that this machine had everything when the main server was last heard.
+    async fn was_synced(&mut self) {
+        let Some(joined) = self.joined.clone() else {
+            return;
+        };
+        let ago = self.heard.ago(self.server.clock().slept());
+        let ago = i64::try_from(ago.as_secs()).unwrap_or(0);
+        let noted = self.server.run(move |commands| {
+            let at = commands.clock().now().at - ago;
+            (commands.machine().set_synced_at(&joined, at)).map_err(kanz_commands::problem)
+        });
+        // It is only for the eye. A disk that is full is noticed by what comes next.
+        let _ = noted.await;
+    }
+
+    async fn disconnect(&mut self) -> Result<Did, Problem> {
+        self.server
+            .run(|commands| {
+                let holds = commands.holds()?;
+                if holds.follows.is_none() {
+                    return Err(Problem::refused(
+                        "This computer follows no main server, so there is nothing to disconnect.",
+                    ));
+                }
+                if !holds.is_here {
+                    return Err(Problem::new(
+                        Code::NoBudget,
+                        "The budget is not on this computer yet, so it cannot go on by itself.",
+                    )
+                    .next("Disconnect once the budget is here."));
+                }
+                let did = "Disconnected from the main server";
+                commands.leave_main(did)?;
+                Ok(Did {
+                    did: format!("{did}. This computer goes on by itself."),
+                    kept: None,
+                })
+            })
+            .await
+    }
+
+    /// Makes this machine a copy of a main server. Nothing is changed when it is refused.
+    async fn connect(&mut self, input: ConnectMainInput) -> Result<Did, Problem> {
+        if matches!(self.doing, Doing::Download(_)) {
+            // It would take the room of the one that is about to come. It begins again when this is
+            // refused.
+            self.doing = Doing::Nothing;
+        }
+        let file = input.file;
+        let (address, main) = self.server.run(move |_| device::read(&file)).await?;
+        let client = Client::new(address, main.token.clone());
+        let did = format!("Connected to the main server at {}", main.address);
+        let done = |kept| Did {
+            did: format!("{did}. This computer has a copy of its budget."),
+            kept,
+        };
+        for _ in 0..TIMES {
+            let (holds, contents, path, has_room) = self.server.run(what_is_here).await?;
+            if !has_room {
+                return Err(join::full_here());
+            }
+            let hello = client.hello(&says(&holds), holds.last.as_ref()).await;
+            let hello = hello.map_err(join::no_hello)?;
+            let of_another = match compare(&hello, &holds, &contents, input.replace)? {
+                Way::Stays => {
+                    let follows = Follows {
+                        main: main.clone(),
+                        last: holds.last,
+                    };
+                    let (count, did) = (hello.replaced, did.clone());
+                    let follow =
+                        move |commands: &Commands| commands.follow_main(&follows, count, &did);
+                    if self.server.run(follow).await? {
+                        return Ok(done(None));
+                    }
+                    // Somebody made a change since hello. It is compared again.
+                    continue;
+                }
+                Way::Download { of_another } => of_another,
+            };
+            let asks = crate::client::Says {
+                budget: Some((hello.budget.clone(), hello.replaced)),
+            };
+            let expected = Expected {
+                budget: hello.budget,
+                count: hello.replaced,
+                last: holds.last.clone().filter(|_| !of_another),
+            };
+            let coming = download(client, asks, path, expected, self.alone.clone()).await;
+            let coming = coming.map_err(join::not_come)?;
+            let by = Put {
+                main,
+                joined: holds.joined,
+                count: hello.replaced,
+                keeps_the_queue: of_another,
+                // Whoever said that it may be replaced said so of all that is in it: it is kept with
+                // what was written meanwhile.
+                compared: (!input.replace).then_some(holds.last),
+                did: did.clone(),
+            };
+            let kept = self
+                .server
+                .replace(move |commands| put(commands, &coming, &by))
+                .await??;
+            self.is_fresh = true;
+            // Nobody misses a budget that was never started.
+            return Ok(done(kept.filter(|_| holds.is_started || !holds.is_here)));
+        }
+        Err(changed())
+    }
+}
+
+/// What a machine has that is about to join, with room for a little more or without.
+fn what_is_here(commands: &Commands) -> Result<(Holds, Contents, PathBuf, bool), Problem> {
+    let holds = commands.holds()?;
+    let contents = match holds.is_here {
+        true => commands.contents()?,
+        false => Contents::default(),
+    };
+    let path = commands.path().to_owned();
+    let has_room = path
+        .parent()
+        .is_none_or(|folder| has_room(folder, ROOM).unwrap_or(true));
+    Ok((holds, contents, path, has_room))
+}
+
+/// Ends once the server is told to stop.
+async fn is_true(stopped: &mut watch::Receiver<bool>) {
+    let _ = stopped.wait_for(|stopped| *stopped).await;
+}
+
+/// Waits for what it is doing. It can be given up and waited for again.
+async fn came(doing: &mut Doing, next_try: Option<Instant>) -> Came {
+    match doing {
+        Doing::Nothing => match next_try {
+            Some(at) => {
+                sleep_until(at).await;
+                Came::Try
+            }
+            None => pending().await,
+        },
+        Doing::Hello(hello) => Came::Greeted(hello.await),
+        Doing::Download(coming) => Came::Downloaded(coming.await),
+        Doing::Opening(log) => Came::Opened(log.await),
+        Doing::Log(log) => Came::Said(log.next().await),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kanz_store::Standing;
+
+    use super::*;
+
+    fn hello() -> Hello {
+        serde_json::from_value(serde_json::json!({
+            "budget": "one", "name": "main", "replaced": 2, "current": true, "known": true,
+            "version": 852, "format": DATA_FORMAT, "file": FILE_VERSION, "kanz": "0.3.0",
+            "at": 1_797_325_920, "today": "2026-12-15",
+        }))
+        .unwrap()
+    }
+
+    fn holds() -> Holds {
+        Holds {
+            standing: Standing {
+                name: "laptop".into(),
+                budget: Some("one".into()),
+                history: "h".into(),
+                replaced: 2,
+                seen: 2,
+                is_copy: true,
+            },
+            follows: None,
+            is_here: true,
+            is_started: true,
+            last: None,
+            synced_at: None,
+            joined: Some("this join".into()),
+        }
+    }
+
+    /// Step 4: what hello says decides, and each has its own reason.
+    #[test]
+    fn hello_fits_or_says_why_not() {
+        let fits = Event::Fits { is_here: true };
+        assert_eq!(judge(&hello(), &holds(), None), fits);
+        let with = |change: fn(&mut Hello)| {
+            let mut hello = hello();
+            change(&mut hello);
+            judge(&hello, &holds(), None)
+        };
+        let unfit = Event::Unfit;
+        assert_eq!(
+            with(|hello| hello.budget = "two".into()),
+            unfit(Unfit::OtherBudget)
+        );
+        let of_here = unfit(Unfit::OtherFormat(Side::Here));
+        assert_eq!(with(|hello| hello.format += 1), of_here);
+        let of_there = unfit(Unfit::OtherFormat(Side::There));
+        assert_eq!(with(|hello| hello.format -= 1), of_there);
+        let replaced = unfit(Unfit::Replaced);
+        assert_eq!(with(|hello| hello.current = false), replaced);
+        assert_eq!(with(|hello| hello.known = false), replaced);
+        // R41: this one has heard of a newer main server. R42: a newer one that has all of the history
+        // here is followed.
+        assert_eq!(with(|hello| hello.replaced = 1), replaced);
+        assert_eq!(with(|hello| hello.replaced = 3), fits);
+
+        // No budget was replaced that often. The count of another one says nothing here.
+        assert_eq!(with(|hello| hello.replaced = 1002), fits);
+        assert_eq!(with(|hello| hello.replaced = 1003), Event::Silent);
+        assert_eq!(with(|hello| hello.replaced = i64::MAX), Event::Silent);
+
+        // The version of the file counts only when that file has to be opened here.
+        assert_eq!(with(|hello| hello.file += 1), fits);
+        let lost = Holds {
+            is_here: false,
+            ..holds()
+        };
+        let mut newer = hello();
+        assert_eq!(judge(&newer, &lost, None), Event::Fits { is_here: false });
+        newer.file += 1;
+        assert_eq!(judge(&newer, &lost, None), of_here);
+    }
+
+    /// Nothing is downloaded again and again from a main server that has nothing else by now.
+    #[test]
+    fn what_did_not_add_up_is_not_asked_for_again() {
+        let hello = hello();
+        assert_eq!(judge(&hello, &holds(), Some((852, 2))), Event::Broken);
+        for other in [(851, 2), (852, 1)] {
+            let event = judge(&hello, &holds(), Some(other));
+            assert_eq!(event, Event::Fits { is_here: true }, "{other:?}");
+        }
+    }
+
+    /// A server that is asked for nothing.
+    #[derive(Clone)]
+    struct Nobody(std::sync::Arc<kanz_commands::Clock>);
+
+    impl Server for Nobody {
+        async fn run<T: Send + 'static>(
+            &self,
+            _: impl FnOnce(&Commands) -> Result<T, Problem> + Send + 'static,
+        ) -> Result<T, Problem> {
+            unreachable!()
+        }
+
+        async fn replace<T: Send + 'static>(
+            &self,
+            _: impl FnOnce(Commands) -> (T, Result<Commands, Box<kanz_commands::Unopened>>)
+            + Send
+            + 'static,
+        ) -> Result<T, Problem> {
+            unreachable!()
+        }
+
+        fn clock(&self) -> &kanz_commands::Clock {
+            &self.0
+        }
+
+        fn tell(&self, _: &SyncView) {}
+
+        fn changed_its_role(&self) {}
+    }
+
+    /// The main server makes the whole file for each one that asks. This machine asks for another one
+    /// only when somebody says that it can take it now.
+    #[test]
+    fn a_budget_that_came_for_nothing_is_not_asked_for_again() {
+        let clock = kanz_commands::Clock::fixed(jiff::tz::TimeZone::UTC, 1_797_325_920);
+        let (seen, _) = watch::channel(Seen::default());
+        let (_, stopped) = watch::channel(false);
+        let mut follower = Follower::new(Nobody(clock.into()), seen, stopped);
+        let main = MainServer {
+            address: "http://127.0.0.1:1".into(),
+            token: "token".into(),
+        };
+        follower.there = Some(There {
+            client: client(&main).unwrap(),
+            main,
+            joined: "this join".into(),
+            hello: hello(),
+            path: "kanz.db".into(),
+            last: None,
+        });
+        let failed = |was_asked| Failed::Here {
+            problem: Problem::new(Code::Internal, "It cannot be written."),
+            was_asked,
+        };
+        assert_eq!(follower.did_not_come(failed(true)), Event::Unable);
+        assert_eq!(follower.start_the_download(), Some(Event::Unable));
+        assert!(matches!(follower.doing, Doing::Nothing));
+        // It could not even begin, and costs nobody anything.
+        assert_eq!(follower.did_not_come(failed(false)), Event::Unable);
+        assert_eq!(follower.start_the_download(), None);
+        assert!(matches!(follower.doing, Doing::Download(_)));
+    }
+
+    #[test]
+    fn a_computer_that_slept_is_noticed_and_one_that_was_busy_is_not() {
+        let seconds = Duration::from_secs;
+        assert!(has_slept(seconds(5), seconds(7)));
+        assert!(!has_slept(
+            seconds(5),
+            seconds(5) + Duration::from_millis(3)
+        ));
+        assert!(!has_slept(seconds(5), Duration::from_millis(4999)));
+    }
+
+    #[test]
+    fn how_long_ago_something_was_has_the_sleep_in_it() {
+        let hours = |hours: u64| Duration::from_secs(hours * 3600);
+        let heard = Moment {
+            at: Instant::now(),
+            slept: hours(2),
+        };
+        assert!(heard.ago(hours(2)) < hours(1));
+        assert!(heard.ago(hours(11)) >= hours(9));
+        assert!(heard.ago(hours(1)) < hours(1), "it never goes back");
+    }
+}

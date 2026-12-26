@@ -1317,6 +1317,8 @@ impl World {
             return;
         }
         self.machines[on].stop().await;
+        // What is in its way is taken away first.
+        self.block(on, None);
         let told = self.machines[on].takes_over();
         self.net
             .note(format!("{} is promoted: {told:?}", NAMES[on]));
@@ -1438,6 +1440,9 @@ impl World {
         }
         self.notes_the_counts();
         self.counts_are_given()?;
+        // Whoever took the place of another one tells it, and that one stops. Before that nobody can see which of
+        // the two goes on.
+        sleep(Duration::from_secs(25)).await;
         let main = self.main_in_the_end().await;
         // Somebody looks at it. The interest of the months that a clock went on by comes with that, and nobody else
         // may have asked for anything since.

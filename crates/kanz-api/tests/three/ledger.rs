@@ -878,9 +878,9 @@ impl Asked {
     }
 
     /// Whether it was only ever asked for at a main server. That one makes it at once, and it is in no
-    /// queue.
+    /// queue. The machine may be a copy when somebody asks again, and its budget has the change by then.
     fn was_in_no_queue(&self) -> bool {
-        self.sent.iter().all(|one| !one.is_copy)
+        self.sent.iter().all(|one| !one.is_copy || one.had_it)
     }
 
     /// The test itself knows which version a change was made on that went to a queue, and what was in front of

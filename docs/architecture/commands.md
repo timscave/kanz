@@ -144,9 +144,9 @@ interest (`looked`). Another order has two threads wait for each other.
 ## Temporary numbers
 
 What is made while the main server is away has numbers from ranges of its own (R20 in
-[`sync.md`](sync.md)): `Commands::number_from` begins there. `renumber` puts the real numbers in an
-input, for every operation and every field, and refuses one that has no real number yet.
-`temporary_numbers` says which ones it needs.
+[`sync.md`](sync.md)). `renumber` puts the numbers that a file has for them in an input, for every
+operation and every field, and says which ones it has none for. `temporary_numbers` says which ones an
+input needs.
 
 Which fields hold a number is read from the schemas of the registry. A field of the type `Named` is
 the number of a record. For another field that takes a whole number of any size, `Numbered::in_field`

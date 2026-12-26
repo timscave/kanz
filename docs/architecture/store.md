@@ -139,6 +139,9 @@ nowhere else, so it is never gone without a word.
 - *Cannot be told*: it is no log, or it cannot be read. With one that is no log, or somebody else's, nothing
   is compared. SQLite would read it by what it remembers of its own. With one that cannot be read, only an
   older file says by itself that it is another one.
+- *Kept* is compared too. Somebody may write over the file before it loses its name. What is still open is then
+  read without the map, since the file may be shorter now, and it is not told as the budget. It stays in
+  `backups/` all the same, since that file is nowhere else.
 - When Kanz was ended while the log had only its second name, `kanz.db-wal.held-1`, the next start moves it to
   `backups/` too, and writes that into the admin log.
 - When somebody removed the log, SQLite still has it. Then all of the budget is kept in `backups/`, if it can

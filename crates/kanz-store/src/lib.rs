@@ -313,13 +313,21 @@ impl Store {
                 Err(error) => (What::Unknown, Err(error)),
             },
             Found::Gone | Found::Another => {
-                let whole = machine::keep_open(&self.connection, &self.path, when);
+                // Somebody may have written over it before that. Then this is no copy of the budget, and stays
+                // where it is all the same: that file is nowhere else now.
+                let whole = self.keeps_what_is_open(when).and_then(|kept| {
+                    let is_whole = kept
+                        .as_ref()
+                        .map(|kept| self.is_whole_in(kept))
+                        .transpose()?;
+                    Ok(kept.filter(|_| is_whole == Some(true)))
+                });
                 let what = match &whole {
                     _ if self.place.is_where_it_was() => What::Same,
-                    Ok(_) => What::OtherAndKept,
-                    Err(_) => What::Other,
+                    Ok(Some(_)) => What::OtherAndKept,
+                    Ok(None) | Err(_) => What::Other,
                 };
-                (what, whole.map(Some))
+                (what, whole)
             }
         };
         let log = self.place.whose_log();
@@ -350,18 +358,26 @@ impl Store {
         self.place = Arc::new(Place::of(Path::new("")));
     }
 
-    /// Keeps all of a budget whose log was removed, when it can still be read from here. It cannot when
-    /// somebody wrote other pages into the file.
-    fn keeps_without_its_log(&self, when: &str) -> Result<Option<PathBuf>> {
-        // What was mapped may not be there any more.
+    /// Keeps what can still be read from here. Nothing when that adds up to no budget, since somebody wrote other
+    /// pages into the file.
+    fn keeps_what_is_open(&self, when: &str) -> Result<Option<PathBuf>> {
+        // What was mapped may not be there any more, and to read it would end the program.
         self.connection.pragma_update(None, "mmap_size", 0)?;
-        let whole = match machine::keep_open(&self.connection, &self.path, when) {
-            Err(error) if error.is_damage() => return Ok(None),
-            whole => whole?,
+        match machine::keep_open(&self.connection, &self.path, when) {
+            Err(error) if error.is_damage() => Ok(None),
+            kept => kept.map(Some),
+        }
+    }
+
+    /// Keeps all of a budget whose log was removed, when it can still be read from here.
+    fn keeps_without_its_log(&self, when: &str) -> Result<Option<PathBuf>> {
+        let Some(whole) = self.keeps_what_is_open(when)? else {
+            return Ok(None);
         };
         if self.is_whole_in(&whole)? {
             return Ok(Some(whole));
         }
+        // It is the file that is there now.
         machine::remove(&whole)?;
         Ok(None)
     }

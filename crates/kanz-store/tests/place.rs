@@ -868,6 +868,53 @@ fn what_a_reader_keeps_in_the_log_is_put_in_later() {
     }
 }
 
+/// Somebody writes over the file, and then it loses its name as well, before Kanz has looked. What is still open
+/// is shorter than it was, and no budget of this machine.
+#[test]
+fn a_file_that_was_written_over_before_it_went_is_not_kept_as_the_budget() {
+    let written: [(&str, Put); 3] = [
+        ("the older one", copied),
+        ("nothing", |open| {
+            fs::write(open.path(), "").unwrap();
+        }),
+        ("one page of it", |open| {
+            let page = fs::read(open.other()).unwrap()[..4096].to_vec();
+            fs::write(open.path(), page).unwrap();
+        }),
+    ];
+    for (what, writes) in written {
+        for (is_removed, asks) in [(true, true), (false, true), (true, false)] {
+            let mut open = Open::new();
+            fill(&open.store, 1000).unwrap();
+            open.store.puts_the_log_in();
+            // It has as many pages as the file, so what is read from it is a whole budget.
+            copies(&open.path(), &open.other());
+            add(&mut open.store).unwrap();
+            open.store.puts_the_log_in();
+            // SQLite remembers none of it, and reads it from the file.
+            let forgets = "PRAGMA shrink_memory; SELECT sum(length(bytes)) FROM pages";
+            open.store.connection().execute_batch(forgets).unwrap();
+            let another = open.other().with_file_name("another.db");
+            fs::copy(open.other(), &another).unwrap();
+            writes(&open);
+            if is_removed {
+                removed(&open);
+            } else {
+                fs::rename(another, open.path()).unwrap();
+            }
+            let path = open.path();
+            if asks {
+                let kept = open.store.leave("today").unwrap().unwrap();
+                // Or all of it, from what SQLite remembers.
+                let is_right = kept.whole.is_none_or(|whole| version(&whole) == 4);
+                assert!(is_right, "{what}, {is_removed}");
+            }
+            drop(open.store);
+            assert_eq!(path.exists(), !is_removed, "{what}");
+        }
+    }
+}
+
 /// Nothing was saved since it was made, so it has all of the budget. Kanz cannot go on with a file that says
 /// that it has no log, and the next start can.
 #[test]

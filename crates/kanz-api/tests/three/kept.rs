@@ -458,3 +458,18 @@ fn an_undo_that_balances_is_known_in_another_history() {
     ]);
     assert!(trace.contains("\"choice\":\"balance\""), "{trace}");
 }
+
+/// R27: a copy says of the budget it has that there is nothing to do, and the next version of the log comes right
+/// after that. What it said was right.
+#[test]
+fn the_log_comes_right_after_a_copy_had_nothing_to_do() {
+    holds(vec![
+        write(1, "move_money", &[0, 0, 0, 179], None),
+        Step::Fault {
+            on: 1,
+            kind: Kind::File,
+            fate: Fate::Twice(1000),
+        },
+        write(2, "assign", &[119, 0, 0, 71, 178], None),
+    ]);
+}

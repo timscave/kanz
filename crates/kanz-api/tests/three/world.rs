@@ -956,11 +956,12 @@ impl World {
             asked.body.clone(),
         );
         let mut answer = tokio::spawn(answer);
-        let at = self.tick();
+        let (at, since) = (self.tick(), self.net.elapsed());
         let all = &mut self.ledger.asked[which].sent;
         let sent = all.len();
         all.push(Sent {
             at,
+            since,
             budget: knows.budget,
             came_to: knows.history.clone(),
             history: knows.history,
@@ -1059,7 +1060,10 @@ impl World {
         let folder = machine.folder.path();
         let (before, now) = (first.shown, shown_by(folder));
         let is_of_two = [before, now].iter().any(|(file, ..)| *file == OFFLINE_FILE);
-        if before != now && (is_of_two || !has_waited || code != Code::NothingToDo) {
+        // A copy that had nothing to send says so of the budget it has. The log can come right after that.
+        let is_by_itself = first.is_copy && self.net.elapsed() == first.since;
+        let is_another = is_of_two || !has_waited || is_by_itself || code != Code::NothingToDo;
+        if before != now && is_another {
             holds_nothing("another budget is shown than the one that said no");
             return Ok(());
         }

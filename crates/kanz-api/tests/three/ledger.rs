@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use kanz_core::{Change, Counts, Date, Entity, Id, fold};
 use kanz_ops::Code;
@@ -173,6 +174,8 @@ impl Look {
 #[derive(Clone, Debug)]
 pub struct Sent {
     pub at: u32,
+    /// How long the run had gone on by then. The way to another machine and back takes some of that time.
+    pub since: Duration,
     /// Which budget the machine had then, and which history.
     pub budget: Option<String>,
     pub history: String,

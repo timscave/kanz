@@ -83,11 +83,11 @@ export function General() {
             </a>
           </Setting>
           <Setting
-            name="Check the books"
+            name="Books"
             tone={checked && !checked.fine ? "need" : undefined}
             words={status && (checked?.text ?? "Not checked yet")}
           >
-            <Button onClick={() => admin("check_books", {})}>Check now</Button>
+            <Button onClick={() => admin("check_books", {})}>Check the books</Button>
           </Setting>
           <Setting
             name="Backups"

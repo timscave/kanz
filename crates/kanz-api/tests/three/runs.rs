@@ -261,7 +261,11 @@ pub fn many(usual: u64, makes: Makes<'_>) -> Option<All> {
         let ran = run(&steps, how);
         let failed = ran.failure.map(|failure| {
             if only_counts {
-                return format!("seed {seed}: {}", failure.rule);
+                // Nobody can tell from its number what panicked in a long run.
+                return match failure.rule {
+                    "nothing panics" => format!("seed {seed}: {}: {}", failure.rule, failure.what),
+                    rule => format!("seed {seed}: {rule}"),
+                };
             }
             let short = shortest(&steps, how, failure.rule);
             let again = run(&short, how);

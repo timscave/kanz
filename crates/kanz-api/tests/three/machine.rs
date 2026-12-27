@@ -27,6 +27,7 @@ use crate::judge::{Why, named};
 use crate::ledger::More;
 use crate::net::{ByTurns, Computer, Life, Looker, NAMES, Net, What, as_one, folder};
 use crate::steps::{MAIN, OTHER};
+use crate::world::BLOCKED_ENDS;
 
 /// 15 December 2026, at 09:12 in London.
 const NOW: i64 = 1_797_325_920;
@@ -402,13 +403,18 @@ impl Machine {
     }
 
     /// As `kanz promote` does on the files. Whom it has to tell is told once it runs again.
-    pub fn takes_over(&self) -> Result<(), Problem> {
+    /// The disk may fail as `queue.db` is to say what was made of what waited.
+    pub fn takes_over(&self, fails: bool) -> Result<(), Problem> {
         assert!(self.running.is_none());
         self.looks_at_the_clock();
         let life = Life::new(self.who, self.folder.path(), &self.clock);
         as_one(&life, || {
             let commands = Commands::open(&self.path(), Arc::clone(&self.clock), Limits::default());
             let commands = commands.unwrap_or_else(|problem| panic!("{}: {problem}", self.name()));
+            if fails {
+                let queue = rusqlite::Connection::open(self.path().with_file_name("queue.db"));
+                queue.unwrap().execute_batch(BLOCKED_ENDS).unwrap();
+            }
             commands.take_over(0, "Became the main server").map(drop)
         })
     }

@@ -1328,12 +1328,7 @@ impl World {
         self.machines[on].stop().await;
         // What is in its way is taken away first.
         self.block(on, None);
-        if goes_back {
-            let queue = self.machines[on].path().with_file_name("queue.db");
-            let queue = Connection::open(queue).unwrap();
-            queue.execute_batch(BLOCKED_ENDS).unwrap();
-        }
-        let told = self.machines[on].takes_over();
+        let told = self.machines[on].takes_over(goes_back);
         self.net
             .note(format!("{} is promoted: {told:?}", NAMES[on]));
         if told.is_ok() {
@@ -1398,7 +1393,7 @@ const BLOCKED: &str = "
     BEGIN SELECT RAISE(ABORT, 'the disk failed'); END;";
 
 /// The same, once a change is in `kanz.db` and its row is to say so.
-const BLOCKED_ENDS: &str = "
+pub const BLOCKED_ENDS: &str = "
     CREATE TRIGGER blocked_ends BEFORE UPDATE OF version ON queue WHEN new.version IS NOT NULL
     BEGIN SELECT RAISE(ABORT, 'the disk failed'); END;";
 
@@ -1608,7 +1603,7 @@ impl World {
         if !(is_current && is_a_main) {
             self.net.is_done("a machine is promoted");
             self.machines[main].stop().await;
-            let told = self.machines[main].takes_over();
+            let told = self.machines[main].takes_over(false);
             told.unwrap_or_else(|problem| panic!("{}: {problem}", NAMES[main]));
             self.starts(main).await;
         }

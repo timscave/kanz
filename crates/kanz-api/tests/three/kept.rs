@@ -440,3 +440,21 @@ fn what_waits_on_what_a_backup_took_away_goes_with_it() {
         write(2, "edit_transaction", &[0, 1, 1], None),
     ]);
 }
+
+/// An undo that balances adds a transaction. Its number is a guess for as long as it waits, and nobody has to say
+/// what made that one when the history is replaced.
+#[test]
+fn an_undo_that_balances_is_known_in_another_history() {
+    let balances = [110, 47, 145, 255, 170, 227, 89, 84, 197, 17, 179, 37, 214];
+    let trace = holds(vec![
+        write(2, "delete_transaction", &[], None),
+        Step::Wait(700),
+        Step::Way {
+            on: 2,
+            way: Way::Silent,
+        },
+        write(2, "undo", &balances, None),
+        restore(MAIN),
+    ]);
+    assert!(trace.contains("\"choice\":\"balance\""), "{trace}");
+}

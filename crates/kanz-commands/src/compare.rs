@@ -78,10 +78,16 @@ pub(crate) fn touches_of(
     let sets = operation.name() == "assign" && (given("amount") || given("like"));
     // What comes back has the number that it had, and nobody else can have that one.
     let is_again = ["undo", "redo"].contains(&operation.name());
+    // The transaction that balances an undo is a new one all the same.
+    let balances = is_again && exact["choice"] == json!("balance");
+    let of = |change: &Change| Touch::of(change, Does::Makes).on;
+    let comes_back = |change: &Change| {
+        is_again && !(balances && takes_back.iter().all(|one| of(one) != of(change)))
+    };
     let does = |change: &Change| match change.entity() {
         Entity::Assignment if !sets => Does::Adds,
         _ if !change.makes_a_record() => Does::Replaces,
-        _ if is_again => Does::Adds,
+        _ if comes_back(change) => Does::Adds,
         _ => Does::Makes,
     };
     let mut touches: Vec<_> = (changes.iter())

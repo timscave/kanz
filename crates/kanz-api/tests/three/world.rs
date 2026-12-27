@@ -660,6 +660,7 @@ impl World {
         }
         let has_a_row = knows.is_some_and(|knows| knows.queue.contains_key(&asked.full));
         asked.sent[sent].is_of_the_log = !has_a_row;
+        asked.sent[sent].is_made_alone = !is_copy && !has_a_row;
         if let Some(answer) = answer.filter(|_| matches!(told, Told::Saved | Told::Queued)) {
             // It may have come to another file than the one that was there when it was asked.
             let budget = self.histories.get(&answer.history).cloned();
@@ -974,6 +975,7 @@ impl World {
             told: None,
             answer: None,
             is_of_the_log: false,
+            is_made_alone: false,
         });
         let long = match waits {
             Waits::Beside => {

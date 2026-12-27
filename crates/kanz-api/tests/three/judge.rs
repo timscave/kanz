@@ -841,14 +841,14 @@ impl Ended {
                 // made it, or kept it last (R25). Those who made what only an `offline.db` has had that too.
                 let is_new_to_them = |one: &&Logged| {
                     let is_there = one.version < Numbers::TEMPORARY.version;
-                    is_there && !one.change.automatic && !self.front.has(one.key.as_deref())
+                    is_there && !one.change.automatic && !self.front.still_has(one.key.as_deref())
                 };
                 // What was done to something before an earlier change of this machine replaced it, that change
                 // was put over. They had it in front of them, so they knew.
                 let is_covered = |one: &Logged, name: &String| {
                     log.iter().any(|own| {
                         let is_own = own.key.as_ref().is_some_and(|key| self.own.contains(key));
-                        let is_known = is_own && self.front.has(own.key.as_deref());
+                        let is_known = is_own && self.front.still_has(own.key.as_deref());
                         own.version > one.version && is_known && replaced_by(own).contains(name)
                     })
                 };

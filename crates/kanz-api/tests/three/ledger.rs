@@ -197,6 +197,9 @@ pub struct Sent {
     pub answer: Option<Value>,
     /// Whether no row had the key when it was heard, so that only a log could know the change.
     pub is_of_the_log: bool,
+    /// Whether the machine followed nobody any more when it answered, and had no row with the key. It may have
+    /// been a copy when it was asked, and left before the change had its turn.
+    pub is_made_alone: bool,
 }
 
 impl Sent {
@@ -911,7 +914,9 @@ impl Asked {
     /// queue. The machine may be a copy when somebody asks again, and its budget has the change by then.
     fn was_in_no_queue(&self) -> bool {
         // Somebody gave up before a copy had it in its queue, and asked again once that was the main server.
-        let is_made_at_once = |one: &Sent| !one.is_copy && !one.had_it && one.is_said(&Told::Saved);
+        let is_alone = |one: &Sent| !one.is_copy || one.is_made_alone;
+        let is_made_at_once =
+            |one: &Sent| is_alone(one) && !one.had_it && one.is_said(&Told::Saved);
         let mut all = self.sent.iter();
         all.clone().any(is_made_at_once) || all.all(|one| !one.is_copy || one.had_it)
     }

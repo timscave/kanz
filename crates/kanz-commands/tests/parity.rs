@@ -71,6 +71,9 @@ type Source = (String, String);
 /// The files that ask a server. Every other one goes through them.
 const ASK: [&str; 2] = ["store/server.ts", "store/rules.ts"];
 
+/// The file that asks the window for updates, at `/shell/`. It knows nothing of the budget.
+const ASKS_THE_WINDOW: &str = "updates/shell.ts";
+
 /// The page as it runs: without its tests, its sample and what is generated.
 fn page() -> Vec<Source> {
     fn look(folder: &Path, found: &mut Vec<PathBuf>) {
@@ -153,7 +156,9 @@ fn gaps(page: &[Source], operations: &[Definition]) -> Vec<String> {
             "sendBeacon",
             "WebSocket(",
         ];
-        if !ASK.contains(&file.as_str()) && asks.iter().any(|ask| text.contains(ask)) {
+        let may =
+            ASK.contains(&file.as_str()) || (file == ASKS_THE_WINDOW && !text.contains("/v1"));
+        if !may && asks.iter().any(|ask| text.contains(ask)) {
             gaps.push(format!("{file} asks the server without the store"));
         }
         if works_out_a_name(text) {
@@ -210,6 +215,16 @@ fn an_action_that_is_added_to_the_app_alone_is_found() {
     assert_eq!(
         found(&more("await fetch(somewhere)"), &all),
         "screens/New.tsx asks the server without the store"
+    );
+    let mut from_the_window = page();
+    let (_, text) = from_the_window
+        .iter_mut()
+        .find(|(file, _)| file == ASKS_THE_WINDOW)
+        .unwrap();
+    text.push_str(r#"fetch("/v1/overview")"#);
+    assert_eq!(
+        found(&from_the_window, &all),
+        "updates/shell.ts asks the server without the store"
     );
     let mut in_the_store = page();
     let text = r#"const at = "/v1"; fetch(at + "/admin/wipe");"#.to_owned();

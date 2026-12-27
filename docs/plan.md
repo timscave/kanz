@@ -420,6 +420,5 @@ requirement or what it waits for. "Web app" in the reference is the desktop app 
 
 ## Not in this release
 
-A phone or browser client, sign-in pages, MCP over HTTP, adding offline, updates from inside the app,
-macOS and Windows, recurring transactions, loans that change rate, reminders, CSV import, net worth
-over time, age of money, French.
+A phone or browser client, sign-in pages, MCP over HTTP, adding offline, macOS and Windows, recurring
+transactions, loans that change rate, reminders, CSV import, net worth over time, age of money, French.

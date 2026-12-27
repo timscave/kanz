@@ -6,11 +6,40 @@ import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CSP, handle, isApp, redact } from "../src/protocol.ts";
 import { ensureServer, type Server } from "../src/server.ts";
+import { isReleasePage } from "../src/updates/routes.ts";
+import type { UpdateState } from "../src/updates/types.ts";
 
 let root: string;
 let server: Server;
 const unreachable = vi.fn();
 const chooseFile = vi.fn(async (): Promise<string | null> => null);
+
+const listeners = new Set<(state: UpdateState) => void>();
+const available: UpdateState = {
+  kind: "available",
+  version: "0.5.0",
+  notes: "- new",
+  publishedAt: null,
+  size: 100,
+  page: "https://github.com/timscave/kanz/releases/tag/v0.5.0",
+};
+const updater = {
+  state: vi.fn((): UpdateState => available),
+  onState: (listener: (state: UpdateState) => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+  check: vi.fn(async () => ({ ok: true as const, state: available })),
+  download: vi.fn(),
+  retry: vi.fn(),
+  restart: vi.fn(async () => ({
+    ok: false as const,
+    reason: "cancelled" as const,
+    message: "Update cancelled",
+  })),
+  settings: () => ({ enabled: true, forcedOff: false }),
+  setEnabled: vi.fn((enabled: boolean) => ({ enabled, forcedOff: false })),
+};
 
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), "kanz-protocol-"));
@@ -42,6 +71,8 @@ const ask = (address: string, init?: RequestInit, info = async () => server.info
     server: info,
     unreachable,
     chooseFile,
+    version: "0.4.0",
+    updates: async () => updater,
   });
 
 describe("the page's files", () => {
@@ -232,6 +263,82 @@ describe("the app's own addresses", () => {
     expect(isApp("kanz://app/budget")).toBe(true);
     for (const url of ["kanz://retry/", "https://app/", "file:///app", "kanz:app", "nonsense"]) {
       expect(isApp(url)).toBe(false);
+    }
+  });
+});
+
+describe("the updates", () => {
+  const post = (path: string, body?: string) =>
+    ask(`/shell/updates/${path}`, { method: "POST", ...(body ? { body } : {}) });
+
+  it("are given with the version and the setting", async () => {
+    const answer = await ask("/shell/updates");
+    expect(answer.headers.get("content-security-policy")).toBe(CSP);
+    expect(await answer.json()).toEqual({
+      version: "0.4.0",
+      state: available,
+      settings: { enabled: true, forcedOff: false },
+    });
+  });
+
+  it("are checked, downloaded, tried again and installed when the page asks", async () => {
+    expect(await (await post("check")).json()).toEqual({ ok: true, state: available });
+    await post("download");
+    expect(updater.download).toHaveBeenCalledOnce();
+    await post("retry");
+    expect(updater.retry).toHaveBeenCalledOnce();
+    expect(await (await post("restart")).json()).toMatchObject({ reason: "cancelled" });
+  });
+
+  it("are turned on and off, and take nothing else", async () => {
+    const off = await post("settings", '{"enabled":false}');
+    expect(await off.json()).toEqual({ enabled: false, forcedOff: false });
+    for (const body of ["{", "{}", '{"enabled":1}', "null"]) {
+      expect((await post("settings", body)).status, body).toBe(400);
+    }
+    expect(updater.setEnabled).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it("come as they change, until the page goes away", async () => {
+    const answer = await ask("/shell/updates/events");
+    expect(answer.headers.get("content-type")).toBe("text/event-stream");
+    const reader = (answer.body as ReadableStream<Uint8Array>).getReader();
+    const next = async () => {
+      const text = new TextDecoder().decode((await reader.read()).value);
+      expect(text).toMatch(/^data: .*\n\n$/);
+      return JSON.parse(text.slice(6));
+    };
+    expect(await next()).toEqual(available);
+    for (const listener of listeners) listener({ kind: "checking" });
+    expect(await next()).toEqual({ kind: "checking" });
+    expect(listeners.size).toBe(1);
+    await reader.cancel();
+    expect(listeners.size).toBe(0);
+  });
+
+  it("have no other address, and none takes the wrong method", async () => {
+    for (const [method, path] of [
+      ["GET", "/shell/updates/check"],
+      ["POST", "/shell/updates"],
+      ["POST", "/shell/updates/install"],
+      ["GET", "/shell/updatesx"],
+    ] as const) {
+      expect((await ask(path, { method })).status, path).toBe(404);
+    }
+  });
+
+  it("open the page of a release in the browser, and no other link", () => {
+    const releases = "https://github.com/timscave/kanz/releases/tag";
+    expect(isReleasePage(`${releases}/v0.4.0`)).toBe(true);
+    for (const url of [
+      `${releases}/v0.4.0/../../../../evil`,
+      `${releases}/latest`,
+      "https://github.com/timscave/kanz/issues/1",
+      "https://github.com.example.com/timscave/kanz/releases/tag/v0.4.0",
+      "http://github.com/timscave/kanz/releases/tag/v0.4.0",
+      "file:///etc/passwd",
+    ]) {
+      expect(isReleasePage(url), url).toBe(false);
     }
   });
 });

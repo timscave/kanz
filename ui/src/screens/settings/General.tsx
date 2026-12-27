@@ -17,6 +17,7 @@ import { Connect } from "./Connect";
 import { Disconnect } from "./Disconnect";
 import { MainServer, type Open } from "./MainServer";
 import { Section, Setting } from "./Section";
+import { Updates } from "./Updates";
 
 export function General() {
   const settings = useSettings();
@@ -102,6 +103,7 @@ export function General() {
             )}
           </Setting>
         </ul>
+        <Updates />
       </div>
     </Section>
   );

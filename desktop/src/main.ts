@@ -9,6 +9,7 @@ import {
   protocol,
   screen,
   session,
+  shell,
   WebContentsView,
 } from "electron";
 import { Connection, type State } from "./connection.ts";
@@ -17,6 +18,8 @@ import { dataDir, type Install, pageDir, serverBinary, windowIcon } from "./path
 import { APP_URL, handle, isApp } from "./protocol.ts";
 import { ensureServer, healthy } from "./server.ts";
 import { RETRY_URL, statusPage } from "./status-page.ts";
+import type { Updates } from "./updates/app.ts";
+import { isReleasePage } from "./updates/routes.ts";
 import { restore } from "./window-state.ts";
 
 const CHECK_EVERY = 2000;
@@ -36,6 +39,11 @@ let cover: WebContentsView | null = null;
 let crashedAt = 0;
 let crashed = false;
 let quitting = false;
+
+/** The updater, which is loaded once the window shows. */
+let updates: Updates | null = null;
+const updater = Promise.withResolvers<Updates["updater"]>();
+updater.promise.catch(() => {});
 
 const userFile = (name: string) => join(app.getPath("userData"), name);
 
@@ -115,6 +123,18 @@ function saveState(of: BrowserWindow): void {
   }
 }
 
+async function loadUpdates(): Promise<void> {
+  try {
+    const { startUpdates } = await import("./updates/app.ts");
+    updates ??= startUpdates();
+    updater.resolve(updates.updater);
+  } catch (error) {
+    // The budget opens without it.
+    console.error(`kanz-desktop: the updater did not start: ${error}`);
+    updater.reject(error);
+  }
+}
+
 function createWindow(): void {
   const { maximized, ...bounds } = restore(
     savedState(),
@@ -143,6 +163,7 @@ function createWindow(): void {
     clearTimeout(fallback);
     // Not before: it would show the window.
     if (maximized) created.maximize();
+    void loadUpdates();
   });
   created.on("page-title-updated", (event) => event.preventDefault());
   created.on("resize", stretch);
@@ -164,10 +185,16 @@ function createWindow(): void {
   void created.loadURL(APP_URL).catch(() => {});
 }
 
-/** Holds for every page there is: it stays on `kanz://app`, reaches nothing else and asks nothing. */
+/**
+ * Holds for every page there is: it stays on `kanz://app`, reaches nothing else and asks nothing. Only
+ * the page of a release opens, in the browser.
+ */
 function confine(): void {
   app.on("web-contents-created", (_event, contents) => {
-    contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    contents.setWindowOpenHandler(({ url }) => {
+      if (isReleasePage(url)) void shell.openExternal(url);
+      return { action: "deny" };
+    });
     contents.on("will-navigate", (event) => {
       const covering = contents === cover?.webContents;
       if (!covering && isApp(event.url)) return;
@@ -250,7 +277,10 @@ function start(): void {
     quitting = true;
     // A launch from here on is a new app and not a nudge to this closing one.
     app.releaseSingleInstanceLock();
-    void connection.close().finally(() => app.exit(0));
+    void connection.close().finally(() => {
+      updates?.quit();
+      app.exit(0);
+    });
   });
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => app.quit());
 
@@ -261,6 +291,8 @@ function start(): void {
         server: () => connection.server(),
         unreachable: () => void connection.check(),
         chooseFile,
+        version: app.getVersion(),
+        updates: () => updater.promise,
       }),
     );
     confine();

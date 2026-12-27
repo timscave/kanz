@@ -12,7 +12,9 @@ const files = readdirSync(SOURCE, { recursive: true, encoding: "utf8" })
 
 /** The widths with a name in docs/design/DESIGN.md. Another one is another layout to look at. */
 test("layouts change at the widths that have a name, and at no other", () => {
-  const asked = files.flatMap(({ text }) => text.match(/^@(media|container) .*(?= \{)/gm) ?? []);
+  const asked = files.flatMap(
+    ({ text }) => text.match(/^@(media|container) .*width.*(?= \{)/gm) ?? [],
+  );
   expect([...new Set(asked)].sort()).toEqual([
     // The figures over the columns of a chart, by the width of the chart.
     "@container (max-width: 420px)",

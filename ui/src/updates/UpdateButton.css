@@ -1,0 +1,138 @@
+.update {
+  display: flex;
+  flex: none;
+}
+.update-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink);
+}
+.update-button:hover:not([aria-disabled]) {
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+.update-button[aria-disabled] {
+  cursor: default;
+}
+.update.error .update-button {
+  color: var(--needs);
+}
+.update:is(.installing, .checking) .update-button > .icon {
+  animation: update-turn 1s linear infinite;
+}
+@keyframes update-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+/* Downloaded: a tick on the icon. */
+.update-badge {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--blue);
+  color: var(--bg);
+}
+.update-ring {
+  position: absolute;
+  inset: 0;
+  fill: none;
+  stroke: color-mix(in srgb, var(--ink) 16%, transparent);
+  stroke-width: 2;
+}
+.update-ring-done {
+  stroke: var(--blue);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.2s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .update-ring-done {
+    transition: none;
+  }
+  .update:is(.installing, .checking) .update-button > .icon {
+    animation: none;
+  }
+}
+/* `UpdateNotes` places it. Its first lines and its link stay, and what is new scrolls between them. */
+.update-notes {
+  position: fixed;
+  inset: auto;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  width: min(360px, calc(100vw - 16px));
+  margin: 0;
+  padding: 12px 16px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--ink) 16%, transparent);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.35;
+}
+.update-notes > * {
+  flex: none;
+}
+.update-title {
+  font-size: 16.5px;
+  font-weight: 600;
+}
+.update-facts {
+  margin-top: 2px;
+  color: var(--slate);
+  font-variant-numeric: tabular-nums;
+}
+.update-wrong {
+  margin-top: 4px;
+  color: var(--needs);
+  overflow-wrap: anywhere;
+}
+.update-notes > .update-news {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin-top: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.update-news h3 {
+  margin: 12px 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--slate);
+}
+.update-news > :first-child {
+  margin-top: 0;
+}
+.update-news ul {
+  padding-left: 18px;
+  list-style: disc;
+}
+.update-news li + li,
+.update-news p + p {
+  margin-top: 5px;
+}
+.update-news code {
+  font-size: 13px;
+}
+.update-none {
+  color: var(--slate);
+}
+.update-page {
+  align-self: flex-start;
+  margin-top: 8px;
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

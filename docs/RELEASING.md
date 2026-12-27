@@ -32,8 +32,9 @@ Each one needs a clean working tree, and says what is missing.
 3. `scripts/release.sh X.Y.Z tag` puts `vX.Y.Z` on `main`. **A `v*` tag cannot be moved or deleted.**
 
 On the tag, [`package.yml`](../.github/workflows/package.yml) builds the AppImage and the .deb, opens
-both on a clean Ubuntu with no network, and publishes a GitHub release with the two packages, their
-`SHA256SUMS` and the notes. A version with a `-`, such as `0.2.0-rc.1`, becomes a pre-release.
+both on a clean Ubuntu with no network, has both
+update themselves, and publishes a GitHub release with the two packages, `latest-linux.yml`, `SHA256SUMS` and the
+notes. `latest-linux.yml` is what the app of an older version reads to update itself. A version with a `-`, such as `0.2.0-rc.1`, becomes a pre-release.
 
 If the workflow fails for a passing reason, run it again with `gh run rerun`. If the code is at fault,
 fix it and release the next version: the tag stays.
@@ -46,7 +47,8 @@ gh release download vX.Y.Z --dir "$dir"
 (cd "$dir" && sha256sum --check SHA256SUMS)
 ```
 
-Install the package from there and open it: with no budget on the computer it shows First run, and
+Open the app of the version before and update it with its button. Then install the package from there on a
+computer that has none, and open it: with no budget on the computer it shows First run, and
 with one it shows Home.
 
 ## A fix that cannot wait

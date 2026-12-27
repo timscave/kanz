@@ -40,7 +40,7 @@ case $step in
   prepare)
     ready
     git switch --quiet --create "chore/release-$version" origin/develop
-    notes | grep -q . || fail "write \"## $version\" in CHANGELOG.md on develop first"
+    [ -n "$(notes)" ] || fail "write \"## $version\" in CHANGELOG.md on develop first"
     # The first `version` of Cargo.toml is the workspace's.
     sed -i "0,/^version = .*/s//version = \"$version\"/" Cargo.toml
     cargo update --workspace --offline --quiet

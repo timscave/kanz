@@ -55,7 +55,11 @@ PKEXEC
   --try)
     [ "$(ls /sys/class/net)" = lo ] || { echo "there is a network" >&2; exit 1; }
     cd /desktop
-    as_tester() { su tester -c "timeout 600 xvfb-run -a node scripts/update-smoke.mjs $1"; }
+    # KANZ_APP: a package is tried, so app.mjs has no Electron of node_modules to look for. On a machine
+    # that only packages, it was never downloaded.
+    as_tester() {
+      su tester -c "KANZ_APP=/opt/Kanz/kanz-desktop timeout 600 xvfb-run -a node scripts/update-smoke.mjs $1"
+    }
     as_tester appimage
     # A computer without FUSE, where an AppImage has to be started unpacked.
     for program in fusermount3 fusermount; do

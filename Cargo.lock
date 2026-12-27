@@ -661,7 +661,7 @@ dependencies = [
 
 [[package]]
 name = "kanz"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "jiff 0.2.46",
@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "kanz-api"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "flate2",
@@ -715,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "kanz-commands"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom",
  "jiff 0.2.46",
@@ -736,7 +736,7 @@ dependencies = [
 
 [[package]]
 name = "kanz-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
  "schemars",
@@ -746,7 +746,7 @@ dependencies = [
 
 [[package]]
 name = "kanz-mcp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "kanz-api",
  "kanz-commands",
@@ -758,7 +758,7 @@ dependencies = [
 
 [[package]]
 name = "kanz-ops"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "kanz-core",
  "schemars",
@@ -768,11 +768,11 @@ dependencies = [
 
 [[package]]
 name = "kanz-relay"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "kanz-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "kanz-core",
  "memchr",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "kanz-sync"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "http-body-util",
@@ -808,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "kanz-wasm"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "jiff 0.2.46",
  "kanz-commands",

@@ -821,7 +821,8 @@ impl Ended {
             Why::NothingToDo => {
                 let month = self.made_on.get(..7).unwrap_or_default();
                 let sql = open_reader(&path).unwrap();
-                let has = match instead(asked, &self.numbers, &sql, month) {
+                let log = log_of(&path).unwrap();
+                let has = match instead(asked, &self.numbers, &log, &sql, month) {
                     Some(has) => has?,
                     // It is not known here, so the budget is asked once more.
                     None => match self.would(asked) {

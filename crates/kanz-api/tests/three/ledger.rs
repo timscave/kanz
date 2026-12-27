@@ -721,6 +721,20 @@ impl Asked {
         one.map(|one| one.number)
     }
 
+    /// The number that this one has by now in the history of a budget. The number that somebody wrote may be of a
+    /// history that was replaced, and be another one's since (R44). It is found by the change that made it, which
+    /// the test knows, and not by what `queue.db` says: that is what is looked at. Nothing when it is not there.
+    pub fn number_now(&self, place: &str, log: &[Logged]) -> Option<Id> {
+        let means = self.means.iter().find(|one| one.place == place)?;
+        let which = (means.is_change, means.number);
+        match self.screen.more.real.get(&which) {
+            Some((version, maker)) if *version > self.screen.has_seen(log) => {
+                Made::of(log).number_of(maker)
+            }
+            _ => Some(means.number),
+        }
+    }
+
     /// R41: a main server that was told of a higher count makes no change any more.
     fn is_made_by_no_other(&self) -> Result<(), Failure> {
         let is_it = |one: &&Sent| one.was_replaced && !one.had_it && one.is_said(&Told::Saved);
@@ -976,7 +990,7 @@ impl Asked {
             .flat_map(|one| replaced(one, is_strict))
             .collect();
         // The change that it is about, also when that one had a temporary number.
-        let own = self.body["change"].as_i64();
+        let own = self.number_now("/change", log);
         let own = own.and_then(|own| self.real(own, &Made::of(log)));
         for between in log {
             let is_between = between.version > seen && between.version < first;

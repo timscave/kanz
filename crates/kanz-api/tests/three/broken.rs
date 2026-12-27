@@ -32,12 +32,14 @@ pub enum Without {
     /// R25: only what was in front of whoever made a change is no reason to ask. Here nothing that the same
     /// machine did is one.
     InFront,
+    /// R21: a temporary number becomes the one of what its change made. Here it becomes the one before that.
+    RightNumbers,
     /// R14: a change that the budget has is over, also when that budget is about to go. Without it, one whose
     /// row could not be written waits on, and is made again.
     MadeIsOver,
 }
 
-const ALL: [Without; 9] = [
+const ALL: [Without; 10] = [
     Without::Queueing,
     Without::Key,
     Without::NextVersion,
@@ -46,6 +48,7 @@ const ALL: [Without; 9] = [
     Without::LostNumbers,
     Without::Order,
     Without::InFront,
+    Without::RightNumbers,
     Without::MadeIsOver,
 ];
 
@@ -84,6 +87,10 @@ impl Without {
             Self::LostNumbers => {
                 "BEFORE UPDATE OF input ON queue WHEN old.input IS NOT NULL AND new.input <> old.input
                  BEGIN SELECT RAISE(IGNORE); END"
+            }
+            Self::RightNumbers => {
+                "AFTER UPDATE OF real ON numbers WHEN new.real IS NOT NULL AND new.kind = 'transaction'
+                 BEGIN UPDATE numbers SET real = new.real - 1 WHERE temporary = new.temporary; END"
             }
             _ => return,
         };
@@ -328,4 +335,40 @@ fn letting_a_change_wait_that_the_replaced_budget_has() {
         },
     ];
     is_noticed(Without::MadeIsOver, steps, "a restored backup stays");
+}
+
+/// An old main server added a transaction and deleted it, and so did the one that took its place. Both have the
+/// same number. The first one is kept, and its deletion goes along with it. That one may not end as if it were
+/// done already, since the other one is deleted.
+#[test]
+fn taking_a_number_for_the_one_of_another_history() {
+    let steps = vec![
+        Step::Promote {
+            on: 2,
+            goes_back: false,
+        },
+        write(MAIN, "add_transaction", NOTHING, None),
+        write(MAIN, "delete_transaction", NOTHING, None),
+        write(2, "add_transaction", NOTHING, None),
+        write(2, "delete_transaction", NOTHING, None),
+        Step::Connect {
+            on: MAIN,
+            to: 2,
+            replace: false,
+            beside: false,
+        },
+        Step::Settle {
+            on: MAIN,
+            which: 1,
+            keeps: Keeps::Mine,
+            looked: Looked::Now,
+            beside: false,
+        },
+        Step::Wait(6000),
+    ];
+    is_noticed(
+        Without::RightNumbers,
+        steps,
+        "what is not made is not to be made",
+    );
 }

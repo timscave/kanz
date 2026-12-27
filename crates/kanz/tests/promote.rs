@@ -379,6 +379,63 @@ fn the_other_computers_go_on_with_the_new_main_server() {
     drop((serving, back));
 }
 
+/// The History of the old main server cannot be read. What the refusal says to do leads out of it, whether that
+/// one was told already that it was replaced or not.
+#[test]
+fn an_old_main_server_whose_history_cannot_be_read_comes_back() {
+    for is_told in [false, true] {
+        let mut main = Main::new();
+        let copy = Kanz::empty();
+        copy.ask(&["connect", main.file()]);
+        main.stop();
+        let old = &main.kanz;
+        old.ask(&assign("--add", "5", "only here"));
+        copy.ask(&["promote", "--yes"]);
+        let serving = on_the_network(&copy);
+        let file = device(&copy, "old");
+        let writes = |file: &str, says: &str| {
+            let sql = rusqlite::Connection::open(old.file(file)).unwrap();
+            sql.execute(says, []).unwrap();
+        };
+        writes(
+            "kanz.db",
+            "UPDATE applications SET kind = 'x' WHERE version = (SELECT max(version) FROM applications)",
+        );
+        if is_told {
+            writes("queue.db", "UPDATE machine SET seen = replaced + 1");
+        }
+
+        let refused = refusal(old, &["connect", &file]);
+        let message = refused["message"].as_str().unwrap();
+        assert!(
+            message.starts_with("The History on this computer cannot be read"),
+            "{refused}"
+        );
+        let next = refused["next"].as_str().unwrap();
+        assert!(next.starts_with("Stop Kanz. Move `kanz.db`"), "{refused}");
+        assert_ne!(old.ask(&["sync", "status"])["role"], "copy");
+
+        let kept = old.data().with_file_name("kept");
+        std::fs::create_dir(&kept).unwrap();
+        for one in std::fs::read_dir(old.data()).unwrap() {
+            let one = one.unwrap();
+            if one.file_name().to_string_lossy().starts_with("kanz.db") {
+                std::fs::rename(one.path(), kept.join(one.file_name())).unwrap();
+            }
+        }
+        let back = old.serve();
+        old.ask(&["connect", &file]);
+        wait(|| old.ask(&["sync", "now"])["state"] == "connected");
+        let status = old.ask(&["sync", "status"]);
+        assert_eq!(status["role"], "copy", "{status}");
+        assert_eq!(old.ask(&["check"])["fine"], true);
+        // It is only in the file that was moved.
+        assert_eq!((times(old, "only here"), set_aside(old)), (0, 0));
+        assert!(kept.join("kanz.db").exists());
+        drop((back, serving));
+    }
+}
+
 /// With both yeses it stops the main server that answers, before anybody can change something there.
 #[test]
 fn a_main_server_that_answers_stops_at_once() {

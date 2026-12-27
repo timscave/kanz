@@ -506,7 +506,8 @@ fn without_a_file_only_what_was_made_here_is_known() {
 /// nothing is done. A copy has nothing of its own in that file.
 #[test]
 fn a_main_server_that_cannot_say_what_it_has_is_not_replaced() {
-    for is_copy in [false, true] {
+    // A main server may have been told already that another one took its place (R41).
+    for (is_copy, is_told) in [(false, false), (false, true), (true, false)] {
         let mut two = Two::new();
         if !is_copy {
             two.goes_its_own_way();
@@ -525,7 +526,12 @@ fn a_main_server_that_cannot_say_what_it_has_is_not_replaced() {
         let sql = rusqlite::Connection::open(&two.path).unwrap();
         sql.execute(spoils, []).unwrap();
         drop(sql);
+        if is_told {
+            let tells = "UPDATE machine SET seen = replaced + 1";
+            two.queue_file().execute(tells, []).unwrap();
+        }
         let before = two.here().machine().standing().unwrap();
+        assert_eq!(before.was_replaced(), is_told);
         let failed = two.tries_to_come_back();
         let after = two.here().machine().standing().unwrap();
         assert_eq!(failed.is_some(), !is_copy, "{failed:?}");
@@ -535,14 +541,20 @@ fn a_main_server_that_cannot_say_what_it_has_is_not_replaced() {
         assert!(failed.message.starts_with(says), "{failed}");
         // What it says to do then leads out of it.
         let next = failed.next.unwrap();
-        assert!(next.contains("`kanz backups restore`"), "{next}");
-        let backup = two.path.with_file_name("sample.db");
-        copy_file(&two._seed.path().join("kanz.db"), &backup).unwrap();
+        assert!(next.contains("Move `kanz.db`"), "{next}");
+        assert!(!next.contains("restore"), "{next}");
         drop(two.here.take());
-        restore(&two.path, &backup, Clock::fixed(TimeZone::UTC, NOW).now()).unwrap();
+        for file in ["kanz.db", "kanz.db-wal", "kanz.db-shm"] {
+            let file = two.path.with_file_name(file);
+            if file.exists() {
+                std::fs::rename(&file, file.with_extension("moved")).unwrap();
+            }
+        }
         two.here = Some(Arc::new(open(&two.path, two.limits)));
         two.comes_back();
         two.are_the_same();
+        // As it says, it is not in the list.
+        assert_eq!(two.list(), []);
     }
 }
 

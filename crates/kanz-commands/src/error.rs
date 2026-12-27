@@ -105,9 +105,9 @@ pub fn problem(error: StoreError) -> Problem {
             ),
         )
         .next(
-            "Stop Kanz, and bring in the newest backup of this computer with `kanz backups restore`. Then \
-             start Kanz and connect again. What was changed after that backup is only in the file that is \
-             kept in the backups folder then.",
+            "Stop Kanz. Move `kanz.db`, and each file beside it whose name begins with `kanz.db`, out of \
+             the data folder, and keep them. Then start Kanz and connect again. What only this computer had \
+             does not come into the list of conflicts then. It is only in the file that you moved.",
         ),
         StoreError::Decided(error) => Problem::new(
             Code::Internal,

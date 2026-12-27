@@ -47,6 +47,9 @@ pub struct Front {
     /// The keys of what the budget had when the machine last worked the change out, once that budget is replaced
     /// by another history. The versions of that one say nothing about it (R26).
     before: BTreeSet<String>,
+    /// Those of `keys` that were made after the change, and that a person kept once more since. They have a new
+    /// place in the budget, so a person is asked about them again (R25).
+    kept_since: BTreeSet<String>,
     /// Whether a person chose about the change with this in front of them.
     pub is_kept: bool,
     /// What the change asked for exactly. Its row has that no more once nothing is left to do.
@@ -76,6 +79,7 @@ impl Front {
             stamps: texts(&shown, STAMPS).unwrap_or_default(),
             keys: keys.into_iter().flatten().flatten().collect(),
             before: BTreeSet::new(),
+            kept_since: BTreeSet::new(),
             is_kept: false,
             exact: Value::Null,
         }
@@ -83,6 +87,11 @@ impl Front {
 
     pub fn has(&self, key: Option<&str>) -> bool {
         key.is_some_and(|key| self.keys.contains(key))
+    }
+
+    /// Whether it was there, and is still in the same place.
+    pub fn still_has(&self, key: Option<&str>) -> bool {
+        self.has(key) && key.is_some_and(|key| !self.kept_since.contains(key))
     }
 
     /// Whether the machine knew of a change when it last worked this one out, in a history that is gone.
@@ -222,6 +231,13 @@ impl Record {
         let came = |one: &String| aside.contains(one) && !is_here.contains(one);
         front.keys.retain(|one| !came(one));
         self.fronts.insert(key.clone(), front);
+        // The ones made before it had it in front of them where it was, and it is somewhere else now.
+        let earlier = self.order.iter().take_while(|one| *one != key);
+        for one in earlier {
+            if let Some(front) = self.fronts.get_mut(one) {
+                front.kept_since.insert(key.clone());
+            }
+        }
         let still = set(ASIDE);
         let back = aside.iter().filter(|one| !still.contains(*one));
         self.chosen.extend(back.cloned());

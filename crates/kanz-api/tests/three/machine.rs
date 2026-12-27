@@ -632,6 +632,21 @@ pub fn log_of(path: &Path) -> Option<Vec<Logged>> {
     }
 }
 
+/// The same without the changes that cannot be read. Nobody knows what one of these made.
+pub fn what_can_be_read(path: &Path) -> Vec<Logged> {
+    let sql = open_reader(path).unwrap();
+    let versions = "SELECT version FROM applications ORDER BY version";
+    let mut versions = sql.prepare(versions).unwrap();
+    let versions = versions.query_map([], |row| row.get::<_, i64>(0)).unwrap();
+    let mut all: Vec<Logged> = Vec::new();
+    for version in versions.map(|one| u64::try_from(one.unwrap()).unwrap()) {
+        if all.last().is_none_or(|last| last.version < version) {
+            all.extend(whole_after(&sql, version - 1).unwrap_or_default());
+        }
+    }
+    all
+}
+
 /// The stamps in a budget file, up to the version that the main server has given last, and what an `offline.db` has
 /// more. Nothing when something in it cannot be read.
 pub fn has(path: &Path) -> Option<(Vec<String>, More)> {

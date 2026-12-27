@@ -9,19 +9,21 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
 
 use crate::ledger::Asked;
+use kanz_store::Logged;
 
 /// What the budget has in the place of what was asked for, or nothing when it has that. No answer at all when
 /// the operation is none of those that are looked at, or names what cannot be looked up here. `numbers` has
-/// those of this budget for temporary ones.
+/// those of this budget for temporary ones, and `log` is its history.
 pub fn instead(
     asked: &Asked,
     numbers: &BTreeMap<Id, Id>,
+    log: &[Logged],
     sql: &Connection,
     this_month: &str,
 ) -> Option<Option<String>> {
     let body = &asked.body;
     let number = |place: &str| {
-        let number = asked.number_in(place)?;
+        let number = asked.number_now(place, log)?;
         Some(numbers.get(&number).copied().unwrap_or(number))
     };
     let one = |place: &str| -> Option<Transaction> { transaction(sql, number(place)?).unwrap() };

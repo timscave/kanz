@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::already::instead;
 use crate::ledger::{Asked, Made, Maker, record, replaced};
-use crate::machine::{Knows, has, log_of};
+use crate::machine::{Knows, has, log_of, what_can_be_read};
 use crate::net::{MADE_UP, folder};
 use crate::settles::Front;
 use crate::unknown::holds_nothing;
@@ -821,7 +821,8 @@ impl Ended {
             Why::NothingToDo => {
                 let month = self.made_on.get(..7).unwrap_or_default();
                 let sql = open_reader(&path).unwrap();
-                let has = match instead(asked, &self.numbers, &sql, month) {
+                let log = what_can_be_read(&path);
+                let has = match instead(asked, &self.numbers, &log, &sql, month) {
                     Some(has) => has?,
                     // It is not known here, so the budget is asked once more.
                     None => match self.would(asked) {
@@ -840,14 +841,14 @@ impl Ended {
                 // made it, or kept it last (R25). Those who made what only an `offline.db` has had that too.
                 let is_new_to_them = |one: &&Logged| {
                     let is_there = one.version < Numbers::TEMPORARY.version;
-                    is_there && !one.change.automatic && !self.front.has(one.key.as_deref())
+                    is_there && !one.change.automatic && !self.front.still_has(one.key.as_deref())
                 };
                 // What was done to something before an earlier change of this machine replaced it, that change
                 // was put over. They had it in front of them, so they knew.
                 let is_covered = |one: &Logged, name: &String| {
                     log.iter().any(|own| {
                         let is_own = own.key.as_ref().is_some_and(|key| self.own.contains(key));
-                        let is_known = is_own && self.front.has(own.key.as_deref());
+                        let is_known = is_own && self.front.still_has(own.key.as_deref());
                         own.version > one.version && is_known && replaced_by(own).contains(name)
                     })
                 };

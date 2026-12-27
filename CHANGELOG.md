@@ -2,7 +2,7 @@
 
 Every release, newest first. The notes are for the person who uses the app.
 
-## 0.3.0 (not released yet)
+## 0.3.0
 
 - **Kanz fits in a narrow window.** From 640 pixels nothing is cut off, as beside another window on a screen
   that is split. The sidebar is a strip of icons then, and one of them opens the accounts.
@@ -19,7 +19,9 @@ Every release, newest first. The notes are for the person who uses the app.
 - **Another file in the place of `kanz.db`.** When somebody copied a backup over the budget by hand while
   Kanz was running, Kanz did not answer any more, and changes could be lost. Now it notices that in most
   cases, says what happened and what to do, and keeps the budget that was open in `backups/` when it still
-  can. It is still not safe: use `kanz backups restore`, or stop Kanz first.
+  can. It is still not safe: use `kanz backups restore`, or stop Kanz first. On a computer that follows a main
+  server, do not put an older file there at all, also when Kanz is stopped: a change that you made there before
+  could be replaced by your next one without a question. Both stay in History.
 - **A copy of your budget on another computer.** `kanz connect laptop.kanz`, with the file that `kanz
   devices add` wrote, gives a computer the whole budget with its History, and it gets each change within a
   second. You change the budget on either of them. When its budget file is damaged or removed it gets the

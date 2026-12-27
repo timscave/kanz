@@ -358,6 +358,8 @@ pub struct Again {
 /// What belongs to the machine, while its budget is closed.
 pub struct Closed {
     machine: Arc<Mutex<Machine>>,
+    /// Whether the file is still the one that was closed.
+    pub place: Arc<Place>,
     pub again: Again,
 }
 
@@ -490,6 +492,7 @@ impl Commands {
             readers,
             store,
             machine,
+            place,
             ..
         } = self;
         drop(readers);
@@ -498,7 +501,11 @@ impl Commands {
             .into_inner()
             .unwrap_or_else(PoisonError::into_inner)
             .close();
-        Closed { machine, again }
+        Closed {
+            machine,
+            place,
+            again,
+        }
     }
 
     /// The budget of an `offline.db` that was just copied from the one here, before anything is made on

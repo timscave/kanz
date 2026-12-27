@@ -158,6 +158,12 @@ fn is_gone() -> Problem {
     )
 }
 
+/// A backup that was restored took a change away (R45), and this machine did not keep what was asked.
+pub(crate) fn taken_away() -> Problem {
+    Problem::refused("This change was made, and the budget that is here now does not have it.")
+        .next("Make it again with another key.")
+}
+
 /// The answer to a change that is in the queue and in no budget here. It has no number. `version` is the one
 /// of the budget that its caller had.
 pub(crate) fn only_queued(did: &Did, version: u64) -> Result<WriteResult, Problem> {
@@ -843,10 +849,7 @@ impl Commands {
             (RowState::Saved, None) => {
                 Problem::nothing_to_do("The budget was already as this change would leave it.")
             }
-            (RowState::Saved, Some(_)) => Problem::refused(
-                "This change was made, and the budget that is here now does not have it.",
-            )
-            .next("Make it again with another key."),
+            (RowState::Saved, Some(_)) => taken_away(),
             _ => self.why_it_waits(row)?,
         })
     }

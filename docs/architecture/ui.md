@@ -233,7 +233,7 @@ the queued ones.
 `mock/syncing.ts` has every state and every reason of following a main server, with a name each. A test
 holds their words to the table in the plan. `?sync=revoked&queued=3&conflicts=2` opens the sample in
 one, and `&missing` leaves out the file of its budget. In the form, the name of the file says what comes of a connect: `/media/usb/laptop.kanz` works,
-`other.kanz` is of another budget, `changed.kanz` of the same one without what was changed here, `slow.kanz` takes 20 seconds, and `no-answer.kanz`, `revoked.kanz`
+`other.kanz` is of another budget, `changed.kanz` of the same one without a change that was made here, `slow.kanz` takes 20 seconds, and `no-answer.kanz`, `revoked.kanz`
 and the other names in `REFUSALS` are refused.
 
 `mock/conflicts.ts` has the seven conflicts of the mocks. `?sync=connected&conflicts=7` lists them, and a

@@ -149,28 +149,35 @@ fn a_change_that_waits_since_the_download_began_is_in_a_list_that_is_named() {
     assert_eq!(list.query_row(waits, [], |row| row.get(0)), Ok(1));
 }
 
-/// Until <https://github.com/timscave/kanz/issues/126> its own changes are only in the file that is
-/// kept, so it asks.
+/// What only this machine has is kept twice: each change is in the list, and all of them in the file that is
+/// kept. So nobody is asked.
 #[test]
-fn a_copy_that_went_its_own_way_is_asked() {
+fn a_copy_that_went_its_own_way_brings_its_changes() {
     let (main, copy) = (Pc::with_another(), Pc::empty());
     let relay = copy.follow(&main);
     assert_eq!(copy.ask("DELETE", "/v1/sync/main", &Value::Null).0, 200);
     copy.assign(50);
     let own = copy.log();
     let file = main.device_for(relay.address());
-    let answer = copy.connect_with(&file, false);
-    let (code, message, _) = refusal(&answer);
-    assert_eq!(code, "needs_choice");
-    assert_eq!(
-        message,
-        "The budget here has changes that the main server does not have."
-    );
-    let (status, answer) = copy.connect_with(&file, true);
+    let (status, answer) = copy.connect_with(&file, false);
     assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["sync"]["conflicts"], 1, "{answer}");
+    // Whoever connected is told, at each door.
+    assert_eq!(answer["only_here"], 1);
+    let did = answer["did"].as_str().unwrap();
+    let told = "This computer has a copy of its budget. 1 change that only this computer had is under \
+                Conflicts.";
+    assert!(did.ends_with(told), "{did}");
     copy.is_like(&main);
     let kept = open_reader(answer["kept"].as_str().unwrap().as_ref()).unwrap();
     assert_eq!(whole_after(&kept, 0).unwrap().len(), own.len());
+    let list = copy.get("/v1/sync/conflicts");
+    let one = &list["conflicts"][0];
+    assert_eq!(one["mine"]["did"], "Assigned 50.00 to Groceries", "{list}");
+    assert_eq!(
+        (&one["why"], &one["mine"]["here"]),
+        (&json!("only_here"), &json!(true))
+    );
 }
 
 /// Step 8, R31 and R32: the main server makes the interest and the daily backups.
@@ -263,13 +270,13 @@ fn a_write_while_it_joins_is_kept_or_refused() {
 }
 
 /// The same when its own budget is the beginning of the other one. What was saved here before is a
-/// change that the main server does not have, so it is asked. One that came after it is made there.
+/// change that the main server does not have, so it is in the list. One that came after it is made there.
 #[test]
 fn a_write_while_the_same_budget_joins_is_never_lost() {
     let (main, copy) = (Pc::with_another(), Pc::empty());
     let relay = copy.follow(&main);
     let file = main.device_for(relay.address());
-    let mut was = [0, 0];
+    let mut was = [0, 0, 0];
     for round in 0..12 {
         copy.ask("DELETE", "/v1/sync/main", &Value::Null);
         main.assign(1);
@@ -283,23 +290,29 @@ fn a_write_while_the_same_budget_joins_is_never_lost() {
             let joined = copy.connect_with(&file, false);
             (wrote.join().unwrap(), joined)
         });
-        assert_eq!(wrote.0, 200, "{}", wrote.1);
-        let its_own = wrote.1["version"].as_u64().unwrap();
-        if joined.0 == 200 {
-            assert_eq!(its_own, before + 1, "it is on the main server");
-            assert_eq!(main.version(), its_own);
-            was[1] += 1;
-        } else {
-            assert_eq!(refusal(&joined).0, "needs_choice");
-            assert_eq!(copy.version(), its_own, "it is here");
-            assert_eq!(copy.connect_with(&file, true).0, 200);
+        assert_eq!(joined.0, 200, "{}", joined.1);
+        if wrote.0 != 200 {
+            // It waited while the budget was replaced, and was made for the one before (R53).
+            assert_eq!(refusal(&wrote).1, ANOTHER);
             assert_eq!(main.version(), before);
+            was[2] += 1;
+        } else if main.version() == before {
+            let list = copy.get("/v1/sync/conflicts");
+            assert_eq!(list["conflicts"].as_array().unwrap().len(), 1, "{list}");
+            let path = format!("/v1/sync/conflicts/{}", list["conflicts"][0]["conflict"]);
+            let (status, answer) = copy.ask("POST", &path, &json!({"keep": "theirs"}));
+            assert_eq!(status, 200, "{answer}");
             was[0] += 1;
+        } else {
+            assert_eq!(main.version(), before + 1, "it is on the main server, once");
+            assert_eq!(copy.sync()["conflicts"], 0);
+            was[1] += 1;
         }
         copy.gets_all_of(&main);
         copy.is_like(&main);
     }
-    eprintln!("{} were before it and {} after it", was[0], was[1]);
+    let [before, after, refused] = was;
+    eprintln!("{before} were before it, {after} after it, and {refused} refused");
 }
 
 /// Nobody was asked about a budget that was started while the other one came.

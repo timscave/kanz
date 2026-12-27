@@ -109,8 +109,8 @@ the state. Settings shows both.
 | `other_format`, older there | Kanz is older on the main server than here | Update Kanz on the main server. What you change meanwhile is kept here. |
 | `other_budget` | The main server has another budget | Make a file there with `kanz devices add`, connect again with it, and choose which budget to keep. What you change meanwhile is kept here. |
 | `replaced`, on a copy | The main server has changed | Another computer took its place, or its budget was put back to an earlier day. Make a file with `kanz devices add` on the computer that is the main server now, and connect again with it. What you change meanwhile is kept here. |
-| `replaced`, on the main server | This computer is not the main server any more | You can look at the budget here, and change nothing. Make a file with `kanz devices add` on the new main server, and connect with it. |
-| `two_main_servers`, on the main server | Another computer is a main server of this budget too | The one at http://100.64.0.10:4765 says so. What is changed on one of the two is not on the other. To keep this one, stop Kanz here and run `kanz promote --yes`: the other one stops then. To keep the other one, make a file there with `kanz devices add`, and connect this one with it. |
+| `replaced`, on the main server | This computer is not the main server any more | You can look at the budget here, and change nothing. Make a file with `kanz devices add` on the new main server, and connect with it. This computer becomes a copy then, and what only it has comes up under Conflicts. |
+| `two_main_servers`, on the main server | Another computer is a main server of this budget too | The one at http://100.64.0.10:4765 says so. What is changed on one of the two is not on the other. To keep this one, stop Kanz here and run `kanz promote --yes`: the other one stops then. To keep the other one, make a file there with `kanz devices add`, and connect this one with it. This computer becomes a copy then, and what only it has comes up under Conflicts. |
 | `old_main_server_refuses`, on the main server | The old main server cannot be told that this computer took its place | The one at http://100.64.0.10:4765 answers, and does not take this computer any more. It may go on as a main server, and what is changed there is not here. Make a file here with `kanz devices add` and connect that one with it, or turn it off. |
 | `disk_full`, here | The disk of this computer is full | Make room on it. No change can be made here until then. |
 | `disk_full`, there | The disk of the main server is full | Make room on the main server. What you change meanwhile is kept here. |
@@ -138,9 +138,11 @@ the state. Settings shows both.
   between the two when there is one. With a queue and "Needs attention", "3 changes queued." comes
   before `next`.
 - Disconnect says "What is changed here from then on is not on the main server. You can connect again
-  with a new file. Kanz then asks which budget stays here." With
-  [#126](https://github.com/timscave/kanz/issues/126) such changes come up under Conflicts and nothing is
-  asked, so that issue changes the last sentence.
+  with a new file. What only this computer has then comes up under Conflicts."
+- The form to connect says "This computer gets a copy of the budget, which also works while the main server
+  is off. What only this computer has of the same budget comes up under Conflicts." The answer of
+  `connect_main` ends with "3 changes that only this computer had are under Conflicts.", or "1 change that only
+  this computer had is under Conflicts.", and the notice of the app says the same.
 - The line above it is "Has the budget" or "Has a copy of the budget", and "Has the budget as it was"
   on a main server that was replaced. A computer that is no copy has "This computer is the main
   server", with copies or without. Backups are "One a day, the last 30 are kept" there, and "Made on
@@ -253,13 +255,7 @@ The name of the kept file is not known before it is made, so `needs_choice` says
 `backups/`", and the answer of a `connect_main` that did it has the whole path in `kept`. When something
 waited, `kept_queue` has the path of its list.
 
-**Until [#126](https://github.com/timscave/kanz/issues/126)** the same budget is refused with `needs_choice`
-too, when it has changes that the main server does not have:
-
-| When | `message` | `next` |
-|---|---|---|
-| Nothing waits | The budget here has changes that the main server does not have. | To put the one of the main server in its place, connect with `replace`. The one that is here is kept in `backups/`. |
-| Changes or conflicts wait | The same, and: 3 changes are queued and 2 conflicts are not settled. If you replace the budget, they are set aside and never sent. They stay in the list of conflicts, so that you can make them again yourself. | The same, with: is kept in `backups/`, without them. |
+Nothing is asked about the same budget. What only this computer has of it comes into the list of conflicts.
 
 The refusals of `disconnect_main`:
 
@@ -277,6 +273,7 @@ The refusals of any other write that come from syncing:
 | `no_budget`: a copy without its budget | The budget is not on this computer yet. | The `next` of `get_sync`. Where that one has none: It comes by itself once the main server answers. |
 | `no_budget`: a change is queued that the `offline.db` could not take, and `kanz.db` is lost, so no other one can be made | The budget on this computer does not have your last change yet, so nothing was changed. | `damage` of `get_status` |
 | `no_budget`: on a main server, somebody put another file in the place of `kanz.db` | Another file was put in the place of kanz.db while Kanz was running. Nothing can be looked at or changed until Kanz starts again. | To use that file, start Kanz again. It is better to stop Kanz and to bring the file in with `kanz backups restore`: then your other computers know of it too. |
+| `no_budget`: the same, just as the budget there is about to be replaced | Another file came to the place of kanz.db while the budget here was about to be replaced. Nothing was taken from that file, and nothing was replaced. | Look at which budget is here now, then try again. What was here before may be in the backups folder. |
 | Interest that the main server has not added yet (R33) | This interest is not final until the main server has added it. | Change it once this computer is up to date again. |
 | A write for a budget that is not here any more (R49) | The budget was replaced by another one in the meantime. | Look at it again, then make the change again. A number may stand for something else now. |
 | The same, for a change that was in the queue already | The budget was replaced by another one in the meantime. | The main server from before may have your change. Look at the budget here before you make it again. |

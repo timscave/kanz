@@ -31,6 +31,7 @@ const MACHINE_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/queue/0004_conflicts.sql"),
     include_str!("../migrations/queue/0005_set_aside_for_its_format.sql"),
     include_str!("../migrations/queue/0006_names.sql"),
+    include_str!("../migrations/queue/0007_in_front.sql"),
 ];
 
 /// The version of the file this program writes.

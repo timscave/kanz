@@ -1,6 +1,9 @@
 //! `offline.db`, and the numbers of what is made in it. The rules are those of
 //! `docs/architecture/sync.md`.
 
+#[path = "common/inputs.rs"]
+mod inputs;
+
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -15,6 +18,8 @@ use kanz_store::{
     in_the_numbers_of, leave_offline, log, new_file, open_here, open_reader, open_to_replace,
 };
 use rusqlite::Connection;
+
+use inputs::Plain;
 
 const OF_0_2_0: &str = include_str!("files/budget-0.2.0.sql");
 const WHEN: &str = "2026-12-15-1";
@@ -481,6 +486,9 @@ fn another_history_undoes_the_pairs() {
     machine
         .give_to_a_file(FIRST.version, 849, &[], FIRST)
         .unwrap();
+    let budget = folder.file("kanz.db");
+    let backup = folder.file("backup.db");
+    copy_file(&budget, &backup).unwrap();
     let one = spent(store.next_id(), account, category, 5);
     let there = make(&mut store, vec![Change::new(one)]);
     machine
@@ -490,14 +498,14 @@ fn another_history_undoes_the_pairs() {
     let identity = store.identity().to_owned();
     drop((machine, store));
 
-    let budget = folder.file("kanz.db");
     let (machine, here) = open_to_replace(&budget, WHEN).unwrap();
     drop(here);
-    copy_file(&budget, &new_file(&budget)).unwrap();
+    copy_file(&backup, &new_file(&budget)).unwrap();
     let by = Replacement {
         identity: &identity,
         replaced: 1,
-        same_history: false,
+        apart: Some(&Plain),
+        here: None,
         follows: None,
         queue: None,
         at: 1,

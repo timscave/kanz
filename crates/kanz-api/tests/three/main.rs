@@ -87,6 +87,8 @@ fn three_servers_have_the_same_in_the_end() {
             ("a person keeps mine", 3),
             ("a person keeps theirs", 10),
             ("a person keeps mine after all", 1),
+            ("a copy is promoted", 3),
+            ("a change is not made, OnlyHere", 5),
         ],
     );
     // Some are rare, so only many runs come to all of them.

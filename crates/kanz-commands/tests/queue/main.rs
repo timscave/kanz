@@ -2,6 +2,7 @@
 //! `docs/architecture/sync.md`. What `kanz-sync` does between the two is done here by hand, one step at
 //! a time.
 
+mod apart;
 mod conflicts;
 mod gone;
 mod offline;

@@ -427,13 +427,16 @@ fn a_change_that_is_not_here_yet_is_not_taken_for_a_lost_one() {
     drop(relay);
     let again = Relay::start(main.network()).unwrap();
     let file = main.device_for(again.address());
-    let (status, answer) = copy.connect_with(&file, true);
+    let (status, answer) = copy.connect_with(&file, false);
     assert_eq!(status, 200, "{answer}");
     copy.gets_all_of(&main);
+    // Whoever asks again is led to where a person chooses about it.
     let gone = copy.ask("POST", ASSIGN, &add);
-    assert_eq!(
-        refusal(&gone).1,
-        "This change was made, and the budget that is here now does not have it."
+    let (_, message, next) = refusal(&gone);
+    assert_eq!(message, "The budget does not have this change.");
+    assert!(
+        next.starts_with("It is kept under Conflicts, with the number "),
+        "{next}"
     );
     assert_eq!((times(&main, "once"), times(&copy, "once")), (0, 0));
 }

@@ -27,6 +27,7 @@ use crate::judge::{Why, named};
 use crate::ledger::More;
 use crate::net::{ByTurns, Computer, Life, Looker, NAMES, Net, What, as_one, folder};
 use crate::steps::{MAIN, OTHER};
+use crate::world::BLOCKED_ENDS;
 
 /// 15 December 2026, at 09:12 in London.
 const NOW: i64 = 1_797_325_920;
@@ -200,6 +201,8 @@ pub struct Row {
     version: Option<i64>,
     /// Why it is a conflict.
     why: Option<String>,
+    /// Whether it still has what was asked.
+    has_input: bool,
 }
 
 /// What a row says of a change that is not in the budget.
@@ -219,6 +222,8 @@ impl Row {
     pub fn says(&self) -> Says {
         match (&*self.state, self.version) {
             ("saved", None) | ("conflict", _) => Says::NotMade(Why::of(self.why.as_deref())),
+            // A backup took it away (R45). Nobody can keep it from here.
+            ("dropped", None) if !self.has_input => Says::WasThere,
             ("dropped", None) => Says::LeftOut,
             ("saved", Some(_)) | ("dropped", _) => Says::WasThere,
             _ => Says::Waits,
@@ -281,7 +286,7 @@ impl Knows {
         // It may be hidden from the machine just now.
         let mut knows = read("machine").or_else(|| read("hidden_machine"))?;
         let mut rows = sql
-            .prepare("SELECT key, state, based_on, version, why, id, touches FROM queue")
+            .prepare("SELECT key, state, based_on, version, why, id, touches, input IS NOT NULL FROM queue")
             .unwrap();
         let rows = rows.query_map([], |row| {
             let based_on: i64 = row.get(2)?;
@@ -302,6 +307,7 @@ impl Knows {
                 based_on,
                 version,
                 why,
+                has_input: row.get(7)?,
             };
             Ok((row.get(0)?, row_of_it))
         });
@@ -397,15 +403,20 @@ impl Machine {
     }
 
     /// As `kanz promote` does on the files. Whom it has to tell is told once it runs again.
-    pub fn takes_over(&self) {
+    /// The disk may fail as `queue.db` is to say what was made of what waited.
+    pub fn takes_over(&self, fails: bool) -> Result<(), Problem> {
         assert!(self.running.is_none());
         self.looks_at_the_clock();
         let life = Life::new(self.who, self.folder.path(), &self.clock);
         as_one(&life, || {
             let commands = Commands::open(&self.path(), Arc::clone(&self.clock), Limits::default());
             let commands = commands.unwrap_or_else(|problem| panic!("{}: {problem}", self.name()));
-            commands.take_over(0, "Became the main server").unwrap();
-        });
+            if fails {
+                let queue = rusqlite::Connection::open(self.path().with_file_name("queue.db"));
+                queue.unwrap().execute_batch(BLOCKED_ENDS).unwrap();
+            }
+            commands.take_over(0, "Became the main server").map(drop)
+        })
     }
 
     pub fn name(&self) -> &'static str {
@@ -631,6 +642,14 @@ pub fn has(path: &Path) -> Option<(Vec<String>, More)> {
     let stamps = stamps.query_map([first], |row| row.get(0)).ok()?;
     let stamps = stamps.collect::<Result<Vec<_>, _>>().ok()?;
     let mut more = More::default();
+    // One that cannot be read any more says nothing of what it made, and those after it do.
+    let (mut after, all) = (0, stamps.len() as u64);
+    while after < all {
+        let page = whole_after(&sql, after).unwrap_or_default();
+        let real = page.iter().take_while(|one| one.version <= all);
+        real.for_each(|one| more.knows(one));
+        after = page.last().map_or(after + 1, |last| last.version);
+    }
     let mut last = Numbers::TEMPORARY.version - 1;
     loop {
         let page = whole_after(&sql, last).ok()?;

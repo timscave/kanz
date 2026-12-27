@@ -6,7 +6,6 @@ import type { SyncView } from "../../api/generated";
 import {
   choiceOf,
   NOTHING_HERE,
-  ownChangesOf,
   REFUSALS,
   SYNCS,
   type SyncName,
@@ -442,13 +441,12 @@ test("the question goes with the form, however that goes, and is asked again", a
 
 test("the sample asks in the words of the server", () => {
   const server = readFileSync(`${CRATES}/kanz-sync/src/join.rs`, "utf8");
-  expect(server).toContain(`"${ownChangesOf(SYNCS.connected).message}"`);
   expect(server).toContain('"This computer has another budget: {accounts} and {changes}{when}."');
   expect(server).toContain('format!(", last changed {}", when.text)');
   // The test there has the whole sentences, broken over lines.
   const whole = server.replace(/\\\n\s*/g, "");
   const waits = (queued: number, conflicts = 0) => ({ ...SYNCS.connected, queued, conflicts });
-  const asked = [choiceOf(waits(1), false), choiceOf(waits(3, 2)), ownChangesOf(waits(3, 2))];
+  const asked = [choiceOf(waits(1), false), choiceOf(waits(3, 2))];
   for (const { message, next } of asked) {
     const [here, ...others] = message.split(/(?<=\.) /);
     expect(whole).toContain(others.join(" "));
@@ -458,35 +456,35 @@ test("the sample asks in the words of the server", () => {
   expect(whole).toContain('"To have the change in this budget first,"');
 });
 
-test.each([
-  ["other.kanz", "This computer has another budget: 6 accounts and 668 changes"],
-  ["changed.kanz", ownChangesOf(SYNCS.connected).message],
-])("the question is true of another budget and of the same one: %s", async (file, sentence) => {
+test("the question says what is here and where it is kept", async () => {
   const { connects } = await open({ at: "?open=connect" });
-  await connects(file);
+  await connects("other.kanz");
   const question = said(await screen.findByRole("region", { name: QUESTION })) ?? "";
-  expect(question).toContain(sentence);
+  expect(question).toContain("This computer has another budget: 6 accounts and 668 changes");
   expect(question).toContain("It is not the same as the one on the main server.");
   expect(question).toContain("What only this computer has is not in it.");
   expect(question).toContain("The budget that is here now is kept, in/home/sample");
   expect(question).not.toMatch(/[Dd]ifferent budget|Conflicts/);
 });
 
-test("what waits for the same budget stays in the list, and is said before", async () => {
-  const waits = { ...SYNCS.replaced, queued: 2, conflicts: 1 };
-  const { user, server, connects } = await open({ sync: waits, at: "?open=connect" });
+test("nothing is asked about the same budget, and what only this computer has is a conflict", async () => {
+  const waits = { ...SYNCS.replaced, conflicts: 1 };
+  const { server, connects } = await open({ sync: waits, at: "?open=connect" });
   await connects("changed.kanz");
-  const choice = await screen.findByRole("region", { name: QUESTION });
-  const question = said(choice) ?? "";
-  const [here, ...becomes] = ownChangesOf(waits).message.split(/(?<=\.) /);
-  expect(question).toContain(here);
-  expect(question).toContain(becomes.join(" "));
-  expect(question).toContain("What only this computer has is not in it.");
-  expect(question).not.toContain("does not use them again");
-  await readIt();
-  await user.click(within(choice).getByRole("button", { name: "Replace the budget here" }));
-  await waitFor(() => expect(server.follows.view.conflicts).toBe(3));
-  expect(server.follows.view.queued).toBe(0);
+  await waitFor(() => expect(server.follows.view.state).toBe("connected"));
+  expect(screen.queryByRole("region", { name: QUESTION })).toBeNull();
+  expect(server.follows.view.conflicts).toBe(2);
+  const notice = await screen.findByText(
+    /1 change that only this computer had is under Conflicts\./,
+  );
+  expect(notice.textContent).toContain("This computer has a copy of the budget now.");
+});
+
+test("the form says what becomes of what only this computer has", async () => {
+  await open({ at: "?open=connect" });
+  expect(said(band("Connect to a main server"))).toContain(
+    "What only this computer has of the same budget comes up under Conflicts.",
+  );
 });
 
 /** Holds the answer to one operation until the test lets it go. */
@@ -572,10 +570,9 @@ test("the lines of offline have their room in every state of a copy", async () =
   expect(room()).toBeUndefined();
 });
 
-test("disconnecting promises no conflicts", async () => {
+test("disconnecting says what comes of the changes that are made here", async () => {
   await open({ sync: SYNCS.connected, at: "?open=disconnect" });
   const words = said(band("Disconnect"));
   expect(words).toContain("What is changed here from then on is not on the main server.");
-  expect(words).toContain("Kanz then asks which budget stays here.");
-  expect(words).not.toContain("Conflicts");
+  expect(words).toContain("What only this computer has then comes up under Conflicts.");
 });

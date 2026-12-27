@@ -249,6 +249,13 @@ pub enum Step {
     NewMain {
         from: Brought,
     },
+    /// `kanz promote` with both yeses, on a copy or on a main server that was stopped.
+    Promote {
+        on: usize,
+        /// Whether the disk fails when `queue.db` is to say what was made, and the person restores the last
+        /// backup then.
+        goes_back: bool,
+    },
     /// The devices of a copy are revoked on the main server.
     Revoke {
         on: usize,
@@ -523,7 +530,21 @@ pub fn usual(dice: &mut Dice) -> Step {
 
 /// What happens now and then.
 fn seldom(dice: &mut Dice) -> Step {
-    match dice.below(26) {
+    match dice.below(29) {
+        26 => Step::Promote {
+            on: copy(dice),
+            goes_back: dice.rarely(4),
+        },
+        // An old main server comes back as a copy, or somebody goes to one that was promoted.
+        27 | 28 => {
+            let to = copy(dice);
+            Step::Connect {
+                on: dice.one_of(&[MAIN, MAIN, COPIES[0] + COPIES[1] - to]),
+                to,
+                replace: dice.rarely(4),
+                beside: dice.rarely(3),
+            }
+        }
         0 | 1 => Step::Days {
             days: dice.one_of(&[1, 1, 3, 40]),
             slept: dice.rarely(2),

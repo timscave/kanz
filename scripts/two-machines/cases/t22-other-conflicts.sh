@@ -1,4 +1,4 @@
-# Conflicts that cannot be kept as they are: deleted there, a name that is taken, and what nobody can make again
+# Conflicts that cannot be kept as they are: deleted there, and a name that is taken. And what a backup took away
 
 # That a conflict can only be left out now, at every door, and that an assistant hears why.
 cannot_be_kept() {
@@ -67,7 +67,7 @@ the_case() {
   is_once name-here-1
   the_same
 
-  # A backup takes the main server back, and what waited can mean something else there.
+  # A backup takes the main server back. What it took away is on the copy still, and what waits there was made on it.
   tell close
   until_it_says 15 offline sync .state
   for number in 1 2; do
@@ -80,15 +80,24 @@ the_case() {
   serve_main
   tell open
   until_it_says 45 "needs_attention replaced" sync '.state + " " + .reason'
-  connect --replace >"$work/connected"
+  connect >"$work/connected"
   until_it_says 30 yes is_level
+  # It has nothing to do with what is gone, so it is sent. The other one is about a transaction that was changed since.
+  is_once lost-2
   in_the_page lost
-  is "how many there are" "$(jq '.conflicts | length' "$work/list")" 2
-  cannot_be_kept "$(number_of lost-1)" "nobody can make it again"
-  step settle "$(number_of lost-1)" theirs
+  for name in gone-there-1 gone-there-2 name-there-1 name-there-2 back other-name gone-here-1 name-here-1; do
+    is "why $name is in the list" "$(on copy all_rows | jq -c --arg name "$name" '.[$name]')" '["conflict",null,"only_here"]'
+  done
+  is "what became of the change that was made on them" "$(on copy all_rows | jq -r '.["lost-1"][0]')" conflict
+  # One in the page, and the rest by an assistant. What waits for one goes with it.
+  step settle "$(jq '.conflicts[0].conflict' "$work/list")" theirs
   the_same_list copy
-  said="$(on copy settle mcp "$(number_of lost-2)" theirs)"
-  is "how many an assistant left" "$(jq .conflicts <<<"$said")" 0
+  while [ "$(jq '.conflicts | length' "$work/list")" != 0 ]; do
+    said="$(on copy settle mcp "$(jq '.conflicts[0].conflict' "$work/list")" theirs)"
+    [ "$(jq .no <<<"$said")" = null ] || fail "it was refused: $said"
+    the_same_list copy
+  done
+  is "how many are left" "$(on copy all_rows | jq '[.[] | select(.[0] == "conflict")] | length')" 0
   close_page
   the_same
 }

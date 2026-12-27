@@ -4,7 +4,8 @@
 
 use crate::settles::{Keeps, Looked};
 use crate::steps::{
-    Brought, COPIES, Dice, Fate, Kind, Loss, MAIN, Step, Waits, Way, operations, rolls, usual,
+    Brought, COPIES, Dice, Fate, Kind, Loss, MAIN, Step, Waits, Way, operations, rolls, settles,
+    usual,
 };
 
 /// A write by one name. The first rolls are given, and the dice have the rest.
@@ -299,6 +300,90 @@ fn another_takes_its_place(dice: &mut Dice, on: usize) -> Vec<Step> {
     all
 }
 
+/// The main server is lost, a copy takes its place, and the old one comes back. It has changes that nobody else
+/// has, and one of the copy that both have made (R41, R44). What it made last may be about what it made itself.
+fn an_old_main_server_comes_back(dice: &mut Dice, on: usize) -> Vec<Step> {
+    let other = COPIES[0] + COPIES[1] - on;
+    let here = Waits::ToTheEnd;
+    let joins = |on, to| Step::Connect {
+        on,
+        to,
+        replace: false,
+        beside: false,
+    };
+    let mut all = Vec::new();
+    if dice.rarely(2) {
+        all.push(Step::Fault {
+            on,
+            kind: Kind::Log,
+            fate: Fate::SilentAt(0),
+        });
+        all.push(Step::Cut { on });
+        all.push(Step::Fault {
+            on,
+            kind: Kind::Change,
+            fate: Fate::AnswerLost,
+        });
+        all.push(write(dice, on, "add_transaction", &[0], here));
+    }
+    all.push(Step::Way { on, way: Way::Down });
+    if dice.rarely(2) {
+        all.push(Step::Way {
+            on: other,
+            way: Way::Down,
+        });
+    }
+    all.push(write(dice, MAIN, "add_transaction", &[0], here));
+    for _ in 0..dice.below(3) {
+        let name = dice.one_of(&[
+            "edit_transaction",
+            "set_category",
+            "delete_transaction",
+            "undo",
+            "manage_setup",
+        ]);
+        all.push(write(dice, MAIN, name, &[0, 0], here));
+    }
+    all.push(some(dice, MAIN));
+    // It is off for a while, or nobody can reach it.
+    all.push(match dice.rarely(3) {
+        true => Step::Wait(700),
+        false => Step::Kill { who: MAIN, back: 4 },
+    });
+    all.push(Step::Promote {
+        on,
+        goes_back: false,
+    });
+    // The next numbers are given to something else here.
+    all.push(write(dice, on, "add_transaction", &[0], here));
+    all.push(some(dice, on));
+    all.push(Step::Way {
+        on: other,
+        way: Way::Open,
+    });
+    all.push(joins(other, on));
+    all.push(some(dice, other));
+    all.push(Step::Way { on, way: Way::Open });
+    all.push(Step::Wait(dice.one_of(&[700, 12_000])));
+    all.push(joins(MAIN, on));
+    for _ in 0..1 + dice.below(3) {
+        let looks = settles(dice, MAIN);
+        all.push(looks);
+    }
+    all.push(some(dice, MAIN));
+    if dice.rarely(3) {
+        // And once more, the other way round.
+        all.push(Step::Promote {
+            on: MAIN,
+            goes_back: false,
+        });
+        all.push(some(dice, on));
+        all.push(some(dice, MAIN));
+        all.push(joins(on, MAIN));
+    }
+    all
+}
+
 /// Two machines put another amount in one place, and neither has seen what the other one did (R26).
 fn two_change_one_place(dice: &mut Dice, on: usize) -> Vec<Step> {
     let other = dice.one_of(&[MAIN, COPIES[0] + COPIES[1] - on]);
@@ -415,7 +500,8 @@ fn its_main_server_fails(dice: &mut Dice, on: usize) -> Vec<Step> {
 /// One of them, now and then with something else in the middle.
 pub fn story(dice: &mut Dice) -> Vec<Step> {
     let on = dice.one_of(&COPIES);
-    let all = match dice.below(32) {
+    let all = match dice.below(38) {
+        32..=37 => an_old_main_server_comes_back(dice, on),
         0 => a_change_is_missing(dice, on),
         1 => it_is_changed_while_it_joins(dice, on),
         2 => one_of_several_is_split(dice, on),

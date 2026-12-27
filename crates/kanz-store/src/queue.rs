@@ -162,6 +162,9 @@ pub struct QueueRow {
     /// The last place that was given while it was still in the budget here, once it was taken out of it. When
     /// that happens again it stays the first one, so something is asked once more at worst.
     pub(crate) until: Option<i64>,
+    /// The rows whose changes went out of the budget as the history here was replaced, and that were in front of
+    /// whoever made this one: the numbers of the first and of the last of each run of them.
+    pub(crate) knew: Vec<(Id, Id)>,
     /// The changes that are set aside and that it depends on itself (R29).
     pub waits_for: Vec<Id>,
     /// The conflicts that a person dropped it with. Its own number is there when it was dropped by itself.
@@ -176,13 +179,24 @@ impl QueueRow {
         self.state == RowState::Conflict && self.why == Some(Why::Waits)
     }
 
+    /// Whether the history of the budget was replaced since, so that no number in it means anything (R44).
+    pub fn has_no_meaning(&self) -> bool {
+        self.why == Some(Why::Unreadable) && self.problem.is_none()
+    }
+
     /// Whether whoever made this one, or kept it last, had another change of this machine in front of them
     /// (R25). It is asked of one that is in the budget here, by its place there. What became of it otherwise
     /// says nothing about that.
+    ///
+    /// Where nobody noted it, as for some that only the budget file had before it was replaced, it is no, and
+    /// a person sees more than they have to.
     pub fn was_made_with(&self, other: &Self) -> bool {
+        let is_noted = self.seen > 0;
         let is_before = other.position < self.seen;
-        let was_before = other.id < self.id && other.until.is_some_and(|until| self.seen <= until);
-        is_before || was_before
+        let was_before =
+            is_noted && other.id < self.id && other.until.is_some_and(|until| self.seen <= until);
+        let knew = |(first, last): &(Id, Id)| (first..=last).contains(&&other.id);
+        is_before || was_before || self.knew.iter().any(knew)
     }
 }
 
@@ -211,7 +225,7 @@ impl fmt::Debug for QueueRow {
 const ROW: &str =
     "SELECT id, key, format, operation, input, request, reason, made_at, made_on, door,
      based_on, did, effect, touches, state, version, problem, why, position, seen, until,
-     waits_for, dropped_with, ended FROM queue";
+     waits_for, dropped_with, ended, knew FROM queue";
 
 // Each has an index of its own in `0003_queue.sql` or `0004_conflicts.sql`, with the same condition.
 const WAIT: &str = "WHERE state IN ('queued', 'sent') ORDER BY position";
@@ -270,6 +284,10 @@ fn read_row(row: &Row<'_>) -> rusqlite::Result<QueueRow> {
         waits_for: ids(21)?,
         dropped_with: ids(22)?,
         ended: row.get(23)?,
+        knew: match row.get::<_, Option<String>>(24)? {
+            Some(knew) => serde_json::from_str(&knew).map_err(|_| unreadable(24))?,
+            None => Vec::new(),
+        },
     })
 }
 
@@ -690,8 +708,9 @@ impl Machine {
     }
 }
 
-/// The history here is replaced by another one of the same budget, where a number may stand for another
-/// record (R44). So what was made on a version after `common` means nothing any more, and is never sent.
+/// The budget here goes on from an older version than what waits was made on, and gives those numbers to
+/// something else (R44). So what was made on a version after `common` means nothing any more, and is never
+/// sent.
 pub(crate) fn lose_the_numbers(sql: &Connection, common: i64) -> Result<()> {
     sql.execute(
         "UPDATE queue SET state = iif(state = 'dropped', state, 'conflict'), why = 'unreadable',

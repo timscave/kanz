@@ -3,10 +3,6 @@
 # Whether that change arrived before the main server was lost. t24 is this case with `yes`.
 arrives="${arrives:-no}"
 
-# Whether what only the old main server had comes into its list of conflicts, and nobody is asked. That is #126.
-# Once it is there this says `yes`, and what is asked until then can go.
-in_the_list="${IN_THE_LIST:-no}"
-
 waits=(on-its-way waits-1 waits-2 waits-3)
 
 the_main_server_is_lost() {
@@ -125,32 +121,20 @@ the_case() {
   on copy kanz devices add old --to "$(folder_of copy)/$file" --json >"$work/device.json" || fail "no device: $(cat "$work/device.json")"
   shell_on copy "cat $(folder_of copy)/$file" >"$work/old.kanz"
   shell_on main "umask 077; cat >$(folder_of main)/$file" "$work/old.kanz"
-  if [ "$in_the_list" = yes ]; then
-    on main kanz connect "$(folder_of main)/$file" --json >"$work/connected" || fail "not connected: $(cat "$work/connected")"
-    until_level
-    for key in only-there-1 only-there-2; do
-      is "why $key is in the list" "$(on main all_rows | jq -c --arg key "$key" '.[$key]')" '["conflict",null,"only_here"]'
-    done
-    is "how many are in the list" "$(sync .conflicts)" 2
-    [ "$(on main settle api "$(on main read_file queue.db "SELECT id FROM queue WHERE key LIKE '%/only-there-1'")" mine | jq .no)" = null ] ||
-      fail "only-there-1 cannot be made again"
-    [ "$(on main settle cli "$(on main read_file queue.db "SELECT id FROM queue WHERE key LIKE '%/only-there-2'")" theirs | jq .no)" = null ] ||
-      fail "only-there-2 cannot be left out"
-    until_level
-    is_once only-there-1
-    is "how often only-there-2 is there and here" "$(times only-there-2)" "0 0"
-    note "what only the old one had was in its list of conflicts: one was made again, and one was left out"
-  else
-    if on main kanz connect "$(folder_of main)/$file" --json >"$work/connected" 2>&1; then fail "nobody was asked: $(cat "$work/connected")"; fi
-    is "why it asks" "$(jq -r .code "$work/connected")" needs_choice
-    on main kanz connect "$(folder_of main)/$file" --replace --json >"$work/connected" || fail "not connected: $(cat "$work/connected")"
-    until_level
-    for key in only-there-1 only-there-2; do
-      is "how often $key is there and here" "$(times "$key")" "0 0"
-      is "how often $key is in the file that is kept" "$(on main times_in "$(jq -r .kept "$work/connected")" "$key")" 1
-    done
-    note "what only the old one had is in the file that it keeps, and in no list until #126"
-  fi
+  on main kanz connect "$(folder_of main)/$file" --json >"$work/connected" || fail "not connected: $(cat "$work/connected")"
+  until_level
+  for key in only-there-1 only-there-2; do
+    is "why $key is in the list" "$(on main all_rows | jq -c --arg key "$key" '.[$key]')" '["conflict",null,"only_here"]'
+  done
+  is "how many are in the list" "$(sync .conflicts)" 2
+  [ "$(on main settle api "$(on main read_file queue.db "SELECT id FROM queue WHERE key LIKE '%/only-there-1'")" mine | jq .no)" = null ] ||
+    fail "only-there-1 cannot be made again"
+  [ "$(on main settle cli "$(on main read_file queue.db "SELECT id FROM queue WHERE key LIKE '%/only-there-2'")" theirs | jq .no)" = null ] ||
+    fail "only-there-2 cannot be left out"
+  until_level
+  is_once only-there-1
+  is "how often only-there-2 is there and here" "$(times only-there-2)" "0 0"
+  note "what only the old one had was in its list of conflicts: one was made again, and one was left out"
   is "what the old one is" "$(sync .role)" copy
   for key in before "${waits[@]}" after-api after-mcp after-cli; do is_once "$key"; done
   for door in api mcp cli; do

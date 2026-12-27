@@ -21,8 +21,6 @@ pub enum Without {
     Key,
     /// R10: a version that is not the next one is refused.
     NextVersion,
-    /// R4: a machine that joins compares again what it has, when nothing can be written any more.
-    ComparedAgain,
     /// R24: a change rests on what it replaced when it was made, too.
     WhenItWasMade,
     /// R43: a main server makes what was sent, and not only what is queued.
@@ -34,25 +32,28 @@ pub enum Without {
     /// R25: only what was in front of whoever made a change is no reason to ask. Here nothing that the same
     /// machine did is one.
     InFront,
+    /// R14: a change that the budget has is over, also when that budget is about to go. Without it, one whose
+    /// row could not be written waits on, and is made again.
+    MadeIsOver,
 }
 
 const ALL: [Without; 9] = [
     Without::Queueing,
     Without::Key,
     Without::NextVersion,
-    Without::ComparedAgain,
     Without::WhenItWasMade,
     Without::WhatWasSent,
     Without::LostNumbers,
     Without::Order,
     Without::InFront,
+    Without::MadeIsOver,
 ];
 
 impl Without {
     pub fn of_the_product(self) -> Option<Rule> {
         match self {
             Self::NextVersion => Some(Rule::NextVersion),
-            Self::ComparedAgain => Some(Rule::ComparedAgain),
+            Self::MadeIsOver => Some(Rule::MadeIsOver),
             _ => None,
         }
     }
@@ -79,9 +80,9 @@ impl Without {
                 "AFTER INSERT ON queue
                  BEGIN UPDATE queue SET seen = 4000000000000000000 WHERE id = new.id; END"
             }
-            // It stays as it is.
+            // What a change asks stays as it is.
             Self::LostNumbers => {
-                "BEFORE UPDATE ON queue WHEN new.why = 'unreadable'
+                "BEFORE UPDATE OF input ON queue WHEN old.input IS NOT NULL AND new.input <> old.input
                  BEGIN SELECT RAISE(IGNORE); END"
             }
             _ => return,
@@ -134,7 +135,8 @@ fn sending_before_queueing() {
     is_noticed(Without::Queueing, steps, "queued is not lost");
 }
 
-/// The main server made it, and the copy that nobody told of it makes it again.
+/// The main server made it, and the copy that nobody told of it makes it again. When that one comes back it has a
+/// change that nobody else has, and whoever keeps it is never told that it is there.
 #[test]
 fn dropping_the_key() {
     let steps = vec![
@@ -146,7 +148,7 @@ fn dropping_the_key() {
             beside: false,
         },
     ];
-    is_noticed(Without::Key, steps, "once");
+    is_noticed(Without::Key, steps, "it ends");
 }
 
 #[test]
@@ -163,26 +165,6 @@ fn skipping_a_version() {
         write(2, "manage_setup", NOTHING, None),
     ];
     is_noticed(Without::NextVersion, steps, "it ends");
-}
-
-/// It was saved while the machine said hello to the main server, and went with the budget from before.
-#[test]
-fn serving_while_a_machine_joins() {
-    let steps = vec![
-        Step::Disconnect {
-            on: 2,
-            even_if_queued: true,
-            beside: false,
-        },
-        Step::Connect {
-            on: 2,
-            to: MAIN,
-            replace: false,
-            beside: true,
-        },
-        write(2, "delete_transaction", NOTHING, None),
-    ];
-    is_noticed(Without::ComparedAgain, steps, "saved is there");
 }
 
 /// Two transactions get a category on a copy, which is held up like this, and one of them is split at the
@@ -327,4 +309,23 @@ fn making_only_what_is_queued_when_a_copy_goes_on_alone() {
         },
     ];
     is_noticed(Without::WhatWasSent, steps, "queued is not lost");
+}
+
+/// A copy becomes the main server and makes what waited there. The disk fails before `queue.db` says so, and the
+/// person goes back to the last backup. What that took away stays away.
+#[test]
+fn letting_a_change_wait_that_the_replaced_budget_has() {
+    let steps = vec![
+        Step::BackUp { who: 1 },
+        Step::Way {
+            on: 1,
+            way: Way::Down,
+        },
+        write(1, "add_transaction", NOTHING, None),
+        Step::Promote {
+            on: 1,
+            goes_back: true,
+        },
+    ];
+    is_noticed(Without::MadeIsOver, steps, "a restored backup stays");
 }

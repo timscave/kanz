@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use flate2::write::GzDecoder;
 use hyper::body::Bytes;
-use kanz_commands::{Commands, Holds, Unopened, problem};
+use kanz_commands::{Commands, Holds, TheInputs, Unopened, problem};
 use kanz_ops::{Code, Problem};
 use kanz_store::{
     Follows, Last, MainServer, Replacement, Store, StoreError, Waiting, coming_file, new_file,
@@ -96,6 +96,16 @@ pub(crate) struct Coming {
     pub(crate) last: Option<Last>,
     /// Whether it has all of the history that this machine had.
     same_history: bool,
+    /// The versions of this machine that it was compared with for that.
+    had: Vec<Last>,
+}
+
+impl Coming {
+    /// Whether it still has all of it. Somebody may have changed something here while it was on its way.
+    fn has_all_of(&self, holds: &Holds) -> bool {
+        let mut last = holds.last.iter().cloned().chain(holds.last_known());
+        self.same_history && last.all(|one| self.had.contains(&one))
+    }
 }
 
 /// The file while it is written.
@@ -191,6 +201,7 @@ fn look(beside: Beside, expected: &Expected) -> Result<Coming, Failed> {
         identity,
         last,
         same_history,
+        had: expected.had.clone(),
     })
 }
 
@@ -244,9 +255,9 @@ pub(crate) struct Put {
     pub(crate) count: i64,
     /// Whether `queue.db` is about the budget that goes. Then it is kept beside that one.
     pub(crate) keeps_the_queue: bool,
-    /// What was compared with the main server, when nobody was asked about the budget that goes. When
-    /// something was changed here since, nothing is replaced. A copy needs none: nothing but the log
-    /// changes it.
+    /// What was here when nobody was asked about it, since it was no budget yet. When one was started since,
+    /// nothing is replaced. Nothing for the same budget: what only this machine has is kept, also what was
+    /// changed since.
     pub(crate) compared: Option<Option<Last>>,
     /// For the admin log.
     pub(crate) did: String,
@@ -269,6 +280,8 @@ pub(crate) struct Kept {
     pub(crate) budget: Option<PathBuf>,
     /// `queue.db`, when it was about that one and something waited in it.
     pub(crate) queue: Option<PathBuf>,
+    /// How many changes are in the list of conflicts since then: the main server does not have them.
+    pub(crate) only_here: u32,
 }
 
 /// Puts a budget that came in the place of the one here, while nothing is served. Answers with where the
@@ -282,12 +295,13 @@ pub(crate) fn put(
     let is_as_it_was = |holds: &Holds| {
         let compared = by.compared.as_ref();
         let is_the_same = compared.is_none_or(|compared| holds.last == *compared);
-        #[cfg(debug_assertions)]
-        let is_the_same = is_the_same || kanz_store::is_left_out(kanz_store::Rule::ComparedAgain);
         holds.joined == by.joined && is_the_same
     };
-    let is_missed = match commands.holds() {
-        Ok(holds) if is_as_it_was(&holds) => holds.is_started || !holds.is_here,
+    let (is_missed, has_all) = match commands.holds() {
+        Ok(holds) if is_as_it_was(&holds) => (
+            holds.is_started || !holds.is_here,
+            coming.has_all_of(&holds),
+        ),
         Ok(_) => return (Err(changed()), Ok(commands)),
         Err(problem) => return (Err(problem), Ok(commands)),
     };
@@ -310,14 +324,25 @@ pub(crate) fn put(
         let replacement = Replacement {
             identity: &coming.identity,
             replaced: by.count,
-            same_history: coming.same_history,
+            apart: (!has_all).then_some(&TheInputs as _),
+            here: Some(&closed.place),
             follows: Some(&follows),
             queue: queue.as_deref(),
             at: now.at,
             did: &by.did,
         };
+        let aside: Vec<_> = closed
+            .machine()
+            .aside()?
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
         let budget = closed.machine().replace(path, &replacement, &when)?;
+        let mut new = closed.machine().aside()?;
+        // As the list counts them. What waits for another one is a part of that choice.
+        new.retain(|row| !aside.contains(&row.id) && row.waits_for.is_empty());
         Ok(Kept {
+            only_here: u32::try_from(new.len()).unwrap_or(u32::MAX),
             budget: budget.filter(|_| is_missed),
             queue: queue.filter(|_| waiting != Waiting::default()),
         })
@@ -525,6 +550,7 @@ mod tests {
                 identity: identity.to_owned(),
                 last: last.clone(),
                 same_history: true,
+                had: last.clone().into_iter().collect(),
             }
         };
         let put_by = |commands: Commands, joined: &Option<String>, compared| {

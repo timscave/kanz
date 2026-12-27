@@ -1,6 +1,9 @@
 //! A copy whose `kanz.db` is lost while it works on an `offline.db`: that one is the last whole budget on the
 //! computer, and nothing removes it (R2 and R4 in `docs/architecture/sync.md`).
 
+#[path = "common/inputs.rs"]
+mod inputs;
+
 use std::cell::RefCell;
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -14,6 +17,8 @@ use kanz_store::{
     open_to_replace,
 };
 use rusqlite::Connection;
+
+use inputs::Plain;
 
 const OF_0_2_0: &str = include_str!("files/budget-0.2.0.sql");
 const WHEN: &str = "2026-12-15-1";
@@ -325,7 +330,8 @@ fn replacement<'a>(identity: &'a str, same_history: bool) -> Replacement<'a> {
     Replacement {
         identity,
         replaced: 0,
-        same_history,
+        apart: (!same_history).then_some(&Plain as _),
+        here: None,
         follows: None,
         queue: None,
         at: 1,

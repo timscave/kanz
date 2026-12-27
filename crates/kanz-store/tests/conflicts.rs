@@ -524,6 +524,7 @@ fn the_rows_of_an_earlier_version_get_their_places() {
          ALTER TABLE machine DROP COLUMN main_name;
          ALTER TABLE machine DROP COLUMN old_name;
          ALTER TABLE machine DROP COLUMN heard;
+         ALTER TABLE queue DROP COLUMN knew;
          PRAGMA user_version = 3;",
     )
     .unwrap();

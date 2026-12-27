@@ -104,6 +104,9 @@ pub struct More {
     /// The rows of the queue as it was then, by their keys. A row that goes and its key that is used again are
     /// two.
     pub rows: BTreeMap<String, i64>,
+    /// The keys of all changes of its main server, and what made each real number, with its version there.
+    pub known: BTreeSet<String>,
+    pub real: BTreeMap<(bool, Id), (u64, Maker)>,
     /// The keys of those that waited. One that had nothing to do is not in the file, and may still be made.
     pub waited: BTreeSet<String>,
 }
@@ -118,6 +121,17 @@ pub struct Maker {
 }
 
 impl More {
+    /// One more change that is not of the `offline.db` alone. Another history gives its numbers to other things.
+    pub fn knows(&mut self, one: &Logged) {
+        let Some(key) = &one.key else { return };
+        self.known.insert(key.clone());
+        for (what, place, number) in made_by(one) {
+            let key = key.clone();
+            let maker = (one.version, Maker { key, what, place });
+            self.real.entry((what.is_none(), number)).or_insert(maker);
+        }
+    }
+
     /// One more change of the file. What the budget did by itself has no key, and nothing can be sent that is
     /// about it (R33).
     pub fn adds(&mut self, one: &Logged) {
@@ -321,6 +335,8 @@ pub struct Ledger {
     pub was_gone: BTreeSet<(String, String)>,
     /// The changes that were not made, and rightly.
     pub judged: BTreeSet<(String, Why)>,
+    /// Who became a copy of a main server, and when.
+    pub joined: Vec<(usize, u32)>,
     /// See [`crate::net::Net::heard_days`].
     pub heard_days: Vec<(usize, u32, Date)>,
     /// Which version each change was made on that went to a queue, by its key.
@@ -452,7 +468,7 @@ impl Ledger {
             asked.is_made_by_no_other()?;
             if let Some(one) = one {
                 asked.keeps_its_day(one, &self.heard_days, end.log)?;
-                asked.is_of_its_history(end)?;
+                asked.is_of_its_history(self.noted.fronts.get(&asked.full), end)?;
                 let which = (end.budget.clone(), asked.full.clone());
                 let was_gone = self.was_gone.contains(&which);
                 let counts_as = |maker: &Maker| self.counts_as(maker, end.log);
@@ -464,11 +480,19 @@ impl Ledger {
                     row.is_some_and(|row| row.state == "saved")
                 };
                 let made_on = self.made_on.get(&asked.full).copied();
-                asked.is_noted(made_on, front)?;
+                asked.is_noted(made_on, front, self.noted.chosen.contains(&asked.full))?;
                 let is_gone = |one: &Gone| one.key == asked.full && one.who == asked.who;
+                if front.is_some_and(|front| front.is_kept && front.has_seen(end.log) == 0) {
+                    holds_nothing(
+                        "what was seen, since a person kept the same change in another budget",
+                    );
+                    continue;
+                }
                 let went = machine.is_none() || self.gone.iter().any(is_gone);
                 let kept = &kept_for_nothing;
-                asked.replaced_nothing_unseen(one, (row, went), front, (&is_own, kept), end)?;
+                let own = (&is_own as &dyn Fn(&str) -> bool, &kept[..]);
+                let was_chosen = self.noted.chosen.contains(&asked.full);
+                asked.replaced_nothing_unseen(one, (row, went), front, own, was_chosen, end)?;
                 asked.took_nothing_unseen_back(one, front, end)?;
                 asked.left_nothing_out(one, made_on, &made, front, end)?;
             }
@@ -565,6 +589,11 @@ impl Ledger {
             let is_of_the_file = |(_, told, _): &(u32, Told, i64)| matches!(told, Told::Refused(Code::Internal, why) if why.contains("the budget file: "));
             let has_left = gone.iter().any(|one| !one.is_restored);
             let is_known = has_left || told.len() < sent.len();
+            // A person kept it since, on a machine that still had it.
+            let was_chosen = self.noted.chosen.contains(&asked.full);
+            if was_chosen {
+                return Ok(());
+            }
             if last.is_none() && is_known && !told.is_empty() && told.iter().all(is_of_the_file) {
                 holds_nothing("#250: a change that is made, while its budget cannot be opened");
             } else if was_refused || (last.is_none() && told.iter().any(is_never)) {
@@ -573,6 +602,14 @@ impl Ledger {
             }
             let is_taken = |one: &&&Gone| one.is_restored && one.who == end.who;
             if let Some(taken) = gone.iter().filter(is_taken).max_by_key(|one| one.at) {
+                // The machine got the history of another one since, which had the change all the time.
+                let has_joined = |(who, at): &(usize, u32)| *who == end.who && *at > taken.at;
+                if self.joined.iter().any(has_joined) {
+                    holds_nothing(
+                        "what a backup took away, since the machine joined another one after it",
+                    );
+                    return Ok(());
+                }
                 let was_asked_again = sent.iter().any(|one| one.at > taken.at);
                 if !was_asked_again && !taken.was_waiting {
                     let what = format!("{asked} was taken away by a backup, and is there again");
@@ -742,10 +779,14 @@ impl Asked {
     }
 
     /// R49: a form of another history makes nothing, not even what only adds.
-    fn is_of_its_history(&self, end: &Final<'_>) -> Result<(), Failure> {
+    ///
+    /// One that went to a queue on that budget waits there, also when another history takes its place (R44).
+    fn is_of_its_history(&self, front: Option<&Front>, end: &Final<'_>) -> Result<(), Failure> {
         let history = self.look.opened.split('-').next();
         let is_fine = |one: &Sent| Some(&*one.history) == history;
-        if self.says_it && !self.sent.iter().any(is_fine) {
+        let waited_there =
+            front.is_some_and(|front| front.is_kept || front.stamps.starts_with(&self.look.stamps));
+        if self.says_it && !self.sent.iter().any(is_fine) && !waited_there {
             let what = format!(
                 "{self} was made in the budget of {}. Its maker had another one in front of them",
                 NAMES[end.who]
@@ -818,6 +859,23 @@ impl Asked {
                 }
                 continue;
             }
+            // It was made after the last version that both histories have, so it has another number here (R44).
+            let which = (means.is_change, means.number);
+            if let Some((version, maker)) = self.screen.more.real.get(&which)
+                && *version > seen
+            {
+                let is_it = made.number_of(maker);
+                let is_the_same_one = counts_as(maker).contains(&now);
+                if is_it != Some(now) && !(is_it.is_none() && is_the_same_one) {
+                    let what = format!(
+                        "{self} was made for {} in {}, which {maker:?} made in another history. That one is \
+                         {is_it:?}, and it was done to {now}",
+                        means.number, means.place
+                    );
+                    return Err(Failure::of("it is the record that was meant", what));
+                }
+                continue;
+            }
             let all = match means.is_change {
                 true => &made.changes,
                 false => &made.records,
@@ -836,15 +894,24 @@ impl Asked {
     }
 
     /// Whether it was only ever asked for at a main server. That one makes it at once, and it is in no
-    /// queue.
+    /// queue. The machine may be a copy when somebody asks again, and its budget has the change by then.
     fn was_in_no_queue(&self) -> bool {
-        self.sent.iter().all(|one| !one.is_copy)
+        // Somebody gave up before a copy had it in its queue, and asked again once that was the main server.
+        let is_made_at_once = |one: &Sent| !one.is_copy && !one.had_it && one.is_said(&Told::Saved);
+        let mut all = self.sent.iter();
+        all.clone().any(is_made_at_once) || all.all(|one| !one.is_copy || one.had_it)
     }
 
     /// The test itself knows which version a change was made on that went to a queue, and what was in front of
     /// its maker. Without these the three judges below would hold nothing, and nobody would hear of that.
-    fn is_noted(&self, made_on: Option<u64>, front: Option<&Front>) -> Result<(), Failure> {
-        if self.was_in_no_queue() || (made_on.is_some() && front.is_some()) {
+    fn is_noted(
+        &self,
+        made_on: Option<u64>,
+        front: Option<&Front>,
+        was_chosen: bool,
+    ) -> Result<(), Failure> {
+        // A copy that left before it had its turn made it at once, and a person kept it when it came back.
+        if self.was_in_no_queue() || was_chosen || (made_on.is_some() && front.is_some()) {
             return Ok(());
         }
         let what = format!(
@@ -862,6 +929,7 @@ impl Asked {
         (row, went): (Option<&Row>, bool),
         front: Option<&Front>,
         (is_own, kept_for_nothing): (&dyn Fn(&str) -> bool, &KeptForNothing),
+        was_chosen: bool,
         end: &Final<'_>,
     ) -> Result<(), Failure> {
         let log = end.log;
@@ -892,13 +960,18 @@ impl Asked {
         };
         let was_in_front = |key: &str| front.is_some_and(|front| front.has(Some(key)));
         let was_seen = |key: &str| match self.says_it && !is_kept {
-            true => self.look.more.keys.contains(key) || self.look.more.waited.contains(key),
-            false => was_in_front(key),
+            true => {
+                let more = &self.look.more;
+                let mut all = [&more.keys, &more.waited, &more.known].into_iter();
+                all.any(|keys| keys.contains(key))
+            }
+            // The person was told of these when it was worked out again, in the history before this one.
+            false => was_in_front(key) || front.is_some_and(|front| front.knew(key)),
         };
         let whole = whole(log, made);
         let first = whole.first().map_or(made.version, |first| first.version);
         // One that waited in the queue is held to what it replaces, and to nothing that it only adds to.
-        let is_strict = self.says_it && self.waited();
+        let is_strict = self.says_it && self.waited() && !was_chosen;
         let replaces: BTreeSet<_> = (whole.iter())
             .flat_map(|one| replaced(one, is_strict))
             .collect();

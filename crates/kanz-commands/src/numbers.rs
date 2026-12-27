@@ -229,6 +229,28 @@ pub fn temporary_numbers(operation: &Operation, input: &Value) -> BTreeSet<Id> {
     found
 }
 
+/// Every number of a record or of a change in the input of an operation, whatever its size.
+pub(crate) fn all_numbers(operation: &Operation, input: &Value) -> BTreeSet<(Numbered, Id)> {
+    let mut found = BTreeSet::new();
+    shape(operation).each(&mut input.clone(), &mut |what, id| {
+        if what != Numbered::Version {
+            found.insert((what, id));
+        }
+        id
+    });
+    found
+}
+
+/// An input with the numbers that `now` says. The others stay as they are.
+pub(crate) fn with_numbers(
+    operation: &Operation,
+    mut input: Value,
+    now: impl Fn(Numbered, Id) -> Option<Id>,
+) -> Value {
+    shape(operation).each(&mut input, &mut |what, id| now(what, id).unwrap_or(id));
+    input
+}
+
 /// An input with the numbers that `known` has in the place of temporary ones, and the temporary ones that
 /// it does not have. Those stay as they are, and so does one of the wrong kind: the number of a change in
 /// the place of a record is about nothing.

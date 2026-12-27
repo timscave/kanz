@@ -24,8 +24,9 @@ Every release, newest first. The notes are for the person who uses the app.
   devices add` wrote, gives a computer the whole budget with its History, and it gets each change within a
   second. You change the budget on either of them. When its budget file is damaged or removed it gets the
   budget again. `kanz sync status` says how it is, `kanz sync now` tries at once, and `kanz disconnect` ends
-  it. A budget that is on the computer already is never replaced without `--replace`,
-  and is kept in `backups/`. An assistant can do all of this too.
+  it. What only that computer has of the same budget comes into the list of conflicts, for you to choose. Another
+  budget is never replaced without `--replace`. The one that was there is kept in `backups/`. An assistant can do
+  all of this too.
 - **Go on without the main server.** While it is off, or you are on the way, change the budget on the other
   computer as always: in the app, with an assistant or with `kanz`. What you change is in the figures at once,
   and Undo works. It is sent by itself, in your order, once the main server is back, also when you closed
@@ -35,7 +36,11 @@ Every release, newest first. The notes are for the person who uses the app.
 - **When the main server is lost,** another computer takes its place. `kanz promote` there says first when it
   was last synced and what is missing, and with `--yes` makes it the main server, with what you changed
   meanwhile. It says what to do on your other computers. If the old main server comes back, it stops by itself.
-  `docs/guides/main-server.md` goes through it.
+  Connect it like any other computer: what only it had comes into its list of conflicts, and nothing is lost or
+  made twice. `docs/guides/main-server.md` goes through it.
+- **After a backup is restored on the main server,** your other computers still have what was changed since.
+  Connect them again, and each of those changes is in the list of conflicts. What you changed there while the main
+  server was away is sent as ever.
 - **When both computers changed the same thing, you choose.** New transactions and money for a category never
   get in each other's way. When the main server has another change to the same thing by the time yours is sent,
   yours is set aside with what needs it, and nothing is overwritten. `kanz conflicts list` shows what you did,

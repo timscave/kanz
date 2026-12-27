@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::pc::{Pc, agent, until};
 use crate::trouble::revoke_all;
+use crate::writing::{lose, times, with_key};
 
 /// Where the old main server is, as far as this one still has to tell it.
 fn old_of(pc: &Pc) -> Option<String> {
@@ -77,6 +78,99 @@ fn an_old_main_server_that_comes_back_stops() {
     let now = asked(&relay);
     std::thread::sleep(Duration::from_millis(700));
     assert_eq!(asked(&relay), now);
+}
+
+/// The main server is lost, a copy takes its place, and the old one is repaired. It becomes a copy, and each
+/// change that never got away from it is in its list. What it had from the copy, whose answer was lost with
+/// it, is in the budget once.
+#[test]
+fn what_only_the_old_main_server_had_is_in_its_list() {
+    let (mut main, mut copy) = (Pc::with_another(), Pc::empty());
+    let relay = copy.follow(&main);
+    // It is saved there, and nobody here hears of it.
+    let key = "of the copy";
+    lose(&main, &copy, &relay, &with_key(30, key), true);
+    main.assign(3);
+    let own = json!({"action": "add", "what": "category", "name": "Sports", "group": "Daily"});
+    let (status, answer) = main.ask("POST", "/v1/setup", &own);
+    assert_eq!(status, 200, "{answer}");
+    let (status, answer) = main.ask(
+        "POST",
+        "/v1/assign",
+        &json!({"category": "Sports", "add": 4}),
+    );
+    assert_eq!(status, 200, "{answer}");
+    stops(&mut main, &[&relay]);
+    copy.is_promoted();
+    copy.assign(5);
+    let promoted = copy.version();
+
+    main.start();
+    let file = copy.device_for(copy.network());
+    let (status, answer) = main.connect_with(&file, false);
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer["kept"].is_string(), "{answer}");
+    assert_eq!(answer["sync"]["conflicts"], 2, "{answer}");
+    main.is_like(&copy);
+    let list = main.get("/v1/sync/conflicts");
+    let all = list["conflicts"].as_array().unwrap();
+    assert!(all.iter().all(|one| one["why"] == "only_here"), "{list}");
+    let of = |did: &str| {
+        let has = |one: &&Value| one["mine"]["did"].as_str().unwrap().contains(did);
+        all.iter()
+            .find(has)
+            .unwrap_or_else(|| panic!("no {did}: {list}"))
+    };
+    let settles = |one: &Value, keep: &str| {
+        let path = format!("/v1/sync/conflicts/{}", one["conflict"]);
+        let (status, answer) = main.ask("POST", &path, &json!({"keep": keep}));
+        assert_eq!(status, 200, "{answer}");
+    };
+    settles(of("Assigned 3.00"), "theirs");
+    let sports = of("Sports");
+    settles(sports, "mine");
+    settles(&json!({"conflict": sports["with"][0]["conflict"]}), "mine");
+    assert_eq!(main.sync()["conflicts"], 0);
+    assert_eq!(copy.version(), promoted + 2);
+    main.gets_all_of(&copy);
+    main.is_like(&copy);
+    assert_eq!((times(&main, key), times(&copy, key)), (1, 1));
+}
+
+/// Somebody put another file in the place of its budget before it connects. Nothing of that is taken for what only
+/// this one had, and the file is as it was put there.
+#[test]
+fn an_old_main_server_with_another_file_does_not_connect() {
+    let (mut main, mut copy) = (Pc::with_another(), Pc::empty());
+    let relay = copy.follow(&main);
+    let another = main.file("another.db");
+    kanz_store::copy_file(&main.file("kanz.db"), &another).unwrap();
+    main.assign(3);
+    stops(&mut main, &[&relay]);
+    copy.is_promoted();
+    copy.assign(5);
+
+    main.start();
+    let there = std::fs::read(&another).unwrap();
+    std::fs::rename(&another, main.file("kanz.db")).unwrap();
+    let file = copy.device_for(copy.network());
+    for replace in [false, true] {
+        let (status, answer) = main.connect_with(&file, replace);
+        assert_eq!(
+            (status, &answer["code"]),
+            (503, &json!("no_budget")),
+            "{answer}"
+        );
+    }
+    assert!(std::fs::read(main.file("kanz.db")).unwrap() == there);
+    main.stop();
+    main.start();
+    let sync = main.sync();
+    assert_eq!(
+        (&sync["role"], &sync["conflicts"]),
+        (&json!("main"), &json!(0)),
+        "{sync}"
+    );
 }
 
 /// R40: it went back to a backup before it was lost, so both count the same. It is the very machine whose
@@ -268,13 +362,10 @@ fn another_machine_that_is_a_main_server_is_left_alone_until_a_person_chooses() 
             Chooses::ThisOneAndConnects => (&first, &second),
         };
         let file = stays.device_for(stays.network());
-        // Nothing is decided before they say which budget goes.
-        let before = (stays.counts(), goes.counts());
-        let (status, asked) = goes.connect_with(&file, false);
-        assert_eq!((status, &asked["code"]), (409, &json!("needs_choice")));
-        assert_eq!((stays.counts(), goes.counts()), before, "{about}");
-        let (status, answer) = goes.connect_with(&file, true);
+        // Whoever connects one of them has chosen. What only that one has is in its list.
+        let (status, answer) = goes.connect_with(&file, false);
         assert_eq!(status, 200, "{about}: {answer}");
+        assert_eq!(answer["sync"]["conflicts"], 1, "{about}: {answer}");
         until("it follows", || goes.state() == "connected");
         assert!(takes_changes(stays), "{about}");
         goes.gets_all_of(stays);

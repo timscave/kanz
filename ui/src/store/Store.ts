@@ -204,6 +204,8 @@ interface Expected {
   kept?: string | null;
   /** The list of what waited for the old one. */
   kept_queue?: string | null;
+  /** How many changes only this machine had. They are conflicts now. */
+  only_here?: number;
   answered?: boolean;
 }
 /** What the page says itself. The words of the server have the address, which nobody needs here. */
@@ -548,9 +550,10 @@ export class Store {
       if (mayBeDone(problem)) await this.#howItEnded(expects, history, shown?.role);
       else this.#didNotConnect(expects);
     } else {
-      const { kept, kept_queue, sync } = result as Syncs["connect_main"]["result"];
+      const { kept, kept_queue, only_here, sync } = result as Syncs["connect_main"]["result"];
       this.#syncing.answered(sync, turn);
       expects.kept_queue = kept_queue;
+      expects.only_here = only_here;
       this.#didConnect(expects, kept, opened);
       this.#heard(opened);
     }
@@ -614,12 +617,15 @@ export class Store {
   }
 
   #sayConnected(expects: Expected) {
-    const { kept, kept_queue, lost } = expects;
+    const { kept, kept_queue, only_here: own = 0, lost } = expects;
+    const many = own === 1 ? "1 change" : `${own} changes`;
+    const is = own === 1 ? "is" : "are";
+    const conflicts = own > 0 ? ` ${many} that only this computer had ${is} under Conflicts.` : "";
     const waited = kept ? "What waited for it" : "What waited for the one before";
     const before =
       (kept ? ` The one that was here is kept in ${kept}.` : "") +
       (kept_queue ? ` ${waited} is kept in ${kept_queue}.` : "");
-    this.#inform(CONNECTED + before + (lost ? ` ${NOT_IN_IT}` : ""), false);
+    this.#inform(CONNECTED + conflicts + before + (lost ? ` ${NOT_IN_IT}` : ""), false);
     this.#connects = { notice: this.#writes, expects };
   }
 

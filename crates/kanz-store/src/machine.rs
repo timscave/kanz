@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use kanz_core::Id;
 use rusqlite::{Connection, OptionalExtension, ToSql, params};
 
+use crate::apart::{self, Apart, goes_apart};
 use crate::connections::numbers_of;
 use crate::error::twice;
 use crate::log;
@@ -25,7 +26,7 @@ use crate::schema::{
 };
 use crate::sending::remove_sending;
 use crate::step::step;
-use crate::{Numbers, Result, Store, StoreError, can_be_read};
+use crate::{Found, Inputs, Numbers, Place, Result, Store, StoreError, can_be_read};
 
 /// Its name, beside the budget file.
 pub const MACHINE_FILE: &str = "queue.db";
@@ -39,8 +40,6 @@ const REPLACED: &str = "replaced-";
 const QUEUE: &str = "queue.db";
 /// What such a name has beside that until the file is whole.
 const MAKING: &str = ".making";
-/// Before every version. Nobody looks yet for the last one that two histories have together (#126).
-const NOTHING: i64 = -1;
 
 /// The file of this machine, open.
 pub struct Machine {
@@ -143,9 +142,13 @@ pub enum Here {
 pub struct Replacement<'a> {
     pub identity: &'a str,
     pub replaced: i64,
-    /// Whether the new file has all of the history that the one here has, so that a number stands for
-    /// the same record in both (R50).
-    pub same_history: bool,
+    /// Reads what waits here, to be brought to a history that goes apart from the one here (R44). Nothing
+    /// when the new file has all of the history that this machine had, so that a number stands for the same
+    /// record in both (R50).
+    pub apart: Option<&'a dyn Inputs>,
+    /// Of the budget that was closed for this. Another file may have come there since, or before that. Nothing
+    /// of that one is taken for what this machine had. Without it nobody had the budget open.
+    pub here: Option<&'a Place>,
     /// For a copy: whom it follows from now on, and what the new file is at. Nothing changes about
     /// that without it.
     pub follows: Option<&'a Follows>,
@@ -154,6 +157,12 @@ pub struct Replacement<'a> {
     /// For the admin log.
     pub at: i64,
     pub did: &'a str,
+}
+
+impl Replacement<'_> {
+    fn is_still_here(&self) -> bool {
+        (self.here).is_none_or(|here| here.look() == Found::AsLeft)
+    }
 }
 
 /// Opens the budget of this machine with its `queue.db`, and makes what is not there. Every way to
@@ -1076,12 +1085,20 @@ impl Machine {
         }
         // What comes does not have all of the history here. When that is lost, the `offline.db` made of it is
         // the last whole one, and after this nobody could tell.
-        let is_lost = || !path.exists() || !can_be_read(path).unwrap_or(false);
-        if !by.same_history && offline_file(path).exists() && is_lost() {
+        let is_lost =
+            || !by.is_still_here() || !path.exists() || !can_be_read(path).unwrap_or(false);
+        if by.apart.is_some() && offline_file(path).exists() && is_lost() {
             keep_offline(path, when)?;
         }
         on_the_disk(&new)?;
         step("kanz.new.db is ready");
+        let there = open_reader(&new)?;
+        let is_the_same = self.standing()?.budget.as_deref() == Some(by.identity);
+        let apart = match by.apart.filter(|_| is_the_same) {
+            Some(inputs) => Some((inputs, self.went_apart(path, &there, by)?)),
+            None => None,
+        };
+        let last = self.follows()?.and_then(|follows| follows.last);
         // From here on it is done: whoever takes the lock next goes on with it.
         let decided = self.with(|sql| {
             let all = sql.unchecked_transaction()?;
@@ -1091,9 +1108,9 @@ impl Machine {
                 })?;
             if !same_budget {
                 queue::empty(&all)?;
-            } else if !by.same_history {
-                queue::lose_the_numbers(&all, NOTHING)?;
-                undo_the_pairs(&all, NOTHING)?;
+            } else if let Some((inputs, apart)) = &apart {
+                let how = (by.follows.is_none(), by.at);
+                goes_apart(&all, &there, apart.as_ref(), last.as_ref(), *inputs, how)?;
             }
             // Without a main server it is a backup, whose count nobody told.
             let told = by.follows.map_or(0, |_| by.replaced);
@@ -1106,7 +1123,7 @@ impl Machine {
                      old_token = iif(budget IS ?1, old_token, NULL),
                      old_name = iif(budget IS ?1, old_name, NULL),
                      history = iif(?3, history, lower(hex(randomblob(16)))), incoming = 1",
-                params![by.identity, by.replaced, by.same_history, told],
+                params![by.identity, by.replaced, by.apart.is_none(), told],
             )?;
             if let Some(follows) = by.follows {
                 write_follows(&all, follows)?;
@@ -1114,6 +1131,7 @@ impl Machine {
             write_line(&all, by.at, by.did)?;
             Ok(all.commit()?)
         });
+        drop(there);
         if decided.is_err() {
             // A commit that failed may still be found after a crash. Without the file it is nothing.
             let _ = remove_whole(&new);
@@ -1121,6 +1139,70 @@ impl Machine {
         decided?;
         step("the replacement is decided");
         self.finish(path, when, by.queue)
+    }
+
+    /// What the budget here has that the new file has not. Both are closed, and nobody else has them. Nothing
+    /// when the one here is lost.
+    fn went_apart(
+        &self,
+        path: &Path,
+        there: &Connection,
+        by: &Replacement<'_>,
+    ) -> Result<Option<Apart>> {
+        let follows = self.follows()?;
+        // The file of a copy is often replaced because it is damaged. One of a main server that cannot be read
+        // may have changes that nobody else has, and nobody would hear of them.
+        let may_be_damaged = by.follows.is_none() || follows.is_some();
+        let last = follows.and_then(|follows| follows.last);
+        // The same goes for another file in its place.
+        let another = || match may_be_damaged {
+            true => Ok(None),
+            false => Err(StoreError::NotTheSame),
+        };
+        if !by.is_still_here() {
+            return another();
+        }
+        if !path.exists() {
+            return Ok(None);
+        }
+        let read = || {
+            let here = open_reader(path)?;
+            let apart = Apart::read(&here, there, last.as_ref(), by.follows.is_none())?;
+            Ok(apart.map(|apart| (apart, here)))
+        };
+        let read = twice(read);
+        // It may have come there in the middle of that.
+        if !by.is_still_here() {
+            return another();
+        }
+        match read {
+            Ok(None) => Ok(None),
+            Ok(Some((apart, here))) => {
+                self.ends_what_is_there(&here, by.at)?;
+                Ok(Some(apart))
+            }
+            Err(error) if error.is_damage() => match may_be_damaged {
+                true => Ok(None),
+                false => Err(StoreError::HistoryUnread(Box::new(error))),
+            },
+            Err(error) => Err(error),
+        }
+    }
+
+    /// R14: a change that the file here has does not wait any more, whatever its row says. Kanz may have been
+    /// ended between the two files, or could not write this one. After the file is gone nobody could tell, and it
+    /// would be made again.
+    fn ends_what_is_there(&self, here: &Connection, at: i64) -> Result<()> {
+        #[cfg(debug_assertions)]
+        if crate::is_left_out(crate::Rule::MadeIsOver) {
+            return Ok(());
+        }
+        for key in self.keys_without_a_version()? {
+            if let Some(version) = apart::version_of(here, &key)? {
+                self.is_over(here, &key, version, at)?;
+            }
+        }
+        Ok(())
     }
 
     /// Does what is left of a replacement that was decided, and removes a new file of one that was

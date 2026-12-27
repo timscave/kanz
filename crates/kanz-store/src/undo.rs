@@ -12,6 +12,7 @@ use kanz_core::{
     Assignment, Budget, Change, Counts, Date, Delta, Entity, Id, Line, Loan, Money, Record,
     Transaction, TransactionKind, Transfer, Unfit,
 };
+use rusqlite::Connection;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -554,40 +555,17 @@ impl Store {
         Ok(())
     }
 
-    /// The version at which a change last did what it does. Putting it back after a balancing
-    /// change only took the balance out again.
     fn did_at(&self, head: &ChangeHead) -> Result<u64> {
-        let mut versions = log::versions(&self.connection, head.id)?;
-        if !head.applied {
-            versions.pop();
-        }
-        while let &[.., done, undone, _] = versions.as_slice()
-            && self.balances(undone, done)?
-        {
-            versions.truncate(versions.len() - 2);
-        }
-        Ok(versions.last().copied().unwrap_or(head.version))
+        let versions = log::versions(&self.connection, head.id)?;
+        Ok(did_at(&self.connection, versions, head.applied)?.unwrap_or(head.version))
     }
 
     /// Whether a change that is undone was undone by a balancing change.
     fn is_balanced(&self, head: &ChangeHead) -> Result<bool> {
         match log::versions(&self.connection, head.id)?.as_slice() {
-            &[.., done, undone] if !head.applied => self.balances(undone, done),
+            &[.., done, undone] if !head.applied => balances(&self.connection, undone, done),
             _ => Ok(false),
         }
-    }
-
-    /// Whether an undo is a balancing change: it made transactions that the change had not.
-    fn balances(&self, undone: u64, done: u64) -> Result<bool> {
-        let had: BTreeSet<_> = log::rows(&self.connection, done)?
-            .iter()
-            .map(|row| (row.entity(), row.id()))
-            .collect();
-        let made = |row: &Change| {
-            matches!(row, Change::Transaction(delta) if delta.before.is_none())
-                && !had.contains(&(row.entity(), row.id()))
-        };
-        Ok(log::rows(&self.connection, undone)?.iter().any(made))
     }
 
     /// Whether a change was made or undone since a version, all told: one that was made and undone
@@ -771,6 +749,47 @@ impl Store {
         self.kept = Kept::default();
         Ok(applied)
     }
+}
+
+/// The version at which a change last did what it does, of those at which it was made, undone and redone.
+/// Putting it back after a balancing change only took the balance out again.
+fn did_at(sql: &Connection, mut versions: Vec<u64>, applied: bool) -> Result<Option<u64>> {
+    if !applied {
+        versions.pop();
+    }
+    while let &[.., done, undone, _] = versions.as_slice()
+        && balances(sql, undone, done)?
+    {
+        versions.truncate(versions.len() - 2);
+    }
+    Ok(versions.last().copied())
+}
+
+/// Whether an undo is a balancing change: it made transactions that the change had not.
+fn balances(sql: &Connection, undone: u64, done: u64) -> Result<bool> {
+    let had: BTreeSet<_> = log::rows(sql, done)?
+        .iter()
+        .map(|row| (row.entity(), row.id()))
+        .collect();
+    let made = |row: &Change| {
+        matches!(row, Change::Transaction(delta) if delta.before.is_none())
+            && !had.contains(&(row.entity(), row.id()))
+    };
+    Ok(log::rows(sql, undone)?.iter().any(made))
+}
+
+/// What a change did before it was undone or redone at a version: the same as [`Store::did`] said then.
+pub(crate) fn did_before(sql: &Connection, change: Id, version: u64) -> Result<Vec<Change>> {
+    let mut versions = log::versions(sql, change)?;
+    versions.retain(|one| *one < version);
+    let Some(last) = versions.last().copied() else {
+        return Ok(Vec::new());
+    };
+    let did = match log::stood_at(sql, change, last)? {
+        true => did_at(sql, versions, true)?,
+        false => Some(last),
+    };
+    log::rows(sql, did.unwrap_or(last))
 }
 
 fn sides<T>(delta: &Delta<T>) -> impl Iterator<Item = &T> {

@@ -9,6 +9,7 @@
 use kanz_core::Id;
 
 pub mod admin;
+mod apart;
 mod backups;
 mod clock;
 mod commands;
@@ -40,6 +41,7 @@ pub mod sync;
 mod token;
 mod transactions;
 
+pub use apart::TheInputs;
 pub use backups::{Restored, backups_in, restore};
 pub use clock::{Clock, Now};
 pub use commands::{

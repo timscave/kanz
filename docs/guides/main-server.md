@@ -8,8 +8,8 @@ You need two Linux computers:
 - **The main server**: the one that is always on. It may have no screen.
 - **The first computer**: the one that has your budget now.
 
-Two parts of this are not in Kanz yet. They are marked **Not there yet**. Until they are, you change
-your budget on the main server, and look at it on both.
+In the end you change the budget on any of them, also while the main server is off. This guide also has what to do
+[when a backup is restored](#afterwards) and [when the main server is lost](#when-the-main-server-is-lost).
 
 Type what is in the grey boxes in a terminal, without the `$`. Under each one is what you should see.
 The dates, numbers and paths are different for you.
@@ -45,7 +45,7 @@ The dates, numbers and paths are different for you.
 ## 1. Bring the budget to the main server
 
 Do steps 1 to 4 one after the other. What you change on the first computer after the backup is not on
-the main server.
+the main server by itself: Kanz asks you about each of those changes in step 4.
 
 **On the first computer:** close the Kanz window. Then make a backup:
 
@@ -211,15 +211,26 @@ copy comes back by itself, so there is nothing to do.
 **The copy follows while Kanz runs on that computer.** That is while its window is open, or all day with
 `kanz service install`.
 
-**It says that the budget here has changes that the main server does not have:** something was changed
-on the first computer after the backup. To follow the main server without those changes, type this. The
-budget that was here is kept in `backups/`, and the answer says where. When changes still wait to be sent, it
-says how many. They are not sent then, and stay in [the list of conflicts](#when-both-changed-the-same-thing),
-so that you can make them again:
+**It says that changes that only this computer had are under Conflicts:** they were made on the first computer after
+the backup. The main server does not have them, and they are in no budget now. Nothing is lost:
 
 ```
-$ kanz connect laptop.kanz --replace
+$ kanz connect laptop.kanz
+Connected to the main server at http://100.64.0.10:4765. This computer has a copy of its budget. 2 changes that only this computer had are under Conflicts.
+Kept  /home/you/.local/share/kanz/backups/replaced-2026-12-15-1797325920.db
+Up to date
+Main server  http://100.64.0.10:4765
+Last synced  today at 09:12
+Conflicts    2
 ```
+
+Choose about each in [the list](#when-both-changed-the-same-thing): `mine` makes the change in the budget that both
+have, and `theirs` leaves it out. `Kept` is the budget as it was on this computer. A change that needs another one of
+them, such as an amount for a category that is new, is listed under that one and is not counted by itself.
+
+**It says that this computer has another budget:** that one is not the budget of the main server. The message says what
+is in it. To have the one of the main server in its place, type the same with `--replace`. The other one is kept in
+`backups/`.
 
 **To stop following,** type `kanz disconnect`. That computer then has a budget of its own again.
 
@@ -311,24 +322,11 @@ To keep theirs: kanz conflicts settle 12 --keep theirs
 - Sometimes mine cannot be kept, and the app and the list say why. When a transaction was deleted on the main
   server, for example, restore it first. Then the choice is there again.
 - An assistant that is connected to Kanz can list and settle them too. Tell it which one to keep.
-- **After a backup is restored on the main server,** what still waited on this computer cannot be sent any
-  more. It is in this list, so that you see what it was and can make it again.
-
-### Not there yet: changes you made too late
-
-> This part comes with [#126](https://github.com/timscave/kanz/issues/126).
-
-What you changed on the first computer after the backup comes up in the list of conflicts:
-
-```
-$ kanz conflicts list
-```
-
-For each one you choose: `mine` makes the change on the main server too, and `theirs` leaves it out.
-
-```
-$ kanz conflicts settle 12 --keep mine
-```
+- **`The budget does not have this change.`** Only this computer has it: it was made here before this computer
+  followed the main server, or a backup took it away there. It says the same when the main server was lost before
+  it had the change. Mine makes it again, and theirs goes on without it.
+- **`It cannot be kept.`** What the change was about cannot be found any more. The list says what it was, so make it
+  again yourself if you still want it. Then keep theirs to take it off the list.
 
 ## Afterwards
 
@@ -363,37 +361,35 @@ $ kanz sync status
 there is sent.
 
 **It says `The main server has changed`:** that computer has changes that the backup does not have, and it follows
-no more. Have it follow again like this:
+no more. What you change there meanwhile waits. Have it follow again like this:
 
-1. **There,** look at the newest changes, and note the ones you want to have again:
-
-   ```
-   $ kanz log --limit 50
-   ```
-
-2. **On the main server,** make a new file, and bring it over as in step 4:
+1. **On the main server,** make a new file, and bring it over as in step 4:
 
    ```
    $ kanz devices add laptop --to laptop.kanz
    ```
 
-3. **On the other computer,** connect with it. In the app it is Settings, "Where the budget lives", Connect again.
+2. **On the other computer,** connect with it. In the app it is Settings, "Where the budget lives", Connect again.
 
    ```
-   $ kanz connect laptop.kanz --replace
-   Connected to the main server at http://100.64.0.10:4765. This computer has a copy of its budget.
+   $ kanz connect laptop.kanz
+   Connected to the main server at http://100.64.0.10:4765. This computer has a copy of its budget. 3 changes that only this computer had are under Conflicts.
    Kept  /home/you/.local/share/kanz/backups/replaced-2026-12-15-1797325980.db
    Up to date
    Main server  http://100.64.0.10:4765
    Last synced  today at 09:13
+   Conflicts    3
    ```
 
-4. Delete the file on both computers, and make the changes that you noted again. Once is enough, on any of them.
+3. Delete the file on both computers, and look at [the list](#when-both-changed-the-same-thing).
 
-**What only that computer had is not sent to the main server.** The budget with it is kept, and `Kept` says where.
-Changes that still waited are not in that file: they are set aside, and `Conflicts` counts them. `kanz conflicts
-list` shows them. They cannot be sent any more, so make those again that you still want, and take each off
-[the list](#when-both-changed-the-same-thing) with its number, as in `kanz conflicts settle 12 --keep theirs`.
+**What the backup took away comes back only when you say so.** Each change after the backup is in that list, also one
+that was made on the main server or on a third computer. Keep mine for those that you want to have again. If you
+restored the backup because of one of them, keep theirs for that one. When two of your computers have the same change
+in their lists, choose on one of them: once it is kept, it leaves the list of the other.
+
+**What still waited is sent by itself,** as long as it has nothing to do with what the backup took away. The rest is
+in the list with the change that it needs, and goes with that one.
 
 A copy of `kanz.db` alone that you make by hand while Kanz runs is no backup: `kanz backups make` makes one.
 
@@ -436,8 +432,8 @@ The budget from right before is in /home/you/.local/share/kanz/backups/kanz-2026
 - **The address:** do [step 2](#2-have-it-run-by-itself) and [step 3](#3-give-it-an-address-on-your-network)
   of this guide on this computer.
 - **Your other computers:** do [step 4](#4-let-the-first-computer-in) for each. Their old files do not work any
-  more. What waits on them is sent to the new main server. One that had more of the budget than the new main
-  server asks you first, and what waits there stays in its list of conflicts for you to make again.
+  more. What waits on them is sent to the new main server. What one had more of the budget than the new main
+  server comes into its [list of conflicts](#when-both-changed-the-same-thing).
 
 **Promote only one of them.** Two computers that are both the main server go apart: what you change on one is not
 on the other. Kanz does not always notice that there are two.
@@ -449,18 +445,31 @@ on the other. Kanz does not always notice that there are two.
 | `A server has, process …, the budget` | Close the app or stop the service, as above |
 | `The budget is not on this computer, so it cannot be the main server.` | Take another copy. If there is none, restore a backup as in [step 1](#1-bring-the-budget-to-the-main-server) |
 
-**The old main server comes back.** The new one tells it as soon as it reaches it, and looks for it every five
-minutes. The old one then shows its budget and changes nothing any more. Do not change anything on it before
-that: no other computer gets it. When you connect that computer later and it has changes of its own, its whole
-budget is replaced by the one of the new main server. Kanz asks you first, and what you changed only there is then
-in the file that it keeps in `backups/`. To go on using that computer, connect it to the new main server like the
-others. To have it as the main server once more, connect it first, let it get everything, and then run `kanz
-promote` on it.
+**The old main server comes back.** Perhaps it was repaired. The new one tells it as soon as it reaches it, and looks
+for it every five minutes. The old one then shows its budget and changes nothing any more:
+
+```
+$ kanz sync status
+This computer is not the main server any more
+You can look at the budget here, and change nothing. Make a file with `kanz devices add` on the new main server, and connect with it. This computer becomes a copy then, and what only it has comes up under Conflicts.
+```
+
+Connect it to the new main server like the others, with [step 4](#4-let-the-first-computer-in):
+
+1. **On the new main server:** `kanz devices add old-server --to old-server.kanz`, and bring the file over.
+2. **On the old one:** `kanz connect old-server.kanz`. It is a copy from then on. Its budget from before is kept in
+   `backups/`.
+3. What was changed on it and never reached another computer is in its list. Look with `kanz conflicts list`, and keep
+   mine or theirs for each. What another computer had sent to it before it was lost is in the budget once, and nobody
+   asks about that.
+
+To have it as the main server once more, connect it first, let it get everything, and then run `kanz promote` on it.
 
 **It says that another computer is a main server of this budget too.** Look at both, and choose the one that
 stays. To keep the one that says so, close Kanz there and run `kanz promote --yes` once more: the other one stops
-then. To keep the other one, make a file there with `kanz devices add`, and connect this one with it. The budget
-of the one that you connect is replaced, and kept in its `backups/`.
+then. To keep the other one, make a file there with `kanz devices add`, and connect this one with it. The one
+that you connect becomes a copy. What only that one had comes into its list of conflicts, and its budget from before
+is kept in its `backups/`.
 
 **It says that the old main server cannot be told.** That computer answers, and does not take this one any more,
 such as after `kanz devices revoke` there. It may go on as a main server. Make a file on the new main server and

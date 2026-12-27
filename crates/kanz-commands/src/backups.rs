@@ -13,7 +13,7 @@ use kanz_store::{
 
 use crate::admin::{Backup, Backups};
 use crate::commands::held;
-use crate::{Commands, Now, Who, problem};
+use crate::{Commands, Now, TheInputs, Who, problem};
 
 const KEPT: usize = 30;
 
@@ -246,7 +246,8 @@ pub fn restore(path: &Path, backup: &Path, now: Now) -> Result<Restored, Problem
     let by = Replacement {
         identity: &identity,
         replaced,
-        same_history: false,
+        apart: Some(&TheInputs),
+        here: None,
         follows: None,
         queue: None,
         at: now.at,

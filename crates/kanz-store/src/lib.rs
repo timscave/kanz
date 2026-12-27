@@ -16,6 +16,7 @@ use schema::Opening;
 use step::step_in_the_commit;
 use together::Together;
 
+mod apart;
 mod check;
 mod conflicts;
 mod connections;
@@ -40,6 +41,7 @@ mod touches;
 mod undo;
 mod whole;
 
+pub use apart::{AsQueued, Inputs, Of, OnlyHere, Renumbered};
 pub use check::Report;
 pub use conflicts::{MadeOn, Uses};
 pub use connections::{
@@ -289,16 +291,25 @@ impl Store {
 
     /// Leaves the file alone, with nothing beside it, and closes it.
     pub fn close(mut self) -> Result<()> {
-        if self.leave(&since_1970())?.is_some() {
-            return Ok(());
+        for _ in 0..3 {
+            if self.leave(&since_1970())?.is_some() {
+                return Ok(());
+            }
+            // Its place says after this whether the file is still the one that was closed.
+            let place = Arc::clone(&self.place);
+            if let Some(closed) = place.puts_in(|| self.closes(), Result::is_ok) {
+                return closed;
+            }
         }
+        Err(place::still_in_use())
+    }
+
+    fn closes(&mut self) -> Result<()> {
         let is_the_budget = self
             .path
             .file_name()
             .is_some_and(|name| name == BUDGET_FILE);
         Place::watches_no_more(&mut self.connection)?;
-        // What is written from here on is no surprise.
-        self.has_let_go();
         step_in_the_commit(
             &mut self.connection,
             is_the_budget.then_some("in the middle of closing the budget"),

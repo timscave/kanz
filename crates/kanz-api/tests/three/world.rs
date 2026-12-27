@@ -20,7 +20,7 @@ use crate::inputs::{Inputs, Seen};
 use crate::judge::{Ended, Why, shown_by, version_of};
 use crate::ledger::{Asked, Back, Failure, Final, Gone, Ledger, Look, Sent, Told, days, named};
 use crate::machine::{Answer, Knows, Machine, has};
-use crate::net::{MADE_UP, NAMES, Net, address, damage, folder, write_effect};
+use crate::net::{MADE_UP, NAMES, Net, address, damage, folder, mend};
 use crate::runs::How;
 use crate::settles::Settlers;
 use crate::shown::{Lacks, lacks_nothing};
@@ -459,13 +459,16 @@ impl World {
         let Some(budget) = before.knows.budget.clone() else {
             return;
         };
+        // At the moment when it was replaced, which is before anybody hears of it.
+        let had = self.net.went(who);
         // One change can be asked for in two budgets, with one key.
         let keys = match after.budget.as_ref() == Some(&budget) {
+            // What the machine makes when it starts was not in the backup. One that the backup took away and that is
+            // made again there is what nobody may miss.
+            true if before.by == By::Backup && had.at.is_some() => had.there.clone(),
             true => machine.keys(),
             false => BTreeSet::new(),
         };
-        // At the moment when it was replaced, which is before anybody hears of it.
-        let had = self.net.went(who);
         let at = had.at.unwrap_or_else(|| self.tick());
         if after.budget.as_ref() != Some(&budget) {
             self.left.push((who, budget.clone(), at));
@@ -497,7 +500,7 @@ impl World {
         // What waits stays when a machine gets the same budget again. It goes with a budget that somebody
         // left, and with a computer that is gone.
         let is_left = after.budget.as_ref() != Some(&budget) || after.name != before.knows.name;
-        if before.by == By::Joining {
+        if before.by == By::Joining && is_left {
             // Nobody said that anything may go. But the file of the budget was lost, and what is over goes with that
             // one: its main server has it. What waits does not (R44).
             let over = before
@@ -531,7 +534,7 @@ impl World {
             let lost = lost.map(|key| gone(key, is_restored));
             self.ledger.is_gone(lost);
         }
-        if before.by == By::Choice {
+        if before.by != By::Backup {
             // So may what came while it joined: it is in the files that are kept.
             // What a copy had is on its main server.
             let made = had.made.into_iter().filter(|_| !had.is_copy);
@@ -569,6 +572,7 @@ impl World {
     }
 
     fn notes_the_histories(&mut self) {
+        self.notes_the_counts();
         for knows in self.machines.iter().filter_map(Machine::knows) {
             if let Some(budget) = knows.budget {
                 self.histories.insert(knows.history, budget);
@@ -581,6 +585,7 @@ impl World {
         if let Some(answer) = answer.as_ref().filter(|answer| answer.status == 200) {
             if let Some(since) = one.since {
                 self.joined.push((one.on, since, answer.at));
+                self.ledger.joined.push((one.on, answer.at));
             }
             let lists = self.machines[one.on].lists();
             let new = lists.difference(&one.lists);
@@ -765,6 +770,7 @@ impl World {
                 is_spoilt,
             } => self.restores(who, which, is_spoilt).await,
             Step::NewMain { from } => self.has_a_new_main(from).await,
+            Step::Promote { on, goes_back } => self.is_promoted(on, goes_back).await,
             Step::Revoke { on } => self.revokes(on).await,
             Step::Clock { who, days } => {
                 self.machines[who].is_wrong_by(days);
@@ -1264,7 +1270,7 @@ impl World {
     fn mends(&mut self, who: usize) {
         if let Some((version, effect)) = self.net.is_mended() {
             let sql = Connection::open(self.machines[who].path()).unwrap();
-            write_effect(&sql, version, &effect);
+            mend(&sql, version, &effect);
         }
     }
 
@@ -1292,6 +1298,11 @@ impl World {
             return;
         };
         self.machines[who].stop().await;
+        self.goes_back_to(who, backup, is_spoilt).await;
+    }
+
+    /// The same on a machine that is off.
+    async fn goes_back_to(&mut self, who: usize, backup: PathBuf, is_spoilt: bool) {
         self.is_about_to(who, By::Backup);
         let knows = self.machines[who].knows().unwrap();
         // It is refused then, and the budget has to be there still.
@@ -1303,6 +1314,40 @@ impl World {
         }
         self.restoring[who] = Some(backup);
         self.starts(who).await;
+    }
+
+    /// A person makes a copy the main server, while the one before is there or lost. One that is a main server
+    /// already stays what it is.
+    async fn is_promoted(&mut self, on: usize, goes_back: bool) {
+        self.joins_no_more(on).await;
+        let is_one = |knows: &Knows| !knows.is_copy() && knows.seen <= knows.replaced;
+        let knows = self.machines[on].knows();
+        if !self.machines[on].runs() || knows.as_ref().is_none_or(is_one) {
+            return;
+        }
+        self.machines[on].stop().await;
+        // What is in its way is taken away first.
+        self.block(on, None);
+        let told = self.machines[on].takes_over(goes_back);
+        self.net
+            .note(format!("{} is promoted: {told:?}", NAMES[on]));
+        if told.is_ok() {
+            self.net.is_done("a copy is promoted");
+        }
+        // One of the budget that the copy had before it joined is no way back.
+        let is_of_this_one = |backup: &PathBuf| {
+            let identity = "SELECT identity FROM budget";
+            let read = |sql: Connection| sql.query_row(identity, [], |row| row.get(0)).ok();
+            let of: Option<String> = open_reader(backup).ok().and_then(read);
+            of.is_some() && of == knows.as_ref().and_then(|knows| knows.budget.clone())
+        };
+        let last = self.machines[on].backups().into_iter().find(is_of_this_one);
+        let last = last.filter(|_| goes_back);
+        if let Some(backup) = last.and_then(|last| self.brings(&last)) {
+            self.goes_back_to(on, backup, false).await;
+            return;
+        }
+        self.starts(on).await;
     }
 
     async fn has_a_new_main(&mut self, from: Brought) {
@@ -1347,7 +1392,13 @@ const BLOCKED: &str = "
     CREATE TRIGGER blocked_queue BEFORE INSERT ON queue
     BEGIN SELECT RAISE(ABORT, 'the disk failed'); END;";
 
+/// The same, once a change is in `kanz.db` and its row is to say so.
+pub const BLOCKED_ENDS: &str = "
+    CREATE TRIGGER blocked_ends BEFORE UPDATE OF version ON queue WHEN new.version IS NOT NULL
+    BEGIN SELECT RAISE(ABORT, 'the disk failed'); END;";
+
 const UNBLOCKED: &str = "
+    DROP TRIGGER IF EXISTS blocked_ends;
     DROP TRIGGER IF EXISTS blocked_machine;
     DROP TRIGGER IF EXISTS blocked_queue;";
 
@@ -1415,7 +1466,11 @@ impl World {
         for on in 0..MACHINES {
             self.joins_no_more(on).await;
         }
+        self.notes_the_counts();
         self.counts_are_given()?;
+        // Whoever took the place of another one tells it, and that one stops. Before that nobody can see which of
+        // the two goes on.
+        sleep(Duration::from_secs(25)).await;
         let main = self.main_in_the_end().await;
         // Somebody looks at it. The interest of the months that a clock went on by comes with that, and nobody else
         // may have asked for anything since.
@@ -1434,6 +1489,7 @@ impl World {
                 self.has_it_all(on, main).await?;
             }
         }
+        self.notes_the_counts();
         self.counts_are_given()?;
         if let Some(failure) = self.net.is_wrong() {
             return Err(failure);
@@ -1494,6 +1550,15 @@ impl World {
         self.false_alarm.take().map_or(Ok(()), Err)
     }
 
+    /// A main server gives its budget a higher count when a person makes it that, and when it stays that beside
+    /// another one (R40).
+    fn notes_the_counts(&mut self) {
+        for (budget, count) in self.net.given() {
+            let given = self.counts.entry(budget).or_default();
+            *given = count.max(*given);
+        }
+    }
+
     /// R40 to R42: a machine knows of no count for its budget that nobody ever gave. A main server that
     /// hears of one stops for nothing.
     fn counts_are_given(&self) -> Result<(), Failure> {
@@ -1524,20 +1589,22 @@ impl World {
             let machine = &self.machines[*who];
             let knows = machine.knows()?;
             let is_it = knows.budget.as_ref() == Some(&self.budget) && !machine.stamps().is_empty();
-            // One that was told of a higher count makes no change any more.
+            // One that was told of a higher count makes no change any more. When the machine that told it is gone, no
+            // other one has a count that it would follow (#253), so that one is made the main server again.
             let is_current = knows.is_copy() || knows.seen <= knows.replaced;
-            is_it.then_some((is_current, knows.seen, !knows.is_copy(), MACHINES - who))
+            is_it.then_some((knows.seen, is_current, !knows.is_copy(), MACHINES - who))
         };
         let best = self.all().filter(|who| count(who).is_some());
         let Some(main) = best.max_by_key(count) else {
             self.has_a_new_main(Brought::Budget).await;
             return MAIN;
         };
-        let (is_current, _, is_a_main, _) = count(&main).unwrap();
+        let (_, is_current, is_a_main, _) = count(&main).unwrap();
         if !(is_current && is_a_main) {
             self.net.is_done("a machine is promoted");
             self.machines[main].stop().await;
-            self.machines[main].takes_over();
+            let told = self.machines[main].takes_over(false);
+            told.unwrap_or_else(|problem| panic!("{}: {problem}", NAMES[main]));
             self.starts(main).await;
         }
         self.net

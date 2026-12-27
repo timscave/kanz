@@ -76,9 +76,9 @@ fn a_main_server_with_another_history_needs_a_person() {
     assert_eq!(copy.sync()["synced"]["version"], before.len());
 
     let file = main.device_for(relay.address());
-    let (_, answer) = copy.connect_with(&file, false);
-    assert_eq!(answer["code"], "needs_choice", "{answer}");
-    assert_eq!(copy.connect_with(&file, true).0, 200);
+    let (status, answer) = copy.connect_with(&file, false);
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["sync"]["conflicts"], 1, "{answer}");
     copy.is_like(&main);
 }
 
@@ -113,10 +113,10 @@ fn an_older_file_of_the_history_before_needs_a_person() {
     until("it is replaced", || {
         copy.state() == "needs_attention replaced"
     });
-    let (status, asked) = copy.connect_with(&file, false);
-    assert_eq!((status, &asked["code"]), (409, &json!("needs_choice")));
-    let (status, answer) = copy.connect_with(&file, true);
+    let (status, answer) = copy.connect_with(&file, false);
     assert_eq!(status, 200, "{answer}");
+    // It is in the list from the first time.
+    assert_eq!(answer["sync"]["conflicts"], 1, "{answer}");
     assert_eq!(copy.sync_now()["state"], "connected");
     copy.is_like(&main);
     main.assign(1);

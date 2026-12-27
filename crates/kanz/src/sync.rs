@@ -19,8 +19,9 @@ pub(crate) fn commands() -> [Command; 4] {
             .long_about(
                 "Makes this computer a copy of the main server that wrote the file, with `kanz \
                  devices add`. The copy gets every change by itself for as long as `kanz serve` or the \
-                 service runs. A budget that is here already is only replaced with --replace, and is \
-                 kept in backups/",
+                 service runs. What only this computer has of the same budget comes into the list of \
+                 conflicts, for you to choose about. Another budget is only replaced with --replace. The \
+                 one that was here is kept in backups/",
             )
             .arg(
                 Arg::new("file")
@@ -33,7 +34,7 @@ pub(crate) fn commands() -> [Command; 4] {
                 Arg::new("replace")
                     .long("replace")
                     .action(ArgAction::SetTrue)
-                    .help("Put the budget of the main server in the place of the one here"),
+                    .help("Put the budget of the main server in the place of another one that is here"),
             ),
         Command::new("disconnect")
             .about("Stop following the main server. This computer goes on by itself")

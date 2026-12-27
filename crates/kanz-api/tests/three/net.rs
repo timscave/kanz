@@ -27,8 +27,8 @@ use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::broken::Without;
 use crate::judge::{
-    End, Ended, Had, Why, has_the_stamp, is_another_history, version_of, what_is_on,
-    without_numbers,
+    Came, End, Ended, Had, Why, has_the_stamp, of_another_history, rows_in, version_of, what_is_on,
+    what_is_replaced,
 };
 use crate::ledger::Failure;
 use crate::machine::{Answer, Knows};
@@ -288,8 +288,6 @@ struct Inner {
     /// The changes that a main server refused, as their copy was told, and nobody has to look at again.
     by_main: BTreeSet<String>,
     settled: BTreeSet<(String, Why)>,
-    /// Whether the budget that a machine is about to get has another history than the one it had.
-    takes_another: [bool; MACHINES],
     /// What a machine had when another budget was ready, and what it had when that one took the place.
     has: BTreeMap<usize, Had>,
     went: BTreeMap<usize, Had>,
@@ -313,6 +311,8 @@ struct Inner {
     /// Which copy heard which day at its main server, each time that one said hello, and when. No time goes
     /// by in a run while the days do, so a copy cannot know better.
     heard_days: Vec<(usize, u32, Date)>,
+    /// The highest count that a main server gave each budget.
+    given: BTreeMap<String, i64>,
     /// How often a step did what it says.
     done: BTreeMap<&'static str, u32>,
     /// The first answers.
@@ -603,7 +603,10 @@ impl Net {
         }
         // One that waits has a number when it is in the budget that is shown.
         let is_in_it = answer.body["queued"] != true || answer.body["change"].is_i64();
-        let made = answer.body["version"].as_u64().filter(|_| is_in_it);
+        // The version of a list says more than one of the budget.
+        let is_a_list = what.contains("/v1/sync/conflicts");
+        let made = answer.body["version"].as_u64();
+        let made = made.filter(|_| is_in_it && !is_a_list);
         if let Some(version) = looked.or(made) {
             let last = shown.versions.entry(which(version)).or_default();
             *last = version.max(*last);
@@ -732,6 +735,11 @@ impl Net {
 
     pub fn heard_days(&self) -> Vec<(usize, u32, Date)> {
         self.inner().heard_days.clone()
+    }
+
+    /// The highest count that a main server gave each budget so far (R40).
+    pub fn given(&self) -> BTreeMap<String, i64> {
+        self.inner().given.clone()
     }
 
     /// A step did what it says.
@@ -894,6 +902,14 @@ impl Net {
             inner.noted = noted;
             inner.known.retain(|(key, ..)| !anew.contains(key));
         }
+        if step == "the count is in queue.db"
+            && let Some(knows) = Knows::read(&life.folder.join("queue.db"))
+            && let Some(budget) = knows.budget
+        {
+            let mut inner = self.inner();
+            let given = inner.given.entry(budget).or_default();
+            *given = knows.replaced.max(*given);
+        }
         if step == "offline.db is copied" {
             life.makes_another.store(true, Ordering::Relaxed);
         }
@@ -933,32 +949,34 @@ impl Net {
         }
         if step == "kanz.new.db is ready" {
             // A restored backup is another history, whatever it has (R40).
-            let is_another = life.restores.load(Ordering::Relaxed)
-                || nobodys(|| is_another_history(&life.folder));
-            let has = nobodys(|| what_is_on(&life.folder));
+            let is_restored = life.restores.load(Ordering::Relaxed);
+            let has = nobodys(|| what_is_replaced(&life.folder, is_restored));
             let mut inner = self.inner();
-            inner.takes_another[life.who] = is_another;
+            if has.came != Came::Same {
+                inner.noted.is_replaced(&life.folder);
+            }
             inner.has.insert(life.who, has);
         }
         if step == "the replacement is decided" {
             let at = self.tick();
             let mut inner = self.inner();
             if let Some(mut had) = inner.has.remove(&life.who) {
+                let (new, wrong) = of_another_history(&life.folder, &had, &mut inner.known);
+                if let Some(what) = wrong {
+                    let failure = Failure::of("what is not made is not to be made", what);
+                    inner.wrong.get_or_insert(failure);
+                }
+                if had.came != Came::Same {
+                    inner.noted.has_another_history(&life.folder);
+                    // A row that is written by this is of nobody who made a change just now.
+                    for (key, id) in rows_in(&life.folder) {
+                        inner.rows.insert((life.who, key, id));
+                    }
+                }
+                inner.settled.extend(new);
                 had.at = Some(at);
                 inner.went.insert(life.who, had);
             }
-            let without = without_numbers(&life.folder, &mut inner.known);
-            let is_right = inner.takes_another[life.who];
-            if let Some(key) = without.first().filter(|_| !is_right) {
-                let what =
-                    format!("{key} lost its numbers, and the budget that came has all of it");
-                inner
-                    .wrong
-                    .get_or_insert(Failure::of("what is not made is not to be made", what));
-            }
-            inner.noted.was_aside.extend(without.iter().cloned());
-            let settled = without.into_iter().map(|key| (key, Why::Unreadable));
-            inner.settled.extend(settled);
         }
         if step == "the change of a device is saved" && self.inner().damages == Some(life.who) {
             self.note(format!("{} cannot read what it saved", NAMES[life.who]));
@@ -1097,13 +1115,15 @@ impl Net {
 
 /// The effect of the last change that has one cannot be read any more. Gives the version, and what was
 /// there.
+const SPOILT: &str = "{\"month";
+
 pub fn damage(path: &Path) -> (i64, String) {
     let sql = rusqlite::Connection::open(path).unwrap();
     let last = "SELECT version, effect FROM applications WHERE effect IS NOT NULL
          ORDER BY version DESC LIMIT 1";
     let last = sql.query_row(last, [], |row| Ok((row.get(0)?, row.get(1)?)));
     let last: (i64, String) = last.unwrap();
-    write_effect(&sql, last.0, "{\"month");
+    write_effect(&sql, last.0, SPOILT);
     last
 }
 
@@ -1111,6 +1131,16 @@ pub fn write_effect(sql: &rusqlite::Connection, version: i64, effect: &str) {
     let update = "UPDATE applications SET effect = ?1 WHERE version = ?2";
     let all = sql.execute(update, rusqlite::params![effect, version]);
     assert_eq!(all.unwrap(), 1);
+}
+
+/// Puts back what was there. The machine may have the budget of another one by now, where the version is something
+/// else and nothing is wrong with it.
+pub fn mend(sql: &rusqlite::Connection, version: i64, effect: &str) {
+    let is_it = "SELECT effect = ?2 FROM applications WHERE version = ?1";
+    let is_it = sql.query_row(is_it, rusqlite::params![version, SPOILT], |row| row.get(0));
+    if is_it.unwrap_or(false) {
+        write_effect(sql, version, effect);
+    }
 }
 
 /// The steps are known by their own text.
@@ -1603,6 +1633,11 @@ impl Around for Computer {
             as_one(&life, work);
         });
         self.life.tasks.lock().unwrap().push(works);
+    }
+
+    /// More often than outside of a test, so that a run comes to it.
+    fn tells_every(&self) -> Duration {
+        Duration::from_secs(10)
     }
 
     fn moved(&self, from: Option<State>, by: Event, to: Option<State>) {

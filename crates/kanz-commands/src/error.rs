@@ -88,6 +88,27 @@ pub fn problem(error: StoreError) -> Problem {
             "What the budget file has of the connected apps cannot be read. Going on would lose them.",
         )
         .next("Nothing was changed. Try again."),
+        StoreError::NotTheSame => Problem::new(
+            Code::NoBudget,
+            "Another file came to the place of kanz.db while the budget here was about to be replaced. \
+             Nothing was taken from that file, and nothing was replaced.",
+        )
+        .next(
+            "Look at which budget is here now, then try again. What was here before may be in the \
+             backups folder.",
+        ),
+        StoreError::HistoryUnread(error) => Problem::new(
+            Code::Internal,
+            format!(
+                "The History on this computer cannot be read, and it may have changes that no other computer \
+                 has. So nothing was replaced: {error}."
+            ),
+        )
+        .next(
+            "Stop Kanz. Move `kanz.db`, and each file beside it whose name begins with `kanz.db`, out of \
+             the data folder, and keep them. Then start Kanz and connect again. What only this computer had \
+             does not come into the list of conflicts then. It is only in the file that you moved.",
+        ),
         StoreError::Decided(error) => Problem::new(
             Code::Internal,
             format!(

@@ -17,6 +17,7 @@ import { Connect } from "./Connect";
 import { Disconnect } from "./Disconnect";
 import { MainServer, type Open } from "./MainServer";
 import { Section, Setting } from "./Section";
+import { Updates } from "./Updates";
 
 export function General() {
   const settings = useSettings();
@@ -83,11 +84,11 @@ export function General() {
             </a>
           </Setting>
           <Setting
-            name="Check the books"
+            name="Books"
             tone={checked && !checked.fine ? "need" : undefined}
             words={status && (checked?.text ?? "Not checked yet")}
           >
-            <Button onClick={() => admin("check_books", {})}>Check now</Button>
+            <Button onClick={() => admin("check_books", {})}>Check the books</Button>
           </Setting>
           <Setting
             name="Backups"
@@ -102,6 +103,7 @@ export function General() {
             )}
           </Setting>
         </ul>
+        <Updates />
       </div>
     </Section>
   );

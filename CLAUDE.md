@@ -31,7 +31,7 @@ first change.**
   checked before it commits.
 - **Parity:** one definition of an operation makes its route, its MCP tool and its command.
 - **Fast is tested.** The time budgets in `docs/plan.md` are held by tests in CI.
-- **Offline:** nothing at run time needs the network.
+- **Offline:** nothing at run time needs the network. Only the updater of the app goes there.
 
 ## Commands
 
@@ -59,6 +59,8 @@ first change.**
 | `npm run smoke --prefix desktop` | Opens the app without a screen and checks it; `-- --fake` uses stand-ins for the server and the page |
 | `npm run package --prefix desktop` | Builds the AppImage and the .deb in `desktop/out/` |
 | `desktop/scripts/package-smoke.sh` | Opens both packages on a clean Ubuntu with no network (needs docker) |
+| `desktop/scripts/update-smoke.sh` | Has both packages update themselves, on a clean Ubuntu with no network (needs docker and `/dev/fuse`) |
+| `node desktop/scripts/manifest.mjs X.Y.Z <folder>` | Writes `latest-linux.yml`, which the updater reads, beside the packages of a release |
 | `desktop/scripts/icon.sh` | Draws the icon's PNGs from `docs/design/logo.svg` (needs `rsvg-convert`) |
 | `cargo run -p kanz -- --data-dir /tmp/kanz seed` | The sample budget; then `KANZ_TODAY=2026-12-15 cargo run -p kanz -- --data-dir /tmp/kanz serve`, or any command |
 | `KANZ_WRITE=1 cargo test -p kanz-commands --test parity` and `-p kanz-api --test api` | Write `docs/parity.json` and `docs/openapi.json` again after changing an operation |

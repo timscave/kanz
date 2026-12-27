@@ -13,6 +13,7 @@ those come from `kanz-core` (D13), as an `Amount` with its text already written.
 | `src/parts/` | the parts every screen shares |
 | `src/screens/<name>/` | one folder a screen |
 | `src/store/` | the budget in the page: reads, writes and previews. A screen imports `src/store` alone |
+| `src/updates/` | [the updates of the app](updates.md): what the page asks of the window, and the button |
 | `src/api/generated.ts` | the types and addresses of the operations, made from `docs/openapi.json` |
 | `src/styles/` | the tokens, the font, the base styles |
 | `src/mock/`, `src/gallery/` | the mock mode and the gallery, left out of a build for use |

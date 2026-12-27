@@ -3,7 +3,7 @@
   "productName": "Kanz",
   "desktopName": "kanz-desktop.desktop",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "The Electron shell of Kanz",
   "homepage": "https://github.com/timscave/kanz",
   "author": "timscave",
@@ -24,11 +24,15 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
     "@types/node": "^26.6.12",
+    "builder-util-runtime": "9.7.1",
     "electron": "45.8.2",
     "electron-builder": "26.18.1",
     "fast-check": "^4.11.0",
     "playwright-core": "^1.66.1",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

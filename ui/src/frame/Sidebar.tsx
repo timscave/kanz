@@ -12,6 +12,7 @@ import { Link } from "react-router";
 import { classes } from "../parts/classes";
 import { Icon, type IconName } from "../parts/Icon";
 import { Mark } from "../parts/Mark";
+import { UpdateButton } from "../updates/UpdateButton";
 import { accountAt, isAt, SCREENS, settingsAt } from "./addresses";
 import { useFrame } from "./FrameData";
 import { useKeys } from "./keys";
@@ -117,7 +118,10 @@ export function Sidebar({ path }: { readonly path: string }) {
       </nav>
       <nav aria-label="Settings" className="settings-place">
         <SyncStatus sync={sync} conflicts={conflicts} path={path} onGo={close} />
-        <Place at={settingsAt()} icon="settings" path={path} name="Settings" onGo={close} />
+        <div className="settings-line">
+          <Place at={settingsAt()} icon="settings" path={path} name="Settings" onGo={close} />
+          <UpdateButton />
+        </div>
       </nav>
     </div>
   );

@@ -40,8 +40,14 @@ test("a format changes every figure at once", async () => {
 test("the books are checked, everything can be taken out, and a refusal is told", async () => {
   const { user } = await open();
   await screen.findByText("Checked today at 09:00, everything adds up");
-  await user.click(button("Check now"));
-  await screen.findByText("Checked today at 09:30, everything adds up");
+  // In its line, and in the notice each time, also when the line stays as it was.
+  for (const _ of [1, 2]) {
+    await user.click(button("Check the books"));
+    expect(await screen.findAllByText("Checked today at 09:30, everything adds up")).toHaveLength(
+      2,
+    );
+    await user.click(button("Dismiss"));
+  }
   expect(screen.getByRole("link", { name: "JSON" }).getAttribute("href")).toBe(
     "/v1/admin/export?format=json",
   );

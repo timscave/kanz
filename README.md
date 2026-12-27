@@ -13,7 +13,8 @@ job, categories roll over, and goals and loans are part of the budget.
 - **Everything works from the keyboard.** Ctrl K finds any screen, category, account or action.
 
 There is no account to make and nothing to sign in to. The budget is a file on your computer, and the
-app works without the internet.
+app works without the internet. It goes there for one thing, to ask GitHub whether there is a newer
+version, and Settings turns that off.
 
 | Budget | Goals |
 |---|---|
@@ -39,8 +40,8 @@ chmod +x Kanz-*-x86_64.AppImage
 
 `SHA256SUMS`, on the same page, is there to check a download with.
 
-There are no updates from inside the app yet: install the next version over this one, and the budget
-stays.
+From then on the app updates itself. When there is a newer version, a round button beside Settings downloads
+it, and a second click restarts into it. The budget stays.
 
 ## Your budget
 

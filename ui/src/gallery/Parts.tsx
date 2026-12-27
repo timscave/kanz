@@ -33,6 +33,8 @@ import { GoalTrack, Track, TrackWords } from "../parts/Track";
 import { HUES } from "../parts/types";
 import { Words } from "../parts/Words";
 import type { SyncView } from "../store";
+import { type UpdateState, UpdatesContext, type UpdatesShell } from "../updates/shell";
+import { UpdateButton } from "../updates/UpdateButton";
 import { amount, categories, stripParts, totals, transactions } from "./sample";
 import { SearchScene } from "./scenes/SearchScene";
 import "./Parts.css";
@@ -48,6 +50,39 @@ const OPTIONS = categories.map(({ name, colour, available }) => ({
   colour,
   words: available.text,
 }));
+
+const RELEASE = {
+  version: "0.5.0",
+  notes:
+    "- **One button updates Kanz.** It is beside Settings.\n- `kanz status` says which version runs.",
+  publishedAt: "2026-12-15T09:00:00Z",
+  size: 118_000_000,
+  page: "https://github.com/timscave/kanz/releases/tag/v0.5.0",
+};
+const UPDATES: readonly UpdateState[] = [
+  { kind: "available", ...RELEASE },
+  { kind: "downloading", ...RELEASE, percent: 41, transferred: 48_000_000, total: 118_000_000 },
+  { kind: "ready", ...RELEASE },
+  { kind: "installing", ...RELEASE },
+  { kind: "error", ...RELEASE, stage: "download", message: "The download failed: No network" },
+];
+
+/** The desktop window, in one state for good. */
+function standIn(state: UpdateState): UpdatesShell {
+  const settings = { enabled: true, forcedOff: false };
+  return {
+    read: async () => ({ version: "0.4.0", settings }),
+    onState: (listener) => {
+      listener(state);
+      return () => {};
+    },
+    check: async () => ({ ok: true, state }),
+    download: async () => {},
+    retry: async () => {},
+    restart: async () => ({ ok: false, message: "Update cancelled" }),
+    setEnabled: async () => settings,
+  };
+}
 
 function Section({ name, children }: { readonly name: string; readonly children: ReactNode }) {
   return (
@@ -277,6 +312,13 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
       <Section name="Following a main server">
         {Object.entries(SYNCS).map(([name, view]) => (
           <SyncLines key={name} view={view} />
+        ))}
+      </Section>
+      <Section name="An update of the app">
+        {UPDATES.map((state) => (
+          <UpdatesContext key={state.kind} value={standIn(state)}>
+            <UpdateButton />
+          </UpdatesContext>
         ))}
       </Section>
       <Section name="Colours of groups">

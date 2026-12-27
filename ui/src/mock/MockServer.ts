@@ -1,16 +1,17 @@
 import {
-  type Admin,
   type ChangeDetail,
   type ChangeList,
   type ChangeView,
   type Found,
   type LaterChange,
   ROUTES,
+  type Syncs,
   type WriteResult,
 } from "../api/generated";
 import type { Rules } from "../store/rules";
-import type { Follower, Input, Operation, Reply, Server } from "../store/server";
-import { Owner } from "./Owner";
+import type { Follower, Input, Loaded, Operation, Reply, Server } from "../store/server";
+import { Follows } from "./Follows";
+import { type OfTheFile, Owner } from "./Owner";
 
 /** A read of the file as `crates/kanz-wasm/tests/recorded.rs` recorded it. */
 export interface RecordedRead {
@@ -25,8 +26,10 @@ export interface Sample {
   readonly changes: readonly object[];
 }
 
-const isAdmin = (name: Operation): name is keyof Admin =>
-  ROUTES[name].path.startsWith("/v1/admin/");
+const isAdmin = (name: Operation): name is OfTheFile => ROUTES[name].path.startsWith("/v1/admin/");
+
+const isSync = (name: Operation): name is keyof Syncs =>
+  /^\/v1\/sync(\/|$)/.test(ROUTES[name].path);
 
 const LISTS: Readonly<Record<string, string>> = {
   find_transactions: "transactions",
@@ -47,12 +50,26 @@ function asked(name: string, input: Input): string {
 /**
  * In place of `kanz serve`: the sample budget in memory. Writes are planned and applied by the same
  * rules, and nothing is kept. The reads that need the file have the answers that were recorded, so
- * they do not change with a write. Only what is undone and redone shows in the changes.
+ * they do not change with a write. Only what is undone and redone shows in the changes, and what is
+ * queued: on a copy the last changes are.
  */
 export class MockServer implements Server {
   readonly #rules: Rules;
   readonly #recorded: ReadonlyMap<string, unknown>;
   readonly #owner = new Owner();
+  /** How it follows a main server. Alone at first: a test or `?sync=` says otherwise. */
+  readonly follows = new Follows(
+    () => this.#tellSync(),
+    (name, input) => this.#write(name, input),
+  );
+  /** In place of the dialog of the desktop window. Taken away, the page is in a browser. */
+  chooseFile: Server["chooseFile"] = async () => "/media/usb/laptop.kanz";
+  /**
+   * How many of the last changes are queued. All of them are until the queue is empty, as on a copy,
+   * which goes back to the file of the confirmed budget only then.
+   */
+  #queued = 0;
+  #file = 1;
   /** The changes of History that were undone or redone since. */
   readonly #undone = new Map<number, boolean>();
   readonly #followers = new Set<{ after: number; readonly follower: Follower }>();
@@ -63,22 +80,48 @@ export class MockServer implements Server {
     rules.must({ stand_in: { open: sample } });
   }
 
-  readonly snapshot = async (): Promise<Uint8Array> =>
-    new TextEncoder().encode(JSON.stringify(this.#rules.must({ stand_in: "start" })));
+  get #opened() {
+    return `sample-${this.#file}`;
+  }
 
-  readonly follow = (after: number, follower: Follower): (() => void) => {
+  readonly snapshot = async (): Promise<Loaded> => ({
+    opened: this.#opened,
+    start: new TextEncoder().encode(JSON.stringify(this.#rules.must({ stand_in: "start" }))),
+  });
+
+  readonly follow = (after: number, _: string, follower: Follower): (() => void) => {
     const one = { after, follower };
     this.#followers.add(one);
     queueMicrotask(() => {
       if (!this.#followers.has(one)) return;
       follower.connected(true);
+      // Of a main server that nobody took the place of the stream says nothing.
+      const { view } = this.follows;
+      if (view.role === "copy" || view.reason || view.conflicts > 0) follower.sync(view);
       this.#publish();
     });
     return () => this.#followers.delete(one);
   };
 
   readonly call = async (name: Operation, input: Input): Promise<Reply> => {
+    // One file is of a main server far away, to see the wait.
+    if (name === "connect_main" && String(input.file).endsWith("/slow.kanz")) {
+      await new Promise((done) => setTimeout(done, 20_000));
+    }
+    if (name === "settle_conflict" && input.keep === "mine" && this.follows.takes > 0) {
+      await new Promise((done) => setTimeout(done, this.follows.takes));
+    }
+    return { ...this.#answer(name, input), opened: this.#opened };
+  };
+
+  #answer(name: Operation, input: Input): Reply {
     if (isAdmin(name)) return this.#owner.answer(name, input);
+    if (isSync(name)) {
+      const answer = this.follows.answer(name, input);
+      // What was kept is in the budget now.
+      if (name === "settle_conflict") queueMicrotask(() => this.#publish());
+      return answer;
+    }
     const key = asked(name, input);
     if (name in LISTS || name === "get_change" || name === "explain") {
       if (input.transaction) {
@@ -100,13 +143,16 @@ export class MockServer implements Server {
     if (input.choice === "balance") {
       return { problem: { code: "refused", message: "The sample cannot show this." } };
     }
+    const alone = { ...input };
     if (input.choice === "undo_later") {
       for (const { change } of this.#later(Number(input.change))) this.#write("undo", { change });
+      // Those were just undone, so what this one touches is not as it was seen.
+      delete alone.based_on;
     }
-    const answer = this.#write(name, input);
+    const answer = this.#write(name, alone);
     queueMicrotask(() => this.#publish());
     return answer;
-  };
+  }
 
   #write(name: Operation, input: Input): Reply {
     const answer = this.#rules.ask<WriteResult>({ stand_in: { write: { name, input } } });
@@ -126,9 +172,11 @@ export class MockServer implements Server {
 
   /** A recorded answer, with the changes in it undone or redone as they are now. */
   #marked(answer: unknown): unknown {
-    if (this.#undone.size === 0) return answer;
-    const mark = (one: ChangeView): ChangeView => {
-      const undone = this.#undone.get(one.id);
+    if (this.#undone.size === 0 && this.#queued === 0) return answer;
+    const waits = this.#waiting();
+    const mark = (change: ChangeView): ChangeView => {
+      const undone = this.#undone.get(change.id);
+      const one = waits.has(change.id) ? { ...change, queued: true } : change;
       return undone === undefined ? one : { ...one, undone, can_undo: !undone, can_redo: undone };
     };
     if (hasField<ChangeList>(answer, "changes")) {
@@ -149,6 +197,13 @@ export class MockServer implements Server {
     return answer;
   }
 
+  /** The changes that are queued. What the budget did by itself never is. */
+  #waiting(): ReadonlySet<number> {
+    const all = this.#recorded.get(asked("list_changes", {})) as ChangeList | undefined;
+    const own = (all?.changes ?? []).filter((one) => !one.automatic);
+    return new Set(own.slice(0, this.#queued).map((one) => one.id));
+  }
+
   /** One transaction, from the first recorded list that has it. */
   #transaction(id: number): Found | undefined {
     for (const answer of this.#recorded.values()) {
@@ -158,6 +213,18 @@ export class MockServer implements Server {
         return { ...answer, count: 1, next: null, transactions: [{ ...one, balance: null }] };
     }
     return undefined;
+  }
+
+  #tellSync() {
+    const { role, queued } = this.follows.view;
+    const now = role === "copy" && queued > 0 ? Math.max(this.#queued, queued) : 0;
+    const isAnother = now !== this.#queued;
+    this.#queued = now;
+    if (isAnother) this.#file += 1;
+    for (const { follower } of [...this.#followers]) {
+      follower.sync(this.follows.view);
+      if (isAnother) follower.restart();
+    }
   }
 
   #publish() {

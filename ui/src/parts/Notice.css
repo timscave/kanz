@@ -44,3 +44,17 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.notice-undo[aria-disabled] {
+  color: var(--ondark);
+  text-decoration: none;
+}
+/* What was done is read whole, on two lines where one is too short. */
+@media (max-width: 1079px) {
+  .notice {
+    width: max-content;
+    white-space: normal;
+  }
+  .notice button {
+    white-space: nowrap;
+  }
+}

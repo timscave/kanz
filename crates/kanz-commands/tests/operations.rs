@@ -2,8 +2,8 @@
 //! they do is a dead end.
 
 use jiff::tz::TimeZone;
-use kanz_commands::{Caller, Clock, Commands, Door, Limits, sample};
-use kanz_core::Date;
+use kanz_commands::{Caller, Clock, Commands, Door, Limit, Limits, Who, sample};
+use kanz_core::{Date, Money};
 use kanz_ops::{Code, Problem};
 use serde_json::{Value, json};
 
@@ -11,11 +11,6 @@ struct Budget {
     commands: Commands,
     _folder: tempfile::TempDir,
 }
-
-const AGENT: Caller = Caller {
-    door: Door::Mcp,
-    connection: Some(1),
-};
 
 impl Budget {
     fn sample() -> Self {
@@ -37,6 +32,17 @@ impl Budget {
             commands,
             _folder: folder,
         }
+    }
+
+    /// Somebody who is connected.
+    fn caller(&self, kind: &str) -> Caller {
+        let id = self.commands.connect(kind, kind).unwrap().id;
+        let (door, who) = match kind {
+            "mcp" => (Door::Mcp, Who::Assistant(id)),
+            "device" => (Door::Api, Who::Device(id)),
+            _ => (Door::Api, Who::Script(id)),
+        };
+        Caller { door, who }
     }
 
     /// 10 000.00 in a current account, and the categories Food, Fun and Debt.
@@ -259,6 +265,32 @@ fn a_write_based_on_an_old_version_is_refused_with_what_changed() {
     );
     assert_eq!(stale.code, Code::Stale);
     assert_eq!(stale.changes[0].did, "Assigned 50.00 to Fuel");
+}
+
+/// Compared from there, it would replace what changed since without a word.
+#[test]
+fn a_write_based_on_a_version_that_is_not_there_yet_is_refused() {
+    let budget = Budget::sample();
+    let latest = budget.commands.budget().version;
+    let input = |based_on: u64| json!({"category": "Fuel", "amount": 10, "based_on": based_on});
+    for based_on in [latest + 1, 1 << 63, u64::MAX] {
+        for dry_run in [false, true] {
+            let mut input = input(based_on);
+            input["dry_run"] = json!(dry_run);
+            let refused = budget.refused("assign", input);
+            assert_eq!(refused.code, Code::InvalidInput);
+            assert_eq!(
+                refused.message,
+                format!("based_on is {based_on}, and the budget is at version {latest}.")
+            );
+        }
+        for name in ["undo", "redo"] {
+            let refused = budget.refused(name, json!({"based_on": based_on}));
+            assert_eq!(refused.code, Code::InvalidInput, "{name}");
+        }
+    }
+    assert_eq!(budget.commands.budget().version, latest);
+    budget.done("assign", input(latest));
 }
 
 #[test]
@@ -932,25 +964,26 @@ fn a_figure_is_explained_by_parts_that_add_up() {
 }
 
 #[test]
-fn a_connected_app_has_limits_and_the_owner_none() {
+fn a_script_has_limits_and_the_owner_none() {
     let budget = Budget::sample();
+    let script = budget.caller("token");
     let big = json!({"amount": 6000, "account": "Current account", "category": "Vacation"});
     let over = budget
         .commands
-        .call("add_transaction", big.clone(), AGENT)
+        .call("add_transaction", big.clone(), script)
         .unwrap_err();
     assert_eq!(over.code, Code::OverLimit);
     assert_eq!(over.next.as_deref(), Some("Make the change in the app."));
     for _ in 0..120 {
         budget
             .commands
-            .call("assign", json!({"category": "Fuel", "add": 1}), AGENT)
+            .call("assign", json!({"category": "Fuel", "add": 1}), script)
             .unwrap();
     }
     let one = json!({"category": "Fuel", "add": 1});
     let often = budget
         .commands
-        .call("assign", one.clone(), AGENT)
+        .call("assign", one.clone(), script)
         .unwrap_err();
     assert_eq!(often.code, Code::OverLimit);
     budget.done("assign", one);
@@ -959,8 +992,79 @@ fn a_connected_app_has_limits_and_the_owner_none() {
     clock.set("2026-12-15".parse().unwrap(), 11, 0);
     budget
         .commands
-        .call("assign", json!({"category": "Fuel", "add": 1}), AGENT)
+        .call("assign", json!({"category": "Fuel", "add": 1}), script)
         .unwrap();
+}
+
+/// It holds its own assistant and scripts to their limits, and sends what the owner did there too.
+#[test]
+fn a_device_has_no_limits() {
+    let budget = Budget::sample();
+    let device = budget.caller("device");
+    let call = |name, input| budget.commands.call(name, input, device).unwrap();
+    let big = json!({"amount": 600_000, "account": "Current account", "category": "Vacation"});
+    call("add_transaction", big);
+    for _ in 0..200 {
+        call("assign", json!({"category": "Fuel", "add": 1}));
+    }
+}
+
+#[test]
+fn an_assistant_has_the_limits_the_owner_sets_and_no_others() {
+    let budget = Budget::sample();
+    let assistant = budget.caller("mcp");
+    let assign = |commands: &Commands, amount: i64| {
+        let input = json!({"category": "Fuel", "add": amount});
+        commands.call("assign", input, assistant)
+    };
+    assign(&budget.commands, 20_000).unwrap();
+    for _ in 0..200 {
+        assign(&budget.commands, 1).unwrap();
+    }
+
+    let path = budget.commands.path().to_owned();
+    let open = |assistant| {
+        let clock = Clock::fixed(TimeZone::UTC, 0);
+        clock.set("2026-12-15".parse().unwrap(), 20, 0);
+        let limits = Limits {
+            assistant,
+            ..Limits::default()
+        };
+        Commands::open(&path, clock, limits).unwrap()
+    };
+    let where_to = format!(
+        "[assistant] in {}",
+        path.with_file_name("kanz.toml").display()
+    );
+    let refused = |commands: &Commands, amount| {
+        let refused = assign(commands, amount).unwrap_err();
+        assert_eq!(refused.code, Code::OverLimit);
+        let next = refused.next.unwrap();
+        assert!(next.contains(&where_to), "{next}");
+        refused.message
+    };
+    let set = open(Limit {
+        amount: Some(Money::units(100)),
+        ..Limit::default()
+    });
+    assign(&set, 100).unwrap();
+    let said = "The assistant may change 100.00 at once, and this is 101.00.";
+    assert_eq!(refused(&set, 101), said);
+    let set = open(Limit {
+        changes_an_hour: Some(3),
+        ..Limit::default()
+    });
+    // One was made just now, above.
+    assign(&set, 20_000).unwrap();
+    assign(&set, 1).unwrap();
+    assert_eq!(
+        refused(&set, 1),
+        "The assistant may make 3 changes an hour."
+    );
+    // To take one back counts too.
+    let undo = set.call("undo", json!({}), assistant).unwrap_err();
+    assert_eq!(undo.code, Code::OverLimit);
+    set.call("undo", json!({}), Caller::OWNER).unwrap();
 }
 
 #[test]

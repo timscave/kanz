@@ -15,7 +15,10 @@ const connection = (id: number, name: string, kind: string, used: string): Conne
   revoked: null,
 });
 
-/** What the sample's server would say of itself: the connected apps, the checks and the copies. */
+/** What the page asks about the file and the connected apps. */
+export type OfTheFile = AdminWrite | "get_status" | "get_admin_log";
+
+/** What the sample's server would say of itself: the connected apps, the checks and the backups. */
 export class Owner {
   #status: Status = {
     version: "0.1.0",
@@ -37,16 +40,17 @@ export class Owner {
       lines: 50,
       changes_an_hour: 120,
     },
+    assistant_limits: { amount: null, lines: null, changes_an_hour: null },
     checked: {
       when: at("today at 09:00"),
       fine: true,
       text: `Checked today at 09:00, ${FINE}`,
       problems: [],
     },
-    backups: { folder: "/home/sample/.local/share/kanz/backups", kept: 30, copies: [] },
+    backups: { folder: "/home/sample/.local/share/kanz/backups", kept: 30, files: [] },
   };
 
-  answer(name: AdminWrite | "get_status" | "get_admin_log", input: Input): Reply {
+  answer(name: OfTheFile, input: Input): Reply {
     const { connections } = this.#status;
     const id = 1 + Math.max(...connections.map((one) => one.id));
     const add = (called: string, kind: string) => {
@@ -57,7 +61,7 @@ export class Owner {
       case "get_status":
         return { result: this.#status };
       case "get_admin_log":
-        return { result: [] };
+        return { result: { entries: [] } };
       case "add_connection": {
         const called = String(input.name).trim();
         add(called, "token");
@@ -84,6 +88,7 @@ export class Owner {
       }
       case "make_backup":
         return { result: this.#status.backups };
+      case "export_budget":
       case "open_backups":
         return {
           problem: { code: "refused", message: "The sample has no folder.", next: null },

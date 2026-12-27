@@ -1,0 +1,18 @@
+.no-budget {
+  max-width: 660px;
+  margin: 0 auto;
+  padding: 86px 24px 40px;
+}
+.no-budget h1 {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.no-budget p {
+  margin-top: 10px;
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--slate);
+  /* It can name a file, with its folders. */
+  overflow-wrap: anywhere;
+}

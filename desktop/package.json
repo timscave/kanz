@@ -3,11 +3,11 @@
   "productName": "Kanz",
   "desktopName": "kanz-desktop.desktop",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "The Electron shell of Kanz",
   "homepage": "https://github.com/timscave/kanz",
   "author": "timscave",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "main": "dist/main.js",
   "scripts": {

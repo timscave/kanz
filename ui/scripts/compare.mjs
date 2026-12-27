@@ -45,14 +45,41 @@ const SCREENS = {
   "reports-cat": "/reports?category=18",
   "reports-income": "/reports?show=income",
   "history-open": "/history?open=667",
+  "history-queued": "/history?open=667",
   "spending-open": "/spending?open=502",
   "spending-uncat": "/spending?show=needs_category",
   "account-reconcile": "/accounts/1?open=reconcile",
   "account-differs": "/accounts/1?open=reconcile",
+  "settings-connect": "/settings?open=connect",
+  "settings-connecting": "/settings?open=connect",
+  "settings-disconnect": "/settings?open=disconnect",
+  conflicts: "/conflicts",
+  "conflicts-open": "/conflicts?open=14",
+  "conflicts-several": "/conflicts?open=16",
+  "conflicts-only-here": "/conflicts?open=8",
+  "conflicts-needs-both": "/conflicts?open=11",
+  "conflicts-theirs": "/conflicts?open=14",
+  "conflicts-refused": "/conflicts?open=17",
+  "conflicts-unreadable": "/conflicts?open=9",
+  "conflicts-settled-elsewhere": "/conflicts?open=14",
+  "home-conflict": "/?open=conflict-14",
 };
 
-/** The mocks of a budget that was not started. */
-const NEW = new Set(["first-run"]);
+/** What comes before the `#`: a budget that was not started, or how the sample follows a main server. */
+const BUDGETS = {
+  "first-run": "?new",
+  "settings-copy": "?sync=connected",
+  "settings-offline": "?sync=offline-queue",
+  "settings-attention": "?sync=revoked&queued=3",
+  "settings-disconnect": "?sync=offline-queue",
+  "history-queued": "?sync=offline-queue",
+  "settings-connect-replace-queue": "?sync=other-budget&queued=3&conflicts=2",
+  "conflicts-settled-elsewhere": "?sync=connected&conflicts=7&elsewhere=14",
+  "conflicts-empty": "?sync=connected&conflicts=1",
+  "home-conflict": "?sync=connected&conflicts=1",
+};
+const budgetOf = (name) =>
+  BUDGETS[name] ?? (name.startsWith("conflicts") ? "?sync=connected&conflicts=7" : "");
 
 const choose = async (page, name, text) => {
   await page.getByRole("combobox", { name, exact: true }).fill(text);
@@ -60,6 +87,11 @@ const choose = async (page, name, text) => {
 };
 const payMore = (page) => page.getByRole("textbox", { name: "Pay more each month" }).fill("500.00");
 const count = (page) => page.getByRole("textbox", { name: "Real balance" }).fill("1\u202f920.00");
+
+const connect = async (page, file) => {
+  await page.getByRole("textbox", { name: "The file from the main server" }).fill(file);
+  await page.keyboard.press("Enter");
+};
 
 /** What a person did to reach the state of a mock. */
 const eatingOut = (page) => page.getByRole("button", { name: /^Eating out/ });
@@ -122,6 +154,18 @@ const STEPS = {
     }
     await page.getByRole("combobox", { name: "Title" }).fill("Caf");
   },
+  "conflicts-theirs": (page) => page.getByRole("button", { name: "Keep theirs" }).click(),
+  "conflicts-empty": async (page) => {
+    await page.getByRole("button", { name: /^Changed −84.00/ }).click();
+    await page.getByRole("button", { name: "Keep mine" }).click();
+    await page.getByText("Nothing to settle").waitFor();
+  },
+  "conflicts-settled-elsewhere": (page) =>
+    page.getByRole("heading", { name: "This conflict was settled elsewhere." }).waitFor(),
+  "settings-connect-refused": (page) => connect(page, "/media/usb/holiday.pdf"),
+  "settings-connecting": (page) => connect(page, "/media/usb/slow.kanz"),
+  "settings-connect-replace": (page) => connect(page, "/media/usb/other.kanz"),
+  "settings-connect-replace-queue": (page) => connect(page, "/media/usb/other.kanz"),
   "account-reconcile": count,
   "account-differs": async (page) => {
     await count(page);
@@ -242,13 +286,13 @@ try {
   };
 
   const lay = async (name) => {
-    const at = scene ? `/gallery/${name}` : (SCREENS[name] ?? SCREENS[name.split("-")[0]]);
+    const at = scene
+      ? `/gallery/${name}`
+      : (SCREENS[name] ??
+        SCREENS[name.replace(/-[a-z]+(-queue)?$/, "")] ??
+        SCREENS[name.split("-")[0]]);
     if (at === undefined) throw new Error(`No screen is known for the mock ${name}`);
-    const app = await shoot(
-      `http://app/${NEW.has(name) ? "?new" : ""}#${at}`,
-      `${name}.app.png`,
-      STEPS[name],
-    );
+    const app = await shoot(`http://app/${budgetOf(name)}#${at}`, `${name}.app.png`, STEPS[name]);
     const mock = await shoot(pathToFileURL(join(MOCKS, `${name}.html`)).href, `${name}.mock.png`);
     const page = await open();
     const until = (frame ? SIDEBAR : WINDOW.width) * 1.5;

@@ -43,7 +43,8 @@ export function Header(props: HeaderProps) {
               onClick={onPrevious}
             />
           )}
-          <h1>{title}</h1>
+          {/* It takes the focus when what had it is gone. */}
+          <h1 tabIndex={-1}>{title}</h1>
           {months && (
             <IconButton
               icon="chevR"
@@ -59,7 +60,7 @@ export function Header(props: HeaderProps) {
           <Step name="Undo" icon="undo" step={undo} />
           <Step name="Redo" icon="redo" step={redo} />
           <Button look="main" icon="plus" onClick={onAddTransaction}>
-            Add transaction
+            <span className="add-words">Add transaction</span>
           </Button>
         </div>
       </div>

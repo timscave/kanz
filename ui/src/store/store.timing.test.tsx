@@ -10,6 +10,7 @@ import { useAmount, usePreview, useRead } from ".";
 import { StoreContext } from "./context";
 import { Rules } from "./rules";
 import { Store } from "./Store";
+import type { Loaded } from "./server";
 
 const FRAME = 16;
 /** What the server has for a read. The page has no more. */
@@ -19,16 +20,16 @@ const LOAD = 100;
 
 const CATEGORY = "Category 7 of the budget";
 let network: Network;
-let bytes: Uint8Array;
+let loaded: Loaded;
 beforeAll(async () => {
   network = await largeBudget();
-  bytes = new TextEncoder().encode(JSON.stringify({ ...network.now(), today: "2026-12-15" }));
+  loaded = network.loaded("2026-12-15");
   const cells = (network.now().snapshot as { category_months: unknown[] }).category_months;
   expect(cells.length).toBeGreaterThan(3500);
 }, 60_000);
 
 const newRules = async () => Rules.start(await mockModule());
-const newStore = async () => new Store(await newRules(), network, bytes);
+const newStore = async () => new Store(await newRules(), network, loaded);
 
 /** The median of what the steps take, without the first ones, which warm the code up. */
 function each(count: number, step: (at: number) => void): number {
@@ -41,10 +42,10 @@ function each(count: number, step: (at: number) => void): number {
 }
 
 test("loading five years", async () => {
-  await withinBudget(`Loading ${Math.round(bytes.length / 1024)} KB`, LOAD, async () => {
+  await withinBudget(`Loading ${Math.round(loaded.start.length / 1024)} KB`, LOAD, async () => {
     const rules = await newRules();
     const before = performance.now();
-    rules.load(bytes);
+    rules.load(loaded);
     return performance.now() - before;
   });
 });
@@ -61,7 +62,7 @@ test.each([
   ["search", { text: "category" }],
 ])("%s %j", async (name, input) => {
   const rules = await newRules();
-  rules.load(bytes);
+  rules.load(loaded);
   const question = { read: { name, input } };
   expect(rules.ask(question)).toHaveProperty("ok");
   await withinBudget(`${name} ${JSON.stringify(input)}, read`, READ, async () =>

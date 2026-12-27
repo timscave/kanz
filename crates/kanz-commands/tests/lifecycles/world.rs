@@ -2,13 +2,21 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
 
 use jiff::tz::TimeZone;
-use kanz_commands::{Caller, Clock, Commands, Limits, Published};
-use kanz_core::{Budget, Date, Id, LoanKind, Snapshot};
+use kanz_commands::{Caller, Clock, Commands, Door, Limits, Published, Who, token_hash};
+use kanz_core::{Budget, Date, Id, LoanKind};
 use kanz_ops::{Code, Problem};
+use kanz_store::{Follows, MainServer};
+use proptest::prelude::*;
 use serde_json::{Value, json};
+
+use crate::inputs::{Rolls, Seen};
+use crate::rebuilt::is_built_again_from_its_log;
 
 thread_local! {
     static TELLS: Cell<bool> = const { Cell::new(false) };
@@ -19,8 +27,41 @@ pub fn tell() {
     TELLS.set(true);
 }
 
+/// Another machine of the owner's.
+pub const DEVICE: Caller = Caller {
+    door: Door::App,
+    who: Who::Device(1_000_001),
+};
+
+/// What somebody does to `kanz.db` by hand that leaves the very same in it.
+#[derive(Clone, Copy, Debug)]
+pub enum Touch {
+    /// `touch kanz.db`
+    Now,
+    /// It gets the time that it was last written at.
+    Back,
+    /// `cp` of what is in it.
+    Copied,
+    /// The same, with `cp -p`.
+    CopiedBack,
+}
+
+impl Touch {
+    fn does(self, path: &Path) {
+        let before = fs::metadata(path).unwrap().modified().unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        if matches!(self, Self::Copied | Self::CopiedBack) {
+            fs::write(path, fs::read(path).unwrap()).unwrap();
+        }
+        file.set_modified(SystemTime::now()).unwrap();
+        if matches!(self, Self::Back | Self::CopiedBack) {
+            file.set_modified(before).unwrap();
+        }
+    }
+}
+
 pub struct World {
-    pub commands: Commands,
+    pub commands: Arc<Commands>,
     /// What was published and not applied to the page yet.
     heard: Arc<Mutex<Vec<Arc<Published>>>>,
     /// The budget of a client that started once and applied every patch since.
@@ -32,26 +73,94 @@ pub struct World {
     folder: tempfile::TempDir,
 }
 
+impl Seen for World {
+    fn budget(&self) -> Arc<Budget> {
+        self.commands.budget()
+    }
+
+    fn numbers(&self, table: &str) -> Vec<Id> {
+        let store = self.commands.store();
+        let sql = format!("SELECT id FROM {table} ORDER BY id DESC");
+        let mut ids = store.connection().prepare(&sql).unwrap();
+        let ids = ids.query_map([], |row| row.get(0)).unwrap();
+        ids.collect::<Result<_, _>>().unwrap()
+    }
+
+    fn today(&self) -> Date {
+        self.today()
+    }
+}
+
+/// The random numbers of one input.
+pub fn rolls() -> impl Strategy<Value = Rolls> {
+    prop::collection::vec(any::<u8>(), 16)
+}
+
 impl World {
     /// Nothing yet, on 5 January 2027.
     pub fn empty() -> Self {
+        let first = "2027-01-05".parse().unwrap();
+        Self::in_folder(tempfile::tempdir().unwrap(), first)
+    }
+
+    /// A copy of the budget of another one, which follows that one.
+    pub fn copy_of(main: &Self) -> Self {
         let folder = tempfile::tempdir().unwrap();
+        kanz_store::copy_file(main.commands.path(), &folder.path().join("kanz.db")).unwrap();
+        let copy = Self::in_folder(folder, main.today());
+        let follows = Follows {
+            main: MainServer {
+                address: "http://100.64.0.10:4765".to_owned(),
+                token: "the token of the device".to_owned(),
+            },
+            last: copy.commands.holds().unwrap().last,
+        };
+        assert!(copy.commands.follow_main(&follows, 0, "Connected").unwrap());
+        copy
+    }
+
+    /// A budget that an earlier version of Kanz left, as SQL.
+    pub fn of_before(dump: &str) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let file = rusqlite::Connection::open(folder.path().join("kanz.db")).unwrap();
+        file.execute_batch(dump).unwrap();
+        drop(file);
+        let world = Self::in_folder(folder, "2027-01-05".parse().unwrap());
+        world.sound();
+        world
+    }
+
+    fn in_folder(folder: tempfile::TempDir, today: Date) -> Self {
         let clock = Clock::fixed(TimeZone::UTC, 0);
-        clock.set("2027-01-05".parse().unwrap(), 9, 0);
+        clock.set(today, 9, 0);
         let path = folder.path().join("kanz.db");
         let commands = Commands::open(&path, clock, Limits::default()).unwrap();
-        let heard = Arc::new(Mutex::new(Vec::new()));
-        let page = RefCell::new(Budget::from(commands.start().unwrap().snapshot));
-        let hears = Arc::clone(&heard);
-        commands.follow(move |one| hears.lock().unwrap().push(one));
-        Self {
-            commands,
-            heard,
-            page,
+        let hash = token_hash("laptop");
+        if commands.device(&hash).is_none() {
+            commands.add_device("Laptop", &hash).unwrap();
+        }
+        Self::with(commands, folder)
+    }
+
+    fn with(commands: Commands, folder: tempfile::TempDir) -> Self {
+        let mut world = Self {
+            commands: Arc::new(commands),
+            heard: Arc::default(),
+            page: RefCell::default(),
             told: RefCell::default(),
             balanced: RefCell::default(),
             folder,
-        }
+        };
+        world.follows();
+        world
+    }
+
+    /// A client starts with the budget that is served now, and follows it.
+    fn follows(&mut self) {
+        let hears = Arc::clone(&self.heard);
+        (self.commands).follow(move |one| hears.lock().unwrap().push(one));
+        (self.page).replace(Budget::from(self.commands.budget().snapshot()));
+        self.commands.new_day().unwrap();
     }
 
     /// A budget with 10 000.00 in a current account, some in cash, and four categories.
@@ -83,6 +192,46 @@ impl World {
         world
     }
 
+    /// The main server is away: what is made from here on is on an `offline.db`.
+    pub fn away(&mut self) {
+        // What the log brings from now on is not in the budget that is shown.
+        self.commands.follow(|_| {});
+        self.commands = Arc::new(self.commands.go_offline().unwrap());
+        self.follows();
+        self.sound();
+    }
+
+    /// The main server is back, and nothing waits any more.
+    pub fn back(&mut self) {
+        let confirmed = self.commands.to_confirmed();
+        let offline = std::mem::replace(&mut self.commands, confirmed);
+        drop(Arc::into_inner(offline).unwrap().leave_offline());
+        self.follows();
+        self.sound();
+    }
+
+    /// The program ends without a word, and is started again.
+    pub fn starts_again(self) -> Self {
+        let Self {
+            commands,
+            told,
+            balanced,
+            folder,
+            ..
+        } = self;
+        let (today, was_away) = (commands.clock().now().today, commands.is_offline());
+        drop(commands);
+        let mut again = Self {
+            told,
+            balanced,
+            ..Self::in_folder(folder, today)
+        };
+        if was_away {
+            again.away();
+        }
+        again
+    }
+
     pub fn today(&self) -> Date {
         self.commands.clock().now().today
     }
@@ -102,12 +251,16 @@ impl World {
     }
 
     pub fn call(&self, name: &str, input: Value) -> Result<Value, Problem> {
+        self.call_as(Caller::OWNER, name, input)
+    }
+
+    pub fn call_as(&self, caller: Caller, name: &str, input: Value) -> Result<Value, Problem> {
         if TELLS.get() {
             eprintln!("{name} {input}");
         }
         let version = self.commands.budget().version;
         let balances = input["choice"] == "balance";
-        let answer = self.commands.call(name, input, Caller::OWNER);
+        let answer = self.commands.call(name, input, caller);
         if let ("undo", Ok(answer)) = (name, &answer)
             && let Some(change) = answer["change"].as_i64()
         {
@@ -258,24 +411,87 @@ impl World {
         assert_eq!(page.snapshot(), self.commands.budget().snapshot());
     }
 
+    /// Somebody touches `kanz.db`, and then somebody asks, writes or stops Kanz. Nobody is told, and nothing is
+    /// taken away.
+    pub fn touched(self, how: Touch, then: u8) -> Self {
+        let kept = self.commands.budget().snapshot().facts();
+        let folder = self.folder.path();
+        if TELLS.get() {
+            eprintln!("somebody touches kanz.db: {how:?}, {then}");
+        }
+        how.does(&folder.join("kanz.db"));
+        let backups = folder.join("backups");
+        let answer = match then % 4 {
+            // Whatever comes next is the first to find out.
+            0 => Ok(()),
+            1 => self.commands.needs_a_budget(),
+            2 => (self.commands)
+                .call("get_settings", json!({}), Caller::OWNER)
+                .map(drop),
+            _ => {
+                let assign = json!({"category": "Food", "add": 1, "dry_run": true});
+                (self.commands)
+                    .call("assign", assign, Caller::OWNER)
+                    .map(drop)
+            }
+        };
+        if let Err(why) = answer {
+            assert_ne!(why.code, Code::NoBudget, "{why:?}");
+        }
+        let world = match then {
+            ..128 => self,
+            128.. => self.opened_again(then < 192),
+        };
+        let left = fs::read_dir(backups);
+        let left: Vec<_> = (left.into_iter().flatten())
+            .map(|one| one.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with("replaced-"))
+            .collect();
+        assert_eq!(left, Vec::<String>::new(), "nothing is taken away");
+        let budget = world.commands.budget().snapshot().facts();
+        assert_eq!(budget, kept, "nothing is lost");
+        world.sound();
+        world
+    }
+
+    /// Kanz stops and starts again.
+    fn opened_again(self, is_closed: bool) -> Self {
+        let Self {
+            commands,
+            balanced,
+            folder,
+            ..
+        } = self;
+        let commands = Arc::into_inner(commands).unwrap();
+        let commands = if is_closed {
+            commands.close().open().unwrap()
+        } else {
+            let again = commands.to_open_again();
+            drop(commands);
+            again.open().unwrap()
+        };
+        Self {
+            balanced,
+            ..Self::with(commands, folder)
+        }
+    }
+
     /// The changes that were applied, undone or redone since this was last asked, in order.
     pub fn told(&self) -> Vec<Arc<Published>> {
         self.told.take()
     }
 
-    /// Opened again, the file holds the budget that was in memory.
+    /// Opened again, the file holds the budget that was in memory. And another machine that has only
+    /// its log builds the same file.
     pub fn opens_the_same(self) {
-        // What a title was last used with is worked out again from the transactions there are.
-        let facts = |snapshot: Snapshot| Snapshot {
-            last_uses: vec![],
-            ..snapshot
-        };
-        let kept = facts(self.commands.budget().snapshot());
+        let kept = self.commands.budget().snapshot().facts();
         drop(self.commands);
         let clock = Clock::fixed(TimeZone::UTC, 0);
         let path = self.folder.path().join("kanz.db");
         let again = Commands::open(&path, clock, Limits::default()).unwrap();
-        assert_eq!(facts(again.budget().snapshot()), kept);
+        assert_eq!(again.budget().snapshot().facts(), kept);
+        drop(again);
+        is_built_again_from_its_log(&path);
     }
 
     /// An account of the setup, by its name.

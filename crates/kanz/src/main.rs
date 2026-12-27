@@ -3,6 +3,7 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use kanz_ops::Problem;
@@ -10,13 +11,19 @@ use serde_json::{Value, json};
 
 mod admin;
 mod assistant;
+mod devices;
+mod network;
 mod operations;
 mod place;
 mod print;
+mod program;
+mod promote;
 mod reach;
 mod server;
+mod service;
 mod settings;
 mod stop;
+mod sync;
 
 use place::Place;
 use reach::Near;
@@ -52,7 +59,27 @@ fn command_line() -> Command {
                 .help("Answer in JSON"),
         )
         .subcommands(admin::commands())
+        .subcommands(sync::commands())
         .subcommands(operations::commands())
+}
+
+/// How `kanz serve` was asked to run. With `--host` the port is the one there.
+fn asked_for(given: &ArgMatches) -> Result<server::Asked, Problem> {
+    let port = given.get_one::<u16>("port").copied();
+    let allowed = given.get_flag("allow-remote");
+    let network = given
+        .get_one::<String>("host")
+        .map(|host| network::address(host, port, allowed, "add --allow-remote"))
+        .transpose()?;
+    Ok(server::Asked {
+        port: if network.is_some() { None } else { port }.unwrap_or(0),
+        network,
+        quit_when_unused: given.get_flag("quit-when-unused"),
+        as_service: given
+            .get_flag("as-service")
+            .then(|| given.get_one("look-every").copied().unwrap_or(60))
+            .map(Duration::from_secs),
+    })
 }
 
 /// What a command answers. `None` when it has written it already.
@@ -63,8 +90,7 @@ fn run(given: &ArgMatches) -> Result<Option<Value>, Stop> {
     };
     match name {
         "serve" => {
-            let port = given.get_one("port").copied().unwrap_or(0);
-            return server::serve(&place, port, given.get_flag("quit-when-unused")).map(|()| None);
+            return server::serve(&place, &asked_for(given)?).map(|()| None);
         }
         "mcp" => return assistant::serve(place).map(|()| None),
         _ => {}
@@ -109,6 +135,13 @@ fn main() -> ExitCode {
             match stop {
                 Stop::Problem(problem) if as_json => eprintln!("{}", pretty(&json!(problem))),
                 Stop::Problem(problem) => eprint!("{}", print::problem(&problem)),
+                Stop::Asks(asks) if as_json => {
+                    let (problem, about) = *asks;
+                    let mut said = json!(problem);
+                    said["about"] = about;
+                    eprintln!("{}", pretty(&said));
+                }
+                Stop::Asks(asks) => eprint!("{}", print::problem(&asks.0)),
                 Stop::InUse(who) if as_json => {
                     eprintln!("{}", pretty(&json!({"code": "in_use", "message": who})));
                 }

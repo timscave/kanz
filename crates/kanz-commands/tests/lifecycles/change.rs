@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::diagram::{Diagram, OUTSIDE};
 use crate::everything::busy;
-use crate::inputs::{Inputs, Rolls, rolls};
-use crate::world::{World, same};
+use crate::inputs::{Inputs, Rolls};
+use crate::world::{World, rolls, same};
 
 /// What to do when later changes depend on the one to undo.
 #[derive(Clone, Copy, Debug)]

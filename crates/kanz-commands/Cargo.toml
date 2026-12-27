@@ -14,11 +14,15 @@ jiff.workspace = true
 kanz-core.workspace = true
 kanz-ops.workspace = true
 kanz-store.workspace = true
+rustix = { workspace = true, features = ["time"] }
+memchr.workspace = true
 rusqlite.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
+# For the CSV export, as they are.
+zip = { version = "8", default-features = false }
 
 [dev-dependencies]
 proptest.workspace = true

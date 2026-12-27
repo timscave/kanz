@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { openApp } from "../../test/page";
 
 const setup = async () => {
@@ -63,4 +63,24 @@ test("Esc closes it", async () => {
   const { user } = await setup();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("region", { name: "Add account" })).toBeNull());
+});
+
+test("one that is only queued has no number to open: the form closes and the notice says it waits", async () => {
+  const { server, user, band, add, router } = await setup();
+  const answers = server.call;
+  vi.spyOn(server, "call").mockImplementation(async (name, input) => {
+    if (name !== "manage_setup" || input.dry_run) return answers(name, input);
+    const did = "Added the account Joint account";
+    const result = { did, version: 1, queued: true, change: null, record: null, dry_run: false };
+    return {
+      opened: "sample-1",
+      result: { ...result, effect: { accounts: [{ id: null }], notes: [] } },
+    };
+  });
+  await user.type(field(band, "Name"), "Joint account");
+  await add();
+  await screen.findByText(/^Queued until the main server answers: Added the account/);
+  expect(screen.queryByRole("region", { name: "Add account" })).toBeNull();
+  expect(router.state.location.pathname).toBe("/");
+  expect(document.querySelector(".notice-undo")).toBeNull();
 });

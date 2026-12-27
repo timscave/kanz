@@ -16,6 +16,9 @@ use serde_json::Value;
 mod amount;
 mod effect;
 mod names;
+mod numbers;
+mod opened;
+mod path;
 mod problem;
 pub mod reads;
 pub mod views;
@@ -24,7 +27,10 @@ pub mod writes;
 pub use amount::{Amount, AmountInput};
 pub use effect::{Effect, Figures, Moved, effect};
 pub use names::{Named, Place, account, category, fit, group, place};
-pub use problem::{Candidate, Code, LaterChange, Problem};
+pub use numbers::{PROVISIONAL, number_by_kind};
+pub use opened::{OPENED, history, replaced};
+pub use path::{CURRENT, escape, in_words};
+pub use problem::{Candidate, Clue, Code, LaterChange, Problem, is_a_version};
 
 /// The transactions an operation needs beside the budget. The server has them all. The page has the
 /// ones on screen, and leaves the rest to the server.
@@ -44,6 +50,9 @@ pub enum Which {
     InCategory(Id, Month),
     /// The latest of an account.
     InAccount(Id),
+    /// The interest of an account for the months after one, as the budget added it by itself. Without
+    /// what a person changed since.
+    AddedInterest(Id, Month),
 }
 
 /// What an operation works from.
@@ -52,7 +61,10 @@ pub struct Context<'a> {
     pub budget: &'a Budget,
     pub ledger: &'a dyn Ledger,
     pub today: Date,
-    /// The number the next record gets. The page takes numbers below zero.
+    /// Another machine of the owner's says when it was made, and `today` is that day. The budget can
+    /// be further by now.
+    pub made_before: bool,
+    /// The number the next record gets. From [`PROVISIONAL`] on they are for [`number_by_kind`].
     pub next_id: Id,
 }
 
@@ -150,6 +162,40 @@ impl Method {
     }
 }
 
+/// The ways to the budget. The change log keeps which one a change came by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Door {
+    App,
+    /// A script with a token of its own.
+    Api,
+    Mcp,
+    Cli,
+    /// The budget itself.
+    Budget,
+}
+
+impl Door {
+    /// Where a person, or an assistant for them, asks for something. An operation is at each of
+    /// them, unless its definition says why not.
+    pub const ASKED_AT: [Self; 3] = [Self::App, Self::Mcp, Self::Cli];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Api => "api",
+            Self::Mcp => "mcp",
+            Self::Cli => "cli",
+            Self::Budget => "budget",
+        }
+    }
+
+    /// One that somebody comes by, by its word.
+    pub fn read(word: &str) -> Option<Self> {
+        let all = [Self::App, Self::Api, Self::Mcp, Self::Cli];
+        all.into_iter().find(|door| door.word() == word)
+    }
+}
+
 /// An operation as every door presents it.
 #[derive(Clone, Copy, Debug)]
 pub struct Definition {
@@ -163,11 +209,19 @@ pub struct Definition {
     pub title: &'static str,
     /// What it does and what to give it, for an agent and for the documentation.
     pub description: &'static str,
+    /// The doors of [`Door::ASKED_AT`] that do not have it, each with the reason.
+    pub not_at: &'static [(Door, &'static str)],
     #[cfg(feature = "schema")]
     pub input: fn() -> Schema,
     /// The result of a read. A write answers with the result all writes share.
     #[cfg(feature = "schema")]
     pub output: Option<fn() -> Schema>,
+}
+
+impl Definition {
+    pub fn is_at(&self, door: Door) -> bool {
+        self.not_at.iter().all(|(other, _)| *other != door)
+    }
 }
 
 pub struct Read {
@@ -177,7 +231,19 @@ pub struct Read {
 
 pub struct Write {
     pub definition: Definition,
-    pub plan: fn(Value, &Context<'_>) -> Result<Plan, Problem>,
+    pub plan: fn(Value, &Context<'_>) -> Result<Planned, Problem>,
+}
+
+/// A plan, and the input it was made from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Planned {
+    pub plan: Plan,
+    /// The input with nothing left to look up. It means the same on a budget where the names and the
+    /// formats are others by now.
+    pub exact: Value,
+    /// The one of the notes that tells what was looked up. Whoever plans the exact input again does
+    /// not have it.
+    pub note: Option<String>,
 }
 
 /// Reads the input of an operation, and says what is wrong with it in words.

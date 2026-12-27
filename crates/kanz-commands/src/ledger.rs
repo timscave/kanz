@@ -2,7 +2,7 @@
 
 use kanz_core::{Id, Transaction};
 use kanz_ops::{Ledger, Problem, Which};
-use kanz_store::{TRANSACTION, read_transactions, transaction};
+use kanz_store::{TRANSACTION, log, read_transactions, transaction};
 use rusqlite::{Connection, params};
 
 use crate::problem;
@@ -50,6 +50,21 @@ impl Ledger for SqlLedger<'_> {
                  ORDER BY t.date DESC, t.id DESC LIMIT ?2",
                 params![account, LATEST],
             ),
+            Which::AddedInterest(account, month) => some(
+                "WHERE t.account_id = ?1 AND t.deleted IS NULL AND t.date > ?2
+                     AND t.kind = 'interest'
+                 ORDER BY t.date DESC, t.id DESC",
+                params![account, month.last_day().to_string()],
+            )
+            .and_then(|found| {
+                let mut untouched = Vec::new();
+                for one in found {
+                    if log::added_by_itself(self.0, one.id)?.as_ref() == Some(&one) {
+                        untouched.push(one);
+                    }
+                }
+                Ok(untouched)
+            }),
         };
         found.map(Some).map_err(problem)
     }

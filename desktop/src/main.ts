@@ -1,14 +1,23 @@
 /** The Electron main process: one window onto the server of this data directory. */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { app, BrowserWindow, Menu, protocol, screen, session, WebContentsView } from "electron";
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  Menu,
+  protocol,
+  screen,
+  session,
+  WebContentsView,
+} from "electron";
 import { Connection, type State } from "./connection.ts";
 import { menu } from "./menu.ts";
 import { dataDir, type Install, pageDir, serverBinary, windowIcon } from "./paths.ts";
 import { APP_URL, handle, isApp } from "./protocol.ts";
 import { ensureServer, healthy } from "./server.ts";
 import { RETRY_URL, statusPage } from "./status-page.ts";
-import { MINIMUM, restore } from "./window-state.ts";
+import { restore } from "./window-state.ts";
 
 const CHECK_EVERY = 2000;
 /** A page slower than this is shown before it has drawn anything. */
@@ -34,6 +43,7 @@ const connection = new Connection({
   connect: async () =>
     ensureServer({
       binary: serverBinary(process.env, install),
+      version: app.getVersion(),
       data: dataDir(process.env),
       log: userFile("serve.log"),
       record: userFile("server-record"),
@@ -112,8 +122,6 @@ function createWindow(): void {
   );
   const created = new BrowserWindow({
     ...bounds,
-    minWidth: MINIMUM.width,
-    minHeight: MINIMUM.height,
     title: "Kanz",
     icon: windowIcon(install),
     backgroundColor: "#ffffff",
@@ -178,6 +186,31 @@ function confine(): void {
   session.defaultSession.setPermissionCheckHandler((_contents, permission) => allowed(permission));
 }
 
+let choosing: Promise<string | null> | undefined;
+
+/**
+ * Asks for the file of a main server. The page gets its path and the server reads it. One dialog at a
+ * time: who asks again meanwhile gets what that one gives.
+ */
+function chooseFile(): Promise<string | null> {
+  const ask = async () => {
+    if (!window) return null;
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "Choose the file from the main server",
+      properties: ["openFile"],
+      filters: [
+        { name: "Kanz", extensions: ["kanz"] },
+        { name: "All files", extensions: ["*"] },
+      ],
+    });
+    return canceled ? null : (filePaths[0] ?? null);
+  };
+  choosing ??= ask().finally(() => {
+    choosing = undefined;
+  });
+  return choosing;
+}
+
 /** An export is a download of the page's, and Electron asks where to keep it. */
 function serveDownloads(): void {
   session.defaultSession.on("will-download", (_event, item) => {
@@ -227,6 +260,7 @@ function start(): void {
         root: pageDir(process.env, install),
         server: () => connection.server(),
         unreachable: () => void connection.check(),
+        chooseFile,
       }),
     );
     confine();

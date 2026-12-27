@@ -1,0 +1,32 @@
+{
+  "every write": "711feb970fe3fa12",
+  "format": 1,
+  "log": {
+    "application": "3e7263669d245027",
+    "effect": "c804ad0c3ac72960",
+    "records": "638ef5d3d5e11729"
+  },
+  "writes": {
+    "add_transaction": "d437475608ff21af",
+    "assign": "be3918fb918fceab",
+    "cover_overspending": "ab2067496fe528a0",
+    "delete_transaction": "c9c050e61ea3022f",
+    "edit_transaction": "064edffe4cb44419",
+    "fund_targets": "513da570cfa92f55",
+    "manage_setup": "281f188af525bc41",
+    "move_money": "b96fb45ea25eb62e",
+    "pin_category": "3076f7e8d50689cf",
+    "reconcile": "2eef54a0b93ac9a0",
+    "record_loan_payment": "a9dd084b94ca4b46",
+    "redo": "82f70387158e793d",
+    "restore_transaction": "6e6998b97483b364",
+    "set_category": "c2650f059f3bf3b1",
+    "set_goal": "8116c15029e68061",
+    "set_loan": "53dbb2ac1792fd3b",
+    "set_note": "e27cf96ed6044965",
+    "start_budget": "58bd2ba06d8d7b4d",
+    "transfer": "dbf6c464365078b7",
+    "undo": "a6eceaa1c0c698fa",
+    "update_settings": "59f26604a132f13e"
+  }
+}

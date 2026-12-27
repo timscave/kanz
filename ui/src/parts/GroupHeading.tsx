@@ -94,9 +94,12 @@ interface ColumnHead {
 }
 
 /** A section's heading that names the columns of its rows too. */
-export function ColumnHeading({ name, words, columns, gap = 14, span, heads }: ColumnHeadingProps) {
+export function ColumnHeading({ name, words, columns, gap, span, heads }: ColumnHeadingProps) {
   return (
-    <div className="group-heading columns" style={{ gridTemplateColumns: columns, gap }}>
+    <div
+      className="group-heading columns"
+      style={{ gridTemplateColumns: columns, gap: gap ?? "var(--list-gap)" }}
+    >
       <div className="column-title" style={{ gridColumn: `1 / span ${span}` }}>
         <h2>{name}</h2>
         {words !== undefined && <span className="group-words">{words}</span>}

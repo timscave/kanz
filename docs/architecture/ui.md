@@ -28,7 +28,7 @@ opened.
 |---|---|
 | `/` | Home |
 | `/budget/:month?` | Budget, in a month written `2026-12` |
-| `/spending`, `/goals`, `/reports`, `/history` | the screens of those names |
+| `/spending`, `/goals`, `/reports`, `/history`, `/conflicts` | the screens of those names |
 | `/accounts/:id` | an account, or a loan |
 | `/settings/:section?` | Settings |
 
@@ -43,6 +43,13 @@ notice, and a callback for each button. `store/useFrameData.tsx` gives it, from 
 Search, Add transaction and Add account open over any screen. Each is one component in `frame/over/`
 that takes `onClose`; Esc closes it too. Before the budget is started, `screens/first-run/` is in the
 place of the frame.
+
+Below a window of 1080 px the sidebar is a strip of icons, and its button Accounts opens the whole of it
+over the page. The elements are the same, so it is CSS but for being open. `main` is the container `page`,
+and the layouts in it change at 1000, 840 and 700 px of **its** width: `@container page (max-width: 840px)`.
+[DESIGN.md](../design/DESIGN.md#a-narrower-window) says what changes at each. In a screen a share of the
+width is written in `cqi`. `styles/widths.test.ts` holds both. The columns of a band go through
+`--band-columns`, so that `Band.css` can put the third part under the others.
 
 A screen is a `Page` with a `PageHeader` in it. A `Band` goes in the `band` of the `Page`: it stays
 at the bottom while the rest scrolls. A band that opens over any screen is the `band` of `FrameData`,
@@ -59,7 +66,7 @@ which is the first with the second on top. Reads and previews are answered from 
 
 | Read | Where it is answered |
 |---|---|
-| `find_transactions`, `list_changes`, `get_change`, `explain` | the server, over HTTP: they need the file. Asked again when the version changes; the last answer stays until the next one is there |
+| `find_transactions`, `list_changes`, `get_change`, `explain` | the server, over HTTP: they need the file. Asked again when the version, the day or the file changes. An answer is only shown when it is of the file that the page shows. The last answer stays until the next one is there, unless the history is another one |
 | every other | the page, at once. The answer is kept until the budget changes, and an answer that is the same draws nothing |
 
 A **write** is planned in the page and shown before anything is sent. Then it goes to the server with
@@ -68,11 +75,78 @@ changed, which takes the place of the plan. A refused write is taken away and th
 lost connection sends it again with the same key, so nothing is done twice. A write that needs
 transactions the page does not have is only shown when its answer is there.
 
+Undo in a notice takes its place in that order when it is pressed, also when the write it takes back
+has no answer yet. The number of the change is filled in when its turn comes. When that write was
+refused, the undo is dropped and only the refusal is told. The same goes for an Undo or a Redo of the
+frame that names no change because the write before it had no answer.
+
+A write says with `Kanz-Opened` which file its form was opened on. The server may have changed to
+another one (R49 to R53 in [Syncing](sync.md)):
+
+- **No budget.** The server is there and answers `no_budget`: the budget of a copy has still to come, or
+  somebody put another file in its place. `NoBudget` takes the place of the whole app then, with the words
+  of the server, at the first load and later. The store goes on asking for the snapshot.
+- **Another file of the same history.** The page loads the budget again and goes on. An answer of the
+  file before, or of one that is not loaded yet, ends its write, and its version and patch are left
+  out: the budget that is loaded has the change.
+- **Another history**, such as a restored backup. A number may stand for another record. So every form
+  closes, an address that names a record is left, and drafts and lists go. A write that was not sent is
+  refused in the page, and one that was sent by the server.
+  - The notice always says that the budget was replaced, and stays like a refusal. When a write was
+    refused for it, or something was typed and not saved, it says that too. The sentences are in
+    [the plan](../plan.md#the-words-of-syncing). A notice about something that was done goes, and one
+    about a refusal stays before it.
+  - A form that waits for its answer is never told one of the budget before. So it goes to no address
+    with a number out of it.
+
 While a write has no answer, what the event stream brings is kept and not yet taken in. It may be that
 very write, and would show twice.
 
 A record made in the page has a number below zero until the server gives it one. The store changes
 the number in what is sent later and in what is asked, so a screen can use it at once.
+
+### Following a main server
+
+`store/Syncing.ts` holds what the server says of it, a `SyncView`. Its `text` and `next` are the words
+on the screen, and the page adds only those of Settings, which are in
+[the plan](../plan.md#the-words-of-syncing).
+
+- The stream brings it as `event: sync`. A main server says nothing there, unless another one took its place
+  or it has conflicts, so `get_sync` is asked once when Settings shows it. It is asked again when the page has its server back, when the budget was loaded again, and on a new
+  day.
+- Another state is shown once it has lasted a second. The words of the same state, another role and
+  the answer to Sync now are shown at once.
+- The number of conflicts is shown at once. `list_conflicts` is an answer of the server: it is asked again
+  with each change, and with each `event: sync`, since a conflict can leave the list without a change.
+- `settle()` of the store keeps one side of a conflict. It sends the `version` of the list and the file that
+  were seen, one choice at a time, and is over once the new list is shown. So no button is pressed on a
+  list that is not true any more. The notice of it has `settles`. While that is there, Undo and Ctrl Z do what
+  its button does: Undo of all the `changes`, the last one first, or "Keep mine after all". Without a button
+  they do nothing. The notice comes with the end of the choice, so its button works at once.
+- An answer that is lost may be of a choice that was made. The list is read again: when the conflict has left
+  it, the notice says that the choice may have been made, and "Keep mine after all" is there after theirs.
+  It stays when its own answer is lost. When mine was kept by then, the server refuses it a second time.
+- What was settled in this page is remembered until the list has it again. One that was kept while the main
+  server was away can come back under its number (R25, R31), and is a conflict like any other then.
+- A connect goes on when its form is closed, and is in the store until it ends: `Joining`. The form
+  tells a refusal while it is open, and the notice does when it is not. What was asked goes with the
+  form. A refused disconnect is told the same way.
+- What is asked before a budget is replaced comes from the server, so its counts are right also when the
+  page has not heard of them. The page shows `message`, and of `next` only how to keep what is here: the
+  rest is for a terminal. When the file of the budget is missing or damaged the form has other words,
+  since only the list of what waits can be kept. When it is the same budget with another history, what waits
+  stays in the list of conflicts, and the form does not say that it is kept beside the budget.
+- An answer to one of these is left out when the stream said something newer meanwhile.
+- A connect that ends with `internal`, or without an answer, may be done all the same. The server
+  answers nothing while a budget that is decided is not in its place. So `get_sync` is asked until it
+  answers, and that says how it ended. Nobody can connect again before.
+- A connect may bring another history. The notice then says that this computer is connected and where
+  the budget before is kept, and the list of what waited for it, in the place of "The budget was
+  replaced by another one."
+- A write that is only in the queue is answered with `queued` and without `change` or `record`. The
+  budget here is without it until the stream brings it, so its notice has no Undo, and a form that opens
+  what it made only closes. An Undo that was pressed before that answer is refused with words of its own.
+  One with `queued` and a `change` was made on the budget here, and is like any other.
 
 ### The hooks
 
@@ -101,18 +175,23 @@ const save = async () => {
 | Hook | What it gives |
 |---|---|
 | `useRead(name, input)` | `data` or `problem`. Of the file, also `waiting`, and no `data` at first |
+| `seen` of those that need the file | what the answer had seen, for the `basedOn` of an Undo in a list |
 | `useLines(name, input)` | the `lines` of `find_transactions` or `list_changes`, and `more` for the `onEnd` of a `VirtualList` |
 | `useWrite()` | `run(name, input, { basedOn, quiet })`. `quiet` leaves the notice out, or answers for a problem whether to |
 | `usePreview(name, input)` | the `result` of a write that is not done, or its `problem`. Nothing without an input |
-| `useOpened()` | what had been seen when the form opened: with it as `basedOn`, a change of the same thing by another since then refuses the write |
+| `useOpened()` | what had been seen when the form opened: with it as `basedOn`, a change of the same thing by another since then refuses the write. The form can stay open: the next press is on what it shows by then |
 | `useSeen()` | a function that gives the same at a moment of your choice, for a field that is typed in place |
-| `useDraft(name)` | what is `typed` in a form, kept when it closes until `clear`. Only the fields a person touched, so the others follow the budget |
+| `useDraft(name)` | what is `typed` in a form, kept when it closes until `clear`, for as long as the budget is the same one. Only the fields a person touched, so the others follow the budget |
+| `useUnsaved(is)` | nothing. It says that something is typed and not saved, so that the notice tells when it is lost with its budget. A form of the budget that is typed in and has no `useDraft` has it |
 | `useAmount(text)` | the amount in a field, or what is wrong with it |
 | `useDay(date)`, `useMonth(month)` | a date in words, `short` without the weekday; a month in words, with the ones around it |
 | `useMonths(count, from)` | months in a row, for a calendar or a list to choose from |
 | `useToday()`, `useSettings()` | today by the server's clock; the currency and the formats |
-| `useStatus()` | the file, the connected apps, the limits, the last check and the copies. Asked each time it is shown |
-| `useAdmin()` | `run(name, input)` for what only the owner can do, under `/v1/admin`. It is not in History. A refusal is in the notice |
+| `useStatus()` | the file, the connected apps, the limits, the last check and the backups. Asked each time it is shown |
+| `useAdmin()` | `run(name, input)` for what is about the file and the connected apps, under `/v1/admin`. It is not in History. A refusal is in the notice |
+| `useSync()` | how this computer follows its main server. Nothing until the server said so |
+| `useConflicts()` | the `list` of what was set aside, `settle(conflict, keep)`, `settling` while a choice is on its way, and `wasSettledHere(id)`, which tells a choice of this page from one that somebody else made |
+| `useMainServer()` | `syncNow`, `connectMain(file, replace)`, `disconnectMain(evenIfQueued)`, and `joining`: the connect that is under way or was refused. `chooseFile` is there only in the desktop window |
 | `useConnection()` | whether the server is there, and how many writes wait for it |
 
 A `result` has two sentences for a person: `did`, for the notice, and `leaves`, for a form: "Leaves
@@ -128,14 +207,14 @@ of its own for it. `get_category` and `get_loan` have no `transactions` in the p
 ### The types
 
 `npm run types` writes `src/api/generated.ts` from `docs/openapi.json`, and the lint fails when it is
-out of date. `Reads`, `Writes` and `Admin` map the name of an operation to its input and result.
+out of date. `Reads`, `Writes`, `Admin` and `Syncs` map the name of an operation to its input and result.
 
 ## Running it
 
 | Command in `ui/` | Shows |
 |---|---|
 | `npm run dev` | the budget of the `kanz serve` that runs. `/v1` is passed on to it with the token of its `server.json`, looked for in `KANZ_DATA_DIR` or the usual place |
-| `npm run dev:mock` | the sample budget, without a server. At `/?new`, a budget that was not started |
+| `npm run dev:mock` | the sample budget, without a server. At `/?new`, a budget that was not started. At `/?sync=offline`, one that follows a main server |
 
 Every script builds the rules first when they are missing or older than their sources. It needs cargo;
 `rust-toolchain.toml` brings the target. The module is a file of its own, so it compiles while it
@@ -148,7 +227,19 @@ The same store, with `mock/MockServer.ts` in the place of HTTP. Writes are plann
 rules, so they are real, and are gone when the page is loaded again. The answers that need the file
 are recorded from the real operations on the sample budget, on 2026-12-15. A write changes one thing
 in them: a change of History that is undone or redone says so. One transaction, asked by its number,
-is found in any recorded list.
+is found in any recorded list. While the sample is a copy with a queue, the last changes of History are
+the queued ones.
+
+`mock/syncing.ts` has every state and every reason of following a main server, with a name each. A test
+holds their words to the table in the plan. `?sync=revoked&queued=3&conflicts=2` opens the sample in
+one, and `&missing` leaves out the file of its budget. In the form, the name of the file says what comes of a connect: `/media/usb/laptop.kanz` works,
+`other.kanz` is of another budget, `changed.kanz` of the same one without a change that was made here, `slow.kanz` takes 20 seconds, and `no-answer.kanz`, `revoked.kanz`
+and the other names in `REFUSALS` are refused.
+
+`mock/conflicts.ts` has the seven conflicts of the mocks. `?sync=connected&conflicts=7` lists them, and a
+larger number makes a long list. Keep mine makes the change with the rules, so its figures and its Undo
+are real. With `&takes=9000` it takes nine seconds, and with `&elsewhere=14` somebody else settles that one
+after a moment.
 
 To record one more, add the call to a file of your screen in `mock/calls/`, then write the answers:
 
@@ -220,13 +311,21 @@ typed is not.
 ### Home
 
 `/?open=cover-18` is what there is to do, with one thing open: `sort-` and a transaction, `cover-` or
-`fund-` and a category, `reconcile-` and an account.
+`fund-` and a category, `reconcile-` and an account, `conflict-` and a conflict.
 
 - `things.ts` puts the lists of `get_overview` in one, and remembers the place of what is open. When it
   is settled, by a person or by another writer, what comes next takes its place.
 - `ToSettle.tsx` has the forms, which are those of the other screens: Cover, Fund and Move money are
   Budget's, and the real balance is the one of an account.
 - The focus goes to the part beside the list when the button that was pressed goes away.
+- What comes in the place of a thing that was settled takes no click of the pointer in its first half second
+  (`parts/useMeant.ts`), so a double click on Fund funds one target. One that was chosen in the list has no
+  such wait. "Add an adjustment" has it too, as it comes where Check was.
+- The conflicts come first. They are no part of the budget in the page, so `conflicts` of `to_do` is 0 there,
+  and the page counts them by `get_sync`. The part beside the list waits for `list_conflicts` before it opens
+  the first thing, on a main server too. Ten are in the list, and "All of them" leads to their own screen.
+- A conflict that somebody else settled stays open and says so, as in the band of its screen. `ToChoose.tsx`
+  draws both states with the parts of that screen.
 
 ### Budget
 
@@ -289,10 +388,56 @@ letter by letter.
 
 - `get_change` has all the words of the band: `title` and `words` are the sentence in two, `taking_back`
   says what Undo or Redo does, and `choices` what each choice does when later changes need this one.
+- A change that came from another device on a later day has `made`, which says when it was made. Its
+  line has it after the sentence.
+- A change with `queued` has "Queued" at the end of its line, and its name for a screen reader ends with a
+  sentence. The band has the words for as long as it is open: once the main server has the change they
+  are hidden and keep their room, so nothing moves.
+- A queued change gets another number once it is saved. `get_change` still finds it under the old one,
+  which the address keeps. The band stays, and the list selects the number that came back. A line with
+  the focus that is drawn anew under another number keeps it: `VirtualList` sees to that.
+- Undo or Redo of the frame, right after a write of the page, waits for the answer to that write and then
+  names its change. It is based on that write, and what somebody else did elsewhere just before does
+  not refuse it. A second Undo in the same moment names no change, and may be refused for that.
 - Undo in a line runs at once. When the answer is `needs_choice` there is no notice: the change opens,
   and the band has the choice.
 - Undo in a line is out of the tab order, which would stop at thousands of them. From the keyboard,
   Enter opens the change, where the same button is.
+
+### Conflicts
+
+`?open=` is the conflict in the band. [DESIGN.md](../design/DESIGN.md#a-conflict) says what it shows.
+
+- `useOpenConflict.ts` holds what the person has in front of them. It compares what they read: another
+  sentence, figure or choice is a change, and "yesterday" in the place of "today" is none.
+- The band has a `key` of the conflict and of each time it was not what it had been. It is drawn anew
+  then, so the focus is on the band and never on a button that says something else by now.
+- One that was settled in this page gives its place to the next one. One that left by itself stays.
+- The next conflict has its buttons where those of the one before were. So a click of the pointer counts only
+  when it began once the button had been there for half a second: `parts/useMeant.ts`. On Home that holds for
+  every thing that comes in the place of another, and every notice has it, as it can come down where the
+  button was. The time is that of the press (`event.timeStamp`), since a busy page can get to it later. The
+  keyboard has no such wait: the focus is on no button then, and a click that is not taken does not bring it.
+- While the server answers `list_conflicts` with a problem, Home has its message in the place of the conflict
+  that is open. The conflict comes back with the list.
+- `Choice.tsx` has the two sides, for the band and for Home. A button that waits is `aria-disabled` and not
+  `disabled`: it keeps the focus.
+- The third column is for later changes. In a page of 840 pixels or less they are under the two
+  sides. The part beside the list of Home is narrower: there the sides are under each other from 1000.
+
+### Settings
+
+`/settings/:section?`. General has "Where the budget lives" (`MainServer.tsx`). `#main-server` in the
+address takes the focus there, as the status in the sidebar does.
+
+- `?open=connect` is the form in the band (`Connect.tsx`), and what is asked before another budget is
+  replaced. `?open=disconnect` is the other one (`Disconnect.tsx`).
+- The page sends the path of the file and never reads it. "Choose the file" is there only in the desktop
+  window, which can tell a path: see [Desktop](desktop.md#kanzapp). In a browser a line under the
+  field asks for the whole path.
+- `file_version` of `get_status` is 0 while a copy has no budget. Settings then promises nothing about
+  changes that are kept.
+- In a page of 840 pixels or less the third part of these bands is under the other two.
 
 ### Transactions
 
@@ -334,7 +479,8 @@ that compares it with the bank. The operations say the difference and what to do
 - `*.timing.test.tsx`: a keystroke in a select list, in a list of 30 000 lines, in the search of
   History, in the transaction form and in a form with a preview takes less than 16 ms. So does a step
   of the scroll of 30 000 transactions, and showing a write on a budget of five years, on Budget too.
-  Going to another screen and opening the band take less than 100 ms on the same budget. A read of
+  Going to another screen and opening the band take less than 100 ms on the same budget. Of 2 000 conflicts
+  only the lines in view are drawn, and one opens in less than 50 ms. A read of
   the page takes less than 5 ms. They run one at a time, with the loose bound unless
   `KANZ_REQUIRE_TIME_BUDGETS=1`.
 - `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and

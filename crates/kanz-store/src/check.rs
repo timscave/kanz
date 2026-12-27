@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use kanz_core::{Budget, Change, Id, Snapshot, Transaction, work_out};
 
 use crate::records::{self, TRANSACTION};
+use crate::whole::unreadable;
 use crate::{Result, Store, log};
 
 /// What a check found.
@@ -33,16 +34,36 @@ impl Store {
                     .as_str()
                     .unwrap_or("a broken reference")
                     .to_owned();
+                if let Some(code) = unanswered(&line) {
+                    let why = rusqlite::ffi::Error::new(code);
+                    return Err(rusqlite::Error::SqliteFailure(why, Some(line)).into());
+                }
                 if Some(line.as_str()) != fine {
                     report.problems.push(format!("The file: {line}."));
                 }
             }
         }
 
+        // Without one, two histories could not be compared (R6).
+        let mut unstamped = sql.prepare("SELECT version FROM applications WHERE stamp = ''")?;
+        let mut rows = unstamped.query([])?;
+        while let Some(row) = rows.next()? {
+            let version: i64 = row.get(0)?;
+            report
+                .problems
+                .push(format!("Version {version} has no stamp."));
+        }
+
+        for version in unreadable(sql)? {
+            report
+                .problems
+                .push(format!("Version {version} of the history cannot be read."));
+        }
+
         let mut budget = Budget::default();
         let mut replayed: BTreeMap<Id, Transaction> = BTreeMap::new();
         let mut broken = None;
-        log::applications(sql, |application| {
+        let replay = log::applications(sql, |application| {
             report.applications += 1;
             for change in &application.changes {
                 if let Change::Transaction(delta) = change
@@ -71,16 +92,27 @@ impl Store {
             }
             budget.version = application.version;
             Ok(())
-        })?;
+        });
+        match replay {
+            // There is nothing to compare the rest with.
+            Err(error) if error.is_damage() => {
+                report.problems.push(format!(
+                    "The history cannot be read after version {}.",
+                    budget.version
+                ));
+                return Ok(report);
+            }
+            replay => replay?,
+        }
         report.problems.extend(broken);
 
         // The records and the totals in the file, against those of the log.
-        let facts = |snapshot: Snapshot| Snapshot {
-            last_uses: Vec::new(),
-            ..snapshot
-        };
-        let (kept, worked) = (facts(records::load(sql)?), facts(budget.snapshot()));
-        compare(&mut report.problems, &kept, &worked);
+        let kept = Budget::from(records::load(sql)?);
+        let differ = differences(&kept, &budget);
+        let kept = kept.snapshot();
+        report
+            .problems
+            .extend(differ.map(|what| format!("The {what} are not what the log says.")));
 
         let stored = records::read_transactions(
             sql,
@@ -174,15 +206,22 @@ impl Store {
     }
 }
 
-fn compare(problems: &mut Vec<String>, kept: &Snapshot, worked: &Snapshot) {
-    macro_rules! same {
-        ($($field:ident $what:literal),* $(,)?) => {$(
-            if kept.$field != worked.$field {
-                problems.push(format!("The {} are not what the log says.", $what));
-            }
-        )*};
+/// What is not the same in two states of a budget. **This is the one list of what counts**: everything
+/// but what [`Snapshot::facts`] leaves out.
+pub(crate) fn differences(
+    one: &Budget,
+    other: &Budget,
+) -> impl Iterator<Item = &'static str> + use<> {
+    let [one, other] = [one, other].map(|budget| budget.snapshot().facts());
+    macro_rules! differ {
+        ($($field:ident $what:literal),* $(,)?) => {{
+            // A field that is new in the budget has to be named here.
+            let Snapshot { $($field),* } = &one;
+            [$(($field != &other.$field, $what)),*]
+        }};
     }
-    same!(
+    let all = differ!(
+        version "versions",
         settings "settings",
         accounts "accounts",
         groups "groups",
@@ -195,5 +234,38 @@ fn compare(problems: &mut Vec<String>, kept: &Snapshot, worked: &Snapshot) {
         account_months "kept totals of the accounts",
         balances "balances",
         needs_category "transactions that need a category",
+        last_uses "suggestions",
+        uses "counts of what names an account or a category",
     );
+    all.into_iter()
+        .filter_map(|(differs, what)| differs.then_some(what))
+}
+
+/// Why a page could not be read, when that is no fault of what is in it. SQLite has it in the words of a
+/// check, among what is wrong with the file.
+fn unanswered(line: &str) -> Option<i32> {
+    let (_, code) = line.split_once("unable to get the page. error code=")?;
+    let code = code.trim_end().parse().ok()?;
+    (code & 0xff != rusqlite::ffi::SQLITE_CORRUPT).then_some(code)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::StoreError;
+
+    #[test]
+    fn a_page_that_the_disk_does_not_give_is_no_damage() {
+        let says = |code| format!("Tree 3 page 7: unable to get the page. error code={code}");
+        let read_failed = rusqlite::ffi::SQLITE_IOERR_READ;
+        assert_eq!(unanswered(&says(read_failed)), Some(read_failed));
+        let why = rusqlite::ffi::Error::new(read_failed);
+        let why = StoreError::from(rusqlite::Error::SqliteFailure(why, None));
+        assert!(!why.is_damage());
+        assert_eq!(unanswered(&says(rusqlite::ffi::SQLITE_CORRUPT)), None);
+        assert_eq!(
+            unanswered("Tree 3 page 7: btreeInitPage() returns error code 11"),
+            None
+        );
+    }
 }

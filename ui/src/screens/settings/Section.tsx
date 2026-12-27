@@ -47,17 +47,20 @@ interface SettingProps {
   readonly words?: ReactNode;
   /** `need` when something is wrong. */
   readonly tone?: "need";
+  /** A line of its own under them: what to do about it. */
+  readonly more?: ReactNode;
   /** Its value, or what changes it. */
   readonly children?: ReactNode;
 }
 
 /** A line of a list of settings. */
-export function Setting({ name, words, tone, children }: SettingProps) {
+export function Setting({ name, words, tone, more, children }: SettingProps) {
   return (
-    <li className="setting">
+    <li className={classes("setting", more !== undefined && "tall")}>
       <span>{name}</span>
       <span className={classes("setting-words", tone)}>{words}</span>
       <span className="setting-value">{children}</span>
+      {more !== undefined && <span className="setting-more">{more}</span>}
     </li>
   );
 }

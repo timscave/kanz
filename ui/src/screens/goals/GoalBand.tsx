@@ -17,10 +17,11 @@ import {
   useRead,
   useSettings,
   useToday,
+  useUnsaved,
   useWrite,
 } from "../../store";
 
-const COLUMNS = "clamp(250px, 23.44vw, 300px) minmax(0, 1fr) clamp(210px, 19.54vw, 250px)";
+const COLUMNS = "clamp(250px, 28.85cqi, 300px) minmax(0, 1fr) clamp(210px, 24.05cqi, 250px)";
 const MONTHS_BACK = 4;
 
 interface GoalBandProps {
@@ -177,6 +178,7 @@ function ChangeForm({ goal, target, onClose }: ChangeFormProps) {
   const isSame = amount === target.amount.text && by === target.due && yearly === target.yearly;
   const input = { category: goal.id, amount, by, yearly };
   const preview = usePreview("set_goal", isSame ? undefined : input);
+  useUnsaved(!isSame);
 
   const save = async (event: FormEvent) => {
     event.preventDefault();

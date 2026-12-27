@@ -42,6 +42,12 @@
   color: var(--off);
   border-color: var(--off);
 }
+/* One that keeps the focus while what it does is under way. */
+.button[aria-disabled="true"] {
+  border-color: var(--off);
+  color: var(--off);
+  cursor: default;
+}
 .button.main:disabled,
 .button.dark:disabled {
   color: var(--bg);
@@ -51,7 +57,7 @@
 .button.red:disabled {
   border-color: transparent;
 }
-.button.plain:hover:enabled {
+.button.plain:hover:enabled:not([aria-disabled="true"]) {
   background: var(--side);
 }
 .button.main:hover:enabled {

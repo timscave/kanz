@@ -11,12 +11,13 @@ import {
   useOpened,
   usePreview,
   useSettings,
+  useUnsaved,
   useWrite,
 } from "../../store";
 import { PaidFrom } from "./PaidFrom";
 
 const COLUMNS =
-  "clamp(150px, 28.6vw - 136px, 230px) minmax(0, 1fr) clamp(180px, 25vw - 70px, 250px)";
+  "clamp(150px, 35.2cqi - 136px, 230px) minmax(0, 1fr) clamp(180px, 30.8cqi - 70px, 250px)";
 
 interface FormProps {
   readonly view: LoanView;
@@ -41,6 +42,7 @@ export function TermsBand({ view, onClose }: FormProps) {
   const isSame = fields === before && category === loan.category?.id;
   const input = { loan: loan.account.id, ...termsOf(fields), category };
   const preview = usePreview("set_loan", isSame ? undefined : input);
+  useUnsaved(!isSame);
 
   const save = async () => {
     const sent = run("set_loan", input, { basedOn: opened });
@@ -86,6 +88,7 @@ export function TargetBand({ view, onClose }: FormProps) {
       ? { category: category.id, kind: "pay_off" as const, loan: loan.account.id, by }
       : undefined;
   const preview = usePreview("set_goal", input);
+  useUnsaved(input !== undefined);
 
   const save = async () => {
     if (!input) return;

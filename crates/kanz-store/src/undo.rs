@@ -12,11 +12,14 @@ use kanz_core::{
     Assignment, Budget, Change, Counts, Date, Delta, Entity, Id, Line, Loan, Money, Record,
     Transaction, TransactionKind, Transfer, Unfit,
 };
+use rusqlite::Connection;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use crate::log::{self, Act, ApplicationKind};
+use crate::numbers::Kept;
+use crate::together::Together;
 use crate::{Applied, ChangeHead, Pending, Result, Store, StoreError, records, write_all};
 
 /// How to undo a change that later ones depend on.
@@ -51,6 +54,9 @@ pub struct Outcome {
     /// The changes it takes back or puts back, in order. The one that was named is the last.
     pub heads: Vec<ChangeHead>,
     pub changes: Vec<Change>,
+    /// How many versions it takes: one for each change that it takes back or puts back, and for each
+    /// balance that it lifts.
+    pub versions: u64,
 }
 
 /// The records that stand in the way of taking a change back.
@@ -403,6 +409,18 @@ impl Store {
         self.outcome(self.plan_redo(change)?)
     }
 
+    /// What a change did to each record, the last time it did or undid it: what is taken back when it
+    /// is undone, and put back when it is redone.
+    pub fn did(&self, change: Id) -> Result<Vec<Change>> {
+        let head = log::head(&self.connection, change)?;
+        let version = if head.applied {
+            self.did_at(&head)?
+        } else {
+            head.version
+        };
+        log::rows(&self.connection, version)
+    }
+
     /// The changes made since that stand in the way of undoing this one, newest first.
     pub fn dependents(&self, change: Id) -> Result<Vec<ChangeHead>> {
         match self.plan_undo(change, How::Alone, usize::MAX) {
@@ -416,8 +434,10 @@ impl Store {
         let mut budget = Budget::clone(&self.budget);
         let mut heads = Vec::new();
         let mut changes = Vec::new();
+        let mut versions = 0;
         let kind = steps.last().map(|step| step.kind);
         for step in steps {
+            versions += 1;
             budget.apply(&step.changes)?;
             // Lifting a balance is a part of undoing its change, which is told once.
             if Some(step.kind) == kind {
@@ -429,6 +449,7 @@ impl Store {
             budget,
             heads,
             changes,
+            versions,
         })
     }
 
@@ -534,40 +555,17 @@ impl Store {
         Ok(())
     }
 
-    /// The version at which a change last did what it does. Putting it back after a balancing
-    /// change only took the balance out again.
     fn did_at(&self, head: &ChangeHead) -> Result<u64> {
-        let mut versions = log::versions(&self.connection, head.id)?;
-        if !head.applied {
-            versions.pop();
-        }
-        while let &[.., done, undone, _] = versions.as_slice()
-            && self.balances(undone, done)?
-        {
-            versions.truncate(versions.len() - 2);
-        }
-        Ok(versions.last().copied().unwrap_or(head.version))
+        let versions = log::versions(&self.connection, head.id)?;
+        Ok(did_at(&self.connection, versions, head.applied)?.unwrap_or(head.version))
     }
 
     /// Whether a change that is undone was undone by a balancing change.
     fn is_balanced(&self, head: &ChangeHead) -> Result<bool> {
         match log::versions(&self.connection, head.id)?.as_slice() {
-            &[.., done, undone] if !head.applied => self.balances(undone, done),
+            &[.., done, undone] if !head.applied => balances(&self.connection, undone, done),
             _ => Ok(false),
         }
-    }
-
-    /// Whether an undo is a balancing change: it made transactions that the change had not.
-    fn balances(&self, undone: u64, done: u64) -> Result<bool> {
-        let had: BTreeSet<_> = log::rows(&self.connection, done)?
-            .iter()
-            .map(|row| (row.entity(), row.id()))
-            .collect();
-        let made = |row: &Change| {
-            matches!(row, Change::Transaction(delta) if delta.before.is_none())
-                && !had.contains(&(row.entity(), row.id()))
-        };
-        Ok(log::rows(&self.connection, undone)?.iter().any(made))
     }
 
     /// Whether a change was made or undone since a version, all told: one that was made and undone
@@ -634,7 +632,6 @@ impl Store {
         date: Date,
     ) -> Result<Vec<Change>> {
         let mut changes = Vec::new();
-        let mut next = self.next_id;
         // The new transaction for each old one, to link the two sides of a transfer.
         let mut made: BTreeMap<Id, Transaction> = BTreeMap::new();
         for row in log::rows(&self.connection, self.did_at(head)?)? {
@@ -655,7 +652,8 @@ impl Store {
                         continue;
                     }
                     let one = Transaction {
-                        id: next,
+                        // It gets one of its own below.
+                        id: 0,
                         date,
                         amount,
                         title: "Balancing change".to_owned(),
@@ -669,7 +667,6 @@ impl Store {
                         return Err(StoreError::NoBalance);
                     }
                     made.insert(model.id, one);
-                    next += 1;
                 }
                 Change::Assignment(_) => {
                     if let Ok(Some(change)) = working.back_one(row) {
@@ -681,6 +678,12 @@ impl Store {
         }
         if made.is_empty() {
             return Err(StoreError::NoBalance);
+        }
+        // In the order they are written, which is the one they are found in again (R21). Those that they
+        // had when this was made before come first (R20).
+        let kept = self.kept.transactions.iter().copied();
+        for (transaction, number) in made.values_mut().zip(kept.chain(self.next_id..)) {
+            transaction.id = number;
         }
         for transaction in made.values() {
             let mut transaction = transaction.clone();
@@ -708,12 +711,13 @@ impl Store {
     fn run(&mut self, steps: Vec<Step>, act: &Act) -> Result<Vec<Applied>> {
         let mut budget = Budget::clone(&self.budget);
         let mut applied = Vec::new();
-        let sql = self.connection.transaction()?;
+        let sql = Together::begin(&self.connection)?;
         let last = steps.len().saturating_sub(1);
         // What the whole act did is told with its last step, which is the change that was named.
         let part = Act {
             at: act.at,
             connection: act.connection,
+            made: act.made,
             ..Act::default()
         };
         for (at, step) in steps.into_iter().enumerate() {
@@ -738,12 +742,54 @@ impl Store {
                 budget,
             });
         }
-        sql.commit()?;
+        sql.keep()?;
         for one in &applied {
             self.take(Arc::clone(&one.budget), &one.changes);
         }
+        self.kept = Kept::default();
         Ok(applied)
     }
+}
+
+/// The version at which a change last did what it does, of those at which it was made, undone and redone.
+/// Putting it back after a balancing change only took the balance out again.
+fn did_at(sql: &Connection, mut versions: Vec<u64>, applied: bool) -> Result<Option<u64>> {
+    if !applied {
+        versions.pop();
+    }
+    while let &[.., done, undone, _] = versions.as_slice()
+        && balances(sql, undone, done)?
+    {
+        versions.truncate(versions.len() - 2);
+    }
+    Ok(versions.last().copied())
+}
+
+/// Whether an undo is a balancing change: it made transactions that the change had not.
+fn balances(sql: &Connection, undone: u64, done: u64) -> Result<bool> {
+    let had: BTreeSet<_> = log::rows(sql, done)?
+        .iter()
+        .map(|row| (row.entity(), row.id()))
+        .collect();
+    let made = |row: &Change| {
+        matches!(row, Change::Transaction(delta) if delta.before.is_none())
+            && !had.contains(&(row.entity(), row.id()))
+    };
+    Ok(log::rows(sql, undone)?.iter().any(made))
+}
+
+/// What a change did before it was undone or redone at a version: the same as [`Store::did`] said then.
+pub(crate) fn did_before(sql: &Connection, change: Id, version: u64) -> Result<Vec<Change>> {
+    let mut versions = log::versions(sql, change)?;
+    versions.retain(|one| *one < version);
+    let Some(last) = versions.last().copied() else {
+        return Ok(Vec::new());
+    };
+    let did = match log::stood_at(sql, change, last)? {
+        true => did_at(sql, versions, true)?,
+        false => Some(last),
+    };
+    log::rows(sql, did.unwrap_or(last))
 }
 
 fn sides<T>(delta: &Delta<T>) -> impl Iterator<Item = &T> {

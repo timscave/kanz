@@ -5,11 +5,16 @@
 //! `PROPTEST_CASES` sets how many walks each test makes.
 
 mod change;
+#[path = "../common/mod.rs"]
+mod common;
 mod diagram;
 mod everything;
 mod goal;
 mod inputs;
+mod later;
 mod loan;
+#[path = "../../../kanz-store/tests/common/mod.rs"]
+mod rebuilt;
 mod reconcile;
 mod transaction;
 mod world;

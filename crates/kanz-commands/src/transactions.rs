@@ -6,6 +6,7 @@ use kanz_core::{
 use kanz_ops::views::TransactionView;
 use kanz_ops::{Amount, Code, Named, Problem, account, category, group};
 use kanz_store::{TRANSACTION, read_transactions};
+use memchr::memmem::Finder;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -90,7 +91,7 @@ pub struct Found {
 
 /// A text looked for: the records whose names have it, and what it is itself.
 struct Text {
-    folded: String,
+    folded: Finder<'static>,
     accounts: Vec<Id>,
     categories: Vec<Id>,
     amount: Option<Money>,
@@ -116,7 +117,7 @@ impl Text {
             .ok()
             .map(Money::abs);
         Some(Self {
-            folded,
+            folded: Finder::new(&folded).into_owned(),
             accounts,
             categories,
             amount,
@@ -131,7 +132,7 @@ impl Text {
                 .iter()
                 .any(|one| self.categories.contains(one))
             || self.amount == Some(row.amount.abs())
-            || row.words.contains(&self.folded)
+            || self.folded.find(row.words.as_bytes()).is_some()
     }
 }
 

@@ -15,7 +15,12 @@ export interface WindowState {
   readonly maximized: boolean;
 }
 
-export const MINIMUM = { width: 1100, height: 640 };
+/**
+ * The smallest size it opens with, and the narrowest the page is drawn for. The window manager is not
+ * told: one that tiles makes a window as narrow as it wants, and on Wayland Chromium would then keep
+ * the page at the minimum and leave its right side outside of the window.
+ */
+export const MINIMUM = { width: 640, height: 480 };
 const DEFAULT = { width: 1280, height: 800 };
 /** How much of the title bar must be on a screen for the window to be dragged back. */
 const GRIP = { width: 100, height: 40 };

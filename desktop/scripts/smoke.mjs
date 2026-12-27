@@ -65,7 +65,7 @@ async function shell() {
     const [only, ...more] = BrowserWindow.getAllWindows();
     const { width, height } = screen.getPrimaryDisplay().workArea;
     return {
-      wanted: [Math.max(1100, Math.min(1280, width)), Math.max(640, Math.min(800, height))],
+      wanted: [Math.max(640, Math.min(1280, width)), Math.max(480, Math.min(800, height))],
       more: more.length,
       minimum: only.getMinimumSize(),
       size: only.getSize(),
@@ -73,7 +73,16 @@ async function shell() {
     };
   });
   const { wanted, ...found } = window;
-  assert.deepEqual(found, { more: 0, minimum: [1100, 640], size: wanted, menu: false });
+  assert.deepEqual(found, { more: 0, minimum: [0, 0], size: wanted, menu: false });
+
+  // A tiling window manager makes it as narrow as it wants, and the page follows.
+  for (const wide of [930, 560, 1280]) {
+    await app.evaluate(
+      ({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 700),
+      wide,
+    );
+    await page.waitForFunction((width) => window.innerWidth === width, wide);
+  }
 
   // Events come one by one, not in a lump.
   await page.waitForFunction(() => window.arrivals.length >= 5);
@@ -130,6 +139,18 @@ async function shell() {
     existsSync(`${saved}-${name}`) && readFileSync(`${saved}-${name}`, "utf8");
   assert.equal(await until("the export", file("k.json")), '{"exported":true}');
   assert.equal(await until("the page's file", file("made.txt")), "made here");
+
+  // The dialog for a file, with an answer in the place of a person.
+  await app.evaluate(({ dialog }) => {
+    dialog.showOpenDialog = async (_window, { properties }) => ({
+      canceled: false,
+      filePaths: [`/media/usb/${properties.join()}.kanz`],
+    });
+  });
+  const chosen = await page.evaluate(() =>
+    fetch("/shell/choose-file", { method: "POST" }).then((response) => response.json()),
+  );
+  assert.deepEqual(chosen, { file: "/media/usb/openFile.kanz" });
 
   // A second launch ends at once and brings the first window back.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide());
@@ -234,6 +255,42 @@ async function shares() {
   console.log("smoke: a server that was there is used and left running");
 }
 
+/** A server left from another version: an older one gives way, and a newer one is left alone. */
+async function versions() {
+  const own = JSON.parse(
+    readFileSync(join(import.meta.dirname, "../package.json"), "utf8"),
+  ).version;
+  const serve = async (version) => {
+    await until("the last server to go", () => !existsSync(join(data, "kanz.lock")));
+    const other = spawn(process.env.KANZ_BINARY, ["serve", "--data-dir", data], {
+      stdio: "ignore",
+      env: { ...process.env, KANZ_FAKE_VERSION: version },
+    });
+    await until(`a server of ${version}`, () => {
+      return existsSync(join(data, "server.json")) && serverInfo().pid === other.pid;
+    });
+    return other;
+  };
+
+  const old = await serve("0.0.9");
+  const updated = await open();
+  assert.equal(await status(updated.page, "/v1/snapshot"), 200);
+  assert.equal(serverInfo().version, own);
+  assert.equal(alive(old.pid), false, "the older server still runs");
+  await quit(updated.app);
+
+  const newer = await serve("99.10.0");
+  // The page draws nothing without a server: what is laid over it is looked at instead.
+  const { app } = await open(() => true);
+  const said = await until("the page that says so", () => covering(app));
+  assert.match(said, /Kanz 99\.10\.0 has your budget/);
+  assert.match(said, /install the newest Kanz/);
+  await quit(app);
+  assert.equal(alive(newer.pid), true, "the newer server was stopped");
+  newer.kill();
+  console.log("smoke: an older server is replaced, and a newer one is left alone");
+}
+
 try {
   await opens();
   if (fake) {
@@ -241,6 +298,7 @@ try {
     await survives();
     await crashes();
     await shares();
+    await versions();
   }
 } catch (error) {
   console.error(error);

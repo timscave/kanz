@@ -23,7 +23,9 @@ develop ──● chore(release): X.Y.Z
 Each one needs a clean working tree, and says what is missing.
 
 1. `scripts/release.sh X.Y.Z prepare` sets the version in `Cargo.toml`, in both `package.json` and in
-   `docs/openapi.json`, and opens a pull request into `develop`. Merge it.
+   `docs/openapi.json`, and opens a pull request into `develop`. It also writes
+   `crates/kanz-commands/tests/files/queue-X.Y.Z.sql`: a queue of this version with every kind of write
+   in it. Every later version is tested with it, so it is never changed. Merge the pull request.
 2. `scripts/release.sh X.Y.Z branch` makes `release/X.Y.Z` from `develop` and opens its pull request
    into `main`. Merge it with a merge commit, once the checks have passed:
    `gh pr merge release/X.Y.Z --merge`.
@@ -50,5 +52,5 @@ with one it shows Home.
 ## A fix that cannot wait
 
 It starts from `main`: push `hotfix/X.Y.Z` from it, open the fix as a pull request into that branch
-with its notes and the new version, merge that branch into `main`, and tag it as in step 3. Then
+with its notes, the new version and its `queue-X.Y.Z.sql`, merge that branch into `main`, and tag it as in step 3. Then
 bring the fix to `develop` with a pull request, as any change.

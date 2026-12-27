@@ -3,11 +3,12 @@
 use kanz_core::{Date, Entity, Id, Month, history_day, month_and_year, month_name};
 use kanz_ops::views::TransactionView;
 use kanz_ops::{Amount, Area, Effect, LaterChange, Ledger, Named, Place, Problem, Which, account};
-use kanz_store::ChangeHead;
 use kanz_store::log::{self, Listing};
+use kanz_store::{ChangeHead, Numbers};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::commands::held;
 use crate::details::Detail;
 use crate::registry::Reading;
 use crate::{Clock, SqlLedger, problem};
@@ -31,6 +32,31 @@ pub struct ChangeView {
     pub reason: Option<String>,
     pub can_undo: bool,
     pub can_redo: bool,
+    /// The day it was made, when it was saved here on another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<MadeOn>,
+    /// Whether what was last done with it is not on the main server yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queued: bool,
+}
+
+/// When a change was made that came from another device later.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MadeOn {
+    pub date: Date,
+    /// "Made yesterday" or "Made Thu 31 Dec".
+    pub text: String,
+}
+
+impl MadeOn {
+    fn new(date: Date, today: Date) -> Self {
+        let text = match history_day(date, today).as_str() {
+            "Today" => "Made today".to_owned(),
+            "Yesterday" => "Made yesterday".to_owned(),
+            day => format!("Made {day}"),
+        };
+        Self { date, text }
+    }
 }
 
 pub fn view(head: ChangeHead, clock: &Clock, today: Date) -> ChangeView {
@@ -51,6 +77,13 @@ pub fn view(head: ChangeHead, clock: &Clock, today: Date) -> ChangeView {
         reason: head.reason,
         can_undo: head.applied && !head.automatic,
         can_redo: !head.applied,
+        // Only a device says when it was. What was saved as it was made has nothing to tell, also after
+        // the zone here changed.
+        made: (head.made)
+            .filter(|made| made.at.is_some() && made.on != date)
+            .map(|made| MadeOn::new(made.on, today)),
+        // What the budget adds by itself is never sent. The main server adds its own (R33).
+        queued: head.version >= Numbers::TEMPORARY.version && !head.automatic,
     }
 }
 
@@ -114,11 +147,11 @@ pub fn list_changes(input: ListChangesInput, reading: &Reading<'_>) -> Result<Ch
             let start = |month: Month| reading.clock.moment(month.first_day(), 0, 0);
             (start(month), start(month.next()))
         }),
-        connection: None,
         limit: input.limit.unwrap_or(50).min(500),
         offset,
     };
-    let (heads, counts) = log::list(reading.sql, &listing).map_err(problem)?;
+    let (heads, counts) =
+        log::list(reading.sql, &mut held(reading.words), &listing).map_err(problem)?;
     let all = counts.transactions + counts.budget + counts.accounts;
     let of_area = match input.area {
         None => all,

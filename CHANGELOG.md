@@ -2,6 +2,82 @@
 
 Every release, newest first. The notes are for the person who uses the app.
 
+## 0.3.0
+
+- **Kanz fits in a narrow window.** From 640 pixels nothing is cut off, as beside another window on a screen
+  that is split. The sidebar is a strip of icons then, and one of them opens the accounts.
+- **Your other computers**: Kanz can open an address on a private network such as Tailscale, where a
+  machine that you let in reads and changes this budget. `kanz devices add laptop --to laptop.kanz` writes the
+  file that lets one in, and `kanz devices revoke` cuts it off at once. It is closed until you open
+  it: `docs/architecture/server.md` says how. Kanz does not encrypt what passes, so the network has to.
+  `kanz status` says whether the address is open.
+- **Kanz runs in the background.** `kanz service install` has it start by itself, with no window and
+  nobody signed in, on Linux with systemd. The app uses it too, and closing the window leaves it
+  running. An update is taken up by itself. `kanz service status` says how it is, and `kanz service
+  remove` takes it away and leaves the budget. `docs/guides/main-server.md` goes through it step by
+  step.
+- **Another file in the place of `kanz.db`.** When somebody copied a backup over the budget by hand while
+  Kanz was running, Kanz did not answer any more, and changes could be lost. Now it notices that in most
+  cases, says what happened and what to do, and keeps the budget that was open in `backups/` when it still
+  can. It is still not safe: use `kanz backups restore`, or stop Kanz first. On a computer that follows a main
+  server, do not put an older file there at all, also when Kanz is stopped: a change that you made there before
+  could be replaced by your next one without a question. Both stay in History.
+- **A copy of your budget on another computer.** `kanz connect laptop.kanz`, with the file that `kanz
+  devices add` wrote, gives a computer the whole budget with its History, and it gets each change within a
+  second. You change the budget on either of them. When its budget file is damaged or removed it gets the
+  budget again. `kanz sync status` says how it is, `kanz sync now` tries at once, and `kanz disconnect` ends
+  it. What only that computer has of the same budget comes into the list of conflicts, for you to choose. Another
+  budget is never replaced without `--replace`. The one that was there is kept in `backups/`. An assistant can do
+  all of this too.
+- **Go on without the main server.** While it is off, or you are on the way, change the budget on the other
+  computer as always: in the app, with an assistant or with `kanz`. What you change is in the figures at once,
+  and Undo works. It is sent by itself, in your order, once the main server is back, also when you closed
+  Kanz or turned the computer off meanwhile. Interest that a loan gets in that time is final once the main
+  server has added it. When the budget file on this computer is damaged in that time, Kanz tells you, goes on
+  with what it shows, and keeps that whole budget. The app, `kanz status` and an assistant say where it is.
+- **When the main server is lost,** another computer takes its place. `kanz promote` there says first when it
+  was last synced and what is missing, and with `--yes` makes it the main server, with what you changed
+  meanwhile. It says what to do on your other computers. If the old main server comes back, it stops by itself.
+  Connect it like any other computer: what only it had comes into its list of conflicts, and nothing is lost or
+  made twice. `docs/guides/main-server.md` goes through it.
+- **After a backup is restored on the main server,** your other computers still have what was changed since.
+  Connect them again, and each of those changes is in the list of conflicts. What you changed there while the main
+  server was away is sent as ever.
+- **When both computers changed the same thing, you choose.** New transactions and money for a category never
+  get in each other's way. When the main server has another change to the same thing by the time yours is sent,
+  yours is set aside with what needs it, and nothing is overwritten. `kanz conflicts list` shows what you did,
+  what was done there and what each choice leaves, and `kanz conflicts settle` keeps one of the two. An
+  assistant can do it too. What you left out can still be kept later.
+- **The same in the app.** On a copy, a line above Settings says whether it is up to date, and what to do
+  when something is asked. Settings has "Where the budget lives": there you connect with the file, sync
+  now and disconnect. In History, "Queued" is beside each change that the main server does not have yet.
+  When both computers changed the same thing, "2 conflicts" is above Settings, and Home has them as the first
+  things to do. Each shows both sides, what each one leaves, and a button that keeps it.
+- **Your computers need not be updated at the same time.** Two versions of Kanz that do not understand
+  each other send nothing, and `kanz sync status` says on which computer to update it. What waits is
+  sent by itself once both are updated.
+- **Revoking an app stops what it had asked already.** A change that was still waiting when you revoked
+  a script or the assistant could be made after it. Now nothing of it is written any more. And an app
+  that was following your changes as they happen went on getting them. It gets no more of them now.
+- **A change that is too large is refused.** One of more than 2 MB, such as a very long text that was pasted,
+  was sent again and again, and nothing after it was saved. Now the app says so and goes on.
+- **A power cut leaves your settings whole.** `kanz.toml` could be empty after the computer went off in the
+  seconds after Kanz had made it. It is brought to the disk now before it counts.
+- **The limits in `kanz.toml` are for scripts.** The assistant on your computer has none any more,
+  since each of its changes can be undone. If you had set limits for it, write them under
+  `[assistant]`.
+
+**If you have a `kanz.toml` already**, Kanz does not change it, and its comment is out of date. It says
+"What a connected app or an assistant may do in one go", and `[limits]` under it holds for scripts
+only. You can correct the comment. To limit the assistant, add this:
+
+```toml
+[assistant]
+amount = 5000
+lines = 50
+changes_an_hour = 120
+```
+
 ## 0.2.0
 
 Entering a transaction is simpler: one title, and nothing to mark as cleared.

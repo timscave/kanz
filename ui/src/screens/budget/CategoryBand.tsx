@@ -24,7 +24,7 @@ export interface OpenForm {
   readonly month: string;
 }
 
-const COLUMNS = "clamp(250px, 22.9vw, 292px) minmax(0, 1fr) clamp(210px, 20vw, 256px)";
+const COLUMNS = "clamp(250px, 28.2cqi, 292px) minmax(0, 1fr) clamp(210px, 24.62cqi, 256px)";
 /** The most the server answers with at once, and more than a category has in a month. */
 const LINES = 500;
 const MONTHS_BEFORE = 3;

@@ -1,4 +1,5 @@
 import { createContext, type ReactNode, useContext } from "react";
+import type { NoticeButton } from "../parts/Notice";
 import type { Amount } from "../parts/types";
 
 export interface FrameAccount {
@@ -15,13 +16,30 @@ export interface FrameNotice {
   readonly refused?: boolean;
   /** Takes it back. Without it the notice has no Undo. */
   readonly onUndo?: () => void;
+  /** Its words when it is no Undo. It stays then until it is closed or something else is done. */
+  readonly button?: NoticeButton;
+  /** What the button does is under way. */
+  readonly waits?: boolean;
+}
+
+/** How the budget here follows a main server. */
+export interface FrameSync {
+  readonly state: "connected" | "syncing" | "offline" | "needs_attention";
+  /** The state in the words of the server. */
+  readonly text: string;
+  /** Whether they say that the budget file here is damaged or gone. */
+  readonly isLost?: boolean;
 }
 
 /** What the frame shows and what its buttons do. The store gives it, and the screens may read it. */
 export interface FrameData {
   readonly accounts: readonly FrameAccount[];
-  /** How many things there are to do on Home. */
+  /** How many things there are to do on Home, the conflicts among them. */
   readonly toDo: number;
+  /** Nothing on a main server, and while nobody knows. */
+  readonly sync?: FrameSync;
+  /** How many conflicts there are to settle. */
+  readonly conflicts: number;
   /** What Undo would take back, in the words of History. Without it there is nothing to undo. */
   readonly undo?: string;
   readonly redo?: string;
@@ -44,6 +62,7 @@ const nothing = () => {};
 export const EMPTY_FRAME: FrameData = {
   accounts: [],
   toDo: 0,
+  conflicts: 0,
   onUndo: nothing,
   onRedo: nothing,
   onDismissNotice: nothing,

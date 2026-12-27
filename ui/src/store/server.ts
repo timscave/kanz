@@ -1,12 +1,29 @@
-import { type Problem, ROUTES } from "../api/generated";
+import { type Problem, ROUTES, type SyncView } from "../api/generated";
 
 export type Operation = keyof typeof ROUTES;
 export type Input = Readonly<Record<string, unknown>>;
 
 /** What a server answers. A connection that is lost is no answer, but an error. */
-export type Reply =
+export type Reply = {
+  /** The opening of a file that it is of. */
+  readonly opened?: string | undefined;
+} & (
   | { readonly result: unknown; readonly problem?: undefined }
-  | { readonly problem: Problem; readonly result?: undefined };
+  | { readonly problem: Problem; readonly result?: undefined }
+);
+
+/** A budget as it came, not read yet. */
+export interface Loaded {
+  /**
+   * Which opening of a budget file it is of, as `<history>-<random>`. The server may change to another
+   * file. A number stands for the same record for as long as the first part is the same.
+   */
+  readonly opened: string;
+  readonly start: Uint8Array;
+}
+
+/** The history that an opening is of: the first part of it. */
+export const historyOf = (opened: string): string => opened.split("-", 1)[0] ?? "";
 
 /** What comes while the event stream is followed. */
 export interface Follower {
@@ -15,16 +32,32 @@ export interface Follower {
   /** The data of a change, as it came. */
   readonly change: (data: string) => void;
   readonly day: (today: string) => void;
-  /** The version is too old: load the snapshot again. The stream has ended. */
+  /** How this machine follows its main server, as `get_sync` says it. */
+  readonly sync: (view: SyncView) => void;
+  /** The version is too old, or of another file: load the snapshot again. The stream has ended. */
   readonly restart: () => void;
+}
+
+/** The server is there and has no budget to show. The problem says why, and what to do. */
+export class NoBudget extends Error {
+  constructor(readonly problem: Problem) {
+    super(problem.message);
+  }
 }
 
 /** What the store asks of the server that holds the budget. */
 export interface Server {
-  readonly snapshot: () => Promise<Uint8Array>;
-  /** Follows the changes after a version, until the function it gives back is called. */
-  readonly follow: (after: number, follower: Follower) => () => void;
-  readonly call: (name: Operation, input: Input) => Promise<Reply>;
+  /** Fails with `NoBudget` when the server says that it has none. */
+  readonly snapshot: () => Promise<Loaded>;
+  /** Follows the changes after a version of a file, until the function it gives back is called. */
+  readonly follow: (after: number, opened: string, follower: Follower) => () => void;
+  /** `opened` is the file that the numbers of a write are of. */
+  readonly call: (name: Operation, input: Input, opened?: string) => Promise<Reply>;
+  /**
+   * Has a person choose a file, and gives its path. Only a window that can tell a path has it: a
+   * browser never does.
+   */
+  readonly chooseFile?: (() => Promise<string | undefined>) | undefined;
 }
 
 const isProblem = (body: unknown): body is Problem =>
@@ -59,39 +92,58 @@ const LONGEST_WAIT = 4000;
 export const waitBefore = (tries: number): number =>
   Math.min(FIRST_WAIT * 2 ** Math.max(0, tries - 1), LONGEST_WAIT);
 
+const OPENED = "kanz-opened";
+
+/** Asks the desktop window, which answers at an address of its own (`desktop/src/protocol.ts`). */
+async function chooseFile(): Promise<string | undefined> {
+  const response = await fetch("/shell/choose-file", { method: "POST" });
+  if (!response.ok) return undefined;
+  const { file } = (await response.json()) as { readonly file: string | null };
+  return file ?? undefined;
+}
+
 /** `kanz serve`, at the address the page came from. Whoever hosts the page adds the token (D4). */
 export const httpServer: Server = {
+  chooseFile: globalThis.location?.protocol === "kanz:" ? chooseFile : undefined,
+
   async snapshot() {
     const response = await fetch("/v1/snapshot");
-    if (!response.ok) throw new Error(`The budget cannot be loaded: ${response.status}`);
-    return new Uint8Array(await response.arrayBuffer());
+    if (!response.ok) {
+      const body: unknown = await response.json().catch(() => undefined);
+      if (isProblem(body) && body.code === "no_budget") throw new NoBudget(body);
+      throw new Error(`The budget cannot be loaded: ${response.status}`);
+    }
+    const opened = response.headers.get(OPENED) ?? "";
+    return { opened, start: new Uint8Array(await response.arrayBuffer()) };
   },
 
-  async call(name, input) {
+  async call(name, input, madeFor) {
     const { method } = ROUTES[name];
     const { path, rest } = route(name, input);
     const response = await (method === "GET"
       ? fetch(path + query(rest))
       : fetch(path, {
           method,
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", ...(madeFor && { [OPENED]: madeFor }) },
           body: JSON.stringify(rest),
         }));
     // What is no answer of Kanz (a proxy with no server behind it) counts as a lost connection.
     const body: unknown = await response.json();
-    if (response.ok) return { result: body };
-    if (isProblem(body)) return { problem: body };
+    const opened = response.headers.get(OPENED) ?? undefined;
+    if (response.ok) return { result: body, opened };
+    if (isProblem(body)) return { problem: body, opened };
     throw new Error(`${name} got no answer: ${response.status}`);
   },
 
-  follow(after, follower) {
+  follow(after, opened, follower) {
     let version = after;
+    const file = opened && `&opened=${opened}`;
     let tries = 0;
     let source: EventSource;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const open = () => {
-      source = new EventSource(`/v1/events?after=${version}`);
+      source = new EventSource(`/v1/events?after=${version}${file}`);
       source.onopen = () => {
         tries = 0;
         follower.connected(true);
@@ -101,6 +153,7 @@ export const httpServer: Server = {
         follower.change(event.data);
       });
       source.addEventListener("day", (event) => follower.day(JSON.parse(event.data).today));
+      source.addEventListener("sync", (event) => follower.sync(JSON.parse(event.data)));
       source.addEventListener("restart", () => {
         source.close();
         follower.restart();

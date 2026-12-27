@@ -44,14 +44,20 @@ stays.
 
 ## Your budget
 
-It is in `~/.local/share/kanz`. Each day the app is used, it keeps a copy in `backups/`, and the last
+It is in `~/.local/share/kanz`. Each day the app is used, it keeps a backup in `backups/`, and the last
 30 stay. Settings opens that folder, and exports everything as JSON or CSV.
+
+## On a computer that is always on
+
+`kanz service install` has Kanz run in the background, with no window and nobody signed in.
+[Setting up a main server](docs/guides/main-server.md) goes through it step by step.
 
 ## With an assistant
 
 The `.deb` also installs the command `kanz`. An assistant that speaks MCP can use the budget when it
-is given the command `kanz mcp`. It can do what the app can do, within limits that Settings shows, and
-its changes are in History, where they can be undone. Settings also cuts it off.
+is given the command `kanz mcp`. It can do what the app can do, and its changes are in
+History, where they can be undone. Settings also cuts it off, and `kanz.toml`, beside the budget, can
+give it limits.
 
 `kanz --help` lists what the command does by itself.
 
@@ -60,4 +66,4 @@ its changes are in History, where they can be undone. Settings also cuts it off.
 [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`AGENTS.md`](AGENTS.md) say how, and
 [`docs/architecture`](docs/architecture/README.md) how it is made.
 
-[MIT](LICENSE)
+[AGPL-3.0-only](LICENSE). Copyright (c) 2026 Mouhcine Toumi.

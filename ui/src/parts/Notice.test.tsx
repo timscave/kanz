@@ -27,3 +27,10 @@ test("Undo and the cross do what they say", () => {
   fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
   expect(onDismiss).toHaveBeenCalledOnce();
 });
+
+test("a command of Kanz is drawn as one, and a backquote of a person stays", () => {
+  const did = "Renamed Joe`s food to Ann`s food. Run `kanz check` on it.";
+  const { container } = render(<Notice did={did} onDismiss={() => {}} />);
+  expect(container.textContent).toBe("Renamed Joe`s food to Ann`s food. Run kanz check on it.");
+  expect(container.querySelector("code")?.textContent).toBe("kanz check");
+});

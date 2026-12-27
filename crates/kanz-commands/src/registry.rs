@@ -1,9 +1,10 @@
 //! Every operation once. The doors are made from this list, and a test holds it against
 //! `docs/parity.json`.
 
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
-use kanz_ops::{Context, Definition, Kind, Method, Problem};
+use kanz_ops::{Context, Definition, Door, Kind, Method, Problem};
+use kanz_store::log::Words;
 use rusqlite::Connection;
 use schemars::Schema;
 use serde_json::Value;
@@ -18,6 +19,8 @@ pub struct Reading<'a> {
     pub context: Context<'a>,
     pub sql: &'a Connection,
     pub register: &'a Register,
+    /// Behind the file or ahead of it: they catch up when a text is looked for.
+    pub words: &'a Mutex<Words>,
     pub clock: &'a Clock,
 }
 
@@ -31,7 +34,7 @@ pub enum Run {
     /// From the change log, with what an undo would do.
     GetChange,
     /// Planned from the budget in memory, then written.
-    Write(fn(Value, &Context<'_>) -> Result<kanz_ops::Plan, Problem>),
+    Write(fn(Value, &Context<'_>) -> Result<kanz_ops::Planned, Problem>),
     Undo,
     Redo,
 }
@@ -83,7 +86,8 @@ impl Operation {
 /// Defines an operation that needs the file.
 macro_rules! from_the_file {
     ($name:literal, $method:ident $path:literal, $kind:ident, $run:expr,
-     $input:ty $(=> $output:ty)?, $title:literal, $description:literal) => {
+     $input:ty $(=> $output:ty)?, $title:literal, $description:literal
+     $(, not at $door:ident: $why:literal)*) => {
         Operation {
             definition: Definition {
                 name: $name,
@@ -92,6 +96,7 @@ macro_rules! from_the_file {
                 kind: Kind::$kind,
                 title: $title,
                 description: $description,
+                not_at: &[$((Door::$door, $why)),*],
                 input: || schemars::schema_for!($input),
                 output: from_the_file!(@output $($output)?),
             },
@@ -149,7 +154,8 @@ fn from_the_file() -> Vec<Operation> {
             log::ExplainInput => log::Explained,
             "Explain a figure",
             "Breaks a figure into what it is made of: Ready to assign, a category's Available or an \
-             account's balance, with the transactions and the changes behind it."
+             account's balance, with the transactions and the changes behind it.",
+            not at App: "A screen has the transactions and the changes beside each figure."
         ),
         from_the_file!(
             "undo",

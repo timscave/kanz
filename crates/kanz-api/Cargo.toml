@@ -10,12 +10,17 @@ publish.workspace = true
 
 [dependencies]
 axum.workspace = true
+flate2.workspace = true
 futures-util = { version = "0.3", default-features = false }
+hyper.workspace = true
+hyper-util.workspace = true
 kanz-commands.workspace = true
 kanz-core.workspace = true
 kanz-ops.workspace = true
 kanz-store.workspace = true
+kanz-sync.workspace = true
 rust-embed = { version = "8.14", features = ["mime-guess"] }
+rustix.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_html_form = "0.4"
@@ -23,13 +28,14 @@ serde_json.workspace = true
 subtle = "2.6"
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "sync", "time"] }
 ureq.workspace = true
-# For the CSV export, as they are.
-zip = { version = "8", default-features = false }
 
 [dev-dependencies]
 jiff.workspace = true
+kanz-relay.workspace = true
+proptest.workspace = true
+rusqlite.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["io-util", "macros", "rt-multi-thread", "test-util"] }
 
 [lints]
 workspace = true

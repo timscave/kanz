@@ -51,9 +51,15 @@ export const reportsAt = (place: ReportsPlace = {}) => withQuery("/reports", { .
 /** History, with a change open in it. */
 export const historyAt = (open?: number) => withQuery("/history", { open });
 
+/** The conflicts, with one of them open. */
+export const conflictsAt = (open?: number) => withQuery("/conflicts", { open });
+
 /** An account, with a transaction or its reconciling open in it. */
 export const accountAt = (id: number, open?: number | "reconcile") =>
   withQuery(`/accounts/${id}`, { open });
+/** Settings, at the lines about the main server, or with a form of theirs open. */
+export const mainServerAt = (open?: "connect" | "disconnect") =>
+  open ? withQuery("/settings", { open }) : "/settings#main-server";
 export const settingsAt = (section?: string) => (section ? `/settings/${section}` : "/settings");
 
 interface Screen {

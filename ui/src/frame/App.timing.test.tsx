@@ -5,6 +5,7 @@ import { App } from "../App";
 import { routes } from "../routes";
 import { Rules } from "../store/rules";
 import { Store } from "../store/Store";
+import type { Loaded } from "../store/server";
 import { median, withinBudget } from "../test/budget";
 import { largeBudget } from "../test/large";
 import type { Network } from "../test/Network";
@@ -16,16 +17,16 @@ const AT_ONCE = 100;
 const CATEGORY = "Category 7 of the budget";
 
 let network: Network;
-let bytes: Uint8Array;
+let loaded: Loaded;
 beforeAll(async () => {
   network = await largeBudget();
-  bytes = new TextEncoder().encode(JSON.stringify({ ...network.now(), today: "2026-12-15" }));
+  loaded = network.loaded("2026-12-15");
 }, 60_000);
 beforeEach(() => localStorage.clear());
 
 /** The whole app on five years of 60 categories. */
 async function open(at: string) {
-  const store = new Store(await Rules.start(await mockModule()), network, bytes);
+  const store = new Store(await Rules.start(await mockModule()), network, loaded);
   const router = createMemoryRouter(routes, { initialEntries: [at] });
   render(<App router={router} store={store} />);
   await screen.findByRole("heading", { level: 1 });

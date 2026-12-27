@@ -21,6 +21,7 @@ macro_rules! texts {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Settings {
     /// The three letters of the currency, such as MAD.
     pub currency: String,
@@ -48,6 +49,7 @@ texts! {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Account {
     pub id: Id,
     pub name: String,
@@ -65,6 +67,7 @@ pub struct Account {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Group {
     pub id: Id,
     pub name: String,
@@ -75,6 +78,7 @@ pub struct Group {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Category {
     pub id: Id,
     pub group: Id,
@@ -100,6 +104,7 @@ texts! {
 
 /// The target of a category. Its number is the category's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CategoryTarget {
     pub category: Id,
     pub kind: TargetKind,
@@ -149,6 +154,7 @@ texts! {
 
 /// The terms of a loan. Its number is its account's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Loan {
     pub account: Id,
     pub kind: LoanKind,
@@ -169,6 +175,7 @@ pub struct Loan {
 
 /// What was assigned to a category in a month. No record means nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Assignment {
     pub month: Month,
     pub category: Id,
@@ -184,6 +191,7 @@ impl Assignment {
 
 /// What a person wrote about a month.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Note {
     pub month: Month,
     pub text: String,
@@ -203,9 +211,11 @@ texts! {
 
 /// One part of a transaction, and where it counts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Line {
     /// A category, [`READY_TO_ASSIGN`] for income, or nothing yet.
     #[serde(with = "category_number")]
+    #[cfg_attr(feature = "schema", schemars(with = "Option<Id>"))]
     pub category: Counts<Id>,
     pub amount: Money,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -216,6 +226,7 @@ pub struct Line {
 pub const READY_TO_ASSIGN: Id = 0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Transaction {
     pub id: Id,
     pub date: Date,
@@ -235,6 +246,7 @@ pub struct Transaction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Transfer {
     /// The transaction on the other side.
     pub transaction: Id,
@@ -283,9 +295,17 @@ mod category_number {
 
 /// A record before and after it changed. Without a before it is new, without an after it is gone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Delta<T> {
     pub before: Option<T>,
     pub after: Option<T>,
+}
+
+impl<T> Delta<T> {
+    fn each(&mut self, change: impl FnMut(&mut T)) {
+        let both = self.before.iter_mut().chain(self.after.iter_mut());
+        both.for_each(change);
+    }
 }
 
 /// A kind of record, with its number.
@@ -299,6 +319,7 @@ macro_rules! records {
         /// The kinds of record.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         #[serde(rename_all = "snake_case")]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         pub enum Entity { $($name),* }
 
         impl Entity {
@@ -307,6 +328,7 @@ macro_rules! records {
 
         /// One record that changed.
         #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
         #[serde(tag = "entity", rename_all = "snake_case")]
         pub enum Change { $($name(Delta<$kind>)),* }
 
@@ -381,5 +403,181 @@ impl Change {
             before: Some(record),
             after: None,
         })
+    }
+
+    /// Whether it makes a record that takes a number of its own. So does a record that comes back, which
+    /// has its number already.
+    pub fn makes_a_record(&self) -> bool {
+        match self {
+            Self::Account(delta) => delta.before.is_none(),
+            Self::Group(delta) => delta.before.is_none(),
+            Self::Category(delta) => delta.before.is_none(),
+            Self::Transaction(delta) => delta.before.is_none(),
+            Self::Settings(_)
+            | Self::Loan(_)
+            | Self::Target(_)
+            | Self::Assignment(_)
+            | Self::Note(_) => false,
+        }
+    }
+
+    /// Gives the records in it other numbers: the one that changed, and the ones it names. `number` has
+    /// the new number of each. The fields are gone through by name, because an amount may be as large as
+    /// any number of a record.
+    pub fn renumber(&mut self, number: impl Fn(Id) -> Id) {
+        let to = |id: &mut Id| *id = number(*id);
+        let maybe = |id: &mut Option<Id>| *id = id.map(&number);
+        match self {
+            // There is one record of settings, and the number of a note is its month.
+            Self::Settings(_) | Self::Note(_) => {}
+            Self::Account(delta) => delta.each(|account| to(&mut account.id)),
+            Self::Group(delta) => delta.each(|group| to(&mut group.id)),
+            Self::Category(delta) => delta.each(|category| {
+                to(&mut category.id);
+                to(&mut category.group);
+            }),
+            Self::Loan(delta) => delta.each(|loan| {
+                to(&mut loan.account);
+                maybe(&mut loan.category);
+            }),
+            Self::Target(delta) => delta.each(|target| {
+                to(&mut target.category);
+                maybe(&mut target.loan);
+            }),
+            Self::Assignment(delta) => delta.each(|assignment| to(&mut assignment.category)),
+            Self::Transaction(delta) => delta.each(|transaction| {
+                to(&mut transaction.id);
+                to(&mut transaction.account);
+                if let Some(other) = &mut transaction.transfer {
+                    to(&mut other.transaction);
+                    to(&mut other.account);
+                }
+                for line in &mut transaction.lines {
+                    if let Counts::Category(category) = &mut line.category {
+                        to(category);
+                    }
+                }
+            }),
+        }
+    }
+}
+
+/// The records that changes make, in their order: what each is, its place among the new ones of its
+/// kind, and its number.
+///
+/// Two machines that make the same change give its records other numbers. This is how they are found in
+/// each other's.
+pub fn made(changes: &[Change]) -> Vec<(Entity, usize, Id)> {
+    let mut counts = std::collections::BTreeMap::new();
+    let new = changes.iter().filter(|change| change.makes_a_record());
+    new.map(|change| {
+        let count = counts.entry(change.entity()).or_insert(0);
+        *count += 1;
+        (change.entity(), *count - 1, change.id())
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each record with the numbers that `at` has for an account, a group, a category and a transaction.
+    /// The amounts are as large as the numbers, and stay.
+    fn one_of_each(at: impl Fn(Id) -> Id) -> Vec<Change> {
+        let month = Month::new(2026, 12).unwrap();
+        let day = Date::new(2026, 12, 15).unwrap();
+        let (account, group, category, transaction) = (at(1), at(2), at(3), at(4));
+        let line = |category, amount| Line {
+            category,
+            amount: Money::from_milli(amount),
+            memo: String::new(),
+        };
+        vec![
+            Change::new(Account {
+                id: account,
+                name: "Car loan".to_owned(),
+                kind: AccountKind::Loan,
+                on_budget: false,
+                position: 1,
+                closed: false,
+                added: day,
+                reconciled: None,
+                matched: Some(Money::from_milli(1)),
+            }),
+            Change::new(Group {
+                id: group,
+                name: "Loans".to_owned(),
+                colour: "#3B5BC0".to_owned(),
+                position: 2,
+                hidden: false,
+            }),
+            Change::new(Category {
+                id: category,
+                group,
+                name: "Car".to_owned(),
+                position: 3,
+                hidden: false,
+                pinned: Some(3),
+                note: String::new(),
+            }),
+            Change::new(Loan {
+                account,
+                kind: LoanKind::Interest,
+                original: Money::from_milli(1),
+                rate: 1,
+                payment: Money::from_milli(3),
+                payment_day: Some(3),
+                category: Some(category),
+                who: String::new(),
+                interest_through: None,
+            }),
+            Change::new(CategoryTarget {
+                category,
+                kind: TargetKind::Payment,
+                amount: Money::from_milli(3),
+                by: None,
+                yearly: false,
+                loan: Some(account),
+                paused: false,
+                since: month,
+            }),
+            Change::new(Assignment {
+                month,
+                category,
+                amount: Money::from_milli(3),
+            }),
+            Change::new(Note {
+                month,
+                text: "3".to_owned(),
+            }),
+            Change::remove(Transaction {
+                id: transaction,
+                date: day,
+                account,
+                title: String::new(),
+                amount: Money::from_milli(4),
+                kind: TransactionKind::Normal,
+                transfer: Some(Transfer {
+                    transaction,
+                    account,
+                }),
+                deleted: None,
+                lines: vec![
+                    line(Counts::Category(category), 3),
+                    line(Counts::ReadyToAssign, 1),
+                    line(Counts::Uncategorised, 0),
+                ],
+            }),
+        ]
+    }
+
+    #[test]
+    fn a_change_gets_other_numbers_wherever_a_record_is_named() {
+        let mut changes = one_of_each(|id| id);
+        for change in &mut changes {
+            change.renumber(|id| id + 4_000_000_000_000);
+        }
+        assert_eq!(changes, one_of_each(|id| id + 4_000_000_000_000));
     }
 }

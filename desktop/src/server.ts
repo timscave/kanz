@@ -2,17 +2,30 @@
  * Finding the `kanz serve` of a data directory, or starting one. The contract is in
  * docs/architecture/server.md.
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { get } from "node:http";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { compareVersions } from "./version.ts";
 
 export interface ServerInfo {
   readonly pid: number;
   readonly url: string;
   readonly token: string;
+  readonly version: string;
+  /** The data directory it has, as the system knows it. A server from before this says nothing. */
+  readonly folder?: string;
 }
 
 export interface Server {
@@ -29,6 +42,8 @@ export interface Server {
 
 export interface Options {
   readonly binary: string;
+  /** The app's own. An older server is replaced, and a newer one is left alone. */
+  readonly version: string;
   readonly data: string;
   /** Where a started server's stderr goes. */
   readonly log: string;
@@ -39,14 +54,26 @@ export interface Options {
   readonly record: string;
   readonly startMs?: number;
   readonly stopMs?: number;
+  /** How long the service may take to answer before the app starts a server of its own. */
+  readonly serviceMs?: number;
 }
 
 const START_MS = 30_000;
 const STOP_MS = 5_000;
+const SERVICE_MS = 10_000;
+/** With the restart of an old one, which may take its time to stop. */
+const BRING_MS = 60_000;
 const POLL_MS = 15;
 /** `kanz serve` found another server on the data directory. */
 const ALREADY_SERVED = 3;
 
+/** A folder by its device and its number there: a copy of it has another one. */
+function known(folder: string): string {
+  const { dev, ino } = statSync(folder, { bigint: true });
+  return `${dev}:${ino}`;
+}
+
+/** The server that `server.json` names. A copy of the folder of a server has the file too: null then. */
 export function readServerInfo(data: string): ServerInfo | null {
   try {
     const info = JSON.parse(readFileSync(join(data, "server.json"), "utf8")) as ServerInfo;
@@ -55,8 +82,9 @@ export function readServerInfo(data: string): ServerInfo | null {
       info.pid > 0 &&
       typeof info.url === "string" &&
       typeof info.token === "string" &&
-      info.token !== "";
-    return complete ? info : null;
+      info.token !== "" &&
+      typeof info.version === "string";
+    return complete && (info.folder === undefined || info.folder === known(data)) ? info : null;
   } catch {
     return null;
   }
@@ -72,7 +100,7 @@ export function alive(pid: number): boolean {
   }
 }
 
-/** Whether a Kanz server answers there. */
+/** Whether the server of this address answers there. Another one may have its port by now. */
 export async function healthy(info: ServerInfo, timeoutMs = 2000): Promise<boolean> {
   if (!alive(info.pid)) return false;
   return new Promise((resolve) => {
@@ -87,7 +115,8 @@ export async function healthy(info: ServerInfo, timeoutMs = 2000): Promise<boole
         response.on("error", no);
         response.on("end", () => {
           try {
-            resolve(response.statusCode === 200 && JSON.parse(text).app === "kanz");
+            const { app, pid } = JSON.parse(text);
+            resolve(response.statusCode === 200 && app === "kanz" && pid === info.pid);
           } catch {
             no();
           }
@@ -109,25 +138,110 @@ function read(path: string): string {
   }
 }
 
+/**
+ * Whether the process has the lock file of the data directory open, as every server does. In a
+ * container a server may have another pid than the one it is known by here.
+ */
+function hasOpen(data: string, pid: number): boolean {
+  try {
+    const lock = statSync(join(data, "kanz.lock"), { bigint: true });
+    const files = `/proc/${pid}/fd`;
+    return readdirSync(files).some((name) => {
+      // One that was closed in the meantime is not there.
+      const file = statSync(join(files, name), { bigint: true, throwIfNoEntry: false });
+      return file?.dev === lock.dev && file.ino === lock.ino;
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Asks a server to stop, and ends it by force when it takes too long. */
+async function end(info: ServerInfo, data: string, stopMs: number): Promise<void> {
+  // Asked first: once the server is gone its pid may belong to another program.
+  if (!(await healthy(info)) || !hasOpen(data, info.pid)) return;
+  try {
+    process.kill(info.pid, "SIGTERM");
+    const deadline = Date.now() + stopMs;
+    while (alive(info.pid) && Date.now() < deadline) await sleep(POLL_MS);
+    if (alive(info.pid)) process.kill(info.pid, "SIGKILL");
+  } catch {
+    // It ended between the question and the signal.
+  }
+}
+
+/** What the binary refused with `--json`, as a person reads it. */
+function inWords(said: string): string {
+  try {
+    const { message, next } = JSON.parse(said);
+    return [message, next].filter(Boolean).join(" ");
+  } catch {
+    return said.trim();
+  }
+}
+
+/**
+ * Has the service of `kanz service install` serve this data directory, in the version of the binary or
+ * a newer one. False when there is none, when it cannot start, or when another server has the
+ * directory. Only the binary knows systemd.
+ */
+async function bringService({ binary, data }: Options): Promise<boolean> {
+  if (!existsSync(join(data, "service.json"))) return false;
+  return new Promise((resolve, reject) => {
+    const args = ["service", "bring", "--json", "--data-dir", data];
+    execFile(binary, args, { timeout: BRING_MS }, (error, said, why) => {
+      if (error) {
+        const reason = inWords(why) || error.message;
+        return reject(new Error(`The service of Kanz cannot be used.\n${reason}`));
+      }
+      try {
+        resolve(JSON.parse(said).service === true);
+      } catch {
+        resolve(false);
+      }
+    });
+  });
+}
+
+/** Waits for the service to answer, and gives up after a while. */
+async function serviceAnswers({ data, serviceMs = SERVICE_MS }: Options): Promise<void> {
+  const deadline = Date.now() + serviceMs;
+  while (Date.now() < deadline) {
+    const info = readServerInfo(data);
+    if (info && (await healthy(info))) return;
+    await sleep(POLL_MS);
+  }
+}
+
+/**
+ * Makes way for a server of this version: the only place where a server that something else started is
+ * stopped. `ensureServer` then starts the new one, or finds the one that another program started in
+ * the meantime. The service is started again by systemd, and is the new one itself: true then.
+ */
+async function replace(old: ServerInfo, options: Options, stopMs: number): Promise<boolean> {
+  if (await bringService(options)) return true;
+  await end(old, options.data, stopMs);
+  if (await healthy(old)) {
+    throw new Error(
+      `The older Kanz ${old.version} has your budget, and it cannot be stopped from here. Stop it where it runs, such as in its container. Then try again.`,
+    );
+  }
+  return false;
+}
+
+const newer = (server: string, app: string) =>
+  `Kanz ${server} has your budget, and this window is the older ${app}. Close it and open Kanz again. If this page comes back, install the newest Kanz.`;
+
 const lastWords = (log: string) => read(log).slice(-2000);
 
-function found(info: ServerInfo, owned: boolean, stopMs: number): Server {
+function found(info: ServerInfo, owned: boolean, data: string, stopMs: number): Server {
   return {
     info,
     owned,
     onExit: () => {},
     gone: () => !alive(info.pid),
     async stop() {
-      // Asked first: once the server is gone its pid may belong to another program.
-      if (!owned || !(await healthy(info))) return;
-      try {
-        process.kill(info.pid, "SIGTERM");
-        const deadline = Date.now() + stopMs;
-        while (alive(info.pid) && Date.now() < deadline) await sleep(POLL_MS);
-        if (alive(info.pid)) process.kill(info.pid, "SIGKILL");
-      } catch {
-        // It ended between the question and the signal.
-      }
+      if (owned) await end(info, data, stopMs);
     },
   };
 }
@@ -187,17 +301,46 @@ export async function ensureServer(options: Options): Promise<Server> {
   const startMs = options.startMs ?? START_MS;
   const stopMs = options.stopMs ?? STOP_MS;
   const deadline = Date.now() + startMs;
+  let askedService = false;
   /** What an attempt said when another server had the data directory. */
   let held = "";
   for (;;) {
     const running = readServerInfo(options.data);
-    if (running && (await healthy(running))) {
-      return found(running, read(options.record) === hash(running.token), stopMs);
+    const age = running ? compareVersions(running.version, options.version) : 0;
+    // One that does not say its folder has to have the lock of this one before it is used.
+    const isHere = running?.folder !== undefined || age !== 0;
+    if (running && (isHere || hasOpen(options.data, running.pid)) && (await healthy(running))) {
+      if (age > 0) throw new Error(newer(running.version, options.version));
+      if (age === 0) {
+        return found(running, read(options.record) === hash(running.token), options.data, stopMs);
+      }
+      if (Date.now() > deadline) {
+        throw new Error(
+          `Kanz ${running.version} has your budget and comes back when it is stopped.`,
+        );
+      }
+      if (await replace(running, options, stopMs)) {
+        askedService = true;
+        await serviceAnswers(options);
+        continue;
+      }
+    } else if (!askedService) {
+      askedService = true;
+      if (await bringService(options)) {
+        await serviceAnswers(options);
+        // When it did not come, the app starts a server of its own: the budget can be used.
+        continue;
+      }
     }
     const child = launch(options);
     while (!child.over) {
       const info = readServerInfo(options.data);
       if (info && info.pid === child.process.pid && (await healthy(info))) {
+        // An update puts another binary under an app that is open.
+        if (compareVersions(info.version, options.version) > 0) {
+          await terminate(child, stopMs);
+          throw new Error(newer(info.version, options.version));
+        }
         writeFileSync(options.record, `${hash(info.token)}\n`, { mode: 0o600 });
         return {
           info,

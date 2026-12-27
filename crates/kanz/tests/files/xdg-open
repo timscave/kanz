@@ -1,0 +1,8 @@
+#!/bin/sh
+# A stand-in for xdg-open. `opened` has the screen and the folder. With `no-manager` it finds no file
+# manager, and with `stays` it runs as long as the window.
+at="$KANZ_FAKE_SYSTEMD"
+[ -e "$at/no-manager" ] && exit 3
+echo "$DISPLAY $1" >"$at/opened"
+[ -e "$at/stays" ] && exec sleep 5
+exit 0

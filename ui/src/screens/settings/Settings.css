@@ -113,3 +113,30 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
+@container page (max-width: 840px) {
+  .setup-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* What a setting is now goes under its name, and is read whole. */
+@container page (max-width: 700px) {
+  .setting {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 14px;
+    padding: 5px 0;
+  }
+  .setting-words {
+    grid-row: 2;
+    white-space: normal;
+  }
+  .setting-words:empty {
+    display: none;
+  }
+  .setting:has(> .setting-words:empty) > :first-child {
+    grid-row: 1 / span 2;
+  }
+  .setting-value {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+  }
+}

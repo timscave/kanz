@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use kanz_core::{Assignment, Budget, Change, Date, Id, Money, Record, Transaction};
-use kanz_ops::{Code, LaterChange, Problem};
+use kanz_ops::{Code, LaterChange, Problem, is_a_version};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -166,9 +166,11 @@ impl StandIn {
         if let Some(answer) = key.and_then(|key| self.answers.get(key)) {
             return Ok(answer.clone());
         }
+        let based_on = own.get("based_on").and_then(Value::as_u64);
+        is_a_version(based_on, self.budget.version)?;
         let mut result = match call.name.as_str() {
-            "undo" | "redo" => self.back(&call, dry)?,
-            _ => self.plan(call, own.get("based_on").and_then(Value::as_u64), dry)?,
+            "undo" | "redo" => self.back(&call, based_on, dry)?,
+            _ => self.plan(call, based_on, dry)?,
         };
         if own.get("patch") != Some(&Value::Bool(true)) {
             result.patch = None;
@@ -198,7 +200,7 @@ impl StandIn {
             return Ok(result);
         }
         if let Some(seen) = based_on {
-            self.changed_since(seen, &planned.changes)?;
+            self.changed_since(seen, &planned.changes, None)?;
         }
         let version = self.budget.version + 1;
         let change = self.done.iter().map(|one| one.id).max().unwrap_or(0) + 1;
@@ -221,9 +223,17 @@ impl StandIn {
         Ok(result)
     }
 
-    fn changed_since(&self, seen: u64, changes: &[Change]) -> Result<(), Problem> {
+    /// Refuses what touches a record that changed after `seen`. What was done with the change `named` is
+    /// left out: it is the one that is undone or redone.
+    fn changed_since(
+        &self,
+        seen: u64,
+        changes: &[Change],
+        named: Option<Id>,
+    ) -> Result<(), Problem> {
         let touches = |one: &&Published| {
             one.version > seen
+                && Some(one.change) != named
                 && one.patch.iter().any(|earlier| {
                     changes
                         .iter()
@@ -247,7 +257,12 @@ impl StandIn {
     }
 
     /// Undoes or redoes a change.
-    fn back(&mut self, call: &Call, dry: bool) -> Result<WriteResult, Problem> {
+    fn back(
+        &mut self,
+        call: &Call,
+        based_on: Option<u64>,
+        dry: bool,
+    ) -> Result<WriteResult, Problem> {
         let undo = call.name == "undo";
         let next = if undo { self.undo() } else { self.redo() };
         let named = call.input["change"].as_i64();
@@ -260,6 +275,23 @@ impl StandIn {
         if one.applied != undo {
             return Err(Problem::refused(format!("It is {}ne already.", call.name)));
         }
+        if let Some(seen) = based_on.filter(|_| !dry) {
+            self.changed_since(seen, &one.patch, named)?;
+        }
+        if undo && !dry && call.input["choice"] == "undo_later" {
+            let touched = |later: &&Done| {
+                let same = |a: &Change, b: &Change| (a.entity(), a.id()) == (b.entity(), b.id());
+                let mut patch = later.patch.iter();
+                later.applied && patch.any(|a| one.patch.iter().any(|b| same(a, b)))
+            };
+            let later = self.done[at + 1..].iter().rev().filter(touched);
+            for change in later.map(|later| later.id).collect::<Vec<_>>() {
+                let input = json!({"change": change});
+                let name = "undo".to_owned();
+                self.back(&Call { name, input }, None, false)?;
+            }
+        }
+        let one = &self.done[at];
         let steps: Vec<Change> = if undo {
             one.patch
                 .iter()

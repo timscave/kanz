@@ -121,16 +121,24 @@
   color: var(--slate);
 }
 /* The lines go on under the cross, so that the name of an account fits. */
-@media (min-width: 1221px) {
+@container page (min-width: 1000.02px) {
   .month-lines {
     margin-right: -24px;
   }
 }
-@media (max-width: 1180px) {
+@container page (max-width: 1000px) {
   .budget-columns.figures {
     grid-template-columns: minmax(0, 1fr);
   }
   .budget-columns.figures > :nth-child(2) > .figure-heads {
     display: none;
+  }
+}
+@container page (max-width: 840px) {
+  .budget-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .month-lines {
+    height: auto;
   }
 }

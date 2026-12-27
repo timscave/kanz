@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::transactions::{Pair, one_line};
-use super::{Ids, define_write, nothing_to_do};
+use super::{Exact, Ids, define_write, exact_account, exact_amount, exact_category, when_given};
 use crate::reads::{ending, schedule};
 use crate::{AmountInput, Area, Code, Context, Named, Plan, Problem, Which, account, category};
 
@@ -33,22 +33,39 @@ define_write!(
      difference is added as an adjustment, to or from Ready to assign."
 );
 
+impl Exact for ReconcileInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            account: exact_account(&self.account, context)?,
+            balance: exact_amount(&self.balance, context)?,
+            ..self
+        })
+    }
+}
+
 fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let account = account(context.budget, &input.account)?;
     let real = input.balance.read(context.format())?;
-    let has = context.budget.balance(account.id);
+    let since = interest_since(account, context)?;
+    let has = context.budget.balance(account.id) - since;
     let difference = real - has;
     if !difference.is_zero() && !input.adjust {
         return Err(Problem::new(
             Code::Differs,
             format!(
-                "It differs by {}. You have {}, and the budget has {}.",
+                "It differs by {}. You have {}, and the budget has {}{}.",
                 context.text(difference.abs()),
                 context.text(real),
-                context.text(has)
+                context.text(has),
+                if since.is_zero() {
+                    ""
+                } else {
+                    " without the interest added since"
+                }
             ),
         )
-        .next("Find the missing or wrong transaction and check again, or add an adjustment."));
+        .next("Find the missing or wrong transaction and check again, or add an adjustment.")
+        .first("Find the missing or wrong transaction first."));
     }
     let mut changes = Vec::new();
     let mut notes = Vec::new();
@@ -86,7 +103,7 @@ fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Probl
         changes.push(Change::replace(account.clone(), after));
     }
     if changes.is_empty() {
-        return Err(nothing_to_do(format!(
+        return Err(Problem::nothing_to_do(format!(
             "{} was reconciled today.",
             account.name
         )));
@@ -99,6 +116,16 @@ fn reconcile(input: ReconcileInput, context: &Context<'_>) -> Result<Plan, Probl
         record: Some(account.id),
         notes,
     })
+}
+
+/// The interest that the budget added for the months after the one a change was made in. Whoever
+/// looked at the balance that day did not see it (R32 in `docs/architecture/sync.md`).
+fn interest_since(account: &Account, context: &Context<'_>) -> Result<Money, Problem> {
+    if !context.made_before {
+        return Ok(Money::ZERO);
+    }
+    let added = context.select(Which::AddedInterest(account.id, context.this_month()))?;
+    Ok(added.iter().map(|one| one.amount).sum())
 }
 
 /// A loan and its account.
@@ -139,6 +166,39 @@ define_write!(
      what came back, which goes to Ready to assign. A payment above what is owed is refused."
 );
 
+impl Exact for RecordLoanPaymentInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        let (account, loan) = the_loan(&self.loan, context)?;
+        let left = still_owed(loan, context);
+        if left.is_zero() {
+            // Money was paid, only by another payment than this one.
+            return Err(Problem::refused(format!("{} is paid off.", account.name)));
+        }
+        let amount = match &self.amount {
+            Some(amount) => amount.above_zero(context.format())?,
+            None if loan.payment.is_positive() => loan.payment.min(left),
+            None => return Err(Problem::invalid("Enter an amount above zero.")),
+        };
+        let own = match &self.account {
+            Some(named) => crate::account(context.budget, named)?,
+            None => usual_account(account, context)?,
+        };
+        Ok(Self {
+            loan: account.id.into(),
+            amount: Some(amount.into()),
+            account: Some(own.id.into()),
+            ..self
+        })
+    }
+}
+
+/// What is left to pay on a loan, whoever owes it.
+fn still_owed(loan: &Loan, context: &Context<'_>) -> Money {
+    let balance = context.budget.balance(loan.account);
+    let lent = loan.kind == LoanKind::Lent;
+    if lent { balance } else { -balance }.or_zero()
+}
+
 fn record_loan_payment(
     input: RecordLoanPaymentInput,
     context: &Context<'_>,
@@ -146,25 +206,15 @@ fn record_loan_payment(
     let budget = context.budget;
     let (account, loan) = the_loan(&input.loan, context)?;
     let lent = loan.kind == LoanKind::Lent;
-    let balance = budget.balance(account.id);
-    let left = if lent { balance } else { -balance }.or_zero();
-    if left.is_zero() {
-        return Err(nothing_to_do(format!("{} is paid off.", account.name)));
-    }
-    let amount = match &input.amount {
-        Some(amount) => amount.above_zero(context.format())?,
-        None if loan.payment.is_positive() => loan.payment.min(left),
-        None => return Err(Problem::invalid("Enter an amount above zero.")),
-    };
+    let left = still_owed(loan, context);
+    let given = "an exact input has it";
+    let amount = input.amount.expect(given).read(context.format())?;
     if amount > left {
         let whose = if lent { "you are owed" } else { "you owe" };
         return Err(Problem::refused(format!("That is more than {whose}."))
             .next(format!("Enter {} or less.", context.text(left))));
     }
-    let own = match &input.account {
-        Some(named) => crate::account(budget, named)?,
-        None => usual_account(account, context)?,
-    };
+    let own = crate::account(budget, &input.account.expect(given))?;
     if !own.on_budget {
         return Err(
             Problem::invalid(format!("{} is beside the budget.", own.name))
@@ -234,7 +284,7 @@ fn usual_account<'a>(loan: &Account, context: &Context<'a>) -> Result<&'a Accoun
         })
         .or(open.first())
         .copied()
-        .ok_or_else(|| Problem::refused("There is no account to pay from.").next("Add one first."))
+        .ok_or_else(|| Problem::refused("There is no account to pay from.").first("Add one first."))
 }
 
 /// The terms of a loan. What is left out stays as it is.
@@ -262,6 +312,18 @@ pub struct LoanTerms {
     /// Who it is owed to, or by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub who: Option<String>,
+}
+
+impl Exact for LoanTerms {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            original: when_given(self.original.as_ref(), exact_amount, context)?,
+            rate: when_given(self.rate.as_ref(), exact_amount, context)?,
+            payment: when_given(self.payment.as_ref(), exact_amount, context)?,
+            category: when_given(self.category.as_ref(), exact_category, context)?,
+            ..self
+        })
+    }
 }
 
 impl LoanTerms {
@@ -334,6 +396,15 @@ define_write!(
      payoff plan is worked out again. `get_loan` shows what a payment would change before you make it."
 );
 
+impl Exact for SetLoanInput {
+    fn exact(self, context: &Context<'_>) -> Result<Self, Problem> {
+        Ok(Self {
+            loan: exact_account(&self.loan, context)?,
+            terms: self.terms.exact(context)?,
+        })
+    }
+}
+
 fn set_loan(input: SetLoanInput, context: &Context<'_>) -> Result<Plan, Problem> {
     let (account, before) = the_loan(&input.loan, context)?;
     let mut after = input.terms.over(before.clone(), context)?;
@@ -345,11 +416,12 @@ fn set_loan(input: SetLoanInput, context: &Context<'_>) -> Result<Plan, Problem>
         );
     }
     if after.kind == LoanKind::Interest && before.kind != LoanKind::Interest {
-        // From next month on: the months before had none.
-        after.interest_through = Some(context.this_month());
+        // From next month on: the months before had none. A month that has its interest from another
+        // time gets none again, also when it is later than the day this was made.
+        after.interest_through = before.interest_through.max(Some(context.this_month()));
     }
     if after == *before {
-        return Err(nothing_to_do("Nothing changes."));
+        return Err(Problem::nothing_to_do("Nothing changes."));
     }
     let name = &account.name;
     let did = if (Loan {

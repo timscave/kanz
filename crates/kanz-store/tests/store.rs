@@ -1,14 +1,20 @@
 //! The store as a whole: what is written is what is read, every change can be taken back, and what
 //! does not add up is refused.
 
+mod common;
+
 use std::sync::Arc;
 
 use kanz_core::{
     Account, AccountKind, Broken, Budget, Category, CategoryTarget, Change, Counts, Date,
     DateFormat, Group, Id, Line, Money, Month, Note, NumberFormat, READY_TO_ASSIGN, Settings,
-    Snapshot, TargetKind, Transaction, TransactionKind, Transfer, Weekday, from_number,
+    Snapshot, TargetKind, Transaction, TransactionKind, Transfer, Weekday, fold, from_number,
 };
-use kanz_store::{Act, Area, Entry, How, Outcome, Store, StoreError};
+use kanz_store::log::{self, AreaCounts, Listing, Words};
+use kanz_store::{
+    Act, Area, Entry, How, Logged, Numbers, Outcome, Store, StoreError, copy_file, open_reader,
+    to_send, whole_after,
+};
 use proptest::prelude::*;
 
 const CASH: Id = 1;
@@ -177,8 +183,7 @@ impl Budgeted {
 fn facts(budget: &Budget) -> Snapshot {
     Snapshot {
         version: 0,
-        last_uses: vec![],
-        ..budget.snapshot()
+        ..budget.snapshot().facts()
     }
 }
 
@@ -430,6 +435,53 @@ fn a_write_based_on_an_old_version_is_refused_only_for_what_it_touches() {
     assert_eq!(names(refused), ["Assigned 300"]);
 }
 
+/// The numbers of the apps are of this machine. SQLite leaves parts of what it deletes in its pages, so
+/// the bytes are searched and not the rows.
+#[test]
+fn the_number_of_an_app_leaves_no_trace_in_the_file_that_is_sent() {
+    const APP: Id = 0x7a5f_3c91_d7e2_b469;
+    let mut one = Budgeted::new();
+    let act = Act {
+        connection: Some(APP),
+        ..Act::default()
+    };
+    for amount in 1..80 {
+        let change = one
+            .budget()
+            .assignment(FOOD, month("2026-12"), units(amount));
+        let changes = change.into_iter().collect();
+        one.store
+            .commit(&entry("Assigned"), &act, changes, None)
+            .unwrap();
+    }
+    let holds = |file: &mut dyn std::io::Read| {
+        let mut content = Vec::new();
+        file.read_to_end(&mut content).unwrap();
+        content.windows(8).any(|part| part == APP.to_be_bytes())
+    };
+    let copy = one.store.path().with_file_name("copy.db");
+    copy_file(one.store.path(), &copy).unwrap();
+    assert!(holds(&mut std::fs::File::open(copy).unwrap()));
+    assert!(!holds(&mut to_send(one.store.path()).unwrap().file));
+}
+
+#[test]
+fn a_history_that_cannot_be_read_is_found() {
+    let find = |damage: &str| {
+        let one = Budgeted::new();
+        one.store.connection().execute_batch(damage).unwrap();
+        one.store.check().unwrap().problems
+    };
+    let unread = "Version 1 of the history cannot be read.";
+    assert_eq!(find("UPDATE applications SET effect = '{'"), [unread]);
+    assert_eq!(
+        find("UPDATE applications SET input = 'x', format = 1"),
+        [unread]
+    );
+    let rows = find("UPDATE application_rows SET after = '{' WHERE position = 0");
+    assert_eq!(rows, ["The history cannot be read after version 0."]);
+}
+
 #[test]
 fn check_finds_what_was_changed_behind_its_back() {
     let mut one = Budgeted::new();
@@ -616,5 +668,341 @@ proptest! {
         let kept = facts(&one.budget());
         drop(one.store);
         prop_assert_eq!(facts(&Store::open(&path).unwrap().budget()), kept);
+        common::is_built_again_from_its_log(&path);
+    }
+}
+
+fn any_words() -> impl Strategy<Value = String> {
+    "[aeéÉEbB’' ]{0,8}"
+}
+
+fn any_listing() -> impl Strategy<Value = Listing> {
+    let between = proptest::option::of((0..12_i64, 0..12_i64));
+    (any_words(), any_area(), between, 0..5_u32, 0..5_u32).prop_map(
+        |(text, area, between, limit, offset)| Listing {
+            area,
+            text,
+            between,
+            limit,
+            offset,
+        },
+    )
+}
+
+fn any_area() -> impl Strategy<Value = Option<Area>> {
+    let areas = [Area::Transactions, Area::Budget, Area::Accounts];
+    proptest::option::of(proptest::sample::select(areas.to_vec()))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+
+    /// The words are kept from one search to the next, and shared with a reader that is still at an
+    /// earlier version. Each search finds what looking at every change of the file finds.
+    #[test]
+    fn a_search_of_the_log_finds_what_the_file_has(
+        steps in prop::collection::vec(
+            (any_words(), proptest::option::of(any_words()), any_area(), any_listing()),
+            1..12,
+        ),
+        stays in 0..12_usize,
+    ) {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("budget.db");
+        let mut store = Store::open(&path).unwrap();
+        let earlier = open_reader(&path).unwrap();
+        let mut words = Words::load(store.connection()).unwrap();
+        for (at, (did, reason, area, listing)) in steps.into_iter().enumerate() {
+            let entry = Entry {
+                area: area.unwrap_or(Area::Budget),
+                reason,
+                ..entry(&did)
+            };
+            let act = Act { at: i64::try_from(at).unwrap(), ..Act::default() };
+            store.commit(&entry, &act, Vec::new(), None).unwrap();
+            if at == stays {
+                earlier.execute_batch("BEGIN; SELECT max(id) FROM changes").unwrap();
+            }
+            for sql in [store.connection(), &earlier] {
+                let text = fold(&listing.text);
+                let (from, to) = listing.between.unwrap_or((i64::MIN, i64::MAX));
+                let mut found = log::heads(sql, "ORDER BY c.id DESC", []).unwrap();
+                found.retain(|one| {
+                    let said = match &one.reason {
+                        Some(reason) => fold(&format!("{} {reason}", one.did)),
+                        None => fold(&one.did),
+                    };
+                    said.contains(&text) && one.at >= from && one.at < to
+                });
+                let of = |area| {
+                    u32::try_from(found.iter().filter(|one| one.area == area).count()).unwrap()
+                };
+                let counts = AreaCounts {
+                    transactions: of(Area::Transactions),
+                    budget: of(Area::Budget),
+                    accounts: of(Area::Accounts),
+                };
+                found.retain(|one| listing.area.is_none_or(|area| area == one.area));
+                let page: Vec<_> = found
+                    .into_iter()
+                    .skip(listing.offset as usize)
+                    .take(listing.limit as usize)
+                    .collect();
+                prop_assert_eq!(log::list(sql, &mut words, &listing).unwrap(), (page, counts));
+            }
+        }
+        words.catch_up(store.connection()).unwrap();
+        prop_assert_eq!(words, Words::load(store.connection()).unwrap());
+    }
+}
+
+/// R20.
+#[test]
+fn what_is_made_away_has_numbers_of_its_own() {
+    let mut one = Budgeted::new();
+    let first = Numbers::TEMPORARY;
+    let real = one.store.next_numbers().unwrap();
+    assert_eq!((real.record, real.change, real.version), (FIRST_FREE, 2, 2));
+    one.store.number_from(first);
+    // The budget has the first version itself.
+    assert_eq!(one.budget().version, first.version);
+    let next = |one: &Budgeted| one.store.next_numbers().unwrap();
+    let after = |records, changes| Numbers {
+        record: first.record + records,
+        change: first.change + changes,
+        version: first.version + 1 + u64::try_from(changes).unwrap(),
+    };
+    assert_eq!(next(&one), after(0, 0));
+    let made = Change::new(spent(first.record, "2026-12-13", Some(FUN), units(-64)));
+    let spending = one
+        .store
+        .commit(&entry("Spent"), &Act::default(), vec![made], None)
+        .unwrap();
+    assert_eq!(
+        (spending.change, spending.version),
+        (first.change, first.version + 1)
+    );
+    one.assign(FOOD, 300);
+    assert_eq!(next(&one), after(1, 2));
+    // An undo has a version and no number of its own.
+    let undone = one.store.undo(spending.change, How::Alone, &Act::default());
+    assert_eq!(undone.unwrap()[0].version, first.version + 3);
+    assert_eq!(next(&one).change, first.change + 2);
+    assert!(one.store.has_temporary_numbers().unwrap());
+    one.sound();
+
+    // A change that is made again gets the numbers it had, and a version of its own.
+    let again = Numbers {
+        record: first.record + 70,
+        change: first.change + 90,
+        version: first.version,
+    };
+    one.store.number_from(again);
+    assert_eq!(one.budget().version, first.version + 3);
+    one.assign(FUN, 20);
+    assert_eq!(next(&one).change, again.change + 1);
+    assert_eq!(next(&one).record, again.record);
+    one.sound();
+}
+
+#[test]
+fn an_attempt_writes_all_or_nothing() {
+    let mut one = Budgeted::new();
+    let (budget, next) = (one.budget(), one.store.next_numbers().unwrap());
+    let twice = |store: &mut Store, fails: bool| {
+        for amount in [300, 200] {
+            let budget = store.budget();
+            let assigned = budget.assignment(FOOD, month("2026-12"), units(amount));
+            let changes = vec![assigned.unwrap()];
+            store.commit(&entry("Assigned"), &Act::default(), changes, None)?;
+        }
+        let id = store.next_id();
+        let made = Change::new(spent(id, "2026-12-13", Some(FUN), units(-64)));
+        store.commit(&entry("Spent"), &Act::default(), vec![made], None)?;
+        store.undo(3, How::Alone, &Act::default())?;
+        if fails {
+            Err(StoreError::NoBalance)
+        } else {
+            Ok(())
+        }
+    };
+    let same = |one: &Budgeted| {
+        assert_eq!(one.budget().snapshot(), budget.snapshot());
+        assert_eq!(one.budget().version, budget.version);
+        assert_eq!(one.store.next_numbers().unwrap(), next);
+        one.sound();
+    };
+    let refused = one.store.attempt(true, |store| twice(store, true)).unwrap();
+    assert!(matches!(refused, Err(StoreError::NoBalance)));
+    same(&one);
+    // The numbers that come next go back too, when others were given in between.
+    let refused = one.store.attempt(true, |store| -> Result<(), StoreError> {
+        store.number_from(Numbers::TEMPORARY);
+        let assigned = store
+            .budget()
+            .assignment(FOOD, month("2026-12"), units(300));
+        let act = Act::default();
+        let given = store.commit(&entry("Assigned"), &act, vec![assigned.unwrap()], None)?;
+        assert_eq!(given.change, Numbers::TEMPORARY.change);
+        Err(StoreError::NoBalance)
+    });
+    assert!(refused.unwrap().is_err());
+    same(&one);
+    one.store
+        .attempt(false, |store| twice(store, false))
+        .unwrap()
+        .unwrap();
+    same(&one);
+    let broken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        one.store.attempt(true, |store| -> Result<(), StoreError> {
+            twice(store, false)?;
+            panic!("in the middle");
+        })
+    }));
+    assert!(broken.is_err());
+    same(&one);
+    one.store
+        .attempt(true, |store| twice(store, false))
+        .unwrap()
+        .unwrap();
+    assert_eq!(one.budget().version, budget.version + 4);
+    one.sound();
+}
+
+#[test]
+fn what_came_after_a_version_is_not_in_the_way() {
+    let mut one = Budgeted::new();
+    let seen = one.budget().version;
+    one.assign(FOOD, 300);
+    let own = one.budget().version;
+    one.assign(FOOD, 200);
+    let next = one.budget().assignment(FOOD, month("2026-12"), units(10));
+    let next = [next.unwrap()];
+    let since = |based_on, until| {
+        let unchanged = one.store.unchanged_since(&next, based_on, until);
+        unchanged.err().map(names).unwrap_or_default()
+    };
+    assert_eq!(since(seen, u64::MAX), ["Assigned 200", "Assigned 300"]);
+    assert_eq!(since(seen, own), ["Assigned 300"]);
+    assert!(since(own, own).is_empty());
+}
+
+/// What the budget of `one` came by, for another machine.
+fn log_of(one: &Budgeted) -> Vec<Logged> {
+    whole_after(&open_reader(one.store.path()).unwrap(), 0).unwrap()
+}
+
+/// A budget with some changes, and an empty one that has the first of its log.
+fn two() -> (Budgeted, Vec<Logged>, Budgeted) {
+    let mut there = Budgeted::new();
+    for amount in 1..=5 {
+        there.assign(FOOD, amount);
+    }
+    let log = log_of(&there);
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::open(&folder.path().join("budget.db")).unwrap();
+    let mut here = Budgeted {
+        store,
+        _folder: folder,
+    };
+    assert_eq!(here.store.accept_all(&log[..1]).unwrap().applied.len(), 1);
+    (there, log, here)
+}
+
+/// What is in memory is what another program reads in the file.
+fn is_in_the_file(one: &Budgeted, version: u64) {
+    assert_eq!(one.budget().version, version);
+    assert!(one.store.connection().is_autocommit(), "it is all over");
+    assert_eq!(log_of(one).len() as u64, version);
+    // To open it here would put the log into the file, and that is another program for the one that has it.
+    let copy = one.store.path().with_file_name("read.db");
+    kanz_store::copy_file(one.store.path(), &copy).unwrap();
+    let read = Store::open(&copy).unwrap();
+    assert_eq!(read.budget().snapshot(), one.budget().snapshot());
+    drop(read);
+    std::fs::remove_file(copy).unwrap();
+    one.sound();
+}
+
+#[test]
+fn applications_that_come_together_are_like_those_that_come_alone() {
+    let (there, log, mut here) = two();
+    let accepted = here.store.accept_all(&log[1..]).unwrap();
+    assert!(accepted.stopped.is_none());
+    let versions: Vec<_> = accepted.applied.iter().map(|one| one.version).collect();
+    assert_eq!(versions, [2, 3, 4, 5, 6]);
+    assert!(accepted.applied.iter().all(|one| one.budget.version == 6));
+    is_in_the_file(&here, 6);
+    assert_eq!(serde_json::json!(log_of(&here)), serde_json::json!(log));
+    assert_eq!(facts(&here.budget()), facts(&there.budget()));
+    assert!(here.store.accept_all(&[]).unwrap().applied.is_empty());
+    is_in_the_file(&here, 6);
+}
+
+/// What is wrong with a log.
+type Spoils = fn(&mut Vec<Logged>);
+
+/// One that does not follow, one that finds another record than it says, and one that SQLite refuses in the
+/// middle.
+#[test]
+fn what_does_not_fit_leaves_those_before_it_and_nothing_of_its_own() {
+    let refuse = "CREATE TEMP TRIGGER refuse BEFORE INSERT ON application_rows WHEN new.version = 4
+                  BEGIN SELECT RAISE(ABORT, 'refused'); END";
+    let gap: Spoils = |log| drop(log.remove(3));
+    let other: Spoils = |log| {
+        let right = serde_json::to_string(&log[3]).unwrap();
+        let wrong = right.replace("2000", "2001");
+        assert_ne!(wrong, right);
+        log[3] = serde_json::from_str(&wrong).unwrap();
+    };
+    let none: Spoils = |_| {};
+    let ways = [
+        ("a gap", gap, ""),
+        ("another record", other, ""),
+        ("refused", none, refuse),
+    ];
+    for (what, spoil, sql) in ways {
+        let (_there, whole, mut here) = two();
+        let mut log = whole.clone();
+        spoil(&mut log);
+        here.store.connection().execute_batch(sql).unwrap();
+        let accepted = here.store.accept_all(&log[1..]).unwrap();
+        assert!(accepted.stopped.is_some(), "{what}");
+        let versions: Vec<_> = accepted.applied.iter().map(|one| one.version).collect();
+        assert_eq!(versions, [2, 3], "{what}");
+        assert!(accepted.applied.iter().all(|one| one.budget.version == 3));
+        is_in_the_file(&here, 3);
+        // What it should have been goes on from there.
+        let again = "DROP TRIGGER IF EXISTS refuse";
+        here.store.connection().execute_batch(again).unwrap();
+        let rest = here.store.accept_all(&whole[3..]).unwrap();
+        assert!(rest.stopped.is_none(), "{what}");
+        is_in_the_file(&here, 6);
+    }
+}
+
+/// SQLite goes back by itself in the middle of it, or refuses the commit. Then none of them is there, in the
+/// file or in memory.
+#[test]
+fn what_does_not_get_to_the_disk_leaves_the_budget_of_before() {
+    let in_the_middle = "CREATE TEMP TRIGGER cut BEFORE INSERT ON applications WHEN new.version = 4
+                         BEGIN SELECT RAISE(ROLLBACK, 'no room'); END";
+    let at_the_end = "CREATE TEMP TRIGGER cut AFTER INSERT ON applications WHEN new.version = 3
+                      BEGIN UPDATE categories SET group_id = 900; END";
+    for sql in [in_the_middle, at_the_end] {
+        let (_there, log, mut here) = two();
+        let before = here.budget();
+        here.store.connection().execute_batch(sql).unwrap();
+        let failed = here.store.accept_all(&log[1..]);
+        assert!(failed.is_err(), "{failed:?}");
+        assert!(Arc::ptr_eq(&here.budget(), &before) || here.budget().version == 1);
+        is_in_the_file(&here, 1);
+        here.store
+            .connection()
+            .execute_batch("DROP TRIGGER cut")
+            .unwrap();
+        let again = here.store.accept_all(&log[1..]).unwrap();
+        assert_eq!((again.applied.len(), again.stopped.is_none()), (5, true));
+        is_in_the_file(&here, 6);
     }
 }

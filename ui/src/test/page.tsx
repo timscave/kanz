@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { render } from "@testing-library/react";
+import type { UserEvent } from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { createMemoryRouter, MemoryRouter } from "react-router";
 import { onTestFinished } from "vitest";
@@ -57,4 +58,17 @@ export async function renderOnSample(element: ReactNode) {
     </StoreContext>
   );
   return { ...sample, ...render(element, { wrapper: around }) };
+}
+
+let clock = 0;
+
+/**
+ * Presses a button that somebody has looked at for a while. One that has just come takes no click of the
+ * pointer: `useMeant`. The page's clock stands still from then until the next `press`, so a `user.click`
+ * after it is made in the same moment, however long a busy computer takes to come to it.
+ */
+export async function press(user: UserEvent, button: Element) {
+  clock = Math.max(clock, performance.now()) + 60_000;
+  performance.now = () => clock;
+  await user.click(button);
 }

@@ -12,6 +12,7 @@ import {
   useAmount,
   usePreview,
   useSettings,
+  useUnsaved,
   useWrite,
 } from "../../store";
 import { accountAt } from "../addresses";
@@ -19,7 +20,7 @@ import type { OverProps } from "./types";
 import "./AddAccount.css";
 
 const COLUMNS =
-  "clamp(150px, 28.6vw - 136px, 230px) minmax(0, 1fr) clamp(180px, 25vw - 70px, 250px)";
+  "clamp(150px, 35.2cqi - 136px, 230px) minmax(0, 1fr) clamp(180px, 30.8cqi - 70px, 250px)";
 const KINDS = [
   { id: "current", name: "Current" },
   { id: "savings", name: "Savings" },
@@ -40,6 +41,7 @@ export function AddAccount({ onClose }: OverProps) {
   const [category, setCategory] = useState<number>();
   /** What is missing is told after the first try, and not while the fields are being filled. */
   const [tried, setTried] = useState(false);
+  useUnsaved(name.trim() !== "" || balance.trim() !== "");
   const isLoan = kind === "loan";
   const isLent = isLoan && terms.kind === "lent";
 

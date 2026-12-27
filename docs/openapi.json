@@ -155,6 +155,25 @@
         "title": "AddConnectionInput",
         "type": "object"
       },
+      "AddDeviceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "What to call it: \"Laptop\".",
+            "type": "string"
+          },
+          "token_hash": {
+            "description": "The SHA-256 of its token, in hexadecimal digits. The token itself goes into the file for the\ndevice and nowhere else, so the server is not told it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "token_hash"
+        ],
+        "title": "AddDeviceInput",
+        "type": "object"
+      },
       "AddTransactionInput": {
         "additionalProperties": false,
         "properties": {
@@ -254,6 +273,22 @@
         "title": "AddTransactionInput",
         "type": "object"
       },
+      "AdminLog": {
+        "properties": {
+          "entries": {
+            "description": "The newest first.",
+            "items": {
+              "$ref": "#/components/schemas/LogEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "title": "AdminLog",
+        "type": "object"
+      },
       "Amount": {
         "description": "An amount in a result: exact, and as a person reads it.",
         "properties": {
@@ -294,13 +329,6 @@
           "accounts"
         ],
         "type": "string"
-      },
-      "Array_of_LogEntry": {
-        "items": {
-          "$ref": "#/components/schemas/LogEntry"
-        },
-        "title": "Array_of_LogEntry",
-        "type": "array"
       },
       "AssignInput": {
         "additionalProperties": false,
@@ -424,7 +452,7 @@
       },
       "Backups": {
         "properties": {
-          "copies": {
+          "files": {
             "description": "The newest first.",
             "items": {
               "$ref": "#/components/schemas/Backup"
@@ -444,7 +472,7 @@
         "required": [
           "folder",
           "kept",
-          "copies"
+          "files"
         ],
         "title": "Backups",
         "type": "object"
@@ -777,6 +805,21 @@
             "format": "int64",
             "type": "integer"
           },
+          "made": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MadeOn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The day it was made, when it was saved here on another one."
+          },
+          "queued": {
+            "description": "Whether what was last done with it is not on the main server yet.",
+            "type": "boolean"
+          },
           "reason": {
             "description": "Why, when a reason was given.",
             "type": [
@@ -896,6 +939,11 @@
             "type": "string"
           },
           {
+            "const": "nothing_to_do",
+            "description": "The budget is already as the change would leave it.",
+            "type": "string"
+          },
+          {
             "const": "differs",
             "description": "The real balance is not what the budget has.",
             "type": "string"
@@ -928,6 +976,36 @@
           {
             "const": "unauthorized",
             "description": "The caller is not allowed in.",
+            "type": "string"
+          },
+          {
+            "const": "busy",
+            "description": "Too much is asked at once. Nothing was done, and the same can be asked again.",
+            "type": "string"
+          },
+          {
+            "const": "other_budget",
+            "description": "For a copy of a budget: the main server it asked has another one.",
+            "type": "string"
+          },
+          {
+            "const": "other_format",
+            "description": "For a copy: the two versions of Kanz do not have the same data format.",
+            "type": "string"
+          },
+          {
+            "const": "replaced",
+            "description": "For a copy: the main server was replaced by another machine, or has another history.",
+            "type": "string"
+          },
+          {
+            "const": "disk_full",
+            "description": "There is no room on the disk. Nothing was saved.",
+            "type": "string"
+          },
+          {
+            "const": "no_budget",
+            "description": "There is no budget to ask. On a copy it has still to come from the main server. On another machine\nsomebody put another file in its place, or took it away, while Kanz was running.",
             "type": "string"
           },
           {
@@ -973,9 +1051,160 @@
         ],
         "type": "object"
       },
+      "Conflict": {
+        "properties": {
+          "cannot_keep": {
+            "description": "Why `mine` is not among the choices.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/Keep"
+            },
+            "type": "array"
+          },
+          "conflict": {
+            "description": "Its number, for `settle_conflict`.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "message": {
+            "description": "What happened.",
+            "type": "string"
+          },
+          "mine": {
+            "$ref": "#/components/schemas/Mine"
+          },
+          "next": {
+            "description": "What can be done.",
+            "type": "string"
+          },
+          "short": {
+            "description": "The same in a few words.",
+            "type": "string"
+          },
+          "theirs": {
+            "description": "The oldest first. Empty when nothing was done to the same thing.",
+            "items": {
+              "$ref": "#/components/schemas/Theirs"
+            },
+            "type": "array"
+          },
+          "theirs_leaves": {
+            "description": "The figures of `mine.leaves` as they are without it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "why": {
+            "$ref": "#/components/schemas/Reason"
+          },
+          "with": {
+            "items": {
+              "$ref": "#/components/schemas/With"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "conflict",
+          "why",
+          "short",
+          "message",
+          "next",
+          "mine",
+          "theirs",
+          "with",
+          "choices"
+        ],
+        "type": "object"
+      },
+      "ConflictList": {
+        "properties": {
+          "conflicts": {
+            "description": "The newest change first.",
+            "items": {
+              "$ref": "#/components/schemas/Conflict"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "The version of the budget that this was looked at on. `settle_conflict` takes it as `based_on`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "conflicts"
+        ],
+        "title": "ConflictList",
+        "type": "object"
+      },
       "ConnectAssistantInput": {
         "additionalProperties": false,
         "title": "Nothing",
+        "type": "object"
+      },
+      "ConnectMainInput": {
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "description": "The file that `kanz devices add` wrote on the main server: the whole path of it, on this\ncomputer.",
+            "type": "string"
+          },
+          "replace": {
+            "default": false,
+            "description": "Put the budget of the main server in the place of another one that is here. That one is kept in\n`backups/`.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "ConnectMainInput",
+        "type": "object"
+      },
+      "Connected": {
+        "properties": {
+          "did": {
+            "type": "string"
+          },
+          "kept": {
+            "description": "Where the budget is kept that was replaced.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kept_queue": {
+            "description": "Where the list is kept of what waited for that budget. It is there also when the file of the\nbudget was lost.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "only_here": {
+            "description": "How many changes came into the list of conflicts with it. Only this computer had them. One that needs\nanother of them is listed with that one, and is not counted.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sync": {
+            "$ref": "#/components/schemas/SyncView"
+          }
+        },
+        "required": [
+          "did",
+          "only_here",
+          "sync"
+        ],
+        "title": "Connected",
         "type": "object"
       },
       "Connection": {
@@ -1237,6 +1466,64 @@
         ],
         "type": "object"
       },
+      "Device": {
+        "description": "Another machine of the owner's.",
+        "properties": {
+          "created": {
+            "$ref": "#/components/schemas/Moment"
+          },
+          "id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_used": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Moment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "revoked": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Moment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was cut off. It cannot come back: add it again."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created"
+        ],
+        "type": "object"
+      },
+      "Devices": {
+        "properties": {
+          "devices": {
+            "description": "The newest first, revoked ones included.",
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "title": "Devices",
+        "type": "object"
+      },
       "Direction": {
         "description": "Which way the money went.",
         "enum": [
@@ -1244,6 +1531,18 @@
           "received"
         ],
         "type": "string"
+      },
+      "DisconnectMainInput": {
+        "additionalProperties": false,
+        "properties": {
+          "even_if_queued": {
+            "default": false,
+            "description": "Do it also when changes are queued. They are made in the budget here then, and sent no more.",
+            "type": "boolean"
+          }
+        },
+        "title": "DisconnectMainInput",
+        "type": "object"
       },
       "Done": {
         "properties": {
@@ -1491,6 +1790,49 @@
           "changes"
         ],
         "title": "Explained",
+        "type": "object"
+      },
+      "ExportBudgetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "$ref": "#/components/schemas/ExportFormat",
+            "default": "json",
+            "description": "`json` is one file. `csv` is a zip with a table for each kind of record. Without it, `json`."
+          }
+        },
+        "title": "ExportBudgetInput",
+        "type": "object"
+      },
+      "ExportFormat": {
+        "description": "How an export is written.",
+        "enum": [
+          "json",
+          "csv"
+        ],
+        "type": "string"
+      },
+      "Exported": {
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "did": {
+            "type": "string"
+          },
+          "file": {
+            "description": "Where it is, on the computer that has the budget.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "did",
+          "file",
+          "bytes"
+        ],
+        "title": "Exported",
         "type": "object"
       },
       "Figures": {
@@ -1922,6 +2264,11 @@
         "title": "Nothing",
         "type": "object"
       },
+      "GetSyncInput": {
+        "additionalProperties": false,
+        "title": "NothingToSay",
+        "type": "object"
+      },
       "Goals": {
         "properties": {
           "behind": {
@@ -2125,6 +2472,21 @@
         ],
         "type": "object"
       },
+      "Keep": {
+        "description": "The two sides of a choice.",
+        "oneOf": [
+          {
+            "const": "mine",
+            "description": "The change is made on top of the budget as it is now, with those that wait for it.",
+            "type": "string"
+          },
+          {
+            "const": "theirs",
+            "description": "The budget stays as it is, without the change and without those that wait for it.",
+            "type": "string"
+          }
+        ]
+      },
       "KnownTitle": {
         "properties": {
           "last": {
@@ -2185,28 +2547,37 @@
         ]
       },
       "LimitsView": {
+        "description": "What an app may do in one go. What is null has no limit.",
         "properties": {
           "amount": {
-            "$ref": "#/components/schemas/Amount",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Amount"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "The most money one change may move."
           },
           "changes_an_hour": {
             "format": "uint32",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "lines": {
             "description": "The most transactions and assignments one change may touch.",
             "format": "uint32",
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
-        "required": [
-          "amount",
-          "lines",
-          "changes_an_hour"
-        ],
         "type": "object"
       },
       "LineView": {
@@ -2293,6 +2664,16 @@
           }
         },
         "title": "ListChangesInput",
+        "type": "object"
+      },
+      "ListConflictsInput": {
+        "additionalProperties": false,
+        "title": "NothingToSay",
+        "type": "object"
+      },
+      "ListDevicesInput": {
+        "additionalProperties": false,
+        "title": "Nothing",
         "type": "object"
       },
       "ListGoalsInput": {
@@ -2693,6 +3074,42 @@
         ],
         "type": "object"
       },
+      "MadeOn": {
+        "description": "When a change was made that came from another device later.",
+        "properties": {
+          "date": {
+            "$ref": "#/components/schemas/Date"
+          },
+          "text": {
+            "description": "\"Made yesterday\" or \"Made Thu 31 Dec\".",
+            "type": "string"
+          }
+        },
+        "required": [
+          "date",
+          "text"
+        ],
+        "type": "object"
+      },
+      "MainView": {
+        "description": "The main server that a copy follows.",
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "kanz": {
+            "description": "Its version of Kanz. Nothing before it answered once.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "type": "object"
+      },
       "MakeBackupInput": {
         "additionalProperties": false,
         "title": "Nothing",
@@ -2845,6 +3262,46 @@
           "what"
         ],
         "title": "ManageSetupInput",
+        "type": "object"
+      },
+      "Mine": {
+        "description": "The change that waits for a choice.",
+        "properties": {
+          "did": {
+            "type": "string"
+          },
+          "here": {
+            "description": "Whether it was made on this computer.",
+            "type": "boolean"
+          },
+          "input": {
+            "additionalProperties": true,
+            "description": "What it asks, with a number for each name. Nothing when this computer did not keep it. When `why` is\n`unreadable`, a number may stand for something else by now.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "leaves": {
+            "description": "What there is left once it is kept, with those under `with` that are made at once.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operation": {
+            "type": "string"
+          },
+          "when": {
+            "$ref": "#/components/schemas/Moment"
+          }
+        },
+        "required": [
+          "operation",
+          "did",
+          "when",
+          "here"
+        ],
         "type": "object"
       },
       "Moment": {
@@ -3104,7 +3561,7 @@
             "type": "string"
           },
           "token": {
-            "description": "Shown this once: the budget keeps only its hash.",
+            "description": "Shown this once: Kanz keeps only its hash.",
             "type": "string"
           }
         },
@@ -3114,6 +3571,24 @@
           "token"
         ],
         "title": "NewConnection",
+        "type": "object"
+      },
+      "NewDevice": {
+        "properties": {
+          "device": {
+            "description": "Its number.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "did": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "did",
+          "device"
+        ],
+        "title": "NewDevice",
         "type": "object"
       },
       "NextStep": {
@@ -3408,6 +3883,31 @@
         ],
         "type": "object"
       },
+      "Reason": {
+        "description": "Why a change waits for somebody to choose.",
+        "oneOf": [
+          {
+            "const": "changed",
+            "description": "Somebody changed what it replaces.",
+            "type": "string"
+          },
+          {
+            "const": "refused",
+            "description": "The main server did not allow it.",
+            "type": "string"
+          },
+          {
+            "const": "only_here",
+            "description": "It was made on a main server that was replaced, or taken away by a backup.",
+            "type": "string"
+          },
+          {
+            "const": "unreadable",
+            "description": "It cannot be sent as it is.",
+            "type": "string"
+          }
+        ]
+      },
       "ReconcileInput": {
         "additionalProperties": false,
         "properties": {
@@ -3686,6 +4186,36 @@
         "title": "RevokeConnectionInput",
         "type": "object"
       },
+      "RevokeDeviceInput": {
+        "additionalProperties": false,
+        "properties": {
+          "device": {
+            "description": "Its number.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "title": "RevokeDeviceInput",
+        "type": "object"
+      },
+      "Role": {
+        "description": "What this machine is to the budget.",
+        "oneOf": [
+          {
+            "const": "main",
+            "description": "It has the budget.",
+            "type": "string"
+          },
+          {
+            "const": "copy",
+            "description": "It follows a main server.",
+            "type": "string"
+          }
+        ]
+      },
       "SearchInput": {
         "additionalProperties": false,
         "properties": {
@@ -3730,6 +4260,26 @@
           "accounts"
         ],
         "title": "SearchResults",
+        "type": "object"
+      },
+      "Sending": {
+        "description": "The change that is on its way.",
+        "properties": {
+          "number": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "of": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "number",
+          "of"
+        ],
         "type": "object"
       },
       "SetCategoryInput": {
@@ -4141,6 +4691,68 @@
         "title": "SettingsView",
         "type": "object"
       },
+      "SettleConflictInput": {
+        "additionalProperties": false,
+        "properties": {
+          "based_on": {
+            "description": "The `version` of the list. `mine` is refused when something was done since that is not in it.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "conflict": {
+            "description": "The number of the conflict, or of a change that was left out before.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "keep": {
+            "$ref": "#/components/schemas/Keep"
+          }
+        },
+        "required": [
+          "conflict",
+          "keep"
+        ],
+        "title": "SettleConflictInput",
+        "type": "object"
+      },
+      "Settled": {
+        "description": "What came of a choice.",
+        "properties": {
+          "changes": {
+            "description": "The changes that were made of it, in their order. `undo` takes them.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "conflicts": {
+            "description": "How many conflicts are left.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "did": {
+            "type": "string"
+          },
+          "queued": {
+            "description": "Whether some of it still waits for the main server.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "did",
+          "changes",
+          "queued",
+          "conflicts"
+        ],
+        "title": "Settled",
+        "type": "object"
+      },
       "Setup": {
         "properties": {
           "accounts": {
@@ -4550,6 +5162,10 @@
       },
       "Status": {
         "properties": {
+          "assistant_limits": {
+            "$ref": "#/components/schemas/LimitsView",
+            "description": "For the assistant on this computer. It has none, unless `kanz.toml` sets some."
+          },
           "backups": {
             "$ref": "#/components/schemas/Backups"
           },
@@ -4573,7 +5189,7 @@
                 "type": "null"
               }
             ],
-            "description": "The last check of the books. A copy is checked each day."
+            "description": "The last check of the books. A backup is checked each day."
           },
           "connections": {
             "description": "The newest first, revoked ones included.",
@@ -4582,11 +5198,18 @@
             },
             "type": "array"
           },
+          "damage": {
+            "description": "What became of the file when it is damaged or gone and comes again from the main server, and where a\nwhole one is kept. Nothing while all is well.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "file": {
             "type": "string"
           },
           "file_version": {
-            "description": "Of the file's tables.",
+            "description": "Of the file's tables. 0 while there is no budget, or it cannot be read.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -4599,7 +5222,19 @@
             ]
           },
           "limits": {
-            "$ref": "#/components/schemas/LimitsView"
+            "$ref": "#/components/schemas/LimitsView",
+            "description": "For the connected apps that are scripts."
+          },
+          "no_budget": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WhyNoBudget"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why nothing can be asked of the budget, and what to do: it has still to come to this computer, or\nanother file took its place. Nothing while all is well."
           },
           "version": {
             "description": "Of Kanz.",
@@ -4614,6 +5249,7 @@
           "changes",
           "connections",
           "limits",
+          "assistant_limits",
           "backups"
         ],
         "title": "Status",
@@ -4656,6 +5292,195 @@
           "groups",
           "assigned",
           "spent"
+        ],
+        "type": "object"
+      },
+      "SyncNowInput": {
+        "additionalProperties": false,
+        "title": "NothingToSay",
+        "type": "object"
+      },
+      "SyncReason": {
+        "oneOf": [
+          {
+            "const": "revoked",
+            "description": "The main server does not take the token of this machine any more.",
+            "type": "string"
+          },
+          {
+            "const": "other_budget",
+            "description": "The main server has another budget.",
+            "type": "string"
+          },
+          {
+            "const": "other_format",
+            "description": "The two versions of Kanz do not understand each other.",
+            "type": "string"
+          },
+          {
+            "const": "replaced",
+            "description": "The main server is another one now, or has another history.",
+            "type": "string"
+          },
+          {
+            "const": "two_main_servers",
+            "description": "Two computers are a main server of the same budget, and a person has to say which one stays.",
+            "type": "string"
+          },
+          {
+            "const": "old_main_server_refuses",
+            "description": "The main server that this one took the place of does not take its token any more, so nobody can tell it.",
+            "type": "string"
+          },
+          {
+            "const": "disk_full",
+            "description": "One of the two has no room on its disk.",
+            "type": "string"
+          },
+          {
+            "const": "damaged",
+            "description": "The budget of the main server does not add up.",
+            "type": "string"
+          },
+          {
+            "const": "unable",
+            "description": "This computer cannot read or write the files of the budget.",
+            "type": "string"
+          }
+        ]
+      },
+      "SyncState": {
+        "oneOf": [
+          {
+            "const": "connected",
+            "description": "It has everything the main server has.",
+            "type": "string"
+          },
+          {
+            "const": "syncing",
+            "description": "It is getting there.",
+            "type": "string"
+          },
+          {
+            "const": "offline",
+            "description": "The main server does not answer.",
+            "type": "string"
+          },
+          {
+            "const": "needs_attention",
+            "description": "A person has to do something. `reason` says why and `next` what.",
+            "type": "string"
+          }
+        ]
+      },
+      "SyncView": {
+        "description": "Where the budget here comes from, and how far it is.",
+        "properties": {
+          "conflicts": {
+            "description": "How many choices there are to make.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "main": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MainView"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nothing on a main server."
+          },
+          "next": {
+            "description": "What to do, when there is something to do. On a copy also what became of a budget file here that is\ndamaged or gone, and where a whole one is kept.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "queued": {
+            "description": "How many changes are not on the main server yet.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a person has to do something. A main server has one when another machine took its place, or is\none too or may be."
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "sending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sending"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncState"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nothing on a main server."
+          },
+          "synced": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Synced"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nothing on a main server, and before the first time."
+          },
+          "text": {
+            "description": "The state in a sentence.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "text",
+          "queued",
+          "conflicts"
+        ],
+        "type": "object"
+      },
+      "Synced": {
+        "description": "When a copy last had everything the main server had.",
+        "properties": {
+          "version": {
+            "description": "The version of the budget here.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "when": {
+            "$ref": "#/components/schemas/Moment"
+          }
+        },
+        "required": [
+          "version",
+          "when"
         ],
         "type": "object"
       },
@@ -4812,6 +5637,35 @@
         ],
         "type": "object"
       },
+      "Theirs": {
+        "description": "Something that was done since to what the change is about. The budget has it.",
+        "properties": {
+          "change": {
+            "description": "Its number in History. Nothing while it waits for the main server and has none.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "did": {
+            "type": "string"
+          },
+          "here": {
+            "description": "Whether it was made on this computer.",
+            "type": "boolean"
+          },
+          "when": {
+            "$ref": "#/components/schemas/Moment"
+          }
+        },
+        "required": [
+          "did",
+          "when",
+          "here"
+        ],
+        "type": "object"
+      },
       "Titles": {
         "properties": {
           "titles": {
@@ -4831,6 +5685,12 @@
       "ToDo": {
         "description": "What waits for a person.",
         "properties": {
+          "conflicts": {
+            "description": "How many changes of this computer are in no budget and wait for a choice. `list_conflicts` has\nthem.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "count": {
             "format": "uint32",
             "minimum": 0,
@@ -4868,7 +5728,8 @@
           "needs_category",
           "overspent",
           "underfunded",
-          "reconcile"
+          "reconcile",
+          "conflicts"
         ],
         "type": "object"
       },
@@ -5287,10 +6148,143 @@
         ],
         "type": "object"
       },
+      "WhyNoBudget": {
+        "description": "The refusal that whoever needs the budget gets now.",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "With": {
+        "description": "A later change that waits for the choice.",
+        "properties": {
+          "also_needs": {
+            "description": "The other conflicts in the list that it waits for.",
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "conflict": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "did": {
+            "type": "string"
+          },
+          "then": {
+            "description": "What becomes of it after each choice.",
+            "type": "string"
+          },
+          "when": {
+            "$ref": "#/components/schemas/Moment"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its own reason to wait, so that it stays in the list when the other one is kept."
+          }
+        },
+        "required": [
+          "conflict",
+          "did",
+          "when",
+          "also_needs",
+          "then"
+        ],
+        "type": "object"
+      },
+      "WriteEffect": {
+        "description": "What a write did to the balances.",
+        "properties": {
+          "accounts": {
+            "description": "The accounts whose balance changed.",
+            "items": {
+              "$ref": "#/components/schemas/WriteMoved"
+            },
+            "type": "array"
+          },
+          "categories": {
+            "description": "The categories whose Available changed.",
+            "items": {
+              "$ref": "#/components/schemas/WriteMoved"
+            },
+            "type": "array"
+          },
+          "month": {
+            "$ref": "#/components/schemas/Month",
+            "description": "The month these figures are of."
+          },
+          "notes": {
+            "description": "What to know beside the figures.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "ready_to_assign": {
+            "$ref": "#/components/schemas/Figures"
+          }
+        },
+        "required": [
+          "month",
+          "ready_to_assign",
+          "categories",
+          "accounts",
+          "notes"
+        ],
+        "type": "object"
+      },
+      "WriteMoved": {
+        "description": "A category's Available or an account's balance that changed.",
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/Amount"
+          },
+          "before": {
+            "$ref": "#/components/schemas/Amount"
+          },
+          "id": {
+            "description": "Nothing for one that a queued change adds and that is in no budget here yet.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "before",
+          "after"
+        ],
+        "type": "object"
+      },
       "WriteResult": {
         "properties": {
           "change": {
-            "description": "The number of the change in History. Nothing for a dry run.",
+            "description": "The number of the change in History. Nothing for a dry run, and for a queued one that is in no budget\nhere yet.",
             "format": "int64",
             "type": [
               "integer",
@@ -5305,7 +6299,7 @@
             "type": "boolean"
           },
           "effect": {
-            "$ref": "#/components/schemas/Effect"
+            "$ref": "#/components/schemas/WriteEffect"
           },
           "leaves": {
             "description": "What is left where it gave and where it took, in a sentence.",
@@ -5321,6 +6315,10 @@
               "array",
               "null"
             ]
+          },
+          "queued": {
+            "description": "Whether it is kept here and goes to the main server later, by itself. It is in the budget here\nalready, with numbers that become other ones then. When it has no number in `change`, it could not\nbe made here yet, and its figures are not in the budget.",
+            "type": "boolean"
           },
           "record": {
             "description": "The record it made or changed.",
@@ -5368,7 +6366,7 @@
   "info": {
     "description": "A budget where every amount has a job. Every operation is here once, with the name it has as an MCP tool and on the command line.",
     "title": "Kanz",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -5456,7 +6454,7 @@
     },
     "/v1/admin/backups": {
       "post": {
-        "description": "Makes today's copy of the budget again.",
+        "description": "Makes today's backup of the budget again, and checks it. Answers with the folder and the backups in it.",
         "operationId": "make_backup",
         "parameters": [],
         "requestBody": {
@@ -5483,7 +6481,7 @@
             "$ref": "#/components/responses/Refused"
           }
         },
-        "summary": "Copy the budget now",
+        "summary": "Back up the budget now",
         "x-input": {
           "$ref": "#/components/schemas/MakeBackupInput"
         },
@@ -5520,7 +6518,7 @@
             "$ref": "#/components/responses/Refused"
           }
         },
-        "summary": "Open the folder of the copies",
+        "summary": "Open the folder of the backups",
         "x-input": {
           "$ref": "#/components/schemas/OpenBackupsInput"
         },
@@ -5567,7 +6565,7 @@
     },
     "/v1/admin/connections": {
       "post": {
-        "description": "Makes a token for a script or an app. It is shown once.",
+        "description": "Makes a token for a script or an app. It is shown once. A script has the limits, and cannot do what is under /v1/admin.",
         "operationId": "add_connection",
         "parameters": [],
         "requestBody": {
@@ -5604,7 +6602,7 @@
     },
     "/v1/admin/connections/{connection}": {
       "delete": {
-        "description": "Cuts a connected app off at once. What it changed stays and can be undone.",
+        "description": "Cuts a connected app off at once. It cannot be undone: the app has to be connected again. What it changed stays, and that can be undone. get_status has the apps with their numbers.",
         "operationId": "revoke_connection",
         "parameters": [
           {
@@ -5651,9 +6649,158 @@
         "x-owner": true
       }
     },
+    "/v1/admin/devices": {
+      "get": {
+        "description": "The other machines that may reach the budget over the network.",
+        "operationId": "list_devices",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Devices"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Devices",
+        "x-input": {
+          "$ref": "#/components/schemas/ListDevicesInput"
+        },
+        "x-kind": "read",
+        "x-owner": true
+      },
+      "post": {
+        "description": "Lets another machine in over the network, with a token that it gets in a file. It has the whole budget, without limits.",
+        "operationId": "add_device",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddDeviceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NewDevice"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Add a device",
+        "x-input": {
+          "$ref": "#/components/schemas/AddDeviceInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
+      }
+    },
+    "/v1/admin/devices/{device}": {
+      "delete": {
+        "description": "Cuts a machine off at once, and ends what it has open. What it changed stays, and that can be undone.",
+        "operationId": "revoke_device",
+        "parameters": [
+          {
+            "description": "Its number.",
+            "in": "path",
+            "name": "device",
+            "required": true,
+            "schema": {
+              "description": "Its number.",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeDeviceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Done"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Revoke a device",
+        "x-input": {
+          "$ref": "#/components/schemas/RevokeDeviceInput"
+        },
+        "x-kind": "destructive",
+        "x-owner": true
+      }
+    },
+    "/v1/admin/export": {
+      "post": {
+        "description": "Writes every record to a new file on the computer that has the budget, and answers with where it is. The budget itself is not in the answer.",
+        "operationId": "export_budget",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportBudgetInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Exported"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Export everything",
+        "x-input": {
+          "$ref": "#/components/schemas/ExportBudgetInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
+      }
+    },
     "/v1/admin/log": {
       "get": {
-        "description": "What was done here, newest first. It is apart from History and cannot be undone.",
+        "description": "What was done to the file and the connected apps, newest first. It is apart from History and cannot be undone.",
         "operationId": "get_admin_log",
         "parameters": [],
         "responses": {
@@ -5661,7 +6808,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Array_of_LogEntry"
+                  "$ref": "#/components/schemas/AdminLog"
                 }
               }
             },
@@ -5681,7 +6828,7 @@
     },
     "/v1/admin/status": {
       "get": {
-        "description": "The file, the connected apps, the limits, the last check and the copies.",
+        "description": "The file, the connected apps, the limits, the last check and the backups.",
         "operationId": "get_status",
         "parameters": [],
         "responses": {
@@ -6527,7 +7674,7 @@
     },
     "/v1/overview": {
       "get": {
-        "description": "Today at a glance: Ready to assign, what waits to be done (transactions that need a category, overspent categories, targets to fund, accounts to reconcile), pinned categories and account balances. Start here.",
+        "description": "Today at a glance: Ready to assign, what waits to be done (transactions that need a category, overspent categories, targets to fund, accounts to reconcile, conflicts to settle), pinned categories and account balances. Start here.",
         "operationId": "get_overview",
         "parameters": [],
         "responses": {
@@ -6954,6 +8101,218 @@
           "$ref": "#/components/schemas/StartBudgetInput"
         },
         "x-kind": "write"
+      }
+    },
+    "/v1/sync": {
+      "get": {
+        "description": "Whether the budget here is a copy of one on a main server, how far it is, and what to do when it cannot go on.",
+        "operationId": "get_sync",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncView"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Syncing",
+        "x-input": {
+          "$ref": "#/components/schemas/GetSyncInput"
+        },
+        "x-kind": "read"
+      }
+    },
+    "/v1/sync/conflicts": {
+      "get": {
+        "description": "The changes of this computer that are in no budget, because somebody else changed the same thing or because they do not fit any more. Each has what was done here, what was done there, what waits with it, and the choices there are. A person chooses with `settle_conflict`.",
+        "operationId": "list_conflicts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConflictList"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Conflicts",
+        "x-input": {
+          "$ref": "#/components/schemas/ListConflictsInput"
+        },
+        "x-kind": "read"
+      }
+    },
+    "/v1/sync/conflicts/{conflict}": {
+      "post": {
+        "description": "Keeps `mine`, so that the change is made on top of the budget as it is, with those that wait for it. Or keeps `theirs`, so that it is left out with them. Ask the person first which one they want. What was left out can still be kept later, by its number.",
+        "operationId": "settle_conflict",
+        "parameters": [
+          {
+            "description": "The number of the conflict, or of a change that was left out before.",
+            "in": "path",
+            "name": "conflict",
+            "required": true,
+            "schema": {
+              "description": "The number of the conflict, or of a change that was left out before.",
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleConflictInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settled"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Settle a conflict",
+        "x-input": {
+          "$ref": "#/components/schemas/SettleConflictInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
+      }
+    },
+    "/v1/sync/main": {
+      "delete": {
+        "description": "Lets this computer go on by itself, with the budget as it is here. What is changed on one of the two is not on the other any more.",
+        "operationId": "disconnect_main",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisconnectMainInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connected"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Disconnect from the main server",
+        "x-input": {
+          "$ref": "#/components/schemas/DisconnectMainInput"
+        },
+        "x-kind": "destructive",
+        "x-owner": true
+      },
+      "put": {
+        "description": "Makes this computer a copy of the budget on a main server, with the file that `kanz devices add` wrote there. What only this computer has of the same budget comes into the list of conflicts, and `only_here` counts the choices there. When another budget is here, it is refused with what would happen to that one, and `replace` goes on. The budget that was here is kept in `backups/`.",
+        "operationId": "connect_main",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectMainInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Connected"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Connect to a main server",
+        "x-input": {
+          "$ref": "#/components/schemas/ConnectMainInput"
+        },
+        "x-kind": "destructive",
+        "x-owner": true
+      }
+    },
+    "/v1/sync/now": {
+      "post": {
+        "description": "Asks the main server now, instead of waiting for the next try. Answers once that is over, or after 10 seconds.",
+        "operationId": "sync_now",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncNowInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncView"
+                }
+              }
+            },
+            "description": "What it answers."
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Refused"
+          }
+        },
+        "summary": "Sync now",
+        "x-input": {
+          "$ref": "#/components/schemas/SyncNowInput"
+        },
+        "x-kind": "write",
+        "x-owner": true
       }
     },
     "/v1/titles": {

@@ -1,8 +1,8 @@
 {
   "name": "kanz-ui",
   "private": true,
-  "version": "0.2.0",
-  "license": "MIT",
+  "version": "0.3.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,0 +1,3 @@
+#!/bin/sh
+# A stand-in for loginctl: whether services go on while nobody is signed in.
+[ -e "$KANZ_FAKE_SYSTEMD/lingers" ] && echo Linger=yes || echo Linger=no

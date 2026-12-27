@@ -1,48 +1,76 @@
 //! A server on a budget of its own, and a plain client for it.
 #![allow(dead_code, unreachable_pub)]
 
-use std::io::{BufRead, BufReader};
+pub mod over;
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use kanz_api::Api;
-use kanz_commands::{Commands, sample};
+use kanz_commands::{Commands, new_device_token, sample, token_hash};
+use kanz_core::Id;
+use kanz_ops::Problem;
 use serde_json::Value;
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpSocket};
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 pub const TOKEN: &str = "the-token-of-this-launch";
 
 pub struct Server {
+    /// The budget it started with.
     pub commands: Arc<Commands>,
+    pub api: Api,
     pub url: String,
     agent: ureq::Agent,
     stop: Option<oneshot::Sender<()>>,
-    runtime: Runtime,
-    _folder: tempfile::TempDir,
+    pub runtime: Runtime,
+    folder: tempfile::TempDir,
 }
 
 impl Server {
     pub fn on(make: impl FnOnce(&std::path::Path) -> Commands) -> Self {
-        let folder = tempfile::tempdir().unwrap();
+        Self::within(tempfile::tempdir().unwrap(), make)
+    }
+
+    /// Stops it, and starts another one on its folder. `make` opens the budget again.
+    pub fn start_again(mut self, make: impl FnOnce(&std::path::Path) -> Commands) -> Self {
+        self.stop();
+        let Self {
+            commands,
+            api,
+            runtime,
+            folder,
+            ..
+        } = self;
+        drop((runtime, api, commands));
+        Self::within(folder, make)
+    }
+
+    fn within(folder: tempfile::TempDir, make: impl FnOnce(&std::path::Path) -> Commands) -> Self {
         let commands = Arc::new(make(&folder.path().join("kanz.db")));
         let runtime = Runtime::new().unwrap();
         let api = Api::new(Arc::clone(&commands), TOKEN.to_owned());
         let listener = runtime.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let (stop, stopped) = oneshot::channel();
-        runtime.spawn(api.serve(listener, async {
+        runtime.spawn(api.clone().serve(listener, async {
             let _ = stopped.await;
         }));
         let config = ureq::Agent::config_builder().http_status_as_error(false);
         Self {
             commands,
+            api,
             url,
             agent: config.build().into(),
             stop: Some(stop),
             runtime,
-            _folder: folder,
+            folder,
         }
     }
 
@@ -50,13 +78,37 @@ impl Server {
         Self::on(|path| sample::seed(path, TimeZone::UTC).unwrap())
     }
 
+    /// Where another file of this test goes.
+    pub fn place(&self, name: &str) -> PathBuf {
+        self.folder.path().join(name)
+    }
+
+    pub fn swap(&self, next: Arc<Commands>) -> Result<(), Problem> {
+        self.runtime.block_on(self.api.swap(|_| Ok(next)))
+    }
+
     /// The status and the answer.
     pub fn ask(&self, token: &str, method: &str, path: &str, body: &Value) -> (u16, Value) {
-        let request = ureq::http::Request::builder()
+        self.ask_as(None, token, method, path, body)
+    }
+
+    /// The same for a client that says which door it is.
+    pub fn ask_as(
+        &self,
+        door: Option<&str>,
+        token: &str,
+        method: &str,
+        path: &str,
+        body: &Value,
+    ) -> (u16, Value) {
+        let mut request = ureq::http::Request::builder()
             .method(method)
             .uri(format!("{}{path}", self.url))
             .header("authorization", format!("Bearer {token}"))
             .header("content-type", "application/json");
+        if let Some(door) = door {
+            request = request.header("kanz-door", door);
+        }
         let body = if body.is_null() {
             Vec::new()
         } else {
@@ -72,6 +124,29 @@ impl Server {
         )
     }
 
+    /// The same with a value of `Kanz-Opened` for each of `opened`. The one of the answer comes with it.
+    pub fn ask_of(&self, opened: &[&[u8]], method: &str, path: &str, body: &Value) -> Heard {
+        let mut request = ureq::http::Request::builder()
+            .method(method)
+            .uri(format!("{}{path}", self.url))
+            .header("authorization", format!("Bearer {TOKEN}"));
+        for one in opened {
+            request = request.header("kanz-opened", *one);
+        }
+        let body = if body.is_null() {
+            Vec::new()
+        } else {
+            body.to_string().into_bytes()
+        };
+        let mut answer = self.agent.run(request.body(body).unwrap()).unwrap();
+        let named = answer.headers().get("kanz-opened");
+        Heard {
+            status: answer.status().as_u16(),
+            opened: named.map(|one| one.to_str().unwrap().to_owned()),
+            body: serde_json::from_str(&answer.body_mut().read_to_string().unwrap()).unwrap(),
+        }
+    }
+
     pub fn get(&self, path: &str) -> Value {
         let (status, answer) = self.ask(TOKEN, "GET", path, &Value::Null);
         assert_eq!(status, 200, "GET {path}: {answer}");
@@ -84,8 +159,30 @@ impl Server {
         answer
     }
 
+    /// The snapshot, and which opening of a file it is of.
+    pub fn snapshot(&self) -> (Value, String) {
+        let mut answer = self
+            .agent
+            .get(format!("{}/v1/snapshot", self.url))
+            .header("authorization", format!("Bearer {TOKEN}"))
+            .call()
+            .unwrap();
+        assert_eq!(answer.status(), 200);
+        let opened = answer.headers()["kanz-opened"].to_str().unwrap().to_owned();
+        let start = answer.body_mut().read_to_string().unwrap();
+        (serde_json::from_str(&start).unwrap(), opened)
+    }
+
     pub fn follow(&self, after: Option<u64>) -> Events {
-        let after = after.map_or(String::new(), |version| format!("?after={version}"));
+        self.follow_with(after.map_or(String::new(), |version| format!("?after={version}")))
+    }
+
+    /// Follows as the page does: from a snapshot, and of its file.
+    pub fn follow_from(&self, version: u64, opened: &str) -> Events {
+        self.follow_with(format!("?after={version}&opened={opened}"))
+    }
+
+    fn follow_with(&self, after: String) -> Events {
         let answer = self
             .agent
             .get(format!("{}/v1/events{after}", self.url))
@@ -96,10 +193,78 @@ impl Server {
         Events(BufReader::new(Box::new(answer.into_body().into_reader())))
     }
 
-    /// Asks it to stop. Returns once every answer has ended.
+    /// Lets devices in at another address of this computer. Never at one that others reach.
+    pub fn open_to_devices(&self) -> (SocketAddr, JoinHandle<()>) {
+        let listener = self.runtime.block_on(TcpListener::bind("127.0.0.1:0"));
+        let listener = listener.unwrap();
+        let at = listener.local_addr().unwrap();
+        let served = self.runtime.spawn(self.api.clone().serve_devices(listener));
+        (at, served)
+    }
+
+    /// The address of the listener for this computer.
+    pub fn here(&self) -> SocketAddr {
+        self.url.strip_prefix("http://").unwrap().parse().unwrap()
+    }
+
+    /// A connection from any address of 127.0.0.0/8, each like another machine.
+    pub fn connect(&self, from: impl Into<IpAddr>, to: SocketAddr) -> TcpStream {
+        let stream = self.runtime.block_on(async {
+            let socket = TcpSocket::new_v4().unwrap();
+            socket.bind((from.into(), 0).into()).unwrap();
+            socket.connect(to).await.unwrap()
+        });
+        let stream = stream.into_std().unwrap();
+        stream.set_nonblocking(false).unwrap();
+        let patience = Some(Duration::from_secs(20));
+        stream.set_read_timeout(patience).unwrap();
+        stream
+    }
+
+    /// Asks to stop. Returns once every answer has ended.
     pub fn stop(&mut self) {
         let _ = self.stop.take().unwrap().send(());
     }
+}
+
+/// Lets a device in. Its number and its token.
+pub fn device(commands: &Commands, name: &str) -> (Id, String) {
+    let token = new_device_token();
+    let made = commands.add_device(name, &token_hash(&token)).unwrap();
+    (made.device, token)
+}
+
+/// A request as it is sent. `authorization` is the whole value of the header.
+pub fn request(method: &str, path: &str, authorization: Option<&str>, body: &str) -> String {
+    let authorization =
+        authorization.map_or(String::new(), |value| format!("authorization: {value}\r\n"));
+    let length = body.len();
+    format!(
+        "{method} {path} HTTP/1.1\r\nhost: kanz\r\n{authorization}content-length: {length}\r\n\r\n{body}"
+    )
+}
+
+/// Sends a request and reads to the end of the connection. The status, and everything it said.
+pub fn last_answer(mut stream: TcpStream, request: &str) -> (u16, String) {
+    let closes = request.replacen("\r\n", "\r\nconnection: close\r\n", 1);
+    // It may have been closed already.
+    let _ = stream.write_all(closes.as_bytes());
+    let mut said = Vec::new();
+    let _ = stream.read_to_end(&mut said);
+    let said = String::from_utf8_lossy(&said).into_owned();
+    let status = said
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok());
+    (status.unwrap_or(0), said)
+}
+
+/// An answer, and which file it is of.
+#[derive(Debug)]
+pub struct Heard {
+    pub status: u16,
+    pub opened: Option<String>,
+    pub body: Value,
 }
 
 /// An event stream, read as it comes.

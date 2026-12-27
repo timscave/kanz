@@ -27,6 +27,13 @@ export interface AddConnectionInput {
   readonly name: string;
 }
 
+export interface AddDeviceInput {
+  /** What to call it: "Laptop". */
+  readonly name: string;
+  /** The SHA-256 of its token, in hexadecimal digits. The token itself goes into the file for the device and nowhere else, so the server is not told it. */
+  readonly token_hash: string;
+}
+
 export interface AddTransactionInput {
   /** The account it went through. It can be left out when there is only one. */
   readonly account?: Named | null;
@@ -44,6 +51,11 @@ export interface AddTransactionInput {
   readonly title?: string;
 }
 
+export interface AdminLog {
+  /** The newest first. */
+  readonly entries: readonly LogEntry[];
+}
+
 /** An amount in a result: exact, and as a person reads it. */
 export interface Amount {
   /** In thousandths of a unit: 120000 is 120.00. */
@@ -57,8 +69,6 @@ export type AmountInput = number | string;
 
 /** What History can be filtered by. */
 export type Area = "transactions" | "budget" | "accounts";
-
-export type Array_of_LogEntry = readonly LogEntry[];
 
 export interface AssignInput {
   /** An amount to add to what is assigned now. Below zero, it takes away. */
@@ -82,7 +92,7 @@ export interface Backup {
 
 export interface Backups {
   /** The newest first. */
-  readonly copies: readonly Backup[];
+  readonly files: readonly Backup[];
   readonly folder: string;
   /** How many are kept. */
   readonly kept: number;
@@ -187,6 +197,10 @@ export interface ChangeView {
   /** What it did, in a sentence. */
   readonly did: string;
   readonly id: number;
+  /** The day it was made, when it was saved here on another one. */
+  readonly made?: MadeOn | null;
+  /** Whether what was last done with it is not on the main server yet. */
+  readonly queued?: boolean;
   /** Why, when a reason was given. */
   readonly reason?: string | null;
   /** "09:12". */
@@ -216,7 +230,7 @@ export interface ChoiceView {
 }
 
 /** What kind of refusal it is. A program reads this; a person reads the message. */
-export type Code = "invalid_input" | "not_found" | "ambiguous" | "refused" | "differs" | "stale" | "needs_choice" | "over_limit" | "not_set_up" | "key_reused" | "unauthorized" | "internal";
+export type Code = "invalid_input" | "not_found" | "ambiguous" | "refused" | "nothing_to_do" | "differs" | "stale" | "needs_choice" | "over_limit" | "not_set_up" | "key_reused" | "unauthorized" | "busy" | "other_budget" | "other_format" | "replaced" | "disk_full" | "no_budget" | "internal";
 
 /** A part of a month's column. */
 export interface ColumnPart {
@@ -228,7 +242,53 @@ export interface ColumnPart {
   readonly spent: Amount;
 }
 
+export interface Conflict {
+  /** Why `mine` is not among the choices. */
+  readonly cannot_keep?: string | null;
+  readonly choices: readonly Keep[];
+  /** Its number, for `settle_conflict`. */
+  readonly conflict: number;
+  /** What happened. */
+  readonly message: string;
+  readonly mine: Mine;
+  /** What can be done. */
+  readonly next: string;
+  /** The same in a few words. */
+  readonly short: string;
+  /** The oldest first. Empty when nothing was done to the same thing. */
+  readonly theirs: readonly Theirs[];
+  /** The figures of `mine.leaves` as they are without it. */
+  readonly theirs_leaves?: string | null;
+  readonly why: Reason;
+  readonly with: readonly With[];
+}
+
+export interface ConflictList {
+  /** The newest change first. */
+  readonly conflicts: readonly Conflict[];
+  /** The version of the budget that this was looked at on. `settle_conflict` takes it as `based_on`. */
+  readonly version: number;
+}
+
 export type ConnectAssistantInput = Readonly<Record<string, never>>;
+
+export interface ConnectMainInput {
+  /** The file that `kanz devices add` wrote on the main server: the whole path of it, on this computer. */
+  readonly file: string;
+  /** Put the budget of the main server in the place of another one that is here. That one is kept in `backups/`. */
+  readonly replace?: boolean;
+}
+
+export interface Connected {
+  readonly did: string;
+  /** Where the budget is kept that was replaced. */
+  readonly kept?: string | null;
+  /** Where the list is kept of what waited for that budget. It is there also when the file of the budget was lost. */
+  readonly kept_queue?: string | null;
+  /** How many changes came into the list of conflicts with it. Only this computer had them. One that needs another of them is listed with that one, and is not counted. */
+  readonly only_here: number;
+  readonly sync: SyncView;
+}
 
 export interface Connection {
   readonly created: Moment;
@@ -278,8 +338,28 @@ export interface Detail {
   readonly what: string;
 }
 
+/** Another machine of the owner's. */
+export interface Device {
+  readonly created: Moment;
+  readonly id: number;
+  readonly last_used?: Moment | null;
+  readonly name: string;
+  /** When it was cut off. It cannot come back: add it again. */
+  readonly revoked?: Moment | null;
+}
+
+export interface Devices {
+  /** The newest first, revoked ones included. */
+  readonly devices: readonly Device[];
+}
+
 /** Which way the money went. */
 export type Direction = "spent" | "received";
+
+export interface DisconnectMainInput {
+  /** Do it also when changes are queued. They are made in the budget here then, and sent no more. */
+  readonly even_if_queued?: boolean;
+}
 
 export interface Done {
   readonly did: string;
@@ -330,6 +410,21 @@ export interface Explained {
   readonly title: string;
   /** The transactions behind it in that month, newest first, 200 at most. */
   readonly transactions: readonly TransactionView[];
+}
+
+export interface ExportBudgetInput {
+  /** `json` is one file. `csv` is a zip with a table for each kind of record. Without it, `json`. */
+  readonly format?: ExportFormat;
+}
+
+/** How an export is written. */
+export type ExportFormat = "json" | "csv";
+
+export interface Exported {
+  readonly bytes: number;
+  readonly did: string;
+  /** Where it is, on the computer that has the budget. */
+  readonly file: string;
 }
 
 export interface Figures {
@@ -438,6 +533,8 @@ export type GetSetupInput = Readonly<Record<string, never>>;
 
 export type GetStatusInput = Readonly<Record<string, never>>;
 
+export type GetSyncInput = Readonly<Record<string, never>>;
+
 export interface Goals {
   /** How many need more this month. */
   readonly behind: number;
@@ -497,6 +594,9 @@ export interface IncomeRow {
   readonly spent: Amount;
 }
 
+/** The two sides of a choice. */
+export type Keep = "mine" | "theirs";
+
 export interface KnownTitle {
   /** The day it was last used. */
   readonly last: Date;
@@ -514,12 +614,13 @@ export interface LaterChange {
 /** Assigning a month in one go. */
 export type Like = "last_month" | "nothing";
 
+/** What an app may do in one go. What is null has no limit. */
 export interface LimitsView {
   /** The most money one change may move. */
-  readonly amount: Amount;
-  readonly changes_an_hour: number;
+  readonly amount?: Amount | null;
+  readonly changes_an_hour?: number | null;
   /** The most transactions and assignments one change may touch. */
-  readonly lines: number;
+  readonly lines?: number | null;
 }
 
 export interface LineView {
@@ -542,6 +643,10 @@ export interface ListChangesInput {
   /** Words of the sentence. */
   readonly text?: string | null;
 }
+
+export type ListConflictsInput = Readonly<Record<string, never>>;
+
+export type ListDevicesInput = Readonly<Record<string, never>>;
 
 /** The input of an operation that asks for nothing. */
 export type ListGoalsInput = Readonly<Record<string, never>>;
@@ -647,6 +752,20 @@ export interface LogEntry {
   readonly when: Moment;
 }
 
+/** When a change was made that came from another device later. */
+export interface MadeOn {
+  readonly date: Date;
+  /** "Made yesterday" or "Made Thu 31 Dec". */
+  readonly text: string;
+}
+
+/** The main server that a copy follows. */
+export interface MainView {
+  readonly address: string;
+  /** Its version of Kanz. Nothing before it answered once. */
+  readonly kanz?: string | null;
+}
+
 export type MakeBackupInput = Readonly<Record<string, never>>;
 
 export interface ManageSetupInput {
@@ -672,6 +791,19 @@ export interface ManageSetupInput {
   /** The one to change, by name or number. Not for `add`. */
   readonly target?: Named | null;
   readonly what: What;
+}
+
+/** The change that waits for a choice. */
+export interface Mine {
+  readonly did: string;
+  /** Whether it was made on this computer. */
+  readonly here: boolean;
+  /** What it asks, with a number for each name. Nothing when this computer did not keep it. When `why` is `unreadable`, a number may stand for something else by now. */
+  readonly input?: {  } | null;
+  /** What there is left once it is kept, with those under `with` that are made at once. */
+  readonly leaves?: string | null;
+  readonly operation: string;
+  readonly when: Moment;
 }
 
 /** A moment, as a sentence has it: "today at 09:12", "yesterday at 19:30", "2 Dec at 08:00". */
@@ -747,8 +879,14 @@ export type Named = number | string;
 export interface NewConnection {
   readonly id: number;
   readonly name: string;
-  /** Shown this once: the budget keeps only its hash. */
+  /** Shown this once: Kanz keeps only its hash. */
   readonly token: string;
+}
+
+export interface NewDevice {
+  /** Its number. */
+  readonly device: number;
+  readonly did: string;
 }
 
 /** The operation that takes a change back, or puts it back. */
@@ -834,6 +972,9 @@ export interface ReadyView {
   readonly overspent_before: Amount;
 }
 
+/** Why a change waits for somebody to choose. */
+export type Reason = "changed" | "refused" | "only_here" | "unreadable";
+
 export interface ReconcileInput {
   readonly account: Named;
   /** Adds what is missing or too much as an adjustment, when the balance differs. */
@@ -875,6 +1016,14 @@ export interface RevokeConnectionInput {
   readonly connection: number;
 }
 
+export interface RevokeDeviceInput {
+  /** Its number. */
+  readonly device: number;
+}
+
+/** What this machine is to the budget. */
+export type Role = "main" | "copy";
+
 export interface SearchInput {
   /** How many of each kind, 8 when left out. */
   readonly limit?: number | null;
@@ -885,6 +1034,12 @@ export interface SearchInput {
 export interface SearchResults {
   readonly accounts: readonly AccountView[];
   readonly categories: readonly FoundCategory[];
+}
+
+/** The change that is on its way. */
+export interface Sending {
+  readonly number: number;
+  readonly of: number;
 }
 
 export interface SetCategoryInput {
@@ -952,6 +1107,25 @@ export interface SettingsView {
   readonly started: boolean;
   readonly today: Date;
   readonly week_starts: Weekday;
+}
+
+export interface SettleConflictInput {
+  /** The `version` of the list. `mine` is refused when something was done since that is not in it. */
+  readonly based_on?: number | null;
+  /** The number of the conflict, or of a change that was left out before. */
+  readonly conflict: number;
+  readonly keep: Keep;
+}
+
+/** What came of a choice. */
+export interface Settled {
+  /** The changes that were made of it, in their order. `undo` takes them. */
+  readonly changes: readonly number[];
+  /** How many conflicts are left. */
+  readonly conflicts: number;
+  readonly did: string;
+  /** Whether some of it still waits for the main server. */
+  readonly queued: boolean;
 }
 
 export interface Setup {
@@ -1044,20 +1218,27 @@ export interface StartBudgetInput {
 }
 
 export interface Status {
+  /** For the assistant on this computer. It has none, unless `kanz.toml` sets some. */
+  readonly assistant_limits: LimitsView;
   readonly backups: Backups;
   readonly bytes: number;
   /** How many times the budget changed. */
   readonly changes: number;
-  /** The last check of the books. A copy is checked each day. */
+  /** The last check of the books. A backup is checked each day. */
   readonly checked?: Checked | null;
   /** The newest first, revoked ones included. */
   readonly connections: readonly Connection[];
+  /** What became of the file when it is damaged or gone and comes again from the main server, and where a whole one is kept. Nothing while all is well. */
+  readonly damage?: string | null;
   readonly file: string;
-  /** Of the file's tables. */
+  /** Of the file's tables. 0 while there is no budget, or it cannot be read. */
   readonly file_version: number;
   /** The latest change, in a sentence. */
   readonly last_change?: string | null;
+  /** For the connected apps that are scripts. */
   readonly limits: LimitsView;
+  /** Why nothing can be asked of the budget, and what to do: it has still to come to this computer, or another file took its place. Nothing while all is well. */
+  readonly no_budget?: WhyNoBudget | null;
   /** Of Kanz. */
   readonly version: string;
 }
@@ -1071,6 +1252,41 @@ export interface StripPart {
   /** How many groups it stands for. */
   readonly groups: number;
   readonly spent: Amount;
+}
+
+export type SyncNowInput = Readonly<Record<string, never>>;
+
+export type SyncReason = "revoked" | "other_budget" | "other_format" | "replaced" | "two_main_servers" | "old_main_server_refuses" | "disk_full" | "damaged" | "unable";
+
+export type SyncState = "connected" | "syncing" | "offline" | "needs_attention";
+
+/** Where the budget here comes from, and how far it is. */
+export interface SyncView {
+  /** How many choices there are to make. */
+  readonly conflicts: number;
+  /** Nothing on a main server. */
+  readonly main?: MainView | null;
+  /** What to do, when there is something to do. On a copy also what became of a budget file here that is damaged or gone, and where a whole one is kept. */
+  readonly next?: string | null;
+  /** How many changes are not on the main server yet. */
+  readonly queued: number;
+  /** Why a person has to do something. A main server has one when another machine took its place, or is one too or may be. */
+  readonly reason?: SyncReason | null;
+  readonly role: Role;
+  readonly sending?: Sending | null;
+  /** Nothing on a main server. */
+  readonly state?: SyncState | null;
+  /** Nothing on a main server, and before the first time. */
+  readonly synced?: Synced | null;
+  /** The state in a sentence. */
+  readonly text: string;
+}
+
+/** When a copy last had everything the main server had. */
+export interface Synced {
+  /** The version of the budget here. */
+  readonly version: number;
+  readonly when: Moment;
 }
 
 export type TargetKind = "monthly" | "refill" | "by_date" | "pay_off" | "payment";
@@ -1105,6 +1321,16 @@ export interface TargetView {
   readonly yearly: boolean;
 }
 
+/** Something that was done since to what the change is about. The budget has it. */
+export interface Theirs {
+  /** Its number in History. Nothing while it waits for the main server and has none. */
+  readonly change?: number | null;
+  readonly did: string;
+  /** Whether it was made on this computer. */
+  readonly here: boolean;
+  readonly when: Moment;
+}
+
 export interface Titles {
   /** The one that is the text itself, then the last used first. */
   readonly titles: readonly KnownTitle[];
@@ -1112,6 +1338,8 @@ export interface Titles {
 
 /** What waits for a person. */
 export interface ToDo {
+  /** How many changes of this computer are in no budget and wait for a choice. `list_conflicts` has them. */
+  readonly conflicts: number;
   readonly count: number;
   /** Newest first. */
   readonly needs_category: readonly TransactionView[];
@@ -1197,17 +1425,60 @@ export interface WhatIf {
   readonly text: string;
 }
 
+/** The refusal that whoever needs the budget gets now. */
+export interface WhyNoBudget {
+  readonly message: string;
+  readonly next?: string | null;
+}
+
+/** A later change that waits for the choice. */
+export interface With {
+  /** The other conflicts in the list that it waits for. */
+  readonly also_needs: readonly number[];
+  readonly conflict: number;
+  readonly did: string;
+  /** What becomes of it after each choice. */
+  readonly then: string;
+  readonly when: Moment;
+  /** Its own reason to wait, so that it stays in the list when the other one is kept. */
+  readonly why?: Reason | null;
+}
+
+/** What a write did to the balances. */
+export interface WriteEffect {
+  /** The accounts whose balance changed. */
+  readonly accounts: readonly WriteMoved[];
+  /** The categories whose Available changed. */
+  readonly categories: readonly WriteMoved[];
+  /** The month these figures are of. */
+  readonly month: Month;
+  /** What to know beside the figures. */
+  readonly notes: readonly string[];
+  readonly ready_to_assign: Figures;
+}
+
+/** A category's Available or an account's balance that changed. */
+export interface WriteMoved {
+  readonly after: Amount;
+  readonly before: Amount;
+  /** Nothing for one that a queued change adds and that is in no budget here yet. */
+  readonly id?: number | null;
+  readonly name: string;
+}
+
 export interface WriteResult {
-  /** The number of the change in History. Nothing for a dry run. */
+  /** The number of the change in History. Nothing for a dry run, and for a queued one that is in no budget here yet. */
   readonly change?: number | null;
   /** What it did, in a sentence. History says the same. */
   readonly did: string;
   readonly dry_run: boolean;
-  readonly effect: Effect;
+  readonly effect: WriteEffect;
   /** What is left where it gave and where it took, in a sentence. */
   readonly leaves?: string | null;
   /** What it did to each record, when it was asked for. */
   readonly patch?: readonly unknown[] | null;
+  /** Whether it is kept here and goes to the main server later, by itself. It is in the budget here already, with numbers that become other ones then. When it has no number in `change`, it could not be made here yet, and its figures are not in the budget. */
+  readonly queued?: boolean;
   /** The record it made or changed. */
   readonly record?: number | null;
   /** How to take it back. Nothing for a dry run, or when interest is put back. */
@@ -1260,34 +1531,52 @@ export interface Writes {
   update_settings: UpdateSettingsInput;
 }
 
-/** What only the owner can do. None of it is in History. */
+/** What is about the file and the connected apps. None of it is in History. */
 export interface Admin {
   add_connection: { input: AddConnectionInput; result: NewConnection };
+  add_device: { input: AddDeviceInput; result: NewDevice };
   check_books: { input: CheckBooksInput; result: Checked };
   connect_assistant: { input: ConnectAssistantInput; result: Done };
-  get_admin_log: { input: GetAdminLogInput; result: Array_of_LogEntry };
+  export_budget: { input: ExportBudgetInput; result: Exported };
+  get_admin_log: { input: GetAdminLogInput; result: AdminLog };
   get_status: { input: GetStatusInput; result: Status };
+  list_devices: { input: ListDevicesInput; result: Devices };
   make_backup: { input: MakeBackupInput; result: Backups };
   open_backups: { input: OpenBackupsInput; result: Done };
   revoke_connection: { input: RevokeConnectionInput; result: Done };
+  revoke_device: { input: RevokeDeviceInput; result: Done };
+}
+
+/** What is about the main server that this machine follows. None of it is in History. */
+export interface Syncs {
+  connect_main: { input: ConnectMainInput; result: Connected };
+  disconnect_main: { input: DisconnectMainInput; result: Connected };
+  get_sync: { input: GetSyncInput; result: SyncView };
+  list_conflicts: { input: ListConflictsInput; result: ConflictList };
+  settle_conflict: { input: SettleConflictInput; result: Settled };
+  sync_now: { input: SyncNowInput; result: SyncView };
 }
 
 /** Where each operation is. A part in braces is a field of its input. */
 export const ROUTES: Readonly<
   Record<
-    keyof Reads | keyof Writes | keyof Admin,
+    keyof Reads | keyof Writes | keyof Admin | keyof Syncs,
     { readonly method: string; readonly path: string }
   >
 > = {
   add_connection: { method: "POST", path: "/v1/admin/connections" },
+  add_device: { method: "POST", path: "/v1/admin/devices" },
   add_transaction: { method: "POST", path: "/v1/transactions" },
   assign: { method: "POST", path: "/v1/assign" },
   check_books: { method: "POST", path: "/v1/admin/check" },
   connect_assistant: { method: "POST", path: "/v1/admin/assistant" },
+  connect_main: { method: "PUT", path: "/v1/sync/main" },
   cover_overspending: { method: "POST", path: "/v1/months/{month}/cover-overspending" },
   delete_transaction: { method: "DELETE", path: "/v1/transactions/{transaction}" },
+  disconnect_main: { method: "DELETE", path: "/v1/sync/main" },
   edit_transaction: { method: "PATCH", path: "/v1/transactions/{transaction}" },
   explain: { method: "GET", path: "/v1/explain" },
+  export_budget: { method: "POST", path: "/v1/admin/export" },
   find_transactions: { method: "GET", path: "/v1/transactions" },
   fund_targets: { method: "POST", path: "/v1/months/{month}/fund-targets" },
   get_admin_log: { method: "GET", path: "/v1/admin/log" },
@@ -1299,8 +1588,11 @@ export const ROUTES: Readonly<
   get_settings: { method: "GET", path: "/v1/settings" },
   get_setup: { method: "GET", path: "/v1/setup" },
   get_status: { method: "GET", path: "/v1/admin/status" },
+  get_sync: { method: "GET", path: "/v1/sync" },
   income_report: { method: "GET", path: "/v1/reports/income" },
   list_changes: { method: "GET", path: "/v1/changes" },
+  list_conflicts: { method: "GET", path: "/v1/sync/conflicts" },
+  list_devices: { method: "GET", path: "/v1/admin/devices" },
   list_goals: { method: "GET", path: "/v1/goals" },
   list_titles: { method: "GET", path: "/v1/titles" },
   make_backup: { method: "POST", path: "/v1/admin/backups" },
@@ -1313,13 +1605,16 @@ export const ROUTES: Readonly<
   redo: { method: "POST", path: "/v1/redo" },
   restore_transaction: { method: "POST", path: "/v1/transactions/{transaction}/restore" },
   revoke_connection: { method: "DELETE", path: "/v1/admin/connections/{connection}" },
+  revoke_device: { method: "DELETE", path: "/v1/admin/devices/{device}" },
   search: { method: "GET", path: "/v1/search" },
   set_category: { method: "POST", path: "/v1/transactions/category" },
   set_goal: { method: "PUT", path: "/v1/categories/{category}/goal" },
   set_loan: { method: "PATCH", path: "/v1/loans/{loan}" },
   set_note: { method: "PUT", path: "/v1/note" },
+  settle_conflict: { method: "POST", path: "/v1/sync/conflicts/{conflict}" },
   spending_report: { method: "GET", path: "/v1/reports/spending" },
   start_budget: { method: "POST", path: "/v1/start" },
+  sync_now: { method: "POST", path: "/v1/sync/now" },
   transfer: { method: "POST", path: "/v1/transfers" },
   undo: { method: "POST", path: "/v1/undo" },
   update_settings: { method: "PATCH", path: "/v1/settings" },

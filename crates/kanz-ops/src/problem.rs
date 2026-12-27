@@ -1,6 +1,6 @@
 //! The one shape of an error, whichever door it comes out of: a code, a message, what to do next.
 
-use kanz_core::Id;
+use kanz_core::{Entity, Id};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +16,8 @@ pub enum Code {
     Ambiguous,
     /// The budget does not allow it.
     Refused,
+    /// The budget is already as the change would leave it.
+    NothingToDo,
     /// The real balance is not what the budget has.
     Differs,
     /// What it touches changed since the version it was based on.
@@ -30,6 +32,19 @@ pub enum Code {
     KeyReused,
     /// The caller is not allowed in.
     Unauthorized,
+    /// Too much is asked at once. Nothing was done, and the same can be asked again.
+    Busy,
+    /// For a copy of a budget: the main server it asked has another one.
+    OtherBudget,
+    /// For a copy: the two versions of Kanz do not have the same data format.
+    OtherFormat,
+    /// For a copy: the main server was replaced by another machine, or has another history.
+    Replaced,
+    /// There is no room on the disk. Nothing was saved.
+    DiskFull,
+    /// There is no budget to ask. On a copy it has still to come from the main server. On another machine
+    /// somebody put another file in its place, or took it away, while Kanz was running.
+    NoBudget,
     /// A fault in Kanz.
     Internal,
 }
@@ -48,6 +63,20 @@ pub struct Problem {
     /// The changes that stand in the way.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<LaterChange>,
+    /// For the list of conflicts, and said by no door.
+    #[serde(skip)]
+    pub clue: Option<Box<Clue>>,
+}
+
+/// What a refusal is about, for somebody who has to choose what becomes of the change later.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Clue {
+    /// What has to be done before the same change can be made. Without it the change has to be another one.
+    pub first: Option<String>,
+    /// What has the name that is taken.
+    pub has_the_name: Option<(Entity, Id)>,
+    /// What is not there any more, or is closed.
+    pub about: Option<(Entity, Id)>,
 }
 
 /// Something a name may have meant.
@@ -75,6 +104,7 @@ impl Problem {
             next: None,
             candidates: Vec::new(),
             changes: Vec::new(),
+            clue: None,
         }
     }
 
@@ -86,10 +116,50 @@ impl Problem {
         Self::new(Code::Refused, message)
     }
 
+    /// Every record is already as the change would leave it. A change that cannot do what it was made
+    /// for is [`Self::refused`].
+    pub fn nothing_to_do(message: impl Into<String>) -> Self {
+        Self::new(Code::NothingToDo, message)
+    }
+
     #[must_use]
     pub fn next(mut self, next: impl Into<String>) -> Self {
         self.next = Some(next.into());
         self
+    }
+
+    /// The same change can be made once this is done. It is also what to do next, unless that was said.
+    #[must_use]
+    pub fn first(mut self, first: &str) -> Self {
+        self.next.get_or_insert_with(|| first.to_owned());
+        self.clue.get_or_insert_default().first = Some(first.to_owned());
+        self
+    }
+
+    /// The name is taken by this one.
+    #[must_use]
+    pub fn taken_by(mut self, entity: Entity, id: Id) -> Self {
+        self.clue.get_or_insert_default().has_the_name = Some((entity, id));
+        self
+    }
+
+    /// This one is not there, or it is closed.
+    #[must_use]
+    pub fn about(mut self, entity: Entity, id: Id) -> Self {
+        self.clue.get_or_insert_default().about = Some((entity, id));
+        self
+    }
+}
+
+/// Refuses a `based_on` that no version of the budget is. Nothing can be compared from there, and
+/// what changed since would be passed over.
+pub fn is_a_version(based_on: Option<u64>, latest: u64) -> Result<(), Problem> {
+    match based_on {
+        Some(based_on) if based_on > latest => Err(Problem::invalid(format!(
+            "based_on is {based_on}, and the budget is at version {latest}."
+        ))
+        .next("Take the version from the answer you read, or leave out based_on.")),
+        _ => Ok(()),
     }
 }
 

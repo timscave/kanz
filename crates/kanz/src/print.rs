@@ -211,6 +211,8 @@ fn written(result: &Value) -> String {
     let did = result["did"].as_str().unwrap_or_default();
     let _ = if result["dry_run"] == true {
         writeln!(out, "Would be done, and nothing was changed: {did}")
+    } else if result["queued"] == true {
+        writeln!(out, "Queued until the main server answers: {did}")
     } else {
         writeln!(out, "{did}")
     };
@@ -245,9 +247,161 @@ fn written(result: &Value) -> String {
     out
 }
 
+/// How far a copy is: the sentence first, what to do about it, and then the rest that says something.
+fn synced(sync: &Value) -> String {
+    let mut out = String::new();
+    for line in ["text", "next"] {
+        if let Some(line) = sync[line].as_str() {
+            let _ = writeln!(out, "{line}");
+        }
+    }
+    let many = |name: &str| sync[name].as_i64().filter(|many| *many > 0);
+    let rows = [
+        ("Main server", cell(&sync["main"]["address"])),
+        ("Last synced", cell(&sync["synced"]["when"]["text"])),
+        (
+            "Changes that wait",
+            many("queued").map(|many| many.to_string()),
+        ),
+        ("Conflicts", many("conflicts").map(|many| many.to_string())),
+    ];
+    let rows: Vec<_> = rows
+        .iter()
+        .filter_map(|(name, cell)| Some((name, cell.as_ref()?)))
+        .collect();
+    let wide = rows.iter().map(|(name, _)| width(name)).max().unwrap_or(0);
+    for (name, cell) in rows {
+        let _ = writeln!(out, "{}  {cell}", padded(name, wide, false));
+    }
+    out
+}
+
+fn text(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+/// Lines under each other, with a caption beside the first one.
+fn beside(caption: &str, lines: impl Iterator<Item = String>, out: &mut String) {
+    for (at, line) in lines.enumerate() {
+        let caption = if at == 0 { caption } else { "" };
+        let _ = writeln!(out, "  {}  {line}", padded(caption, 6, false));
+    }
+}
+
+/// A conflict: what was done on both sides, what each choice leaves, and how to make it.
+fn conflict(one: &Value, version: &Value, out: &mut String) {
+    let number = &one["conflict"];
+    let _ = writeln!(out, "{number}  {}", text(&one["short"]));
+    for line in ["message", "next"] {
+        let _ = writeln!(out, "{}", text(&one[line]));
+    }
+    let done = |done: &Value| format!("{}  {}", text(&done["when"]["text"]), text(&done["did"]));
+    let leaves = |of: &Value| of.as_str().map(str::to_owned);
+    let mine = &one["mine"];
+    // The usual is that it was made here, and theirs elsewhere.
+    let is_from_there = mine["here"] == false;
+    let from_there = is_from_there.then(|| "Not made on this computer.".to_owned());
+    let mine = [done(mine)]
+        .into_iter()
+        .chain(from_there)
+        .chain(leaves(&mine["leaves"]));
+    beside("Mine", mine, out);
+    let theirs = one["theirs"].as_array().into_iter().flatten();
+    let mut theirs: Vec<_> = theirs
+        .map(|one| match one["here"] == true {
+            true => format!("{} (on this computer)", done(one)),
+            false => done(one),
+        })
+        .collect();
+    if theirs.is_empty() {
+        theirs.push("The budget as it is, without this change.".to_owned());
+    }
+    let theirs = theirs.into_iter().chain(leaves(&one["theirs_leaves"]));
+    beside("Theirs", theirs, out);
+    for later in one["with"].as_array().into_iter().flatten() {
+        let lines = [done(later), text(&later["then"]).to_owned()];
+        beside("Later", lines.into_iter(), out);
+    }
+    let settle = format!("kanz conflicts settle {number} --keep");
+    let _ = match one["cannot_keep"].as_str() {
+        Some(why) => writeln!(out, "{why}"),
+        None => writeln!(out, "To keep mine: {settle} mine --based-on {version}"),
+    };
+    let _ = writeln!(out, "To keep theirs: {settle} theirs");
+}
+
+/// What came of a choice, how to take it back, and what is left.
+fn settled(result: &Value) -> String {
+    let mut out = String::new();
+    let did = text(&result["did"]);
+    let _ = if result["queued"] == true {
+        writeln!(out, "Queued until the main server answers: {did}")
+    } else {
+        writeln!(out, "{did}")
+    };
+    let changes = result["changes"].as_array().into_iter().flatten();
+    // The later one may need the one before it.
+    let back: Vec<_> = changes
+        .rev()
+        .map(|change| format!("kanz undo --change {change}"))
+        .collect();
+    if !back.is_empty() {
+        let _ = writeln!(out, "To take it back: {}", back.join(", then "));
+    }
+    let _ = match result["conflicts"].as_u64() {
+        None | Some(0) => Ok(()),
+        Some(1) => writeln!(out, "1 conflict is left: kanz conflicts list"),
+        Some(many) => writeln!(out, "{many} conflicts are left: kanz conflicts list"),
+    };
+    out
+}
+
+/// A computer that became the main server, and what to do next.
+fn promoted(result: &Value) -> String {
+    let mut out = format!("{}\n", text(&result["did"]));
+    if let Some(kept) = result["kept"].as_str() {
+        let _ = writeln!(out, "The budget from right before is in {kept}");
+    }
+    let steps = result["steps"].as_array().into_iter().flatten();
+    for (number, step) in (1..).zip(steps) {
+        let _ = writeln!(out, "{number}. {}", text(step));
+    }
+    out
+}
+
 pub(crate) fn answer(value: &Value) -> String {
     if value["did"].is_string() && value["effect"].is_object() {
         return written(value);
+    }
+    if let Some(all) = value["conflicts"].as_array() {
+        let all: Vec<_> = all
+            .iter()
+            .map(|one| {
+                let mut out = String::new();
+                conflict(one, &value["version"], &mut out);
+                out
+            })
+            .collect();
+        return match all.is_empty() {
+            true => "There are no conflicts.\n".to_owned(),
+            false => all.join("\n"),
+        };
+    }
+    if value["steps"].is_array() {
+        return promoted(value);
+    }
+    if value["changes"].is_array() && value["conflicts"].is_u64() {
+        return settled(value);
+    }
+    if value["role"].is_string() {
+        return synced(value);
+    }
+    if value["sync"]["role"].is_string() {
+        let mut done = value.clone();
+        let sync = done["sync"].take();
+        // The sentence says it.
+        done["only_here"].take();
+        return answer(&done) + &synced(&sync);
     }
     let mut out = String::new();
     match value.as_object().zip(value["did"].as_str()) {
@@ -303,6 +457,108 @@ mod tests {
             "Ready to assign  0.00\n\nRows\n  Id  Name       Available\n   3  Rent            1.00\n  \
              14  Groceries     -20.00\n"
         );
+    }
+
+    #[test]
+    fn a_copy_says_how_far_it_is() {
+        let mut sync = json!({
+            "role": "copy", "state": "connected", "reason": null, "text": "Up to date", "next": null,
+            "main": {"address": "http://100.64.0.10:4765", "kanz": "0.3.0"},
+            "synced": {"version": 849, "when": {"at": 1, "text": "today at 09:12"}},
+            "queued": 0, "sending": null, "conflicts": 0,
+        });
+        let rest = "Main server  http://100.64.0.10:4765\nLast synced  today at 09:12\n";
+        assert_eq!(answer(&sync), format!("Up to date\n{rest}"));
+        let connected = json!({
+            "did": "Connected", "kept": "/backups/old.db", "only_here": 2, "sync": sync,
+        });
+        assert_eq!(
+            answer(&connected),
+            format!("Connected\nKept  /backups/old.db\nUp to date\n{rest}")
+        );
+        sync["text"] = json!("The disk of this computer is full");
+        sync["next"] = json!("Make room on it.");
+        sync["queued"] = json!(2);
+        assert_eq!(
+            answer(&sync),
+            "The disk of this computer is full\nMake room on it.\n\
+             Main server        http://100.64.0.10:4765\nLast synced        today at 09:12\n\
+             Changes that wait  2\n"
+        );
+    }
+
+    #[test]
+    fn both_sides_of_a_conflict_are_shown_with_how_to_choose() {
+        let when = json!({"at": 1, "text": "today at 09:12"});
+        let done = |did: &str, here: bool| json!({"did": did, "when": when, "here": here});
+        let mut mine = done("Added the category Sports in Everyday", true);
+        mine["leaves"] = json!("Leaves 1.00 ready to assign.");
+        let mut later = done("Assigned 5.00 to Sports", true);
+        later["then"] = json!("It is made with mine, and dropped with theirs.");
+        let mut one = json!({
+            "conflict": 12, "why": "changed", "short": "Changed twice",
+            "message": "The same thing was changed twice.", "next": "Keep one of them.",
+            "mine": mine, "theirs": [done("Renamed it", false), done("Hid it", true)],
+            "theirs_leaves": "Leaves 2.00 ready to assign.", "with": [later],
+            "choices": ["mine", "theirs"], "cannot_keep": null,
+        });
+        let list = |one: &Value| answer(&json!({"version": 849, "conflicts": [one]}));
+        assert_eq!(
+            list(&one),
+            "12  Changed twice\n\
+             The same thing was changed twice.\n\
+             Keep one of them.\n  \
+               Mine    today at 09:12  Added the category Sports in Everyday\n          \
+                       Leaves 1.00 ready to assign.\n  \
+               Theirs  today at 09:12  Renamed it\n          \
+                       today at 09:12  Hid it (on this computer)\n          \
+                       Leaves 2.00 ready to assign.\n  \
+               Later   today at 09:12  Assigned 5.00 to Sports\n          \
+                       It is made with mine, and dropped with theirs.\n\
+             To keep mine: kanz conflicts settle 12 --keep mine --based-on 849\n\
+             To keep theirs: kanz conflicts settle 12 --keep theirs\n"
+        );
+        one["mine"]["here"] = json!(false);
+        one["mine"]["leaves"] = Value::Null;
+        (one["theirs"], one["with"]) = (json!([]), json!([]));
+        one["theirs_leaves"] = Value::Null;
+        one["cannot_keep"] = json!("It cannot be kept.");
+        assert_eq!(
+            list(&one),
+            "12  Changed twice\n\
+             The same thing was changed twice.\n\
+             Keep one of them.\n  \
+               Mine    today at 09:12  Added the category Sports in Everyday\n          \
+                       Not made on this computer.\n  \
+               Theirs  The budget as it is, without this change.\n\
+             It cannot be kept.\n\
+             To keep theirs: kanz conflicts settle 12 --keep theirs\n"
+        );
+        let none = json!({"version": 849, "conflicts": []});
+        assert_eq!(answer(&none), "There are no conflicts.\n");
+    }
+
+    #[test]
+    fn a_choice_says_how_it_is_taken_back_and_what_is_left() {
+        let mut settled = json!({
+            "did": "Added the category Sports in Everyday", "changes": [850, 851],
+            "queued": true, "conflicts": 2,
+        });
+        assert_eq!(
+            answer(&settled),
+            "Queued until the main server answers: Added the category Sports in Everyday\n\
+             To take it back: kanz undo --change 851, then kanz undo --change 850\n\
+             2 conflicts are left: kanz conflicts list\n"
+        );
+        settled["did"] = json!("Kept theirs. 1 change was left out.");
+        (settled["changes"], settled["queued"]) = (json!([]), json!(false));
+        settled["conflicts"] = json!(1);
+        assert_eq!(
+            answer(&settled),
+            "Kept theirs. 1 change was left out.\n1 conflict is left: kanz conflicts list\n"
+        );
+        settled["conflicts"] = json!(0);
+        assert_eq!(answer(&settled), "Kept theirs. 1 change was left out.\n");
     }
 
     #[test]

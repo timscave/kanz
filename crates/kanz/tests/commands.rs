@@ -5,7 +5,8 @@ mod common;
 use std::os::unix::fs::PermissionsExt;
 
 use common::{Kanz, ask_to_stop, wait};
-use kanz_commands::ALL;
+use kanz_commands::admin::ADMIN;
+use kanz_commands::{ALL, Door};
 use serde_json::{Value, json};
 
 #[test]
@@ -36,6 +37,55 @@ fn every_operation_is_a_command() {
 }
 
 #[test]
+fn what_is_about_the_file_and_the_apps_has_a_command() {
+    let kanz = Kanz::with_the_sample();
+    let made = kanz.ask(&["tokens", "create", "A script"]);
+    let number = made["id"].to_string();
+    let network = "[network]\nhost = \"127.0.0.1\"\nallow_remote = true\n";
+    std::fs::write(kanz.file("kanz.toml"), network).unwrap();
+    let made = kanz.ask(&["devices", "add", "A laptop", "--to", "laptop.kanz"]);
+    let device = made["device"].to_string();
+    // The folder is opened by a program of the test.
+    let programs = tempfile::tempdir().unwrap();
+    let opened = programs.path().join("opened");
+    let script = format!("#!/bin/sh\necho \"$1\" > \"{}\"\n", opened.display());
+    let program = programs.path().join("xdg-open");
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let commands: [(&str, &[&str]); 12] = [
+        ("get_status", &["status"]),
+        ("add_connection", &["tokens", "create", "Another"]),
+        ("connect_assistant", &["connections", "assistant"]),
+        ("revoke_connection", &["connections", "revoke", &number]),
+        ("check_books", &["check"]),
+        ("make_backup", &["backups", "make"]),
+        ("export_budget", &["export"]),
+        ("open_backups", &["backups", "open"]),
+        ("get_admin_log", &["log", "--admin"]),
+        ("list_devices", &["devices", "list"]),
+        (
+            "add_device",
+            &["devices", "add", "Another", "--to", "another.kanz"],
+        ),
+        ("revoke_device", &["devices", "revoke", &device]),
+    ];
+    for one in ADMIN.iter().filter(|one| one.definition.is_at(Door::Cli)) {
+        let command = commands.iter().find(|(name, _)| *name == one.name());
+        let (_, args) = command.unwrap_or_else(|| panic!("{} has no command", one.name()));
+        let mut command = kanz.command(args);
+        // A screen, and no systemd that knows of another.
+        command.env("PATH", programs.path()).env("DISPLAY", ":7");
+        let done = command.output().unwrap();
+        assert!(done.status.success(), "{args:?}: {done:?}");
+        assert!(!done.stdout.is_empty(), "{args:?}");
+    }
+    wait(|| std::fs::read_to_string(&opened).is_ok_and(|folder| folder.ends_with('\n')));
+    let folder = std::fs::read_to_string(&opened).unwrap();
+    assert_eq!(folder.trim_end(), kanz.file("backups").to_str().unwrap());
+}
+
+#[test]
 fn a_command_answers_the_same_with_and_without_a_server() {
     let kanz = Kanz::with_the_sample();
     let alone = kanz.ask(&["get-month", "2026-12"]);
@@ -48,6 +98,40 @@ fn a_command_answers_the_same_with_and_without_a_server() {
     // It was killed: what it left behind does not stand in the way.
     assert!(kanz.file("server.json").exists());
     assert_eq!(kanz.ask(&["get-month"]), alone);
+}
+
+/// `server.json` comes along with a copy, and names the server of the first folder, which answers.
+#[test]
+fn a_command_on_a_copy_of_the_folder_leaves_the_first_budget_alone() {
+    let kanz = Kanz::with_the_sample();
+    let mut serving = kanz.serve();
+    let (address, before) = (kanz.address(), kanz.ask(&["export", "--to", "-"]));
+    let copy = kanz.copied();
+    assert_eq!(copy.address(), address);
+    let status = copy.ask(&["status"]);
+    assert_eq!(status["file"], copy.file("kanz.db").to_str().unwrap());
+    assert_eq!(status["server"], "not running");
+    let assign = ["assign", "--category", "Groceries", "--add", "50"];
+    copy.ask(&assign);
+    assert_ne!(copy.ask(&["export", "--to", "-"]), before);
+
+    // With a server of its own too.
+    let of_the_copy = copy.serve();
+    assert_eq!(
+        copy.ask(&["status"])["server"]["process"],
+        of_the_copy.0.id()
+    );
+    copy.ask(&assign);
+
+    assert_eq!(kanz.address(), address);
+    assert!(serving.0.try_wait().unwrap().is_none(), "it still runs");
+    assert_eq!(kanz.ask(&["export", "--to", "-"]), before);
+
+    // The same folder by another path is no copy.
+    let link = kanz.data().with_file_name("link");
+    std::os::unix::fs::symlink(kanz.data(), &link).unwrap();
+    let status = kanz.ask(&["status", "--data-dir", link.to_str().unwrap()]);
+    assert_eq!(status["server"]["process"], serving.0.id());
 }
 
 #[test]
@@ -114,13 +198,16 @@ fn without_a_budget_nothing_is_made() {
 
     let made = kanz.run(&["init"]);
     assert!(made.out.starts_with("Made an empty budget"), "{made:?}");
+    let named = made.out.trim_end().split_once("start it with kanz ");
+    let named: Vec<_> = named.unwrap().1.split(' ').collect();
     let mode = std::fs::metadata(kanz.data()).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
     let again = kanz.run(&["init"]);
     assert!(again.out.contains("left as it is"), "{again:?}");
     let refused = kanz.run(&["get-overview", "--json"]);
     assert!(refused.err.contains("not_set_up"), "{refused:?}");
-    kanz.ask(&["start-budget", "--currency", "MAD"]);
+    // As it is written there.
+    kanz.ask(&named);
     assert_eq!(kanz.ask(&["get-settings"])["currency"], "MAD");
     assert_eq!(kanz.run(&["seed"]).code, 1, "there is a budget already");
 }
@@ -150,7 +237,9 @@ fn one_server_has_a_data_directory() {
     ask_to_stop(&pid);
     assert!(serving.0.wait().unwrap().success());
     assert!(!kanz.file("server.json").exists());
-    assert!(!kanz.file("kanz.db-wal").exists(), "the file is whole");
+    for log in ["kanz.db-wal", "queue.db-wal"] {
+        assert!(!kanz.file(log).exists(), "the file is whole");
+    }
 }
 
 #[test]
@@ -190,42 +279,123 @@ fn the_books_are_checked() {
 }
 
 #[test]
-fn a_copy_is_put_back() {
+fn a_backup_is_restored() {
     let kanz = Kanz::with_the_sample();
     let kept = kanz.ask(&["tokens", "create", "Kept"]);
     let cut = kanz.ask(&["tokens", "create", "Cut"]);
-    let copies = kanz.ask(&["backups", "make"]);
-    assert_eq!(copies["copies"][0]["name"], "kanz-2026-12-15.db");
+    let backups = kanz.ask(&["backups", "make"]);
+    assert_eq!(backups["files"][0]["name"], "kanz-2026-12-15.db");
     let before = kanz.ask(&["get-month"]);
     kanz.ask(&["assign", "--category", "Groceries", "--add", "50"]);
     kanz.ask(&["tokens", "revoke", &cut["id"].to_string()]);
     assert_ne!(kanz.ask(&["get-month"]), before);
 
     let restored = kanz.ask(&["backups", "restore", "2026-12-15"]);
-    assert_eq!(restored["connect_again"], json!(["Cut"]));
     let replaced = restored["replaced"].as_str().unwrap();
     assert!(std::path::Path::new(replaced).exists());
     assert_eq!(kanz.ask(&["get-month"]), before);
     assert_eq!(kanz.ask(&["check"])["fine"], true);
     let tokens = kanz.ask(&["tokens", "list"]);
+    // The apps are those of the machine, so they are as they were (R3).
+    assert_eq!(tokens.as_array().unwrap().len(), 2);
     for one in tokens.as_array().unwrap() {
         let stands = one["revoked"].is_null();
         assert_eq!(stands, one["id"] == kept["id"], "{one}");
     }
 
-    // The budget is lost, and the copy is there.
+    // The budget is lost, and the backup is there.
     std::fs::remove_file(kanz.file("kanz.db")).unwrap();
-    let copies = kanz.ask(&["backups", "list"]);
-    assert_eq!(copies.as_array().unwrap().len(), 1);
+    let backups = kanz.ask(&["backups", "list"]);
+    assert_eq!(backups.as_array().unwrap().len(), 1);
     kanz.ask(&["backups", "restore", "2026-12-15"]);
     assert_eq!(kanz.ask(&["get-month"]), before);
+}
+
+/// "Copy" is the budget on another machine. The daily files are backups.
+fn says_backup(text: &str) {
+    let text = text.to_lowercase();
+    for word in text.split(|letter: char| !letter.is_alphanumeric()) {
+        let is_copy = ["copy", "copies", "copied"].contains(&word);
+        assert!(!is_copy, "{word}: {text}");
+    }
+}
+
+#[test]
+fn the_daily_files_are_called_backups() {
+    let kanz = Kanz::with_the_sample();
+    let helps: [&[&str]; 7] = [
+        &["--help"],
+        &["status", "--help"],
+        &["backups", "--help"],
+        &["backups", "list", "--help"],
+        &["backups", "make", "--help"],
+        &["backups", "open", "--help"],
+        &["backups", "restore", "--help"],
+    ];
+    for args in helps {
+        let help = kanz.run(args);
+        assert_eq!(help.code, 0, "{help:?}");
+        // The budget of another computer has a copy here, and that is what it is called.
+        let is_of_syncing = |line: &&str| {
+            let name = line.split_whitespace().next();
+            name.is_some_and(|name| ["connect", "promote", "sync"].contains(&name))
+        };
+        let lines: Vec<_> = help
+            .out
+            .lines()
+            .filter(|line| !is_of_syncing(line))
+            .collect();
+        says_backup(&lines.join("\n"));
+    }
+    for one in ADMIN.iter() {
+        let definition = &one.definition;
+        says_backup(definition.title);
+        says_backup(definition.description);
+        for (_, why) in definition.not_at {
+            says_backup(why);
+        }
+        says_backup(&json!((definition.input)()).to_string());
+        if let Some(output) = definition.output {
+            says_backup(&json!(output()).to_string());
+        }
+    }
+
+    // What is refused, and what the admin log says.
+    let missing = kanz.run(&["backups", "restore", "2020-01-01"]);
+    assert_eq!(missing.code, 1, "{missing:?}");
+    assert!(missing.err.contains("There is no backup"), "{missing:?}");
+    says_backup(&missing.err);
+    kanz.ask(&["backups", "make"]);
+    kanz.ask(&["backups", "restore", "2026-12-15"]);
+    let log = kanz.ask(&["log", "--admin"]);
+    assert_eq!(log[0]["did"], "Restored the backup kanz-2026-12-15.db");
+
+    let name = "backups/kanz-2026-12-15.db";
+    let file = rusqlite::Connection::open(kanz.file(name)).unwrap();
+    let changed = file.execute(
+        "UPDATE category_months SET assigned = assigned + 1000 WHERE assigned > 0",
+        [],
+    );
+    assert!(changed.unwrap() > 0);
+    drop(file);
+    let wrong = kanz.run(&["backups", "restore", "2026-12-15"]);
+    assert_eq!(wrong.code, 1, "{wrong:?}");
+    let says = "The backup does not add up";
+    assert!(wrong.err.contains(says), "{wrong:?}");
+    says_backup(&wrong.err);
 }
 
 #[test]
 fn the_limits_are_those_of_the_file() {
     let kanz = Kanz::with_the_sample();
     std::fs::write(kanz.file("kanz.toml"), "[limits]\namount = 99.5\n").unwrap();
-    assert_eq!(kanz.ask(&["limits"])["amount"]["milli"], 99_500);
+    let limits = kanz.ask(&["limits"]);
+    assert_eq!(limits["amount"]["milli"], 99_500);
+    assert_eq!(limits["assistant"], "no limits");
+    std::fs::write(kanz.file("kanz.toml"), "[assistant]\nlines = 7\n").unwrap();
+    let limits = kanz.ask(&["limits"]);
+    assert_eq!(limits["assistant"]["lines"], 7);
+    assert_eq!(limits["lines"], 50);
     std::fs::write(kanz.file("kanz.toml"), "[limits]\namounts = 5\n").unwrap();
     let refused = kanz.run(&["limits"]);
     assert_eq!(refused.code, 2);

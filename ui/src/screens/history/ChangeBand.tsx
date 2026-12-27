@@ -1,37 +1,53 @@
+import { useEffect, useState } from "react";
 import { Band, BandTitle, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { classes } from "../../parts/classes";
 import { Icon } from "../../parts/Icon";
-import { type ChangeDetail, type ChangeView, type Choice, useRead, useWrite } from "../../store";
+import {
+  type ChangeDetail,
+  type ChangeView,
+  type Choice,
+  type Seen,
+  useRead,
+  useWrite,
+} from "../../store";
 
 const CHOICES: Readonly<Record<Choice, string>> = {
   undo_later: "Undo those too",
   balance: "Keep those, take back the money",
 };
+/** True in every state, also when the main server has the change and its answer was lost. */
+export const NOT_CONFIRMED = "The main server has not confirmed it yet.";
 /** Some changes have the whole budget after them. */
 const NAMED = 20;
 
 interface ChangeBandProps {
   readonly id: number;
+  /** Told the number that the change has by now. */
+  readonly onFound: (id: number, now: number) => void;
   readonly onOpen: (id: number) => void;
-  readonly onTakeBack: (one: ChangeView) => void;
+  readonly onTakeBack: (one: ChangeView, seen: Seen | undefined) => void;
   readonly onClose: () => void;
 }
 
 /** A change: what it did, what it changed, and what taking it back would do. */
-export function ChangeBand({ id, onOpen, onTakeBack, onClose }: ChangeBandProps) {
-  const { data, problem } = useRead("get_change", { change: id });
+export function ChangeBand({ id, onFound, onOpen, onTakeBack, onClose }: ChangeBandProps) {
+  const { data, problem, seen } = useRead("get_change", { change: id });
+  const now = data?.change.id;
+  useEffect(() => {
+    if (now !== undefined) onFound(id, now);
+  }, [id, now, onFound]);
   return (
     <Band
       label={data?.change.did ?? "Change"}
-      columns="clamp(200px, 22.66vw, 290px) minmax(0, 1fr) clamp(200px, 19.54vw, 250px)"
+      columns="clamp(200px, 27.9cqi, 290px) minmax(0, 1fr) clamp(200px, 24.05cqi, 250px)"
       onClose={onClose}
     >
       {data ? (
         <>
           <About detail={data} onOpen={onOpen} />
           <Changed detail={data} />
-          <TakeBack detail={data} onTakeBack={onTakeBack} />
+          <TakeBack detail={data} seen={seen} onTakeBack={onTakeBack} />
         </>
       ) : (
         <div className="change-none">
@@ -59,6 +75,7 @@ function About({
     <div>
       <BandTitle title={title} />
       <Hint>{words}</Hint>
+      <Queued is={change.queued ?? false} />
       {change.reason && <Hint>{change.reason}</Hint>}
       {depends.length > 0 && (
         <div className="change-later">
@@ -75,6 +92,18 @@ function About({
           </ul>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Once the main server has the change, the words go and their room stays: nothing moves. */
+function Queued({ is }: { readonly is: boolean }) {
+  const [was, setWas] = useState(is);
+  if (is && !was) setWas(true);
+  if (!was) return null;
+  return (
+    <div className={classes(!is && "change-confirmed")}>
+      <Hint>Queued. It is saved on this computer. {NOT_CONFIRMED}</Hint>
     </div>
   );
 }
@@ -149,10 +178,12 @@ function Changed({ detail }: { readonly detail: ChangeDetail }) {
 
 function TakeBack({
   detail,
+  seen,
   onTakeBack,
 }: {
   readonly detail: ChangeDetail;
-  readonly onTakeBack: (one: ChangeView) => void;
+  readonly seen: Seen | undefined;
+  readonly onTakeBack: (one: ChangeView, seen: Seen | undefined) => void;
 }) {
   const run = useWrite();
   const { change, taking_back, choices, depends } = detail;
@@ -161,7 +192,7 @@ function TakeBack({
     <div>
       {canDo && (
         <div>
-          <Button onClick={() => onTakeBack(change)}>
+          <Button onClick={() => onTakeBack(change, seen)}>
             {change.undone ? "Redo this change" : "Undo this change"}
           </Button>
         </div>
@@ -169,7 +200,7 @@ function TakeBack({
       {choices.length === 0 && <Hint>{taking_back}</Hint>}
       {choices.map(({ choice, would }) => (
         <div key={choice} className="change-choice">
-          <Button onClick={() => run("undo", { change: change.id, choice })}>
+          <Button onClick={() => run("undo", { change: change.id, choice }, { basedOn: seen })}>
             {CHOICES[choice]}
           </Button>
           <Hint>{would}</Hint>

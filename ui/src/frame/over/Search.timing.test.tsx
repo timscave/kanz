@@ -13,8 +13,7 @@ const FRAME = 16;
 
 test("a letter typed in Search is drawn within a frame, on the large sample", async () => {
   const network = await largeBudget();
-  const bytes = new TextEncoder().encode(JSON.stringify(network.now()));
-  const store = new Store(await Rules.start(await mockModule()), network, bytes);
+  const store = new Store(await Rules.start(await mockModule()), network, network.loaded());
   render(
     <StoreContext value={store}>
       <MemoryRouter>

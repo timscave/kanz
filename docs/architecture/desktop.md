@@ -42,6 +42,7 @@ Requests made in the meantime wait. One that was under way fails with the code `
 |---|---|
 | `/v1/…` | The server's answer. The token is added in the main process. |
 | `POST /shell/choose-file` | `{"file": "/media/usb/laptop.kanz"}`, or `null` when nothing was chosen. The window opens the dialog for a file. It reads nothing, and the server never hears of it |
+| `/shell/updates`, and what is under it | [The updates of the app](updates.md#the-addresses) |
 | a file of the page | The file, with the content policy |
 | any other path without an extension | `index.html`: it is one of the page's routes |
 
@@ -52,11 +53,11 @@ Requests made in the meantime wait. One that was under way fails with the code `
 - **The content policy** is the app's own origin and `wasm-unsafe-eval`. There are no inline scripts or
   styles and no `data:` addresses.
 - **Everything else is refused**: requests to other addresses, new windows, leaving `kanz://app`, and
-  every permission but writing to the clipboard.
+  every permission but writing to the clipboard. A link to the page of a release opens in the browser.
 
 The page has no Node, no preload and no Electron. To save an export it makes a link with `download`
-to an address under `/v1` or to a blob, and Electron asks where to keep the file. The path of a file is
-the one thing the page asks of the window. `connect_main` needs it, and a browser never tells a page a
+to an address under `/v1` or to a blob, and Electron asks where to keep the file. It asks two things of
+the window: the updates of the app, and the path of a file. `connect_main` needs that one, and a browser never tells a page a
 path. It can be typed too, so nothing depends on the window.
 
 ## The window
@@ -69,7 +70,8 @@ It opens with 640x480 at least. It has no minimum that the window manager knows 
 goes below it, and on Wayland Chromium then lays the page out at the minimum and leaves the rest outside of
 the window. So the page always has the width that the window has.
 
-`window.json`, `server-record` and `serve.log` are in Electron's profile, `~/.config/Kanz`.
+`window.json`, `server-record`, `serve.log` and the files of [the updater](updates.md#files) are in Electron's
+profile, `~/.config/Kanz`.
 
 ## The packages
 
@@ -88,7 +90,7 @@ Ubuntu that GitHub has.
 | `KANZ_UI` | The built page. Without it: `ui/dist`. |
 | `KANZ_DATA_DIR` | The data directory, as for the server |
 
-A package reads only the last one.
+A package reads only the last one, and those of [the updates](updates.md#in-development).
 
 ## Tests
 
@@ -119,3 +121,4 @@ A package reads only the last one.
     on five years of transactions.
 - `package-smoke.sh` does the month on the .deb and on the AppImage, in a container with no network,
   and measures the .deb.
+- `update-smoke.sh` has both update themselves: see [updates](updates.md#tests).

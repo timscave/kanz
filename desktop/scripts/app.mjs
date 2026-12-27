@@ -49,7 +49,8 @@ export function place(more = {}) {
   const temporary = mkdtempSync(join(tmpdir(), "kanz-app-"));
   const data = join(temporary, "data");
   const profile = join(temporary, "profile");
-  const env = { ...process.env, KANZ_DATA_DIR: data, ...more };
+  // It is not here to update itself.
+  const env = { ...process.env, KANZ_DATA_DIR: data, KANZ_UPDATES: "off", ...more };
   const args = [
     ...(packaged ? [] : [desktop]),
     `--user-data-dir=${profile}`,

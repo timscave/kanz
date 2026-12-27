@@ -7,6 +7,8 @@ import { Agent, type IncomingMessage, request as send } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { pipeline, Readable, Transform } from "node:stream";
 import type { ServerInfo } from "./server.ts";
+import { isUpdates, updates } from "./updates/routes.ts";
+import type { UpdatesPort } from "./updates/types.ts";
 
 export const APP_URL = "kanz://app/";
 
@@ -197,6 +199,12 @@ function answer(from: IncomingMessage, token: string): Response {
  * never hears of it.
  */
 async function shell(request: Request, pathname: string, deps: Dependencies): Promise<Response> {
+  if (isUpdates(pathname)) {
+    const answer = await updates(request, pathname, await deps.updates(), deps.version);
+    if (!answer) return plain(404, "There is no such address.");
+    for (const [name, value] of Object.entries(SECURITY)) answer.headers.set(name, value);
+    return answer;
+  }
   if (pathname !== "/shell/choose-file") return plain(404, "There is no such address.");
   if (request.method !== "POST") return plain(405, "Not allowed.");
   return Response.json({ file: await deps.chooseFile() }, { headers: SECURITY });
@@ -210,6 +218,10 @@ export interface Dependencies {
   unreachable(): void;
   /** Has a person choose a file. Gives its path, or null when they chose none. It is not read. */
   chooseFile(): Promise<string | null>;
+  /** The version of the app. */
+  readonly version: string;
+  /** The updater, once there is one: it starts after the window shows. */
+  updates(): Promise<UpdatesPort>;
 }
 
 export async function handle(request: Request, deps: Dependencies): Promise<Response> {

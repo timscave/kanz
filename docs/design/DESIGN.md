@@ -7,7 +7,7 @@ this file says how to read them.
 |---|---|
 | [`tokens.css`](tokens.css), [`tokens.json`](tokens.json) | the colours, the type, the sizes and the rules for bars |
 | [`logo.svg`](logo.svg) | the mark |
-| [`icons/`](icons) | 25 icons, one SVG each |
+| [`icons/`](icons) | 29 icons, one SVG each |
 | [`sample.json`](sample.json) | the invented budget every mock shows |
 | [`mocks/`](mocks) | 64 screens as plain HTML |
 | [`narrow.css`](narrow.css) | what six of the mocks do in a narrow window |

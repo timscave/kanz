@@ -144,6 +144,15 @@
   padding: 12px 0;
   background: var(--side);
 }
+/* Settings, and the button of an update when there is one. */
+.settings-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings-line > .place {
+  flex: 1;
+}
 .sidebar-opener {
   display: none;
 }
@@ -201,6 +210,14 @@
       background: var(--ink);
       color: var(--bg);
       font-weight: 700;
+    }
+    .settings-line {
+      flex-direction: column-reverse;
+      gap: 6px;
+    }
+    .settings-line > .place {
+      flex: none;
+      align-self: stretch;
     }
     .sync-status i {
       margin: 0;

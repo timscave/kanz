@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::already::instead;
 use crate::ledger::{Asked, Made, Maker, record, replaced};
-use crate::machine::{Knows, has, log_of};
+use crate::machine::{Knows, has, log_of, what_can_be_read};
 use crate::net::{MADE_UP, folder};
 use crate::settles::Front;
 use crate::unknown::holds_nothing;
@@ -821,7 +821,7 @@ impl Ended {
             Why::NothingToDo => {
                 let month = self.made_on.get(..7).unwrap_or_default();
                 let sql = open_reader(&path).unwrap();
-                let log = log_of(&path).unwrap();
+                let log = what_can_be_read(&path);
                 let has = match instead(asked, &self.numbers, &log, &sql, month) {
                     Some(has) => has?,
                     // It is not known here, so the budget is asked once more.

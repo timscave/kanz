@@ -2,6 +2,21 @@
 
 Every release, newest first. The notes are for the person who uses the app.
 
+## 0.4.0
+
+- **Kanz updates itself.** When there is a newer version, a round button appears beside Settings. Click it to
+  download, and once more to restart into the new version. Your budget stays as it is. Settings has
+  "Updates" with the same button, and a switch that turns it off. The AppImage needs no password, and the .deb
+  asks for yours.
+- **What it asks on the internet.** Every four hours the app asks GitHub whether there is a newer version, and
+  sends nothing about you or your budget. Everything else works without the internet, as before.
+- **The command `kanz` comes along.** If you took it out of the AppImage to `~/.local/bin/kanz`, the app
+  brings it to its own version. If Kanz runs in the background from there, it goes on with the new one by itself.
+- **"Check now" in Settings is "Check the books".** It never looked for updates. Now it says so, and tells you
+  each time what it found.
+
+**This version has to be installed by hand, one last time**: 0.3.0 cannot update itself yet.
+
 ## 0.3.0
 
 - **Kanz fits in a narrow window.** From 640 pixels nothing is cut off, as beside another window on a screen

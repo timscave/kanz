@@ -8,12 +8,15 @@ const recorded = import.meta.glob<RecordedRead[]>("./recorded/*-reads.json", {
   import: "default",
 });
 
+const SAMPLE = budget as unknown as Sample;
+
 /** A budget behind the real store, with no server and no network: the sample, or the one given. */
 export async function sampleStore(
   module: WebAssembly.Module,
-  sample: Sample = budget as unknown as Sample,
+  sample: Sample = SAMPLE,
 ): Promise<{ readonly store: Store; readonly server: MockServer }> {
-  const server = new MockServer(await Rules.start(module), sample, Object.values(recorded).flat());
+  const reads = Object.values(recorded).flat();
+  const server = new MockServer(await Rules.start(module), sample, reads, SAMPLE);
   const store = new Store(await Rules.start(module), server, await server.snapshot());
   return { store, server };
 }

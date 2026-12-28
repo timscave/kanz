@@ -1,16 +1,15 @@
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Actions, Band, BandTitle, Hint, Lead } from "../../parts/Band";
 import { Button } from "../../parts/Button";
-import { Labelled } from "../../parts/Fields";
 import { Says } from "../../parts/Says";
 import { type Problem, useMainServer } from "../../store";
+import { ConnectForm, GETTING, HowToGetIt } from "./ConnectForm";
 
 const ONE_BUDGET = "A budget is here already";
 /** The file of the other one is missing or damaged, and something still waits for it. */
 const LOST_BUDGET = "This computer had another budget";
 /** How long the question takes no click, so that a double click on Connect does not answer it. */
 export const TO_READ = 700;
-const GETTING = "Getting the budget from the main server. This can take a minute.";
 
 interface ConnectProps {
   /** The folder of the backups, where a budget is kept that is replaced. */
@@ -47,116 +46,29 @@ export function Connect({ folder, onClose }: ConnectProps) {
           onKeep={onClose}
         />
       ) : (
-        <Form
-          file={joining?.file}
-          waits={waits}
-          unsure={joining?.unsure ?? false}
-          problem={joining?.problem}
-          onConnect={(file) => connectMain(file)}
-          onCancel={onClose}
-        />
+        <>
+          <div className="about-server">
+            <BandTitle title="Connect to a main server" />
+            <Hint>
+              This computer gets a copy of the budget, which also works while the main server is
+              off. What only this computer has of the same budget comes up under Conflicts.
+            </Hint>
+          </div>
+          <ConnectForm
+            file={joining?.file}
+            waits={waits}
+            unsure={joining?.unsure ?? false}
+            problem={joining?.problem}
+            onConnect={(file) => connectMain(file)}
+            onLeave={onClose}
+          />
+          <div>
+            <h3 className="lines-title">Where the file comes from</h3>
+            <HowToGetIt />
+          </div>
+        </>
       )}
     </Band>
-  );
-}
-
-interface FormProps {
-  readonly file: string | undefined;
-  readonly waits: boolean;
-  /** The server has not said yet how it ended. */
-  readonly unsure: boolean;
-  readonly problem: Problem | undefined;
-  readonly onConnect: (file: string) => void;
-  readonly onCancel: () => void;
-}
-
-function Form({ file: asked = "", waits, unsure, problem, onConnect, onCancel }: FormProps) {
-  const { chooseFile } = useMainServer();
-  const [file, setFile] = useState(asked);
-  const input = useRef<HTMLInputElement>(null);
-  const id = useId();
-  useEffect(() => {
-    if (problem) input.current?.focus();
-  }, [problem]);
-
-  const isEmpty = file.trim() === "";
-  const connect = (event: FormEvent) => {
-    event.preventDefault();
-    if (!isEmpty && !waits && !unsure) onConnect(file.trim());
-  };
-  const choose = async () => {
-    const chosen = await chooseFile?.();
-    if (chosen) setFile(chosen);
-    input.current?.focus();
-  };
-  const text = waits
-    ? GETTING
-    : chooseFile
-      ? undefined
-      : "Type where the file is on this computer, with its whole path.";
-
-  return (
-    <>
-      <div className="about-server">
-        <BandTitle title="Connect to a main server" />
-        <Hint>
-          This computer gets a copy of the budget, which also works while the main server is off.
-          What only this computer has of the same budget comes up under Conflicts.
-        </Hint>
-      </div>
-      <form onSubmit={connect}>
-        <Labelled label="The file from the main server" htmlFor={id}>
-          <div className="file-line">
-            <span className="field file">
-              <input
-                ref={input}
-                id={id}
-                value={file}
-                placeholder="/media/usb/laptop.kanz"
-                // biome-ignore lint/a11y/noAutofocus: a form that was just opened starts at its first field
-                autoFocus
-                readOnly={waits}
-                autoComplete="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                aria-invalid={problem !== undefined || undefined}
-                aria-describedby={`${id}-says`}
-                onChange={(event) => setFile(event.target.value)}
-              />
-            </span>
-            {chooseFile && (
-              <Button aria-disabled={waits} onClick={() => !waits && choose()}>
-                Choose the file
-              </Button>
-            )}
-          </div>
-        </Labelled>
-        <Says id={`${id}-says`} text={text} problem={waits ? undefined : problem} />
-        <Actions>
-          <Button
-            type="submit"
-            look={waits || unsure ? "plain" : "dark"}
-            disabled={isEmpty}
-            aria-disabled={waits || unsure}
-          >
-            {waits ? "Connecting" : "Connect"}
-          </Button>
-          {!waits && (
-            <Button look="quiet" onClick={onCancel}>
-              Cancel
-            </Button>
-          )}
-        </Actions>
-      </form>
-      <div>
-        <h3 className="lines-title">Where the file comes from</h3>
-        <Hint>On the main server, run this in a terminal. The name is yours to choose.</Hint>
-        <code className="token">kanz devices add laptop --to laptop.kanz</code>
-        <Hint>
-          Bring the file to this computer. It lets this computer in, so give it to nobody.
-        </Hint>
-      </div>
-    </>
   );
 }
 

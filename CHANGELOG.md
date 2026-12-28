@@ -2,6 +2,13 @@
 
 Every release, newest first. The notes are for the person who uses the app.
 
+## 0.4.1
+
+- **A new computer joins your budget from the first screen.** When Kanz opens with no budget, there is now "My
+  budget is on another computer". Choose the file that `kanz devices add` wrote on your main server, and the
+  whole budget arrives. Until now you had to start an empty budget first, or connect in a terminal. A file that
+  is not the right one is refused, and nothing changes.
+
 ## 0.4.0
 
 - **Kanz updates itself.** When there is a newer version, a round button appears beside Settings. Click it to

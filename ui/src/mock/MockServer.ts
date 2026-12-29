@@ -70,18 +70,27 @@ export class MockServer implements Server {
    */
   #queued = 0;
   #file = 1;
+  #history = "sample";
+  /** The budget on the main server, for one that was not started here and connects. */
+  readonly #main: Sample | undefined;
   /** The changes of History that were undone or redone since. */
   readonly #undone = new Map<number, boolean>();
   readonly #followers = new Set<{ after: number; readonly follower: Follower }>();
 
-  constructor(rules: Rules, sample: Sample, recorded: readonly RecordedRead[]) {
+  constructor(
+    rules: Rules,
+    sample: Sample,
+    recorded: readonly RecordedRead[],
+    main: Sample | undefined = undefined,
+  ) {
     this.#rules = rules;
+    this.#main = main;
     this.#recorded = new Map(recorded.map((one) => [asked(one.name, one.input), one.answer]));
     rules.must({ stand_in: { open: sample } });
   }
 
   get #opened() {
-    return `sample-${this.#file}`;
+    return `${this.#history}-${this.#file}`;
   }
 
   readonly snapshot = async (): Promise<Loaded> => ({
@@ -120,6 +129,7 @@ export class MockServer implements Server {
       const answer = this.follows.answer(name, input);
       // What was kept is in the budget now.
       if (name === "settle_conflict") queueMicrotask(() => this.#publish());
+      if (name === "connect_main" && answer.result && this.#main) this.#download(this.#main);
       return answer;
     }
     const key = asked(name, input);
@@ -152,6 +162,15 @@ export class MockServer implements Server {
     const answer = this.#write(name, alone);
     queueMicrotask(() => this.#publish());
     return answer;
+  }
+
+  /** The budget of the main server comes in the place of one that was not started. */
+  #download(main: Sample) {
+    const { version } = this.#rules.must<{ readonly version: number }>({ stand_in: "start" });
+    if (version > 0) return;
+    this.#rules.must({ stand_in: { open: main } });
+    this.#history = "main";
+    this.#file += 1;
   }
 
   #write(name: Operation, input: Input): Reply {

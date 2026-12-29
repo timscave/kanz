@@ -292,8 +292,8 @@ be typed too, so connecting never depends on the window of the desktop app.
   brown lines say that they are never sent and leave the list, and how to have the changes in the
   budget first. Kanz keeps a copy of `queue.db` beside the budget, and never uses it again.
 - The first run has "My budget is on another computer" beside its button. It opens
-  `first-run-connect`, so nobody has to start a budget to get theirs. This and the next one are
-  [#140](https://github.com/timscave/kanz/issues/140).
+  `first-run-connect`, so nobody has to start a budget to get theirs. What was filled in stays when a
+  person comes back with "Start a new budget instead". That one is not there while it connects.
 - `sync-no-budget` takes the place of every screen while the server answers `no_budget`. Until
   [#140](https://github.com/timscave/kanz/issues/140) it is a title, "There is no budget to show", with the
   message and `next` of the answer under it. It is like that on a main server too, when somebody put

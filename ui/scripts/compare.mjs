@@ -68,6 +68,7 @@ const SCREENS = {
 /** What comes before the `#`: a budget that was not started, or how the sample follows a main server. */
 const BUDGETS = {
   "first-run": "?new",
+  "first-run-connect": "?new",
   "settings-copy": "?sync=connected",
   "settings-offline": "?sync=offline-queue",
   "settings-attention": "?sync=revoked&queued=3",
@@ -162,6 +163,10 @@ const STEPS = {
   },
   "conflicts-settled-elsewhere": (page) =>
     page.getByRole("heading", { name: "This conflict was settled elsewhere." }).waitFor(),
+  "first-run-connect": async (page) => {
+    await page.getByRole("button", { name: "My budget is on another computer" }).click();
+    await page.getByRole("textbox", { name: "The file from the main server" }).fill("laptop.kanz");
+  },
   "settings-connect-refused": (page) => connect(page, "/media/usb/holiday.pdf"),
   "settings-connecting": (page) => connect(page, "/media/usb/slow.kanz"),
   "settings-connect-replace": (page) => connect(page, "/media/usb/other.kanz"),

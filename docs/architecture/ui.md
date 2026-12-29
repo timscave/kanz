@@ -129,6 +129,9 @@ on the screen, and the page adds only those of Settings, which are in
   It stays when its own answer is lost. When mine was kept by then, the server refuses it a second time.
 - What was settled in this page is remembered until the list has it again. One that was kept while the main
   server was away can come back under its number (R25, R31), and is a conflict like any other then.
+- `ConnectForm` is the form in Settings and on the first screen, so a refusal is told the same way in
+  both. On the first screen it stays as "Connecting" until the budget is loaded, and the app takes its
+  place then. Nothing there starts a budget meanwhile.
 - A connect goes on when its form is closed, and is in the store until it ends: `Joining`. The form
   tells a refusal while it is open, and the notice does when it is not. What was asked goes with the
   form. A refused disconnect is told the same way.
@@ -235,7 +238,8 @@ the queued ones.
 holds their words to the table in the plan. `?sync=revoked&queued=3&conflicts=2` opens the sample in
 one, and `&missing` leaves out the file of its budget. In the form, the name of the file says what comes of a connect: `/media/usb/laptop.kanz` works,
 `other.kanz` is of another budget, `changed.kanz` of the same one without a change that was made here, `slow.kanz` takes 20 seconds, and `no-answer.kanz`, `revoked.kanz`
-and the other names in `REFUSALS` are refused.
+and the other names in `REFUSALS` are refused. `?new` opens a budget that was not started, and a connect there
+brings the sample.
 
 `mock/conflicts.ts` has the seven conflicts of the mocks. `?sync=connected&conflicts=7` lists them, and a
 larger number makes a long list. Keep mine makes the change with the rules, so its figures and its Undo

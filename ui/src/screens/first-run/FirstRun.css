@@ -28,11 +28,48 @@
 .first-run .group-heading {
   padding-top: 26px;
 }
-.first-run .button.main {
-  height: 38px;
+.first-run .actions {
   margin-top: 26px;
-  padding: 0 18px;
+}
+.first-run .actions .button {
+  height: 38px;
   font-size: 17px;
+}
+.first-run .actions .button:not(.quiet) {
+  padding: 0 18px;
+}
+/* What the form of Settings says, in the size of this page. */
+.first-run .how-to-get-it {
+  display: grid;
+  margin-top: 4px;
+  justify-items: start;
+  gap: 9px;
+}
+.first-run .how-to-get-it .hint {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.3;
+}
+.first-run .how-to-get-it .token {
+  justify-self: stretch;
+  padding: 6px 9px;
+  font-family: inherit;
+  font-size: 15px;
+  font-variant-ligatures: none;
+  letter-spacing: 0.035em;
+}
+.first-run .file-line {
+  align-items: center;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.first-run .says {
+  margin: 0;
+  font-size: 15px;
+}
+/* The line over them has its room also while it says nothing. */
+.first-run .says + .actions {
+  margin-top: 8px;
 }
 @media (max-width: 1079px) {
   .first-run {

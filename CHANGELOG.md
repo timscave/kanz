@@ -2,6 +2,17 @@
 
 Every release, newest first. The notes are for the person who uses the app.
 
+## 0.4.2
+
+- **A main server without a screen updates with one command.** `kanz update` gets the newest version, checks it,
+  and puts it in the place of the old one. If Kanz runs in the background, it goes on with the new version, and
+  the command says so. From another computer it is `ssh main .local/bin/kanz update`, with the name of your main
+  server for `main`. Your budget stays as it is. `kanz update --check` only says whether there is a newer version.
+  With the .deb it downloads the package and shows the command that installs it, since that asks for your password.
+
+**On a main server without a screen, install this version by hand one last time**: 0.4.1 does not have the command
+yet. The app updates with its button, as before.
+
 ## 0.4.1
 
 - **A new computer joins your budget from the first screen.** When Kanz opens with no budget, there is now "My

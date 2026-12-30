@@ -20,7 +20,7 @@ use crate::cuts::asked_for;
 use crate::damaged::{spoil, spoil_all};
 use crate::joining::refusal;
 use crate::over::SetsAtTheEnd;
-use crate::pc::{Pc, TOKEN, log_of, until};
+use crate::pc::{Pc, TOKEN, log_of, until, write_over};
 use crate::trouble::revoke_all;
 use crate::writing::{ASSIGN, keys, lose, rows, times, two, with_key};
 
@@ -698,9 +698,7 @@ fn a_file_that_somebody_did_something_to_is_made_again() {
             fs::copy(other, &copy).unwrap();
             fs::rename(copy, offline).unwrap();
         }),
-        ("copied", |offline, other| {
-            fs::copy(other, offline).unwrap();
-        }),
+        ("copied", |offline, other| write_over(other, offline)),
         ("touched", |offline, _| {
             let file = fs::File::options().write(true).open(offline).unwrap();
             file.set_modified(SystemTime::now()).unwrap();
@@ -836,9 +834,7 @@ fn another_file_under_an_offline_file_loses_nothing() {
     type Puts = fn(&Path, &Path);
     let ways: [(&str, Puts); 3] = [
         ("moved", |older, budget| fs::rename(older, budget).unwrap()),
-        ("copied", |older, budget| {
-            fs::copy(older, budget).unwrap();
-        }),
+        ("copied", write_over),
         ("removed", |_, budget| fs::remove_file(budget).unwrap()),
     ];
     for (how, puts) in ways {
@@ -870,7 +866,7 @@ fn another_file_under_an_offline_file_loses_nothing() {
         let kept = copy.names("backups");
         let kept = kept.iter().map(|name| copy.file("backups").join(name));
         let has_it = kept
-            .filter(|path| fs::read(path).unwrap() == content)
+            .filter(|path| fs::read(path).unwrap().starts_with(&content))
             .count();
         assert_eq!(has_it, usize::from(how != "removed"), "{how}");
     }

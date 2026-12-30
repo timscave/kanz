@@ -61,6 +61,7 @@ jobs:
           path: |
             desktop/out/*.AppImage
             desktop/out/*.deb
+            desktop/out/kanz-*-x86_64
           if-no-files-found: error
           retention-days: 14
 
@@ -88,7 +89,7 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           scripts/release.sh "$version" notes > notes.md
-          (cd packages && sha256sum -- *.AppImage *.deb > SHA256SUMS && cat SHA256SUMS)
+          (cd packages && sha256sum -- *.AppImage *.deb kanz-*-x86_64 > SHA256SUMS && cat SHA256SUMS)
           # The updater of the app takes no pre-release.
           case $version in *-*) ;; *) node desktop/scripts/manifest.mjs "$version" packages ;; esac
           # A version with a `-`, such as 0.2.0-rc.1, is not offered as the latest one.

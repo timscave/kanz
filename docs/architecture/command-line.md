@@ -58,6 +58,7 @@ says what one takes.
 | `sync status\|now` | How the copy is, and a try at once |
 | `conflicts list`, `conflicts settle NUMBER --keep mine\|theirs [--based-on VERSION]` | [What was set aside](sync.md#conflicts) since both computers changed the same thing, and the choice about each |
 | `service install\|status\|remove` | [The service](server.md#the-service): the server with no window and nobody signed in |
+| `update [--check]` | [The newest version](updates.md#the-command) in the place of this program. `--check` only says whether there is one |
 | `export [--format json\|csv] [--to FILE]` | Everything, never over a file that is there |
 | `log [--limit N] [--admin]` | The changes, or what was done to the file and the connections |
 | `backups list\|make\|open\|restore` | The daily backups |

@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::place::Place;
 use crate::reach::Near;
 use crate::stop::{Stop, failed};
-use crate::{devices, promote, server, service, settings, sync};
+use crate::{devices, promote, server, service, settings, sync, update};
 
 pub(crate) fn commands() -> Vec<Command> {
     let needs_one = |command: Command| {
@@ -74,6 +74,7 @@ pub(crate) fn commands() -> Vec<Command> {
                     .help("How often the service looks for an update of its program"),
             ),
         service::command(),
+        update::command(),
         Command::new("mcp").about("The budget for an assistant on this computer, over MCP"),
         Command::new("status")
             .about("The file, the server, the connected apps, the last check and the backups"),
@@ -374,6 +375,7 @@ pub(crate) fn run(
         ("devices", _) => return Ok(devices::run(place, given)?.map(Some)),
         ("promote", _) => promote::run(place, given)?,
         ("service", _) => return Ok(service::run(place, given)?.map(Some)),
+        ("update", _) => update::run(place, given)?,
         ("connect" | "disconnect" | "sync" | "conflicts", _) => {
             return Ok(sync::run(place, name, given)?.map(Some));
         }

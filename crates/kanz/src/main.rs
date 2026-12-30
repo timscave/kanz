@@ -24,6 +24,7 @@ mod service;
 mod settings;
 mod stop;
 mod sync;
+mod update;
 
 use place::Place;
 use reach::Near;

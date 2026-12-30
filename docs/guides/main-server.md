@@ -331,11 +331,26 @@ To keep theirs: kanz conflicts settle 12 --keep theirs
 
 ## Afterwards
 
-**Updates.** Install the new version on both computers, over the old one. The service sees it and
-starts the new version by itself within a few minutes, once nobody uses Kanz there. To have it at once,
-open Kanz or type `kanz status` on that computer. `kanz service status` says when the new version does
-not start by itself, and what to do. When you took `kanz` out of the AppImage, do that
-again with the new AppImage.
+**Updates.** On a computer with a window, click the round button beside Settings. On the main server, type:
+
+```
+$ kanz update
+Downloading Kanz 0.5.0
+Updated Kanz from 0.4.2 to 0.5.0
+Program  /home/you/.local/bin/kanz
+Service  runs 0.5.0
+```
+
+The budget stays as it is. From another computer it is one line, with the name of the main server:
+`ssh main .local/bin/kanz update`. `kanz update --check` only says whether there is a newer version.
+
+With the .deb, `kanz update` downloads the new package and says what to type to install it. The service takes
+that up by itself within a few minutes, once nobody uses Kanz there. To have it at once, type `kanz status`.
+
+It does not matter which computer you update first. If the two versions cannot talk to each other, each goes
+on alone and sends its changes after the other one was updated too.
+
+0.4.1 and older have no `kanz update`. Install the next version over them by hand once.
 
 **On a computer with a window,** the app uses the service. Closing the window leaves it running.
 

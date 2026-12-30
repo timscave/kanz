@@ -1,7 +1,7 @@
 //! A computer with Kanz on it: a folder, and a server that is started and stopped. Its budget is not
 //! kept by the test, since the server may replace it.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -53,6 +53,15 @@ struct Running {
     network: SocketAddr,
     stop: oneshot::Sender<()>,
     served: Vec<JoinHandle<()>>,
+}
+
+/// Writes one file into another that Kanz has open, which stays as long as it was. `cp` makes it empty first, and
+/// a read in that very moment ends the program with SIGBUS, since the file is mapped. Here all the tests end then.
+pub fn write_over(from: &Path, path: &Path) {
+    let from = std::fs::read(from).unwrap();
+    let mut to = std::fs::File::options();
+    let to = to.write(true).create(true).truncate(false).open(path);
+    to.unwrap().write_all(&from).unwrap();
 }
 
 pub fn agent() -> ureq::Agent {

@@ -12,7 +12,7 @@ use kanz_store::copy_file;
 use serde_json::{Value, json};
 
 use crate::cuts::asked_for;
-use crate::pc::{Pc, until};
+use crate::pc::{Pc, until, write_over};
 
 const FILE: &str = "/v1/copy/file";
 
@@ -22,9 +22,7 @@ const WAYS: [(&str, Way); 3] = [
     ("moved", |backup, budget| {
         fs::rename(backup, budget).unwrap()
     }),
-    ("copied", |backup, budget| {
-        fs::copy(backup, budget).unwrap();
-    }),
+    ("copied", write_over),
     ("removed", |_, budget| fs::remove_file(budget).unwrap()),
 ];
 
@@ -151,7 +149,7 @@ fn an_older_copy_of_the_file_is_not_taken_for_a_touch() {
         main.assign(6);
         main.has_put_them_in();
         let events = main.events();
-        fs::copy(main.file("older.db"), main.budget()).unwrap();
+        write_over(&main.file("older.db"), &main.budget());
         assert_eq!(events.last().unwrap().0, "restart", "{when}");
         for (method, path) in [("GET", "/v1/snapshot"), ("POST", "/v1/undo")] {
             let (status, answer) = main.ask(method, path, &json!({}));

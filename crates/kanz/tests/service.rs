@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use common::feed::Feed;
 use common::{Kanz, Said, Serving, ask_to_stop, copy_served, ended, port, wait};
 use serde_json::{Value, json};
 
@@ -1189,4 +1190,38 @@ fn the_backups_open_on_the_screen_of_who_signed_in_after_the_service_started() {
     computer.ask(&["backups", "open"]);
     put("no-manager", "");
     is_refused();
+}
+
+/// As on a main server that nobody sits at: one command, and the service goes on with the new version.
+#[test]
+fn an_update_from_the_release_is_what_the_service_runs() {
+    let computer = Computer::new();
+    computer.ask(&["service", "install"]);
+    let before = computer.served();
+    let changes = computer.ask(&["log", "--limit", "1000"]);
+    let feed = Feed::new();
+    let new = std::fs::read(binary_of(&newer())).unwrap();
+    feed.publish(&newer(), &new);
+
+    let mut command = computer.command_of(&computer.program, &["update", "--json"]);
+    command.env("KANZ_UPDATE_FEED", &feed.url);
+    let said = Said::from(command.output().unwrap()).json();
+    let did = format!("Updated Kanz from {OWN} to {}", newer());
+    assert_eq!(said["did"], json!(did));
+    assert_eq!(
+        said["service"],
+        json!(format!("runs {}", newer())),
+        "{said}"
+    );
+    assert_eq!(said["next"], Value::Null);
+    assert_eq!(std::fs::read(&computer.program).unwrap(), new);
+
+    let after = computer.served();
+    assert_eq!(after["version"], json!(newer()));
+    assert_ne!(after["pid"], before["pid"]);
+    assert_eq!(computer.servers(), 1);
+    assert_eq!(computer.ask(&["log", "--limit", "1000"]), changes);
+    assert_eq!(computer.ask(&["check"])["fine"], true);
+    let status = computer.ask(&["service", "status"]);
+    assert_eq!(status["installed_version"], Value::Null, "{status}");
 }

@@ -41,7 +41,8 @@ chmod +x Kanz-*-x86_64.AppImage
 `SHA256SUMS`, on the same page, is there to check a download with.
 
 From then on the app updates itself. When there is a newer version, a round button beside Settings downloads
-it, and a second click restarts into it. The budget stays.
+it, and a second click restarts into it. The budget stays. On a computer without a screen, `kanz update` does
+the same.
 
 ## Your budget
 

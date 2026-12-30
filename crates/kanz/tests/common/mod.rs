@@ -2,6 +2,7 @@
 #![allow(dead_code, unreachable_pub)]
 
 pub mod copying;
+pub mod feed;
 pub mod session;
 
 use std::net::TcpListener;

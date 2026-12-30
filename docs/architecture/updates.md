@@ -1,8 +1,8 @@
 # Updates
 
 The app updates itself: it asks GitHub for a newer release, a click downloads it, and a second click
-restarts into it. It is the one part of Kanz that goes on the internet at run time, and a switch in
-Settings turns it off. The design is MoreCode's, with one channel.
+restarts into it. A switch in Settings turns that off. On a computer where nobody opens the app
+[a command](#the-command) does it. These two are the only parts of Kanz that go on the internet at run time. The design is MoreCode's, with one channel.
 
 0.3.0 and older have no updater. Whoever has one of them installs the next version by hand once.
 
@@ -94,6 +94,32 @@ privileges, so an AppImage could not mount itself and the next .deb could not as
 The new version opens the budget, and brings its file to the new form if there is one. A copy of the file as
 it was stays: see [the store](store.md).
 
+## The command
+
+`kanz update` is for a main server without a screen. It asks when somebody runs it and never by itself.
+`crates/kanz/src/update.rs` is all of it.
+
+1. It takes the same list and chooses as [above](#choosing-a-release), among the releases that have
+   `kanz-X.Y.Z-x86_64` and `SHA256SUMS`. That file is the program of the packages, and a fifth of the
+   AppImage.
+2. It downloads that file into memory, so a download that ends early leaves nothing on the disk. The file
+   counts only when its SHA-256 is the one in `SHA256SUMS`.
+3. It writes it beside the program and runs it with `--version`. Only one that says the version of the
+   release goes on. So a computer whose system is too old for it keeps the program that works.
+4. It takes the place of the program in one step.
+5. The new program has [the service](server.md#the-service) start again with it, and says whether it answers.
+   Without a service, whatever is open goes on with the old one until it is started again.
+
+| The program | What it does |
+|---|---|
+| a file of this person, such as `~/.local/bin/kanz` | the steps above |
+| of the .deb | downloads the package to `~/.cache/kanz`, checks it, and says the command that installs it, since only root may |
+| in an AppImage | nothing. The button of the app is the way |
+| where others can write | nothing: they could have put another program there |
+
+Every address on the way has to be HTTPS, also the one that GitHub sends it to. A proxy of the computer
+(`HTTPS_PROXY`) is used.
+
 ## The addresses
 
 | Address | Answer |
@@ -118,7 +144,7 @@ starts again past 256 KB. A download waits in `~/.cache/kanz-desktop-updater/pen
 | Variable | What |
 |---|---|
 | `KANZ_UPDATES=off` | No updater, whatever the switch says. The tests of the app set it |
-| `KANZ_UPDATE_FEED` | A stand-in for GitHub, at `http://127.0.0.1:<port>` or `http://[::1]:<port>` only |
+| `KANZ_UPDATE_FEED` | A stand-in for GitHub, at `http://127.0.0.1:<port>` or `http://[::1]:<port>` only. The command takes the first |
 | `KANZ_PACKAGE_VERSION` | The version of the packages that `npm run package` makes, in a folder of `out/` |
 
 ## Tests
@@ -126,6 +152,8 @@ starts again past 256 KB. A download waits in `~/.cache/kanz-desktop-updater/pen
 - `desktop/test/updates-*.test.ts`: the states for any order of events, the choice for any list, and the
   updater with the real electron-updater against `fake-feed.ts`, a stand-in for GitHub on this
   computer.
+- `crates/kanz/tests/newest.rs`: the command against `common/feed.rs`, a stand-in of its own. What is
+  damaged, cut or does not run here changes nothing. `service.rs` has the one of a service.
 - `ui/src/updates` and `ui/src/screens/settings/Updates.test.tsx`: the button and the section.
 - `desktop/scripts/update-smoke.sh`: the packages update themselves in a container with no network, with a
   person's two clicks. The AppImage, the AppImage without FUSE, and the .deb with and without the

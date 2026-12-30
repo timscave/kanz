@@ -33,8 +33,9 @@ Each one needs a clean working tree, and says what is missing.
 
 On the tag, [`package.yml`](../.github/workflows/package.yml) builds the AppImage and the .deb, opens
 both on a clean Ubuntu with no network, has both
-update themselves, and publishes a GitHub release with the two packages, `latest-linux.yml`, `SHA256SUMS` and the
-notes. `latest-linux.yml` is what the app of an older version reads to update itself. A version with a `-`, such as `0.2.0-rc.1`, becomes a pre-release.
+update themselves, and publishes a GitHub release with the two packages, the command `kanz` as a
+file of its own, `latest-linux.yml`, `SHA256SUMS` and the
+notes. `latest-linux.yml` is what the app of an older version reads to update itself, and `kanz update` reads `SHA256SUMS`. A version with a `-`, such as `0.2.0-rc.1`, becomes a pre-release.
 
 If the workflow fails for a passing reason, run it again with `gh run rerun`. If the code is at fault,
 fix it and release the next version: the tag stays.

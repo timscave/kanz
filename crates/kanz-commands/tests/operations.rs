@@ -1,6 +1,10 @@
 //! The operations as every door calls them: what they refuse, what they answer, and that nothing
 //! they do is a dead end.
 
+use std::fs;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
 use jiff::tz::TimeZone;
 use kanz_commands::{Caller, Clock, Commands, Door, Limit, Limits, Who, sample};
 use kanz_core::{Date, Money};
@@ -60,6 +64,17 @@ impl Budget {
             budget.setup(category);
         }
         budget
+    }
+
+    /// Kanz stops, and starts again on the same day.
+    fn starts_again(self) -> Self {
+        let Self { commands, _folder } = self;
+        let (path, today) = (commands.path().to_owned(), commands.clock().now().today);
+        drop(commands);
+        let clock = Clock::fixed(TimeZone::UTC, 0);
+        clock.set(today, 9, 0);
+        let commands = Commands::open(&path, clock, Limits::default()).unwrap();
+        Self { commands, _folder }
     }
 
     /// Changes the setup, and answers with the number of the change.
@@ -1479,6 +1494,71 @@ fn interest_that_is_put_back_offers_no_undo() {
     budget.done("redo", json!({ "change": bike }));
     let again = budget.done("redo", json!({"change": interest["id"]}));
     assert_eq!(again["undo"], Value::Null);
+}
+
+/// A loan that is put back has not the interest of this month yet, so that an undo after it is exact. It gets that
+/// the next time Kanz looks: on the next day, or when it starts again. A file that somebody touched is no
+/// reason to look, and changes nothing about what is added.
+#[test]
+fn a_loan_that_is_put_back_gets_its_interest_once_at_the_next_look() {
+    for (starts, is_touched, day) in [
+        (false, false, "2027-01-02"),
+        (false, true, "2027-01-02"),
+        (true, false, "2027-01-01"),
+        (true, true, "2027-01-01"),
+    ] {
+        let mut budget = Budget::small();
+        let bike = budget.setup(json!({
+            "action": "add", "what": "account", "name": "Bike", "balance": 1000,
+            "loan": {"kind": "interest", "rate": 6}
+        }));
+        budget.go_to("2027-01-01");
+        assert_eq!(budget.owed("Bike"), "1 005.00");
+        budget.done("undo", json!({"change": bike, "choice": "undo_later"}));
+        budget.done("redo", json!({ "change": bike }));
+        // Nothing was added since, so this needs no choice.
+        budget.undo(bike);
+        budget.done("redo", json!({ "change": bike }));
+
+        if is_touched {
+            let path = budget.commands.path();
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(SystemTime::now()).unwrap();
+        }
+        assert_eq!(budget.owed("Bike"), "1 000.00", "not before the next look");
+        let before = budget.commands.budget().version;
+        if starts {
+            budget = budget.starts_again();
+            assert_eq!(
+                budget.commands.budget().version,
+                before,
+                "opening adds none"
+            );
+        }
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let hears = Arc::clone(&heard);
+        (budget.commands).follow(move |one| hears.lock().unwrap().push(one.version));
+        budget.go_to(day);
+
+        assert_eq!(budget.owed("Bike"), "1 005.00", "{starts}, {is_touched}");
+        assert_eq!(budget.commands.budget().version, before + 1);
+        assert_eq!(*heard.lock().unwrap(), [before + 1], "the page is told");
+        let last = &budget.done("list_changes", json!({}))["changes"][0];
+        assert_eq!(did(last), "Interest of 5.00 added to Bike");
+        assert_eq!(
+            (&last["automatic"], &last["can_undo"]),
+            (&json!(true), &json!(false))
+        );
+
+        // It is there, so nobody adds it again. It goes with the loan, and nothing else does.
+        let budget = budget.starts_again();
+        budget.go_to("2027-01-03");
+        assert_eq!(budget.commands.budget().version, before + 1, "not twice");
+        let problem = budget.refused("undo", json!({ "change": bike }));
+        assert_eq!(problem.code, Code::NeedsChoice);
+        budget.done("undo", json!({"change": bike, "choice": "undo_later"}));
+        assert_eq!(budget.commands.budget().loans().count(), 0);
+    }
 }
 
 #[test]

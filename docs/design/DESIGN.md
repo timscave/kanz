@@ -7,7 +7,7 @@ a drawer, a modal and a popover in the place of the band. This file and the toke
 going. The sizes and the radii came with [#304](https://github.com/timscave/kanz/issues/304). The buttons and
 the rows come with [#305](https://github.com/timscave/kanz/issues/305), the fields with
 [#306](https://github.com/timscave/kanz/issues/306) and the three parts with
-[#307](https://github.com/timscave/kanz/issues/307). The screens move to the parts with
+[#307](https://github.com/timscave/kanz/issues/307), which are in the gallery of the page. The screens move to the parts with
 [#308](https://github.com/timscave/kanz/issues/308) to [#312](https://github.com/timscave/kanz/issues/312). The
 mocks and the pictures show the look and the band from before until
 [#313](https://github.com/timscave/kanz/issues/313). Where they differ from this file, this file is right.
@@ -135,6 +135,10 @@ with Esc, with a press outside of it, when the focus leaves, and once something 
   then wider again while a window is made smaller.
 - Why icons and not a menu behind one button: a screen stays one click away, and the count in view.
 
+**A drawer is beside the page from a window of 1260 px**: 240 for the sidebar, 640 for the page, 380 for the
+drawer. Below that it lies over the page, and it stays so beside the strip, where the last four pixels would
+have room for it: a page that becomes wider again while the window is made smaller helps nobody.
+
 **What is in the page follows the width of the page**, not of the window: beside a strip there is more room
 than beside the sidebar. There are three widths, and a new screen uses these. They are container
 queries on `main`, and a test holds that there are no others.
@@ -163,9 +167,9 @@ queries on `main`, and a test holds that there are no others.
 | Row | Name, a visual or a few words, a figure on the right. The selected row is bold, on the ground of the sidebar with round corners. | everywhere |
 | Track | A bar to scale: on Budget 150 px is 4 500.00, the full width is what the category had, the dark part what was spent. A goal has an outlined track of its own: the outline is the whole amount, the fill the share saved. | `budget.html` |
 | Strip | The month as one bar under the header: the groups that hold at least a twentieth of the month get a part, biggest first, six at most; the rest share one grey part; Ready to assign is the hatched part at the end. | `home.html`, `budget.html` |
-| Drawer | On the right, 380 px wide, as high as the page, for one thing of a list: what it is, what can be done, what is behind it. The page beside it gets narrower and [its three widths](#a-narrower-window) do the rest. When the page would have less than 640 px, the drawer lies over it. The list stays in use. A change to the thing that is open happens inside it. Esc or the cross closes it. | with #307 |
-| Modal | In the middle, over a page that cannot be used meanwhile: a form for something new, or one that has to be finished or left. A title, the fields, and a foot with Cancel and the button that commits. Esc closes it. | with #307 |
-| Popover | On the row or the button it belongs to, for one amount: a field and its buttons. Enter commits. Esc and a press outside of it close it. | with #307 |
+| Drawer | On the right, 380 px wide, as high as the page, for one thing of a list: what it is, what can be done, what is behind it. The page beside it gets narrower and [its three widths](#a-narrower-window) do the rest. When the page would have less than 640 px, the drawer lies over it, with a line and a shadow. The list stays in use: the arrows walk it and the drawer follows. A change to the thing that is open happens inside it, with Cancel and the button that commits in its foot in place of the cross. Esc or the cross closes it. | the gallery: `drawer`, `drawer-form`, `drawer-long` |
+| Modal | In the middle, over a page that cannot be used meanwhile: a form for something new, or one that has to be finished or left. A title, the fields, and a foot with Cancel and the button that commits. It is 380 px wide for one field or a question, 520 for a form and 660 for fields beside each other. Its top stays where it is while it grows. Esc closes it, and a click beside it does not. | the gallery: `modal-…` |
+| Popover | On the row or the button it belongs to, for one amount: what it is for, a field and its buttons. It is 320 px wide, under its row, or above it when only there is room. Enter commits. Esc and a press outside of it close it. | the gallery: `popover…` |
 | Notice | After a change, a dark pill at the bottom centre of the page says what was done, in the words of the server's result, with Undo. It goes after a few seconds. | `spending.html` |
 | Dialog | Search, and what a modal is built on. | `search.html` |
 

@@ -3,6 +3,7 @@ import { useParams } from "react-router";
 import { Frame } from "../frame/Frame";
 import { Parts } from "./Parts";
 import { BudgetScene } from "./scenes/BudgetScene";
+import { OpenScene, TransactionDrawerScene } from "./scenes/OpenScenes";
 import { SearchScene } from "./scenes/SearchScene";
 import { MANY, ReconcileForm, SpendingScene, TransactionForm } from "./scenes/SpendingScene";
 
@@ -41,6 +42,22 @@ const SCENES: Readonly<Record<string, { readonly path: string; readonly page: Re
     page: <SpendingScene band={(onClose) => <ReconcileForm onClose={onClose} />} />,
   },
   search: { path: "/budget", page: <BudgetScene over={<SearchScene />} /> },
+  drawer: { path: "/budget", page: <OpenScene open="Eating out" /> },
+  "drawer-form": { path: "/budget", page: <OpenScene open="Vacation" starts="goal" /> },
+  "drawer-long": { path: "/spending", page: <TransactionDrawerScene notice /> },
+  "modal-question": { path: "/budget", page: <OpenScene starts="question" /> },
+  "modal-not-ready": { path: "/budget", page: <OpenScene starts="unready" /> },
+  "modal-form": { path: "/budget", page: <OpenScene starts="transaction" /> },
+  "modal-long": { path: "/budget", page: <OpenScene starts="split" /> },
+  "modal-wide": { path: "/budget", page: <OpenScene starts="terms" /> },
+  "modal-over-drawer": {
+    path: "/budget",
+    page: <OpenScene open="Eating out" starts="transaction" />,
+  },
+  popover: { path: "/budget", page: <OpenScene open="Groceries" starts="assign" /> },
+  "popover-refused": { path: "/budget", page: <OpenScene open="Groceries" starts="refused" /> },
+  "popover-select": { path: "/budget", page: <OpenScene open="Eating out" starts="move" /> },
+  "popover-at-the-end": { path: "/budget", page: <OpenScene open="New laptop" starts="move" /> },
 };
 
 /** Every part in every state, and the scenes. In the mock mode only. */

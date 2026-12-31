@@ -68,6 +68,7 @@ export function SearchDialog<Found extends Hit>(props: SearchDialogProps<Found>)
           aria-autocomplete="list"
           placeholder="A category or an account"
           value={text}
+          autoFocus
           autoComplete="off"
           spellCheck={false}
           onKeyDown={onKeyDown}

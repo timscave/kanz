@@ -48,13 +48,16 @@ place of the frame.
 Below a window of 1080 px the sidebar is a strip of icons, and its button Accounts opens the whole of it
 over the page. The elements are the same, so it is CSS but for being open. `main` is the container `page`,
 and the layouts in it change at 1000, 840 and 700 px of **its** width: `@container page (max-width: 840px)`.
-[DESIGN.md](../design/DESIGN.md#a-narrower-window) says what changes at each. In a screen a share of the
+[DESIGN.md](../design/DESIGN.md#a-narrower-window) says what changes at each. The width is that of what is beside
+a drawer: the drawer is in `main`, in its padding. In a screen a share of the
 width is written in `cqi`. `styles/widths.test.ts` holds both. The columns of a band go through
 `--band-columns`, so that `Band.css` can put the third part under the others.
 
-A screen is a `Page` with a `PageHeader` in it. A `Band` goes in the `band` of the `Page`: it stays
-at the bottom while the rest scrolls. A band that opens over any screen is the `band` of `FrameData`,
-as Add transaction is. The screen's own waits behind it with what was typed in it.
+A screen is a `Page` with a `PageHeader` in it. A [`Drawer`](#what-opens) goes in the `drawer` of the
+`Page`, on the right of what scrolls. A `Band` goes in its `band`: it stays at the bottom while the rest
+scrolls. A band that opens over any screen is the `band` of `FrameData`, as Add transaction is. The
+screen's own band or drawer waits behind it with what was typed in it. A `Modal` that opens over any
+screen goes in the `over` of `FrameData`, as Search does, and nothing has to wait for it: it lies over all.
 
 ## The store
 
@@ -296,10 +299,11 @@ the gallery shows every one in every state.
   also hold a field or another button: say so with `holds`, or a screen reader will not find it.
   `RowName`, `RowWords` and `RowFigure` are its usual cells. With `to` it is a link instead.
 - **Lists.** `List` is for rows that are all drawn, headings among them. `VirtualList` is for long
-  ones, and draws only the lines in view. In both, Tab stops once, and Up, Down, Home and End walk.
-- **The band** is where things open until the drawer, the modal and the popover of #307 take its place. It
-  takes the focus when it opens and gives it back when it closes. Give it the `key` of
-  what is open.
+  ones, and draws only the lines in view. In both, Tab stops once, and Up, Down, Home and End walk. `onWalk`
+  is told the row a key went to: by its item in a `VirtualList`, by the `id` of the `Row` in a `List`.
+- **What opens** is [a drawer, a modal or a popover](#what-opens). The band is where things open until the last
+  screen has left it (#308 to #312). It takes the focus when it opens and gives it back when it closes. Give
+  it the `key` of what is open.
 - **Fields.** `Fields.css` makes every field as high as `--control`, with ink for what is typed and `--empty` for
   a placeholder, so a screen sets neither. The look `big` of an `AmountField`, for a transaction, is the one that
   is higher, and it shows its label. Its `placeholder` is a zero that `useAmount("0")` writes. `FieldStates.tsx` in
@@ -312,12 +316,130 @@ the gallery shows every one in every state.
 - **Before saving.** `Says` is the line of a form with what a write would do, or why it would be
   refused: the `notes` of a preview, or its `problem`.
 
+## What opens
+
+[DESIGN.md](../design/DESIGN.md#what-opens-where) says what opens in which. All three take a `title`, a
+`label` when the title does not say enough to a screen reader, `onClose`, `onSubmit`, `foot` and what is in
+them.
+
+- **`onClose`** is what Esc does, and the cross of a drawer. The screen closes it. While a drawer shows a
+  form, give it what goes back to the drawer: then Esc and Cancel close the form first, with no `useKeys` of
+  your own.
+- **`onSubmit`** makes a form of it, foot included. So the button that commits is a `type="submit"` in the
+  `foot`, and Enter in a field does the same. Do not put a `<form>` in one.
+- **`foot`** has the buttons, Cancel first and what commits last. They are on the right, and the `why` of a
+  button that is `disabled` on the left, so nothing moves when it goes.
+- **One way out.** A drawer has a cross, and with `onSubmit` it has none: Cancel in its foot is the way out. A
+  modal and a popover never have one. `Gallery.test.tsx` holds it for every scene.
+- **The focus** goes to the field with `autoFocus`, else to the part itself. So a question has the focus and
+  none of its buttons, and Enter answers nothing. When it closes, the focus goes back to where it was, or to
+  the open row of the list (`openRow` in `parts/focus.ts`) when that is gone. Nothing happens when it is
+  elsewhere by then.
+- **In it**, things are 14 px apart. A `<section>` is a part whose things are closer together. `Facts`, `Lead`,
+  `Hint`, `Actions` and `Lines` are used as in the band. Each one is a container named `page` of its own, so
+  a layout in it follows **its** width: a drawer, a modal and a popover are always `small`.
+- **A field** in it shows its list over it. That holds as long as no element around the field has a
+  `transform`, a `filter` or a `contain`: the list is placed in the window and would go elsewhere. The motion
+  of a part leaves none behind, and `styles/layers.test.ts` holds that.
+
+### A drawer
+
+```tsx
+<Page
+  drawer={
+    open && (
+      <Drawer key={open.id} title={name} words={group} figure={available.text} tone="bad"
+        beside={open.beside} onClose={close}>…</Drawer>
+    )
+  }
+>
+```
+
+- It takes the `key` of what is open. The place around it stays, so another one in it does not move.
+- `words` and `figure` are under the title, which is read whole. `tone` gives the figure its ground.
+- It is 380 px wide (`--drawer`) and is in `main`, whose container is the page beside it. So the page has its
+  widths by what is left. From a window of 1260 px it is beside the page, which then has 640 px or more. Below
+  that it lies over the page, with a line and a shadow. The notice stays in the middle of what is left, and
+  over the foot of a drawer that lies over the page.
+- **The arrows walk the list and the drawer follows.** While it is open, give the list an `onWalk` that opens
+  the row with `beside`, which leaves the focus in the list. A click and Enter open it without, and the focus
+  goes in, also when the drawer has that row already:
+
+  ```tsx
+  const [open, setOpen] = useState<{ id: number; beside: boolean }>();
+  <VirtualList onWalk={open && (({ id }) => setOpen({ id, beside: true }))} … />
+  <Row onOpen={() => setOpen({ id, beside: false })} … />
+  ```
+
+  Where `open` is in the address, `beside` is a state of the screen, and following replaces the entry, or Back
+  goes through every row. Nothing in a drawer that follows has `autoFocus`.
+
+### A modal
+
+```tsx
+<Modal title="New goal" width={520} onClose={close} onSubmit={save}
+  foot={<><Button onClick={close}>Cancel</Button><Button look="main" type="submit">Add</Button></>}>
+  …
+</Modal>
+```
+
+- `width` is 380 for one field or a question, 520 for a form, which it is without one, and 660 for fields
+  beside each other. In a narrower window it is as wide as there is room.
+- It is `Dialog` with a title and a foot. The browser's own dialog keeps the page behind from use, and
+  `Dialog` keeps Tab inside. A click beside it does nothing, as what was typed would be gone.
+- Draw it from anywhere: it goes to the end of the document. Its top stays where it is when a line comes.
+- **The notice is behind it** and cannot be used or heard from there. So a form in a modal tells a refusal
+  itself: `run(name, input, { quiet: true })` leaves it out of the notice, and the problem goes in `Says` or is
+  the `error` of its field. What was done is still in the notice, which is there once the modal is closed.
+
+### A popover
+
+```tsx
+<Popover title={`Assign to ${name}`} anchor={openRow} onClose={close} onSubmit={save}
+  foot={<><Button onClick={close}>Cancel</Button><Button look="main" type="submit">Assign</Button></>}>
+  <AmountField look="line" label="Amount to assign" … autoFocus />
+</Popover>
+```
+
+- `anchor` is a function that finds the row or the button. It is asked each time the popover is placed, since a
+  row can be drawn anew. `openRow` is the open row of the list. For a button, `() => button.current`.
+- It is under its anchor, above it when only there is room, and always in the window. It follows when the
+  list scrolls.
+- A press outside closes it and does what it was for. A press on the button that opened it only closes it. It
+  closes too when the focus goes elsewhere. Tab past its last button goes on from what opened it.
+- The title says what the amount is for, so the field has the look `line`, whose label only a screen reader
+  is told.
+- Draw it from anywhere: it goes to the end of the document, or of the dialog that its anchor is in. One in a
+  modal is drawn by what is in that modal, or its Esc would close the modal.
+
+### What lies over what
+
+| Over | What | `z-index` |
+|---|---|---|
+| | what is in the page | 1, 2 |
+| the page | a drawer | 3 |
+| a drawer | a popover, the whole sidebar in a narrow window | 4 |
+| a popover | the notice | 5 |
+| the notice | the options of a field in the page, the words of an icon in the strip | 6 |
+| everything | a modal and Search, as the browser's dialog | none |
+
+The options of a field in a drawer, a modal or a popover are over that part, and as high as it over the rest.
+
 ## Keys
 
 `frame/keys.ts` has every key in one table. `useKeys({ assign: …, close: … })` answers to them while a
-component is on the screen, and the newest one that answers is the one used: the band, then the
-screen, then the frame. While a person types in a field only Esc, Enter and the Ctrl keys answer. A
-key that a part has used, and every key under an open dialog, goes no further.
+component is on the screen. What lies over the rest is asked first: a popover, then a modal, a drawer, the
+screen, the frame. Of two at the same level the newest is asked first. So Esc closes one thing at a time,
+also when a drawer is drawn anew under a popover.
+
+- What is in a part answers at the level of that part, by a context. Nothing has to be said for it.
+- A part that opens calls `useLevel("drawer")`, or `"popover"` or `"dialog"`, gives the level to its own
+  `useKeys`, and to what is in it with `LevelContext`. `Drawer`, `Popover` and `Dialog` do.
+- While a dialog is open, only what is in it answers. Its Esc comes from the browser.
+- The band is at the level of the screen, and one of the frame at that of a drawer.
+
+While a person types in a field only Esc, Enter and the Ctrl keys answer. A key that a part has used goes no
+further.
 
 ## Comparing with the mocks
 
@@ -515,7 +637,8 @@ that compares it with the bank. The operations say the difference and what to do
 - `*.timing.test.tsx`: a keystroke in a select list, in a list of 30 000 lines, in the search of
   History, in the transaction form and in a form with a preview takes less than 16 ms. So does a step
   of the scroll of 30 000 transactions, and showing a write on a budget of five years, on Budget too.
-  Going to another screen and opening the band take less than 100 ms on the same budget. Of 2 000 conflicts
+  Going to another screen and opening the band take less than 100 ms on the same budget, and so does opening
+  a drawer, a modal and a popover in the gallery, on the sample. Of 2 000 conflicts
   only the lines in view are drawn, and one opens in less than 50 ms. A read of
   the page takes less than 5 ms. They run one at a time, with the loose bound unless
   `KANZ_REQUIRE_TIME_BUDGETS=1`.
@@ -523,4 +646,6 @@ that compares it with the bank. The operations say the difference and what to do
   no address outside, and it brings its seven font files.
 - `styles/tokens.test.ts` and `styles/look.test.ts`: the tokens are the same in their four files, what is written on
   each ground has a contrast of 4.5 to 1, a placeholder too, and the stylesheets keep to the look.
+- `styles/layers.test.ts`: what lies over what, the width of a drawer and of the page beside it, and that a
+  part leaves nothing of its motion.
 - `styles/scale.test.ts`: every size of type and every radius is on the scale of the tokens.

@@ -1,7 +1,7 @@
 .dialog {
   position: fixed;
   top: 92px;
-  width: 600px;
+  width: var(--dialog, 600px);
   max-width: calc(100vw - 40px);
   max-height: calc(100vh - 120px);
   margin: 0 auto;
@@ -14,6 +14,9 @@
 }
 .dialog::backdrop {
   background: color-mix(in srgb, var(--ink) 22%, transparent);
+}
+.dialog:focus-visible {
+  outline: 0;
 }
 .dialog-inside {
   padding: 6px;

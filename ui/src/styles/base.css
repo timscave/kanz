@@ -1,5 +1,6 @@
 :root {
   --sidebar: 240px;
+  --drawer: 380px;
 }
 /* Below it the sidebar is a strip of icons, so that the page beside the whole one has 840 px. */
 @media (max-width: 1079px) {

@@ -85,7 +85,7 @@ test("Down goes from the page into its list", async () => {
   await open("/gallery/budget");
   await title("December 2026");
   act(() => void fireEvent.keyDown(document.body, { key: "ArrowDown" }));
-  expect(document.activeElement?.getAttribute("data-row")).toBe("");
+  expect(document.activeElement?.getAttribute("data-row")).toBe("Rent");
 });
 
 test("a notice shows what was done, with Undo", async () => {

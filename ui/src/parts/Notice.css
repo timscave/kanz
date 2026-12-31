@@ -1,14 +1,14 @@
-/* In the middle of the page, which starts after the sidebar. */
+/* In the middle of the page, which starts after the sidebar and ends at a drawer beside it. */
 .notice {
   position: fixed;
-  left: calc(var(--sidebar) + (100vw - var(--sidebar)) / 2);
+  left: calc(var(--sidebar) + (100vw - var(--sidebar) - var(--page-end, 0px)) / 2);
   transform: translateX(-50%);
   bottom: 18px;
   z-index: 5;
   display: flex;
   align-items: center;
   gap: 14px;
-  max-width: calc(100vw - var(--sidebar) - 40px);
+  max-width: calc(100vw - var(--sidebar) - var(--page-end, 0px) - 40px);
   padding: 8px 10px 8px 14px;
   border-radius: var(--radius-control);
   background: var(--ink);
@@ -17,10 +17,11 @@
   white-space: nowrap;
   box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 22%, transparent);
 }
-/* Over the band when one is open, so that it never covers a form. */
+/* Over the band when one is open, and over the foot of a drawer that lies over the page, so that it never
+   covers the buttons of a form. */
 @supports (bottom: anchor(top)) {
   .notice {
-    bottom: calc(anchor(--band top, 0px) + 18px);
+    bottom: calc(max(anchor(--band top, 0px), anchor(--drawer-foot top, 0px)) + 18px);
   }
 }
 .notice > span {
@@ -30,7 +31,7 @@
 /* What to do next has to be read whole. */
 .notice.refused {
   width: max-content;
-  max-width: min(620px, calc(100vw - var(--sidebar) - 40px));
+  max-width: min(620px, calc(100vw - var(--sidebar) - var(--page-end, 0px) - 40px));
   white-space: normal;
 }
 .notice .icon {

@@ -17,7 +17,8 @@ import { accounts, categories, dayText, type MockTransaction, transactions } fro
 import "../../screens/transaction/transaction.css";
 import "./scenes.css";
 
-const COLUMNS = "64px minmax(0, 1fr) 236px 136px 92px";
+/** In `transaction.css`, by the width of the page. */
+const COLUMNS = "var(--transaction-columns)";
 const ALL = "All accounts";
 const MONTHS = ["December", "November"].map((name) => ({ id: name, name }));
 
@@ -65,6 +66,15 @@ interface SpendingSceneProps {
   readonly notice?: boolean;
   readonly items?: readonly MockTransaction[];
   readonly band?: (onClose: () => void) => ReactNode;
+  /** Draws the transaction that is open as a `Drawer`. */
+  readonly drawer?: (open: OpenTransaction) => ReactNode;
+}
+
+export interface OpenTransaction {
+  readonly one: MockTransaction;
+  /** The arrows opened it, and go on in the list. */
+  readonly beside: boolean;
+  readonly onClose: () => void;
 }
 
 /** The sample's transactions over and over, as many as five years have. */
@@ -74,16 +84,23 @@ export const MANY: readonly MockTransaction[] = Array.from({ length: 30_000 }, (
 }));
 
 /** The Spending mocks, made of the parts. */
-export function SpendingScene({ notice, band, items = transactions }: SpendingSceneProps) {
+export function SpendingScene(props: SpendingSceneProps) {
+  const { notice, band, drawer, items = transactions } = props;
   const [show, setShow] = useState<"all" | "none">("all");
   const [text, setText] = useState("");
   const [account, setAccount] = useState(ALL);
   const [month, setMonth] = useState("December");
   const [told, setTold] = useState(notice);
   const [open, setOpen] = useState(true);
-  const [selected, setSelected] = useState<number>();
+  const [selected, setSelected] = useState(drawer && items[2]?.id);
+  const [beside, setBeside] = useState(false);
+  const one = items.find(({ id }) => id === selected);
+  const close = () => setSelected(undefined);
   return (
-    <Page band={open && band?.(() => setOpen(false))}>
+    <Page
+      band={open && band?.(() => setOpen(false))}
+      drawer={one && drawer?.({ one, beside, onClose: close })}
+    >
       <PageHeader
         title="Spending"
         figures={[{ value: "48\u202f070.00", words: "in the budget accounts" }]}
@@ -122,30 +139,43 @@ export function SpendingScene({ notice, band, items = transactions }: SpendingSc
           onChange={setShow}
         />
       </Bar>
-      <VirtualList
-        label="Transactions"
-        items={items}
-        keyOf={(one) => one.id}
-        selected={selected}
-        startsGroup={startsMonth}
-        heading={() => (
-          <ColumnHeading
-            name="December"
-            words="23 transactions"
-            columns={COLUMNS}
-            span={3}
-            heads={[{ name: "Account" }, { name: "Amount", end: true }]}
-          />
-        )}
-        row={(one, index) => (
-          <TransactionRow
-            one={one}
-            before={items[index - 1]}
-            selected={one.id === selected}
-            onOpen={() => setSelected(one.id)}
-          />
-        )}
-      />
+      <div className="transactions">
+        <VirtualList
+          label="Transactions"
+          items={items}
+          keyOf={(one) => one.id}
+          selected={selected}
+          startsGroup={startsMonth}
+          heading={() => (
+            <ColumnHeading
+              name="December"
+              words="23 transactions"
+              columns={COLUMNS}
+              span={3}
+              heads={[{ name: "Account" }, { name: "Amount", end: true }]}
+            />
+          )}
+          row={(one, index) => (
+            <TransactionRow
+              one={one}
+              before={items[index - 1]}
+              selected={one.id === selected}
+              onOpen={() => {
+                setSelected(one.id);
+                setBeside(false);
+              }}
+            />
+          )}
+          onWalk={
+            drawer &&
+            one &&
+            ((next) => {
+              setSelected(next.id);
+              setBeside(true);
+            })
+          }
+        />
+      </div>
       {told && (
         <Notice
           did={"Added \u2212120.00 for Marché central in Groceries"}
@@ -160,13 +190,17 @@ export function SpendingScene({ notice, band, items = transactions }: SpendingSc
 
 const startsMonth = (_: MockTransaction, before: MockTransaction | undefined) => !before;
 
-const TITLES = ["Café du coin", "Café de la gare", "Cafétéria", "Marché central", "Taxi"].map(
-  (name) => ({
-    id: name,
-    name,
-    words: name.startsWith("Caf") ? "usually Eating out" : undefined,
-  }),
-);
+export const TITLES = [
+  "Café du coin",
+  "Café de la gare",
+  "Cafétéria",
+  "Marché central",
+  "Taxi",
+].map((name) => ({
+  id: name,
+  name,
+  words: name.startsWith("Caf") ? "usually Eating out" : undefined,
+}));
 
 export function TransactionForm({ onClose }: { readonly onClose: () => void }) {
   const [kind, setKind] = useState<"spending" | "income" | "transfer">("spending");

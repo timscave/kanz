@@ -11,6 +11,11 @@ interface ListProps {
   /** Its name for a screen reader. */
   readonly label: string;
   readonly className?: string;
+  /**
+   * An arrow went to another row, whose `id` this is. Give it while something is open beside the list, to
+   * open that row there too.
+   */
+  readonly onWalk?: (id: string) => void;
   /** Rows, with headings or columns between them as wanted. */
   readonly children: ReactNode;
 }
@@ -19,7 +24,7 @@ interface ListProps {
  * Rows that are walked with Up, Down, Home and End, in the order of the document. Enter opens one.
  * For a list too long to draw whole, `VirtualList`.
  */
-export function List({ label, className, children }: ListProps) {
+export function List({ label, className, onWalk, children }: ListProps) {
   const list = useRef<HTMLElement>(null);
   const last = useRef<HTMLElement>(null);
 
@@ -50,7 +55,9 @@ export function List({ label, className, children }: ListProps) {
     const to = moveBy(event.key, at, rows.length);
     if (to === undefined) return;
     event.preventDefault();
-    rows[to]?.focus();
+    const row = rows[to];
+    row?.focus();
+    if (to !== at && row?.dataset.row) onWalk?.(row.dataset.row);
   };
 
   return (

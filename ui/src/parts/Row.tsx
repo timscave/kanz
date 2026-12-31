@@ -6,6 +6,8 @@ import { hue } from "./types";
 import "./Row.css";
 
 interface RowProps {
+  /** What `onWalk` of its `List` is told. */
+  readonly id?: string | number;
   /** The widths of the columns, as `grid-template-columns` takes them. */
   readonly columns?: string;
   /** Between the columns, in pixels. */
@@ -34,13 +36,13 @@ interface RowProps {
  */
 export function Row(props: RowProps) {
   const { columns, gap, colour, selected, same, onOpen, to, holds, label } = props;
-  const { expanded, children } = props;
+  const { id: named, expanded, children } = props;
   const id = useId();
   const row = useRef<HTMLDivElement>(null);
   const opens = onOpen !== undefined || to !== undefined;
   const button = {
     className: "row-button",
-    "data-row": "",
+    "data-row": named ?? "",
     "aria-label": label,
     "aria-labelledby": label === undefined ? id : undefined,
     "aria-current": selected ? ("true" as const) : undefined,

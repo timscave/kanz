@@ -4,3 +4,8 @@
   gap: 0 44px;
   align-items: start;
 }
+@container page (max-width: 840px) {
+  .two-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

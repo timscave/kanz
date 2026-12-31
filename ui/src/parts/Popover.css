@@ -1,0 +1,36 @@
+/* `Popover.tsx` places it. */
+.popover {
+  --comes-from: translateY(-4px);
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 4;
+  width: 320px;
+  max-width: calc(100vw - 16px);
+  border: 1px solid var(--ink);
+  border-radius: var(--radius-panel);
+  background: var(--bg);
+  color: var(--ink);
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--ink) 16%, transparent);
+  animation: panel-opens var(--motion-open) ease-out;
+}
+.popover:focus-visible {
+  outline: 0;
+}
+.popover-inside {
+  container: page / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100vh - 18px);
+  padding: 12px 14px 14px;
+}
+.popover .panel-body {
+  gap: 9px;
+}
+/* The one field is as wide as what it is in. */
+.popover .alone,
+.popover .field.look-line {
+  width: 100%;
+  max-width: none;
+}

@@ -48,7 +48,16 @@ function CategoryTrack({ category }: { readonly category: MockCategory }) {
 
 const tone = (milli: number) => (milli < 0 ? "bad" : milli === 0 ? "zero" : undefined);
 
+export interface OpenCategory {
+  readonly category: MockCategory;
+  /** The arrows opened it, and go on in the list. */
+  readonly beside: boolean;
+  readonly onClose: () => void;
+}
+
 interface BudgetSceneProps {
+  /** Draws the category that is open as a `Drawer`, in place of the band. */
+  readonly drawer?: (open: OpenCategory) => ReactNode;
   /** The category that is open at the start. */
   readonly open?: string;
   readonly folded?: readonly string[];
@@ -58,12 +67,18 @@ interface BudgetSceneProps {
 }
 
 /** The Budget mocks, made of the parts. */
-export function BudgetScene({ open, folded = [], split = 8, over }: BudgetSceneProps) {
+export function BudgetScene({ open, folded = [], split = 8, ...props }: BudgetSceneProps) {
+  const { drawer, over } = props;
   const [show, setShow] = useState<Show>("all");
   const [look, setLook] = useState<"bars" | "figures">("bars");
   const [selected, setSelected] = useState(open);
+  const [beside, setBeside] = useState(false);
   const [closed, setClosed] = useState(folded);
   const category = categories.find(({ name }) => name === selected);
+  const openIt = (name: string, whileWalking: boolean) => {
+    setSelected(name);
+    setBeside(whileWalking);
+  };
 
   const column = (part: typeof groups) => (
     <div>
@@ -89,9 +104,10 @@ export function BudgetScene({ open, folded = [], split = 8, over }: BudgetSceneP
               rows.map((one) => (
                 <Row
                   key={one.name}
+                  id={one.name}
                   colour={one.colour}
                   selected={one.name === selected}
-                  onOpen={() => setSelected(one.name)}
+                  onOpen={() => openIt(one.name, false)}
                 >
                   <RowName>{one.name}</RowName>
                   <CategoryTrack category={one} />
@@ -104,16 +120,13 @@ export function BudgetScene({ open, folded = [], split = 8, over }: BudgetSceneP
     </div>
   );
 
+  const close = () => setSelected(undefined);
   return (
     <Page
+      drawer={category && drawer?.({ category, beside, onClose: close })}
       band={
-        category && (
-          <CategoryBand
-            key={category.name}
-            category={category}
-            onClose={() => setSelected(undefined)}
-          />
-        )
+        category &&
+        !drawer && <CategoryBand key={category.name} category={category} onClose={close} />
       }
     >
       <PageHeader
@@ -147,7 +160,11 @@ export function BudgetScene({ open, folded = [], split = 8, over }: BudgetSceneP
       >
         <Filters label="Show" options={FILTERS} value={show} onChange={setShow} />
       </Bar>
-      <List label="Categories" className="two-columns">
+      <List
+        label="Categories"
+        className="two-columns"
+        onWalk={drawer && category && ((name) => openIt(name, true))}
+      >
         {column(groups.slice(0, split))}
         {column(groups.slice(split))}
       </List>
@@ -156,7 +173,7 @@ export function BudgetScene({ open, folded = [], split = 8, over }: BudgetSceneP
   );
 }
 
-const COVER = ["Emergency fund", "Vacation", "Car insurance"];
+export const COVER = ["Emergency fund", "Vacation", "Car insurance"];
 
 function CategoryBand({
   category,

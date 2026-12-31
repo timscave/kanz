@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
 
 /** Every key of the app. A screen answers to the ones it needs with `useKeys`. */
 export const KEYS = [
@@ -15,8 +15,8 @@ export const KEYS = [
   { id: "goConflicts", keys: "G C", does: "Go to Conflicts" },
   { id: "up", keys: "Up", does: "Move up in a list" },
   { id: "down", keys: "Down", does: "Move down in a list" },
-  { id: "open", keys: "Enter", does: "Open in the band, or commit a form" },
-  { id: "close", keys: "Esc", does: "Close the band" },
+  { id: "open", keys: "Enter", does: "Open what is chosen, or commit a form" },
+  { id: "close", keys: "Esc", does: "Close what is open" },
   { id: "assign", keys: "A", does: "Assign to the selected category" },
   { id: "move", keys: "M", does: "Move money to or from the selected category" },
   { id: "previousMonth", keys: "Left", does: "Previous month on Budget" },
@@ -58,23 +58,41 @@ const isField = (target: EventTarget | null): boolean =>
 const isPressed = (target: EventTarget | null): boolean =>
   target instanceof HTMLElement && target.closest("button, a[href], summary") !== null;
 
-type Answers = { readonly current: KeyAnswers };
+/**
+ * What lies over what: the screen, a drawer, then a popover. What is in a dialog, such as a modal, is over
+ * all that is outside of it, and starts again there.
+ */
+const OVER = { drawer: 1, popover: 2 } as const;
+const DIALOG = 3;
+
+/** How far over the screen something lies. `Drawer`, `Dialog` and `Popover` give it to what is in them. */
+export const LevelContext = createContext(0);
+
+/** The level of a drawer, a popover or a dialog that is drawn here. */
+export function useLevel(kind: keyof typeof OVER | "dialog"): number {
+  const around = useContext(LevelContext);
+  const dialogs = around - (around % DIALOG);
+  return dialogs + (kind === "dialog" ? DIALOG : OVER[kind]);
+}
+
+type Answers = { readonly level: number; readonly latest: { readonly current: KeyAnswers } };
+/** The one that is asked first is at the end. */
 const answering: Answers[] = [];
 let started: { readonly key: string; readonly at: number } | undefined;
 
-/** The one asked last answers, so an open band comes before the screen, and a screen before the frame. */
+/**
+ * What lies over the rest answers first, and of two at one level the newest: a popover, a modal, a drawer,
+ * the screen, the frame. While a dialog is open, only what is in it answers.
+ */
 function answer(id: KeyId): (() => unknown) | undefined {
-  for (let at = answering.length - 1; at >= 0; at -= 1) {
-    const found = answering[at]?.current[id];
-    if (found) return found;
-  }
-  return undefined;
+  const least = document.querySelectorAll("dialog[open]").length * DIALOG;
+  return answering.findLast(({ level, latest }) => level >= least && latest.current[id])?.latest
+    .current[id];
 }
 
 function onKeyDown(event: KeyboardEvent) {
-  // What has the focus was asked first, and an open dialog is over all of this.
+  // What has the focus was asked first.
   if (event.defaultPrevented || event.isComposing) return;
-  if (document.querySelector("dialog[open]")) return;
   const key = written(event);
   if (key === undefined || ["Control", "Shift"].includes(event.key)) return;
   if (event.repeat && !MOVES.includes(key)) return;
@@ -93,18 +111,25 @@ function onKeyDown(event: KeyboardEvent) {
   if (run && run() !== false) event.preventDefault();
 }
 
-/** Answers to keys while the component is on the screen. The newest answer to a key is the one used. */
-export function useKeys(answers: KeyAnswers) {
+/**
+ * Answers to keys while the component is on the screen, at the level of what it is in. A part that opens
+ * gives its own `level`.
+ */
+export function useKeys(answers: KeyAnswers, level?: number) {
+  const around = useContext(LevelContext);
+  const at = level ?? around;
   const latest = useRef(answers);
   useEffect(() => {
     latest.current = answers;
   });
   useEffect(() => {
+    const own: Answers = { level: at, latest };
     if (answering.length === 0) window.addEventListener("keydown", onKeyDown);
-    answering.push(latest);
+    answering.push(own);
+    answering.sort((one, other) => one.level - other.level);
     return () => {
-      answering.splice(answering.indexOf(latest), 1);
+      answering.splice(answering.indexOf(own), 1);
       if (answering.length === 0) window.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [at]);
 }

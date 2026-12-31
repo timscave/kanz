@@ -33,6 +33,11 @@ interface VirtualListProps<Item> {
   readonly under?: (item: Item) => number;
   /** The item to have in view, such as the one open in the band. */
   readonly selected?: string | number;
+  /**
+   * A key went to another line. Give it while something is open beside the list, to open that line there
+   * too.
+   */
+  readonly onWalk?: (item: Item) => void;
   /** Called when the last lines come into view, for a list that has more. */
   readonly onEnd?: () => void;
 }
@@ -77,7 +82,8 @@ const scrollerOf = (element: Element): Element => {
  * Home and End walk it, and Enter opens a line.
  */
 export function VirtualList<Item>(props: VirtualListProps<Item>) {
-  const { label, items, keyOf, row, startsGroup, heading, under, selected, onEnd } = props;
+  const { label, items, keyOf, row, startsGroup, heading, under, selected } = props;
+  const { onWalk, onEnd } = props;
   const list = useRef<HTMLUListElement>(null);
   const [view, setView] = useState({ top: 0, height: FIRST_HEIGHT });
   /** The line in the tab order. It is always drawn, so scrolling away never loses the focus. */
@@ -207,6 +213,8 @@ export function VirtualList<Item>(props: VirtualListProps<Item>) {
     event.preventDefault();
     setStop(to);
     setMoved((count) => count + 1);
+    const item = items[to];
+    if (to !== from && item !== undefined) onWalk?.(item);
   };
 
   const onFocus = (event: FocusEvent) => {

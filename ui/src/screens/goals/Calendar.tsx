@@ -1,4 +1,5 @@
 import { type RefObject, useRef } from "react";
+import { Chip } from "../../parts/Chip";
 import { classes } from "../../parts/classes";
 import { ColumnHeading } from "../../parts/GroupHeading";
 import { List } from "../../parts/List";
@@ -14,6 +15,8 @@ const WIDTH = 572;
 const MONTH = 27;
 /** The width of a letter of the words beside a dot, a little more than the most have. */
 const LETTER = 6.6;
+/** What the ground of a chip has beside its words. */
+const CHIP = 12;
 
 interface CalendarProps {
   readonly months: readonly CalendarMonth[];
@@ -234,7 +237,7 @@ function TimeLine(props: TimeLineProps) {
   const isFar = at === months.length || (due ?? "") > (months.at(-1)?.month ?? "");
   const said = (
     <>
-      {need && <span className="need">{need}</span>}
+      {need && <Chip tone="need">{need}</Chip>}
       {need && words && " "}
       {words}
     </>
@@ -250,7 +253,7 @@ function TimeLine(props: TimeLineProps) {
     );
   }
   const place = ((at + 0.5) / months.length) * 100;
-  const length = `${need ?? ""}${words ?? ""}`.length * LETTER;
+  const length = `${need ?? ""}${words ?? ""}`.length * LETTER + (need ? CHIP : 0);
   const after = width * (1 - place / 100) - 10;
   const isAfter = length <= after || place < 50;
   return (

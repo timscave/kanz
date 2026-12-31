@@ -137,12 +137,10 @@ function NewApp({ onClose }: { readonly onClose: () => void }) {
           <Lead>Its token, shown this once</Lead>
           <code className="token">{made.token}</code>
           <Actions>
-            <Button look="dark" autoFocus onClick={() => copy(made.token)}>
+            <Button look="main" autoFocus onClick={() => copy(made.token)}>
               {copied ? "Copied" : "Copy"}
             </Button>
-            <Button look="quiet" onClick={onClose}>
-              Done
-            </Button>
+            <Button onClick={onClose}>Done</Button>
           </Actions>
         </div>
       ) : (
@@ -155,7 +153,7 @@ function NewApp({ onClose }: { readonly onClose: () => void }) {
             autoFocus
           />
           <Actions>
-            <Button type="submit" look="dark" disabled={name.trim() === ""}>
+            <Button type="submit" look="main" disabled={name.trim() === ""} why="Type a name">
               Connect
             </Button>
           </Actions>

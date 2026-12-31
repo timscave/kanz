@@ -244,7 +244,7 @@ test("a suggestion covers what is overspent, and can be undone", async () => {
 test("one target is funded from the band, and can be undone", async () => {
   const { user } = await open();
   await user.click(row("Family loan"));
-  await user.click(button("Fund this month, 643.00"));
+  await user.click(button("Fund this month 643.00"));
   await rowWith("Family loan", "2 143.00");
   await user.keyboard(undo);
   await rowWith("Family loan", "1 500.00");
@@ -252,7 +252,7 @@ test("one target is funded from the band, and can be undone", async () => {
 
 test("Fund targets and Cover overspending act on the month, and can be undone", async () => {
   const { user } = await open();
-  await user.click(button(/^Fund targets, 1.041\.00$/));
+  await user.click(button(/^Fund targets 1.041\.00$/));
   await readyToAssign("209.00");
   expect(button("Fund targets").disabled).toBe(true);
   await user.keyboard(undo);

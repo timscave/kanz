@@ -71,10 +71,12 @@ function GoalsPage({ goals: all }: { readonly goals: GoalsAnswer }) {
         actions={
           <>
             <Button
+              figure={toFund.length === 0 ? undefined : all.more_needed.text}
               disabled={toFund.length === 0}
+              why="Nothing to fund"
               onClick={() => run("fund_targets", { categories: toFund })}
             >
-              {toFund.length > 0 ? `Fund targets, ${all.more_needed.text}` : "Fund targets"}
+              Fund targets
             </Button>
             <Button icon="plus" onClick={() => go({ open: NEW })}>
               New goal

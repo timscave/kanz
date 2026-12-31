@@ -32,13 +32,6 @@
 .first-run .actions {
   margin-top: 26px;
 }
-.first-run .actions .button {
-  height: 38px;
-  font-size: var(--size-text);
-}
-.first-run .actions .button:not(.quiet) {
-  padding: 0 18px;
-}
 /* What the form of Settings says, in the size of this page. */
 .first-run .how-to-get-it {
   display: grid;

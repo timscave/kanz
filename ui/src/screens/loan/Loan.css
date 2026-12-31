@@ -100,10 +100,6 @@
   height: 44px;
   padding: 0;
 }
-.loan-two .group-action .button {
-  font-size: var(--size-text);
-  padding: 3px 10px;
-}
 .loan-term {
   position: relative;
   display: grid;
@@ -142,9 +138,10 @@
   position: absolute;
   inset: 0 -8px;
   border-radius: var(--radius-control);
+  transition: background-color var(--motion-press);
 }
 .loan-term > button:hover {
-  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  background: var(--hover);
 }
 .loan-term > button:focus-visible {
   outline-offset: -2px;
@@ -168,7 +165,6 @@
 }
 .loan-result .button {
   flex: none;
-  font-size: var(--size-text);
 }
 .loan-pay {
   display: grid;

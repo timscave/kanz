@@ -222,11 +222,12 @@ function Month({ view, address }: MonthProps) {
               <>
                 <Segmented label="Look" options={LOOKS} value={look} onChange={setLook} />
                 <Button
+                  figure={to_fund.milli === 0 ? undefined : to_fund.text}
                   disabled={to_fund.milli === 0}
                   title={wouldDo(funding)}
                   onClick={() => run("fund_targets", { month })}
                 >
-                  {to_fund.milli === 0 ? "Fund targets" : `Fund targets, ${to_fund.text}`}
+                  Fund targets
                 </Button>
                 <Button
                   disabled={overspent.milli === 0}

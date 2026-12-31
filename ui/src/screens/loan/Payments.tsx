@@ -194,12 +194,15 @@ function PaymentForm({ view, usual, onClose }: PaymentFormProps) {
         <Says text={notes[0]} problem={preview.problem} />
       )}
       <Actions>
-        <Button look="dark" type="submit" disabled={!preview.result}>
+        <Button
+          look="main"
+          type="submit"
+          disabled={!preview.result}
+          why={amount.trim() === "" ? "Type an amount" : undefined}
+        >
           Record
         </Button>
-        <Button look="quiet" onClick={onClose}>
-          Cancel
-        </Button>
+        <Button onClick={onClose}>Cancel</Button>
       </Actions>
     </form>
   );

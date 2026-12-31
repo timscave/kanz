@@ -57,12 +57,10 @@ function FormLine({ onSave, onCancel, commit, children }: LineProps & { commit: 
     <form className="budget-form" onSubmit={submit}>
       <Actions>
         {children}
-        <Button look="dark" type="submit">
+        <Button look="main" type="submit">
           {commit}
         </Button>
-        <Button look="quiet" onClick={onCancel}>
-          Cancel
-        </Button>
+        <Button onClick={onCancel}>Cancel</Button>
       </Actions>
     </form>
   );
@@ -218,7 +216,7 @@ export function MoveForm({ category, month, lacks, onClose }: MoveFormProps) {
       )}
       {hasMoney && (
         <Actions>
-          <Button look="quiet" icon="swap" onClick={() => setTo(!isTo)}>
+          <Button look="minor" icon="swap" onClick={() => setTo(!isTo)}>
             Move money {isTo ? "from" : "to"} it instead
           </Button>
         </Actions>

@@ -58,7 +58,7 @@
 .setting-more > [data-room] {
   visibility: hidden;
 }
-.apart .button.dark,
+.apart .button.main,
 .apart .button:only-child {
   margin-left: auto;
 }

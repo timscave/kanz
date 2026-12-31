@@ -49,6 +49,11 @@
   color: var(--needs);
   font-weight: 500;
 }
+button.transaction-category > span {
+  text-decoration: underline;
+  text-decoration-color: var(--off);
+  text-underline-offset: 3px;
+}
 button.transaction-category:hover {
   color: var(--ink);
 }
@@ -105,8 +110,9 @@ button.transaction-category:hover .icon {
   border-radius: var(--radius-control);
   background: var(--side);
 }
-.transaction-choose[aria-checked="true"] + .row > .row-button:focus-visible {
+.transaction-choose[aria-checked="true"] + .row.opens:not(.selected) > .row-button {
   inset: 0;
+  background: none;
 }
 .transaction-choose i {
   display: grid;

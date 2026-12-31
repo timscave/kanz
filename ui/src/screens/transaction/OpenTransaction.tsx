@@ -82,7 +82,7 @@ function DeletedTransaction({ one, deleted, onClose }: DeletedTransactionProps) 
       </div>
       <div>
         <Actions>
-          <Button look="dark" onClick={restore}>
+          <Button look="main" onClick={restore}>
             Restore
           </Button>
         </Actions>

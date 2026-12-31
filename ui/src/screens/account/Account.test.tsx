@@ -52,7 +52,7 @@ test("a balance that differs says by how much and offers an adjustment", async (
   await press(user, screen.getByRole("button", { name: "Check again" }));
   expect(balance().value).toBe("1920");
   await user.type(balance(), "{Enter}");
-  await press(user, await screen.findByRole("button", { name: "Add an adjustment, 170.00" }));
+  await press(user, await screen.findByRole("button", { name: "Add an adjustment 170.00" }));
   const did = "Reconciled Cash at 1\u202f920.00";
   await said(did);
   expect(header()).toContain("1\u202f920.00 balance");

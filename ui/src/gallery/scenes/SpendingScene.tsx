@@ -234,13 +234,13 @@ export function TransactionForm({ onClose }: { readonly onClose: () => void }) {
       </div>
       <div>
         <Actions>
-          <Button look="dark">Add</Button>
-          <Button look="quiet" onClick={onClose}>
-            Cancel
-          </Button>
+          <Button look="main">Add</Button>
+          <Button onClick={onClose}>Cancel</Button>
         </Actions>
         <Actions>
-          <Button look="quiet">Split over categories</Button>
+          <Button look="minor" icon="split">
+            Split over categories
+          </Button>
         </Actions>
       </div>
     </Band>
@@ -272,12 +272,10 @@ export function ReconcileForm({ onClose }: { readonly onClose: () => void }) {
             onChange={setBalance}
             autoFocus
           />
-          <Button look="dark" type="submit">
+          <Button look="main" type="submit">
             Check
           </Button>
-          <Button look="quiet" onClick={onClose}>
-            Cancel
-          </Button>
+          <Button onClick={onClose}>Cancel</Button>
         </Actions>
       </form>
     </Band>

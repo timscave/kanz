@@ -135,11 +135,7 @@ function Replace({ choice, waits, folder, onReplace, onKeep }: ReplaceProps) {
               {isLost ? "Keep what waits" : "Keep this one"}
             </Button>
           )}
-          <Button
-            look={waits ? "plain" : "dark"}
-            aria-disabled={waits}
-            onClick={answers(onReplace)}
-          >
+          <Button look="main" aria-disabled={waits} onClick={answers(onReplace)}>
             {waits ? "Connecting" : "Replace the budget here"}
           </Button>
         </Apart>

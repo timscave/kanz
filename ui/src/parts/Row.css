@@ -20,11 +20,13 @@
 .row.same {
   border-top-color: transparent;
 }
+/* `--row-ground` is for what is drawn over the row and has to hide it. */
 .row.selected {
-  background: var(--side);
+  --row-ground: var(--side);
+  background: var(--row-ground);
   margin: 0 -10px;
   padding: 0 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   border-top-color: transparent;
 }
 .row.selected + .row,
@@ -34,13 +36,22 @@ li:has(> .row.selected) + li > .row {
 .row-button {
   position: absolute;
   inset: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
+  transition: background-color var(--motion-press);
+}
+/* Under the pointer it is as wide as a selected one, and paler. The button under the cells has the ground,
+   so nothing moves. */
+.row.opens:not(.selected) > .row-button {
+  inset: 0 -10px;
+}
+.row.opens:not(.selected):hover {
+  --row-ground: var(--hover);
+}
+.row.opens:not(.selected):hover > .row-button {
+  background: var(--row-ground);
 }
 .row-button:focus-visible {
   outline-offset: -2px;
-}
-.row:not(.selected) > .row-button:focus-visible {
-  inset: 0 -10px;
 }
 .row-cells {
   position: relative;
@@ -80,7 +91,7 @@ li:has(> .row.selected) + li > .row {
 }
 .row-figure {
   font-family: var(--cond);
-  font-size: 16.5px;
+  font-size: var(--size-row);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -94,11 +105,9 @@ li:has(> .row.selected) + li > .row {
   font-weight: 400;
   color: var(--slate);
 }
-.row-figure.need {
-  color: var(--needs);
-}
-.row-figure.bad {
-  color: var(--red);
+/* The ground is around the figure, which stays in line with those of the other rows. */
+.row-figure .chip {
+  margin-right: -6px;
 }
 @container page (max-width: 700px) {
   main > * {

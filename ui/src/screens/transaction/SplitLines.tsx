@@ -56,7 +56,7 @@ export function SplitLines({ parts, options, onChange }: SplitLinesProps) {
           </li>
         ))}
       </ul>
-      <Button look="quiet" icon="plus" onClick={add}>
+      <Button look="minor" icon="plus" onClick={add}>
         Add a line
       </Button>
     </div>

@@ -207,7 +207,12 @@ export function NewBand({ group, onClose }: NewBandProps) {
           error={problem?.message}
         />
         <Actions>
-          <Button type="submit" look="dark" disabled={!name.trim() || problem !== undefined}>
+          <Button
+            type="submit"
+            look="main"
+            disabled={!name.trim() || problem !== undefined}
+            why={name.trim() ? undefined : "Type a name"}
+          >
             Add
           </Button>
         </Actions>

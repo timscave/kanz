@@ -77,7 +77,7 @@ test("a goal is funded for this month, and that is undone", async () => {
     "October400.00",
     "September400.00",
   ]);
-  await user.click(button("Fund this month, 200.00"));
+  await user.click(button("Fund this month 200.00"));
   expect(open.getByText("Nothing more is needed this month")).toBeTruthy();
   expect(open.getAllByRole("listitem")[0]?.textContent).toBe("December600.00");
   // Its button is gone, and the focus is still in the band.
@@ -151,6 +151,9 @@ test("a goal that is reached can be removed, and its money stays", async () => {
   expect(says()).toBe("All of it is there already.");
   await user.keyboard("{Enter}");
   expect(rowOf("New laptop").getAttribute("aria-label")).toContain("reached");
+  // Under the other buttons, with a line between.
+  expect(button("Remove the goal").parentElement?.className).toBe("actions apart-from");
+  expect(button("Remove the goal").parentElement?.childElementCount).toBe(1);
   await user.click(button("Remove the goal"));
   expect(screen.queryByRole("button", { name: /^New laptop,/ })).toBeNull();
   expect(store.notice()?.text).toBe("Removed the New laptop goal");
@@ -172,6 +175,7 @@ test("a new goal makes its category in a group", async () => {
   await user.keyboard("3000");
   await choose(user, "Group", "Kids");
   expect(button("Create the goal").hasAttribute("disabled")).toBe(true);
+  expect(says()).toBe("It needs a month.");
   await choose(user, "Due", "jun 2027");
   expect(says()).toBe("429.00 a month from now to Jun 2027.");
   await user.click(button("Create the goal"));
@@ -214,7 +218,7 @@ test("what needs more is shown alone and funded together, the soonest first", as
     "New laptop",
     "Family loan",
   ]);
-  await user.click(button(n("Fund targets, 1 041.00")));
+  await user.click(button(n("Fund targets 1 041.00")));
   expect(screen.getByText("Nothing needs more this month.")).toBeTruthy();
   expect(button("Fund targets").hasAttribute("disabled")).toBe(true);
   await user.click(button("Show all goals"));
@@ -228,7 +232,7 @@ test("with nothing ready to assign, a goal says so and is not funded", async () 
   await list();
   await store.run("assign", { category: "Groceries", add: 1250 });
   await waitFor(() => expect(says()).toMatch(/^There is nothing ready to assign\./));
-  expect(button("Fund this month, 200.00").hasAttribute("disabled")).toBe(true);
+  expect(button("Fund this month 200.00").hasAttribute("disabled")).toBe(true);
 });
 
 test("a new budget has no goals, and is asked for a group first", async () => {

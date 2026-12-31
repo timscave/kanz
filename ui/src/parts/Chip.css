@@ -1,0 +1,14 @@
+/* In the line of what it is in, so that it is as high as its words and breaks where they do. */
+.chip {
+  padding: 1px 6px;
+  border-radius: var(--radius-control);
+  box-decoration-break: clone;
+}
+.chip.bad {
+  background: var(--redfill);
+  color: var(--red);
+}
+.chip.need {
+  background: var(--needsfill);
+  color: var(--needs);
+}

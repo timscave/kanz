@@ -34,8 +34,8 @@
   gap: 6px;
 }
 .header-tools .icon-button {
-  width: 34px;
-  height: 34px;
+  width: var(--control);
+  height: var(--control);
 }
 .header-figures {
   display: flex;
@@ -66,13 +66,12 @@
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-.header-figures .bad,
-.header-figures .bad b {
-  color: var(--red);
+/* Its ground is around the words, which stay where they would be without it. */
+.header-figures .chip {
+  margin: -1px -6px;
 }
-.header-figures .need,
-.header-figures .need b {
-  color: var(--needs);
+.header-figures .chip b {
+  color: inherit;
 }
 .header-figures .ready,
 .header-figures .ready b {
@@ -87,7 +86,7 @@
 @container page (max-width: 700px) {
   .header-tools .button.main {
     justify-content: center;
-    width: 36px;
+    width: var(--control);
     padding: 0;
   }
   .add-words {

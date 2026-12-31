@@ -74,20 +74,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   padding: 0 5px;
-  background: var(--bg);
+  background: var(--row-ground, var(--bg));
+  transition: background-color var(--motion-press);
   font-size: var(--size-caption);
   color: var(--slate);
-}
-.row.selected .goal-words {
-  background: var(--side);
-}
-.goal-words .need {
-  color: var(--needs);
 }
 .goal-words.before {
   padding: 0 8px;
 }
-.goal-words.end .need {
+.goal-words.end .chip {
   margin-right: 4px;
 }
 .goal-words.end {

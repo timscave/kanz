@@ -36,10 +36,6 @@
 .setting .field {
   font-variant-numeric: normal;
 }
-.setting .button {
-  padding: 3px 10px;
-  font-size: var(--size-text);
-}
 .settings-note {
   max-width: 62ch;
   margin-top: 14px;
@@ -63,10 +59,6 @@
 .setup-columns .word-button {
   font-size: var(--size-text);
   color: var(--slate);
-  text-decoration: none;
-}
-.setup-columns .word-button:hover {
-  text-decoration: underline;
 }
 .setup-place {
   position: relative;

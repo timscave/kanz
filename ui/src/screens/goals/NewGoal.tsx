@@ -35,6 +35,14 @@ function usualGroup(groups: readonly GroupView[]): number | undefined {
   return most?.id;
 }
 
+/** "It needs a name, an amount and a month." */
+function listed(parts: readonly (string | false)[]): string | undefined {
+  const all = parts.filter(Boolean);
+  if (all.length === 0) return undefined;
+  const last = all.at(-1);
+  return `It needs ${all.length === 1 ? last : `${all.slice(0, -1).join(", ")} and ${last}`}.`;
+}
+
 export function NewGoal({ onClose }: { readonly onClose: () => void }) {
   const { currency } = useSettings();
   const months = useMonths(MONTHS_AHEAD);
@@ -81,6 +89,12 @@ export function NewGoal({ onClose }: { readonly onClose: () => void }) {
     : undefined;
   const preview = usePreview("set_goal", input);
   const problem = preview.problem ?? (amount.trim() === "" ? undefined : typed.problem);
+
+  const missing = listed([
+    !goal && "a name",
+    amount.trim() === "" && "an amount",
+    by === undefined && "a month",
+  ]);
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
@@ -154,17 +168,15 @@ export function NewGoal({ onClose }: { readonly onClose: () => void }) {
             onChange={(id) => setYearly(id === "yearly")}
           />
         </Actions>
-        <Says text={preview.result?.effect.notes.join(" ")} problem={problem} />
       </form>
       <div className="goal-what">
         <Actions>
-          <Button look="dark" type="submit" form="new-goal" disabled={!preview.result}>
+          <Button look="main" type="submit" form="new-goal" disabled={!preview.result}>
             Create the goal
           </Button>
-          <Button look="quiet" onClick={onClose}>
-            Cancel
-          </Button>
+          <Button onClick={onClose}>Cancel</Button>
         </Actions>
+        <Says text={isWhole ? preview.result?.effect.notes.join(" ") : missing} problem={problem} />
         <Hint>
           {existing ? (
             <>

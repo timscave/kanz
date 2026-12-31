@@ -2,7 +2,9 @@ import { useCallback } from "react";
 import { Link, useNavigate } from "react-router";
 import { historyAt } from "../../frame/addresses";
 import { WordButton } from "../../parts/Button";
+import { classes } from "../../parts/classes";
 import { GroupHeading } from "../../parts/GroupHeading";
+import { Row } from "../../parts/Row";
 import { useLines } from "../../store";
 import { useTakeBack } from "../history/useTakeBack";
 
@@ -23,19 +25,27 @@ export function LatestChanges() {
           const { id, did, day, time, undone, can_undo, can_redo } = one;
           const word = undone ? "Redo" : "Undo";
           return (
-            <li key={id} className="home-line">
-              <Link to={historyAt(id)} className={undone ? "undone" : undefined}>
-                {did}
-              </Link>
-              {undone && <i>Undone</i>}
-              <span>
-                {day} {time}
-              </span>
-              {(can_undo || can_redo) && (
-                <WordButton aria-label={`${word}: ${did}`} onClick={() => takeBack(one, seen)}>
-                  {word}
-                </WordButton>
-              )}
+            <li key={id}>
+              <Row
+                columns="minmax(0, 1fr) auto auto"
+                gap={10}
+                to={historyAt(id)}
+                label={undone ? `${did}, undone` : did}
+                holds
+              >
+                <span className={classes("home-change", undone && "undone")}>
+                  {did}
+                  {undone && <i>Undone</i>}
+                </span>
+                <span className="home-when">
+                  {day} {time}
+                </span>
+                {(can_undo || can_redo) && (
+                  <WordButton aria-label={`${word}: ${did}`} onClick={() => takeBack(one, seen)}>
+                    {word}
+                  </WordButton>
+                )}
+              </Row>
             </li>
           );
         })}

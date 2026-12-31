@@ -2,7 +2,8 @@ import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { accountAt, spendingAt } from "../../frame/addresses";
 import { Actions, Hint, Lead } from "../../parts/Band";
-import { classes } from "../../parts/classes";
+import { LinkButton } from "../../parts/Button";
+import { Chip } from "../../parts/Chip";
 import { GroupHeading } from "../../parts/GroupHeading";
 import { Row, RowFigure, RowName, RowWords } from "../../parts/Row";
 import { Select } from "../../parts/Select";
@@ -61,7 +62,7 @@ function About({ kind, name, figure, tone, children }: AboutProps) {
       <p className="home-kind">{kind}</p>
       <h2 className="home-title">
         <span>{name}</span>
-        <b className={classes(tone)}>{figure.text}</b>
+        <b>{tone ? <Chip tone={tone}>{figure.text}</Chip> : figure.text}</b>
       </h2>
       <div className="home-fact">{children}</div>
     </>
@@ -193,9 +194,9 @@ function Sort({ one, settle }: { readonly one: TransactionView; readonly settle:
                 }
               />
             )}
-            <Link className="button plain" to={spendingAt({ open: id })}>
+            <LinkButton icon="receipt" to={spendingAt({ open: id })}>
               Open it in Spending
-            </Link>
+            </LinkButton>
           </Actions>
         </div>
       </div>
@@ -222,9 +223,9 @@ function ToReconcile({ account, settle }: ToReconcileProps) {
         </div>
         <ReconcileForm check={check} />
         <Actions>
-          <Link className="button plain" to={accountAt(account.id)}>
+          <LinkButton icon="arrow" to={accountAt(account.id)}>
             Open the account
-          </Link>
+          </LinkButton>
         </Actions>
       </div>
     </>

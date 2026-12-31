@@ -4,8 +4,8 @@ The look, the shared parts, the screens, the keyboard and the words.
 
 **The app follows in steps.** [#303](https://github.com/timscave/kanz/issues/303) chose a quieter look, and
 a drawer, a modal and a popover in the place of the band. This file and the tokens say where the app is
-going. The sizes and the radii come with [#304](https://github.com/timscave/kanz/issues/304), the buttons and
-the rows with [#305](https://github.com/timscave/kanz/issues/305), the fields with
+going. The sizes and the radii came with [#304](https://github.com/timscave/kanz/issues/304). The buttons and
+the rows come with [#305](https://github.com/timscave/kanz/issues/305), the fields with
 [#306](https://github.com/timscave/kanz/issues/306) and the three parts with
 [#307](https://github.com/timscave/kanz/issues/307). The screens move to the parts with
 [#308](https://github.com/timscave/kanz/issues/308) to [#312](https://github.com/timscave/kanz/issues/312). The
@@ -50,8 +50,8 @@ picture of the app can be laid over the mock.
   and headings are in Barlow Semi Condensed (`--cond`), weights 400 to 700. An amount inside a sentence
   goes with the sentence, and so do dates, times and counts. Figures are always tabular. Both faces come
   with the page.
-- **Headings.** The heading of a list or a group is in sentence case, bold, with no wider spacing between
-  its letters. Nothing is in capitals.
+- **Headings.** The heading of a list or a group is in sentence case, bold from 15 px, with no wider spacing
+  between its letters. Nothing is in capitals.
 - **Colour.** Ink, slate, one blue, one red, one brown, and a hue per group. Blue means money that is ready to
   assign, the field being typed in and the focus, and nothing else. Only the mark has a blue dot of its own.
   Red means overspent and nothing else. Brown (`--needs`) means "more needed" and "needs a category".
@@ -82,6 +82,10 @@ picture of the app can be laid over the mock.
   | `--radius-control` | 6 | controls, rows, chips |
   | `--radius-panel` | 10 | panels |
   | `--control` | 32 | the height of a button, a field, one of a few in view, and a line of a list to choose from |
+
+  A dot is round: half its width. Under 15 px nothing is heavier than 500, a heading and a chosen month
+  included: in a bolder letter of that size the dot of an i closes onto its stem, and "Activity" reads as
+  "Actlvity". There the colour, ink beside slate, says what is bold elsewhere.
 
 - **Motion.** Hover and press change over 120 ms (`--motion-press`), a panel opens over 160 ms (`--motion-open`).
   Both are 0 when the system asks for less motion.

@@ -13,7 +13,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 32px;
+  font-size: var(--size-title);
   font-weight: 700;
   letter-spacing: -0.005em;
   line-height: 1;
@@ -80,7 +80,7 @@
   font-weight: 600;
 }
 .header-figures .ready b {
-  font-size: 19px;
+  font-size: var(--size-lead);
   font-weight: 700;
 }
 /* The title needs the room of the words: the plus says it, and its name is still there. */

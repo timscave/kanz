@@ -72,7 +72,7 @@ button.transaction-category:hover .icon {
 .transaction-part {
   font-family: var(--cond);
   grid-column: -2;
-  font-size: 15px;
+  font-size: var(--size-text);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -102,7 +102,7 @@ button.transaction-category:hover .icon {
 .transaction-choose[aria-checked="true"] + .row {
   margin: 0 -10px;
   padding: 0 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--side);
 }
 .transaction-choose[aria-checked="true"] + .row > .row-button:focus-visible {
@@ -114,7 +114,7 @@ button.transaction-category:hover .icon {
   width: 14px;
   height: 14px;
   border: 1px solid color-mix(in srgb, var(--ink) 34%, transparent);
-  border-radius: 3px;
+  border-radius: var(--radius-bar);
   color: var(--bg);
 }
 .transaction-choose[aria-checked="true"] i {
@@ -129,7 +129,7 @@ button.transaction-category:hover .icon {
 .older {
   display: inline-block;
   margin-top: 12px;
-  font-size: 15px;
+  font-size: var(--size-text);
   color: var(--slate);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -138,7 +138,7 @@ button.transaction-category:hover .icon {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 16px;
+  font-size: var(--size-text);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -168,7 +168,7 @@ button.transaction-category:hover .icon {
   }
 }
 .transaction-told {
-  font-size: 14.5px;
+  font-size: var(--size-small);
 }
 .transaction-told[role="alert"] {
   color: var(--needs);
@@ -202,7 +202,7 @@ button.transaction-category:hover .icon {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14.5px;
+  font-size: var(--size-small);
   color: var(--slate);
 }
 @container page (max-width: 700px) {

@@ -14,7 +14,7 @@
   white-space: normal;
 }
 .main-server .setting-words.need {
-  font-weight: 600;
+  font-weight: 500;
 }
 .setting.tall {
   row-gap: 3px;
@@ -27,7 +27,7 @@
   display: grid;
   grid-column: 2 / -1;
   white-space: normal;
-  font-size: 15px;
+  font-size: var(--size-text);
   font-weight: 400;
   line-height: 1.35;
   color: var(--slate);
@@ -69,14 +69,14 @@
 }
 .field.file {
   flex: 1 1 200px;
-  font-size: 16px;
+  font-size: var(--size-text);
 }
 .field.file input:not(:placeholder-shown) {
   font-weight: 600;
   color: var(--ink);
 }
 .here-now {
-  font-size: 16px;
+  font-size: var(--size-text);
   line-height: 1.35;
 }
 @container page (max-width: 700px) {

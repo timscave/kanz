@@ -3,8 +3,8 @@
   gap: 11px;
   min-height: 33px;
   padding: 7px 10px;
-  border-radius: 6px;
-  font-size: 15px;
+  border-radius: var(--radius-control);
+  font-size: var(--size-text);
   line-height: 19px;
   color: var(--slate);
 }

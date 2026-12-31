@@ -279,8 +279,10 @@ the gallery shows every one in every state.
 - **Fonts.** Both come from npm (`@fontsource/barlow` and `@fontsource/barlow-semi-condensed`) into the build:
   `styles/fonts.css` names each weight, and `main.tsx` waits for all of them before the first drawing.
 - **Sizes, radii, motion.** A new rule takes `--size-…`, `--radius-…`, `--control` and `--motion-…` of the tokens.
-  The motions are 0 when the system asks for less motion, so a part asks nothing itself. Many
-  stylesheets still have sizes of their own, until #304.
+  The motions are 0 when the system asks for less motion, so a part asks nothing itself. `styles/scale.test.ts`
+  fails on a `font-size` or a `border-radius` that is no token (half is for a dot), and on a text under 15 px
+  that is heavier than 500. Its list `NOT_YET_HELD` has the stylesheets of the buttons, the rows and the
+  fields, until #305 and #306 bring them to the scale and take their lines off it.
 - **What is current.** `--current` is the ground of the current line of the sidebar, with ink on it. `--side` is the
   ground of a selected row and of what the pointer is on in a list to choose from.
 - **Rows.** `Row` is a line of any list. A button under the whole line opens it, so that a row can
@@ -514,3 +516,4 @@ that compares it with the bank. The operations say the difference and what to do
   no address outside, and it brings its seven font files.
 - `styles/tokens.test.ts` and `styles/look.test.ts`: the tokens are the same in their four files, what is written on
   each ground has a contrast of 4.5 to 1, a placeholder too, and the stylesheets keep to the look.
+- `styles/scale.test.ts`: every size of type and every radius is on the scale of the tokens.

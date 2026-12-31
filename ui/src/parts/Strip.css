@@ -8,7 +8,7 @@
   position: relative;
   min-width: 3px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: var(--radius-bar);
   background: color-mix(in srgb, var(--h) 26%, var(--bg));
 }
 .strip-bars i {

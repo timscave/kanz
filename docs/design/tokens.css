@@ -41,7 +41,7 @@
 @media (prefers-reduced-motion:reduce){
   :root{--motion-press:0ms;--motion-open:0ms}
 }
-body{background:var(--bg);color:var(--ink);font-family:var(--text);font-size:15.5px;line-height:1.25}
+body{background:var(--bg);color:var(--ink);font-family:var(--text);font-size:var(--size-text);line-height:1.25}
 h1,h2,h3{font-family:var(--cond)}
 /* every figure */
 .num{font-family:var(--cond);font-variant-numeric:tabular-nums}

@@ -12,7 +12,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: right;
-  font-size: 15.5px;
+  font-size: var(--size-row);
   font-variant-numeric: tabular-nums;
 }
 .goal-months {
@@ -23,7 +23,7 @@
   white-space: nowrap;
 }
 .goal-months .year {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink);
 }
 .goal-line {
@@ -41,13 +41,13 @@
   top: 50%;
   height: 6px;
   margin-top: -3px;
-  border-radius: 3px;
+  border-radius: var(--radius-bar);
   background: color-mix(in srgb, var(--h) 24%, var(--bg));
 }
 .goal-bar i {
   position: absolute;
   inset: 0 auto 0 0;
-  border-radius: 3px;
+  border-radius: var(--radius-bar);
   background: var(--h);
 }
 /* The month it is due. */
@@ -63,7 +63,7 @@
 }
 .goal-bar.far {
   width: 100%;
-  border-radius: 3px 0 0 3px;
+  border-radius: var(--radius-bar) 0 0 var(--radius-bar);
   mask-image: linear-gradient(90deg, var(--ink) 80%, transparent);
 }
 .goal-words {
@@ -114,5 +114,5 @@
 .goal-says .checkbox {
   flex: none;
   margin-block: -1px;
-  font-size: 14.5px;
+  font-size: var(--size-text);
 }

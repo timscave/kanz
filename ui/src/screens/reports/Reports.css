@@ -23,7 +23,7 @@
   align-items: center;
   gap: 7px;
   margin-top: 14px;
-  font-size: 16px;
+  font-size: var(--size-row);
   color: var(--slate);
   white-space: nowrap;
 }
@@ -63,14 +63,14 @@
   font-variant-numeric: tabular-nums;
 }
 .report-figure {
-  font-size: 15.5px;
+  font-size: var(--size-row);
   color: var(--slate);
 }
 .income .report-figure {
   color: var(--ink);
 }
 .report-spent {
-  font-size: 16.5px;
+  font-size: var(--size-row);
   font-weight: 600;
 }
 .report-spent.nothing {
@@ -81,14 +81,14 @@
   justify-self: end;
 }
 .report-so-far {
-  font-size: 15.5px;
+  font-size: var(--size-text);
   font-weight: 400;
   color: var(--slate);
 }
 .report-words {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 15px;
+  font-size: var(--size-text);
   color: var(--slate);
 }
 .sparkline {
@@ -100,7 +100,7 @@
 .sparkline i {
   width: 8px;
   min-height: 1px;
-  border-radius: 1px;
+  border-radius: var(--radius-bar);
   background: color-mix(in srgb, var(--h) 34%, var(--bg));
 }
 .sparkline i.chosen {
@@ -109,15 +109,15 @@
 .report-link {
   display: inline-block;
   margin-top: 12px;
-  font-size: 15px;
+  font-size: var(--size-text);
   color: var(--slate);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .report-open {
   padding: 4px 5px;
-  border-radius: 5px;
-  font-size: 15px;
+  border-radius: var(--radius-control);
+  font-size: var(--size-text);
   font-weight: 500;
   color: var(--slate);
 }
@@ -131,14 +131,14 @@
 .figure > b {
   font-family: var(--cond);
   display: block;
-  font-size: 34px;
+  font-size: var(--size-figure);
   font-weight: 700;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 .figure p {
   margin-top: 7px;
-  font-size: 16px;
+  font-size: var(--size-text);
   color: var(--slate);
 }
 .figure p b {
@@ -176,7 +176,7 @@
   position: relative;
   flex: 1;
   min-width: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   color: var(--slate);
   font-variant-numeric: tabular-nums;
 }
@@ -199,7 +199,7 @@
   left: 50%;
   translate: -50%;
   margin-bottom: 4px;
-  font-size: 13.5px;
+  font-size: var(--size-caption);
   white-space: nowrap;
   -webkit-text-stroke: 5px var(--bg);
   paint-order: stroke;
@@ -211,13 +211,16 @@
   left: 0;
   right: 0;
   text-align: center;
-  font-size: 15px;
+  font-size: var(--size-text);
 }
 .month-column[aria-pressed="true"] :is(.month-figure, .month-name),
 button.month-column:hover :is(.month-figure, .month-name) {
   color: var(--ink);
 }
-.month-column[aria-pressed="true"] :is(.month-figure, .month-name) {
+.month-column[aria-pressed="true"] .month-figure {
+  font-weight: 500;
+}
+.month-column[aria-pressed="true"] .month-name {
   font-weight: 600;
 }
 .month-column[aria-pressed="true"]::after {
@@ -249,7 +252,7 @@ button.month-column:hover :is(.month-figure, .month-name) {
 .chart-average :is(span, b) {
   position: absolute;
   right: 0;
-  font-size: 13.5px;
+  font-size: var(--size-caption);
   line-height: 16px;
 }
 .chart-average span {
@@ -259,7 +262,7 @@ button.month-column:hover :is(.month-figure, .month-name) {
 .chart-average b {
   font-family: var(--cond);
   top: 0;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 /* Figures that would lie over each other show one at a time. The chosen month's is above the chart. */
@@ -280,7 +283,7 @@ button.month-column:hover :is(.month-figure, .month-name) {
 }
 .pair i {
   position: relative;
-  border-radius: 1.5px;
+  border-radius: var(--radius-bar);
 }
 .pair-income {
   width: 29.6%;
@@ -295,7 +298,7 @@ button.month-column:hover :is(.month-figure, .month-name) {
   flex-wrap: wrap;
   gap: 4px 18px;
   margin-top: 10px;
-  font-size: 14.5px;
+  font-size: var(--size-small);
   color: var(--slate);
 }
 .report-key i {
@@ -303,7 +306,7 @@ button.month-column:hover :is(.month-figure, .month-name) {
   width: 10px;
   height: 10px;
   margin-right: 7px;
-  border-radius: 2px;
+  border-radius: var(--radius-bar);
   background: var(--h);
 }
 .report-key .key-income {

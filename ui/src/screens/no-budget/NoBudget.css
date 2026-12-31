@@ -4,13 +4,13 @@
   padding: 86px 24px 40px;
 }
 .no-budget h1 {
-  font-size: 32px;
+  font-size: var(--size-title);
   font-weight: 700;
   line-height: 1.1;
 }
 .no-budget p {
   margin-top: 10px;
-  font-size: 17px;
+  font-size: var(--size-text);
   line-height: 1.4;
   color: var(--slate);
   /* It can name a file, with its folders. */

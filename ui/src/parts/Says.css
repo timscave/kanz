@@ -1,6 +1,6 @@
 .says {
   min-height: 18px;
-  font-size: 14.5px;
+  font-size: var(--size-small);
   line-height: 1.25;
   color: var(--slate);
 }
@@ -9,6 +9,6 @@
 }
 .says b {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }

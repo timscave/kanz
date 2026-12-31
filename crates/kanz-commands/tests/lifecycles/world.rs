@@ -9,7 +9,9 @@ use std::time::SystemTime;
 
 use jiff::tz::TimeZone;
 use kanz_commands::{Caller, Clock, Commands, Door, Limits, Published, Who, token_hash};
-use kanz_core::{Budget, Date, Id, LoanKind};
+use kanz_core::{
+    Budget, Change, Date, Id, Loan, LoanKind, Snapshot, TransactionKind, monthly_interest,
+};
 use kanz_ops::{Code, Problem};
 use kanz_store::{Follows, MainServer};
 use proptest::prelude::*;
@@ -413,6 +415,9 @@ impl World {
 
     /// Somebody touches `kanz.db`, and then somebody asks, writes or stops Kanz. Nobody is told, and nothing is
     /// taken away.
+    ///
+    /// Kanz looks for interest that is due once a day, and again when it starts. So a budget that is opened
+    /// again is compared before that. Then it may get the interest that is due, as it would without the touch.
     pub fn touched(self, how: Touch, then: u8) -> Self {
         let kept = self.commands.budget().snapshot().facts();
         let folder = self.folder.path();
@@ -440,7 +445,7 @@ impl World {
         }
         let world = match then {
             ..128 => self,
-            128.. => self.opened_again(then < 192),
+            128.. => self.opened_again(then < 192, &kept),
         };
         let left = fs::read_dir(backups);
         let left: Vec<_> = (left.into_iter().flatten())
@@ -448,14 +453,47 @@ impl World {
             .filter(|name| name.starts_with("replaced-"))
             .collect();
         assert_eq!(left, Vec::<String>::new(), "nothing is taken away");
-        let budget = world.commands.budget().snapshot().facts();
-        assert_eq!(budget, kept, "nothing is lost");
         world.sound();
+        if then < 128 {
+            let budget = world.commands.budget().snapshot().facts();
+            assert_eq!(budget, kept, "nothing is lost, and nothing is added");
+        } else {
+            for one in world.told.borrow().iter() {
+                world.is_interest_that_was_due(one);
+            }
+        }
         world
     }
 
-    /// Kanz stops and starts again.
-    fn opened_again(self, is_closed: bool) -> Self {
+    /// Holds a change against the rule: the interest of one month on one loan, and nothing else.
+    fn is_interest_that_was_due(&self, one: &Published) {
+        let [Change::Transaction(added), Change::Loan(loan)] = &one.patch[..] else {
+            panic!("only interest is added by itself: {one:?}");
+        };
+        let (None, Some(added)) = (&added.before, &added.after) else {
+            panic!("interest is a new transaction: {added:?}");
+        };
+        let (Some(before), Some(after)) = (&loan.before, &loan.after) else {
+            panic!("the loan was there and stays: {loan:?}");
+        };
+        let month = added.date.month();
+        assert_eq!(added.kind, TransactionKind::Interest);
+        assert_eq!(
+            (added.account, added.date),
+            (before.account, month.first_day())
+        );
+        assert!(before.interest_through < Some(month) && month <= self.today().month());
+        let with_it = Loan {
+            interest_through: Some(month),
+            ..before.clone()
+        };
+        assert_eq!(*after, with_it, "nothing else of the loan");
+        let owed = -(self.commands.budget()).balance_at(before.account, month.previous());
+        assert_eq!(-added.amount, monthly_interest(owed, before.rate));
+    }
+
+    /// Kanz stops and starts again. The file has what was `kept`, before anything is asked of it.
+    fn opened_again(self, is_closed: bool, kept: &Snapshot) -> Self {
         let Self {
             commands,
             balanced,
@@ -470,6 +508,8 @@ impl World {
             drop(commands);
             again.open().unwrap()
         };
+        let budget = commands.budget().snapshot().facts();
+        assert_eq!(budget, *kept, "nothing is lost");
         Self {
             balanced,
             ..Self::with(commands, folder)

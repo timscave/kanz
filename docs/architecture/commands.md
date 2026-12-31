@@ -158,8 +158,13 @@ makes it at once. `settled` says what came of it, once the queue was sent.
 ## By itself
 
 On the first use of a day the budget adds the interest that is due on its loans, a change for each
-loan and month. These changes cannot be undone, but go with a loan that is. When a payment of an
-earlier month is undone, the interest it saved is added on the next day.
+loan and month. These changes cannot be undone, but go with a loan that is.
+
+An undo or a redo can leave interest due on a day that was looked at already: when a payment of an
+earlier month is undone, or when a loan is put back whose interest went with it. That interest is added
+on the next day, so that a redo or an undo before it is exact. Which day was looked at is only in memory.
+So when Kanz starts again before that, the interest is added then, with the first request. It is added
+once, and it is the same change as on the next day. A file that somebody touched is no reason to look.
 
 A device can be a day or two ahead. When it made a change in a month that has not begun here, the
 interest up to that month is added first, in one transaction with the change. A change that is refused
@@ -287,6 +292,9 @@ not, and undo and redo.
   that in turn gets there.
 - At its end the file is opened again, and another machine that has only its log builds the same file.
   Some walks start with a budget of 0.1.0 or 0.2.0.
+- Another walk has somebody touch `kanz.db`. The budget is compared as soon as it is open again, and is
+  the same to the last fact. What Kanz adds after that has to be [interest that was due](#by-itself), held
+  against the rule. Two walks of it that failed are made every time.
 - A walk that fails is made as short as it can be, then told call by call. Put its steps in
   `tests/operations.rs` with the fix.
 

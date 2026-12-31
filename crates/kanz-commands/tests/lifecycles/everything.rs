@@ -7,7 +7,6 @@ use std::collections::BTreeSet;
 use kanz_commands::ALL;
 use kanz_ops::Code;
 use proptest::prelude::*;
-use proptest::sample::Index;
 use serde_json::{Value, json};
 
 use crate::diagram::walk_until;
@@ -16,7 +15,8 @@ use crate::world::{Touch, World, rolls};
 
 #[derive(Clone, Debug)]
 enum Step {
-    Write(Index, Rolls),
+    /// Any write, by its name, so that a walk that failed can be written down as it was printed.
+    Write(&'static str, Rolls),
     Setup(Rolls),
     Undo(Rolls),
     Wait(u8),
@@ -25,8 +25,10 @@ enum Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
+    let writes = ALL.iter().filter(|one| one.writes());
+    let name = prop::sample::select(writes.map(|one| one.name()).collect::<Vec<_>>());
     prop_oneof![
-        12 => (any::<Index>(), rolls()).prop_map(|(at, rolls)| Step::Write(at, rolls)),
+        12 => (name, rolls()).prop_map(|(name, rolls)| Step::Write(name, rolls)),
         3 => rolls().prop_map(Step::Setup),
         3 => rolls().prop_map(Step::Undo),
         1 => (1..40_u8).prop_map(Step::Wait),
@@ -75,14 +77,9 @@ pub fn busy() -> World {
 }
 
 fn walk(done: &RefCell<BTreeSet<&'static str>>, mut world: World, steps: &[Step]) {
-    let writes: Vec<_> = ALL
-        .iter()
-        .filter(|one| one.writes())
-        .map(|one| one.name())
-        .collect();
     for step in steps {
         let (name, rolls) = match step {
-            Step::Write(at, rolls) => (*at.get(&writes), rolls),
+            Step::Write(name, rolls) => (*name, rolls),
             Step::Setup(rolls) => ("manage_setup", rolls),
             Step::Undo(rolls) => ("undo", rolls),
             Step::Wait(days) => {
@@ -227,6 +224,59 @@ fn a_file_that_is_only_touched_loses_nothing() {
         walk(&done, world, &steps);
     };
     walk_until(24, steps, walk, Vec::new);
+}
+
+/// Walks of the test above that failed, and are made every time. In both the car loan is taken back and put back
+/// in a month that began since, so its interest of that month is due when Kanz starts again.
+#[test]
+fn a_loan_that_is_put_back_before_a_touch_loses_nothing() {
+    let write = |name, rolls: [u8; 16]| Step::Write(name, rolls.to_vec());
+    let undo = |rolls: [u8; 16]| Step::Undo(rolls.to_vec());
+    let walks = [
+        vec![
+            write(
+                "pin_category",
+                [
+                    0, 13, 16, 55, 55, 180, 205, 48, 17, 174, 163, 84, 198, 107, 208, 123,
+                ],
+            ),
+            undo([
+                110, 125, 108, 18, 75, 213, 159, 15, 103, 135, 158, 12, 227, 60, 112, 215,
+            ]),
+            write(
+                "undo",
+                [
+                    138, 195, 44, 233, 56, 123, 11, 74, 26, 126, 207, 182, 168, 88, 41, 188,
+                ],
+            ),
+            Step::Wait(37),
+            write(
+                "redo",
+                [
+                    255, 197, 47, 242, 243, 194, 126, 134, 231, 238, 94, 68, 130, 166, 139, 150,
+                ],
+            ),
+            Step::Touch(Touch::Back, 252),
+            Step::Touch(Touch::Copied, 17),
+        ],
+        vec![
+            Step::Wait(27),
+            undo([
+                0, 0, 18, 59, 104, 0, 0, 0, 1, 99, 200, 111, 188, 231, 141, 51,
+            ]),
+            write(
+                "redo",
+                [
+                    244, 90, 157, 140, 201, 7, 208, 128, 249, 190, 0, 230, 72, 224, 150, 36,
+                ],
+            ),
+            Step::Touch(Touch::CopiedBack, 251),
+            Step::Touch(Touch::Back, 110),
+        ],
+    ];
+    for steps in walks {
+        walk(&RefCell::default(), busy(), &steps);
+    }
 }
 
 /// The log of an old budget says all of it too, whatever was done since.

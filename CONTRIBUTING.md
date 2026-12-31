@@ -27,3 +27,14 @@ much review the result needs.
 `develop` is the default; `main` is released code only; `release/X.Y.Z` is cut from `develop`;
 `hotfix/X.Y.Z` from `main`. Pull requests into `develop` are squash-merged through the merge queue;
 the title becomes the commit, so it is a Conventional Commit.
+
+## The check `CI passed`
+
+`CI passed` is the one check of the code that a pull request needs, and `.github/workflows/ci.yml` has
+it. The work is in jobs that run beside each other: the secret scan, the parts of `scripts/checks.sh`,
+and `scripts/between-versions.sh`. `CI passed` is the last job. It waits for all of them and fails when
+one failed, was cancelled or was skipped, so a new job goes in its `needs`.
+
+CI calls the parts of `scripts/checks.sh` and has no commands of its own for them. With no part named,
+the script does all of it on one computer. A new crate is tested in the part `crates`, and a new test
+file in the part of its crate, with no change to either file.

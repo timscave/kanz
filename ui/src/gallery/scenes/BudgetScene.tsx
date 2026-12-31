@@ -140,7 +140,7 @@ export function BudgetScene({ open, folded = [], split = 8, over }: BudgetSceneP
               value={look}
               onChange={setLook}
             />
-            <Button>{"Fund targets, 1\u202f041.00"}</Button>
+            <Button figure={"1\u202f041.00"}>Fund targets</Button>
             <Button>Cover overspending</Button>
           </>
         }
@@ -181,7 +181,9 @@ function CategoryBand({
         <Actions>
           <Button>Assign</Button>
           <Button>Move money</Button>
-          <Button look="quiet">Pin to Home</Button>
+          <Button look="minor" icon="home">
+            Pin to Home
+          </Button>
         </Actions>
       </div>
       <div>

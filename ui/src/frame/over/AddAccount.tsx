@@ -101,12 +101,10 @@ export function AddAccount({ onClose }: OverProps) {
       </form>
       <div>
         <Actions>
-          <Button look="dark" type="submit" form="add-account">
+          <Button look="main" type="submit" form="add-account">
             Add the account
           </Button>
-          <Button look="quiet" onClick={onClose}>
-            Cancel
-          </Button>
+          <Button onClick={onClose}>Cancel</Button>
         </Actions>
         <Says text={preview.result?.effect.notes.join(" ")} problem={problem} />
       </div>

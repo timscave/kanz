@@ -1,6 +1,7 @@
 import { type RefObject, useLayoutEffect, useMemo, useRef } from "react";
 import { Link, useNavigate } from "react-router";
 import { budgetAt, type ReportsPlace, reportsAt, spendingAt } from "../../frame/addresses";
+import { LinkButton } from "../../parts/Button";
 import { classes } from "../../parts/classes";
 import { EmptyState } from "../../parts/EmptyState";
 import { ColumnHeading, GroupHeading } from "../../parts/GroupHeading";
@@ -322,9 +323,9 @@ function CategoryTransactions({
         name={month.name}
         words={count === undefined ? undefined : `${count} transaction${count === 1 ? "" : "s"}`}
         action={
-          <Link className="report-open" to={budgetAt(month.month, category.id)}>
+          <LinkButton icon="budget" to={budgetAt(month.month, category.id)}>
             Open in Budget
-          </Link>
+          </LinkButton>
         }
       />
       {count === 0 && <NoTransactions month={month} />}

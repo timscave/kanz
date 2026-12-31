@@ -2,6 +2,7 @@ import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState }
 import { Link } from "react-router";
 import { useKeys } from "../frame/keys";
 import { IconButton } from "./Button";
+import { Chip } from "./Chip";
 import { classes } from "./classes";
 import "./Band.css";
 
@@ -71,7 +72,7 @@ export function BandTitle({ title, words, figure, bad }: BandTitleProps) {
         {title}
       </span>
       {words !== undefined && <span>{words}</span>}
-      {figure !== undefined && <b className={classes(bad && "bad")}>{figure}</b>}
+      {figure !== undefined && <b>{bad ? <Chip tone="bad">{figure}</Chip> : figure}</b>}
     </h2>
   );
 }
@@ -105,9 +106,18 @@ export function Hint({ children }: { readonly children: ReactNode }) {
   return <p className="hint">{children}</p>;
 }
 
-/** Buttons and fields on one line, that go on to the next when there is no room. */
-export function Actions({ children }: { readonly children: ReactNode }) {
-  return <div className="actions">{children}</div>;
+/**
+ * Buttons and fields on one line, that go on to the next when there is no room. `apart` is for what
+ * deletes: it is under the others, with a line between.
+ */
+export function Actions({
+  apart,
+  children,
+}: {
+  readonly apart?: boolean;
+  readonly children: ReactNode;
+}) {
+  return <div className={classes("actions", apart && "apart-from")}>{children}</div>;
 }
 
 export interface Line {

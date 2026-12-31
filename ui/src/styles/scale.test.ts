@@ -1,15 +1,8 @@
 // @vitest-environment node
 
 import { readdirSync, readFileSync } from "node:fs";
-import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-
-/** These keep sizes of their own for now. The issue that brings one to the scale takes its line away. */
-const NOT_YET_HELD = [
-  "Button.css", // #305
-  "Row.css", // #305
-];
 
 const SOURCE = fileURLToPath(new URL("..", import.meta.url));
 const tokens = readFileSync(new URL("./tokens.css", import.meta.url), "utf8");
@@ -73,25 +66,13 @@ const sheets = files.filter((name) => name.endsWith(".css"));
 
 test("every size and radius is on the scale, and small text is not bold", () => {
   expect(sheets.length).toBeGreaterThan(35);
-  const found = sheets
-    .filter((name) => !NOT_YET_HELD.includes(basename(name)))
-    .flatMap((name) =>
-      // The weights of the faces are no weights of a text, and `tokens.css` has the scale itself.
-      outside(readFileSync(new URL(`../${name}`, import.meta.url), "utf8")).map(
-        (what) => `${name}: ${what}`,
-      ),
-    );
+  const found = sheets.flatMap((name) =>
+    // The weights of the faces are no weights of a text, and `tokens.css` has the scale itself.
+    outside(readFileSync(new URL(`../${name}`, import.meta.url), "utf8")).map(
+      (what) => `${name}: ${what}`,
+    ),
+  );
   expect(found).toEqual([]);
-});
-
-test("a stylesheet that is not yet held is there, and has something to bring to the scale", () => {
-  const done = NOT_YET_HELD.filter((held) => {
-    const name = sheets.find((sheet) => basename(sheet) === held);
-    return (
-      !name || outside(readFileSync(new URL(`../${name}`, import.meta.url), "utf8")).length === 0
-    );
-  });
-  expect(done).toEqual([]);
 });
 
 test("no part sets a size or a radius itself", () => {

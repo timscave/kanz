@@ -272,23 +272,21 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
       </div>
       <div>
         <Actions>
-          <Button look="dark" disabled={sending} onClick={save}>
+          <Button look="main" disabled={sending} onClick={save}>
             {one ? "Save" : "Add"}
           </Button>
-          <Button look="quiet" onClick={cancel}>
-            Cancel
-          </Button>
+          <Button onClick={cancel}>Cancel</Button>
         </Actions>
         {takesCategory && !isTransfer && (
           <Actions>
-            <Button look="quiet" onClick={toggleSplit}>
+            <Button look="minor" icon="split" onClick={toggleSplit}>
               {isSplit ? "Use one category" : "Split over categories"}
             </Button>
           </Actions>
         )}
         {one && (
-          <Actions>
-            <Button look="red" disabled={sending} onClick={remove}>
+          <Actions apart>
+            <Button look="danger" icon="trash" disabled={sending} onClick={remove}>
               Delete
             </Button>
           </Actions>

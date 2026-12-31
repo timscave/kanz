@@ -7,6 +7,9 @@
   color: var(--slate);
   white-space: nowrap;
 }
+.group-heading:where(:has(.button)) {
+  padding-bottom: 10px;
+}
 .group-heading h2,
 .group-heading h2 button {
   display: flex;
@@ -45,7 +48,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-block: -3px;
+  /* A button in it does not make the heading higher. */
+  margin-block: -7px;
 }
 /* A folded group reads like a row, with the bar of the group. */
 .group-heading.folded {

@@ -104,7 +104,9 @@ function AccountBand({ account, at, count, onClose }: AccountBandProps) {
           <Button disabled={at === count - 1} onClick={() => move(at + 1)}>
             Move down
           </Button>
-          <Button onClick={() => navigate(accountAt(id))}>Open the account</Button>
+          <Button look="minor" icon="arrow" onClick={() => navigate(accountAt(id))}>
+            Open the account
+          </Button>
         </Actions>
       </div>
       <div>

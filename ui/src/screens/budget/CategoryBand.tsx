@@ -99,7 +99,8 @@ function OpenCategory(props: CategoryBandProps & { readonly detail: CategoryDeta
               Move money
             </Button>
             <Button
-              look="quiet"
+              look="minor"
+              icon="home"
               onClick={() => run("pin_category", { category: id, pinned: !pinned })}
             >
               {pinned ? "Take off Home" : "Pin to Home"}
@@ -174,8 +175,8 @@ export function Fund({ detail, act, children }: SettleProps) {
     <div>
       <Lead need>{to_fund.text} more needed this month</Lead>
       <Actions>
-        <Button onClick={() => act(() => run("fund_targets", input))}>
-          Fund this month, {to_fund.text}
+        <Button figure={to_fund.text} onClick={() => act(() => run("fund_targets", input))}>
+          Fund this month
         </Button>
       </Actions>
       {children || <Leaves of={preview} />}

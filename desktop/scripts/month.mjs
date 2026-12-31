@@ -193,7 +193,7 @@ async function middle(me) {
   await me.account(/^Current account/);
   await me.reconcile("Current account", "1867.50");
   await me.account(/^Cash/);
-  await me.reconcile("Cash", "103", "Add an adjustment, −2.00");
+  await me.reconcile("Cash", "103", "Add an adjustment −2.00");
   await me.go("Home");
   await me.reads("Nothing waits for you.");
 }

@@ -5,7 +5,8 @@ import { SyncStatus } from "../frame/SyncStatus";
 import { SYNCS } from "../mock/syncing";
 import { Actions, Band, BandTitle, Facts, Hint, Lead, Lines } from "../parts/Band";
 import { Bar, Filters } from "../parts/Bar";
-import { Button, IconButton, WordButton } from "../parts/Button";
+import { Button, IconButton, LinkButton, WordButton } from "../parts/Button";
+import { Chip } from "../parts/Chip";
 import { EmptyState } from "../parts/EmptyState";
 import { AmountField, Checkbox, SearchField, Segmented, Switch } from "../parts/Fields";
 import { ColumnHeading, GroupHeading } from "../parts/GroupHeading";
@@ -152,7 +153,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
                   value={category}
                   onChange={setCategory}
                 />
-                <Button look="dark">Move</Button>
+                <Button look="main">Move</Button>
               </Actions>
               <Hint>Left as it is, it comes out of January’s Ready to assign.</Hint>
             </div>
@@ -227,27 +228,52 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
         <Button look="main" icon="plus">
           Add transaction
         </Button>
-        <Button>Assign</Button>
-        <Button figure={"6\u202f200.00"}>Vacation</Button>
+        <Button look="main">Save changes</Button>
+        <Button look="main" figure="200.00">
+          Fund
+        </Button>
+        <Button>Cancel</Button>
         <Button icon="plus">New goal</Button>
-        <Button look="dark">Save changes</Button>
-        <Button look="quiet">Cancel</Button>
-        <Button look="red">Delete</Button>
+        <Button figure={"1\u202f041.00"}>Fund targets</Button>
+        <Button look="minor" icon="home">
+          Pin to Home
+        </Button>
+        <LinkButton icon="budget" to="/gallery/budget">
+          Open in Budget
+        </LinkButton>
         <WordButton>Undo</WordButton>
         <IconButton icon="undo" size={17} stroke={1.8} label="Undo" />
+        <Actions apart>
+          <Button look="danger" icon="trash">
+            Delete
+          </Button>
+        </Actions>
       </Section>
       <Section name="Buttons that cannot be used">
         <Button look="main" icon="plus" disabled>
           Add transaction
         </Button>
-        <Button disabled>Assign</Button>
-        <Button look="dark" disabled>
+        <Button look="main" disabled why="Nothing is changed yet">
           Save changes
         </Button>
-        <Button look="quiet" disabled>
-          Cancel
+        <Button look="main" aria-disabled>
+          Connecting
+        </Button>
+        <Button disabled>Assign</Button>
+        <Button figure="200.00" disabled>
+          Fund this month
+        </Button>
+        <Button look="minor" icon="split" disabled>
+          Split over categories
+        </Button>
+        <Button look="danger" icon="trash" disabled>
+          Delete
         </Button>
         <IconButton icon="redo" size={17} stroke={1.8} label="Redo" disabled />
+      </Section>
+      <Section name="Chips">
+        <Chip tone="bad">{"\u2212"}120.00</Chip>
+        <Chip tone="need">643.00 more needed</Chip>
       </Section>
       <Section name="Fields">
         <FieldStates />
@@ -262,7 +288,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
           onChange={setCategory}
         />
         <MonthField label="Due" months={MONTHS} value={month} onChange={setMonth} />
-        <Button look="dark">Move</Button>
+        <Button look="main">Move</Button>
         <Says text="429.00 a month from now to Jun 2027." />
         <Says problem={{ message: "That is more than you owe.", next: "Enter less." }} />
       </Section>

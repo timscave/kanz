@@ -281,10 +281,17 @@ the gallery shows every one in every state.
 - **Sizes, radii, motion.** A new rule takes `--size-…`, `--radius-…`, `--control` and `--motion-…` of the tokens.
   The motions are 0 when the system asks for less motion, so a part asks nothing itself. `styles/scale.test.ts`
   fails on a `font-size` or a `border-radius` that is no token (half is for a dot), and on a text under 15 px
-  that is heavier than 500. Its list `NOT_YET_HELD` has the stylesheets of the buttons, the rows and the
-  fields, until #305 and #306 bring them to the scale and take their lines off it.
+  that is heavier than 500, in every stylesheet.
 - **What is current.** `--current` is the ground of the current line of the sidebar, with ink on it. `--side` is the
-  ground of a selected row and of what the pointer is on in a list to choose from.
+  ground of a selected row and of what the pointer is on in a list to choose from. `--hover` is the ground of a
+  row that opens, under the pointer. What is drawn over a row and hides it takes `--row-ground`.
+- **Buttons.** `Button` has the looks `plain`, which is the default, `main`, `minor` and `danger`. The last two
+  ask for an `icon`. `figure` is an amount after the words, and `why` the reason it cannot be used, which is
+  beside it while it is `disabled`. `LinkButton` is a `minor` one that leads to another screen, and
+  `WordButton` an underlined word at the end of a line. What deletes is in `<Actions apart>`, a line of its
+  own. No stylesheet but `Button.css` gives a button a size: `look.test.ts` holds that, and the rest of this.
+- **Chips.** `Chip` is the tinted ground of an overspent figure (`bad`) or of what is more needed (`need`).
+  `RowFigure`, `TrackWords`, `BandTitle` and the figures of the header bring it with their tone.
 - **Rows.** `Row` is a line of any list. A button under the whole line opens it, so that a row can
   also hold a field or another button: say so with `holds`, or a screen reader will not find it.
   `RowName`, `RowWords` and `RowFigure` are its usual cells. With `to` it is a link instead.

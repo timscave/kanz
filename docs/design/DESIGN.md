@@ -16,7 +16,7 @@ mocks and the pictures show the look and the band from before until
 |---|---|
 | [`tokens.css`](tokens.css), [`tokens.json`](tokens.json) | the colours, the type, the sizes, the radii, the motion and the rules for bars |
 | [`logo.svg`](logo.svg) | the mark |
-| [`icons/`](icons) | 29 icons, one SVG each |
+| [`icons/`](icons) | 30 icons, one SVG each |
 | [`sample.json`](sample.json) | the invented budget every mock shows |
 | [`mocks/`](mocks) | 64 screens as plain HTML |
 | [`narrow.css`](narrow.css) | what six of the mocks do in a narrow window |
@@ -54,15 +54,29 @@ picture of the app can be laid over the mock.
   between its letters. Nothing is in capitals.
 - **Colour.** Ink, slate, one blue, one red, one brown, and a hue per group. Blue means money that is ready to
   assign, the field being typed in and the focus, and nothing else. Only the mark has a blue dot of its own.
-  Red means overspent and nothing else. Brown (`--needs`) means "more needed" and "needs a category".
-- **Buttons.** The main button is ink, one to a surface. A grey button has the fill `--fill`, and a minor one the
-  outline `--edge`.
+  Red means overspent, and the button that deletes. Brown (`--needs`) means "more needed" and "needs a category".
+- **Buttons.** Nothing that can be pressed is bare words: it has a fill, an outline or an underline, or it is a
+  line of a list, of the sidebar or of a bar of filters. Every button is 32 px high.
+
+  | Look | How it is drawn | For |
+  |---|---|---|
+  | main | filled with ink, one to a surface | what commits a form, Add transaction |
+  | plain | the fill `--fill`, no outline | every other action, Cancel among them |
+  | minor | the outline `--edge` and an icon | what leads elsewhere or matters less: Open in Budget, Pin to Home, Split |
+  | danger | red words, the outline `--rededge` and an icon | deleting. It is under the others, with a line between |
+
+  One that cannot be used has the fill and pale words, whatever its look, and no outline: a field has one.
+  Where the reason is known it stands beside the button in a few words. A figure in a button is after its
+  words in lighter type, with no comma: "Fund targets 1 041.00".
 - **Fields.** What is typed or chosen is ink. What stands in an empty field is paler (`--empty`) and has a
-  contrast of 4.5 to 1 at least, as every text that is read. The amount of a transaction has its label in view, and a zero in the format of
-  Settings until something is typed. It is higher than the other fields, as its figure is large. A refused
-  field has a brown outline with the reason under it. One that is switched off is slate on `--side`.
-- **Trouble has a ground.** An overspent figure is a chip on `--redfill`, and "more needed" one on
-  `--needsfill`.
+  contrast of 4.5 to 1 at least, as every text that is read. The amount of a transaction has its label in
+  view, and a zero in the format of Settings until something is typed. It is higher than the other fields, as
+  its figure is large. A refused field has a brown outline with the reason under it. One that is switched off
+  is slate on `--side`.
+- **Trouble has a ground.** On Budget, Home and Goals an overspent figure is a chip on `--redfill`, and "more
+  needed" one on `--needsfill`.
+- **Under the pointer.** A row that opens gets the ground `--hover`, as wide as a selected one and paler, and
+  nothing in it moves. The selected row keeps its own.
 - **What is current.** The current screen or account in the sidebar is bold, on `--current`. Its icon keeps its
   shape and its colours. What is written on `--current` is ink. The current filter of a bar is white on ink. The
   selected row of a list is bold, on `--side`, where red and brown can still be read.

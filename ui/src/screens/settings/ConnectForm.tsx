@@ -97,17 +97,14 @@ export function ConnectForm(props: ConnectFormProps) {
       <Actions>
         <Button
           type="submit"
-          look={waits || unsure ? "plain" : look === "band" ? "dark" : "main"}
+          look="main"
           disabled={isEmpty}
+          why={chooseFile && "Choose the file first"}
           aria-disabled={waits || unsure}
         >
           {waits ? "Connecting" : "Connect"}
         </Button>
-        {!waits && !(unsure && look === "page") && (
-          <Button look="quiet" onClick={onLeave}>
-            {leave}
-          </Button>
-        )}
+        {!waits && !(unsure && look === "page") && <Button onClick={onLeave}>{leave}</Button>}
       </Actions>
     </form>
   );

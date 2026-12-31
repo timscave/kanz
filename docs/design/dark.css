@@ -3,6 +3,7 @@
 :root{
   --bg:#14171D;
   --side:#1C1E22;
+  --hover:#181B20;
   --sideline:#2E3136;
   --current:#33363C;
   --line:#2C323D;
@@ -14,6 +15,7 @@
   --fill:#2B2E34;
   --edge:#454B56;
   --redfill:#43241F;
+  --rededge:#6B3A33;
   --needsfill:#3B2F17;
   --empty:#7C8493;
   --faint:#6F7786;

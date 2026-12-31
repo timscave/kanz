@@ -53,8 +53,10 @@
   font-size: var(--size-caption);
   color: var(--slate);
 }
+/* Higher, for the ground of its chip, and as much wider: the figure of the row leaves that much free. */
 .track-words.need {
-  color: var(--needs);
+  margin-right: -12px;
+  line-height: 1.5;
 }
 /* One column of groups has room for them again. */
 @container page (max-width: 840px) {

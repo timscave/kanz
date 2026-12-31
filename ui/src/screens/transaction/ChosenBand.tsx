@@ -48,7 +48,7 @@ export function ChosenBand({ chosen, takesCategory, onClose }: ChosenBandProps) 
                 onChange={(id) => setCategory(Number(id))}
               />
               <Button
-                look="dark"
+                look="main"
                 disabled={!giving || problem !== undefined}
                 onClick={() => giving && send(run("set_category", giving))}
               >

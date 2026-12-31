@@ -68,6 +68,7 @@ test.each(SIDES)("what is written on each ground can be read, %s", (_, text) => 
   const written = {
     bg: ["ink", "slate", "blue", "red", "needs"],
     side: ["ink", "slate", "red", "needs"],
+    hover: ["ink", "slate", "red", "needs"],
     current: ["ink"],
     fill: ["ink", "slate"],
     redfill: ["red"],

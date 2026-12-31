@@ -24,9 +24,7 @@ export function ToChoose({ open, settling, onKeep, onNext, onClose }: ToChoosePr
           <div>
             <Actions>
               {onNext && <ConflictButton onClick={onNext}>Next conflict</ConflictButton>}
-              <ConflictButton look="quiet" onClick={onClose}>
-                Close
-              </ConflictButton>
+              <ConflictButton onClick={onClose}>Close</ConflictButton>
             </Actions>
           </div>
         </div>

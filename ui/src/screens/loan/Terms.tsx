@@ -139,12 +139,16 @@ function FormBand(props: FormBandProps) {
       </form>
       <div>
         <Actions>
-          <Button look="dark" type="submit" form="loan-form" disabled={!preview.result}>
+          <Button
+            look="main"
+            type="submit"
+            form="loan-form"
+            disabled={!preview.result}
+            why={preview.problem ? undefined : "Nothing is changed yet"}
+          >
             Save changes
           </Button>
-          <Button look="quiet" onClick={onClose}>
-            Cancel
-          </Button>
+          <Button onClick={onClose}>Cancel</Button>
         </Actions>
         <Says text={preview.result?.effect.notes.join(" ")} problem={preview.problem} />
       </div>

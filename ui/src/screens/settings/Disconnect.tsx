@@ -52,12 +52,10 @@ export function Disconnect({ sync, onClose }: DisconnectProps) {
         {queued > 0 && <Lead need>{queuedOnes(queued)}</Lead>}
         {told && <Says problem={told} />}
         <Actions>
-          <Button look="dark" aria-disabled={waits} onClick={disconnect}>
+          <Button look="main" aria-disabled={waits} onClick={disconnect}>
             {queued > 0 ? "Disconnect all the same" : "Disconnect"}
           </Button>
-          <Button look="quiet" onClick={onClose}>
-            Cancel
-          </Button>
+          <Button onClick={onClose}>Cancel</Button>
         </Actions>
       </div>
       <div>

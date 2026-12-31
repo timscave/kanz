@@ -115,10 +115,11 @@ function WhatToDo({ goal, target, changed, onChange, onClose }: WhatToDoProps) {
       <Actions>
         {fund && (
           <Button
+            figure={to_fund.text}
             disabled={funding.problem !== undefined}
             onClick={() => act(() => run("fund_targets", fund))}
           >
-            Fund this month, {to_fund.text}
+            Fund this month
           </Button>
         )}
         <Button onClick={onChange} autoFocus={changed}>
@@ -136,18 +137,22 @@ function WhatToDo({ goal, target, changed, onChange, onClose }: WhatToDoProps) {
         <Says text={notes.join(" ")} problem={funding.problem} />
       )}
       <Actions>
-        <Button look="quiet" onClick={() => navigate(budgetAt(undefined, id))}>
+        <Button look="minor" icon="budget" onClick={() => navigate(budgetAt(undefined, id))}>
           Open in Budget
         </Button>
         <Button
-          look="quiet"
+          look="minor"
+          icon="home"
           onClick={() => act(() => run("pin_category", { category: id, pinned: !pinned }))}
         >
           {pinned ? "Take off Home" : "Pin to Home"}
         </Button>
-        {(state === "reached" || isPast) && (
+      </Actions>
+      {(state === "reached" || isPast) && (
+        <Actions apart>
           <Button
-            look="red"
+            look="danger"
+            icon="trash"
             onClick={() => {
               run("set_goal", { category: id, remove: true });
               onClose();
@@ -155,8 +160,8 @@ function WhatToDo({ goal, target, changed, onChange, onClose }: WhatToDoProps) {
           >
             Remove the goal
           </Button>
-        )}
-      </Actions>
+        </Actions>
+      )}
     </div>
   );
 }
@@ -206,12 +211,15 @@ function ChangeForm({ goal, target, onClose }: ChangeFormProps) {
         <Checkbox label="Every year" checked={yearly} onChange={setYearly} />
       </div>
       <Actions>
-        <Button look="dark" type="submit" disabled={!preview.result}>
+        <Button
+          look="main"
+          type="submit"
+          disabled={!preview.result}
+          why={isSame ? "Nothing is changed yet" : undefined}
+        >
           Save changes
         </Button>
-        <Button look="quiet" onClick={onClose}>
-          Cancel
-        </Button>
+        <Button onClick={onClose}>Cancel</Button>
       </Actions>
     </form>
   );

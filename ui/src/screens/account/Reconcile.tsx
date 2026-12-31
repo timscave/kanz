@@ -101,8 +101,8 @@ function Differs({ check, by }: CheckProps & { readonly by: Amount }) {
     <div {...guard}>
       <Hint>Find the missing or wrong transaction, or add an adjustment.</Hint>
       <Actions>
-        <Button disabled={sending} onClick={() => send(true)}>
-          Add an adjustment, {by.text}
+        <Button figure={by.text} disabled={sending} onClick={() => send(true)}>
+          Add an adjustment
         </Button>
         <Button onClick={check.checkAgain}>Check again</Button>
       </Actions>
@@ -144,14 +144,10 @@ export function ReconcileForm({ check, autoFocus, onCancel }: ReconcileFormProps
           autoFocus={autoFocus}
           onChange={check.type}
         />
-        <Button look="dark" type="submit" disabled={sending}>
+        <Button look="main" type="submit" disabled={sending}>
           Check
         </Button>
-        {onCancel && (
-          <Button look="quiet" onClick={onCancel}>
-            Cancel
-          </Button>
-        )}
+        {onCancel && <Button onClick={onCancel}>Cancel</Button>}
       </Actions>
       {problem && <Refusal problem={problem} />}
     </form>

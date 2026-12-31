@@ -33,7 +33,12 @@ export function Rename({ what, id, name }: OneOf & { readonly name: string }) {
         error={problem?.message}
       />
       <Actions>
-        <Button type="submit" look="dark" disabled={!isOther || problem !== undefined}>
+        <Button
+          type="submit"
+          look="main"
+          disabled={!isOther || problem !== undefined}
+          why={isOther ? undefined : "Type another name"}
+        >
           Rename
         </Button>
       </Actions>
@@ -69,8 +74,8 @@ export function Delete({ what, id, label, others, onDone }: DeleteProps) {
           onChange={setInto}
         />
       )}
-      <Actions>
-        <Button look="red" onClick={remove}>
+      <Actions apart>
+        <Button look="danger" icon="trash" onClick={remove}>
           Delete
         </Button>
       </Actions>

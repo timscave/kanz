@@ -40,6 +40,63 @@ test("only the name of the app and what is typed in a terminal have wider spacin
   ]);
 });
 
+const sources = files.filter((name) => /\.tsx$/.test(name) && !/\.test\./.test(name));
+
+test("every button is as high as a field, and no screen has a size of its own for one", () => {
+  const button = rules.find(({ selector }) => selector === ".button")?.body ?? "";
+  expect(button).toContain("height: var(--control)");
+  const sized = rules.filter(
+    ({ selector, body }) =>
+      /\.button(?![-\w])/.test(selector) &&
+      selector !== ".button" &&
+      /(^|[\s;])(height|min-height|padding|padding-block|font-size|border-radius):/.test(body),
+  );
+  // The plus of Add transaction in a small page is a square.
+  expect(sized.map(({ selector }) => selector)).toEqual([".header-tools .button.main"]);
+});
+
+test("a button that cannot be used has a ground and no outline, whatever its look", () => {
+  const css = read("parts/Button.css");
+  const off = '.button:is(:disabled, [aria-disabled="true"])';
+  const body = rules.find(({ selector }) => selector === off)?.body ?? "";
+  expect(body).toContain("border-color: transparent");
+  expect(body).toContain("background: var(--fill)");
+  expect(body).toContain("color: var(--off)");
+  // It is after the looks and what they do under the pointer, and weighs as much as they do.
+  expect(css.indexOf(`${off} {`)).toBeGreaterThan(css.lastIndexOf(":active"));
+});
+
+test("what deletes is on a line of its own", () => {
+  const of = (pattern: RegExp) => sources.flatMap((name) => read(name).match(pattern) ?? []).length;
+  expect(of(/look="danger"/g)).toBeGreaterThan(3);
+  // The gallery has one more that cannot be used.
+  expect(of(/<Actions apart>\s*<Button\s+look="danger"/g)).toBe(of(/look="danger"/g) - 1);
+});
+
+test("no button has an amount after a comma", () => {
+  const has = sources.filter((name) =>
+    /<Button\b(?:(?!<\/Button>)[\s\S])*, (?:\{|\$\{)[\w.]+text\}/.test(read(name)),
+  );
+  expect(has).toEqual([]);
+});
+
+test("a row that opens answers the pointer, paler than the selected one", () => {
+  const ground = (selector: string) =>
+    /--row-ground: var\((--\w+)\)/.exec(
+      rules.find((rule) => rule.selector === selector)?.body ?? "",
+    )?.[1];
+  expect(ground(".row.opens:not(.selected):hover")).toBe("--hover");
+  expect(ground(".row.selected")).toBe("--side");
+});
+
+test("hover and press take the time of the tokens, which is none with less motion", () => {
+  const own = rules.filter(
+    ({ body }) => /transition(-duration)?:/.test(body) && !/var\(--motion-/.test(body),
+  );
+  // The ring of an update that is downloaded, which has a rule of its own for less motion.
+  expect([...new Set(own.map(({ selector }) => selector))]).toEqual([".update-ring-done"]);
+});
+
 /** Another place for blue is another meaning. The mark has its blue dot, and is drawn in `Mark.tsx`. */
 test("blue is ready to assign, the field being typed in and the focus", () => {
   expect(where(/var\(--blue\)/).sort()).toEqual(
@@ -103,7 +160,7 @@ test("figures are in the condensed face, but in a sentence, a date or a count", 
       // Dates, times and counts.
       ".change-time",
       ".conflict-when",
-      ".home-line span",
+      ".home-when",
       ".transaction-day",
       // The amounts among these have the face in a rule of their own.
       ".field",

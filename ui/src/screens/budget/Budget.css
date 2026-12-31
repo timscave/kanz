@@ -37,8 +37,8 @@
   font-weight: 400;
   color: var(--faint);
 }
-.figure.bad {
-  color: var(--red);
+.figure .chip {
+  margin-right: -6px;
 }
 /* The field is around the amount, which stays in line with the others. */
 .assigned {

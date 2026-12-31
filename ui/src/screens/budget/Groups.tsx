@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { Chip } from "../../parts/Chip";
 import { classes } from "../../parts/classes";
 import { GroupHeading } from "../../parts/GroupHeading";
 import { Row, RowFigure, RowName } from "../../parts/Row";
@@ -58,7 +59,9 @@ const CategoryRow = memo(function CategoryRow(props: CategoryProps) {
       <RowName>{cut}</RowName>
       <AssignedField category={category} month={month} />
       <span className={classes("figure", activity.milli === 0 && "zero")}>{activity.text}</span>
-      <span className={classes("figure", "available", tone)}>{available.text}</span>
+      <span className={classes("figure", "available", tone)}>
+        {tone === "bad" ? <Chip tone="bad">{available.text}</Chip> : available.text}
+      </span>
     </Row>
   );
 });

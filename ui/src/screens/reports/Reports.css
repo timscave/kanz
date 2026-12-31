@@ -38,6 +38,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.crumbs a {
+  text-decoration: underline;
+  text-decoration-color: var(--off);
+  text-underline-offset: 3px;
+}
 .crumbs a:hover {
   color: var(--ink);
 }
@@ -114,15 +119,7 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.report-open {
-  padding: 4px 5px;
-  border-radius: var(--radius-control);
-  font-size: var(--size-text);
-  font-weight: 500;
-  color: var(--slate);
-}
-.report-link:hover,
-.report-open:hover {
+.report-link:hover {
   color: var(--ink);
 }
 .figure {

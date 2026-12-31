@@ -1,5 +1,6 @@
 import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
 import { Link } from "react-router";
+import { Chip } from "./Chip";
 import { classes } from "./classes";
 import { hue } from "./types";
 import "./Row.css";
@@ -97,5 +98,10 @@ export function RowFigure({
   readonly tone?: "zero" | "debt" | "need" | "bad";
   readonly children?: ReactNode;
 }) {
-  return <span className={classes("row-figure", tone)}>{children}</span>;
+  const isChip = tone === "bad" || tone === "need";
+  return (
+    <span className={classes("row-figure", tone)}>
+      {isChip ? <Chip tone={tone}>{children}</Chip> : children}
+    </span>
+  );
 }

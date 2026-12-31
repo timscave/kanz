@@ -58,10 +58,12 @@ function contrast(one: string, other: string) {
   return (high + 0.05) / (low + 0.05);
 }
 
-test.each([
+const SIDES = [
   ["light", css],
   ["dark", dark],
-])("what is written on each ground can be read, %s", (_, text) => {
+] as const;
+
+test.each(SIDES)("what is written on each ground can be read, %s", (_, text) => {
   const colour = coloursOf(text);
   const written = {
     bg: ["ink", "slate", "blue", "red", "needs"],
@@ -79,3 +81,19 @@ test.each([
   );
   expect(pale).toEqual([]);
 });
+
+/**
+ * Paler than second text, and still a text that is read: 4.5 to 1 on the ground of a field, which the
+ * walk of the app holds too. On the ground of a field that is switched off 3 to 1 is enough.
+ */
+test.each(SIDES)(
+  "what stands in an empty field can be read, and is not taken for a value, %s",
+  (_, text) => {
+    const { empty = "", slate = "", bg = "", side = "" } = coloursOf(text);
+    expect(contrast(empty, bg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(empty, side)).toBeGreaterThanOrEqual(3);
+    for (const ground of [bg, side]) {
+      expect(contrast(empty, ground)).toBeLessThan(contrast(slate, ground) - 0.5);
+    }
+  },
+);

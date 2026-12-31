@@ -291,7 +291,11 @@ the gallery shows every one in every state.
 - **The band** is where things open until the drawer, the modal and the popover of #307 take its place. It
   takes the focus when it opens and gives it back when it closes. Give it the `key` of
   what is open.
-- **Fields.** An `AmountField` holds the text as it was typed; `kanz-core` reads it. A `DateField`
+- **Fields.** `Fields.css` makes every field as high as `--control`, with ink for what is typed and `--empty` for
+  a placeholder, so a screen sets neither. The look `big` of an `AmountField`, for a transaction, is the one that
+  is higher, and it shows its label. Its `placeholder` is a zero that `useAmount("0")` writes. `FieldStates.tsx` in
+  the gallery has each field empty, filled, in focus, refused and switched off.
+  An `AmountField` holds the text as it was typed; `kanz-core` reads it. A `DateField`
   draws the text it is given and uses the browser's date field for typing and picking. `Select`
   finds an option by typing, and its list opens above the field when there is no room under it. One
   that takes new names keeps what was typed when the focus leaves it. `MonthField` is a month to come,
@@ -509,4 +513,4 @@ that compares it with the bank. The operations say the difference and what to do
 - `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and
   no address outside, and it brings its seven font files.
 - `styles/tokens.test.ts` and `styles/look.test.ts`: the tokens are the same in their four files, what is written on
-  each ground has a contrast of 4.5 to 1, and the stylesheets keep to the look.
+  each ground has a contrast of 4.5 to 1, a placeholder too, and the stylesheets keep to the look.

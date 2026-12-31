@@ -3,7 +3,8 @@
   padding: 0;
 }
 .field.select input {
-  padding: 5px 32px 5px 10px;
+  align-self: stretch;
+  padding: 0 32px 0 10px;
   text-overflow: ellipsis;
   cursor: pointer;
 }
@@ -20,34 +21,18 @@
 .field.select.coloured input {
   padding-left: 27px;
 }
-.field.select.look-bar {
-  height: auto;
-  border-color: color-mix(in srgb, var(--ink) 30%, transparent);
-  font-size: 15.5px;
-}
-.field.select.look-bar:focus-within {
-  border-color: var(--blue);
-}
 .field.select.look-bar input {
   flex: none;
   width: auto;
   field-sizing: content;
   max-width: 220px;
-  padding: 3px 29px 3px 11px;
   font-weight: 500;
-  color: var(--ink);
-}
-.field.select.look-bar > .icon {
-  right: 9px;
 }
 .field.select.look-line {
-  height: 28px;
   width: 200px;
-  font-size: 16px;
 }
 .field.select.look-line input {
   font-weight: 600;
-  color: var(--ink);
 }
 /* As wide as its text, from a width of its own. */
 .field.select.fits {

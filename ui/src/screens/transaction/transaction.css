@@ -177,7 +177,7 @@ button.transaction-category:hover .icon {
   color: var(--slate);
 }
 .split {
-  max-height: 142px;
+  max-height: 144px;
   overflow-y: auto;
   scrollbar-width: thin;
 }

@@ -49,8 +49,8 @@ test("blue is ready to assign, the field being typed in and the focus", () => {
       ".strip-names .ready",
       ".assigned input:focus",
       ".field:focus-within",
-      ".field.search:focus-within",
-      ".field.select.look-bar:focus-within",
+      // The same, where the gallery shows it.
+      ".in-focus .field",
       ".search-line input",
       ".checkbox input:focus-visible + i",
       ".segmented:has(:focus-visible)",
@@ -61,6 +61,29 @@ test("blue is ready to assign, the field being typed in and the focus", () => {
     (name) => /\.tsx$/.test(name) && !/\.test\./.test(name) && read(name).includes("--blue"),
   );
   expect(drawn).toEqual([join("parts", "Mark.tsx")]);
+});
+
+test("the gallery draws the focus of a field as the field does", () => {
+  const drawn = (of: string) => rules.find(({ selector }) => selector === of)?.body.trim();
+  expect(drawn(".in-focus .field")).toBeDefined();
+  expect(drawn(".in-focus .field")).toBe(drawn(".field:focus-within"));
+});
+
+const HELD = ["Fields.css", "Select.css", "Options.css"];
+test.each(HELD)("the fields keep to the scale of sizes and radii, %s", (name) => {
+  const off = [...read(join("parts", name)).matchAll(/(?:font-size|border-radius): ([^;]+);/g)]
+    .map(([, value = ""]) => value)
+    .filter((value) => !/^(?:(?:0|50%|var\(--(?:size|radius)-[a-z]+\)) ?)+$/.test(value));
+  expect(off).toEqual([]);
+});
+
+test("a field, one of a few and the options of a list are as high as a control", () => {
+  const high = where(/(?:^|\s)height: var\(--control\)/);
+  expect(high).toEqual(expect.arrayContaining([".field", ".segmented", ".option"]));
+  const others = rules
+    .filter(({ selector, body }) => selector.startsWith(".field") && /(?:^|\s)height:/.test(body))
+    .map(({ selector }) => selector);
+  expect(others.sort()).toEqual([".field", ".field.amount.look-big"]);
 });
 
 test("an icon has the same colours and shape on the current screen", () => {

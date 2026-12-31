@@ -54,6 +54,18 @@ test("N opens the form on any screen, and it adds what was spent from the keyboa
   expect(cash()).toBe("Cash 1\u202f750.00");
 });
 
+test("the amount says what it is before anything is typed, in the format of Settings", async () => {
+  const { user, store } = await open("/spending");
+  await user.click(button("Add transaction"));
+  expect(screen.getByText("Amount", { selector: ".band label" })).toBeDefined();
+  expect(field("Amount").value).toBe("");
+  expect(field("Amount").placeholder).toBe("0.00");
+  await act(async () => {
+    await store.run("update_settings", { numbers: "1 234,56" });
+  });
+  expect(field("Amount").placeholder).toBe("0,00");
+});
+
 test("a title is what was typed, and no category is needed", async () => {
   const { user, undo } = await open("/spending?account=1");
   await user.click(button("Add transaction"));

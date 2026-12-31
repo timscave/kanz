@@ -57,6 +57,10 @@ picture of the app can be laid over the mock.
   Red means overspent and nothing else. Brown (`--needs`) means "more needed" and "needs a category".
 - **Buttons.** The main button is ink, one to a surface. A grey button has the fill `--fill`, and a minor one the
   outline `--edge`.
+- **Fields.** What is typed or chosen is ink. What stands in an empty field is paler (`--empty`) and has a
+  contrast of 4.5 to 1 at least, as every text that is read. The amount of a transaction has its label in view, and a zero in the format of
+  Settings until something is typed. It is higher than the other fields, as its figure is large. A refused
+  field has a brown outline with the reason under it. One that is switched off is slate on `--side`.
 - **Trouble has a ground.** An overspent figure is a chip on `--redfill`, and "more needed" one on
   `--needsfill`.
 - **What is current.** The current screen or account in the sidebar is bold, on `--current`. Its icon keeps its
@@ -77,7 +81,7 @@ picture of the app can be laid over the mock.
   | `--radius-bar` | 2 | bars, squares |
   | `--radius-control` | 6 | controls, rows, chips |
   | `--radius-panel` | 10 | panels |
-  | `--control` | 32 | the height of a button and of a field |
+  | `--control` | 32 | the height of a button, a field, one of a few in view, and a line of a list to choose from |
 
 - **Motion.** Hover and press change over 120 ms (`--motion-press`), a panel opens over 160 ms (`--motion-open`).
   Both are 0 when the system asks for less motion.

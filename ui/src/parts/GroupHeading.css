@@ -89,8 +89,8 @@
   gap: 9px;
 }
 .column-head {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--size-caption);
+  font-weight: 500;
 }
 .column-head.end {
   text-align: right;

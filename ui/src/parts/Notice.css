@@ -10,10 +10,10 @@
   gap: 14px;
   max-width: calc(100vw - var(--sidebar) - 40px);
   padding: 8px 10px 8px 14px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--ink);
   color: var(--bg);
-  font-size: 16px;
+  font-size: var(--size-text);
   white-space: nowrap;
   box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 22%, transparent);
 }

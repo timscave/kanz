@@ -1,5 +1,5 @@
 .square {
   flex: none;
-  border-radius: 2px;
+  border-radius: var(--radius-bar);
   background: var(--h);
 }

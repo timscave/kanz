@@ -24,7 +24,7 @@
   min-width: 0;
 }
 .band .button {
-  font-size: 15px;
+  font-size: var(--size-text);
   padding: 3px 9px;
 }
 .band .button.red {
@@ -40,7 +40,7 @@
   display: flex;
   align-items: baseline;
   gap: 10px;
-  font-size: 22px;
+  font-size: var(--size-panel);
   font-weight: 700;
   line-height: 1.1;
 }
@@ -52,7 +52,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--text);
-  font-size: 14.5px;
+  font-size: var(--size-small);
   font-weight: 500;
   color: var(--slate);
 }
@@ -76,7 +76,7 @@
 .facts {
   display: flex;
   gap: 20px;
-  font-size: 15.5px;
+  font-size: var(--size-text);
   color: var(--slate);
   white-space: nowrap;
 }
@@ -97,7 +97,7 @@
 }
 .hint b {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 .lead.need {
@@ -110,13 +110,13 @@
   align-items: center;
 }
 .lines-title {
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--size-caption);
+  font-weight: 500;
   color: var(--slate);
 }
 .lines-title span {
   font-family: var(--text);
-  font-weight: 500;
+  font-weight: 400;
   margin-left: 6px;
 }
 .lines li,

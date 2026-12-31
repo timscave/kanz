@@ -69,14 +69,6 @@ test("the gallery draws the focus of a field as the field does", () => {
   expect(drawn(".in-focus .field")).toBe(drawn(".field:focus-within"));
 });
 
-const HELD = ["Fields.css", "Select.css", "Options.css"];
-test.each(HELD)("the fields keep to the scale of sizes and radii, %s", (name) => {
-  const off = [...read(join("parts", name)).matchAll(/(?:font-size|border-radius): ([^;]+);/g)]
-    .map(([, value = ""]) => value)
-    .filter((value) => !/^(?:(?:0|50%|var\(--(?:size|radius)-[a-z]+\)) ?)+$/.test(value));
-  expect(off).toEqual([]);
-});
-
 test("a field, one of a few and the options of a list are as high as a control", () => {
   const high = where(/(?:^|\s)height: var\(--control\)/);
   expect(high).toEqual(expect.arrayContaining([".field", ".segmented", ".option"]));

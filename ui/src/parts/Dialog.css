@@ -7,7 +7,7 @@
   margin: 0 auto;
   padding: 0;
   border: 1px solid var(--ink);
-  border-radius: 8px;
+  border-radius: var(--radius-panel);
   background: var(--bg);
   color: var(--ink);
   box-shadow: 0 18px 48px color-mix(in srgb, var(--ink) 24%, transparent);

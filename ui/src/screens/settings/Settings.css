@@ -38,12 +38,12 @@
 }
 .setting .button {
   padding: 3px 10px;
-  font-size: 15px;
+  font-size: var(--size-text);
 }
 .settings-note {
   max-width: 62ch;
   margin-top: 14px;
-  font-size: 15px;
+  font-size: var(--size-text);
   line-height: 1.4;
   color: var(--slate);
 }
@@ -61,7 +61,7 @@
   font-variant-numeric: tabular-nums;
 }
 .setup-columns .word-button {
-  font-size: 14.5px;
+  font-size: var(--size-text);
   color: var(--slate);
   text-decoration: none;
 }
@@ -97,7 +97,7 @@
 .hue {
   width: 20px;
   height: 20px;
-  border-radius: 4px;
+  border-radius: var(--radius-bar);
   background: var(--h);
 }
 .hue.on {
@@ -108,8 +108,8 @@
 .token {
   padding: 7px 10px;
   border: 1px solid var(--line);
-  border-radius: 5px;
-  font-size: 13.5px;
+  border-radius: var(--radius-control);
+  font-size: var(--size-small);
   overflow-wrap: anywhere;
   user-select: all;
 }

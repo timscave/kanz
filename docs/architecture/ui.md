@@ -513,4 +513,4 @@ that compares it with the bank. The operations say the difference and what to do
 - `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and
   no address outside, and it brings its seven font files.
 - `styles/tokens.test.ts` and `styles/look.test.ts`: the tokens are the same in their four files, what is written on
-  each ground has a contrast of 4.5 to 1, a placeholder has 3 to 1, and the stylesheets keep to the look.
+  each ground has a contrast of 4.5 to 1, a placeholder too, and the stylesheets keep to the look.

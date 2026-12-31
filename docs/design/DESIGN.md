@@ -58,7 +58,7 @@ picture of the app can be laid over the mock.
 - **Buttons.** The main button is ink, one to a surface. A grey button has the fill `--fill`, and a minor one the
   outline `--edge`.
 - **Fields.** What is typed or chosen is ink. What stands in an empty field is paler (`--empty`) and has a
-  contrast of 3 to 1 at least. The amount of a transaction has its label in view, and a zero in the format of
+  contrast of 4.5 to 1 at least, as every text that is read. The amount of a transaction has its label in view, and a zero in the format of
   Settings until something is typed. It is higher than the other fields, as its figure is large. A refused
   field has a brown outline with the reason under it. One that is switched off is slate on `--side`.
 - **Trouble has a ground.** An overspent figure is a chip on `--redfill`, and "more needed" one on

@@ -1,0 +1,4 @@
+/* Its buttons are those of the foot. */
+.panel-foot > .after-check {
+  display: contents;
+}

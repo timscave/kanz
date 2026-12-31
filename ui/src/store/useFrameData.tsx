@@ -9,9 +9,9 @@ import { useRead } from "./hooks";
 import type { Store, StoreNotice } from "./Store";
 
 type Opens = Readonly<Record<string, ComponentType<OverProps>>>;
-const OVER = { search: Search } satisfies Opens;
+const OVER = { search: Search, transaction: AddTransaction } satisfies Opens;
 /** In the band of the screen that is shown. */
-const IN_BAND = { transaction: AddTransaction, account: AddAccount } satisfies Opens;
+const IN_BAND = { account: AddAccount } satisfies Opens;
 
 /** The button of a notice in place of Undo, when it is about keeping theirs. */
 const AFTER_ALL = { name: "Keep mine after all", waits: "Keeping mine" };

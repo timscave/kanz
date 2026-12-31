@@ -17,9 +17,11 @@ function person(page) {
   const button = (name, within = page) =>
     within.getByRole("button", { name, exact: typeof name === "string" }).first();
   const band = (name) => page.getByRole("region", { name, exact: true });
+  const modal = (name) => page.getByRole("dialog", { name, exact: true });
   const self = {
     page,
     band,
+    modal,
     press: (name, within) => button(name, within).click(),
     /** For a button that comes in the place of another one: it takes no click in the first half second. */
     async pressNew(name, within) {
@@ -46,7 +48,7 @@ function person(page) {
     heading: (name) => page.getByRole("heading", { level: 1, name, exact: true }).waitFor(),
     async reconcile(name, balance, adjust) {
       await self.press("Reconcile");
-      const form = band(`Reconcile ${name}`);
+      const form = modal(`Reconcile ${name}`);
       await self.type("Real balance", balance, form);
       await self.press("Check", form);
       if (adjust) await self.pressNew(adjust, form);
@@ -63,10 +65,10 @@ function person(page) {
       await self.press("Add the account", form);
       await self.heading(name);
     },
-    /** Adds a transaction in the band that N opens. */
+    /** Adds a transaction in the modal that N opens. */
     async spend(amount, fields, kind) {
       await self.press("Add transaction");
-      const form = band("New transaction");
+      const form = modal("New transaction");
       if (kind) await form.getByRole("radio", { name: kind }).check({ force: true });
       await self.type("Amount", amount, form);
       for (const [field, value] of Object.entries(fields)) {
@@ -160,7 +162,7 @@ async function middle(me) {
   const current = { Account: "Current account" };
   await me.spend("62.40+18.10", { Title: "Supermarket", Category: "Groceries", ...current });
   await me.press("Add transaction");
-  const form = me.band("New transaction");
+  const form = me.modal("New transaction");
   await me.type("Amount", "90", form);
   await me.title("Supermarket", form);
   await me.choose("Account", "Current account", form);

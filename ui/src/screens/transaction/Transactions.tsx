@@ -9,7 +9,7 @@ import { SearchField } from "../../parts/Fields";
 import type { HeaderFigure } from "../../parts/Header";
 import { Select } from "../../parts/Select";
 import { type AccountView, type Found, type Show, useLines, useMonth, useRead } from "../../store";
-import { ChosenBand } from "./ChosenBand";
+import { ChosenTransactions } from "./ChosenTransactions";
 import { OpenTransaction } from "./OpenTransaction";
 import { TransactionList } from "./TransactionList";
 import { useAccounts } from "./useOptions";
@@ -28,12 +28,10 @@ interface TransactionsProps {
   readonly account?: AccountView;
   /** A button in the bar. */
   readonly action?: ReactNode;
-  /** A band of the screen's own. It comes before the transaction that is open. */
-  readonly band?: ReactNode;
 }
 
 /** A screen that is a list of transactions: Spending, or an account. */
-export function Transactions({ title, figures, account, action, band }: TransactionsProps) {
+export function Transactions({ title, figures, account, action }: TransactionsProps) {
   const { place, go, query } = usePlace();
   const { onAddTransaction } = useFrame();
   const { show, text, open, narrowed } = place;
@@ -62,24 +60,27 @@ export function Transactions({ title, figures, account, action, band }: Transact
   );
   const choose = (next: ReadonlySet<number>) => setChoice({ listed, ids: next });
 
-  const close = () => go({ open: undefined });
+  /** A person goes on in the list, with the arrows or choosing, so what opens leaves the focus there. */
+  const [inList, setInList] = useState(false);
+  const isOpen = typeof open === "number";
+  const close = () => {
+    setInList(false);
+    go({ open: undefined });
+  };
   const line = lines.find((one) => one.id === open);
   const opened =
     chosen.size > 0 ? (
-      <ChosenBand
+      <ChosenTransactions
         chosen={[...chosen]}
         takesCategory={account?.on_budget !== false}
         onClose={() => choose(NOBODY)}
       />
     ) : (
-      band ||
-      (typeof open === "number" && (
-        <OpenTransaction key={open} id={open} line={line} onClose={close} />
-      ))
+      isOpen && <OpenTransaction key={open} id={open} line={line} beside={inList} onClose={close} />
     );
 
   return (
-    <Page band={opened}>
+    <Page drawer={opened}>
       <PageHeader title={title} figures={figures} />
       <Bar
         actions={
@@ -111,13 +112,26 @@ export function Transactions({ title, figures, account, action, band }: Transact
           lines={lines}
           months={data?.months ?? []}
           balance={account !== undefined}
-          open={typeof open === "number" ? open : undefined}
+          open={isOpen ? open : undefined}
           onOpen={(id) => {
             choose(NOBODY);
+            setInList(false);
             if (id !== open) go({ open: id });
           }}
+          onWalk={
+            isOpen && chosen.size === 0
+              ? (id) => {
+                  setInList(true);
+                  // In the place of the step before, or Back would go through every line.
+                  go({ open: id }, true);
+                }
+              : undefined
+          }
           chosen={chosen}
-          onChoose={choose}
+          onChoose={(next) => {
+            setInList(true);
+            choose(next);
+          }}
           onEnd={more}
         />
       ) : problem ? (

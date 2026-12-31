@@ -55,9 +55,10 @@ width is written in `cqi`. `styles/widths.test.ts` holds both. The columns of a 
 
 A screen is a `Page` with a `PageHeader` in it. A [`Drawer`](#what-opens) goes in the `drawer` of the
 `Page`, on the right of what scrolls. A `Band` goes in its `band`: it stays at the bottom while the rest
-scrolls. A band that opens over any screen is the `band` of `FrameData`, as Add transaction is. The
+scrolls. A band that opens over any screen is the `band` of `FrameData`, as Add account is. The
 screen's own band or drawer waits behind it with what was typed in it. A `Modal` that opens over any
-screen goes in the `over` of `FrameData`, as Search does, and nothing has to wait for it: it lies over all.
+screen goes in the `over` of `FrameData`, as Search and Add transaction do, and nothing has to wait for it:
+it lies over all.
 
 ## The store
 
@@ -602,26 +603,33 @@ address takes the focus there, as the status in the sidebar does.
 `screens/transaction/` is shared by Spending and by an account: the list, the form, and the page
 around them.
 
-- `Transactions.tsx` is the page: the bar, the list and the band. `usePlace.ts` reads and changes the
+- `Transactions.tsx` is the page: the bar, the list and the drawer. `usePlace.ts` reads and changes the
   address, `/spending?open=&show=&text=&account=&month=&category=&group=`. Without `month` it
   is this month, or every month when a category or a group is given. Those two have no
   field of their own, so the bar says them, with a button that takes them off.
 - `TransactionList.tsx` draws the lines in view. A date is written once for its day, and a screen
   reader is told it on every line. A line is chosen with the square before it, with Space, or with
-  Shift and the arrows, and the band then has what can be done with all of them. The focus stays in
-  the list. A split shows its parts under it with a click on "Split, 2 categories" or with Right, and
-  Left puts them away. `under` of `VirtualList` tells how much room they take.
-- `OpenTransaction.tsx` asks for one transaction by its number when it is not among the lines that
-  are loaded. A deleted one shows what it was, and Restore.
-- `TransactionForm.tsx` adds and edits. Its title is a `SuggestField`: what is typed is what it holds,
-  and a title used before is only taken with the arrows or the pointer. One that was used before brings
-  its category, until another is chosen. `frame/over/AddTransaction.tsx` opens it on every screen, and
-  it closes when something is opened in the screen under it.
+  Shift and the arrows. `ChosenTransactions.tsx` is then the drawer, with what can be done with all of
+  them, and the focus stays in the list. A split shows its parts under it with a click on "Split, 2
+  categories" or with Right, and Left puts them away. `under` of `VirtualList` tells how much room they take.
+- `OpenTransaction.tsx` is the drawer of the one that is open. It asks for it by its number when it is not
+  among the lines that are loaded. The arrows walk the list and it follows, in the place of the same step of
+  Back. A deleted one shows what it was, and Restore.
+- `TransactionForm.tsx` adds in a modal and edits in the drawer, with the same fields in one column, in the
+  order they are typed. A transfer asks for its two accounts before the category, as they decide whether it
+  takes one. Its title is a `SuggestField`: what is typed is what it holds, and a title used before is only
+  taken with the arrows or the pointer. One that was used before brings its category, until another is
+  chosen. In the drawer no field has `autoFocus`, as the drawer follows the arrows. Once the drawer has the
+  focus, the form gives it to the amount, or to the category when that is what is missing.
+  `frame/over/AddTransaction.tsx` opens the modal on every screen.
 
 ### An account
 
-`/accounts/:id` is the same list with the balance after each line, and `?open=reconcile` the band
-that compares it with the bank. The operations say the difference and what to do about it. A loan is
+`/accounts/:id` is the same list with the balance after each line, and `?open=reconcile` the modal
+that compares it with the bank. The operations say the difference and what to do about it. When it differs
+the field is gone and the modal has the focus, as with any question: the Enter that checked may come twice,
+and the second one must not add an adjustment that nobody has read about. Home has the same check in its page,
+with `useReconcile` and `ReconcileForm`. A loan is
 `screens/loan/`.
 
 ## Tests
@@ -638,8 +646,8 @@ that compares it with the bank. The operations say the difference and what to do
   History, in the transaction form and in a form with a preview takes less than 16 ms. So does a step
   of the scroll of 30 000 transactions, and showing a write on a budget of five years, on Budget too.
   Going to another screen and opening the band take less than 100 ms on the same budget, and so does opening
-  a drawer, a modal and a popover in the gallery, on the sample. Of 2 000 conflicts
-  only the lines in view are drawn, and one opens in less than 50 ms. A read of
+  a drawer, a modal and a popover in the gallery, and a transaction, the next one and a new one on Spending, on
+  the sample. Of 2 000 conflicts only the lines in view are drawn, and one opens in less than 50 ms. A read of
   the page takes less than 5 ms. They run one at a time, with the loose bound unless
   `KANZ_REQUIRE_TIME_BUDGETS=1`.
 - `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and

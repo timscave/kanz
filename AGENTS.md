@@ -1,5 +1,9 @@
 # AGENTS.md
 
+**Read [`INTENT.md`](INTENT.md) first.** It says why Kanz exists, in a few promises to the person who
+uses it. Whatever you add keeps at least one of them and breaks none. If something that is already here
+keeps none, open an issue that says so and leave it in place: the owner decides when it goes.
+
 Instructions for every agent working on Kanz, and the short version of
 [`CONTRIBUTING.md`](CONTRIBUTING.md). Read [`CLAUDE.md`](CLAUDE.md) and
 [`docs/plan.md`](docs/plan.md) before your first change, then the architecture file for your area

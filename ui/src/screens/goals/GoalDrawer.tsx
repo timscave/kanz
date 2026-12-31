@@ -1,13 +1,14 @@
-import { type FormEvent, type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useNavigate } from "react-router";
 import { budgetAt } from "../../frame/addresses";
-import { useKeys } from "../../frame/keys";
-import { Actions, Band, BandTitle, Facts, Hint, Lead, Lines } from "../../parts/Band";
+import { Actions, Facts, Hint, Lead, Lines } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Drawer } from "../../parts/Drawer";
 import { AmountField, Checkbox } from "../../parts/Fields";
 import { MONTHS_AHEAD, MonthField } from "../../parts/MonthField";
 import { Says } from "../../parts/Says";
+import { GoalTrack } from "../../parts/Track";
 import {
   type CategoryView,
   type TargetView,
@@ -21,65 +22,75 @@ import {
   useWrite,
 } from "../../store";
 
-const COLUMNS = "clamp(250px, 28.85cqi, 300px) minmax(0, 1fr) clamp(210px, 24.05cqi, 250px)";
 const MONTHS_BACK = 4;
 
-interface GoalBandProps {
+interface GoalDrawerProps {
   readonly goal: CategoryView;
+  /** The arrows opened it, and go on in the calendar. */
+  readonly beside: boolean;
   readonly changing: boolean;
   readonly onChange: (changing: boolean) => void;
   readonly onClose: () => void;
 }
 
 /** A goal, open: how it gets there, what helps it, and what went in. */
-export function GoalBand(props: GoalBandProps) {
-  const { goal, changing, onChange, onClose } = props;
+export function GoalDrawer(props: GoalDrawerProps) {
+  const { goal, beside, changing, onChange, onClose } = props;
   const { target } = goal;
   const [changed, setChanged] = useState(false);
-  const closeForm = () => {
-    setChanged(true);
-    onChange(false);
-  };
-  // Over the band's own: Esc closes the form first.
-  useKeys({ close: changing ? closeForm : onClose });
   if (!target) return null;
-
+  if (changing) {
+    const closeForm = () => {
+      setChanged(true);
+      onChange(false);
+    };
+    return <ChangeGoal goal={goal} target={target} onClose={closeForm} />;
+  }
   return (
-    <Band label={goal.name} columns={COLUMNS} onClose={onClose}>
-      <div className="goal-what">
-        <BandTitle
-          title={goal.name}
-          words={goal.group.name}
-          figure={goal.available.text}
-          bad={goal.available.milli < 0}
-        />
-        <Facts
-          facts={[
-            ["Goal", target.amount.text],
-            ...(target.to_go ? ([["To go", target.to_go.text]] as const) : []),
-          ]}
-        />
-        {target.outlook && <Hint>{target.outlook}</Hint>}
-      </div>
-      {changing ? (
-        <ChangeForm goal={goal} target={target} onClose={closeForm} />
-      ) : (
-        <WhatToDo
-          goal={goal}
-          target={target}
-          changed={changed}
-          onChange={() => onChange(true)}
-          onClose={onClose}
-        />
-      )}
+    <Drawer {...head(goal)} title={goal.name} beside={beside} onClose={onClose}>
+      <HowFar goal={goal} target={target} />
+      <WhatToDo
+        goal={goal}
+        target={target}
+        changed={changed}
+        onChange={() => onChange(true)}
+        onClose={onClose}
+      />
       <WentIn goal={goal.id} since={target.since} />
-    </Band>
+    </Drawer>
   );
 }
 
-interface WhatToDoProps {
+const head = ({ group, available }: CategoryView) => ({
+  words: group.name,
+  figure: available.text,
+  tone: available.milli < 0 ? ("bad" as const) : undefined,
+});
+
+interface GoalProps {
   readonly goal: CategoryView;
   readonly target: TargetView;
+}
+
+/** What is saved of it, what is to go, and when it is due. */
+function HowFar({ goal, target }: GoalProps) {
+  const { amount, to_go, due_text, outlook } = target;
+  return (
+    <section className="goal-far">
+      <GoalTrack saved={goal.available} wanted={amount} colour={goal.colour} />
+      <Facts
+        facts={[
+          ["Goal", amount.text],
+          ...(to_go ? ([["To go", to_go.text]] as const) : []),
+          ...(due_text ? ([["Due", due_text]] as const) : []),
+        ]}
+      />
+      {outlook && <Hint>{outlook}</Hint>}
+    </section>
+  );
+}
+
+interface WhatToDoProps extends GoalProps {
   /** The form was just closed, so its button has the focus again. */
   readonly changed: boolean;
   readonly onChange: () => void;
@@ -91,14 +102,14 @@ function WhatToDo({ goal, target, changed, onChange, onClose }: WhatToDoProps) {
   const { state } = target;
   const run = useWrite();
   const navigate = useNavigate();
-  const buttons = useRef<HTMLDivElement>(null);
+  const buttons = useRef<HTMLElement>(null);
   const fund = to_fund.milli > 0 ? { categories: [id] } : undefined;
   const funding = usePreview("fund_targets", fund);
   const notes = funding.result?.effect.notes ?? [];
   const thisMonth = useToday().slice(0, 7);
   const isPast = target.due ? target.due < thisMonth : false;
 
-  /** Does what a button says. The button may go with it, and then the focus stays in the band. */
+  /** Does what a button says. The button may go with it, and then the focus stays in the drawer. */
   const act = (write: () => void) => {
     flushSync(write);
     if (document.activeElement === document.body) buttons.current?.querySelector("button")?.focus();
@@ -110,11 +121,12 @@ function WhatToDo({ goal, target, changed, onChange, onClose }: WhatToDoProps) {
   else if (state === "on_track") lead = <Lead>Nothing more is needed this month</Lead>;
 
   return (
-    <div ref={buttons}>
+    <section ref={buttons}>
       {lead}
       <Actions>
         {fund && (
           <Button
+            look="main"
             figure={to_fund.text}
             disabled={funding.problem !== undefined}
             onClick={() => act(() => run("fund_targets", fund))}
@@ -162,17 +174,12 @@ function WhatToDo({ goal, target, changed, onChange, onClose }: WhatToDoProps) {
           </Button>
         </Actions>
       )}
-    </div>
+    </section>
   );
 }
 
-interface ChangeFormProps {
-  readonly goal: CategoryView;
-  readonly target: TargetView;
-  readonly onClose: () => void;
-}
-
-function ChangeForm({ goal, target, onClose }: ChangeFormProps) {
+/** The form of a goal, in the place of its buttons. */
+function ChangeGoal({ goal, target, onClose }: GoalProps & { readonly onClose: () => void }) {
   const { currency } = useSettings();
   const months = useMonths(MONTHS_AHEAD);
   const opened = useOpened();
@@ -185,43 +192,38 @@ function ChangeForm({ goal, target, onClose }: ChangeFormProps) {
   const preview = usePreview("set_goal", isSame ? undefined : input);
   useUnsaved(!isSame);
 
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
+  const save = async () => {
     if (!preview.result) return;
     const sent = run("set_goal", input, { basedOn: opened });
     if (sent.predicted || (await sent).result) onClose();
   };
   return (
-    <form className="goal-form" onSubmit={save}>
-      <Lead>Change the goal</Lead>
-      <Actions>
-        <AmountField
-          look="line"
-          label="Goal"
-          value={amount}
-          unit={currency}
-          onChange={setAmount}
-          autoFocus
-        />
-        <Lead>by</Lead>
-        <MonthField label="Due" months={months} value={by} onChange={setBy} />
-      </Actions>
-      <div className="goal-says">
-        <Says text={preview.result?.effect.notes.join(" ")} problem={preview.problem} />
-        <Checkbox label="Every year" checked={yearly} onChange={setYearly} />
-      </div>
-      <Actions>
-        <Button
-          look="main"
-          type="submit"
-          disabled={!preview.result}
-          why={isSame ? "Nothing is changed yet" : undefined}
-        >
-          Save changes
-        </Button>
-        <Button onClick={onClose}>Cancel</Button>
-      </Actions>
-    </form>
+    <Drawer
+      {...head(goal)}
+      title={`Change ${goal.name}`}
+      onClose={onClose}
+      onSubmit={save}
+      foot={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            look="main"
+            type="submit"
+            disabled={!preview.result}
+            why={isSame ? "Nothing is changed yet" : undefined}
+          >
+            Save changes
+          </Button>
+        </>
+      }
+    >
+      <HowFar goal={goal} target={target} />
+      <AmountField label="Goal" value={amount} unit={currency} onChange={setAmount} autoFocus />
+      <MonthField label="Due" months={months} value={by} onChange={setBy} />
+      <Checkbox label="Every year" checked={yearly} onChange={setYearly} />
+      <Says text={preview.result?.effect.notes.join(" ")} problem={preview.problem} />
+      <WentIn goal={goal.id} since={target.since} />
+    </Drawer>
   );
 }
 

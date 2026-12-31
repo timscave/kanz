@@ -93,21 +93,10 @@
   left: 0;
   padding-left: 0;
 }
-.goal-what .hint {
+/* As wide as the drawer: there is no other to compare it with. */
+.goal-far .track-bar {
+  flex: 1;
+}
+.goal-far .hint {
   line-height: 1.35;
-}
-.goal-form {
-  display: grid;
-  gap: 9px;
-}
-.goal-says {
-  display: flex;
-  justify-content: space-between;
-  gap: 14px;
-  max-width: 420px;
-}
-.goal-says .checkbox {
-  flex: none;
-  margin-block: -1px;
-  font-size: var(--size-text);
 }

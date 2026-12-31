@@ -25,12 +25,14 @@ interface CalendarProps {
   readonly owedToYou: readonly LoanSummary[];
   readonly open: number | undefined;
   readonly onOpen: (goal: number) => void;
+  /** The arrows went to another goal while one is open. A loan opens on its own screen, so it is not told. */
+  readonly onWalk?: (goal: number) => void;
   readonly onLoan: (account: number) => void;
 }
 
 /** The months ahead, with a line for each goal that ends in a dot at the month it is due. */
 export function Calendar(props: CalendarProps) {
-  const { months, goals, payingOff, owedToYou, open, onOpen, onLoan } = props;
+  const { months, goals, payingOff, owedToYou, open, onOpen, onWalk, onLoan } = props;
   const names = useRef<HTMLDivElement>(null);
   const width = useWidth(names, WIDTH);
   const accounts = useRead("get_overview", {}).data?.accounts;
@@ -38,7 +40,7 @@ export function Calendar(props: CalendarProps) {
     accounts?.find((one) => one.id === loan.account.id)?.balance ?? loan.owed;
 
   return (
-    <List label="Goals and loans">
+    <List label="Goals and loans" onWalk={onWalk && ((id) => onWalk(Number(id)))}>
       <ColumnHeading
         name="Saving for"
         words={goals.length === 1 ? "1 goal" : `${goals.length} goals`}
@@ -181,6 +183,7 @@ function Goal({ goal, months, width, selected, onOpen }: GoalProps) {
   const at = isPaused || state === "reached" ? STATES[state] : undefined;
   return (
     <Row
+      id={goal.id}
       columns={COLUMNS}
       colour={colour}
       selected={selected}

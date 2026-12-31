@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import { Actions, Facts, Hint, Lead, Lines } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { Drawer } from "../../parts/Drawer";
-import { AmountField, TextField } from "../../parts/Fields";
+import { AmountField, Checkbox, TextField } from "../../parts/Fields";
 import { openRow } from "../../parts/focus";
 import { LoanTerms } from "../../parts/LoanTerms";
 import { Modal } from "../../parts/Modal";
@@ -10,9 +10,11 @@ import { MonthField } from "../../parts/MonthField";
 import { Popover } from "../../parts/Popover";
 import { Says } from "../../parts/Says";
 import { Select } from "../../parts/Select";
+import { GoalTrack } from "../../parts/Track";
 import { categories, type MockCategory, transactions } from "../sample";
 import { BudgetScene, type BudgetSceneProps } from "./BudgetScene";
 import { NewTransaction, SpendingScene, TransactionDrawer } from "./SpendingScene";
+import "../../screens/goals/Goals.css";
 
 /** What is open in the scene when it starts. */
 type Starts = "goal" | "assign" | "move" | "refused" | ModalName;
@@ -108,11 +110,13 @@ function CategoryDrawer({ category, beside, onOpen, onClose }: CategoryDrawerPro
 function GoalDrawer({ category, onClose }: Closes & { readonly category: MockCategory }) {
   const [amount, setAmount] = useState("7\u202f000.00");
   const [month, setMonth] = useState<string | undefined>("2027-06");
-  const [from, setFrom] = useState<string | number>("Emergency fund");
+  const [yearly, setYearly] = useState(false);
+  const { available, goal = available } = category;
   return (
     <Drawer
       title={`Change ${category.name}`}
       words={category.group}
+      figure={available.text}
       onClose={onClose}
       onSubmit={onClose}
       foot={
@@ -124,15 +128,19 @@ function GoalDrawer({ category, onClose }: Closes & { readonly category: MockCat
         </>
       }
     >
-      <AmountField label="Amount" value={amount} unit="MAD" onChange={setAmount} autoFocus />
+      <section className="goal-far">
+        <GoalTrack saved={available} wanted={goal} colour={category.colour} />
+        <Facts
+          facts={[
+            ["Goal", goal.text],
+            ["Due", "Aug 2027"],
+          ]}
+        />
+      </section>
+      <AmountField label="Goal" value={amount} unit="MAD" onChange={setAmount} autoFocus />
       <MonthField label="Due" months={MONTHS} value={month} onChange={setMonth} />
-      <Select label="Covered from" options={OPTIONS} value={from} onChange={setFrom} />
-      <Says text="429.00 a month from now to Jun 2027." />
-      <Actions apart>
-        <Button look="danger" icon="trash">
-          Remove the goal
-        </Button>
-      </Actions>
+      <Checkbox label="Every year" checked={yearly} onChange={setYearly} />
+      <Says text="134.00 a month instead of 756.00." />
     </Drawer>
   );
 }
@@ -217,6 +225,7 @@ function TermsModal({ onClose }: Closes) {
     day: "5",
     who: "Bank",
   });
+  const [from, setFrom] = useState<string | number>("Car loan payment");
   return (
     <Modal
       title="The terms of Car loan"
@@ -225,6 +234,10 @@ function TermsModal({ onClose }: Closes) {
       onSubmit={onClose}
       foot={<Foot commit="Save changes" onClose={onClose} />}
     >
+      <section>
+        <Facts facts={[["Still owed", "48\u202f500.00"]]} />
+        <Hint>The plan is worked out again from what is still owed.</Hint>
+      </section>
       <LoanTerms
         value={terms}
         onChange={(next) => setTerms({ ...terms, ...next, kind: "interest" })}
@@ -232,7 +245,8 @@ function TermsModal({ onClose }: Closes) {
         keepsKind
         startAt="payment"
       />
-      <Says text="The last payment is in Mar 2030." />
+      <Select label="Payments come out of" options={OPTIONS} value={from} onChange={setFrom} />
+      <Says text="Paid off Mar 2030, 1 month later." />
     </Modal>
   );
 }

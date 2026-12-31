@@ -9,7 +9,7 @@ import { Chart } from "./Chart";
 import "./Loan.css";
 import { Payments } from "./Payments";
 import { Plan } from "./Plan";
-import { TargetBand, TermsBand } from "./Terms";
+import { TargetModal, TermsModal } from "./Terms";
 
 /** The screen of an account that is a loan. */
 export function Loan({ account }: { readonly account: AccountView }) {
@@ -43,13 +43,8 @@ function Opened({ account, view }: OpenedProps) {
   const close = () => go({ open: undefined });
 
   const hasTarget = loan.kind === "flexible" && view.category;
-  let band = null;
-  if (open === "terms") band = <TermsBand key={open} view={view} onClose={close} />;
-  else if (open === "target" && hasTarget) {
-    band = <TargetBand key={open} view={view} onClose={close} />;
-  }
   return (
-    <Page band={band}>
+    <Page>
       <PageHeader title={account.name} figures={figures(view)} />
       {loan.kind === "interest" ? (
         <Chart
@@ -83,6 +78,8 @@ function Opened({ account, view }: OpenedProps) {
           onAll={(next) => go({ all: next })}
         />
       </div>
+      {open === "terms" && <TermsModal view={view} onClose={close} />}
+      {open === "target" && hasTarget && <TargetModal view={view} onClose={close} />}
     </Page>
   );
 }

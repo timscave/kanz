@@ -1,6 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { openApp } from "../../test/page";
 
 /** A figure as the format writes it: with a narrow space for the thousands. */
@@ -8,7 +8,8 @@ const n = (text: string) => text.replaceAll(/(\d) (?=\d{3})/g, "$1\u202f");
 const LAPTOP = n("New laptop, 2 400.00 saved, 9 200.00 by Nov 2027, 600.00 a month");
 const list = () => screen.findByRole("region", { name: "Goals and loans" });
 const rowOf = (name: string) => screen.getByRole("button", { name: new RegExp(`^${name},`) });
-const band = (name: string) => screen.getByRole("region", { name });
+const drawer = (name: string) => screen.getByRole("region", { name });
+const modal = (name: string) => screen.getByRole("dialog", { name });
 const button = (name: string) => screen.getByRole("button", { name });
 const says = () => screen.getByRole("status").textContent;
 
@@ -50,10 +51,59 @@ test("the arrows walk the goals, Enter opens one, and Esc gives the focus back",
   await user.keyboard("{Enter}");
   expect(router.state.location.search).toBe("?open=38");
   expect(rowOf("Domains").getAttribute("aria-current")).toBe("true");
-  expect(band("Domains").contains(document.activeElement)).toBe(true);
+  expect(drawer("Domains").contains(document.activeElement)).toBe(true);
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("region", { name: "Domains" })).toBeNull();
   expect(document.activeElement).toBe(rowOf("Domains"));
+});
+
+test("with a goal open, the arrows walk the goals and the drawer follows", async () => {
+  const user = userEvent.setup();
+  const { router } = await openApp("/goals");
+  await list();
+  await user.click(rowOf("Car insurance"));
+  expect(drawer("Car insurance").contains(document.activeElement)).toBe(true);
+  rowOf("Car insurance").focus();
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  expect(drawer("Eid gifts")).toBeTruthy();
+  expect(rowOf("Eid gifts").getAttribute("aria-current")).toBe("true");
+  // The focus stays in the calendar until Enter.
+  expect(document.activeElement).toBe(rowOf("Eid gifts"));
+  await user.keyboard("{Enter}");
+  expect(drawer("Eid gifts").contains(document.activeElement)).toBe(true);
+
+  // A loan opens on its own screen, so the last goal stays.
+  rowOf("New phone").focus();
+  await user.keyboard("{ArrowUp}{ArrowDown}{ArrowDown}");
+  expect(document.activeElement).toBe(rowOf("Car loan"));
+  expect(drawer("New phone")).toBeTruthy();
+  await user.keyboard("{Escape}");
+  expect(document.querySelector(".drawer")).toBeNull();
+  expect(router.state.location.search).toBe("");
+});
+
+test("Back does not go through every goal that the arrows went past", async () => {
+  const user = userEvent.setup();
+  const { router } = await openApp("/goals");
+  await list();
+  await user.click(rowOf("Car insurance"));
+  rowOf("Car insurance").focus();
+  await user.keyboard("{ArrowDown}{ArrowDown}{ArrowDown}");
+  expect(drawer("Car tax")).toBeTruthy();
+  await act(() => router.navigate(-1));
+  expect(router.state.location.search).toBe("");
+  expect(document.querySelector(".drawer")).toBeNull();
+});
+
+test("the arrows leave the form of a goal as it is", async () => {
+  const user = userEvent.setup();
+  const { router } = await openApp("/goals?open=74&change=yes");
+  await list();
+  await user.type(screen.getByRole("textbox", { name: "Goal" }), "{Control>}a{/Control}9000");
+  rowOf("New laptop").focus();
+  await user.keyboard("{ArrowDown}");
+  expect(router.state.location.search).toBe("?open=74&change=yes");
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Goal" }).value).toBe("9000");
 });
 
 test("a loan opens on its own screen", async () => {
@@ -68,7 +118,7 @@ test("a goal is funded for this month, and that is undone", async () => {
   const user = userEvent.setup();
   await openApp("/goals?open=74");
   await list();
-  const open = within(band("New laptop"));
+  const open = within(drawer("New laptop"));
   expect(open.getByText("200.00 more needed this month")).toBeTruthy();
   expect(open.getByText("since Jul 2026")).toBeTruthy();
   expect(open.getAllByRole("listitem").map((line) => line.textContent)).toEqual([
@@ -80,7 +130,7 @@ test("a goal is funded for this month, and that is undone", async () => {
   await user.click(button("Fund this month 200.00"));
   expect(open.getByText("Nothing more is needed this month")).toBeTruthy();
   expect(open.getAllByRole("listitem")[0]?.textContent).toBe("December600.00");
-  // Its button is gone, and the focus is still in the band.
+  // Its button is gone, and the focus is still in the drawer.
   expect(document.activeElement).toBe(button("Change the goal"));
   await user.keyboard("{Control>}z{/Control}");
   await waitFor(() => expect(open.getByText("200.00 more needed this month")).toBeTruthy());
@@ -175,11 +225,11 @@ test("a new goal makes its category in a group", async () => {
   await user.keyboard("3000");
   await choose(user, "Group", "Kids");
   expect(button("Create the goal").hasAttribute("disabled")).toBe(true);
-  expect(says()).toBe("It needs a month.");
+  expect(button("Create the goal").nextElementSibling?.textContent).toBe("It needs a month.");
   await choose(user, "Due", "jun 2027");
   expect(says()).toBe("429.00 a month from now to Jun 2027.");
   await user.click(button("Create the goal"));
-  expect(screen.queryByRole("region", { name: "New goal" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(button("New goal"));
   expect(rowOf("Summer camp").getAttribute("aria-label")).toBe(
     n("Summer camp, 0.00 saved, 3 000.00 by Jun 2027, 429.00 a month, 429.00 more needed"),
@@ -189,13 +239,36 @@ test("a new goal makes its category in a group", async () => {
   await waitFor(() => expect(screen.queryByRole("button", { name: /^Summer camp,/ })).toBeNull());
 });
 
+test("a new goal that the server refuses says why in its form, which stays", async () => {
+  const user = userEvent.setup();
+  const { store } = await openApp("/goals?open=new");
+  await list();
+  await user.type(screen.getByRole("combobox", { name: "Name" }), "Summer camp{Enter}");
+  await user.type(screen.getByRole("textbox", { name: "Amount" }), "3000");
+  await choose(user, "Due", "jun 2027");
+  const refusal = { code: "stale", message: "It changed meanwhile." } as const;
+  const run = vi
+    .spyOn(store, "run")
+    .mockReturnValue(
+      Object.assign(Promise.resolve({ problem: refusal }), { predicted: undefined }) as never,
+    );
+  await user.click(button("Create the goal"));
+  await waitFor(() => expect(says()).toBe("It changed meanwhile."));
+  expect(modal("New goal")).toBeTruthy();
+  const options = run.mock.calls[0]?.[2];
+  expect(typeof options?.quiet === "function" && options.quiet(refusal as never)).toBe(true);
+  // What is typed next is another goal.
+  await user.type(screen.getByRole("textbox", { name: "Amount" }), "0");
+  expect(says()).not.toBe("It changed meanwhile.");
+});
+
 test("a category that is there gets a goal, every year", async () => {
   const user = userEvent.setup();
   await openApp("/goals?open=new");
   await list();
   await choose(user, "Name", "Clothing");
   expect(screen.getByRole("combobox", { name: "Group" }).hasAttribute("disabled")).toBe(true);
-  expect(band("New goal").textContent).toMatch(/It has .* already\. .*Ready to assign has/);
+  expect(modal("New goal").textContent).toMatch(/It has .* already\. .*Ready to assign has/);
   await user.type(screen.getByRole("textbox", { name: "Amount" }), "1200");
   await choose(user, "Due", "dec 2027");
   await choose(user, "How often", "Every");
@@ -240,7 +313,9 @@ test("a new budget has no goals, and is asked for a group first", async () => {
   const { router } = await openApp("/goals", "started");
   expect(await screen.findByText("There are no goals yet.")).toBeTruthy();
   await user.click(screen.getAllByRole("button", { name: "New goal" })[0] as HTMLElement);
-  expect(screen.getByText("A goal is in a group, and there are no groups yet.")).toBeTruthy();
+  expect(modal("New goal").textContent).toContain(
+    "A goal is in a group, and there are no groups yet.",
+  );
   await user.click(button("Add a group"));
   await waitFor(() => expect(router.state.location.pathname).toMatch(/^\/settings/));
 });
@@ -248,5 +323,5 @@ test("a new budget has no goals, and is asked for a group first", async () => {
 test("an address of a goal that is not there opens nothing", async () => {
   await openApp("/goals?open=99999");
   await list();
-  expect(document.querySelector(".band")).toBeNull();
+  expect(document.querySelector(".drawer, .modal")).toBeNull();
 });

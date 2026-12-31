@@ -195,8 +195,9 @@
 .loan-more:hover {
   color: var(--ink);
 }
-.loan-about .hint {
-  line-height: 1.35;
+/* The one field of money that was lent. */
+.modal .loan-terms > .labelled:only-child {
+  width: 100%;
 }
 @container page (max-width: 1000px) {
   .loan-two {

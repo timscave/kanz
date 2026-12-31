@@ -43,7 +43,7 @@
   align-items: baseline;
   gap: 2px 24px;
   margin-top: 10px;
-  font-size: 16px;
+  font-size: var(--size-text);
   color: var(--slate);
   white-space: nowrap;
 }
@@ -61,6 +61,7 @@
   margin-left: 30px;
 }
 .header-figures b {
+  font-family: var(--cond);
   font-weight: 600;
   color: var(--ink);
   font-variant-numeric: tabular-nums;

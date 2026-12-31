@@ -43,7 +43,7 @@
 }
 .crumbs b {
   color: var(--ink);
-  font-weight: 700;
+  font-weight: 600;
 }
 .crumbs .icon {
   color: var(--faint);
@@ -58,6 +58,7 @@
 }
 .report-figure,
 .report-spent {
+  font-family: var(--cond);
   justify-self: end;
   font-variant-numeric: tabular-nums;
 }
@@ -128,6 +129,7 @@
   padding-top: 18px;
 }
 .figure > b {
+  font-family: var(--cond);
   display: block;
   font-size: 34px;
   font-weight: 700;
@@ -191,6 +193,7 @@
   background: var(--h) content-box;
 }
 .month-figure {
+  font-family: var(--cond);
   position: absolute;
   z-index: 2;
   left: 50%;
@@ -215,7 +218,7 @@ button.month-column:hover :is(.month-figure, .month-name) {
   color: var(--ink);
 }
 .month-column[aria-pressed="true"] :is(.month-figure, .month-name) {
-  font-weight: 700;
+  font-weight: 600;
 }
 .month-column[aria-pressed="true"]::after {
   content: "";
@@ -254,6 +257,7 @@ button.month-column:hover :is(.month-figure, .month-name) {
   color: var(--slate);
 }
 .chart-average b {
+  font-family: var(--cond);
   top: 0;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -284,7 +288,7 @@ button.month-column:hover :is(.month-figure, .month-name) {
 }
 .pair-spent {
   width: 27.6%;
-  background: var(--blue);
+  background: var(--slate);
 }
 .report-key {
   display: flex;
@@ -307,7 +311,7 @@ button.month-column:hover :is(.month-figure, .month-name) {
   background: none;
 }
 .report-key .key-spent {
-  background: var(--blue);
+  background: var(--slate);
 }
 @container page (max-width: 1000px) {
   .report {

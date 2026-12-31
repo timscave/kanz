@@ -26,10 +26,9 @@
   outline: 0;
 }
 .home-kind {
+  font-family: var(--cond);
   font-size: 13px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--slate);
 }
 .home-title {
@@ -112,14 +111,14 @@
   gap: 10px;
   height: 31px;
   border-top: 1px solid var(--line);
-  font-size: 14.5px;
+  font-size: var(--size-small);
   color: var(--slate);
   white-space: nowrap;
 }
 .home-line a {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 16px;
+  font-size: var(--size-text);
   color: var(--ink);
 }
 .home-line a:hover {

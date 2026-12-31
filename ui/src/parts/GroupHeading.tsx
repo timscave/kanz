@@ -30,7 +30,7 @@ interface GroupHeadingProps {
   readonly action?: ReactNode;
 }
 
-/** The small capital heading a section starts with. */
+/** The small bold heading a section starts with. */
 export function GroupHeading(props: GroupHeadingProps) {
   const { name, colour, words, figure, figures, columns, onOpen, grip } = props;
   const { onFold, folded = false, track, action } = props;

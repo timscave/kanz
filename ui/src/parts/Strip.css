@@ -28,7 +28,7 @@
   position: relative;
   height: 19px;
   margin-top: 7px;
-  font-size: 14.5px;
+  font-size: var(--size-small);
   white-space: nowrap;
 }
 .strip-names div {
@@ -48,6 +48,7 @@
   color: var(--blue);
 }
 .strip-names span {
+  font-family: var(--cond);
   color: var(--slate);
   font-variant-numeric: tabular-nums;
 }

@@ -11,11 +11,12 @@
   fill: var(--slate);
 }
 .loan-chart .figure {
+  font-family: var(--cond);
   fill: var(--ink);
   font-weight: 600;
 }
 .loan-chart .other-words {
-  fill: var(--blue);
+  fill: var(--ink);
   font-weight: 600;
 }
 .loan-chart line {
@@ -41,14 +42,14 @@
   stroke-dasharray: 1 5;
 }
 .loan-chart .other {
-  stroke: var(--blue);
+  stroke: var(--ink);
   stroke-linecap: butt;
 }
 .loan-chart circle {
   fill: var(--h);
 }
 .loan-chart .other-end {
-  fill: var(--blue);
+  fill: var(--ink);
 }
 .loan-chart .now {
   fill: var(--bg);
@@ -71,6 +72,7 @@
   display: flex;
   justify-content: space-between;
   margin-top: 6px;
+  font-family: var(--cond);
   font-size: 14.5px;
   color: var(--slate);
   font-variant-numeric: tabular-nums;
@@ -81,6 +83,7 @@
   gap: 6px;
 }
 .loan-key b {
+  font-family: var(--text);
   font-weight: 600;
   color: var(--ink);
 }
@@ -109,7 +112,7 @@
   gap: 12px;
   height: 38px;
   border-top: 1px solid var(--line);
-  font-size: 16px;
+  font-size: var(--size-text);
   white-space: nowrap;
 }
 .loan-term.wide {
@@ -121,7 +124,7 @@
 .loan-words {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 15px;
+  font-size: var(--size-small);
   font-weight: 400;
   font-variant-numeric: normal;
   color: var(--slate);
@@ -130,6 +133,7 @@
   color: var(--needs);
 }
 .loan-term b {
+  font-family: var(--cond);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -140,7 +144,7 @@
   border-radius: 6px;
 }
 .loan-term > button:hover {
-  background: color-mix(in srgb, var(--blue) 8%, transparent);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
 .loan-term > button:focus-visible {
   outline-offset: -2px;
@@ -160,7 +164,7 @@
   margin-top: 0;
 }
 .loan-result b {
-  font-weight: 700;
+  font-weight: 600;
 }
 .loan-result .button {
   flex: none;
@@ -180,6 +184,7 @@
   color: var(--slate);
 }
 .payment-amount {
+  font-family: var(--cond);
   font-size: 15.5px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;

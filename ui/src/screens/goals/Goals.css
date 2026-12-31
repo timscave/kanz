@@ -1,13 +1,14 @@
 .goal-name {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 16.5px;
+  font-size: var(--size-text);
   font-weight: 500;
 }
 .row.selected .goal-name {
-  font-weight: 700;
+  font-weight: 600;
 }
 .goal-monthly {
+  font-family: var(--cond);
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: right;
@@ -22,7 +23,7 @@
   white-space: nowrap;
 }
 .goal-months .year {
-  font-weight: 700;
+  font-weight: 600;
   color: var(--ink);
 }
 .goal-line {
@@ -74,7 +75,7 @@
   text-overflow: ellipsis;
   padding: 0 5px;
   background: var(--bg);
-  font-size: 14px;
+  font-size: var(--size-caption);
   color: var(--slate);
 }
 .row.selected .goal-words {

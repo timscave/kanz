@@ -7,9 +7,11 @@
   padding: 20px 12px 0;
   /* What has the focus is never behind the lines at the bottom. */
   scroll-padding-bottom: 130px;
+  border-right: 1px solid var(--sideline);
   background: var(--side);
 }
 .brand {
+  font-family: var(--cond);
   display: flex;
   align-items: center;
   gap: 9px;
@@ -27,7 +29,7 @@
   border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
   border-radius: 6px;
   background: var(--bg);
-  font-size: 16px;
+  font-size: var(--size-text);
   color: var(--slate);
 }
 .find:hover {
@@ -49,7 +51,7 @@
   height: 33px;
   padding: 0 10px;
   border-radius: 6px;
-  font-size: 17.5px;
+  font-size: var(--size-row);
   font-weight: 500;
   color: var(--slate);
 }
@@ -57,13 +59,9 @@
   color: var(--ink);
 }
 .place[aria-current] {
-  background: var(--bg);
+  background: var(--current);
   color: var(--ink);
-  font-weight: 700;
-}
-/* The dot of the icon is blue on the current screen. */
-.place[aria-current] .icon circle {
-  fill: var(--blue);
+  font-weight: 600;
 }
 .place b {
   margin-left: auto;
@@ -81,8 +79,6 @@
   border-top: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
   font-size: 13px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
   color: var(--slate);
 }
 .accounts {
@@ -96,7 +92,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 16px;
+  font-size: var(--size-text);
   white-space: nowrap;
 }
 .accounts a {
@@ -111,6 +107,7 @@
 }
 .account-balance,
 .account-debt {
+  font-family: var(--cond);
   margin-left: auto;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
@@ -120,8 +117,8 @@
   font-weight: 400;
 }
 .accounts a[aria-current] {
-  background: var(--bg);
-  font-weight: 700;
+  background: var(--current);
+  font-weight: 600;
 }
 .accounts a[aria-current] > :last-child {
   color: var(--ink);

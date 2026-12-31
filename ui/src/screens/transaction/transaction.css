@@ -16,7 +16,7 @@
   }
 }
 .transaction-day {
-  font-size: 15px;
+  font-size: var(--size-small);
   color: var(--slate);
   font-variant-numeric: tabular-nums;
 }
@@ -29,7 +29,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 15.5px;
+  font-size: var(--size-small);
 }
 .transaction-name,
 .transaction-category > span,
@@ -67,9 +67,10 @@ button.transaction-category:hover .icon {
 }
 .transaction-parts .transaction-category {
   grid-column: 3;
-  font-size: 15px;
+  font-size: var(--size-small);
 }
 .transaction-part {
+  font-family: var(--cond);
   grid-column: -2;
   font-size: 15px;
   text-align: right;
@@ -77,10 +78,11 @@ button.transaction-category:hover .icon {
 }
 .transaction-account,
 .transaction-balance {
-  font-size: 15px;
+  font-size: var(--size-small);
   color: var(--slate);
 }
 .transaction-balance {
+  font-family: var(--cond);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }

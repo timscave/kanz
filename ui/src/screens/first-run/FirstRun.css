@@ -5,6 +5,7 @@
 }
 .first-run aside {
   padding: 20px 22px;
+  border-right: 1px solid var(--sideline);
   background: var(--side);
 }
 .first-run .brand {
@@ -78,6 +79,8 @@
   }
   .first-run aside {
     padding: 14px 28px;
+    border-right: 0;
+    border-bottom: 1px solid var(--sideline);
   }
   .first-run main {
     padding: 40px 28px;

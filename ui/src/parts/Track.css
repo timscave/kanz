@@ -50,7 +50,7 @@
   height: 1lh;
   overflow: hidden;
   white-space: normal;
-  font-size: 14px;
+  font-size: var(--size-caption);
   color: var(--slate);
 }
 .track-words.need {

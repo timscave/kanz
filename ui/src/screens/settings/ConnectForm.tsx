@@ -16,7 +16,7 @@ interface ConnectFormProps {
   /** The server has not said yet how it ended. */
   readonly unsure: boolean;
   readonly problem: Problem | undefined;
-  /** `page` is the first screen: its heading names the field, and Connect is its blue button. */
+  /** `page` is the first screen: its heading names the field, and Connect is its main button. */
   readonly look?: "band" | "page";
   /** The words of the button that leaves the form. A page has none while the budget may be on its way. */
   readonly leave?: string;

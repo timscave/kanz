@@ -3,7 +3,7 @@
   align-items: center;
   gap: 9px;
   padding: 15px 0 6px;
-  font-size: 15px;
+  font-size: var(--size-text);
   color: var(--slate);
   white-space: nowrap;
 }
@@ -12,10 +12,10 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 15px;
+  font-size: var(--size-row);
   font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  /* As high as the words beside it, so a heading keeps its height. */
+  line-height: 18.75px;
   color: var(--ink);
 }
 .group-heading h2,
@@ -33,6 +33,9 @@
 .group-figure {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+.group-figure {
+  font-family: var(--cond);
 }
 .group-figure,
 .group-action {

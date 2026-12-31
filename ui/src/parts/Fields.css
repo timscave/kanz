@@ -94,6 +94,9 @@
   display: inline-grid;
   gap: 3px;
 }
+.field.amount {
+  font-family: var(--cond);
+}
 .field.amount.look-line {
   height: 28px;
   min-width: 130px;

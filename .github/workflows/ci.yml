@@ -78,7 +78,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ${{ matrix.cache }}
-          save-if: ${{ matrix.keeps && github.ref == 'refs/heads/develop' }}
+          save-if: ${{ matrix.keeps }}
 
       - name: Check
         env:
@@ -100,7 +100,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: times
-          save-if: ${{ github.ref == 'refs/heads/develop' }}
+          save-if: true
 
       - name: Measure
         run: scripts/checks.sh times
@@ -121,7 +121,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ui
-          save-if: ${{ github.ref == 'refs/heads/develop' }}
+          save-if: true
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -149,6 +149,9 @@ jobs:
 
       - name: Check
         run: scripts/checks.sh desktop
+
+      - name: Fail on purpose
+        run: exit 1
 
   versions:
     name: Sync with the older version

@@ -41,8 +41,9 @@
 .strip-names .short span {
   opacity: 0;
 }
+/* At 14 px a bolder Barlow closes the dot of an i onto its stem: "Bills" reads as "BIlls". */
 .strip-names b {
-  font-weight: 600;
+  font-weight: 500;
 }
 .strip-names .ready {
   color: var(--blue);

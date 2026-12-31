@@ -308,9 +308,12 @@ interface AmountProps {
 function Amount({ value, ...rest }: AmountProps) {
   const { currency } = useSettings();
   const { amount } = useAmount(value);
+  const zero = useAmount("0").amount?.text;
   const isSum = /[\d.,\s][-+*/x×÷−]/i.test(value);
   const unit = isSum && amount ? `${amount.text} ${currency}` : currency;
-  return <AmountField look="big" label="Amount" value={value} unit={unit} {...rest} />;
+  return (
+    <AmountField look="big" label="Amount" value={value} placeholder={zero} unit={unit} {...rest} />
+  );
 }
 
 function Told({ role, problem }: { readonly role: "status" | "alert"; readonly problem: Problem }) {

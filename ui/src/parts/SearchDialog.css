@@ -24,7 +24,7 @@
   caret-color: var(--blue);
 }
 .search-line input::placeholder {
-  color: var(--slate);
+  color: var(--empty);
   font-weight: 400;
 }
 .search-line kbd {

@@ -58,10 +58,12 @@ function contrast(one: string, other: string) {
   return (high + 0.05) / (low + 0.05);
 }
 
-test.each([
+const SIDES = [
   ["light", css],
   ["dark", dark],
-])("what is written on each ground can be read, %s", (_, text) => {
+] as const;
+
+test.each(SIDES)("what is written on each ground can be read, %s", (_, text) => {
   const colour = coloursOf(text);
   const written = {
     bg: ["ink", "slate", "blue", "red", "needs"],
@@ -79,3 +81,15 @@ test.each([
   );
   expect(pale).toEqual([]);
 });
+
+/** Paler than what is typed, on the ground of a field and of one that is switched off. */
+test.each(SIDES)(
+  "what stands in an empty field can be read, and is not taken for a value, %s",
+  (_, text) => {
+    const { empty = "", slate = "", bg = "", side = "" } = coloursOf(text);
+    for (const ground of [bg, side]) {
+      expect(contrast(empty, ground)).toBeGreaterThanOrEqual(3);
+      expect(contrast(empty, ground)).toBeLessThan(contrast(slate, ground) - 1.5);
+    }
+  },
+);

@@ -7,15 +7,7 @@ import { Actions, Band, BandTitle, Facts, Hint, Lead, Lines } from "../parts/Ban
 import { Bar, Filters } from "../parts/Bar";
 import { Button, IconButton, WordButton } from "../parts/Button";
 import { EmptyState } from "../parts/EmptyState";
-import {
-  AmountField,
-  Checkbox,
-  DateField,
-  SearchField,
-  Segmented,
-  Switch,
-  TextField,
-} from "../parts/Fields";
+import { AmountField, Checkbox, SearchField, Segmented, Switch } from "../parts/Fields";
 import { ColumnHeading, GroupHeading } from "../parts/GroupHeading";
 import { ICONS, Icon } from "../parts/Icon";
 import { List } from "../parts/List";
@@ -28,13 +20,13 @@ import { Says } from "../parts/Says";
 import { Select } from "../parts/Select";
 import { Square } from "../parts/Square";
 import { Strip } from "../parts/Strip";
-import { SuggestField } from "../parts/SuggestField";
 import { GoalTrack, Track, TrackWords } from "../parts/Track";
 import { HUES } from "../parts/types";
 import { Words } from "../parts/Words";
 import type { SyncView } from "../store";
 import { type UpdateState, UpdatesContext, type UpdatesShell } from "../updates/shell";
 import { UpdateButton } from "../updates/UpdateButton";
+import { FieldStates } from "./FieldStates";
 import { amount, categories, stripParts, totals, transactions } from "./sample";
 import { SearchScene } from "./scenes/SearchScene";
 import "./Parts.css";
@@ -117,11 +109,9 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
   const [look, setLook] = useState("bars");
   const [text, setText] = useState("");
   const [sum, setSum] = useState("120+35.50");
-  const [date, setDate] = useState("2026-12-15");
   const [on, setOn] = useState(true);
   const [folded, setFolded] = useState(false);
   const [category, setCategory] = useState<string | number>("Groceries");
-  const [title, setTitle] = useState("");
   const [month, setMonth] = useState<string>();
   const [terms, setTerms] = useState(NO_TERMS);
   const [selected, setSelected] = useState("Eating out");
@@ -260,23 +250,9 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
         <IconButton icon="redo" size={17} stroke={1.8} label="Redo" disabled />
       </Section>
       <Section name="Fields">
-        <div className="gallery-fields">
-          <TextField label="Note" value={text} placeholder="Optional" onChange={setText} />
-          <TextField label="Name" value="" error="Give it a name." onChange={() => {}} />
-          <TextField label="Not now" value="Cash" disabled onChange={() => {}} />
-          <AmountField label="Amount" value={sum} unit="MAD" onChange={setSum} />
-          <DateField label="Date" value={date} text={date} onChange={setDate} />
-          <Select label="Category" options={OPTIONS} value={category} onChange={setCategory} />
-          <Select label="Nothing yet" options={OPTIONS} value={null} onChange={setCategory} />
-          <SuggestField
-            label="Title"
-            options={[{ id: "Taxi", name: "Taxi", words: "usually Taxi and bus" }]}
-            value={title}
-            placeholder="Optional"
-            onChange={setTitle}
-          />
-        </div>
-        <AmountField look="big" label="Amount" value={sum} unit="MAD" onChange={setSum} />
+        <FieldStates />
+      </Section>
+      <Section name="Fields beside a button">
         <AmountField look="line" label="Amount" value={sum} unit="MAD" onChange={setSum} />
         <Select
           look="line"
@@ -286,6 +262,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
           onChange={setCategory}
         />
         <MonthField label="Due" months={MONTHS} value={month} onChange={setMonth} />
+        <Button look="dark">Move</Button>
         <Says text="429.00 a month from now to Jun 2027." />
         <Says problem={{ message: "That is more than you owe.", next: "Enter less." }} />
       </Section>

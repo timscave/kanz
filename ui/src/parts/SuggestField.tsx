@@ -1,5 +1,5 @@
 import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
-import { Labelled } from "./Fields";
+import { described, Labelled } from "./Fields";
 import { matching, plain } from "./match";
 import { DRAWN, type Option, OptionLine, Options } from "./Options";
 
@@ -10,6 +10,9 @@ interface SuggestFieldProps {
   /** What was typed there before, in the order to offer it. */
   readonly options: readonly Option[];
   readonly placeholder?: string;
+  readonly disabled?: boolean;
+  /** What is wrong with it, in a sentence. */
+  readonly error?: string;
 }
 
 const NOTHING = -1;
@@ -18,7 +21,8 @@ const NOTHING = -1;
  * Any text, with what was typed before under it. What is typed is what it holds: a line is only
  * taken with the pointer, or with Enter or Tab once the arrows are on it. Esc closes the list.
  */
-export function SuggestField({ label, value, onChange, options, placeholder }: SuggestFieldProps) {
+export function SuggestField(props: SuggestFieldProps) {
+  const { label, value, onChange, options, placeholder, disabled, error } = props;
   const id = useId();
   const field = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
@@ -63,7 +67,7 @@ export function SuggestField({ label, value, onChange, options, placeholder }: S
   };
 
   return (
-    <Labelled label={label} htmlFor={id}>
+    <Labelled label={label} htmlFor={id} error={error}>
       <span ref={field} className="field">
         <input
           id={id}
@@ -74,6 +78,7 @@ export function SuggestField({ label, value, onChange, options, placeholder }: S
           aria-autocomplete="list"
           value={value}
           placeholder={placeholder}
+          disabled={disabled}
           autoComplete="off"
           onClick={show}
           onBlur={hide}
@@ -82,6 +87,7 @@ export function SuggestField({ label, value, onChange, options, placeholder }: S
             show();
             onChange(event.target.value);
           }}
+          {...described(id, error)}
         />
         {isOpen && (
           <Options id={`${id}-list`} label={label} field={field} lit={lit}>

@@ -30,7 +30,8 @@ export function Labelled({
   );
 }
 
-const described = (id: string, error: string | undefined) => ({
+/** What a screen reader is told of a field: whether it was refused, and why. */
+export const described = (id: string, error: string | undefined) => ({
   "aria-invalid": error !== undefined || undefined,
   "aria-describedby": error !== undefined ? `${id}-error` : undefined,
 });
@@ -72,10 +73,10 @@ export function TextField(props: TextFieldProps) {
   );
 }
 
-interface AmountFieldProps extends Omit<TextFieldProps, "placeholder" | "look"> {
+interface AmountFieldProps extends Omit<TextFieldProps, "look"> {
   /** What is after the figure: the currency, or what is available. */
   readonly unit?: string;
-  /** `line` stands in a row of buttons, `big` is the amount of a transaction. Both hide the label. */
+  /** `line` stands in a row of buttons and hides its label, `big` is the amount of a transaction. */
   readonly look?: "labelled" | "row" | "line" | "big";
   /** The least it is wide, in pixels. It grows with its text. */
   readonly minWidth?: number;
@@ -84,14 +85,15 @@ interface AmountFieldProps extends Omit<TextFieldProps, "placeholder" | "look"> 
 /** An amount as it is typed, sums included. `kanz-core` reads the text: this only holds it. */
 export function AmountField(props: AmountFieldProps) {
   const { label, value, onChange, unit, look = "labelled", minWidth } = props;
-  const { autoFocus, disabled, error } = props;
+  const { placeholder, autoFocus, disabled, error } = props;
   const id = useId();
-  const isLabelled = look === "labelled" || look === "row";
+  const isLabelled = look !== "line";
   const field = (
     <span className={classes("field", "amount", `look-${look}`)} style={{ minWidth }}>
       <input
         id={id}
         value={value}
+        placeholder={placeholder}
         aria-label={isLabelled ? undefined : label}
         inputMode="decimal"
         // biome-ignore lint/a11y/noAutofocus: a form that was just opened starts at its first field
@@ -146,7 +148,7 @@ export function DateField(props: DateFieldProps) {
   const input = useRef<HTMLInputElement>(null);
   return (
     <Labelled label={label} htmlFor={id} error={error}>
-      <span className="field date">
+      <span className={classes("field", "date", value === "" && "unset")}>
         <input
           ref={input}
           id={id}
@@ -160,7 +162,7 @@ export function DateField(props: DateFieldProps) {
           {...described(id, error)}
         />
         <span className="date-text" aria-hidden="true">
-          {text}
+          {value === "" ? "Choose a day" : text}
         </span>
         <Icon name="chevD" size={14} />
       </span>

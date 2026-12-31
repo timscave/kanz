@@ -63,22 +63,23 @@ li:has(> .row.selected) + li > .row {
   align-items: center;
   gap: 9px;
   min-width: 0;
-  font-size: 16.5px;
+  font-size: var(--size-text);
   font-weight: 500;
 }
 .row.selected .row-name {
-  font-weight: 700;
+  font-weight: 600;
 }
 .row-words {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 14.5px;
+  font-size: var(--size-small);
   color: var(--slate);
 }
 .row-words.need {
   color: var(--needs);
 }
 .row-figure {
+  font-family: var(--cond);
   font-size: 16.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;

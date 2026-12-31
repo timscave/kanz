@@ -6,7 +6,7 @@
 .conflict-name {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 16.5px;
+  font-size: var(--size-text);
 }
 .row.selected .conflict-name {
   font-weight: 600;
@@ -14,7 +14,7 @@
 .conflict-words {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 14.5px;
+  font-size: var(--size-small);
   color: var(--slate);
 }
 .conflict-when {

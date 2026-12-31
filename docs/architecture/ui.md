@@ -15,7 +15,7 @@ those come from `kanz-core` (D13), as an `Amount` with its text already written.
 | `src/store/` | the budget in the page: reads, writes and previews. A screen imports `src/store` alone |
 | `src/updates/` | [the updates of the app](updates.md): what the page asks of the window, and the button |
 | `src/api/generated.ts` | the types and addresses of the operations, made from `docs/openapi.json` |
-| `src/styles/` | the tokens, the font, the base styles |
+| `src/styles/` | the tokens, the fonts, the base styles |
 | `src/mock/`, `src/gallery/` | the mock mode and the gallery, left out of a build for use |
 | `src/test/` | the helpers of the tests |
 | `scripts/` | the build of the rules, the types, the way to `kanz serve`, the colour check, the comparison |
@@ -269,12 +269,27 @@ the gallery shows every one in every state.
 - **Colours.** Only `src/styles/tokens.css`, a copy of the design's, has colours in it: the lint
   fails on any other, and a test on a copy that differs. A group's colour comes with the budget: a
   part takes it as `colour` and its CSS reads it as `var(--h)`.
+- **Blue.** `--blue` is Ready to assign, the field being typed in and the focus. `styles/look.test.ts` lists
+  every rule that has it, so another use is decided there.
+- **Two faces.** `body` is in Barlow (`--text`), and `h1` to `h3` in Barlow Semi Condensed (`--cond`). An amount
+  with an element of its own asks for `--cond` beside its `tabular-nums`, and so does a title that is not a
+  heading. An amount in a sentence, a date, a time and a count stay in Barlow. Barlow has the weights 400 to
+  600, so a name that is current or selected is 600. The test holds the list of what has `tabular-nums`
+  without the condensed face.
+- **Fonts.** Both come from npm (`@fontsource/barlow` and `@fontsource/barlow-semi-condensed`) into the build:
+  `styles/fonts.css` names each weight, and `main.tsx` waits for all of them before the first drawing.
+- **Sizes, radii, motion.** A new rule takes `--size-…`, `--radius-…`, `--control` and `--motion-…` of the tokens.
+  The motions are 0 when the system asks for less motion, so a part asks nothing itself. Many
+  stylesheets still have sizes of their own, until #304.
+- **What is current.** `--current` is the ground of the current line of the sidebar, with ink on it. `--side` is the
+  ground of a selected row and of what the pointer is on in a list to choose from.
 - **Rows.** `Row` is a line of any list. A button under the whole line opens it, so that a row can
   also hold a field or another button: say so with `holds`, or a screen reader will not find it.
   `RowName`, `RowWords` and `RowFigure` are its usual cells. With `to` it is a link instead.
 - **Lists.** `List` is for rows that are all drawn, headings among them. `VirtualList` is for long
   ones, and draws only the lines in view. In both, Tab stops once, and Up, Down, Home and End walk.
-- **The band** takes the focus when it opens and gives it back when it closes. Give it the `key` of
+- **The band** is where things open until the drawer, the modal and the popover of #307 take its place. It
+  takes the focus when it opens and gives it back when it closes. Give it the `key` of
   what is open.
 - **Fields.** An `AmountField` holds the text as it was typed; `kanz-core` reads it. A `DateField`
   draws the text it is given and uses the browser's date field for typing and picking. `Select`
@@ -305,6 +320,9 @@ differences in red.
 | `npm run compare -- --scene budget-open` | the mock made of the shared parts, from the gallery |
 
 `scripts/compare.mjs` has the address of each mock, and what a person did to reach its state.
+
+The mocks have the look from before #303: a blue sidebar, capitals, one face. So every screen differs from its
+mock by colours and letters, and what is compared is where things are.
 
 A mock longer than the window has Settings lower than the page, which keeps it in view.
 
@@ -365,7 +383,7 @@ one. `?show=needed` leaves what needs more this month.
 `screens/loan/` is what `/accounts/:id` shows for a loan. `?open=payment` opens the form of a payment,
 `?open=terms` and `?open=target` a band, and `?all=yes` lists every payment.
 
-- The curve is the `history` and the `plan` of `get_loan`, and the blue line its `what_if`. A table
+- The curve is the `history` and the `plan` of `get_loan`, and the ink line its `what_if`. A table
   beside it has the start, each January, today and the end for a screen reader.
 - A line of the plan that can be changed is a button over the whole line.
 - A payment links to its `other_side`: the transaction of the budget account, which Spending lists.
@@ -489,4 +507,6 @@ that compares it with the bank. The operations say the difference and what to do
   the page takes less than 5 ms. They run one at a time, with the loose bound unless
   `KANZ_REQUIRE_TIME_BUDGETS=1`.
 - `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and
-  no address outside.
+  no address outside, and it brings its seven font files.
+- `styles/tokens.test.ts` and `styles/look.test.ts`: the tokens are the same in their four files, what is written on
+  each ground has a contrast of 4.5 to 1, and the stylesheets keep to the look.

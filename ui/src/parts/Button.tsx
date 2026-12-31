@@ -5,7 +5,7 @@ import "./Button.css";
 
 interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className"> {
   /**
-   * `plain` has an outline. `main` is the blue one, one to a screen. `dark` commits a form. `quiet`
+   * `plain` has an outline. `main` is filled with ink, one to a screen. `dark` commits a form. `quiet`
    * is a word alone, and `red` one that deletes.
    */
   readonly look?: "plain" | "main" | "dark" | "quiet" | "red";

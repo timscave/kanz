@@ -18,16 +18,19 @@
   gap: 8px;
   align-items: center;
 }
+/* Each word has the room of the ground that the current one gets, so nothing moves by it. */
 .filters {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 2px;
 }
 .filters button {
   display: inline-flex;
   gap: 5px;
+  padding: 2px 8px;
+  border-radius: var(--radius-control);
   white-space: nowrap;
-  font-size: 16px;
+  font-size: var(--size-text);
   font-weight: 500;
   color: var(--slate);
 }
@@ -35,18 +38,19 @@
   color: var(--ink);
 }
 .filters button[aria-pressed="true"] {
-  color: var(--ink);
-  font-weight: 700;
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 5px;
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
 }
 @container page (max-width: 1000px) {
   .bar {
     column-gap: 10px;
   }
   .filters {
-    gap: 12px;
+    gap: 0;
+  }
+  .filters button {
+    padding-inline: 6px;
   }
   .bar .segmented {
     margin-right: 0;

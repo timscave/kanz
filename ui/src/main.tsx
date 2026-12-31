@@ -33,11 +33,12 @@ async function open(): Promise<Store> {
   });
 }
 
-// The font is in the bundle. With it there first, nothing moves after the first drawing.
-const weights = [400, 500, 600, 700].map((weight) =>
-  document.fonts.load(`${weight} 16px "Barlow Semi Condensed"`),
-);
-const [store] = await Promise.all([open(), ...weights]);
+// The fonts are in the bundle. With them there first, nothing moves after the first drawing.
+const faces = [
+  ...[400, 500, 600].map((weight) => `${weight} 16px "Barlow"`),
+  ...[400, 500, 600, 700].map((weight) => `${weight} 16px "Barlow Semi Condensed"`),
+].map((face) => document.fonts.load(face));
+const [store] = await Promise.all([open(), ...faces]);
 clearTimeout(waiting);
 root.render(
   <StrictMode>

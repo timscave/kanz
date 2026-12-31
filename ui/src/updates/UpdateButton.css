@@ -39,7 +39,7 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: var(--blue);
+  background: var(--ink);
   color: var(--bg);
 }
 .update-ring {
@@ -50,7 +50,7 @@
   stroke-width: 2;
 }
 .update-ring-done {
-  stroke: var(--blue);
+  stroke: var(--ink);
   stroke-linecap: round;
   transition: stroke-dashoffset 0.2s ease;
 }
@@ -85,6 +85,7 @@
   flex: none;
 }
 .update-title {
+  font-family: var(--cond);
   font-size: 16.5px;
   font-weight: 600;
 }
@@ -132,7 +133,7 @@
 .update-page {
   align-self: flex-start;
   margin-top: 8px;
-  color: var(--blue);
+  color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 2px;
 }

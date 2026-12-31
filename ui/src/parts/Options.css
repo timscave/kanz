@@ -28,6 +28,7 @@
   background: var(--side);
 }
 .option > span {
+  font-family: var(--cond);
   margin-left: auto;
   font-size: 14.5px;
   font-weight: 400;

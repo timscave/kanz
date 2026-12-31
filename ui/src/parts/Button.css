@@ -11,6 +11,7 @@
   font-weight: 600;
 }
 .button-figure {
+  font-family: var(--cond);
   font-weight: 400;
   color: var(--slate);
   font-variant-numeric: tabular-nums;
@@ -19,7 +20,7 @@
   height: 36px;
   padding: 0 15px;
   border: 0;
-  background: var(--blue);
+  background: var(--ink);
   color: var(--bg);
   font-size: 16.5px;
 }
@@ -60,9 +61,7 @@
 .button.plain:hover:enabled:not([aria-disabled="true"]) {
   background: var(--side);
 }
-.button.main:hover:enabled {
-  background: color-mix(in srgb, var(--blue) 88%, var(--ink));
-}
+.button.main:hover:enabled,
 .button.dark:hover:enabled {
   background: color-mix(in srgb, var(--ink) 86%, var(--bg));
 }

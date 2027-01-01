@@ -294,6 +294,9 @@ not, and undo and redo.
   was after it. Whole reads are compared. A refused undo or redo names what comes first, and doing
   that in turn gets there. Two refusals have no way on: interest that the budget added again by itself, and
   a [balancing change that is gone](store.md#undo). The walk looks in the log whether the second one is true.
+- After an undo of several that took out no balancing change, all are put back and undone again. The same
+  changes go and the figures are the same. One walk moves transactions between new categories and makes
+  balancing changes that are taken out again, since there the highest version is often not what was done last.
 - At its end the file is opened again, and another machine that has only its log builds the same file.
   Some walks start with a budget of 0.1.0 or 0.2.0.
 - Another walk has somebody touch `kanz.db`. The budget is compared as soon as it is open again, and is

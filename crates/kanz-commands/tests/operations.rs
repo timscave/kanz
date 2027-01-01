@@ -1226,6 +1226,51 @@ fn a_change_undone_by_a_balance_does_not_hold_what_it_used() {
 }
 
 #[test]
+fn an_undo_of_several_leaves_a_transaction_that_was_balanced_once() {
+    let budget = Budget::small();
+    let books = budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let made = budget.done("add_transaction", lunch());
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": made["record"], "category": "Books"}),
+    );
+    let made = change(&made);
+    budget.done("undo", json!({"change": made, "choice": "balance"}));
+    budget.done("redo", json!({ "change": made }));
+    budget.done("undo", json!({"change": books, "choice": "undo_later"}));
+    assert_eq!(budget.balance("Current"), "9 920.00");
+}
+
+#[test]
+fn an_undo_of_several_leaves_a_balancing_change_that_is_not_in_the_way() {
+    let budget = Budget::small();
+    let books = budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let made = budget.done("add_transaction", lunch());
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": made["record"], "category": "Books"}),
+    );
+    // The balancing change is in Food, where the lunch was first.
+    budget.done(
+        "undo",
+        json!({"change": change(&made), "choice": "balance"}),
+    );
+    budget.done("undo", json!({"change": books, "choice": "undo_later"}));
+    for title in ["Bakery", "Balancing change"] {
+        let found = budget.done("find_transactions", json!({ "text": title }));
+        assert_eq!(
+            found["transactions"].as_array().unwrap().len(),
+            1,
+            "{title}"
+        );
+    }
+}
+
+#[test]
 fn a_category_that_was_merged_goes_with_what_was_in_it() {
     let budget = Budget::small();
     let books = budget.setup(json!({

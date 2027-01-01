@@ -40,7 +40,15 @@ pub enum StoreError {
     /// Later changes depend on the one to undo.
     Depends(Vec<ChangeHead>),
     /// Changes made or undone since stand in the way of an undo or a redo, newest first.
-    InTheWay(Vec<ChangeHead>),
+    InTheWay {
+        since: Vec<ChangeHead>,
+        /// The first of them is applied now, and was undone with a balancing change before. So it takes one again
+        /// to be as it was.
+        was_balanced: bool,
+    },
+    /// A redo needs a transaction of a balancing change that was taken out again. This is the change that it took
+    /// the money back of. Nothing brings it back.
+    LostBalance(Box<ChangeHead>),
     /// A balancing change cannot take back what this one did.
     NoBalance,
     /// More changes would go with it than were asked for.
@@ -96,7 +104,8 @@ impl fmt::Display for StoreError {
             Self::Broken(broken) => write!(f, "the change does not fit the budget: {broken}"),
             Self::Stale(_) => write!(f, "it changed in the meantime"),
             Self::Depends(_) => write!(f, "later changes depend on it"),
-            Self::InTheWay(_) => write!(f, "changes made since are in the way"),
+            Self::InTheWay { .. } => write!(f, "changes made since are in the way"),
+            Self::LostBalance(_) => write!(f, "the balancing change that it needs is gone"),
             Self::NoBalance => write!(f, "a balancing change cannot take it back"),
             Self::TooMany => write!(f, "too many changes would go with it"),
             Self::UnknownChange(id) => write!(f, "there is no change {id}"),

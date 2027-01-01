@@ -235,7 +235,9 @@ room.
   delete first. The choices:
   - **undo those too**: each is an application of its own, the newest first. Undoing them can bring
     back a record that leans on this change and is older than it, such as a transaction that was in
-    a category before the category was put back. The change that made that record goes too;
+    a category before the category was put back. The change that made that record goes too. When one of
+    them needs a record that is not in the budget any more, no order helps: the undo is refused with the
+    change to redo first;
   - **a balancing change**: new transactions take back the money, dated the day they are made, and
     everything after stays. It is the undo of the change, so Redo takes them out again. It exists
     only for changes that moved money in transactions or assigned it;
@@ -247,6 +249,14 @@ room.
 - **Redo** is the inverse of the undo, by the same rules, but has no choice. When a later change is
   in the way, or an undo needs a record whose own change was undone since, it is refused with those
   changes: the first is the one to undo or redo first.
+- **What is in the way** is a change that stands another way than it did when the one to redo was undone, and
+  that touched what blocks it. There are three ways to stand: applied, undone, and undone with a balancing
+  change. The last one leaves the records of the change and takes its money back. So for a record it counts
+  as applied, and for the money in an account as undone. When the change had a balancing change then and is
+  applied now, the refusal asks for another one.
+- **A balancing change that was taken out is gone for good.** The next one for the same change has other
+  transactions. A later change that touched the ones that are gone cannot be put back, and its redo is refused
+  with the change that the balance was for. It has to be made again.
 
 ## Tests
 

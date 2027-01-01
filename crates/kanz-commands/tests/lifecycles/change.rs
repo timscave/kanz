@@ -6,13 +6,12 @@ use kanz_core::Id;
 use kanz_ops::{Code, Problem};
 use kanz_store::ApplicationKind;
 use proptest::prelude::*;
-use proptest::sample::Index;
 use serde_json::{Value, json};
 
 use crate::diagram::{Diagram, OUTSIDE};
 use crate::everything::busy;
 use crate::inputs::{Inputs, Rolls};
-use crate::world::{World, rolls, same};
+use crate::world::{At, World, at, rolls, same};
 
 /// What to do when later changes depend on the one to undo.
 #[derive(Clone, Copy, Debug)]
@@ -26,9 +25,9 @@ enum Choice {
 enum Step {
     Make(&'static str, Rolls),
     /// Any change that stands, not only the last.
-    Undo(Index, Choice),
+    Undo(At, Choice),
     /// Any change that is undone.
-    Redo(Index),
+    Redo(At),
     Wait(u8),
 }
 
@@ -58,8 +57,8 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         5 => (prop::sample::select(&MAKES[..]), rolls())
             .prop_map(|(name, rolls)| Step::Make(name, rolls)),
-        3 => (any::<Index>(), choice).prop_map(|(at, choice)| Step::Undo(at, choice)),
-        2 => any::<Index>().prop_map(Step::Redo),
+        3 => (at(), choice).prop_map(|(at, choice)| Step::Undo(at, choice)),
+        2 => at().prop_map(Step::Redo),
         1 => (1..40_u8).prop_map(Step::Wait),
     ]
 }
@@ -114,10 +113,38 @@ fn history(world: &World) -> Vec<Seen> {
         .collect()
 }
 
-/// Does what a refusal says: reverses the newest of the changes in the way. False when that is one
-/// the budget made again by itself.
-fn clear_the_way(world: &World, problem: &Problem, tries: &mut u32) -> bool {
+/// The change whose balancing change is gone, when the redo of this one needs a transaction of that. By the log:
+/// the first and the last that was done to the transaction are a balancing change and the redo that took it out.
+fn lost_balance(world: &World, change: Id) -> Option<Id> {
+    let store = world.commands.store();
+    let sql = "WITH touched AS (
+                   SELECT r.record_id, r.version, a.change_id, a.kind FROM application_rows r
+                   JOIN applications a ON a.version = r.version WHERE r.entity = 'transaction'
+               )
+               SELECT first.change_id FROM changes c
+               JOIN application_rows needed ON needed.version = c.version
+                   AND needed.entity = 'transaction' AND needed.after IS NOT NULL
+               JOIN touched first ON first.record_id = needed.record_id AND first.version =
+                   (SELECT min(version) FROM touched WHERE record_id = needed.record_id)
+               JOIN touched last ON last.record_id = needed.record_id AND last.version =
+                   (SELECT max(version) FROM touched WHERE record_id = needed.record_id)
+               WHERE c.id = ?1 AND c.applied = 0 AND first.kind = 'undo' AND last.kind = 'redo'
+                   AND first.change_id = last.change_id";
+    let mut of = store.connection().prepare(sql).unwrap();
+    let of = of.query_map([change], |row| row.get(0)).unwrap();
+    of.map(Result::unwrap).next()
+}
+
+/// Does what the refusal of a change says: reverses the newest of the changes in the way. False when that is
+/// one the budget made again by itself, or when nothing can be done.
+fn clear_the_way(world: &World, change: Id, problem: &Problem, tries: &mut u32) -> bool {
     assert_eq!(problem.code, Code::Refused, "{problem}");
+    if let Some(of) = lost_balance(world, change) {
+        let named: Vec<_> = problem.changes.iter().map(|one| one.change).collect();
+        assert_eq!(named, [of], "{problem}");
+        assert!(problem.message.contains("is gone"), "{problem}");
+        return false;
+    }
     assert!(*tries > 0, "no end to it: {problem}");
     *tries -= 1;
     let Some(newest) = problem.changes.first() else {
@@ -128,6 +155,12 @@ fn clear_the_way(world: &World, problem: &Problem, tries: &mut u32) -> bool {
     if !seen.undone && !seen.can_undo {
         assert_eq!(problem.next, None);
         return false;
+    }
+    let next = problem.next.as_deref().unwrap();
+    if next.contains("with a balancing change") {
+        assert!(!seen.undone, "{problem}");
+        let balance = json!({"change": newest.change, "choice": "balance"});
+        return world.call("undo", balance).is_ok();
     }
     let name = if seen.undone { "redo" } else { "undo" };
     bring(world, name, newest.change, tries)
@@ -140,7 +173,7 @@ fn bring(world: &World, name: &str, change: Id, tries: &mut u32) -> bool {
         input["choice"] = json!("undo_later");
     }
     while let Err(problem) = world.call(name, input.clone()) {
-        if !clear_the_way(world, &problem, tries) {
+        if !clear_the_way(world, change, &problem, tries) {
             return false;
         }
         // Clearing the way may have done it.
@@ -165,9 +198,9 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
     // The changes that are undone.
     let mut undone: BTreeSet<Id> = BTreeSet::new();
     for step in steps {
-        let pick = |at: &Index, fits: fn(&Seen) -> bool| {
+        let pick = |at: &At, fits: fn(&Seen) -> bool| {
             let some: Vec<_> = history(&world).into_iter().filter(fits).collect();
-            (!some.is_empty()).then(|| at.get(&some).id)
+            (!some.is_empty()).then(|| some[at.of(some.len())].id)
         };
         match step {
             Step::Make(name, rolls) => {
@@ -239,10 +272,9 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
     }
 }
 
-#[test]
-fn a_change_can_always_be_taken_back_and_put_back() {
+fn diagram() -> Diagram {
     let phone = "a change made offline waits for a phone client";
-    let diagram = Diagram::read(
+    Diagram::read(
         "cs",
         &[
             (OUTSIDE, "Queued", "offline phone", phone),
@@ -250,7 +282,45 @@ fn a_change_can_always_be_taken_back_and_put_back() {
             ("Queued", "Discarded", "discard it", phone),
             ("Discarded", "Queued", "bring it back", phone),
         ],
-    );
+    )
+}
+
+#[test]
+fn a_change_can_always_be_taken_back_and_put_back() {
+    let diagram = diagram();
     let steps = prop::collection::vec(step(), 1..20);
     diagram.walk(120, steps, |steps| walk(&diagram, steps));
+}
+
+/// Walks of the test above that failed, and are made every time.
+#[test]
+fn what_is_in_the_way_is_named() {
+    let make = |name, rolls: [u8; 16]| Step::Make(name, rolls.to_vec());
+    let walks = [vec![
+        make(
+            "record_loan_payment",
+            [0, 72, 116, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        make(
+            "delete_transaction",
+            [0, 189, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ),
+        Step::Undo(At(1_317_624_576_693_539_402), Choice::Balance),
+        make(
+            "add_transaction",
+            [0, 0, 0, 0, 0, 1, 0, 0, 0, 39, 0, 19, 0, 0, 0, 0],
+        ),
+        make(
+            "edit_transaction",
+            [
+                0, 9, 55, 0, 12, 120, 142, 156, 127, 179, 205, 6, 170, 233, 1, 234,
+            ],
+        ),
+        Step::Undo(At(15_387_786_164_262_885_170), Choice::UndoLater),
+        Step::Redo(At(1_339_917_749_508_332_067)),
+    ]];
+    let diagram = diagram();
+    for steps in walks {
+        walk(&diagram, &steps);
+    }
 }

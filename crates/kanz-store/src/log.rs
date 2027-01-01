@@ -787,6 +787,28 @@ pub fn touched_between(
     newest_first(sql, since)
 }
 
+/// Which change touched a record first, at which version, and whether it did so when it was made, undone or
+/// redone.
+pub(crate) fn first_touch(
+    sql: &Connection,
+    entity: Entity,
+    id: Id,
+) -> Result<Option<(Id, u64, ApplicationKind)>> {
+    let first = sql
+        .prepare_cached(
+            "SELECT a.change_id, a.version, a.kind FROM application_rows r
+             JOIN applications a ON a.version = r.version
+             WHERE r.entity = ?1 AND r.record_id = ?2 ORDER BY r.version LIMIT 1",
+        )?
+        .query_row(params![entity_word(entity)?, id], |row| {
+            Ok((row.get(0)?, read_version(row, 1)?, row.get::<_, String>(2)?))
+        })
+        .optional()?;
+    first
+        .map(|(change, version, kind)| Ok((change, version, ApplicationKind::read(&kind)?)))
+        .transpose()
+}
+
 /// The changes that touched a record after a version.
 pub fn touching(sql: &Connection, entity: Entity, id: Id, version: u64) -> Result<Vec<Id>> {
     touching_between(sql, entity, id, version, u64::MAX)

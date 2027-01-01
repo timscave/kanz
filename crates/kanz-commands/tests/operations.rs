@@ -1354,6 +1354,173 @@ fn what_was_done_again_is_in_the_way_of_a_redo() {
     assert_eq!(budget.balance("Current"), "10 000.00");
 }
 
+/// The changes that a refusal names.
+fn named(problem: &Problem) -> Vec<i64> {
+    problem.changes.iter().map(|one| one.change).collect()
+}
+
+/// A later change that has to go too can need what was undone since. That comes first, and not the change that
+/// made the transaction.
+#[test]
+fn an_undo_of_several_names_what_one_of_them_needs() {
+    let budget = Budget::small();
+    let books = budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let made = budget.done("add_transaction", lunch());
+    let edit = |field: &str, value: &str| {
+        let mut input = json!({ "transaction": made["record"] });
+        input[field] = json!(value);
+        change(&budget.done("edit_transaction", input))
+    };
+    let into = edit("category", "Books");
+    edit("category", "Fun");
+    edit("category", "Food");
+    budget.undo(books);
+
+    let all = json!({"change": into, "choice": "undo_later"});
+    let problem = budget.refused("undo", all.clone());
+    assert_eq!(problem.code, Code::Refused);
+    assert_eq!(named(&problem), [books]);
+    assert_eq!(
+        problem.next.unwrap(),
+        "Redo this one first: Added the category Books in Daily."
+    );
+    budget.done("redo", json!({ "change": books }));
+    budget.done("undo", all);
+    assert_eq!(budget.balance("Current"), "9 920.00");
+}
+
+/// A change that is undone with a balancing change leaves its records. Undone for good it takes them along, and
+/// then a redo that needs them says so.
+#[test]
+fn a_redo_names_what_was_balanced_and_then_undone_for_good() {
+    let budget = Budget::small();
+    let made = budget.done("add_transaction", lunch());
+    let edit = json!({"transaction": made["record"], "amount": 90});
+    let edited = change(&budget.done("edit_transaction", edit));
+    let made = change(&made);
+    budget.done("undo", json!({"change": made, "choice": "balance"}));
+    budget.undo(edited);
+    budget.done("redo", json!({ "change": made }));
+    budget.undo(made);
+
+    let problem = budget.refused("redo", json!({ "change": edited }));
+    assert_eq!(problem.code, Code::Refused);
+    assert_eq!(named(&problem), [made]);
+    assert!(problem.next.unwrap().starts_with("Redo this one first: "));
+    budget.done("redo", json!({ "change": made }));
+    budget.done("redo", json!({ "change": edited }));
+    assert_eq!(budget.balance("Current"), "9 910.00");
+}
+
+/// Nothing brings the transactions of a balancing change back: another one has others.
+#[test]
+fn a_redo_that_needs_a_balancing_transaction_that_is_gone_says_so() {
+    let budget = Budget::small();
+    let made = budget.done("add_transaction", lunch());
+    let edit = |field: &str, value: &str, transaction: &Value| {
+        let mut input = json!({ "transaction": transaction });
+        input[field] = json!(value);
+        change(&budget.done("edit_transaction", input))
+    };
+    let first = edit("amount", "90", &made["record"]);
+    edit("amount", "95", &made["record"]);
+    let balance = json!({"change": first, "choice": "balance"});
+    budget.done("undo", balance.clone());
+    let found = budget.done("find_transactions", json!({"text": "Balancing change"}));
+    let edited = edit("title", "Too much", &found["transactions"][0]["id"]);
+    // The edit is in the way of taking the balance out.
+    let problem = budget.refused("redo", json!({ "change": first }));
+    assert_eq!(named(&problem), [edited]);
+    budget.undo(edited);
+
+    budget.done("redo", json!({ "change": first }));
+    let is_gone = || {
+        let problem = budget.refused("redo", json!({ "change": edited }));
+        assert_eq!(problem.code, Code::Refused);
+        assert_eq!(named(&problem), [first]);
+        let did = &problem.changes[0].did;
+        assert_eq!(
+            said(&problem),
+            format!(
+                "The balancing transaction that it changed is gone. It was for this change: {did}. Make the \
+                 change again if you still need it."
+            )
+        );
+    };
+    is_gone();
+    budget.done("undo", json!({"change": first, "choice": "undo_later"}));
+    is_gone();
+    budget.done("redo", json!({ "change": first }));
+    budget.done("undo", balance);
+    is_gone();
+}
+
+/// The payment may stay when its money is back, so its money is in the way and not the payment.
+#[test]
+fn a_redo_asks_for_the_balancing_change_that_was_there() {
+    let budget = Budget::small();
+    budget.setup(json!({
+        "action": "add", "what": "account", "name": "Bike", "balance": 1000,
+        "loan": {"kind": "interest", "rate": 6, "payment": 400, "category": "Debt"}
+    }));
+    let pay = |amount| {
+        let input = json!({"loan": "Bike", "amount": amount});
+        change(&budget.done("record_loan_payment", input))
+    };
+    let first = pay(600);
+    let paid = budget.done("find_transactions", json!({"account": "Bike"}));
+    let payment = paid["transactions"][0]["id"].clone();
+    let balance = json!({"change": first, "choice": "balance"});
+    budget.done("undo", balance.clone());
+    pay(300);
+    let edit = json!({"transaction": payment, "amount": 1000});
+    let edited = change(&budget.done("edit_transaction", edit));
+    budget.undo(edited);
+    budget.done("redo", json!({ "change": first }));
+
+    let problem = budget.refused("redo", json!({ "change": edited }));
+    assert_eq!(named(&problem), [first]);
+    let next = problem.next.unwrap();
+    let asks = "Undo this one first, with a balancing change: ";
+    assert!(next.starts_with(asks), "{next}");
+    budget.done("undo", balance);
+    budget.done("redo", json!({ "change": edited }));
+    assert_eq!(budget.owed("Bike"), "300.00");
+}
+
+/// A balancing change leaves the transaction in its category, so the category cannot go yet.
+#[test]
+fn a_redo_names_what_a_balancing_change_left_there() {
+    let budget = Budget::small();
+    budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let mut novel = lunch();
+    novel["category"] = json!("Books");
+    let added = change(&budget.done("add_transaction", novel));
+    budget.undo(added);
+    let deleted = budget.setup(json!({
+        "action": "delete", "what": "category", "target": "Books"
+    }));
+    budget.undo(deleted);
+    budget.done("redo", json!({ "change": added }));
+    budget.done("undo", json!({"change": added, "choice": "balance"}));
+
+    for way in ["Redo", "Undo"] {
+        let problem = budget.refused("redo", json!({ "change": deleted }));
+        assert_eq!(named(&problem), [added]);
+        let next = problem.next.unwrap();
+        assert!(
+            next.starts_with(&format!("{way} this one first: ")),
+            "{next}"
+        );
+        budget.done(&way.to_lowercase(), json!({ "change": added }));
+    }
+    budget.done("redo", json!({ "change": deleted }));
+}
+
 /// How many accounts Home asks to reconcile.
 fn asks(budget: &Budget) -> usize {
     let overview = budget.done("get_overview", json!({}));

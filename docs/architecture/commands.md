@@ -170,6 +170,9 @@ A device can be a day or two ahead. When it made a change in a month that has no
 interest up to that month is added first, in one transaction with the change. A change that is refused
 leaves none. After a change that was made in a month that is over, the interest is looked at again.
 
+When several months are due at once, the earliest month comes first, on every loan that lacks it. So a machine
+that was off for two months has the interest in the same order as one that was on.
+
 ## A copy
 
 `src/follow.rs` has what a copy does with its own budget: `accept` writes what the log brought, for the

@@ -11,12 +11,11 @@ use std::sync::Arc;
 
 use kanz_commands::conflicts::{Chosen, Keep, SettleConflictInput};
 use kanz_commands::queue::{Main, Next, ThatDay};
-use kanz_commands::{ALL, Operation, Published, SqlLedger, Who, operation};
+use kanz_commands::{ALL, Operation, Published, SqlLedger, Who};
 use kanz_core::Id;
 use kanz_ops::{Code, Context};
 use kanz_store::{Logged, REAL_NUMBERS_END, RowState, Waiting, open_reader, whole_after};
 use proptest::prelude::*;
-use proptest::sample::Index;
 use serde_json::{Value, json};
 
 use crate::common::{made_by, pair, with_real};
@@ -27,10 +26,11 @@ use crate::world::{DEVICE, World, rolls, same};
 
 #[derive(Clone, Debug)]
 enum Step {
-    Write(Index, Rolls),
+    /// Any write, by its name, so that a walk that failed can be written down as it was printed.
+    Write(&'static str, Rolls),
     Undo(Rolls),
     /// Somebody changes something on the main server.
-    There(Index, Rolls),
+    There(&'static str, Rolls),
     Wait(u8),
     /// The program of the copy ends without a word, and is started again.
     StartsAgain,
@@ -40,9 +40,15 @@ enum Step {
     Settle(u32),
 }
 
+/// The name of any write.
+fn write() -> impl Strategy<Value = &'static str> {
+    let writes = ALL.iter().filter(|one| one.writes());
+    prop::sample::select(writes.map(|one| one.name()).collect::<Vec<_>>())
+}
+
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
-        24 => (any::<Index>(), rolls()).prop_map(|(at, rolls)| Step::Write(at, rolls)),
+        24 => (write(), rolls()).prop_map(|(name, rolls)| Step::Write(name, rolls)),
         6 => rolls().prop_map(Step::Undo),
         6 => (1..40_u8).prop_map(Step::Wait),
         2 => Just(Step::StartsAgain),
@@ -53,9 +59,9 @@ fn step() -> impl Strategy<Value = Step> {
 /// The same with somebody at the main server.
 fn step_of_two() -> impl Strategy<Value = Step> {
     prop_oneof![
-        16 => (any::<Index>(), rolls()).prop_map(|(at, rolls)| Step::Write(at, rolls)),
+        16 => (write(), rolls()).prop_map(|(name, rolls)| Step::Write(name, rolls)),
         3 => rolls().prop_map(Step::Undo),
-        8 => (any::<Index>(), rolls()).prop_map(|(at, rolls)| Step::There(at, rolls)),
+        8 => (write(), rolls()).prop_map(|(name, rolls)| Step::There(name, rolls)),
         1 => (1..10_u8).prop_map(Step::Wait),
         1 => Just(Step::StartsAgain),
         2 => (1..6_u8).prop_map(Step::Send),
@@ -101,8 +107,9 @@ fn interest_is_due(world: &World) -> bool {
     loans.any(|loan| kanz_ops::writes::interest(loan, &context).is_some())
 }
 
-/// The interest that the budget added itself, by what no machine calls another way: the account and the
-/// day. It has the numbers of the transaction and of the change.
+/// The interest that the budget added itself, by the account and the day. It has the numbers of the
+/// transaction and of the change. The account has a temporary number while its loan is only on a copy, so
+/// `of_the_same` compares two of these.
 fn interest(world: &World) -> BTreeMap<(Id, String), [Id; 2]> {
     let store = world.commands.store();
     let sql = "SELECT t.account_id, t.date, t.id, c.id FROM transactions t
@@ -114,6 +121,26 @@ fn interest(world: &World) -> BTreeMap<(Id, String), [Id; 2]> {
         Ok((place, [row.get(2)?, row.get(3)?]))
     });
     rows.unwrap().map(Result::unwrap).collect()
+}
+
+/// Notes the numbers of the interest `there` for the interest `here`: the same loan on the same day. `real`
+/// has the real number of a loan that has a temporary one here. All that is here has to be there, and
+/// nothing else is there.
+fn of_the_same(
+    here: &BTreeMap<(Id, String), [Id; 2]>,
+    there: &BTreeMap<(Id, String), [Id; 2]>,
+    real: &mut BTreeMap<Id, Id>,
+) {
+    let mut left = there.clone();
+    for ((account, day), numbers) in here {
+        let account = real.get(account).copied().unwrap_or(*account);
+        let place = (account, day.clone());
+        let Some(theirs) = left.remove(&place) else {
+            panic!("the interest of {place:?} is missing: {there:?}");
+        };
+        real.extend(numbers.iter().copied().zip(theirs));
+    }
+    assert!(left.is_empty(), "interest that was not here: {left:?}");
 }
 
 /// What a person sees: every figure, and History with the numbers of its changes.
@@ -153,13 +180,7 @@ impl Two {
         assert_eq!(self.copy.commands.waiting().unwrap(), waiting);
         let mut real = self.real();
         // The interest has the numbers of the main server once that one has added it.
-        for (place, now) in interest(&self.copy) {
-            for (was, now) in was.get(&place).into_iter().flatten().zip(now) {
-                if *was != now {
-                    real.insert(*was, now);
-                }
-            }
-        }
+        of_the_same(&was, &interest(&self.copy), &mut real);
         let mut before = before;
         with_real(&mut before, &real);
         let mut now = seen(&self.copy);
@@ -332,13 +353,11 @@ fn is_not_queued_any_more(seen: &mut Value) {
 
 /// Makes the changes on the copy, while the main server is away.
 fn make(mut two: Two, steps: &[Step], done: &RefCell<BTreeSet<&'static str>>) -> Two {
-    let writes: Vec<_> = ALL.iter().filter(|one| one.writes()).collect();
     for step in steps {
-        let (operation, rolls) = match step {
-            Step::Write(at, rolls) => (*at.get(&writes), rolls),
-            Step::Undo(rolls) => (operation("undo").unwrap(), rolls),
-            Step::There(at, rolls) => {
-                let name = at.get(&writes).name();
+        let (name, rolls) = match step {
+            Step::Write(name, rolls) => (*name, rolls),
+            Step::Undo(rolls) => ("undo", rolls),
+            Step::There(name, rolls) => {
                 let _ = two.main.call(name, Inputs::new(&two.main, rolls).of(name));
                 continue;
             }
@@ -359,7 +378,6 @@ fn make(mut two: Two, steps: &[Step], done: &RefCell<BTreeSet<&'static str>>) ->
                 continue;
             }
         };
-        let name = operation.name();
         let input = Inputs::new(&two.copy, rolls).of(name);
         // What needs one that is set aside, and that the budget here still shows, is not sent before that one.
         let kept = || {
@@ -426,12 +444,7 @@ fn walk(done: &RefCell<BTreeSet<&'static str>>, ahead: i32, is_alone: bool, step
         same_story(&two.copy.told(), &two.main.told());
         let (mut here, mut there) = (seen(&two.copy), seen(&two.main));
         let mut real = two.real();
-        let theirs = interest(&two.main);
-        for (place, numbers) in interest(&two.copy) {
-            for (here, there) in numbers.into_iter().zip(theirs[&place]) {
-                real.insert(here, there);
-            }
-        }
+        of_the_same(&interest(&two.copy), &interest(&two.main), &mut real);
         with_real(&mut here, &real);
         for seen in [&mut here, &mut there] {
             is_not_queued_any_more(seen);
@@ -474,6 +487,31 @@ fn changes_made_on_a_copy_are_the_same_on_the_main_server() {
         |(ahead, steps)| walk(&done, *ahead, true, steps),
         missing,
     );
+}
+
+/// Walks of the test above in which months begin after a loan was made on the copy. They are made every time.
+/// The first one failed in CI.
+#[test]
+fn the_interest_of_a_loan_made_on_a_copy_is_the_same_on_the_main_server() {
+    // The account Shop: a loan of 10.00 with interest at 6.5%.
+    let shop = || {
+        let rolls = [82, 0, 0, 8, 0, 0, 103, 0, 0, 103, 19, 45, 85, 56, 0, 0];
+        Step::Write("manage_setup", rolls.to_vec())
+    };
+    let february = || Step::Wait(27);
+    let march = || Step::Wait(28);
+    let walks = [
+        vec![shop(), february()],
+        // The loan has its real number when `offline.db` is made again, and its interest is still only there.
+        vec![shop(), february(), Step::Send(1), Step::StartsAgain],
+        // Two months that began one after the other, and are both due when the file is made again.
+        vec![shop(), february(), march()],
+    ];
+    for steps in walks {
+        let done = RefCell::default();
+        walk(&done, -2, true, &steps);
+        assert!(done.borrow().contains("manage_setup"), "the loan is made");
+    }
 }
 
 /// R23 to R31: whatever two people do, each change of the copy is on the main server once, or a person left it

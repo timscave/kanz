@@ -1462,6 +1462,32 @@ fn a_loan_that_lost_a_transaction_since_says_so() {
     assert!(problem.next.unwrap().starts_with("Undo this one first: "));
 }
 
+/// Nobody opened Kanz for two months. The interest is added as it would have been on the first of each.
+#[test]
+fn interest_of_several_months_is_added_month_by_month() {
+    let budget = Budget::small();
+    for name in ["Bike", "Car"] {
+        budget.setup(json!({
+            "action": "add", "what": "account", "name": name, "balance": 1000,
+            "loan": {"kind": "interest", "rate": 6}
+        }));
+    }
+    budget.go_to("2027-02-03");
+    let changes = budget.done("list_changes", json!({"limit": 4}));
+    let said: Vec<_> = (changes["changes"].as_array().unwrap().iter())
+        .map(did)
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "Interest of 5.03 added to Car",
+            "Interest of 5.03 added to Bike",
+            "Interest of 5.00 added to Car",
+            "Interest of 5.00 added to Bike",
+        ]
+    );
+}
+
 #[test]
 fn a_loan_has_interest_from_the_month_it_is_given_a_rate() {
     let budget = Budget::small();

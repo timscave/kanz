@@ -1726,7 +1726,9 @@ impl Commands {
         Ok(())
     }
 
-    /// The next interest that is due on a day.
+    /// The next interest that is due on a day: that of the earliest month, whatever loan it is on. So several
+    /// months that are due at once are added in the order they would have been one after the other, and an
+    /// `offline.db` that is made again has the History it had (R20).
     fn interest_due(&self, store: &Store, today: Date) -> Result<Option<Interest>, Problem> {
         let budget = store.budget();
         let ledger = SqlLedger(store.connection());
@@ -1737,11 +1739,12 @@ impl Commands {
             made_before: false,
             next_id: self.next_id(store),
         };
-        Ok(budget.loans().find_map(|loan| {
+        let due = budget.loans().filter_map(|loan| {
             let plan = kanz_ops::writes::interest(loan, &context)?;
             let loan = loan.account;
             Some(Interest { loan, plan })
-        }))
+        });
+        Ok(due.min_by_key(|due| due.plan.month))
     }
 
     /// Runs something on the budget that a change is made on by a main server where it is `today`. When the change

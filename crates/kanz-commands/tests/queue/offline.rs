@@ -1228,6 +1228,36 @@ fn interest_that_comes_again_is_the_last_in_history() {
     assert_eq!(two.shown(), shown);
 }
 
+/// R20: two months began while the main server was away, and two loans have interest. When the file is made again both
+/// months are due at once, and History has them on their own days and in the order they came.
+#[test]
+fn interest_of_several_months_comes_again_in_its_order() {
+    let mut two = Two::new();
+    two.away();
+    let bike = json!({
+        "action": "add", "what": "account", "name": "Bike", "balance": 1000,
+        "loan": {"kind": "interest", "rate": 6}
+    });
+    two.makes("manage_setup", bike);
+    for day in ["2027-01-02", "2027-02-02"] {
+        two.here().clock().set(day.parse().unwrap(), 9, 0);
+        two.shown();
+    }
+    let shown = two.shown();
+    let newest: Vec<_> = (shown[0].as_array().unwrap().iter().take(4))
+        .map(|one| (one["date"].clone(), one["automatic"].clone()))
+        .collect();
+    let on = |day: &str| (json!(day), json!(true));
+    let [january, february] = [on("2027-01-01"), on("2027-02-01")];
+    assert_eq!(
+        newest,
+        [february.clone(), february, january.clone(), january]
+    );
+    two.back();
+    two.away();
+    assert_eq!(two.shown(), shown);
+}
+
 /// R20, R25: while the file is made, the interest of a month has its numbers before it is known that the change does
 /// not fit any more. Nothing else gets them, so there can be a file.
 #[test]

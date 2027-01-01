@@ -1078,7 +1078,10 @@ finds what only it has.
   temporary version before its first change. So a page that follows it finds every version one after
   the other, and one that still has the version of `kanz.db` starts again. The numbers of a change are
   noted in the transaction that queues it, so a crash gives none of them to something else. Interest that
-  the file adds by itself has numbers too, and they are kept by its loan and its month.
+  the file adds by itself has numbers too, and they are kept by its loan and its month. It is added month by
+  month, so its order and its days in History stay too, also when the file is made again after several months.
+  A loan that was made here has another number once it is sent. Its interest that is still only here gets new
+  numbers then, once.
 
   The number of a record or of a change is used up once it is given, whatever becomes of what it was for.
   A change may be refused after that, or only be tried, and a full disk may save nothing. That leaves a
@@ -1992,7 +1995,9 @@ that computer can run it, and has the same numbers to show and the same two yese
 - `crates/kanz-commands/tests/queue/` has the rules of the queue and of `offline.db` without a network.
   `exact.rs` holds R18 for every operation, and that each one does the same on an `offline.db` as online.
   `lifecycles/later.rs` makes random changes on a copy, starts it again at any moment and sends them: the main
-  server has the same budget as if they had been made there.
+  server has the same budget as if they had been made there. Interest is compared by its loan and its day, with the
+  real number of a loan that was made on the copy. What only one of the two has fails the test. Three walks with
+  such a loan are made every time.
 - `conflicts.rs` in that folder has the pairs of changes that can meet, and what waits for what (R23 to R29).
   `settle.rs` has the list, what it says of each choice, and that both choices leave what was said.
   `crates/kanz-store/tests/conflicts.rs` sets the same changes aside in two random orders, and ends with the

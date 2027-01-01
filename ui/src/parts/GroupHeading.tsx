@@ -61,7 +61,7 @@ export function GroupHeading(props: GroupHeadingProps) {
         )}
       </h2>
       {words !== undefined && <span className="group-words">{words}</span>}
-      {folded && track && <div className="group-track">{track}</div>}
+      {folded && track}
       {figure !== undefined && <span className="group-figure">{figure}</span>}
       {figures?.map((one, column) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: a figure is known by its column

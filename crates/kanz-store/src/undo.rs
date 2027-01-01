@@ -20,7 +20,9 @@ use serde_json::{Map, Value};
 use crate::log::{self, Act, ApplicationKind};
 use crate::numbers::Kept;
 use crate::together::Together;
-use crate::{Applied, ChangeHead, Pending, Result, Store, StoreError, records, write_all};
+use crate::{
+    Applied, ChangeHead, NeededBy, Pending, Result, Store, StoreError, records, write_all,
+};
 
 /// How to undo a change that later ones depend on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +95,8 @@ struct Working<'a> {
 /// What is taken back so far, of a change and those that depend on it.
 struct Taken<'a> {
     working: Working<'a>,
+    /// The change that was named, which goes last.
+    named: Id,
     /// Every change that was looked at: each goes once.
     seen: BTreeSet<Id>,
     steps: Vec<Step>,
@@ -473,9 +477,12 @@ impl Store {
     /// The changes made since that stand in the way of undoing this one, newest first.
     pub fn dependents(&self, change: Id) -> Result<Vec<ChangeHead>> {
         match self.plan_undo(change, How::Alone, usize::MAX) {
-            Ok(_) | Err(StoreError::AlreadyUndone(_) | StoreError::InTheWay { .. }) => {
-                Ok(Vec::new())
-            }
+            Ok(_)
+            | Err(
+                StoreError::AlreadyUndone(_)
+                | StoreError::InTheWay { .. }
+                | StoreError::LostBalance { .. },
+            ) => Ok(Vec::new()),
             Err(StoreError::Depends(later)) => Ok(later),
             Err(error) => Err(error),
         }
@@ -510,6 +517,8 @@ impl Store {
             return Err(StoreError::AlreadyUndone(Box::new(head)));
         }
         if let How::Balance(date) = how {
+            let did = log::rows(&self.connection, self.did_at(&head)?)?;
+            self.needs_no_lost(&did, || NeededBy::Undo)?;
             let changes = self.balance(&mut Working::new(self), &head, date)?;
             return Ok(vec![Step {
                 change,
@@ -521,6 +530,7 @@ impl Store {
         loop {
             let mut taken = Taken {
                 working: Working::new(self),
+                named: change,
                 seen: BTreeSet::from([change]),
                 steps: Vec::new(),
                 stuck: None,
@@ -555,17 +565,26 @@ impl Store {
             return Err(StoreError::TooMany);
         }
         let undo = (ApplicationKind::Undo, self.did_at(head)?);
+        let did = log::rows(&self.connection, undo.1)?;
+        // Before anything is asked: no choice helps.
+        self.needs_no_lost(&did, || match head.id == taken.named {
+            true => NeededBy::Undo,
+            false => NeededBy::UndoOfLater(Box::new(head.clone())),
+        })?;
         // One that was balanced left its records: the balance is lifted, then they go.
         let lift = (!head.applied).then_some((ApplicationKind::Redo, head.version));
         for (kind, version) in lift.into_iter().chain([undo]) {
+            let rows = match kind {
+                ApplicationKind::Undo => did.clone(),
+                _ => log::rows(&self.connection, version)?,
+            };
             loop {
-                let rows = log::rows(&self.connection, version)?;
                 let seen = &taken.seen;
                 let stands = |one: &ChangeHead| {
                     Ok(!seen.contains(&one.id) && (one.applied || self.is_balanced(one)?))
                 };
                 let is_stood_on = |row: &Change| self.is_stood_on(row, head.id, version, stands);
-                let blocked = match taken.working.back_all(rows, is_stood_on)? {
+                let blocked = match taken.working.back_all(rows.clone(), is_stood_on)? {
                     Ok(changes) => {
                         taken.steps.push(Step {
                             change: head.id,
@@ -722,7 +741,7 @@ impl Store {
     fn in_the_way(&self, blocked: &Blocked, change: Id, version: u64) -> Result<Vec<ChangeHead>> {
         let mut touched: BTreeMap<Id, Records> = BTreeMap::new();
         for &(entity, id) in &blocked.records {
-            for one in log::touching(&self.connection, entity, id, version)? {
+            for one in self.touching(entity, id, version)? {
                 touched.entry(one).or_default().push((entity, id));
             }
         }
@@ -781,9 +800,18 @@ impl Store {
         }))
     }
 
-    /// The change whose balancing change went for good, when one of these rows needs a transaction of it. Another
-    /// balancing change of the same change has other transactions, so nothing brings that one back.
-    fn lost_balance(&self, rows: &[Change]) -> Result<Option<ChangeHead>> {
+    /// The change whose balancing change went for good, when this transaction came with it and is not in the
+    /// budget. Another balancing change of the same change has other transactions, so nothing brings it back.
+    fn lost_with(&self, transaction: Id) -> Result<Option<Id>> {
+        let Some((of, made)) = self.balance_with(Entity::Transaction, transaction)? else {
+            return Ok(None);
+        };
+        // It can also be away with its account, and that can be undone.
+        Ok((self.stands(of, u64::MAX)? != Stands::Balanced(made)).then_some(of))
+    }
+
+    /// Refuses when what takes these rows back needs a balancing transaction that is gone.
+    fn needs_no_lost(&self, rows: &[Change], needed_by: impl FnOnce() -> NeededBy) -> Result<()> {
         for row in rows {
             let Change::Transaction(Delta { after: Some(_), .. }) = row else {
                 continue;
@@ -791,15 +819,14 @@ impl Store {
             if records::transaction(&self.connection, row.id())?.is_some() {
                 continue;
             }
-            let Some((of, made)) = self.balance_with(row.entity(), row.id())? else {
-                continue;
-            };
-            // It can also be away with its account, and that can be undone.
-            if self.stands(of, u64::MAX)? != Stands::Balanced(made) {
-                return log::head(&self.connection, of).map(Some);
+            if let Some(of) = self.lost_with(row.id())? {
+                return Err(StoreError::LostBalance {
+                    of: Box::new(log::head(&self.connection, of)?),
+                    needed_by: needed_by(),
+                });
             }
         }
-        Ok(None)
+        Ok(())
     }
 
     /// Refuses for what was done since a version.
@@ -814,6 +841,20 @@ impl Store {
             since,
             was_balanced,
         })
+    }
+
+    /// The changes that touched a record after a version. Of a balancing transaction that is gone, only the change
+    /// that it was for: what others did to it is gone too, and holds nothing.
+    fn touching(&self, entity: Entity, id: Id, version: u64) -> Result<Vec<Id>> {
+        let mut changes = log::touching(&self.connection, entity, id, version)?;
+        if entity == Entity::Transaction
+            && !changes.is_empty()
+            && records::transaction(&self.connection, id)?.is_none()
+            && let Some(of) = self.lost_with(id)?
+        {
+            changes.retain(|one| *one == of);
+        }
+        Ok(changes)
     }
 
     /// The change that touched a record first, which made it.
@@ -836,7 +877,7 @@ impl Store {
         for &(entity, id) in records {
             let made_it = self.made(entity, id)? == Some(change);
             let version = if made_it { 0 } else { version };
-            touching.extend(log::touching(&self.connection, entity, id, version)?);
+            touching.extend(self.touching(entity, id, version)?);
         }
         let mut later = Vec::new();
         for one in log::newest_first(&self.connection, touching)? {
@@ -853,6 +894,14 @@ impl Store {
             return Err(StoreError::NotUndone(Box::new(head)));
         }
         let rows = log::rows(&self.connection, head.version)?;
+        self.needs_no_lost(&rows, || NeededBy::Redo)?;
+        if self.is_balanced(&head)? {
+            // This redo only takes the balance out. Then an undo takes back what the change did, and a write that
+            // cannot be undone is not made.
+            self.needs_no_lost(&log::rows(&self.connection, self.did_at(&head)?)?, || {
+                NeededBy::RedoOfBalanced
+            })?;
+        }
         let mut changed_back_blocks = true;
         loop {
             let mut working = Working::new(self);
@@ -867,9 +916,6 @@ impl Store {
                 }
                 Err(blocked) => blocked,
             };
-            if let Some(of) = self.lost_balance(&rows)? {
-                return Err(StoreError::LostBalance(Box::new(of)));
-            }
             let in_the_way = self.in_the_way(&blocked, change, head.version)?;
             if in_the_way.is_empty() && changed_back_blocks {
                 changed_back_blocks = false;

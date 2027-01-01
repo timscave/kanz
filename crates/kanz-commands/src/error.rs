@@ -1,7 +1,7 @@
 //! The store's refusals, in words.
 
 use kanz_ops::{Code, LaterChange, Problem};
-use kanz_store::{ChangeHead, StoreError};
+use kanz_store::{ChangeHead, NeededBy, StoreError};
 
 fn later(changes: Vec<ChangeHead>) -> Vec<LaterChange> {
     changes
@@ -37,6 +37,41 @@ pub(crate) fn full() -> Problem {
         "The disk of the computer that has the budget is full.",
     )
     .next("Nothing was saved. Make room there, then try again.")
+}
+
+/// An undo or a redo needs a balancing transaction that is gone. When that is for a later change, that one is
+/// named first.
+fn lost_balance(of: ChangeHead, needed_by: NeededBy) -> Problem {
+    let gone = format!(
+        "The balancing transaction that it changed is gone. It was for this change: {}.",
+        of.did
+    );
+    let (message, next) = match &needed_by {
+        NeededBy::Undo => (
+            gone,
+            "It cannot be undone any more. Make a new change if something has to be another way.",
+        ),
+        NeededBy::UndoOfLater(later) => (
+            format!(
+                "This later change would have to go too: {}. {gone}",
+                later.did
+            ),
+            "So neither can be undone this way. Make a new change if something has to be another way.",
+        ),
+        NeededBy::Redo => (gone, "Make the change again if you still need it."),
+        NeededBy::RedoOfBalanced => (
+            gone,
+            "Its own balancing transaction stays. Delete that one if you do not need it.",
+        ),
+    };
+    let named = match needed_by {
+        NeededBy::UndoOfLater(later) => vec![*later, of],
+        _ => vec![of],
+    };
+    Problem {
+        changes: later(named),
+        ..Problem::refused(message).next(next)
+    }
 }
 
 pub fn problem(error: StoreError) -> Problem {
@@ -77,16 +112,7 @@ pub fn problem(error: StoreError) -> Problem {
                 ..refused
             }
         }
-        StoreError::LostBalance(of) => {
-            let message = format!(
-                "The balancing transaction that it changed is gone. It was for this change: {}.",
-                of.did
-            );
-            Problem {
-                changes: later(vec![*of]),
-                ..Problem::refused(message).next("Make the change again if you still need it.")
-            }
-        }
+        StoreError::LostBalance { of, needed_by } => lost_balance(*of, needed_by),
         StoreError::NoBalance => Problem::refused("A balancing change cannot take this one back.")
             .next("Undo the later changes too, or keep it."),
         StoreError::UnknownChange(id) => {

@@ -1,5 +1,6 @@
 //! A change: made, taken back and put back, whatever was done since.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -23,6 +24,19 @@ enum Choice {
     Balance,
 }
 
+thread_local! {
+    /// Whether an undo was refused because the balancing transaction that it needs is gone.
+    static MET: Cell<bool> = const { Cell::new(false) };
+}
+
+/// What is done to a balancing transaction.
+#[derive(Clone, Copy, Debug)]
+enum Touch {
+    Delete,
+    Title,
+    Date,
+}
+
 #[derive(Clone, Debug)]
 enum Step {
     Make(&'static str, Rolls),
@@ -34,6 +48,15 @@ enum Step {
     /// A balancing change for any change that stands, taken out again right away. It leaves the budget as it
     /// was, and the change with a higher version than what was done since.
     BalanceAndBack(At),
+    /// A balancing change for any change that stands, which stays.
+    Balance(At),
+    /// Any balancing transaction that nothing was done to is changed, and with `back` changed back too. Then it is as it was made, and both
+    /// changes stand.
+    Touch {
+        one: At,
+        how: Touch,
+        back: bool,
+    },
     /// Any change that is undone.
     Redo(At),
     Wait(u8),
@@ -95,6 +118,33 @@ fn moves() -> impl Strategy<Value = Vec<Step>> {
     steps.prop_map(|(moves, back)| [moves, back].concat())
 }
 
+/// The writes that move money in transactions.
+const PAYS: [&str; 3] = ["add_transaction", "transfer", "record_loan_payment"];
+
+/// Balancing changes whose transactions are changed, and changed back, before the balance is taken out again. So
+/// many undos and redos need a transaction that is gone.
+fn balances() -> impl Strategy<Value = Vec<Step>> {
+    let recent = || (0..u64::MAX / 2).prop_map(At);
+    let make = (prop::sample::select(&PAYS[..]), rolls());
+    let make = make.prop_map(|(name, rolls)| Step::Make(name, rolls));
+    let how = prop_oneof![Just(Touch::Delete), Just(Touch::Title), Just(Touch::Date)];
+    let touch = (recent(), how, prop::bool::weighted(0.7));
+    let then = prop_oneof![
+        2 => recent().prop_map(Step::Balance),
+        4 => touch.prop_map(|(one, how, back)| Step::Touch { one, how, back }),
+        3 => recent().prop_map(Step::Redo),
+        2 => recent().prop_map(|at| Step::Undo(at, Choice::UndoLater)),
+        1 => recent().prop_map(|at| Step::Undo(at, Choice::Balance)),
+        1 => recent().prop_map(Step::BalanceAndBack),
+    ];
+    let steps = (
+        prop::collection::vec(make, 1..3),
+        recent().prop_map(Step::Balance),
+        prop::collection::vec(then, 2..12),
+    );
+    steps.prop_map(|(makes, balance, then)| [makes, vec![balance], then].concat())
+}
+
 /// Undoes a change with those that depend on it, puts them all back, and undoes them again.
 /// Answers with every change it took back.
 fn undo_with_later(world: &World, change: Id) -> Result<Vec<Id>, Problem> {
@@ -151,26 +201,57 @@ fn history(world: &World) -> Vec<Seen> {
         .collect()
 }
 
-/// The change whose balancing change is gone, when the redo of this one needs a transaction of that. By the log:
-/// the first and the last that was done to the transaction are a balancing change and the redo that took it out.
-fn lost_balance(world: &World, change: Id) -> Option<Id> {
+/// The changes whose balancing change is gone, when the undo or the redo of this one needs a transaction of that.
+/// By the log: the first and the last that was done to the transaction are a balancing change and the redo that
+/// took it out. A change that has a balancing change of its own needs what both did: the redo takes the one out,
+/// and an undo after it takes the change back.
+fn lost_balances(world: &World, name: &str, change: Id) -> Vec<Id> {
     let store = world.commands.store();
     let sql = "WITH touched AS (
-                   SELECT r.record_id, r.version, a.change_id, a.kind FROM application_rows r
+                   SELECT r.record_id, r.version, r.after, a.change_id, a.kind FROM application_rows r
                    JOIN applications a ON a.version = r.version WHERE r.entity = 'transaction'
+               ),
+               first AS (SELECT record_id, min(version) AS version, change_id, kind FROM touched GROUP BY record_id),
+               last AS (SELECT record_id, max(version) AS version, change_id, kind FROM touched GROUP BY record_id),
+               -- The transactions of the balancing changes of this change.
+               own AS (SELECT record_id, version FROM first WHERE change_id = ?1 AND kind = 'undo'),
+               -- When it last did what it does: a redo that took its balance out did not.
+               did AS (
+                   SELECT max(version) AS version FROM applications WHERE change_id = ?1 AND kind <> 'undo'
+                   AND version NOT IN (
+                       SELECT version FROM touched WHERE record_id IN (SELECT record_id FROM own)
+                   )
+               ),
+               needed AS (
+                   SELECT version FROM did WHERE ?2 = 'undo'
+                       OR (SELECT version FROM changes WHERE id = ?1) IN (SELECT version FROM own)
+                   UNION SELECT version FROM changes WHERE id = ?1 AND ?2 = 'redo'
                )
-               SELECT first.change_id FROM changes c
-               JOIN application_rows needed ON needed.version = c.version
-                   AND needed.entity = 'transaction' AND needed.after IS NOT NULL
-               JOIN touched first ON first.record_id = needed.record_id AND first.version =
-                   (SELECT min(version) FROM touched WHERE record_id = needed.record_id)
-               JOIN touched last ON last.record_id = needed.record_id AND last.version =
-                   (SELECT max(version) FROM touched WHERE record_id = needed.record_id)
-               WHERE c.id = ?1 AND c.applied = 0 AND first.kind = 'undo' AND last.kind = 'redo'
-                   AND first.change_id = last.change_id";
+               SELECT DISTINCT first.change_id FROM needed
+               JOIN touched ON touched.version = needed.version AND touched.after IS NOT NULL
+               JOIN first ON first.record_id = touched.record_id
+               JOIN last ON last.record_id = touched.record_id
+               WHERE first.kind = 'undo' AND last.kind = 'redo' AND first.change_id = last.change_id";
     let mut of = store.connection().prepare(sql).unwrap();
-    let of = of.query_map([change], |row| row.get(0)).unwrap();
-    of.map(Result::unwrap).next()
+    let of = of
+        .query_map(rusqlite::params![change, name], |row| row.get(0))
+        .unwrap();
+    of.map(Result::unwrap).collect()
+}
+
+/// The balancing transactions in the budget that nothing was done to since, newest first, each with its title and
+/// its day.
+fn untouched(world: &World) -> Vec<(Id, String, String)> {
+    let store = world.commands.store();
+    let sql = "SELECT t.id, r.after ->> '$.title', r.after ->> '$.date' FROM transactions t
+               JOIN application_rows r ON r.entity = 'transaction' AND r.record_id = t.id
+               JOIN applications a ON a.version = r.version
+               WHERE a.kind = 'undo' AND 1 =
+                   (SELECT count(*) FROM application_rows WHERE entity = 'transaction' AND record_id = t.id)
+               ORDER BY t.id DESC";
+    let mut all = store.connection().prepare(sql).unwrap();
+    let all = all.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)));
+    all.unwrap().map(Result::unwrap).collect()
 }
 
 /// Whether a transaction was in a category at any time, by the log.
@@ -184,16 +265,49 @@ fn was_in(world: &World, transaction: Id, category: Id) -> bool {
     was_in.exists([transaction, category]).unwrap()
 }
 
+/// No choice helps a change whose undo needs a balancing transaction that is gone, and a balancing change would
+/// leave a wrong balance.
+fn offers_nothing(world: &World, change: Id) {
+    let detail = world.done("get_change", json!({ "change": change }));
+    assert_eq!(detail["choices"], json!([]));
+    let balance = json!({"change": change, "choice": "balance"});
+    let problem = world.call("undo", balance).unwrap_err();
+    assert!(problem.message.contains("is gone"), "{problem}");
+}
+
 /// Does what the refusal of a change says: reverses the newest of the changes in the way. False when that is
 /// one the budget made again by itself, or when nothing can be done.
-fn clear_the_way(world: &World, change: Id, problem: &Problem, tries: &mut u32) -> bool {
+fn clear_the_way(
+    world: &World,
+    name: &str,
+    change: Id,
+    problem: &Problem,
+    tries: &mut u32,
+) -> bool {
     assert_eq!(problem.code, Code::Refused, "{problem}");
-    if let Some(of) = lost_balance(world, change) {
+    let lost = lost_balances(world, name, change);
+    if problem.message.contains("is gone") {
         let named: Vec<_> = problem.changes.iter().map(|one| one.change).collect();
-        assert_eq!(named, [of], "{problem}");
-        assert!(problem.message.contains("is gone"), "{problem}");
+        match named[..] {
+            [of] => {
+                assert!(lost.contains(&of), "{problem}");
+                if name == "undo" {
+                    offers_nothing(world, change);
+                    MET.set(true);
+                }
+            }
+            // A later change that has to go too.
+            [later, of] => {
+                assert_eq!(name, "undo", "{problem}");
+                assert!(lost.is_empty(), "{problem}");
+                let lost = lost_balances(world, name, later);
+                assert!(lost.contains(&of), "{problem}");
+            }
+            _ => panic!("{problem}"),
+        }
         return false;
     }
+    assert!(lost.is_empty(), "{lost:?} have lost theirs: {problem}");
     assert!(*tries > 0, "no end to it: {problem}");
     *tries -= 1;
     let Some(newest) = problem.changes.first() else {
@@ -222,7 +336,7 @@ fn bring(world: &World, name: &str, change: Id, tries: &mut u32) -> bool {
         input["choice"] = json!("undo_later");
     }
     while let Err(problem) = world.call(name, input.clone()) {
-        if !clear_the_way(world, change, &problem, tries) {
+        if !clear_the_way(world, name, change, &problem, tries) {
             return false;
         }
         // Clearing the way may have done it.
@@ -343,6 +457,42 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
                     same(&before, &world.figures(), "a balance that is taken out");
                 }
             }
+            Step::Balance(at) => {
+                let Some(change) = pick(at, |one| one.can_undo) else {
+                    continue;
+                };
+                let balance = json!({"change": change, "choice": "balance"});
+                // Only a change that moved money has one.
+                if world.change("undo", balance).is_ok() {
+                    undone.insert(change);
+                }
+            }
+            Step::Touch { one, how, back } => {
+                // When one is changed twice and more, two redos can send from one to the other (#360).
+                let all = untouched(&world);
+                if all.is_empty() {
+                    continue;
+                }
+                let (one, title, date) = &all[one.of(all.len())];
+                let edit = |field: &str, value: &str| {
+                    let mut input = json!({ "transaction": one });
+                    input[field] = json!(value);
+                    ("edit_transaction", input)
+                };
+                let (there, again) = match how {
+                    Touch::Delete => {
+                        let input = json!({ "transaction": one });
+                        let there = ("delete_transaction", input.clone());
+                        (there, ("restore_transaction", input))
+                    }
+                    Touch::Title => (edit("title", "Another title"), edit("title", title)),
+                    Touch::Date => (edit("date", "2026-01-02"), edit("date", date)),
+                };
+                // Its account may be closed, and a payment may be more than is owed.
+                if world.change(there.0, there.1).is_ok() && *back {
+                    let _ = world.change(again.0, again.1);
+                }
+            }
             Step::Redo(at) => {
                 let Some(change) = pick(at, |one| one.undone) else {
                     continue;
@@ -396,6 +546,31 @@ fn an_undo_of_several_takes_the_same_again() {
         &[Step::AddCategory, add, to_the_new_one, back, undo],
     );
     walk_until(120, moves(), |steps| walk(&diagram, steps), Vec::new);
+}
+
+#[test]
+fn what_needs_a_balancing_transaction_that_is_gone_says_so() {
+    let diagram = diagram();
+    // A lunch is balanced, its balancing transaction is deleted and restored, and the lunch is put back. Then the
+    // restore is undone.
+    let steps = [
+        Step::Make("add_transaction", vec![0; 16]),
+        Step::Balance(At(0)),
+        Step::Touch {
+            one: At(0),
+            how: Touch::Delete,
+            back: true,
+        },
+        Step::Redo(At(0)),
+        Step::Undo(At(0), Choice::UndoLater),
+    ];
+    walk(&diagram, &steps);
+    assert!(MET.take(), "the undo of the restore finds it gone");
+    let missing = || match MET.get() {
+        true => Vec::new(),
+        false => vec!["an undo that needs a transaction that is gone".to_owned()],
+    };
+    walk_until(120, balances(), |steps| walk(&diagram, steps), missing);
 }
 
 /// Walks of the first test that failed, and are made every time.

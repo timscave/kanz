@@ -85,11 +85,6 @@ export function AddAccount({ onClose }: OverProps) {
         </>
       }
     >
-      <Hint>
-        {isLoan
-          ? "A loan is beside the budget. Its payments come out of a category."
-          : "What is in it today goes to Ready to assign."}
-      </Hint>
       <Segmented label="Kind of account" options={KINDS} value={kind} onChange={setKind} />
       <div className="add-account-fields">
         <TextField label="Name" value={name} onChange={setName} autoFocus />
@@ -102,6 +97,9 @@ export function AddAccount({ onClose }: OverProps) {
       </div>
       {kind === "savings" && (
         <Checkbox label="Its money is in the budget" checked={onBudget} onChange={setOnBudget} />
+      )}
+      {!isLoan && (kind !== "savings" || onBudget) && (
+        <Hint>Its balance goes to Ready to assign.</Hint>
       )}
       {isLoan && <LoanTerms value={terms} onChange={setTerms} currency={currency} />}
       {isLoan && !isLent && <PaidFrom value={category} onChange={setCategory} />}

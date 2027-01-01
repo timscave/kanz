@@ -1,5 +1,5 @@
-/* The dark values of the tokens, tried in the mocks of syncing. The app is light only: tokens.css is
-   what it uses, and nothing reads this file yet. */
+/* Dark values of the tokens, for #139. The app is light only and uses tokens.css. Only a test of the
+   page reads this file, and holds that it names the same colours. */
 :root{
   --bg:#14171D;
   --side:#1C1E22;

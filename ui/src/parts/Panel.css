@@ -8,9 +8,10 @@
   overflow-wrap: anywhere;
 }
 .panel-body {
+  --gap: 14px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+  gap: var(--gap);
   align-content: start;
   flex: 0 1 auto;
   min-height: 0;
@@ -29,6 +30,11 @@
 }
 .panel-body .lines {
   margin-top: 6px;
+}
+/* What a form would say has no room until it says it. In a popover it has, as its buttons are right under it. */
+:is(.modal, .drawer) .panel-body > .says:empty {
+  min-height: 0;
+  margin-top: calc(-1 * var(--gap));
 }
 .panel-foot {
   display: flex;

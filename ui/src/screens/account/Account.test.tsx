@@ -104,7 +104,7 @@ test("an account beside the budget takes no category, and a closed one is not re
   expect(header()).toContain("Beside the budget");
   expect(screen.queryByRole("button", { name: /^Needs a category/ })).toBeNull();
   await user.keyboard("n");
-  await screen.findByText("Shares is beside the budget, so it takes no category.");
+  await screen.findByRole("dialog", { name: "New transaction" });
   expect(screen.queryByRole("combobox", { name: "Category" })).toBeNull();
   await pressEsc();
 

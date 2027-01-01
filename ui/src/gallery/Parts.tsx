@@ -6,7 +6,7 @@ import { SYNCS } from "../mock/syncing";
 import { Bar, Filters } from "../parts/Bar";
 import { Button, IconButton, LinkButton, WordButton } from "../parts/Button";
 import { Chip } from "../parts/Chip";
-import { Actions, Facts, Hint, Lead, Lines } from "../parts/Details";
+import { Actions, Facts, Lead, Lines } from "../parts/Details";
 import { Drawer } from "../parts/Drawer";
 import { EmptyState } from "../parts/EmptyState";
 import { AmountField, Checkbox, SearchField, Segmented, Switch } from "../parts/Fields";
@@ -155,7 +155,6 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
                 />
                 <Button look="main">Move</Button>
               </Actions>
-              <Hint>Left as it is, it comes out of January’s Ready to assign.</Hint>
             </section>
             <Lines
               title="This month"

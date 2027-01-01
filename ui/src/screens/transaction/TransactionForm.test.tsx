@@ -165,9 +165,7 @@ test("a transaction opens as the form, and only what changed is sent", async () 
   const { user, undo, server, router } = await open(`/spending?open=${CAFE}`);
   await drawer("Café du coin");
   expect(field("Amount").value).toBe("64.00");
-  expect(screen.getByText(/available this month/).textContent).toBe(
-    "Eating out has −120.00 available this month.",
-  );
+  expect(document.querySelector(".drawer .hint")).toBeNull();
   expect(screen.getByRole<HTMLInputElement>("radio", { name: "Transfer" }).disabled).toBe(true);
   const call = vi.spyOn(server, "call");
   await user.clear(field("Amount"));

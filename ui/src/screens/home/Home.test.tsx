@@ -34,7 +34,7 @@ test("an overspent category is covered, and the next thing takes its place", asy
   await openApp(EATING_OUT);
   const open = within(await pane("Eating out"));
   open.getByText("420.00 spent of 300.00");
-  open.getByText("Left as it is, it comes out of January’s Ready to assign.");
+  expect(open.queryByText(/^Left as it is/)).toBeNull();
   await open.findByText("4 transactions");
   await user.click(open.getByRole("button", { name: /^Vacation/ }));
   await pane("Software subscriptions");

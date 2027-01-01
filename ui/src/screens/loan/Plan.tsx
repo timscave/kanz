@@ -30,9 +30,6 @@ export function Plan(props: PlanProps) {
     <div>
       <GroupHeading name="Plan" />
       <Who {...props} name="Owed by" />
-      <div className="loan-result">
-        <Hint>Record what comes back as a payment. The money goes to Ready to assign.</Hint>
-      </div>
     </div>
   );
 }
@@ -55,11 +52,7 @@ function WithInterest(props: PlanProps) {
           {plan.paid_off_text ?? "Never"}
         </Term>
       )}
-      <Try
-        {...props}
-        name={plan ? "Pay more each month" : "Pay a set amount"}
-        words={plan ? "See what it would change" : "See when it would end"}
-      />
+      <Try {...props} name={plan ? "Pay more each month" : "Pay a set amount"} />
     </div>
   );
 }
@@ -90,7 +83,7 @@ function Flexible(props: PlanProps) {
           )}
         </Term>
       )}
-      <Try {...props} name="Pay a set amount instead" words="See when it would end" />
+      <Try {...props} name="Pay a set amount instead" />
     </div>
   );
 }
@@ -128,8 +121,8 @@ function Term({ name, words, isWrong, onOpen, children }: TermProps) {
 }
 
 /** Another payment is tried here, and can become the payment of a loan with interest. */
-function Try(props: PlanProps & { readonly name: string; readonly words: string }) {
-  const { view, tried, problem, onTry, whatIf, name, words } = props;
+function Try(props: PlanProps & { readonly name: string }) {
+  const { view, tried, problem, onTry, whatIf, name } = props;
   const { currency } = useSettings();
   const run = useWrite();
   const field = useRef<HTMLDivElement>(null);
@@ -142,12 +135,8 @@ function Try(props: PlanProps & { readonly name: string; readonly words: string 
   };
   return (
     <>
-      <div
-        ref={field}
-        className={classes("loan-term", view.loan.kind === "flexible" && "wide", "field-term")}
-      >
+      <div ref={field} className="loan-term field-term">
         <span className="loan-term-name">{name}</span>
-        <span className="loan-words">{words}</span>
         <AmountField
           look="line"
           minWidth={120}
@@ -187,11 +176,9 @@ function Ended({ account, view }: { readonly account: AccountView; readonly view
           <b>
             {closed ? "This loan is closed" : isLent ? "All of it came back" : "It is paid off"}
           </b>
-          <Hint>
-            {closed
-              ? "It keeps its payments, and is left out of the sidebar and of Goals."
-              : "Close it to take it out of the sidebar and of Goals. Its payments stay."}
-          </Hint>
+          {closed && (
+            <Hint>It keeps its payments, and is left out of the sidebar and of Goals.</Hint>
+          )}
         </div>
         <Button onClick={() => change(closed ? "reopen" : "close")}>
           {closed ? "Reopen the loan" : "Close the loan"}

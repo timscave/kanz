@@ -271,8 +271,8 @@ the other machine would read or refuse something else:
 
 ## The samples
 
-`sample/budget.json` is the budget of the mocks as 640 operations, each at its day and time.
-`sample::seed` runs them. A test holds the result against every figure the mocks show, except those
+`sample/budget.json` is the sample budget as 640 operations, each at its day and time.
+`sample::seed` runs them. A test holds the result against the figures of `docs/design/sample.json` and of its months, except those
 of [#57](https://github.com/timscave/kanz/issues/57).
 
 `sample::seed_large` makes the budget of the time limits, also by operations and the same every time:

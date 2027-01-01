@@ -16,7 +16,7 @@ import {
   useRead,
   useWrite,
 } from "../../store";
-import { ReconcileForm, ReconcileWords, useReconcile } from "../account/Reconcile";
+import { Differs, ReconcileForm, useReconcile } from "../account/Reconcile";
 import { Cover, Fund, useMonthLines } from "../budget/CategoryDrawer";
 import { MoveForm } from "../budget/forms";
 import { unsigned } from "../transaction/fields";
@@ -177,9 +177,7 @@ function Sort({ one, settle }: { readonly one: TransactionView; readonly settle:
       </About>
       <div className="home-do">
         <div>
-          <Lead>
-            {isSplit ? "It is split, and a part of it has no category." : "Put it in a category"}
-          </Lead>
+          {isSplit && <Lead>It is split, and a part of it has no category.</Lead>}
           <Actions>
             {!isSplit && (
               <Select
@@ -217,10 +215,12 @@ function ToReconcile({ account, settle }: ToReconcileProps) {
         {account.reconciled_text}
       </About>
       <div className="home-do">
-        <div role={check.differs ? "alert" : undefined}>
-          {check.differs && <Lead need>It differs by {unsigned(check.differs.by.text)}</Lead>}
-          <ReconcileWords check={check} />
-        </div>
+        {check.differs && (
+          <div role="alert">
+            <Lead need>It differs by {unsigned(check.differs.by.text)}</Lead>
+            <Differs account={account} real={check.differs.real} />
+          </div>
+        )}
         <ReconcileForm check={check} />
         <Actions>
           <LinkButton icon="arrow" to={accountAt(account.id)}>

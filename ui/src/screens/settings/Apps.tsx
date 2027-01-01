@@ -90,11 +90,6 @@ export function Apps() {
               </Setting>
             ))}
           </ul>
-          <p className="settings-note">
-            A connected app can read the budget and make the same changes you can. Its changes show
-            in History like yours and can be undone. The assistant on this computer can also do what
-            Settings does: check the books, back up, export, and connect or revoke an app.
-          </p>
           {ofAssistant && isLimited && (
             <>
               <GroupHeading name="Limits for the assistant" />
@@ -105,8 +100,7 @@ export function Apps() {
           <Limits limits={status.limits} />
           <p className="settings-note">
             {ofAssistant && !isLimited && "The assistant on this computer has no limits. "}
-            Limits are set in kanz.toml, the configuration file beside the budget. A script can
-            never change them, export everything or connect another app.
+            Limits are set in kanz.toml, beside the budget.
           </p>
         </div>
       )}
@@ -145,7 +139,6 @@ function NewApp({ onClose }: { readonly onClose: () => void }) {
     await navigator.clipboard.writeText(token);
     setCopied(true);
   };
-  const about = <Hint>It gets a token of its own, which you can revoke here.</Hint>;
 
   if (made) {
     return (
@@ -163,7 +156,6 @@ function NewApp({ onClose }: { readonly onClose: () => void }) {
           </>
         }
       >
-        {about}
         <section>
           <Lead>Its token, shown this once</Lead>
           <code className="token">{made.token}</code>
@@ -186,7 +178,7 @@ function NewApp({ onClose }: { readonly onClose: () => void }) {
         </>
       }
     >
-      {about}
+      <Hint>It can read the budget and make the changes you can.</Hint>
       <TextField
         label="Name"
         placeholder="Spreadsheet script"

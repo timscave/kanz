@@ -55,7 +55,7 @@
   description: "Electron shell and Linux packages"
 - name: "area: design"
   color: "5319e7"
-  description: "The design, the mocks and design questions"
+  description: "The design, its pictures and design questions"
 - name: "area: ci"
   color: "5319e7"
   description: "CI, checks, release, repository"

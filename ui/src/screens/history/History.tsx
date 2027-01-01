@@ -17,7 +17,6 @@ import "./History.css";
 const COLUMNS = "96px minmax(0, 1fr) 60px 52px";
 const EVERY = "all";
 const AREAS = ["transactions", "budget", "accounts"] as const satisfies readonly Area[];
-const FIGURES = [{ words: "Every change is here and can be undone. An undo can be redone." }];
 
 /** The fields of the address: the filter, what is looked for, the month and the open change. */
 type Field = "show" | "text" | "month" | "open";
@@ -138,7 +137,7 @@ export function History() {
         )
       }
     >
-      <PageHeader title="History" figures={FIGURES} />
+      <PageHeader title="History" />
       <Bar
         actions={
           <>

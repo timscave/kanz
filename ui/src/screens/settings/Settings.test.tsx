@@ -168,8 +168,24 @@ test("an account is renamed and put in another place, and one that holds money s
   await user.click(button(/^Wallet/));
   await user.click(button("Move down"));
   expect(first()).toMatch(/^Current account/);
-  await user.click(within(screen.getByRole("dialog", { name: "Wallet" })).getByText("Close"));
+  await user.click(button("Close the account"));
   await within(screen.getByRole("dialog")).findByText(/Wallet still holds/);
+  expect(screen.queryByText(/^A closed account keeps its history/)).toBeNull();
+});
+
+test("what becomes of a closed account is said when it is closed", async () => {
+  const { user, store } = await open("accounts");
+  await store.run("manage_setup", { action: "add", what: "account", name: "Old", kind: "cash" });
+  await user.click(await screen.findByRole("button", { name: /^Old/ }));
+  // The last one goes no further down, and says so beside its buttons.
+  expect(button("Move down").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText("It is the last")).toBeTruthy();
+  const closed = /^A closed account keeps its history/;
+  expect(screen.queryByText(closed)).toBeNull();
+  await user.click(button("Close the account"));
+  await screen.findByText(closed);
+  await user.click(button("Reopen the account"));
+  await waitFor(() => expect(screen.queryByText(closed)).toBeNull());
 });
 
 test("the assistant is cut off and let in again", async () => {

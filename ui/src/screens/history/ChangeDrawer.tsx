@@ -90,7 +90,9 @@ function About({ detail, seen, onOpen }: AboutProps) {
       {change.reason && <Hint>{change.reason}</Hint>}
       <Changed detail={detail} />
       {depends.length > 0 && <Later depends={depends} onOpen={onOpen} />}
-      {choices.length === 0 ? <Hint>{taking_back}</Hint> : <Choices detail={detail} seen={seen} />}
+      {/* Only why there is no button. */}
+      {choices.length === 0 && !change.can_undo && !change.can_redo && <Hint>{taking_back}</Hint>}
+      {choices.length > 0 && <Choices detail={detail} seen={seen} />}
     </>
   );
 }

@@ -111,8 +111,8 @@
   font-size: var(--size-text);
   white-space: nowrap;
 }
-.loan-term.wide {
-  grid-template-columns: 200px minmax(0, 1fr) auto;
+.loan-term.field-term {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .loan-term-name {
   font-weight: 500;
@@ -213,9 +213,6 @@
   .loan-term .loan-words {
     line-height: 1.15;
     white-space: normal;
-  }
-  .loan-term.wide {
-    grid-template-columns: 164px minmax(0, 1fr) auto;
   }
 }
 @container page (max-width: 840px) {

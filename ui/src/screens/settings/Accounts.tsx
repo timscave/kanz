@@ -82,6 +82,7 @@ interface AccountModalProps {
 function AccountModal({ account, at, count, onClose }: AccountModalProps) {
   const atOnce = useAtOnce();
   const navigate = useNavigate();
+  const [hasClosed, setHasClosed] = useState(false);
   const { id, name, closed, balance } = account;
   const one = { what: "account", id, atOnce } as const;
   return (
@@ -98,14 +99,17 @@ function AccountModal({ account, at, count, onClose }: AccountModalProps) {
       <section>
         <Actions>
           <Button
-            onClick={() =>
-              atOnce.run({ action: closed ? "reopen" : "close", what: "account", target: id })
-            }
+            onClick={() => {
+              setHasClosed(!closed);
+              atOnce.run({ action: closed ? "reopen" : "close", what: "account", target: id });
+            }}
           >
-            {closed ? "Reopen" : "Close"}
+            {closed ? "Reopen the account" : "Close the account"}
           </Button>
         </Actions>
-        <Hint>A closed account keeps its history. One without transactions can be deleted.</Hint>
+        {closed && hasClosed && (
+          <Hint>A closed account keeps its history. One without transactions can be deleted.</Hint>
+        )}
         <Delete {...one} onDone={onClose} />
       </section>
     </Edit>

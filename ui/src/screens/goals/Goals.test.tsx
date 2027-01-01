@@ -119,7 +119,9 @@ test("a goal is funded for this month, and that is undone", async () => {
   await openApp("/goals?open=74");
   await list();
   const open = within(drawer("New laptop"));
-  expect(open.getByText("200.00 more needed this month")).toBeTruthy();
+  // What it needs a month is a fact, and how it gets there is told while this month needs more.
+  expect(open.getByText("A month").textContent).toBe("A month 600.00");
+  expect(open.getByText(/ gets you there by /)).toBeTruthy();
   expect(open.getByText("since Jul 2026")).toBeTruthy();
   expect(open.getAllByRole("listitem").map((line) => line.textContent)).toEqual([
     "December400.00",
@@ -128,12 +130,34 @@ test("a goal is funded for this month, and that is undone", async () => {
     "September400.00",
   ]);
   await user.click(button("Fund this month 200.00"));
-  expect(open.getByText("Nothing more is needed this month")).toBeTruthy();
+  expect(open.queryByText(/ gets you there by /)).toBeNull();
   expect(open.getAllByRole("listitem")[0]?.textContent).toBe("December600.00");
   // Its button is gone, and the focus is still in the drawer.
   expect(document.activeElement).toBe(button("Change the goal"));
   await user.keyboard("{Control>}z{/Control}");
-  await waitFor(() => expect(open.getByText("200.00 more needed this month")).toBeTruthy());
+  await waitFor(() => expect(button("Fund this month 200.00")).toBeTruthy());
+  expect(open.getByText(/ gets you there by /)).toBeTruthy();
+});
+
+test("an overspent goal is covered in its drawer", async () => {
+  const user = userEvent.setup();
+  const { store } = await openApp("/goals?open=74");
+  await list();
+  await act(() =>
+    store.run("add_transaction", {
+      amount: 3000,
+      title: "Café du coin",
+      category: "New laptop",
+      account: "Current account",
+    }),
+  );
+  await user.click(button("Cover"));
+  const cover = await screen.findByRole("dialog", { name: "Cover New laptop" });
+  await user.type(within(cover).getByRole("combobox", { name: "From" }), "Emergency{Enter}");
+  await user.click(within(cover).getByRole("button", { name: "Cover" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Cover" })).toBeNull());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(drawer("New laptop").contains(document.activeElement)).toBe(true);
 });
 
 test("changing a goal shows the new monthly amount before it is saved", async () => {
@@ -268,7 +292,10 @@ test("a category that is there gets a goal, every year", async () => {
   await list();
   await choose(user, "Name", "Clothing");
   expect(screen.getByRole("combobox", { name: "Group" }).hasAttribute("disabled")).toBe(true);
-  expect(modal("New goal").textContent).toMatch(/It has .* already\. .*Ready to assign has/);
+  // All that is explained is that its target goes.
+  expect([...modal("New goal").querySelectorAll(".hint")].map((one) => one.textContent)).toEqual([
+    n("Its target, 450.00 every month, is replaced."),
+  ]);
   await user.type(screen.getByRole("textbox", { name: "Amount" }), "1200");
   await choose(user, "Due", "dec 2027");
   await choose(user, "How often", "Every");
@@ -304,8 +331,9 @@ test("with nothing ready to assign, a goal says so and is not funded", async () 
   const { store } = await openApp("/goals?open=74");
   await list();
   await store.run("assign", { category: "Groceries", add: 1250 });
-  await waitFor(() => expect(says()).toMatch(/^There is nothing ready to assign\./));
-  expect(button("Fund this month 200.00").hasAttribute("disabled")).toBe(true);
+  const fund = button("Fund this month 200.00");
+  await waitFor(() => expect(fund.hasAttribute("disabled")).toBe(true));
+  expect(fund.nextElementSibling?.textContent).toBe("There is nothing ready to assign.");
 });
 
 test("a new budget has no goals, and is asked for a group first", async () => {

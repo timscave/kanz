@@ -17,6 +17,7 @@ import {
   useUnsaved,
   useWrite,
 } from "../../store";
+import { outlookOf } from "../goals/outlook";
 import { PaidFrom } from "./PaidFrom";
 
 interface FormProps {
@@ -51,11 +52,6 @@ export function TermsModal({ view, onClose }: FormProps) {
       title="The terms"
       // Money that was lent has one field, and keeps its kind.
       width={loan.kind === "lent" ? 380 : 660}
-      hint={
-        loan.kind === "interest"
-          ? "The plan is worked out again from what is still owed."
-          : undefined
-      }
       view={view}
       problem={problem}
       preview={preview}
@@ -99,7 +95,7 @@ export function TargetModal({ view, onClose }: FormProps) {
     <FormModal
       title="The target"
       width={380}
-      hint={target?.outlook ?? undefined}
+      hint={target ? outlookOf(target) : undefined}
       view={view}
       problem={problem}
       preview={preview}

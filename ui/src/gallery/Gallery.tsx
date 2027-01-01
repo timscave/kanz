@@ -8,7 +8,7 @@ import { OpenScene, TransactionDrawerScene } from "./scenes/OpenScenes";
 import { SearchScene } from "./scenes/SearchScene";
 import { MANY, NewTransaction, ReconcileModal, SpendingScene } from "./scenes/SpendingScene";
 
-/** Mocks made of the parts, to be laid over their pictures by `scripts/compare.mjs --scene`. */
+/** Screens made of the parts, each in a state to look at. */
 const SCENES: Readonly<Record<string, { readonly path: string; readonly page: ReactNode }>> = {
   budget: { path: "/budget", page: <OpenScene /> },
   "budget-open": { path: "/budget", page: <OpenScene open="Eating out" /> },

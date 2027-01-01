@@ -25,7 +25,7 @@ import { useFromStore } from "../../store/context";
 import { type Show, useBudgetAddress } from "./address";
 import { CategoryDrawer } from "./CategoryDrawer";
 import { inColumns } from "./columns";
-import { CategoryPopover, type FormKind, Leaves, type OpenForm } from "./forms";
+import { CategoryPopover, type FormKind, type OpenForm } from "./forms";
 import { FigureHeads, Group, type Look } from "./Groups";
 import { useKept } from "./kept";
 import { MonthStrip } from "./MonthStrip";
@@ -262,6 +262,7 @@ function Month({ view, address }: MonthProps) {
                 <Button
                   figure={to_fund.milli === 0 ? undefined : to_fund.text}
                   disabled={to_fund.milli === 0}
+                  why="All funded"
                   title={wouldDo(funding)}
                   onClick={() => run("fund_targets", { month })}
                 >
@@ -269,6 +270,7 @@ function Month({ view, address }: MonthProps) {
                 </Button>
                 <Button
                   disabled={overspent.milli === 0}
+                  why="All covered"
                   title={wouldDo(covering)}
                   onClick={() => run("cover_overspending", { month })}
                 >
@@ -332,10 +334,9 @@ function NothingAssigned({ view }: { readonly view: MonthView }) {
     <div className="nothing-assigned">
       <p>Nothing is assigned in {title} yet.</p>
       {preview.result && (
-        <>
-          <Button onClick={() => run("assign", input)}>Assign last month’s amounts</Button>
-          <Leaves of={preview} />
-        </>
+        <Button title={wouldDo(preview)} onClick={() => run("assign", input)}>
+          Assign last month’s amounts
+        </Button>
       )}
     </div>
   );

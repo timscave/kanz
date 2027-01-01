@@ -2,7 +2,7 @@ import sample from "../../../docs/design/sample.json";
 import type { StripPart } from "../parts/Strip";
 import type { Amount } from "../parts/types";
 
-/** The scenes are laid over the mocks, so they show the mocks' own figures and not the budget's. */
+/** The scenes show the figures as `sample.json` has them, with no store and no rules. */
 export function amount(units: number): Amount {
   const [whole = "", decimals] = Math.abs(units).toFixed(2).split(".");
   const text = `${whole.replace(/\B(?=(\d{3})+$)/g, "\u202f")}.${decimals}`;

@@ -547,36 +547,41 @@ for the server.
 
 ### History
 
-`?show=`, `?text=` and `?month=` narrow the list, and `?open=` is the change in the band. What is typed
+`?show=`, `?text=` and `?month=` narrow the list, and `?open=` is the change in the drawer. What is typed
 goes to the address a moment after the last key, in the same entry, so Back does not go through it
 letter by letter.
 
-- `get_change` has all the words of the band: `title` and `words` are the sentence in two, `taking_back`
+- `get_change` has all the words of the drawer: `title` and `words` are the sentence in two, `taking_back`
   says what Undo or Redo does, and `choices` what each choice does when later changes need this one.
 - A change that came from another device on a later day has `made`, which says when it was made. Its
   line has it after the sentence.
 - A change with `queued` has "Queued" at the end of its line, and its name for a screen reader ends with a
-  sentence. The band has the words for as long as it is open: once the main server has the change they
+  sentence. The drawer has the words for as long as it is open: once the main server has the change they
   are hidden and keep their room, so nothing moves.
 - A queued change gets another number once it is saved. `get_change` still finds it under the old one,
-  which the address keeps. The band stays, and the list selects the number that came back. A line with
+  which the address keeps. The drawer stays, and the list selects the number that came back. A line with
   the focus that is drawn anew under another number keeps it: `VirtualList` sees to that.
 - Undo or Redo of the frame, right after a write of the page, waits for the answer to that write and then
   names its change. It is based on that write, and what somebody else did elsewhere just before does
   not refuse it. A second Undo in the same moment names no change, and may be refused for that.
 - Undo in a line runs at once. When the answer is `needs_choice` there is no notice: the change opens,
-  and the band has the choice.
+  and the drawer has the choice.
+- Undo or Redo is in the foot of the drawer, and the choices are in its body, each with its words. A long
+  before and after goes under its name.
+- `walked` is the change that the arrows brought to the drawer: the focus stays in the list then. Conflicts
+  has the same.
 - Undo in a line is out of the tab order, which would stop at thousands of them. From the keyboard,
   Enter opens the change, where the same button is.
 
 ### Conflicts
 
-`?open=` is the conflict in the band. [DESIGN.md](../design/DESIGN.md#a-conflict) says what it shows.
+`?open=` is the conflict in the drawer. [DESIGN.md](../design/DESIGN.md#a-conflict) says what it shows.
 
 - `useOpenConflict.ts` holds what the person has in front of them. It compares what they read: another
   sentence, figure or choice is a change, and "yesterday" in the place of "today" is none.
-- The band has a `key` of the conflict and of each time it was not what it had been. It is drawn anew
-  then, so the focus is on the band and never on a button that says something else by now.
+- The drawer has a `key` of the conflict and of each time it was not what it had been. It is drawn anew
+  then, also while the arrows walk the list, so the focus is on the drawer and never on a button that
+  says something else by now.
 - One that was settled in this page gives its place to the next one. One that left by itself stays.
 - The next conflict has its buttons where those of the one before were. So a click of the pointer counts only
   when it began once the button had been there for half a second: `parts/useMeant.ts`. On Home that holds for
@@ -585,10 +590,11 @@ letter by letter.
   keyboard has no such wait: the focus is on no button then, and a click that is not taken does not bring it.
 - While the server answers `list_conflicts` with a problem, Home has its message in the place of the conflict
   that is open. The conflict comes back with the list.
-- `Choice.tsx` has the two sides, for the band and for Home. A button that waits is `aria-disabled` and not
+- `Choice.tsx` has the two sides, for the drawer and for Home. A button that waits is `aria-disabled` and not
   `disabled`: it keeps the focus.
-- The third column is for later changes. In a page of 840 pixels or less they are under the two
-  sides. The part beside the list of Home is narrower: there the sides are under each other from 1000.
+- In the drawer the sides and the later changes are under each other. On Home the sides are beside each
+  other in a page of more than 1000 pixels. The scenes `conflict…` of the gallery have the states that no
+  address reaches.
 
 ### Settings
 

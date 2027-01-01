@@ -13,7 +13,7 @@ const rows = async () => [
     "[data-row]",
   ),
 ];
-const band = (name: string | RegExp) => screen.findByRole("region", { name });
+const drawer = (name: string | RegExp) => screen.findByRole("region", { name });
 const search = (router: { readonly state: { readonly location: { readonly search: string } } }) =>
   router.state.location.search;
 
@@ -60,7 +60,7 @@ test("a change opens with what it changed, and Escape closes it", async () => {
   row?.focus();
   await user.keyboard("{Enter}");
   expect(search(router)).toBe("?open=667");
-  const open = within(await band(new RegExp(`^${MOVED}`)));
+  const open = within(await drawer(new RegExp(`^${MOVED}`)));
   const changed = within(await open.findByRole("list", { name: "What it changed" }));
   expect(changed.getAllByRole("listitem")).toHaveLength(2);
   await user.keyboard("{Escape}");
@@ -68,7 +68,7 @@ test("a change opens with what it changed, and Escape closes it", async () => {
   expect(document.activeElement).toBe(row);
 });
 
-test("a change is undone and redone, from its line and from the band", async () => {
+test("a change is undone and redone, from its line and from the drawer", async () => {
   const user = userEvent.setup();
   const { server } = await openApp("/history?open=667");
   const written = vi.spyOn(server, "call");
@@ -97,7 +97,7 @@ test("a change that later ones need opens with the choice", async () => {
   const { router } = await openApp("/history");
   await user.click(await screen.findByRole("button", { name: /^Undo: Added .* Pizzeria Roma/ }));
   await waitFor(() => expect(search(router)).toBe("?open=653"));
-  const open = within(await band(/^Added .* Pizzeria Roma/));
+  const open = within(await drawer(/^Added .* Pizzeria Roma/));
   expect(await open.findByRole("button", { name: /^Changed .* Pizzeria Roma/ })).toBeTruthy();
   expect(open.queryByRole("button", { name: "Undo this change" })).toBeNull();
 
@@ -110,7 +110,7 @@ test("a transaction that later changes need can be balanced, each choice with wh
   const user = userEvent.setup();
   const { server } = await openApp("/history?open=653");
   const written = vi.spyOn(server, "call");
-  const open = within(await band(/^Added .* Pizzeria Roma/));
+  const open = within(await drawer(/^Added .* Pizzeria Roma/));
   await open.findByRole("button", { name: "Undo those too" });
   await user.click(open.getByRole("button", { name: "Keep those, take back the money" }));
   expect(written).toHaveBeenCalledWith(
@@ -122,7 +122,7 @@ test("a transaction that later changes need can be balanced, each choice with wh
 
 test("a change the app made itself has no Undo", async () => {
   await openApp("/history?open=603");
-  const open = within(await band(/^Interest of /));
+  const open = within(await drawer(/^Interest of /));
   expect(await open.findByText("What it changed")).toBeTruthy();
   expect(open.getAllByRole("button").map((one) => one.getAttribute("aria-label"))).toEqual([
     "Close",
@@ -189,7 +189,7 @@ test("the mark is the last thing of its line, so nothing takes its place", async
   ]);
 });
 
-test("the band of a queued change says so, can undo it, and keeps the room of the words", async () => {
+test("the drawer of a queued change says so, can undo it, and keeps the room of the words", async () => {
   const user = userEvent.setup();
   const { server } = await openApp("/history?open=667");
   act(() => server.follows.is(SYNCS["offline-queue"]));
@@ -207,7 +207,7 @@ test("a change that was confirmed never had those words", async () => {
   const { server } = await openApp("/history?open=653");
   act(() => server.follows.is(SYNCS["offline-queue"]));
   await waitFor(async () => expect((await lines()).getAllByText("Queued")).toHaveLength(3));
-  await band(/^Added .* Pizzeria Roma/);
+  await drawer(/^Added .* Pizzeria Roma/);
   expect(screen.queryByText(/It is saved on this computer/)).toBeNull();
 });
 
@@ -225,7 +225,7 @@ test("a queued change that gets its real number stays open, selected and in the 
   act(() => server.follows.is(SYNCS["offline-queue"]));
   await waitFor(async () => expect((await lines()).getAllByText("Queued")).toHaveLength(3));
   await act(() => router.navigate(`/history?open=${HERE}`));
-  const open = await band(new RegExp(`^${MOVED}`));
+  const open = await drawer(new RegExp(`^${MOVED}`));
   const current = () => document.querySelector("[data-row][aria-current]");
   await waitFor(() => expect(current()?.getAttribute("aria-label")).toMatch(/^Moved 300/));
   const before = current() as HTMLElement;
@@ -238,4 +238,22 @@ test("a queued change that gets its real number stays open, selected and in the 
   expect(current() === before).toBe(false);
   expect(document.activeElement === current()).toBe(true);
   expect(open.isConnected).toBe(true);
+});
+
+test("the arrows bring the drawer along in one entry, and the focus stays in the list", async () => {
+  const user = userEvent.setup();
+  const { router } = await openApp("/history");
+  await waitFor(async () => expect((await rows()).length).toBeGreaterThan(20));
+  const moved = (await rows()).find((one) => one.getAttribute("aria-label")?.startsWith(MOVED));
+  await user.click(moved as HTMLElement);
+  await drawer(new RegExp(`^${MOVED}`));
+  act(() => moved?.focus());
+  await user.keyboard("{ArrowDown}");
+  const open = await drawer(/^Reconciled Current account/);
+  expect(document.activeElement?.getAttribute("aria-label")).toMatch(/^Reconciled Current account/);
+  await user.keyboard("{Enter}");
+  expect(document.activeElement === open).toBe(true);
+  await act(() => router.navigate(-1));
+  expect(search(router)).toBe("");
+  expect(document.querySelector("section.drawer")).toBeNull();
 });

@@ -1,14 +1,13 @@
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { conflictsAt } from "../../frame/addresses";
 import { Page, PageHeader } from "../../frame/Page";
-import { Actions, Band } from "../../parts/Band";
 import { EmptyState } from "../../parts/EmptyState";
 import { capital } from "../../parts/formats";
 import { Row } from "../../parts/Row";
 import { VirtualList } from "../../parts/VirtualList";
 import { type Conflict, useConflicts } from "../../store";
-import { AboutConflict, ConflictButton, Sides, wordsOf } from "./Choice";
+import { ConflictDrawer } from "./Choice";
 import { nextTo, useOpenConflict } from "./useOpenConflict";
 import "./Conflicts.css";
 
@@ -16,21 +15,26 @@ const WAIT = "These changes are not in the budget. They wait for your choice.";
 const NONE = "There are no conflicts. A change that waits for your choice comes here.";
 const COLUMNS = "var(--conflict-columns)";
 
-/** The changes that are not in the budget, and in the band the two sides of the one that is open. */
+/** The changes that are not in the budget, and in the drawer the two sides of the one that is open. */
 export function Conflicts() {
   const open = Number(useSearchParams()[0].get("open")) || undefined;
   const conflicts = useConflicts();
   const { list, problem, settling, settle, wasSettledHere } = conflicts;
   const held = useOpenConflict(open, conflicts);
   const navigate = useNavigate();
-  const place = useRef<HTMLDivElement>(null);
 
-  // Another one takes the place of the open one, so that Back closes the band at once.
+  // Another one takes the place of the open one, so that Back closes the drawer at once.
   const isOpen = held !== undefined;
-  const onOpen = useCallback(
-    (id: number | undefined) => navigate(conflictsAt(id), { replace: isOpen }),
+  /** The one that the arrows brought to the drawer. The focus stays in the list then. */
+  const [walked, setWalked] = useState<number>();
+  const bring = useCallback(
+    (id: number | undefined, beside: boolean) => {
+      setWalked(beside ? id : undefined);
+      navigate(conflictsAt(id), { replace: isOpen });
+    },
     [navigate, isOpen],
   );
+  const onOpen = useCallback((id: number | undefined) => bring(id, false), [bring]);
 
   // One that was settled here gives its place to the next one. One that left by itself stays, so that
   // nobody chooses about a conflict that they have not opened.
@@ -46,12 +50,11 @@ export function Conflicts() {
     if (isSettled) onOpen(next);
   }, [isSettled, next, onOpen]);
 
-  // The line that opened the band can be gone by now.
+  // After the last one there is no line for the focus to go back to.
   const wasOpen = useRef(false);
   useLayoutEffect(() => {
     if (wasOpen.current && !isOpen && document.activeElement === document.body) {
-      const line = place.current?.querySelector<HTMLElement>('[data-row][tabindex="0"]');
-      (line ?? document.querySelector<HTMLElement>("main h1"))?.focus({ preventScroll: true });
+      document.querySelector<HTMLElement>("main h1")?.focus({ preventScroll: true });
     }
     wasOpen.current = isOpen;
   }, [isOpen]);
@@ -66,31 +69,18 @@ export function Conflicts() {
   const count = list?.length ?? 0;
   return (
     <Page
-      band={
+      drawer={
         held && (
-          <Band
+          <ConflictDrawer
             // Drawn anew when it is another one or not what was read, so that no button has the focus.
             key={`${held.conflict.conflict} ${held.turn}`}
-            label={wordsOf(held)}
+            open={held}
+            settling={settling}
+            beside={held.turn === 0 && walked === held.conflict.conflict}
+            onKeep={(keep) => settle(held.conflict, keep)}
+            onNext={next === undefined ? undefined : () => onOpen(next)}
             onClose={() => onOpen(undefined)}
-          >
-            <AboutConflict open={held} settling={settling} />
-            {held.is !== "gone" ? (
-              <Sides
-                conflict={held.conflict}
-                settling={settling}
-                onKeep={(keep) => settle(held.conflict, keep)}
-              />
-            ) : (
-              next !== undefined && (
-                <div>
-                  <Actions>
-                    <ConflictButton onClick={() => onOpen(next)}>Next conflict</ConflictButton>
-                  </Actions>
-                </div>
-              )
-            )}
-          </Band>
+          />
         )
       }
     >
@@ -103,7 +93,7 @@ export function Conflicts() {
             : [{ words: "Nothing to settle" }])
         }
       />
-      <div className="conflicts" ref={place}>
+      <div className="conflicts">
         {problem && <EmptyState sentence={problem.message} />}
         {list && count === 0 && <EmptyState sentence={NONE} />}
         {list && count > 0 && (
@@ -113,6 +103,7 @@ export function Conflicts() {
             keyOf={idOf}
             row={row}
             selected={held && open}
+            onWalk={isOpen ? ({ conflict }) => bring(conflict, true) : undefined}
           />
         )}
       </div>

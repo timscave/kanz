@@ -92,9 +92,9 @@ const SCREENS = [
   ["A conflict", "/conflicts?open=", "Tab to Changed what is assigned to Fuel", "Enter"],
 ];
 
-/** The band of another conflict than before has the focus, and none of its buttons. */
+/** The drawer of another conflict than before has the focus, and none of its buttons. */
 const isOpen = (page, title) =>
-  until(`“${title}” in the band`, async () => {
+  until(`“${title}” in the drawer`, async () => {
     const { tag, name } = await focused(page);
     return tag === "SECTION" && name.startsWith(title);
   });
@@ -106,7 +106,7 @@ async function settleThem(app, page, session) {
     assert(one?.mine.leaves && one.theirs_leaves, `${did}: ${JSON.stringify(conflicts)}`);
     // What is chosen is what the page has in front of the person.
     for (const leaves of [one.mine.leaves, one.theirs_leaves]) {
-      await page.locator(".band").getByText(leaves, { exact: true }).waitFor();
+      await page.locator(".drawer").getByText(leaves, { exact: true }).waitFor();
     }
     return one;
   };

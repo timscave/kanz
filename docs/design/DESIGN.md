@@ -203,7 +203,7 @@ Drawn after them, in the same spirit:
 | Spending | `spending`, `spending-open`, `spending-add`, `spending-uncat` | Every transaction, newest first: the day (written once per day), title, category with its group's colour, account, amount. A split opens in place on a line for each category, with its note and amount. Search and filters in the bar. A transaction opens in a drawer, and a new one in a modal, with the same form: Spending, Income or Transfer, an amount that takes a sum (`120+35.50`), title with those used before and their usual category, category, date, account; Split over categories; Delete. |
 | An account | `account`, `account-reconcile`, `account-differs` | The same list for one account, with a running balance in place of the account column, and Reconcile in the bar. Reconcile happens in a modal: type the real balance; if it matches, that is noted; if it differs, the modal says by how much and offers an adjustment, which goes to Ready to assign or comes out of it. |
 | Reports | `reports`, `reports-group`, `reports-cat`, `reports-income` | One explorer. On the left the list for the level you are at (groups, then a group's categories, then a category's transactions), each row with a six-month sparkline, its average and the chosen month. On the right, always in the same place, the figure for the chosen month and the six months as columns with the average as a dotted line. The top level stacks the columns by the strip's rule. A click on a row goes down a level, the crumbs go back up, a click on a column chooses the month. A second tab sets income against spending. |
-| History | `history`, `history-open` | Every change, newest first, in the sentence of its result, with the time and Undo. An undone change stays, greyed, with Redo. A change the app made itself (interest on the 1st) has no Undo. A change opens in a drawer with what it changed, before and after. Filters by kind. |
+| History | `history`, `history-open` | Every change, newest first, in the sentence of its result, with the time and Undo. An undone change stays, greyed, with Redo. A change the app made itself (interest on the 1st) has no Undo. A change opens in a drawer with what it changed, before and after, and Undo or Redo in its foot. The choices of one that later changes need are under those changes, each with what it would do. Filters by kind. |
 | Settings | `settings`, `settings-cats`, `settings-apps` | Sections along the bar. General: formats, where the budget lives (this computer or another server, other devices), export, checking the books, backups. Groups and categories: two columns as on Budget, drag to reorder, the group's colour, each category's target. Accounts is a list of the same kind (not drawn: rename, close, reopen, and one line for net worth). Connected apps: what is connected, Revoke, and the limits of scripts, which are shown and cannot be changed from the app. The assistant has none, and a line says so; when the owner set some, they are shown above those of scripts. |
 | Search | `search` | Ctrl K. Categories and accounts as you type, with their figure. Enter opens, Ctrl Enter shows its transactions. |
 | First run | `first-run` | Currency, number format, date format, the first account and what is in it. |
@@ -269,8 +269,9 @@ of the parts above and add none.
   computer, not in the budget", and only "not in the budget" when `mine.here` is false. **Theirs** is
   what the budget has now. It can have been made on this computer too, so its caption says only "in
   the budget now".
-- Each side has what was done, when, and what it leaves. Its button is under it, and both buttons are
-  on one line. They look the same, since neither is the better one.
+- Each side has what was done, when, and what it leaves. In the drawer they are under each other, with the
+  later changes after them, and both buttons are on one line in its foot, always in view. On Home each
+  side has its button under it. The two look the same, since neither side is the better one.
 - Where the other side did nothing, "The budget as it is, without this change." is in its place.
 - "Later changes that need it" names each one, with its `then` under it: what becomes of it after
   each choice.
@@ -302,7 +303,7 @@ of the parts above and add none.
   stays, says "This conflict was settled elsewhere." and has Next conflict and Close, or Close alone
   when it was the last. The next one never takes its place by itself. On Home the pane does the same.
 - **What the open one shows can change:** `theirs`, `choices` or a figure. The drawer then says "This
-  conflict has changed. Look at it again." over its title. The focus goes as below.
+  conflict has changed. Look at it again." under its title, and over it on Home. The focus goes as below.
 
 ### By keyboard
 

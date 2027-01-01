@@ -26,5 +26,5 @@ test("a long list draws the lines in view only, and opens one at once", async ()
     }
     return median(times.slice(2));
   });
-  expect(document.querySelector("section.band")).not.toBeNull();
+  expect(document.querySelector("section.drawer")).not.toBeNull();
 });

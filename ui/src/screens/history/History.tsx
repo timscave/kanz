@@ -14,7 +14,8 @@ import { ChangeDrawer, NOT_CONFIRMED } from "./ChangeDrawer";
 import { useTakeBack } from "./useTakeBack";
 import "./History.css";
 
-const COLUMNS = "96px minmax(0, 1fr) 60px 52px";
+/** The first has room for the widest day with its year, such as "Wed 20 Nov 2024". */
+const COLUMNS = "116px minmax(0, 1fr) 60px 52px";
 const EVERY = "all";
 const AREAS = ["transactions", "budget", "accounts"] as const satisfies readonly Area[];
 

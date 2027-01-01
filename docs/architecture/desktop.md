@@ -113,10 +113,11 @@ A package reads only the last one, and those of [the updates](updates.md#in-deve
     slow, and with an arrow that skips a line, which it has to find.
   - `widths.mjs` has the same screens, and the forms that the keys do not open there, in a window of 1280,
     1100, 960, 800 and 640 px and back up. `fit.mjs` says what does not fit: something that scrolls
-    sideways, an amount that is cut off or covered, and a button that cannot be brought into view. What a
-    drawer or a popover lies over is not taken for covered. Then
+    sideways, an amount that is cut off or covered, a day of History that is out of its column, and a
+    button that cannot be brought into view. What a drawer or a popover lies over is not taken for covered. Then
     the walk with the keys at 640 px, where the accounts are in the sidebar that opens.
-    `conflicts.mjs` does the first for its own screens.
+    `conflicts.mjs` does the first for its own screens. History is looked at once more on a day in
+    January, when the days of its changes have their year.
   - `address.mjs` holds an arrow in the lists that have a drawer that follows, 300 lines of History among them.
     The address is then the one of the last line, and right after Back, Esc and loading the page again.
     Playwright turns off the limit that Chromium has on changes of the address, and `limits.cjs` turns it on

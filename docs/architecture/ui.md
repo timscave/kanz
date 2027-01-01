@@ -545,6 +545,8 @@ letter by letter.
 
 - `get_change` has all the words of the drawer: `title` and `words` are the sentence in two, `taking_back`
   says why neither Undo nor Redo is there, and is shown only then, and `choices` what each choice does when later changes need this one.
+- The column of the day is as wide as the widest day with its year, in every window. It does not follow
+  the lines, so it stays where it is when more of them come.
 - A change that came from another device on a later day has `made`, which says when it was made. Its
   line has it after the sentence.
 - A change with `queued` has "Queued" at the end of its line, and its name for a screen reader ends with a

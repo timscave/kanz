@@ -11,6 +11,8 @@ import { getReady, goThroughAll, press, SCREENS, settle } from "./keyboard.mjs";
 
 /** The day of the sample budget. */
 const TODAY = "2026-12-15";
+/** A day on which the changes of the sample are of an earlier year, so that their days have it. */
+const NEXT_YEAR = "2027-01-15";
 /** Down, and back up. The last one is where the next screen is looked for. */
 const WIDTHS = [1100, 960, 800, 640, 800, 1280];
 const NARROWEST = 640;
@@ -79,8 +81,8 @@ async function openSidebar(page) {
 }
 
 /** Runs `use` with the sample budget in an app of its own, and closes it. */
-async function onTheSample(use) {
-  const here = place({ KANZ_TODAY: TODAY });
+async function onTheSample(use, today = TODAY) {
+  const here = place({ KANZ_TODAY: today });
   here.args.push("--disable-smooth-scrolling");
   try {
     const seeded = spawnSync(kanz, ["seed", "--data-dir", here.data]);
@@ -96,6 +98,21 @@ async function onTheSample(use) {
   } finally {
     here.clean();
   }
+}
+
+/** History in January, without a change open and with one. */
+async function earlierYear(app, page) {
+  const screens = SCREENS.filter(([name]) => /^(History|A change)$/.test(name));
+  assert.equal(screens.length, 2);
+  const look = async (page, screen) => {
+    const days = await page.locator(".change-day").allTextContents();
+    assert(
+      days.some((day) => / 2026$/.test(day)),
+      `no day has its year: ${days}`,
+    );
+    return atEachWidth(app)(page, `${screen}, of an earlier year`);
+  };
+  assert.deepEqual(await goThroughAll(page, screens, look), []);
 }
 
 export async function widths() {
@@ -114,6 +131,7 @@ export async function widths() {
       ]);
       assert.deepEqual(await goThroughAll(page, screens), []);
     }),
+    onTheSample(earlierYear, NEXT_YEAR),
   ]);
   console.log(`widths: ${SCREENS.length + FORMS.length} screens fit from 1280 px to ${NARROWEST}`);
 }

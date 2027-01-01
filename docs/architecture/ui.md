@@ -498,6 +498,8 @@ one in a modal. `?show=needed` leaves what needs more this month.
 - A line is as long as the months to its goal, of the thirteen from `useMonths`, and is filled by the
   share saved. The page works out those lengths and nothing else: how a goal gets there is the
   `outlook` of its target, which `outlook.ts` gives only when it is behind or paused, and what a change would ask for is a note of the preview of `set_goal`.
+- What a line still needs is written after its dot, or before it where that leaves the share to be read.
+  With no room for the words, the amount is there alone. The name of the row always says all of it.
 - An overspent goal has Cover in its drawer, the popover of Budget on that button.
 - Fund targets names the categories in the order they are due, so what there is goes to the soonest.
 - With a goal open the arrows open the next one and take the place of its address. A loan opens on its own

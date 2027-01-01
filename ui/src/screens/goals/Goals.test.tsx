@@ -41,6 +41,41 @@ test("every goal and loan is a line that says what it has and what it needs", as
   );
 });
 
+// The calendar of a window of 640, of 716 or of 1280 with a goal open, of 960 and of 1280.
+test.each([
+  [140, ["175.00", "23.00", "200.00", "643.00"]],
+  [216, ["175.00 more needed", "23.00 more needed", "200.00", "643.00"]],
+  [436, ["175.00 more needed", "23.00 more needed", "200.00 more needed", "643.00 more needed"]],
+  [572, ["175.00 more needed", "23.00 more needed", "200.00 more needed", "643.00 more needed"]],
+])("what is needed stays in a calendar of %i px and leaves the share", async (width, said) => {
+  const measure = vi
+    .spyOn(Element.prototype, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 0, width, 30));
+  try {
+    await openApp("/goals");
+    await list();
+    const chips = [...document.querySelectorAll<HTMLElement>(".goal-line .chip")];
+    expect(chips.map((chip) => chip.textContent)).toEqual(said);
+    for (const chip of chips) {
+      const words = chip.parentElement as HTMLElement;
+      const bar = words.previousElementSibling as HTMLElement;
+      const dot = (width * Number.parseFloat(bar.style.width)) / 100;
+      const share = Number.parseFloat((bar.firstElementChild as HTMLElement).style.width) / 100;
+      // A letter of the words is 6.4 px wide at most, and the ground of the chip 12 px more.
+      const length = (chip.textContent ?? "").length * 6.4 + 12;
+      if (words.classList.contains("before")) {
+        expect(dot - 14 - length).toBeGreaterThanOrEqual(dot * share);
+      } else {
+        expect(dot + 15 + length).toBeLessThanOrEqual(width);
+      }
+    }
+    // Who cannot see the line is told all of it.
+    expect(rowOf("Family loan").getAttribute("aria-label")).toContain("643.00 more needed");
+  } finally {
+    measure.mockRestore();
+  }
+});
+
 test("the arrows walk the goals, Enter opens one, and Esc gives the focus back", async () => {
   const user = userEvent.setup();
   const { router } = await openApp("/goals");

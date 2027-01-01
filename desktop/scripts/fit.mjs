@@ -3,7 +3,8 @@
  *
  * Nothing scrolls sideways, whatever can be used can be brought into view whole and is not covered,
  * and no amount is cut off, shortened or under another text. A drawer and a popover may lie over the page:
- * what is under them is there again once they are closed.
+ * what is under them is there again once they are closed. The words on a line of Goals stay in its calendar
+ * and leave the share to be read.
  */
 export function fit() {
   const USABLE = "a[href], button, input, select, textarea, [role=button], [role=combobox]";
@@ -102,6 +103,17 @@ export function fit() {
         wrong.add(`a bar is over "${text}": ${nameOf(bar)}`);
       }
     }
+  }
+
+  for (const chip of within.querySelectorAll(".goal-line .chip")) {
+    const line = chip.closest(".goal-line").getBoundingClientRect();
+    const share = chip.closest(".goal-line").querySelector("i").getBoundingClientRect();
+    const { left, right } = chip.getBoundingClientRect();
+    if (left < line.left - NEAR || right > line.right + NEAR) {
+      wrong.add(`out of the calendar: ${nameOf(chip)}`);
+    }
+    if (left < share.right - NEAR && right > share.left)
+      wrong.add(`over the share: ${nameOf(chip)}`);
   }
 
   const places = [...document.querySelectorAll("*")]

@@ -429,7 +429,11 @@ server was started again. Without `opened` only the version is looked at.
 `event: day` says that the date changed: `{"today": "2026-12-16"}`. The interest of that day came
 before it, as changes.
 
-When the server stops, it ends the streams and finishes the requests it has.
+When the server stops, it ends the streams and finishes the requests it has. Then it looks at the
+file once more, which puts the last changes into `kanz.db`. `kanz serve` waits for all that is still being
+written, closes the budget, and only then lets go of `kanz.lock`. So whoever opens the budget next needs
+the lock first. In a test, which has no lock, `Server::start_again` ends the first server before the next
+one opens the file.
 
 ## Changing to another file
 

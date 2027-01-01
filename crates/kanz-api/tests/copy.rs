@@ -853,8 +853,7 @@ fn a_server_that_stops_ends_the_log_and_the_next_one_goes_on() {
     assert!(came.is_none_or(|version| version == end));
     assert!(log.ends_in() < SECOND * 2);
 
-    let path = server.commands.path().to_owned();
-    let next = Server::on(|_| Commands::open(&path, clock(), Limits::default()).unwrap());
+    let next = server.start_again(|path| Commands::open(path, clock(), Limits::default()).unwrap());
     let (network, _) = next.open_to_devices();
     // The same device, since it is in the file of the machine.
     let copy = Copy { network, ..copy };

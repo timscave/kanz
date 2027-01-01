@@ -106,12 +106,15 @@ A package reads only the last one, and those of [the updates](updates.md#in-deve
   - `keyboard.mjs` goes over every screen with the keys alone: Tab and the arrows reach all that can
     be used, what has the focus shows it and has a name, and no text is under the contrast of WCAG AA.
     Amounts that are zero and what cannot be used are left out. A new screen is added to its table.
+    A modal and a popover are walked alone, and a drawer with the page it is in. A popover closes when Tab
+    leaves it, which ends its walk.
     A line of a long list is known by its place, since the list may draw it again as another element.
     The walk is tried itself on Spending and History: with the scrolls heard late, as when frames are
     slow, and with an arrow that skips a line, which it has to find.
   - `widths.mjs` has the same screens, and the forms that the keys do not open there, in a window of 1280,
     1100, 960, 800 and 640 px and back up. `fit.mjs` says what does not fit: something that scrolls
-    sideways, an amount that is cut off or covered, and a button that cannot be brought into view. Then
+    sideways, an amount that is cut off or covered, and a button that cannot be brought into view. What a
+    drawer or a popover lies over is not taken for covered. Then
     the walk with the keys at 640 px, where the accounts are in the sidebar that opens.
     `conflicts.mjs` does the first for its own screens.
   - `month.mjs` is a month of budgeting from an empty budget, over three days, with nothing but what

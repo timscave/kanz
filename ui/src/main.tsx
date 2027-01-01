@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { createHashRouter } from "react-router";
 import rules from "../wasm/kanz.wasm?url";
 import { App } from "./App";
+import { writeAddressAtRest } from "./frame/addressAtRest";
 import { EmptyState } from "./parts/EmptyState";
 import { routes } from "./routes";
 import { NoBudget } from "./screens/no-budget/NoBudget";
@@ -40,6 +41,7 @@ const faces = [
 ].map((face) => document.fonts.load(face));
 const [store] = await Promise.all([open(), ...faces]);
 clearTimeout(waiting);
+writeAddressAtRest(window);
 root.render(
   <StrictMode>
     <App router={createHashRouter(routes)} store={store} />

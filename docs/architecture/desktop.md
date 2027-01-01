@@ -117,6 +117,10 @@ A package reads only the last one, and those of [the updates](updates.md#in-deve
     drawer or a popover lies over is not taken for covered. Then
     the walk with the keys at 640 px, where the accounts are in the sidebar that opens.
     `conflicts.mjs` does the first for its own screens.
+  - `address.mjs` holds an arrow in the lists that have a drawer that follows, 300 lines of History among them.
+    The address is then the one of the last line, and right after Back, Esc and loading the page again.
+    Playwright turns off the limit that Chromium has on changes of the address, and `limits.cjs` turns it on
+    again. A busy computer is too slow to get to that limit, so the walk also counts the changes.
   - `month.mjs` is a month of budgeting from an empty budget, over three days, with nothing but what
     is on the screen. `assistant.mjs` asks for the same through `kanz mcp`, and both end with the same
     figures.

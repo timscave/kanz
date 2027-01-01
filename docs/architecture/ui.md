@@ -375,6 +375,12 @@ them.
 
   Where `open` is in the address, `beside` is a state of the screen, and following replaces the entry, or Back
   goes through every row. Nothing in a drawer that follows has `autoFocus`.
+- **The address is written once the arrows rest.** Chromium drops changes of the address after about 200 in a
+  short time, and a held arrow gets there in seconds. `frame/addressAtRest.ts` stands between the router and
+  the history of the browser: a change that an arrow made waits there until no other came for 150 ms. The
+  router has it at once, so the screens and the drawer never wait and do nothing for this. Any other key and
+  a press of the pointer write it first, so Esc, Enter, a click, the keys of Back and a reload find it right.
+  The walk `address` of `desktop/scripts/` holds it, with the limit of Chromium on.
 
 ### A modal
 
@@ -554,7 +560,7 @@ letter by letter.
   before and after goes under its name.
 - `walked` is the change that the arrows brought to the drawer: the focus stays in the list then. Conflicts
   has the same. The arrows navigate with `flushSync`, which needs the `RouterProvider` of `react-router/dom`:
-  without it the address comes a moment later, and a held arrow is ahead of the drawer and of the list.
+  without it the page draws a moment later, and a held arrow is ahead of the drawer and of the list.
 - Undo in a line is out of the tab order, which would stop at thousands of them. From the keyboard,
   Enter opens the change, where the same button is.
 

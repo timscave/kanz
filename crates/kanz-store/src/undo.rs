@@ -565,7 +565,7 @@ impl Store {
                     let brought_back = taken.brought_back(&blocked.records);
                     later = self.later(&brought_back, head.id, 0, stands)?;
                 }
-                let Some(next) = later.first() else {
+                let Some(next) = self.done_last(&later)? else {
                     // Nothing leans on it: what it needs was undone since.
                     let mut undone = self.in_the_way(&blocked, head.id, version)?;
                     undone.retain(|one| !seen.contains(&one.id));
@@ -579,6 +579,23 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    /// The one of these changes, newest first, that did what it does last. A balancing change, and taking it
+    /// out again, give a change a higher version and do not do it again.
+    fn done_last<'a>(&self, changes: &'a [ChangeHead]) -> Result<Option<&'a ChangeHead>> {
+        let mut last: Option<(u64, &ChangeHead)> = None;
+        for one in changes {
+            // None was done after its own version, so the ones that follow were done before this.
+            if last.is_some_and(|(version, _)| version >= one.version) {
+                break;
+            }
+            let version = self.did_at(one)?;
+            if last.is_none_or(|(other, _)| version > other) {
+                last = Some((version, one));
+            }
+        }
+        Ok(last.map(|(_, one)| one))
     }
 
     fn did_at(&self, head: &ChangeHead) -> Result<u64> {

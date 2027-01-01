@@ -1,16 +1,18 @@
 //! A change: made, taken back and put back, whatever was done since.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
+use kanz_commands::Published;
 use kanz_core::Id;
 use kanz_ops::{Code, Problem};
 use kanz_store::ApplicationKind;
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-use crate::diagram::{Diagram, OUTSIDE};
+use crate::diagram::{Diagram, OUTSIDE, walk_until};
 use crate::everything::busy;
-use crate::inputs::{Inputs, Rolls};
+use crate::inputs::{Inputs, Rolls, Seen as _};
 use crate::world::{At, World, at, rolls, same};
 
 /// What to do when later changes depend on the one to undo.
@@ -24,8 +26,14 @@ enum Choice {
 #[derive(Clone, Debug)]
 enum Step {
     Make(&'static str, Rolls),
+    AddCategory,
+    /// Any transaction, to any category that it was never in.
+    Move(At, At),
     /// Any change that stands, not only the last.
     Undo(At, Choice),
+    /// A balancing change for any change that stands, taken out again right away. It leaves the budget as it
+    /// was, and the change with a higher version than what was done since.
+    BalanceAndBack(At),
     /// Any change that is undone.
     Redo(At),
     Wait(u8),
@@ -58,9 +66,33 @@ fn step() -> impl Strategy<Value = Step> {
         5 => (prop::sample::select(&MAKES[..]), rolls())
             .prop_map(|(name, rolls)| Step::Make(name, rolls)),
         3 => (at(), choice).prop_map(|(at, choice)| Step::Undo(at, choice)),
+        1 => at().prop_map(Step::BalanceAndBack),
         2 => at().prop_map(Step::Redo),
         1 => (1..40_u8).prop_map(Step::Wait),
     ]
+}
+
+/// Transactions that go from one new category to another, then balancing changes that are taken out again, and
+/// undos. So most undos take several changes with them, and what was done last is often not what has the
+/// highest version.
+fn moves() -> impl Strategy<Value = Vec<Step>> {
+    // History and the transactions have the newest first.
+    let recent = || (0..u64::MAX / 3).prop_map(At);
+    let move_one = prop_oneof![
+        2 => Just(Step::AddCategory),
+        1 => rolls().prop_map(|rolls| Step::Make("add_transaction", rolls)),
+        4 => (recent(), at()).prop_map(|(one, to)| Step::Move(one, to)),
+    ];
+    let take_back = prop_oneof![
+        3 => recent().prop_map(Step::BalanceAndBack),
+        2 => recent().prop_map(|at| Step::Undo(at, Choice::UndoLater)),
+        1 => recent().prop_map(Step::Redo),
+    ];
+    let steps = (
+        prop::collection::vec(move_one, 2..10),
+        prop::collection::vec(take_back, 1..8),
+    );
+    steps.prop_map(|(moves, back)| [moves, back].concat())
 }
 
 /// Undoes a change with those that depend on it, puts them all back, and undoes them again.
@@ -72,11 +104,7 @@ fn undo_with_later(world: &World, change: Id) -> Result<Vec<Id>, Problem> {
     world.call("undo", undo.clone())?;
     let told = world.told();
     let after = world.figures();
-    let undone: Vec<_> = told
-        .iter()
-        .filter(|one| one.kind == ApplicationKind::Undo)
-        .map(|one| one.change)
-        .collect();
+    let undone = taken_back(&told);
     assert_eq!(undone.last(), Some(&change), "the one named is last");
     // A balance that had to be lifted is not put back by putting its change back.
     if undone.len() < told.len() {
@@ -86,9 +114,19 @@ fn undo_with_later(world: &World, change: Id) -> Result<Vec<Id>, Problem> {
         world.done("redo", json!({"change": one}));
     }
     same(&before, &world.figures(), "putting them all back");
+    world.told();
     world.done("undo", undo);
     same(&after, &world.figures(), "undoing them all again");
+    let again: BTreeSet<_> = taken_back(&world.told()).into_iter().collect();
+    let first: BTreeSet<_> = undone.iter().copied().collect();
+    assert_eq!(again, first, "the changes that go again");
     Ok(undone)
+}
+
+/// The changes that were undone, in order.
+fn taken_back(told: &[Arc<Published>]) -> Vec<Id> {
+    let undone = told.iter().filter(|one| one.kind == ApplicationKind::Undo);
+    undone.map(|one| one.change).collect()
 }
 
 /// Whether a change stands and may be taken back, or is undone and may be put back.
@@ -133,6 +171,17 @@ fn lost_balance(world: &World, change: Id) -> Option<Id> {
     let mut of = store.connection().prepare(sql).unwrap();
     let of = of.query_map([change], |row| row.get(0)).unwrap();
     of.map(Result::unwrap).next()
+}
+
+/// Whether a transaction was in a category at any time, by the log.
+fn was_in(world: &World, transaction: Id, category: Id) -> bool {
+    let store = world.commands.store();
+    let sql =
+        "SELECT 1 FROM application_rows r, json_tree(coalesce(r.after, r.before), '$.lines') line
+               WHERE r.entity = 'transaction' AND r.record_id = ?1
+                   AND line.fullkey LIKE '%category%' AND line.atom = ?2";
+    let mut was_in = store.connection().prepare(sql).unwrap();
+    was_in.exists([transaction, category]).unwrap()
 }
 
 /// Does what the refusal of a change says: reverses the newest of the changes in the way. False when that is
@@ -209,6 +258,36 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
                     diagram.take(OUTSIDE, "Applied", "make a change");
                 }
             }
+            Step::AddCategory => {
+                let name = format!("New {}", history(&world).len());
+                let add = json!({
+                    "action": "add", "what": "category", "name": name, "group": "Daily"
+                });
+                // Its group may be undone.
+                let _ = world.change("manage_setup", add);
+            }
+            Step::Move(one, to) => {
+                let transactions = world.numbers("transactions");
+                let budget = world.commands.budget();
+                // All of them may be undone.
+                if transactions.is_empty() {
+                    continue;
+                }
+                let one = transactions[one.of(transactions.len())];
+                // When one comes back to where it was made, some undos name nothing (#355).
+                let categories = budget.categories();
+                let categories = categories.iter().map(|category| category.id);
+                let fresh: Vec<_> = categories.filter(|to| !was_in(&world, one, *to)).collect();
+                if fresh.is_empty() {
+                    continue;
+                }
+                let to = fresh[to.of(fresh.len())];
+                // Not every transaction has a category.
+                let _ = world.change(
+                    "edit_transaction",
+                    json!({"transaction": one, "category": to}),
+                );
+            }
             Step::Wait(days) => world.wait(*days),
             Step::Undo(at, choice) => {
                 let Some(change) = pick(at, |one| one.can_undo) else {
@@ -252,6 +331,18 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
                     }
                 }
             }
+            Step::BalanceAndBack(at) => {
+                let Some(change) = pick(at, |one| one.can_undo) else {
+                    continue;
+                };
+                let before = world.figures();
+                let balance = json!({"change": change, "choice": "balance"});
+                // Only a change that moved money has one.
+                if world.call("undo", balance).is_ok() {
+                    world.done("redo", json!({"change": change}));
+                    same(&before, &world.figures(), "a balance that is taken out");
+                }
+            }
             Step::Redo(at) => {
                 let Some(change) = pick(at, |one| one.undone) else {
                     continue;
@@ -292,7 +383,22 @@ fn a_change_can_always_be_taken_back_and_put_back() {
     diagram.walk(120, steps, |steps| walk(&diagram, steps));
 }
 
-/// Walks of the test above that failed, and are made every time.
+#[test]
+fn an_undo_of_several_takes_the_same_again() {
+    let diagram = diagram();
+    // The one that failed, made every time.
+    let add = Step::Make("add_transaction", vec![0; 16]);
+    let to_the_new_one = Step::Move(At(0), At(u64::MAX));
+    let back = Step::BalanceAndBack(At(1 << 61));
+    let undo = Step::Undo(At(3 << 60), Choice::UndoLater);
+    walk(
+        &diagram,
+        &[Step::AddCategory, add, to_the_new_one, back, undo],
+    );
+    walk_until(120, moves(), |steps| walk(&diagram, steps), Vec::new);
+}
+
+/// Walks of the first test that failed, and are made every time.
 #[test]
 fn what_is_in_the_way_is_named() {
     let make = |name, rolls: [u8; 16]| Step::Make(name, rolls.to_vec());

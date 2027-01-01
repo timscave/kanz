@@ -233,7 +233,9 @@ room.
   with those changes, and the caller chooses. A later change that gave the old value back is one of
   them: a transaction that was deleted and restored would be deleted again when both are undone, the
   delete first. The choices:
-  - **undo those too**: each is an application of its own, the newest first. Undoing them can bring
+  - **undo those too**: each is an application of its own, the one that was done last first. The order is
+    that of the versions, and a redo counts as doing it again. A balancing change, and taking it out again,
+    do not: the change is as old as it was. Undoing them can bring
     back a record that leans on this change and is older than it, such as a transaction that was in
     a category before the category was put back. The change that made that record goes too. When one of
     them needs a record that an undo took away, no order helps: the undo is refused with the change to

@@ -1,5 +1,9 @@
-# The required "CI passed" check: the secret scan, the fast tier, scripts/checks.sh, and this version of
-# Kanz with an older one, scripts/between-versions.sh.
+# The required "CI passed" check. Its parts run beside each other, each on a runner of its own: the
+# secret scan, the parts of scripts/checks.sh, and this version of Kanz with an older one
+# (scripts/between-versions.sh). "CI passed" waits for all of them.
+#
+# Only develop keeps what cargo compiled, and every pull request starts from it: a cache that a pull
+# request keeps is of use to nobody else and takes the room of the others.
 name: ci
 
 on:
@@ -16,14 +20,16 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Each part has its runner to itself, so every time budget is the strict one: without this the tests
+  # excuse a machine that looks busy.
+  KANZ_REQUIRE_TIME_BUDGETS: "1"
+
 jobs:
-  passed:
-    name: CI passed
+  secrets:
+    name: Secrets
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      # For scripts/between-versions.sh: develop before the change, until a release can sync.
-      KANZ_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,10 +52,76 @@ jobs:
       - name: Scan for secrets
         run: scripts/secrets.sh
 
+  rust:
+    name: Rust (${{ matrix.parts }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      # What fails does not keep the rest from its turn.
+      fail-fast: false
+      matrix:
+        # `cache` names what cargo compiled. Two parts that compile the same share it, and one keeps it.
+        include:
+          - { parts: lint crates, cache: crates, keeps: true }
+          - { parts: kanz, cache: kanz, keeps: true }
+          - { parts: commands, cache: commands, keeps: true }
+          - { parts: api, cache: api, keeps: true }
+          - { parts: follow, cache: api, keeps: false }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Set up the pinned Rust toolchain
         run: rustup toolchain install # reads rust-toolchain.toml
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ${{ matrix.cache }}
+          save-if: ${{ matrix.keeps && github.ref == 'refs/heads/develop' }}
+
+      - name: Check
+        env:
+          PARTS: ${{ matrix.parts }}
+        run: scripts/checks.sh $PARTS # one argument for each part
+
+  times:
+    name: Time budgets
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the pinned Rust toolchain
+        run: rustup toolchain install # reads rust-toolchain.toml
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: times
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
+
+      - name: Measure
+        run: scripts/checks.sh times
+
+  ui:
+    name: Page
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The page is built with the rules in Rust.
+      - name: Set up the pinned Rust toolchain
+        run: rustup toolchain install # reads rust-toolchain.toml
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ui
+          save-if: ${{ github.ref == 'refs/heads/develop' }}
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -57,12 +129,47 @@ jobs:
           cache: npm
           cache-dependency-path: "*/package-lock.json"
 
-      - name: Run the fast tier
-        env:
-          # Nothing else runs on this runner, so every time budget is the strict one: without this
-          # the tests excuse a machine that looks busy.
-          KANZ_REQUIRE_TIME_BUDGETS: "1"
-        run: scripts/checks.sh
+      - name: Check
+        run: scripts/checks.sh ui
+
+  desktop:
+    name: Desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+
+      - name: Check
+        run: scripts/checks.sh desktop
+
+  versions:
+    name: Sync with the older version
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # For scripts/between-versions.sh: develop before the change, until a release can sync.
+      KANZ_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the older version is in the history
+          persist-credentials: false
+
+      - name: Set up the pinned Rust toolchain
+        run: rustup toolchain install # reads rust-toolchain.toml
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: kanz
+          save-if: false # the part `kanz` keeps it
 
       - name: Find the older version to sync with
         id: older
@@ -76,3 +183,22 @@ jobs:
 
       - name: Sync with the older version
         run: scripts/between-versions.sh
+
+  passed:
+    name: CI passed
+    # A job is skipped when one it needs fails, and GitHub takes a required check that was skipped for one
+    # that passed. So this one always runs, and reads itself how each part ended. A new job goes in here.
+    if: always()
+    needs: [secrets, rust, times, ui, desktop, versions]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
+          jq -e 'all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null || {
+            echo "::error::A part failed, was cancelled or was skipped. The list above says which."
+            exit 1
+          }

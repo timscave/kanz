@@ -37,7 +37,8 @@ first change.**
 
 | Command | What it does |
 |---|---|
-| `scripts/checks.sh` | The fast tier: the pre-push check and CI's `CI passed` |
+| `scripts/checks.sh` | The fast tier: the pre-push check, and what `CI passed` waits for |
+| `scripts/checks.sh <part> [part...]` | Only these parts of it, one after the other, as CI runs them: `lint`, `kanz`, `commands`, `api`, `follow`, `crates`, `times`, `ui`, `desktop` |
 | `scripts/install-hooks.sh` | Installs the pre-push hook that runs it |
 | `scripts/secrets.sh` | gitleaks over the history (needs `gitleaks`) |
 | `scripts/release.sh X.Y.Z prepare`, `branch`, `tag` | The steps of a release: see `docs/RELEASING.md` |

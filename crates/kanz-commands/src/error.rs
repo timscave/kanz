@@ -79,7 +79,7 @@ pub fn problem(error: StoreError) -> Problem {
         }
         StoreError::LostBalance(of) => {
             let message = format!(
-                "It needs the balancing change of this one, and that is gone: {}.",
+                "The balancing transaction that it changed is gone. It was for this change: {}.",
                 of.did
             );
             Problem {

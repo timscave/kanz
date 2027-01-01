@@ -1416,39 +1416,43 @@ fn a_redo_names_what_was_balanced_and_then_undone_for_good() {
 
 /// Nothing brings the transactions of a balancing change back: another one has others.
 #[test]
-fn a_redo_that_needs_a_balancing_change_that_is_gone_says_so() {
+fn a_redo_that_needs_a_balancing_transaction_that_is_gone_says_so() {
     let budget = Budget::small();
-    let made = change(&budget.done("add_transaction", lunch()));
-    let balance = json!({"change": made, "choice": "balance"});
+    let made = budget.done("add_transaction", lunch());
+    let edit = |field: &str, value: &str, transaction: &Value| {
+        let mut input = json!({ "transaction": transaction });
+        input[field] = json!(value);
+        change(&budget.done("edit_transaction", input))
+    };
+    let first = edit("amount", "90", &made["record"]);
+    edit("amount", "95", &made["record"]);
+    let balance = json!({"change": first, "choice": "balance"});
     budget.done("undo", balance.clone());
     let found = budget.done("find_transactions", json!({"text": "Balancing change"}));
-    let back = &found["transactions"][0]["id"];
-    let edit = json!({"transaction": back, "title": "Lunch was free"});
-    let edited = change(&budget.done("edit_transaction", edit));
+    let edited = edit("title", "Too much", &found["transactions"][0]["id"]);
     // The edit is in the way of taking the balance out.
-    let problem = budget.refused("redo", json!({ "change": made }));
+    let problem = budget.refused("redo", json!({ "change": first }));
     assert_eq!(named(&problem), [edited]);
     budget.undo(edited);
 
-    budget.done("redo", json!({ "change": made }));
+    budget.done("redo", json!({ "change": first }));
     let is_gone = || {
         let problem = budget.refused("redo", json!({ "change": edited }));
         assert_eq!(problem.code, Code::Refused);
-        assert_eq!(named(&problem), [made]);
+        assert_eq!(named(&problem), [first]);
         let did = &problem.changes[0].did;
         assert_eq!(
-            problem.message,
-            format!("It needs the balancing change of this one, and that is gone: {did}.")
-        );
-        assert_eq!(
-            problem.next.unwrap(),
-            "Make the change again if you still need it."
+            said(&problem),
+            format!(
+                "The balancing transaction that it changed is gone. It was for this change: {did}. Make the \
+                 change again if you still need it."
+            )
         );
     };
     is_gone();
-    budget.undo(made);
+    budget.done("undo", json!({"change": first, "choice": "undo_later"}));
     is_gone();
-    budget.done("redo", json!({ "change": made }));
+    budget.done("redo", json!({ "change": first }));
     budget.done("undo", balance);
     is_gone();
 }

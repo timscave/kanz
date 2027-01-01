@@ -28,7 +28,9 @@ const page = await context.newPage();
 page.setDefaultTimeout(15_000);
 
 const go = (path) => page.goto(`${url}/#${path}`);
-const picture = (name) => page.screenshot({ path: join(pictures, `${name}.png`) });
+// A drawer that just opened is hardly there yet, so what moves is taken as it ends.
+const picture = (name) =>
+  page.screenshot({ path: join(pictures, `${name}.png`), animations: "disabled" });
 const status = (text) => page.locator(".sync-status", { hasText: text }).waitFor();
 const place = () => page.getByRole("region", { name: "Where the budget lives" });
 

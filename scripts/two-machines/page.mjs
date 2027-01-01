@@ -42,9 +42,12 @@ async function history(isQueued, name) {
   else await mark.first().waitFor({ state: "detached" });
   await picture(`${name}-history`);
   await line.click();
-  const band = page.getByText("The main server has not confirmed it yet");
-  if (isQueued) await band.first().waitFor();
-  else assert.equal(await band.count(), 0, "the band still says that it waits");
+  // The drawer has the name of the change once it was read, and says by then whether it waits.
+  const drawer = page.getByRole("region", { name: /From the page/ });
+  await drawer.waitFor();
+  const waits = drawer.getByText("The main server has not confirmed it yet");
+  if (isQueued) await waits.waitFor();
+  else assert.equal(await waits.count(), 0, "the drawer still says that it waits");
   await picture(`${name}-history-open`);
 }
 
@@ -54,10 +57,17 @@ async function settings(text, name) {
   await picture(`${name}-settings`);
 }
 
-/** Opens a conflict by its number, as its line in the list does. */
+/** What a screen reader is told of each conflict, by the list that was looked at last. */
+let names = new Map();
+
+/** Opens a conflict by its number, as its line in the list does, and gives its drawer. */
 async function open(conflict) {
   await go(`/conflicts?open=${conflict}`);
-  await page.locator(".band").getByRole("heading", { level: 2 }).waitFor();
+  const name = names.get(`${conflict}`);
+  assert(name, `conflict ${conflict} is not in the list that was looked at last`);
+  const drawer = page.getByRole("region", { name, exact: true });
+  await drawer.waitFor();
+  return drawer;
 }
 
 const toSettle = (count) => (count > 0 ? `${count} to settle` : "Nothing to settle");
@@ -73,20 +83,21 @@ const steps = {
     canBeKept = new Set(
       conflicts.filter(({ choices }) => choices.includes("mine")).map((one) => `${one.conflict}`),
     );
+    names = new Map(conflicts.map((one) => [`${one.conflict}`, `${one.message} ${one.next}`]));
     await go("/conflicts");
     await page.getByRole("main").getByText(toSettle(left)).first().waitFor();
     await page.getByRole("link", { name: `${left} conflict${left === 1 ? "" : "s"}` }).waitFor();
     await picture(`${name}-list`);
     for (const one of conflicts) {
-      await open(one.conflict);
+      const drawer = await open(one.conflict);
       const says = [one.message, one.next, one.mine.did, one.mine.leaves, one.theirs_leaves];
       says.push(one.cannot_keep, ...one.theirs.map(({ did }) => did));
       says.push(...one.with.flatMap(({ did, then }) => [did, then]));
       for (const text of says.filter(Boolean)) {
-        await page.locator(".band").getByText(text).first().waitFor();
+        await drawer.getByText(text).first().waitFor();
       }
       for (const keep of ["mine", "theirs"]) {
-        const button = page.locator(".band").getByRole("button", { name: `Keep ${keep}` });
+        const button = drawer.getByRole("button", { name: `Keep ${keep}` });
         assert.equal(await button.count(), one.choices.includes(keep) ? 1 : 0, `Keep ${keep}`);
       }
     }
@@ -102,10 +113,10 @@ const steps = {
     await picture(`undone-${name}`);
   },
   async settle(conflict, keep) {
-    await open(conflict);
-    // A click right after the band is drawn may have been meant for another one, so it takes none.
+    const drawer = await open(conflict);
+    // A click right after the drawer is drawn may have been meant for another one, so it takes none.
     await page.waitForTimeout(900);
-    await page.locator(".band").getByRole("button", { name: `Keep ${keep}` }).click();
+    await drawer.getByRole("button", { name: `Keep ${keep}` }).click();
     left -= 1;
     await page.getByRole("main").getByText(toSettle(left)).first().waitFor();
     // The notice has the way back, and none to what cannot be kept.
@@ -128,7 +139,7 @@ const steps = {
   async change() {
     await go("/");
     await page.getByRole("button", { name: "Add transaction" }).first().click();
-    const form = page.getByRole("region", { name: "New transaction", exact: true });
+    const form = page.getByRole("dialog", { name: "New transaction", exact: true });
     await form.getByRole("textbox", { name: "Amount", exact: true }).fill("12");
     await form.getByRole("combobox", { name: "Title" }).fill("From the page");
     for (const [field, value] of [

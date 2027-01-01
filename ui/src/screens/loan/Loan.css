@@ -7,16 +7,17 @@
   overflow: visible;
 }
 .loan-chart text {
-  font-size: 14px;
+  font-size: var(--size-small);
   fill: var(--slate);
 }
 .loan-chart .figure {
+  font-family: var(--cond);
   fill: var(--ink);
-  font-weight: 600;
+  font-weight: 500;
 }
 .loan-chart .other-words {
-  fill: var(--blue);
-  font-weight: 600;
+  fill: var(--ink);
+  font-weight: 500;
 }
 .loan-chart line {
   stroke: var(--faint);
@@ -41,14 +42,14 @@
   stroke-dasharray: 1 5;
 }
 .loan-chart .other {
-  stroke: var(--blue);
+  stroke: var(--ink);
   stroke-linecap: butt;
 }
 .loan-chart circle {
   fill: var(--h);
 }
 .loan-chart .other-end {
-  fill: var(--blue);
+  fill: var(--ink);
 }
 .loan-chart .now {
   fill: var(--bg);
@@ -58,7 +59,7 @@
 .loan-strip {
   height: 30px;
   margin-top: 16px;
-  border-radius: 2px;
+  border-radius: var(--radius-bar);
   overflow: hidden;
   background: color-mix(in srgb, var(--h) 24%, var(--bg));
 }
@@ -71,7 +72,8 @@
   display: flex;
   justify-content: space-between;
   margin-top: 6px;
-  font-size: 14.5px;
+  font-family: var(--cond);
+  font-size: var(--size-small);
   color: var(--slate);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -81,7 +83,8 @@
   gap: 6px;
 }
 .loan-key b {
-  font-weight: 600;
+  font-family: var(--text);
+  font-weight: 500;
   color: var(--ink);
 }
 .loan-two {
@@ -97,10 +100,6 @@
   height: 44px;
   padding: 0;
 }
-.loan-two .group-action .button {
-  font-size: 15px;
-  padding: 3px 10px;
-}
 .loan-term {
   position: relative;
   display: grid;
@@ -109,11 +108,11 @@
   gap: 12px;
   height: 38px;
   border-top: 1px solid var(--line);
-  font-size: 16px;
+  font-size: var(--size-text);
   white-space: nowrap;
 }
-.loan-term.wide {
-  grid-template-columns: 200px minmax(0, 1fr) auto;
+.loan-term.field-term {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .loan-term-name {
   font-weight: 500;
@@ -121,7 +120,7 @@
 .loan-words {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 15px;
+  font-size: var(--size-small);
   font-weight: 400;
   font-variant-numeric: normal;
   color: var(--slate);
@@ -130,6 +129,7 @@
   color: var(--needs);
 }
 .loan-term b {
+  font-family: var(--cond);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -137,10 +137,11 @@
 .loan-term > button {
   position: absolute;
   inset: 0 -8px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
+  transition: background-color var(--motion-press);
 }
 .loan-term > button:hover {
-  background: color-mix(in srgb, var(--blue) 8%, transparent);
+  background: var(--hover);
 }
 .loan-term > button:focus-visible {
   outline-offset: -2px;
@@ -153,18 +154,17 @@
   margin-top: 10px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
-  font-size: 16px;
+  font-size: var(--size-text);
   line-height: 1.35;
 }
 .loan-result.first {
   margin-top: 0;
 }
 .loan-result b {
-  font-weight: 700;
+  font-weight: 600;
 }
 .loan-result .button {
   flex: none;
-  font-size: 15px;
 }
 .loan-pay {
   display: grid;
@@ -173,20 +173,21 @@
   border-top: 1px solid var(--line);
 }
 .payment-title {
-  font-size: 15.5px;
+  font-size: var(--size-text);
 }
 .payment-day {
-  font-size: 14px;
+  font-size: var(--size-small);
   color: var(--slate);
 }
 .payment-amount {
-  font-size: 15.5px;
+  font-family: var(--cond);
+  font-size: var(--size-row);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 .loan-more {
   margin-top: 8px;
-  font-size: 15px;
+  font-size: var(--size-text);
   color: var(--slate);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -194,8 +195,9 @@
 .loan-more:hover {
   color: var(--ink);
 }
-.loan-about .hint {
-  line-height: 1.35;
+/* The one field of money that was lent. */
+.modal .loan-terms > .labelled:only-child {
+  width: 100%;
 }
 @container page (max-width: 1000px) {
   .loan-two {
@@ -209,12 +211,8 @@
     padding-block: 2px;
   }
   .loan-term .loan-words {
-    font-size: 14px;
     line-height: 1.15;
     white-space: normal;
-  }
-  .loan-term.wide {
-    grid-template-columns: 164px minmax(0, 1fr) auto;
   }
 }
 @container page (max-width: 840px) {

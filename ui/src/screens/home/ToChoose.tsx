@@ -1,4 +1,4 @@
-import { Actions } from "../../parts/Band";
+import { Actions } from "../../parts/Details";
 import type { Keep, Settling } from "../../store";
 import { AboutConflict, ConflictButton, Sides } from "../conflicts/Choice";
 import type { OpenConflict } from "../conflicts/useOpenConflict";
@@ -13,7 +13,7 @@ interface ToChooseProps {
   readonly onClose: () => void;
 }
 
-/** A conflict on Home, as the band of its own screen shows it. */
+/** A conflict on Home, as the drawer of its own screen shows it. */
 export function ToChoose({ open, settling, onKeep, onNext, onClose }: ToChooseProps) {
   return (
     <>
@@ -24,9 +24,7 @@ export function ToChoose({ open, settling, onKeep, onNext, onClose }: ToChoosePr
           <div>
             <Actions>
               {onNext && <ConflictButton onClick={onNext}>Next conflict</ConflictButton>}
-              <ConflictButton look="quiet" onClick={onClose}>
-                Close
-              </ConflictButton>
+              <ConflictButton onClick={onClose}>Close</ConflictButton>
             </Actions>
           </div>
         </div>

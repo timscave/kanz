@@ -30,7 +30,7 @@ interface GroupHeadingProps {
   readonly action?: ReactNode;
 }
 
-/** The small capital heading a section starts with. */
+/** The small bold heading a section starts with. */
 export function GroupHeading(props: GroupHeadingProps) {
   const { name, colour, words, figure, figures, columns, onOpen, grip } = props;
   const { onFold, folded = false, track, action } = props;
@@ -61,7 +61,7 @@ export function GroupHeading(props: GroupHeadingProps) {
         )}
       </h2>
       {words !== undefined && <span className="group-words">{words}</span>}
-      {folded && track && <div className="group-track">{track}</div>}
+      {folded && track}
       {figure !== undefined && <span className="group-figure">{figure}</span>}
       {figures?.map((one, column) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: a figure is known by its column

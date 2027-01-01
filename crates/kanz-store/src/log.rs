@@ -326,6 +326,27 @@ pub fn rows(sql: &Connection, version: u64) -> Result<Vec<Change>> {
     Ok(changes)
 }
 
+/// What an application did to one record.
+pub(crate) fn row(
+    sql: &Connection,
+    version: u64,
+    entity: Entity,
+    id: Id,
+) -> Result<Option<Change>> {
+    let word = entity_word(entity)?;
+    let mut statement = sql.prepare_cached(
+        "SELECT before, after FROM application_rows
+         WHERE entity = ?1 AND record_id = ?2 AND version = ?3",
+    )?;
+    let mut rows = statement.query(params![word, id, number(version)])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    let before = row.get_ref(0)?.as_str_or_null().unwrap_or_default();
+    let after = row.get_ref(1)?.as_str_or_null().unwrap_or_default();
+    read_change(&word, before, after).map(Some)
+}
+
 /// What was done at once with the application at a version, in order. An undo that takes later changes
 /// with it is several applications.
 pub fn rows_of_all(sql: &Connection, version: u64) -> Result<Vec<Change>> {
@@ -785,6 +806,56 @@ pub fn touched_between(
         since.extend(touching_between(sql, entity, id, after, until)?);
     }
     newest_first(sql, since)
+}
+
+/// Which change touched a record first, at which version, and whether it did so when it was made, undone or
+/// redone.
+pub(crate) fn first_touch(
+    sql: &Connection,
+    entity: Entity,
+    id: Id,
+) -> Result<Option<(Id, u64, ApplicationKind)>> {
+    touch(
+        sql,
+        entity,
+        id,
+        "SELECT a.change_id, a.version, a.kind FROM application_rows r
+         JOIN applications a ON a.version = r.version
+         WHERE r.entity = ?1 AND r.record_id = ?2 ORDER BY r.version LIMIT 1",
+    )
+}
+
+/// The same for the change that touched a record last.
+pub(crate) fn last_touch(
+    sql: &Connection,
+    entity: Entity,
+    id: Id,
+) -> Result<Option<(Id, u64, ApplicationKind)>> {
+    touch(
+        sql,
+        entity,
+        id,
+        "SELECT a.change_id, a.version, a.kind FROM application_rows r
+         JOIN applications a ON a.version = r.version
+         WHERE r.entity = ?1 AND r.record_id = ?2 ORDER BY r.version DESC LIMIT 1",
+    )
+}
+
+fn touch(
+    sql: &Connection,
+    entity: Entity,
+    id: Id,
+    query: &str,
+) -> Result<Option<(Id, u64, ApplicationKind)>> {
+    let touch = sql
+        .prepare_cached(query)?
+        .query_row(params![entity_word(entity)?, id], |row| {
+            Ok((row.get(0)?, read_version(row, 1)?, row.get::<_, String>(2)?))
+        })
+        .optional()?;
+    touch
+        .map(|(change, version, kind)| Ok((change, version, ApplicationKind::read(&kind)?)))
+        .transpose()
 }
 
 /// The changes that touched a record after a version.

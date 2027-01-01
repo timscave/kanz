@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import { Actions, Lead } from "../../parts/Band";
 import { Select } from "../../parts/Select";
 import { useRead } from "../../store";
 
@@ -22,16 +21,12 @@ export function PaidFrom({ value, onChange, now }: PaidFromProps) {
     [groups, now],
   );
   return (
-    <Actions>
-      <Lead>Payments come out of</Lead>
-      <Select
-        look="line"
-        label="Category"
-        options={categories}
-        value={value ?? null}
-        placeholder="No category yet"
-        onChange={(id) => onChange(Number(id))}
-      />
-    </Actions>
+    <Select
+      label="Payments come out of"
+      options={categories}
+      value={value ?? null}
+      placeholder="No category yet"
+      onChange={(id) => onChange(Number(id))}
+    />
   );
 }

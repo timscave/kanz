@@ -44,7 +44,7 @@ test("a category is used before the server has given it its number", async () =>
   }
   const { result } = await assigned;
   expect(result?.effect.categories[0]?.id).toBe((await made).result?.record);
-  // A band that was opened on the predicted number goes on showing it.
+  // A drawer that was opened on the predicted number goes on showing it.
   const detail = store.read("get_category", { category: id });
   expect(detail).toMatchObject({ ok: { category: { name: "Climbing" } } });
 });
@@ -550,7 +550,7 @@ test("what is typed or kept in a draft is lost with its budget, and what was sav
   expect(await load("saved", "kept")).toBe(LOST);
 });
 
-test.each(["the button of the frame", "the band of the change"])(
+test.each(["the button of the frame", "the drawer of the change"])(
   "a redo at once after an undo that took later changes along is made, with %s (R49)",
   async (by) => {
     const { network, store, step } = await openBeforeReplaced();
@@ -564,7 +564,7 @@ test.each(["the button of the frame", "the band of the change"])(
     store.run("undo", { change, choice: "undo_later" }, { basedOn: store.seen() });
     await step("arrive", "answer");
     expect(network.now().version).toBe(version + 3);
-    // The stream has brought none of the three yet, and the band was read again after the first.
+    // The stream has brought none of the three yet, and the drawer was read again after the first.
     expect(store.status().version).toBe(version);
     const redo = () =>
       by === "the button of the frame"

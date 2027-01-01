@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
 import { classes } from "./classes";
-import { Labelled } from "./Fields";
+import { described, Labelled } from "./Fields";
 import { Icon } from "./Icon";
 import { matching, plain } from "./match";
 import { DRAWN, type Option, OptionLine, Options } from "./Options";
@@ -134,8 +134,6 @@ export function Select(props: SelectProps) {
         aria-controls={open ? `${id}-list` : undefined}
         aria-activedescendant={open && count > 0 ? `${id}-${lit}` : undefined}
         aria-autocomplete="list"
-        aria-invalid={error !== undefined || undefined}
-        aria-describedby={error !== undefined ? `${id}-error` : undefined}
         value={typed ?? chosen?.name ?? newName ?? ""}
         placeholder={placeholder}
         // biome-ignore lint/a11y/noAutofocus: a form that was just opened starts at its first field
@@ -152,6 +150,7 @@ export function Select(props: SelectProps) {
           setTyped(event.target.value);
           setLit(0);
         }}
+        {...described(id, error)}
       />
       {look === "line" && chosen?.words !== undefined && typed === undefined ? (
         <span className="field-unit">{chosen.words}</span>

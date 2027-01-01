@@ -7,14 +7,16 @@
   padding: 20px 12px 0;
   /* What has the focus is never behind the lines at the bottom. */
   scroll-padding-bottom: 130px;
+  border-right: 1px solid var(--sideline);
   background: var(--side);
 }
 .brand {
+  font-family: var(--cond);
   display: flex;
   align-items: center;
   gap: 9px;
   margin: 0 0 16px 10px;
-  font-size: 21px;
+  font-size: var(--size-panel);
   font-weight: 700;
   letter-spacing: 0.01em;
 }
@@ -25,9 +27,9 @@
   margin: 0 0 12px;
   padding: 6px 10px;
   border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--bg);
-  font-size: 16px;
+  font-size: var(--size-text);
   color: var(--slate);
 }
 .find:hover {
@@ -36,7 +38,7 @@
 .find kbd {
   margin-left: auto;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--size-caption);
 }
 .screens {
   display: grid;
@@ -48,8 +50,8 @@
   gap: 11px;
   height: 33px;
   padding: 0 10px;
-  border-radius: 6px;
-  font-size: 17.5px;
+  border-radius: var(--radius-control);
+  font-size: var(--size-row);
   font-weight: 500;
   color: var(--slate);
 }
@@ -57,32 +59,26 @@
   color: var(--ink);
 }
 .place[aria-current] {
-  background: var(--bg);
+  background: var(--current);
   color: var(--ink);
-  font-weight: 700;
-}
-/* The dot of the icon is blue on the current screen. */
-.place[aria-current] .icon circle {
-  fill: var(--blue);
+  font-weight: 600;
 }
 .place b {
   margin-left: auto;
   padding: 0 6px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   background: var(--ink);
   color: var(--bg);
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--size-caption);
+  font-weight: 500;
   line-height: 18px;
 }
 .sidebar-title {
   margin: 18px 10px 8px;
   padding-top: 16px;
   border-top: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--size-caption);
+  font-weight: 500;
   color: var(--slate);
 }
 .accounts {
@@ -96,13 +92,13 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 16px;
+  font-size: var(--size-text);
   white-space: nowrap;
 }
 .accounts a {
   margin: -4px -10px;
   padding: 4px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
 }
 .account-name {
   min-width: 0;
@@ -111,6 +107,7 @@
 }
 .account-balance,
 .account-debt {
+  font-family: var(--cond);
   margin-left: auto;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
@@ -120,8 +117,8 @@
   font-weight: 400;
 }
 .accounts a[aria-current] {
-  background: var(--bg);
-  font-weight: 700;
+  background: var(--current);
+  font-weight: 600;
 }
 .accounts a[aria-current] > :last-child {
   color: var(--ink);
@@ -200,16 +197,16 @@
       top: 0;
       right: -3px;
       padding: 0 4px;
-      font-size: 11px;
+      font-size: var(--size-caption);
       line-height: 15px;
     }
     /* The words of the link have the number too, so a reader is not told it twice. */
     .place[data-count]::after {
       content: attr(data-count) / "";
-      border-radius: 9px;
+      border-radius: var(--radius-control);
       background: var(--ink);
       color: var(--bg);
-      font-weight: 700;
+      font-weight: 500;
     }
     .settings-line {
       flex-direction: column-reverse;
@@ -226,7 +223,7 @@
     .sync-status.needs_attention i {
       width: 12px;
       height: 12px;
-      border-radius: 2px;
+      border-radius: var(--radius-bar);
       rotate: 45deg;
     }
     /* Fixed, as the strip scrolls and would cut it off. */
@@ -236,10 +233,10 @@
       z-index: 6;
       max-width: 300px;
       padding: 5px 10px;
-      border-radius: 6px;
+      border-radius: var(--radius-control);
       background: var(--ink);
       color: var(--bg);
-      font-size: 15px;
+      font-size: var(--size-text);
       font-weight: 500;
       line-height: 19px;
       pointer-events: none;

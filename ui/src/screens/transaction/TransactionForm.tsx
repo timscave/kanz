@@ -1,9 +1,9 @@
-import { type ReactNode, useState } from "react";
-import { useKeys } from "../../frame/keys";
-import { Actions, Band, BandTitle, Hint } from "../../parts/Band";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../parts/Button";
-import { classes } from "../../parts/classes";
+import { Actions, Hint } from "../../parts/Details";
+import { Drawer } from "../../parts/Drawer";
 import { AmountField, DateField, Segmented } from "../../parts/Fields";
+import { Modal } from "../../parts/Modal";
 import { Select } from "../../parts/Select";
 import { SuggestField } from "../../parts/SuggestField";
 import {
@@ -20,7 +20,7 @@ import {
   useWrite,
 } from "../../store";
 import { addOf, editOf, type Fields, fieldsOf, type Kind, leavesBudget } from "./fields";
-import { SplitLines, splitFrom } from "./SplitLines";
+import { SplitLines, splitFrom, withLine } from "./SplitLines";
 import { accountOptions, READY, useAccounts, useCategoryOptions, useTitles } from "./useOptions";
 import "./transaction.css";
 
@@ -31,21 +31,25 @@ const KINDS = [
 ] as const;
 const NO_PLACE: Problem = { code: "invalid_input", message: "Choose the account it goes to." };
 
-const isTyping = () => document.activeElement?.closest(".band") != null;
+/** Where the form of one that is open starts. */
+const AMOUNT = ".look-big input";
+const PLACE = ".transaction-place input";
 
 interface TransactionFormProps {
   /** The one to change. Without it the form adds one. */
   readonly one?: TransactionView;
   /** The account a new one starts with. */
   readonly account?: number;
+  /** The arrows opened it and go on in the list, so the focus stays there. */
+  readonly beside?: boolean;
   readonly onClose: () => void;
 }
 
 /**
- * The band that adds a transaction or changes one. What is typed stays when it is closed, until it is
- * saved or cancelled. Give it the `key` of the transaction.
+ * The form of a transaction: a modal that adds one, or the drawer of the one that is open. What is typed
+ * stays when it is closed, until it is saved or cancelled. Give it the `key` of the transaction.
  */
-export function TransactionForm({ one, account, onClose }: TransactionFormProps) {
+export function TransactionForm({ one, account, beside, onClose }: TransactionFormProps) {
   const { typed, type, clear, restore } = useDraft<Fields>(
     one ? `transaction ${one.id}` : "new transaction",
   );
@@ -97,7 +101,6 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
     : from?.on_budget === true;
   const offersReady = now.kind === "income" || now.category === READY;
   const categories = useCategoryOptions(offersReady, one);
-  const category = categories.find((of) => of.id === now.category);
   const day = useDay(now.date);
 
   const write = one ? editOf(one, before, now, takesCategory) : addOf(now, from, to);
@@ -157,7 +160,15 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
     clear();
     onClose();
   };
-  useKeys({ open: () => (isTyping() ? save() : false) });
+  // The drawer has taken the focus by then, also when the arrows had opened it before.
+  const startsAt = one?.needs_category ? PLACE : AMOUNT;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when it opens, not when it has changed
+  useLayoutEffect(() => {
+    const drawer = document.activeElement;
+    if (!beside && drawer?.matches(".drawer")) {
+      drawer.querySelector<HTMLElement>(startsAt)?.focus();
+    }
+  }, [beside]);
 
   const toggleSplit = () =>
     change(
@@ -166,135 +177,110 @@ export function TransactionForm({ one, account, onClose }: TransactionFormProps)
         : { parts: splitFrom(now.category) },
     );
 
-  const hint = (): ReactNode => {
-    if (isSplit) return null;
-    if (from && !takesCategory && !isTransfer) {
-      return `${from.name} is beside the budget, so it takes no category.`;
-    }
-    if (!one) {
-      const sum = "The amount takes a sum too, like 120+35.50.";
-      return isTransfer ? sum : `${sum} A title used before brings its category.`;
-    }
-    if (!category?.words || category.id === READY) return null;
-    return (
-      <>
-        {category.name} has <b>{category.words}</b> available this month.
-      </>
-    );
-  };
+  // The category goes when another account is chosen, and this says why.
+  const lost = typed.account !== undefined && from && !takesCategory && !isTransfer;
 
-  const title = one?.title ?? "New transaction";
-  return (
-    <Band label={title} columns="var(--transaction-band)" onClose={onClose}>
-      <div>
-        <BandTitle title={title} />
-        <Segmented<Kind>
-          label="Kind"
-          options={KINDS.map((option) => ({
-            ...option,
-            disabled: (one && (option.id === "transfer") !== (one.transfer != null)) || undefined,
-          }))}
-          value={now.kind}
-          onChange={(chosen) => change({ kind: chosen })}
-        />
-        <Amount
-          value={now.amount}
-          autoFocus={!one?.needs_category}
-          onChange={(amount) => change({ amount })}
-        />
-      </div>
-      <div>
-        <div className={classes("transaction-form", isTransfer && "of-transfer")}>
-          <SuggestField
-            label="Title"
-            placeholder="Optional"
-            options={titles.options}
-            value={now.title}
-            onChange={(title) => change({ title })}
-          />
-          {isTransfer && (
-            <>
-              <Select
-                label="From"
-                options={accountOptions(accounts, now.account).filter(({ id }) => id !== now.to)}
-                value={now.account}
-                disabled={one !== undefined}
-                onChange={(id) => change({ account: Number(id) })}
-              />
-              <Select
-                label="To"
-                options={accountOptions(accounts, now.to).filter(({ id }) => id !== now.account)}
-                value={now.to}
-                disabled={one !== undefined}
-                onChange={(id) => change({ to: Number(id) })}
-              />
-            </>
-          )}
-          {takesCategory && !isSplit && (
+  const foot = (
+    <>
+      <Button onClick={cancel}>Cancel</Button>
+      <Button look="main" type="submit" disabled={sending}>
+        {one ? "Save" : "Add"}
+      </Button>
+    </>
+  );
+  const accountField = (name: "account" | "to", label: string, other?: number | null) => (
+    <Select
+      label={label}
+      options={accountOptions(accounts, now[name]).filter(({ id }) => id !== other)}
+      value={now[name]}
+      disabled={isTransfer && one !== undefined}
+      onChange={(id) => change({ [name]: Number(id) })}
+    />
+  );
+  const fields = (
+    <>
+      <Segmented<Kind>
+        label="Kind"
+        options={KINDS.map((option) => ({
+          ...option,
+          disabled: (one && (option.id === "transfer") !== (one.transfer != null)) || undefined,
+        }))}
+        value={now.kind}
+        onChange={(chosen) => change({ kind: chosen })}
+      />
+      <Amount value={now.amount} autoFocus={!one} onChange={(amount) => change({ amount })} />
+      <SuggestField
+        label="Title"
+        placeholder="Optional"
+        options={titles.options}
+        value={now.title}
+        onChange={(title) => change({ title })}
+      />
+      {isTransfer && accountField("account", "From", now.to)}
+      {isTransfer && accountField("to", "To", now.account)}
+      {takesCategory && (
+        <section className="transaction-place">
+          {isSplit ? (
+            <SplitLines
+              parts={parts}
+              options={categories}
+              onChange={(changed) => change({ parts: changed })}
+            />
+          ) : (
             <Select
               label="Category"
               options={categories}
               value={now.category}
-              autoFocus={one?.needs_category}
               onChange={(id) => change({ category: Number(id) })}
               onClear={() => change({ category: null })}
             />
           )}
-          <DateField
-            label="Date"
-            value={now.date}
-            text={day ? (now.date === today ? `${day.text}, ${day.short}` : day.full) : ""}
-            onChange={(date) => change({ date })}
-          />
+          {isSplit && !problem && split.problem && <Told role="status" problem={split.problem} />}
           {!isTransfer && (
-            <Select
-              label="Account"
-              options={accountOptions(accounts, now.account)}
-              value={now.account}
-              onChange={(id) => change({ account: Number(id) })}
-            />
+            <Actions>
+              {isSplit && (
+                <Button look="minor" icon="plus" onClick={() => change({ parts: withLine(parts) })}>
+                  Add a line
+                </Button>
+              )}
+              <Button look="minor" icon="split" onClick={toggleSplit}>
+                {isSplit ? "Use one category" : "Split over categories"}
+              </Button>
+            </Actions>
           )}
-        </div>
-        {isSplit && (
-          <SplitLines
-            parts={parts}
-            options={categories}
-            onChange={(changed) => change({ parts: changed })}
-          />
-        )}
-        {problem ? (
-          <Refusal problem={problem} />
-        ) : isSplit && split.problem ? (
-          <Told role="status" problem={split.problem} />
-        ) : (
-          <Hint>{hint()}</Hint>
-        )}
-      </div>
-      <div>
-        <Actions>
-          <Button look="dark" disabled={sending} onClick={save}>
-            {one ? "Save" : "Add"}
-          </Button>
-          <Button look="quiet" onClick={cancel}>
-            Cancel
-          </Button>
-        </Actions>
-        {takesCategory && !isTransfer && (
-          <Actions>
-            <Button look="quiet" onClick={toggleSplit}>
-              {isSplit ? "Use one category" : "Split over categories"}
-            </Button>
-          </Actions>
-        )}
-        {one && (
-          <Actions>
-            <Button look="red" disabled={sending} onClick={remove}>
-              Delete
-            </Button>
-          </Actions>
-        )}
-      </div>
-    </Band>
+        </section>
+      )}
+      <DateField
+        label="Date"
+        value={now.date}
+        text={day ? (now.date === today ? `${day.text}, ${day.short}` : day.full) : ""}
+        onChange={(date) => change({ date })}
+      />
+      {!isTransfer && accountField("account", "Account")}
+      {problem ? (
+        <Refusal problem={problem} />
+      ) : (
+        lost && <Hint>{from.name} is beside the budget, so it takes no category.</Hint>
+      )}
+    </>
+  );
+
+  if (!one) {
+    return (
+      <Modal title="New transaction" onClose={onClose} onSubmit={save} foot={foot}>
+        {fields}
+      </Modal>
+    );
+  }
+  return (
+    <Drawer title={one.title} beside={beside} onClose={onClose} onSubmit={save} foot={foot}>
+      {fields}
+      <Actions apart>
+        <Button look="danger" icon="trash" disabled={sending} onClick={remove}>
+          Delete
+        </Button>
+      </Actions>
+    </Drawer>
   );
 }
 
@@ -308,15 +294,24 @@ interface AmountProps {
 function Amount({ value, ...rest }: AmountProps) {
   const { currency } = useSettings();
   const { amount } = useAmount(value);
+  const zero = useAmount("0").amount?.text;
   const isSum = /[\d.,\s][-+*/x×÷−]/i.test(value);
   const unit = isSum && amount ? `${amount.text} ${currency}` : currency;
-  return <AmountField look="big" label="Amount" value={value} unit={unit} {...rest} />;
+  return (
+    <AmountField look="big" label="Amount" value={value} placeholder={zero} unit={unit} {...rest} />
+  );
 }
 
 function Told({ role, problem }: { readonly role: "status" | "alert"; readonly problem: Problem }) {
   const text: ReactNode = problem.next ? `${problem.message} ${problem.next}` : problem.message;
+  const told = useRef<HTMLParagraphElement>(null);
+  // A long form scrolls, and why it was refused is at its end.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each refusal
+  useLayoutEffect(() => {
+    if (role === "alert") told.current?.scrollIntoView?.({ block: "nearest" });
+  }, [role, problem]);
   return (
-    <p className="transaction-told" role={role}>
+    <p ref={told} className="transaction-told" role={role}>
       {text}
     </p>
   );

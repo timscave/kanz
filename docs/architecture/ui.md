@@ -15,10 +15,10 @@ those come from `kanz-core` (D13), as an `Amount` with its text already written.
 | `src/store/` | the budget in the page: reads, writes and previews. A screen imports `src/store` alone |
 | `src/updates/` | [the updates of the app](updates.md): what the page asks of the window, and the button |
 | `src/api/generated.ts` | the types and addresses of the operations, made from `docs/openapi.json` |
-| `src/styles/` | the tokens, the font, the base styles |
+| `src/styles/` | the tokens, the fonts, the base styles |
 | `src/mock/`, `src/gallery/` | the mock mode and the gallery, left out of a build for use |
 | `src/test/` | the helpers of the tests |
-| `scripts/` | the build of the rules, the types, the way to `kanz serve`, the colour check, the comparison |
+| `scripts/` | the build of the rules, the types, the way to `kanz serve`, the colour check |
 | `wasm/` | the rules, built by `scripts/wasm.mjs`. Not checked in |
 
 The routes are in the hash and the paths of the files are relative, so one build works from the
@@ -48,13 +48,14 @@ place of the frame.
 Below a window of 1080 px the sidebar is a strip of icons, and its button Accounts opens the whole of it
 over the page. The elements are the same, so it is CSS but for being open. `main` is the container `page`,
 and the layouts in it change at 1000, 840 and 700 px of **its** width: `@container page (max-width: 840px)`.
-[DESIGN.md](../design/DESIGN.md#a-narrower-window) says what changes at each. In a screen a share of the
-width is written in `cqi`. `styles/widths.test.ts` holds both. The columns of a band go through
-`--band-columns`, so that `Band.css` can put the third part under the others.
+[DESIGN.md](../design/DESIGN.md#a-narrower-window) says what changes at each. The width is that of what is beside
+a drawer: the drawer is in `main`, in its padding. In a screen a share of the
+width is written in `cqi`. `styles/widths.test.ts` holds both.
 
-A screen is a `Page` with a `PageHeader` in it. A `Band` goes in the `band` of the `Page`: it stays
-at the bottom while the rest scrolls. A band that opens over any screen is the `band` of `FrameData`,
-as Add transaction is. The screen's own waits behind it with what was typed in it.
+A screen is a `Page` with a `PageHeader` in it. A [`Drawer`](#what-opens) goes in the `drawer` of the
+`Page`, on the right of what scrolls. A `Modal` of a screen is drawn anywhere
+in it. One that opens over any screen is the `over` of `FrameData`, as Search, Add transaction and Add account
+are. It lies over all, and the drawer behind it stays as it is.
 
 ## The store
 
@@ -241,7 +242,7 @@ one, and `&missing` leaves out the file of its budget. In the form, the name of 
 and the other names in `REFUSALS` are refused. `?new` opens a budget that was not started, and a connect there
 brings the sample.
 
-`mock/conflicts.ts` has the seven conflicts of the mocks. `?sync=connected&conflicts=7` lists them, and a
+`mock/conflicts.ts` has the seven conflicts of the sample. `?sync=connected&conflicts=7` lists them, and a
 larger number makes a long list. Keep mine makes the change with the rules, so its figures and its Undo
 are real. With `&takes=9000` it takes nine seconds, and with `&elsewhere=14` somebody else settles that one
 after a moment.
@@ -269,44 +270,184 @@ the gallery shows every one in every state.
 - **Colours.** Only `src/styles/tokens.css`, a copy of the design's, has colours in it: the lint
   fails on any other, and a test on a copy that differs. A group's colour comes with the budget: a
   part takes it as `colour` and its CSS reads it as `var(--h)`.
+- **Blue.** `--blue` is Ready to assign, the field being typed in and the focus. `styles/look.test.ts` lists
+  every rule that has it, so another use is decided there.
+- **Two faces.** `body` is in Barlow (`--text`), and `h1` to `h3` in Barlow Semi Condensed (`--cond`). An amount
+  with an element of its own asks for `--cond` beside its `tabular-nums`, and so does a title that is not a
+  heading. An amount in a sentence, a date, a time and a count stay in Barlow. Barlow has the weights 400 to
+  600, so a name that is current or selected is 600. The test holds the list of what has `tabular-nums`
+  without the condensed face.
+- **Fonts.** Both come from npm (`@fontsource/barlow` and `@fontsource/barlow-semi-condensed`) into the build:
+  `styles/fonts.css` names each weight, and `main.tsx` waits for all of them before the first drawing.
+- **Sizes, radii, motion.** A new rule takes `--size-…`, `--radius-…`, `--control` and `--motion-…` of the tokens.
+  The motions are 0 when the system asks for less motion, so a part asks nothing itself. `styles/scale.test.ts`
+  fails on a `font-size` or a `border-radius` that is no token (half is for a dot), and on a text under 15 px
+  that is heavier than 500, in every stylesheet.
+- **What is current.** `--current` is the ground of the current line of the sidebar, with ink on it. `--side` is the
+  ground of a selected row and of what the pointer is on in a list to choose from. `--hover` is the ground of a
+  row that opens, under the pointer. What is drawn over a row and hides it takes `--row-ground`.
+- **Buttons.** `Button` has the looks `plain`, which is the default, `main`, `minor` and `danger`. The last two
+  ask for an `icon`. `figure` is an amount after the words, and `why` the reason it cannot be used, which is
+  beside it while it is `disabled`. `LinkButton` is a `minor` one that leads to another screen, and
+  `WordButton` an underlined word at the end of a line. What deletes is in `<Actions apart>`, a line of its
+  own. No stylesheet but `Button.css` gives a button a size: `look.test.ts` holds that, and the rest of this.
+- **Chips.** `Chip` is the tinted ground of an overspent figure (`bad`) or of what is more needed (`need`).
+  `RowFigure`, `TrackWords` and the figures of the header bring it with their tone.
 - **Rows.** `Row` is a line of any list. A button under the whole line opens it, so that a row can
   also hold a field or another button: say so with `holds`, or a screen reader will not find it.
   `RowName`, `RowWords` and `RowFigure` are its usual cells. With `to` it is a link instead.
 - **Lists.** `List` is for rows that are all drawn, headings among them. `VirtualList` is for long
-  ones, and draws only the lines in view. In both, Tab stops once, and Up, Down, Home and End walk.
-- **The band** takes the focus when it opens and gives it back when it closes. Give it the `key` of
-  what is open.
-- **Fields.** An `AmountField` holds the text as it was typed; `kanz-core` reads it. A `DateField`
+  ones, and draws only the lines in view. In both, Tab stops once, and Up, Down, Home and End walk. `onWalk`
+  is told the row a key went to: by its item in a `VirtualList`, by the `id` of the `Row` in a `List`.
+- **What opens** is [a drawer, a modal or a popover](#what-opens).
+- **Small parts.** `Details.tsx` has what stands in those three and on Home: `Facts`, `Lead`, `Hint`, `Actions` and
+  `Lines`.
+- **Fields.** `Fields.css` makes every field as high as `--control`, with ink for what is typed and `--empty` for
+  a placeholder, so a screen sets neither. The look `big` of an `AmountField`, for a transaction, is the one that
+  is higher, and it shows its label. Its `placeholder` is a zero that `useAmount("0")` writes. `FieldStates.tsx` in
+  the gallery has each field empty, filled, in focus, refused and switched off.
+  An `AmountField` holds the text as it was typed; `kanz-core` reads it. A `DateField`
   draws the text it is given and uses the browser's date field for typing and picking. `Select`
   finds an option by typing, and its list opens above the field when there is no room under it. One
   that takes new names keeps what was typed when the focus leaves it. `MonthField` is a month to come,
   and `LoanTerms` the terms of a loan, new or not.
 - **Before saving.** `Says` is the line of a form with what a write would do, or why it would be
-  refused: the `notes` of a preview, or its `problem`.
+  refused: the `notes` of a preview, or its `problem`. Empty, it takes no room in a modal and a drawer. In a
+  popover and on the first screen it keeps its line, as the buttons are right under it.
+- **Words.** A screen has a sentence only when something is wrong, is blocked or cannot be taken back:
+  [DESIGN.md](../design/DESIGN.md#when-a-sentence-is-on-the-screen) has the rule. A button that is off gets its
+  `why`, which for a refused preview is `problem.message`.
+
+## What opens
+
+[DESIGN.md](../design/DESIGN.md#what-opens-where) says what opens in which. All three take a `title`, a
+`label` when the title does not say enough to a screen reader, `onClose`, `onSubmit`, `foot` and what is in
+them.
+
+- **`onClose`** is what Esc does, and the cross of a drawer. The screen closes it. While a drawer shows a
+  form, give it what goes back to the drawer: then Esc and Cancel close the form first, with no `useKeys` of
+  your own.
+- **`onSubmit`** makes a form of it, foot included. So the button that commits is a `type="submit"` in the
+  `foot`, and Enter in a field does the same. Do not put a `<form>` in one.
+- **`foot`** has the buttons, Cancel first and what commits last. They are on the right, and the `why` of a
+  button that is `disabled` on the left, so nothing moves when it goes.
+- **One way out.** A drawer has a cross, and with `onSubmit` it has none: Cancel in its foot is the way out. A
+  modal and a popover never have one. `Gallery.test.tsx` holds it for every scene.
+- **The focus** goes to the field with `autoFocus`, else to the part itself. So a question has the focus and
+  none of its buttons, and Enter answers nothing. When it closes, the focus goes back to where it was, or to
+  the open row of the list (`openRow` in `parts/focus.ts`) when that is gone. Nothing happens when it is
+  elsewhere by then.
+- **In it**, things are 14 px apart. A `<section>` is a part whose things are closer together. `Facts`, `Lead`,
+  `Hint`, `Actions` and `Lines` are the same as on Home. Each one is a container named `page` of its own, so
+  a layout in it follows **its** width: a drawer, a modal and a popover are always `small`.
+- **A field** in it shows its list over it. That holds as long as no element around the field has a
+  `transform`, a `filter` or a `contain`: the list is placed in the window and would go elsewhere. The motion
+  of a part leaves none behind, and `styles/layers.test.ts` holds that.
+
+### A drawer
+
+```tsx
+<Page
+  drawer={
+    open && (
+      <Drawer key={open.id} title={name} words={group} figure={available.text} tone="bad"
+        beside={open.beside} onClose={close}>…</Drawer>
+    )
+  }
+>
+```
+
+- It takes the `key` of what is open. The place around it stays, so another one in it does not move.
+- `words` and `figure` are under the title, which is read whole. `tone` gives the figure its ground.
+- It is 380 px wide (`--drawer`) and is in `main`, whose container is the page beside it. So the page has its
+  widths by what is left. From a window of 1260 px it is beside the page, which then has 640 px or more. Below
+  that it lies over the page, with a line and a shadow. The notice stays in the middle of what is left, and
+  over the foot of a drawer that lies over the page.
+- **The arrows walk the list and the drawer follows.** While it is open, give the list an `onWalk` that opens
+  the row with `beside`, which leaves the focus in the list. A click and Enter open it without, and the focus
+  goes in, also when the drawer has that row already:
+
+  ```tsx
+  const [open, setOpen] = useState<{ id: number; beside: boolean }>();
+  <VirtualList onWalk={open && (({ id }) => setOpen({ id, beside: true }))} … />
+  <Row onOpen={() => setOpen({ id, beside: false })} … />
+  ```
+
+  Where `open` is in the address, `beside` is a state of the screen, and following replaces the entry, or Back
+  goes through every row. Nothing in a drawer that follows has `autoFocus`.
+- **The address is written once the arrows rest.** Chromium drops changes of the address after about 200 in a
+  short time, and a held arrow gets there in seconds. `frame/addressAtRest.ts` stands between the router and
+  the history of the browser: a change that an arrow made waits there until no other came for 150 ms. The
+  router has it at once, so the screens and the drawer never wait and do nothing for this. Any other key and
+  a press of the pointer write it first, so Esc, Enter, a click, the keys of Back and a reload find it right.
+  The walk `address` of `desktop/scripts/` holds it, with the limit of Chromium on.
+
+### A modal
+
+```tsx
+<Modal title="New goal" width={520} onClose={close} onSubmit={save}
+  foot={<><Button onClick={close}>Cancel</Button><Button look="main" type="submit">Add</Button></>}>
+  …
+</Modal>
+```
+
+- `width` is 380 for one field or a question, 520 for a form, which it is without one, and 660 for fields
+  beside each other. In a narrower window it is as wide as there is room.
+- It is `Dialog` with a title and a foot. The browser's own dialog keeps the page behind from use, and
+  `Dialog` keeps Tab inside. A click beside it does nothing, as what was typed would be gone.
+- Draw it from anywhere: it goes to the end of the document. Its top stays where it is when a line comes.
+- **The notice is behind it** and cannot be used or heard from there. So a form in a modal tells a refusal
+  itself: `run(name, input, { quiet: true })` leaves it out of the notice, and the problem goes in `Says` or is
+  the `error` of its field. What was done is still in the notice, which is there once the modal is closed.
+  `useCommit` of the store does this, and closes the modal when the write is made.
+
+### A popover
+
+```tsx
+<Popover title={`Assign to ${name}`} anchor={openRow} onClose={close} onSubmit={save}
+  foot={<><Button onClick={close}>Cancel</Button><Button look="main" type="submit">Assign</Button></>}>
+  <AmountField look="line" label="Amount to assign" … autoFocus />
+</Popover>
+```
+
+- `anchor` is a function that finds the row or the button. It is asked each time the popover is placed, since a
+  row can be drawn anew. `openRow` is the open row of the list. For a button, `() => button.current`.
+- It is under its anchor, above it when only there is room, and always in the window. It follows when the
+  list scrolls.
+- A press outside closes it and does what it was for. A press on the button that opened it only closes it. It
+  closes too when the focus goes elsewhere. Tab past its last button goes on from what opened it.
+- The title says what the amount is for, so the field has the look `line`, whose label only a screen reader
+  is told.
+- Draw it from anywhere: it goes to the end of the document, or of the dialog that its anchor is in. One in a
+  modal is drawn by what is in that modal, or its Esc would close the modal.
+
+### What lies over what
+
+| Over | What | `z-index` |
+|---|---|---|
+| | what is in the page | 1, 2 |
+| the page | a drawer | 3 |
+| a drawer | a popover, the whole sidebar in a narrow window | 4 |
+| a popover | the notice | 5 |
+| the notice | the options of a field in the page, the words of an icon in the strip | 6 |
+| everything | a modal and Search, as the browser's dialog | none |
+
+The options of a field in a drawer, a modal or a popover are over that part, and as high as it over the rest.
 
 ## Keys
 
 `frame/keys.ts` has every key in one table. `useKeys({ assign: …, close: … })` answers to them while a
-component is on the screen, and the newest one that answers is the one used: the band, then the
-screen, then the frame. While a person types in a field only Esc, Enter and the Ctrl keys answer. A
-key that a part has used, and every key under an open dialog, goes no further.
+component is on the screen. What lies over the rest is asked first: a popover, then a modal, a drawer, the
+screen, the frame. Of two at the same level the newest is asked first. So Esc closes one thing at a time,
+also when a drawer is drawn anew under a popover.
 
-## Comparing with the mocks
+- What is in a part answers at the level of that part, by a context. Nothing has to be said for it.
+- A part that opens calls `useLevel("drawer")`, or `"popover"` or `"dialog"`, gives the level to its own
+  `useKeys`, and to what is in it with `LevelContext`. `Drawer`, `Popover` and `Dialog` do.
+- While a dialog is open, only what is in it answers. Its Esc comes from the browser.
 
-`npm run compare -- <mock> …` in `ui/` builds the page with the sample budget, and draws it and the
-mock at 1280x800 in Chromium (`KANZ_CHROMIUM`, or `/usr/bin/chromium`). It prints the share of pixels
-that differ and leaves three pictures for each in `ui/compare/`: the page's, the mock's, and the
-differences in red.
-
-| Call | What is compared |
-|---|---|
-| `npm run compare -- budget` | the screen of the mock |
-| `npm run compare -- --frame budget` | the sidebar alone |
-| `npm run compare -- --scene budget-open` | the mock made of the shared parts, from the gallery |
-
-`scripts/compare.mjs` has the address of each mock, and what a person did to reach its state.
-
-A mock longer than the window has Settings lower than the page, which keeps it in view.
+While a person types in a field only Esc, Enter and the Ctrl keys answer. A key that a part has used goes no
+further.
 
 ## The screens
 
@@ -329,13 +470,13 @@ typed is not.
 - The conflicts come first. They are no part of the budget in the page, so `conflicts` of `to_do` is 0 there,
   and the page counts them by `get_sync`. The part beside the list waits for `list_conflicts` before it opens
   the first thing, on a main server too. Ten are in the list, and "All of them" leads to their own screen.
-- A conflict that somebody else settled stays open and says so, as in the band of its screen. `ToChoose.tsx`
+- A conflict that somebody else settled stays open and says so, as in the drawer of its screen. `ToChoose.tsx`
   draws both states with the parts of that screen.
 
 ### Budget
 
 `screens/budget/`, at `/budget/2026-12?show=overspent&open=14`: the month, the filter and the category
-in the band.
+in the drawer. The arrows take the place of the entry, so Back leaves the drawer in one step.
 
 - `Budget.tsx` has the header, the strip, the bar of filters and the two columns. `columns.ts` cuts
   the groups where the columns are nearest to the same height.
@@ -345,27 +486,38 @@ in the band.
 - `AssignedField.tsx` is the amount typed in place. The next field is found by its category, after
   the write: that can move the groups to other columns. Esc goes from an amount to its category,
   where the arrows, Enter, A and M are, and Shift Tab to the group.
-- `CategoryBand.tsx` and `forms.tsx` are the band with its two forms. The page asks `get_category`
-  what covers the category and what happens when it is left as it is.
+- `CategoryDrawer.tsx` is the category that is open. The page asks `get_category` what covers it. Home shows the same Cover and Fund.
+- `forms.tsx` has Assign, Move money and Cover, in a popover on the row of the category. A and M open it with
+  nothing else open too. Which one is open is a state of the screen and not in the address. A popover whose
+  category has no row, as its group is folded, is under the title of the drawer. `MoveForm` is the same as a
+  part of the page, for Home.
+- Once a form is done, or a button of the drawer went away with what it did, the focus is on the row, where
+  the arrows go on. After Esc and Cancel it is where it was.
 - `kept.ts` remembers the view and the folded groups on this computer, in `localStorage`. A test
   clears it first.
 
 ### Goals
 
-`/goals?open=<category>` opens the band of a goal, with `&change=yes` its form, and `?open=new` a new
-one. `?show=needed` leaves what needs more this month.
+`/goals?open=<category>` opens a goal in a drawer, with `&change=yes` its form there, and `?open=new` a new
+one in a modal. `?show=needed` leaves what needs more this month.
 
 - A line is as long as the months to its goal, of the thirteen from `useMonths`, and is filled by the
   share saved. The page works out those lengths and nothing else: how a goal gets there is the
-  `outlook` of its target, and what a change would ask for is a note of the preview of `set_goal`.
+  `outlook` of its target, which `outlook.ts` gives only when it is behind or paused, and what a change would ask for is a note of the preview of `set_goal`.
+- What a line still needs is written after its dot, or before it where that leaves the share to be read.
+  With no room for the words, the amount is there alone. The name of the row always says all of it.
+- An overspent goal has Cover in its drawer, the popover of Budget on that button.
 - Fund targets names the categories in the order they are due, so what there is goes to the soonest.
+- With a goal open the arrows open the next one and take the place of its address. A loan opens on its own
+  screen, so the last goal stays while they go past one. So does a goal whose form is open, with what is
+  typed in it.
 
 ### A loan
 
 `screens/loan/` is what `/accounts/:id` shows for a loan. `?open=payment` opens the form of a payment,
-`?open=terms` and `?open=target` a band, and `?all=yes` lists every payment.
+`?open=terms` and `?open=target` a modal, and `?all=yes` lists every payment.
 
-- The curve is the `history` and the `plan` of `get_loan`, and the blue line its `what_if`. A table
+- The curve is the `history` and the `plan` of `get_loan`, and the ink line its `what_if`. A table
   beside it has the start, each January, today and the end for a screen reader.
 - A line of the plan that can be changed is a button over the whole line.
 - A payment links to its `other_side`: the transaction of the budget account, which Spending lists.
@@ -387,36 +539,44 @@ for the server.
 
 ### History
 
-`?show=`, `?text=` and `?month=` narrow the list, and `?open=` is the change in the band. What is typed
+`?show=`, `?text=` and `?month=` narrow the list, and `?open=` is the change in the drawer. What is typed
 goes to the address a moment after the last key, in the same entry, so Back does not go through it
 letter by letter.
 
-- `get_change` has all the words of the band: `title` and `words` are the sentence in two, `taking_back`
-  says what Undo or Redo does, and `choices` what each choice does when later changes need this one.
+- `get_change` has all the words of the drawer: `title` and `words` are the sentence in two, `taking_back`
+  says why neither Undo nor Redo is there, and is shown only then, and `choices` what each choice does when later changes need this one.
+- The column of the day is as wide as the widest day with its year, in every window. It does not follow
+  the lines, so it stays where it is when more of them come.
 - A change that came from another device on a later day has `made`, which says when it was made. Its
   line has it after the sentence.
 - A change with `queued` has "Queued" at the end of its line, and its name for a screen reader ends with a
-  sentence. The band has the words for as long as it is open: once the main server has the change they
+  sentence. The drawer has the words for as long as it is open: once the main server has the change they
   are hidden and keep their room, so nothing moves.
 - A queued change gets another number once it is saved. `get_change` still finds it under the old one,
-  which the address keeps. The band stays, and the list selects the number that came back. A line with
+  which the address keeps. The drawer stays, and the list selects the number that came back. A line with
   the focus that is drawn anew under another number keeps it: `VirtualList` sees to that.
 - Undo or Redo of the frame, right after a write of the page, waits for the answer to that write and then
   names its change. It is based on that write, and what somebody else did elsewhere just before does
   not refuse it. A second Undo in the same moment names no change, and may be refused for that.
 - Undo in a line runs at once. When the answer is `needs_choice` there is no notice: the change opens,
-  and the band has the choice.
+  and the drawer has the choice.
+- Undo or Redo is in the foot of the drawer, and the choices are in its body, each with its words. A long
+  before and after goes under its name.
+- `walked` is the change that the arrows brought to the drawer: the focus stays in the list then. Conflicts
+  has the same. The arrows navigate with `flushSync`, which needs the `RouterProvider` of `react-router/dom`:
+  without it the page draws a moment later, and a held arrow is ahead of the drawer and of the list.
 - Undo in a line is out of the tab order, which would stop at thousands of them. From the keyboard,
   Enter opens the change, where the same button is.
 
 ### Conflicts
 
-`?open=` is the conflict in the band. [DESIGN.md](../design/DESIGN.md#a-conflict) says what it shows.
+`?open=` is the conflict in the drawer. [DESIGN.md](../design/DESIGN.md#a-conflict) says what it shows.
 
 - `useOpenConflict.ts` holds what the person has in front of them. It compares what they read: another
   sentence, figure or choice is a change, and "yesterday" in the place of "today" is none.
-- The band has a `key` of the conflict and of each time it was not what it had been. It is drawn anew
-  then, so the focus is on the band and never on a button that says something else by now.
+- The drawer has a `key` of the conflict and of each time it was not what it had been. It is drawn anew
+  then, also while the arrows walk the list, so the focus is on the drawer and never on a button that
+  says something else by now.
 - One that was settled in this page gives its place to the next one. One that left by itself stays.
 - The next conflict has its buttons where those of the one before were. So a click of the pointer counts only
   when it began once the button had been there for half a second: `parts/useMeant.ts`. On Home that holds for
@@ -425,50 +585,64 @@ letter by letter.
   keyboard has no such wait: the focus is on no button then, and a click that is not taken does not bring it.
 - While the server answers `list_conflicts` with a problem, Home has its message in the place of the conflict
   that is open. The conflict comes back with the list.
-- `Choice.tsx` has the two sides, for the band and for Home. A button that waits is `aria-disabled` and not
+- `Choice.tsx` has the two sides, for the drawer and for Home. A button that waits is `aria-disabled` and not
   `disabled`: it keeps the focus.
-- The third column is for later changes. In a page of 840 pixels or less they are under the two
-  sides. The part beside the list of Home is narrower: there the sides are under each other from 1000.
+- In the drawer the sides and the later changes are under each other. On Home the sides are beside each
+  other in a page of more than 1000 pixels. The scenes `conflict…` of the gallery have the states that no
+  address reaches.
 
 ### Settings
 
 `/settings/:section?`. General has "Where the budget lives" (`MainServer.tsx`). `#main-server` in the
 address takes the focus there, as the status in the sidebar does.
 
-- `?open=connect` is the form in the band (`Connect.tsx`), and what is asked before another budget is
-  replaced. `?open=disconnect` is the other one (`Disconnect.tsx`).
+- Each form is a modal. `?open=connect` is `Connect.tsx`, with what is asked before another budget is replaced:
+  that comes in the same modal, which then has the focus. `?open=disconnect` is `Disconnect.tsx`. Closing either
+  stops nothing that is under way, so its button says Close then.
+- `ConnectForm.tsx` has the field and the button of the file. The first screen uses them too, in a form of its
+  own.
+- `Edit.tsx` is the modal of a group, a category and an account. Rename commits the name and closes it. What else
+  is in it is done at once (`useAtOnce.ts`), and the modal tells how it went, as the notice is behind it. Once
+  something was done, its Cancel says Done, as it takes nothing back. A new group or category stays open in
+  the same way, for the next one.
 - The page sends the path of the file and never reads it. "Choose the file" is there only in the desktop
   window, which can tell a path: see [Desktop](desktop.md#kanzapp). In a browser a line under the
   field asks for the whole path.
 - `file_version` of `get_status` is 0 while a copy has no budget. Settings then promises nothing about
   changes that are kept.
-- In a page of 840 pixels or less the third part of these bands is under the other two.
 
 ### Transactions
 
 `screens/transaction/` is shared by Spending and by an account: the list, the form, and the page
 around them.
 
-- `Transactions.tsx` is the page: the bar, the list and the band. `usePlace.ts` reads and changes the
+- `Transactions.tsx` is the page: the bar, the list and the drawer. `usePlace.ts` reads and changes the
   address, `/spending?open=&show=&text=&account=&month=&category=&group=`. Without `month` it
   is this month, or every month when a category or a group is given. Those two have no
   field of their own, so the bar says them, with a button that takes them off.
 - `TransactionList.tsx` draws the lines in view. A date is written once for its day, and a screen
   reader is told it on every line. A line is chosen with the square before it, with Space, or with
-  Shift and the arrows, and the band then has what can be done with all of them. The focus stays in
-  the list. A split shows its parts under it with a click on "Split, 2 categories" or with Right, and
-  Left puts them away. `under` of `VirtualList` tells how much room they take.
-- `OpenTransaction.tsx` asks for one transaction by its number when it is not among the lines that
-  are loaded. A deleted one shows what it was, and Restore.
-- `TransactionForm.tsx` adds and edits. Its title is a `SuggestField`: what is typed is what it holds,
-  and a title used before is only taken with the arrows or the pointer. One that was used before brings
-  its category, until another is chosen. `frame/over/AddTransaction.tsx` opens it on every screen, and
-  it closes when something is opened in the screen under it.
+  Shift and the arrows. `ChosenTransactions.tsx` is then the drawer, with what can be done with all of
+  them, and the focus stays in the list. A split shows its parts under it with a click on "Split, 2
+  categories" or with Right, and Left puts them away. `under` of `VirtualList` tells how much room they take.
+- `OpenTransaction.tsx` is the drawer of the one that is open. It asks for it by its number when it is not
+  among the lines that are loaded. The arrows walk the list and it follows, in the place of the same step of
+  Back. A deleted one shows what it was, and Restore.
+- `TransactionForm.tsx` adds in a modal and edits in the drawer, with the same fields in one column, in the
+  order they are typed. A transfer asks for its two accounts before the category, as they decide whether it
+  takes one. Its title is a `SuggestField`: what is typed is what it holds, and a title used before is only
+  taken with the arrows or the pointer. One that was used before brings its category, until another is
+  chosen. In the drawer no field has `autoFocus`, as the drawer follows the arrows. Once the drawer has the
+  focus, the form gives it to the amount, or to the category when that is what is missing.
+  `frame/over/AddTransaction.tsx` opens the modal on every screen.
 
 ### An account
 
-`/accounts/:id` is the same list with the balance after each line, and `?open=reconcile` the band
-that compares it with the bank. The operations say the difference and what to do about it. A loan is
+`/accounts/:id` is the same list with the balance after each line, and `?open=reconcile` the modal
+that compares it with the bank. The operations say the difference and what to do about it. When it differs
+the field is gone and the modal has the focus, as with any question: the Enter that checked may come twice,
+and the second one must not add an adjustment that nobody has read about. Home has the same check in its page,
+with `useReconcile` and `ReconcileForm`. A loan is
 `screens/loan/`.
 
 ## Tests
@@ -484,9 +658,16 @@ that compares it with the bank. The operations say the difference and what to do
 - `*.timing.test.tsx`: a keystroke in a select list, in a list of 30 000 lines, in the search of
   History, in the transaction form and in a form with a preview takes less than 16 ms. So does a step
   of the scroll of 30 000 transactions, and showing a write on a budget of five years, on Budget too.
-  Going to another screen and opening the band take less than 100 ms on the same budget. Of 2 000 conflicts
-  only the lines in view are drawn, and one opens in less than 50 ms. A read of
+  Going to another screen, opening a category, an arrow that its drawer follows and a form on a row take
+  less than 100 ms on the same budget, and so does opening a drawer, a modal and a popover in the gallery, and
+  a transaction, the next one and a new one on Spending, on the sample. Of 2 000 conflicts only the lines in
+  view are drawn, and one opens in less than 50 ms. A read of
   the page takes less than 5 ms. They run one at a time, with the loose bound unless
   `KANZ_REQUIRE_TIME_BUDGETS=1`.
 - `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and
-  no address outside.
+  no address outside, and it brings its seven font files.
+- `styles/tokens.test.ts` and `styles/look.test.ts`: the tokens are the same in their four files, what is written on
+  each ground has a contrast of 4.5 to 1, a placeholder too, and the stylesheets keep to the look.
+- `styles/layers.test.ts`: what lies over what, the width of a drawer and of the page beside it, and that a
+  part leaves nothing of its motion.
+- `styles/scale.test.ts`: every size of type and every radius is on the scale of the tokens.

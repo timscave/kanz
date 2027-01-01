@@ -18,15 +18,14 @@ interface SectionProps {
   readonly id: SectionId;
   /** Fields and buttons on the right of the bar. */
   readonly actions?: ReactNode;
-  readonly band?: ReactNode;
   readonly children: ReactNode;
 }
 
 /** One section of Settings, under the words that go to the others. */
-export function Section({ id, actions, band, children }: SectionProps) {
+export function Section({ id, actions, children }: SectionProps) {
   const navigate = useNavigate();
   return (
-    <Page band={band}>
+    <Page>
       <PageHeader title="Settings" />
       <Bar actions={actions}>
         <Filters

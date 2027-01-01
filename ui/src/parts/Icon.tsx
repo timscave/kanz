@@ -32,6 +32,7 @@ export const ICONS = [
   "split",
   "swap",
   "target",
+  "trash",
   "undo",
   "update",
   "user",

@@ -3,19 +3,13 @@ import { Link } from "react-router";
 import { Page, PageHeader } from "../frame/Page";
 import { SyncStatus } from "../frame/SyncStatus";
 import { SYNCS } from "../mock/syncing";
-import { Actions, Band, BandTitle, Facts, Hint, Lead, Lines } from "../parts/Band";
 import { Bar, Filters } from "../parts/Bar";
-import { Button, IconButton, WordButton } from "../parts/Button";
+import { Button, IconButton, LinkButton, WordButton } from "../parts/Button";
+import { Chip } from "../parts/Chip";
+import { Actions, Facts, Lead, Lines } from "../parts/Details";
+import { Drawer } from "../parts/Drawer";
 import { EmptyState } from "../parts/EmptyState";
-import {
-  AmountField,
-  Checkbox,
-  DateField,
-  SearchField,
-  Segmented,
-  Switch,
-  TextField,
-} from "../parts/Fields";
+import { AmountField, Checkbox, SearchField, Segmented, Switch } from "../parts/Fields";
 import { ColumnHeading, GroupHeading } from "../parts/GroupHeading";
 import { ICONS, Icon } from "../parts/Icon";
 import { List } from "../parts/List";
@@ -28,13 +22,13 @@ import { Says } from "../parts/Says";
 import { Select } from "../parts/Select";
 import { Square } from "../parts/Square";
 import { Strip } from "../parts/Strip";
-import { SuggestField } from "../parts/SuggestField";
 import { GoalTrack, Track, TrackWords } from "../parts/Track";
 import { HUES } from "../parts/types";
 import { Words } from "../parts/Words";
 import type { SyncView } from "../store";
 import { type UpdateState, UpdatesContext, type UpdatesShell } from "../updates/shell";
 import { UpdateButton } from "../updates/UpdateButton";
+import { FieldStates } from "./FieldStates";
 import { amount, categories, stripParts, totals, transactions } from "./sample";
 import { SearchScene } from "./scenes/SearchScene";
 import "./Parts.css";
@@ -117,15 +111,13 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
   const [look, setLook] = useState("bars");
   const [text, setText] = useState("");
   const [sum, setSum] = useState("120+35.50");
-  const [date, setDate] = useState("2026-12-15");
   const [on, setOn] = useState(true);
   const [folded, setFolded] = useState(false);
   const [category, setCategory] = useState<string | number>("Groceries");
-  const [title, setTitle] = useState("");
   const [month, setMonth] = useState<string>();
   const [terms, setTerms] = useState(NO_TERMS);
   const [selected, setSelected] = useState("Eating out");
-  const [band, setBand] = useState(false);
+  const [isOpen, setIsOpen] = useState(false);
   const [notice, setNotice] = useState(0);
   const [search, setSearch] = useState(false);
   const opened = categories.find((one) => one.name === selected);
@@ -133,25 +125,24 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
 
   return (
     <Page
-      band={
-        band &&
+      drawer={
+        isOpen &&
         opened && (
-          <Band key={opened.name} label={opened.name} onClose={() => setBand(false)}>
-            <div>
-              <BandTitle
-                title={opened.name}
-                words={opened.group}
-                figure={opened.available.text}
-                bad={opened.available.milli < 0}
-              />
-              <Facts
-                facts={[
-                  ["Assigned", opened.assigned.text],
-                  ["Activity", opened.activity.text],
-                ]}
-              />
-            </div>
-            <div>
+          <Drawer
+            key={opened.name}
+            title={opened.name}
+            words={opened.group}
+            figure={opened.available.text}
+            tone={opened.available.milli < 0 ? "bad" : undefined}
+            onClose={() => setIsOpen(false)}
+          >
+            <Facts
+              facts={[
+                ["Assigned", opened.assigned.text],
+                ["Activity", opened.activity.text],
+              ]}
+            />
+            <section>
               <Lead>Cover 120.00 from</Lead>
               <Actions>
                 <AmountField look="line" label="Amount" value={sum} unit="MAD" onChange={setSum} />
@@ -162,10 +153,9 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
                   value={category}
                   onChange={setCategory}
                 />
-                <Button look="dark">Move</Button>
+                <Button look="main">Move</Button>
               </Actions>
-              <Hint>Left as it is, it comes out of January’s Ready to assign.</Hint>
-            </div>
+            </section>
             <Lines
               title="This month"
               words="3 transactions"
@@ -176,7 +166,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
                 figure: one.amount.text,
               }))}
             />
-          </Band>
+          </Drawer>
         )
       }
     >
@@ -237,46 +227,57 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
         <Button look="main" icon="plus">
           Add transaction
         </Button>
-        <Button>Assign</Button>
-        <Button figure={"6\u202f200.00"}>Vacation</Button>
+        <Button look="main">Save changes</Button>
+        <Button look="main" figure="200.00">
+          Fund
+        </Button>
+        <Button>Cancel</Button>
         <Button icon="plus">New goal</Button>
-        <Button look="dark">Save changes</Button>
-        <Button look="quiet">Cancel</Button>
-        <Button look="red">Delete</Button>
+        <Button figure={"1\u202f041.00"}>Fund targets</Button>
+        <Button look="minor" icon="home">
+          Pin to Home
+        </Button>
+        <LinkButton icon="budget" to="/gallery/budget">
+          Open in Budget
+        </LinkButton>
         <WordButton>Undo</WordButton>
         <IconButton icon="undo" size={17} stroke={1.8} label="Undo" />
+        <Actions apart>
+          <Button look="danger" icon="trash">
+            Delete
+          </Button>
+        </Actions>
       </Section>
       <Section name="Buttons that cannot be used">
         <Button look="main" icon="plus" disabled>
           Add transaction
         </Button>
-        <Button disabled>Assign</Button>
-        <Button look="dark" disabled>
+        <Button look="main" disabled why="Nothing is changed yet">
           Save changes
         </Button>
-        <Button look="quiet" disabled>
-          Cancel
+        <Button look="main" aria-disabled>
+          Connecting
+        </Button>
+        <Button disabled>Assign</Button>
+        <Button figure="200.00" disabled>
+          Fund this month
+        </Button>
+        <Button look="minor" icon="split" disabled>
+          Split over categories
+        </Button>
+        <Button look="danger" icon="trash" disabled>
+          Delete
         </Button>
         <IconButton icon="redo" size={17} stroke={1.8} label="Redo" disabled />
       </Section>
+      <Section name="Chips">
+        <Chip tone="bad">{"\u2212"}120.00</Chip>
+        <Chip tone="need">643.00 more needed</Chip>
+      </Section>
       <Section name="Fields">
-        <div className="gallery-fields">
-          <TextField label="Note" value={text} placeholder="Optional" onChange={setText} />
-          <TextField label="Name" value="" error="Give it a name." onChange={() => {}} />
-          <TextField label="Not now" value="Cash" disabled onChange={() => {}} />
-          <AmountField label="Amount" value={sum} unit="MAD" onChange={setSum} />
-          <DateField label="Date" value={date} text={date} onChange={setDate} />
-          <Select label="Category" options={OPTIONS} value={category} onChange={setCategory} />
-          <Select label="Nothing yet" options={OPTIONS} value={null} onChange={setCategory} />
-          <SuggestField
-            label="Title"
-            options={[{ id: "Taxi", name: "Taxi", words: "usually Taxi and bus" }]}
-            value={title}
-            placeholder="Optional"
-            onChange={setTitle}
-          />
-        </div>
-        <AmountField look="big" label="Amount" value={sum} unit="MAD" onChange={setSum} />
+        <FieldStates />
+      </Section>
+      <Section name="Fields beside a button">
         <AmountField look="line" label="Amount" value={sum} unit="MAD" onChange={setSum} />
         <Select
           look="line"
@@ -286,6 +287,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
           onChange={setCategory}
         />
         <MonthField label="Due" months={MONTHS} value={month} onChange={setMonth} />
+        <Button look="main">Move</Button>
         <Says text="429.00 a month from now to Jun 2027." />
         <Says problem={{ message: "That is more than you owe.", next: "Enter less." }} />
       </Section>
@@ -343,7 +345,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
               selected={one.name === selected}
               onOpen={() => {
                 setSelected(one.name);
-                setBand(true);
+                setIsOpen(true);
               }}
             >
               <RowName>{one.name}</RowName>
@@ -397,7 +399,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
         heads={[{ name: "Account" }, { name: "Amount", end: true }]}
       />
       <Section name="Things that open">
-        <Button onClick={() => setBand(true)}>Open the band</Button>
+        <Button onClick={() => setIsOpen(true)}>Open the drawer</Button>
         <Button onClick={() => setNotice(notice + 1)}>Show a notice</Button>
         <Button onClick={() => setSearch(true)}>Open the dialog</Button>
       </Section>

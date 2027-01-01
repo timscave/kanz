@@ -3,26 +3,18 @@ import { Header, type HeaderFigure } from "../parts/Header";
 import { useFrame } from "./FrameData";
 
 interface PageProps {
-  /** The `Band` that is open, under the part that scrolls. */
-  readonly band?: ReactNode;
+  /** The `Drawer` that is open, on the right of the part that scrolls. */
+  readonly drawer?: ReactNode;
   readonly children: ReactNode;
 }
 
-/**
- * The page area of a screen: what scrolls, and the band under it. A band of the frame comes first,
- * and the screen's own waits behind it with what was typed in it.
- */
-export function Page({ band, children }: PageProps) {
-  const { band: ofFrame } = useFrame();
+/** The page area of a screen: what scrolls, and the drawer beside it. */
+export function Page({ drawer, children }: PageProps) {
   return (
     <>
-      <div className={band || ofFrame ? "page with-band" : "page"}>{children}</div>
-      {band && (
-        <div className="band-place" hidden={Boolean(ofFrame)}>
-          {band}
-        </div>
-      )}
-      {ofFrame}
+      <div className="page">{children}</div>
+      {/* It stays while one drawer takes the place of another, so that only the first one moves. */}
+      {drawer && <div className="drawer-place">{drawer}</div>}
     </>
   );
 }

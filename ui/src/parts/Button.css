@@ -1,93 +1,110 @@
+/* As high as a field. What can be pressed has a ground or an outline, and what cannot has pale words on
+   the ground of a grey one. So it is never taken for a field, which has an outline. */
 .button {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
+  height: var(--control);
+  padding: 0 12px;
   white-space: nowrap;
-  border: 1px solid var(--ink);
-  border-radius: 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  font-size: var(--size-text);
+  font-weight: 500;
+  transition-property: background-color, border-color, color;
+  transition-duration: var(--motion-press);
+}
+.button.plain {
+  background: var(--fill);
   color: var(--ink);
-  padding: 4px 12px;
-  font-size: 16px;
+}
+.button.main {
+  background: var(--ink);
+  color: var(--bg);
   font-weight: 600;
 }
+.button.minor {
+  border-color: var(--edge);
+  color: var(--ink);
+}
+.button.danger {
+  border-color: var(--rededge);
+  color: var(--red);
+}
 .button-figure {
+  font-family: var(--cond);
   font-weight: 400;
   color: var(--slate);
   font-variant-numeric: tabular-nums;
 }
-.button.main {
-  height: 36px;
-  padding: 0 15px;
-  border: 0;
-  background: var(--blue);
-  color: var(--bg);
-  font-size: 16.5px;
+.button.main .button-figure {
+  color: var(--ondark);
 }
-.button.dark {
-  background: var(--ink);
-  color: var(--bg);
-}
-.button.quiet,
-.button.red {
-  border-color: transparent;
-  padding-left: 4px;
-  padding-right: 4px;
+.button.minor .icon {
   color: var(--slate);
-  font-weight: 500;
 }
-.button.red {
-  color: var(--red);
+.button.plain:hover {
+  background: color-mix(in srgb, var(--ink) 7%, var(--fill));
 }
-.button:disabled {
-  color: var(--off);
-  border-color: var(--off);
+.button.plain:active {
+  background: color-mix(in srgb, var(--ink) 14%, var(--fill));
 }
-/* One that keeps the focus while what it does is under way. */
-.button[aria-disabled="true"] {
-  border-color: var(--off);
+.button.main:hover {
+  background: color-mix(in srgb, var(--ink) 86%, var(--bg));
+}
+.button.main:active {
+  background: color-mix(in srgb, var(--ink) 74%, var(--bg));
+}
+.button.minor:hover {
+  background: var(--side);
+}
+.button.minor:active {
+  background: var(--fill);
+}
+.button.danger:hover {
+  background: var(--redfill);
+}
+.button.danger:active {
+  border-color: var(--red);
+  background: var(--redfill);
+}
+/* The second is one that keeps the focus while what it does is under way. After the looks, so that it is
+   the same for each of them, also under the pointer. */
+.button:is(:disabled, [aria-disabled="true"]) {
+  border-color: transparent;
+  background: var(--fill);
   color: var(--off);
   cursor: default;
 }
-.button.main:disabled,
-.button.dark:disabled {
-  color: var(--bg);
-  background: var(--off);
+.button:is(:disabled, [aria-disabled="true"]) :is(.icon, .button-figure) {
+  color: inherit;
 }
-.button.quiet:disabled,
-.button.red:disabled {
-  border-color: transparent;
-}
-.button.plain:hover:enabled:not([aria-disabled="true"]) {
-  background: var(--side);
-}
-.button.main:hover:enabled {
-  background: color-mix(in srgb, var(--blue) 88%, var(--ink));
-}
-.button.dark:hover:enabled {
-  background: color-mix(in srgb, var(--ink) 86%, var(--bg));
-}
-.button.quiet:hover:enabled {
-  color: var(--ink);
-}
-.button.red:hover:enabled {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+/* Why a button cannot be used, beside it. */
+.button-why {
+  font-size: var(--size-small);
+  color: var(--slate);
 }
 .icon-button {
   display: grid;
   place-items: center;
   color: inherit;
-  border-radius: 5px;
+  border-radius: var(--radius-control);
+  transition: color var(--motion-press);
+}
+.icon-button:hover {
+  color: var(--ink);
 }
 .icon-button:disabled {
   color: var(--off);
 }
 .word-button {
-  font-size: 15px;
+  font-size: var(--size-text);
   font-weight: 500;
   text-decoration: underline;
   text-decoration-color: var(--off);
   text-underline-offset: 3px;
+  transition: text-decoration-color var(--motion-press);
 }
 .word-button:hover {
   text-decoration-color: currentColor;

@@ -16,10 +16,13 @@ function person(page) {
   const main = page.getByRole("main");
   const button = (name, within = page) =>
     within.getByRole("button", { name, exact: typeof name === "string" }).first();
-  const band = (name) => page.getByRole("region", { name, exact: true });
+  /** What is open beside the list of Home. */
+  const part = (name) => page.getByRole("region", { name, exact: true });
+  const modal = (name) => page.getByRole("dialog", { name, exact: true });
   const self = {
     page,
-    band,
+    part,
+    modal,
     press: (name, within) => button(name, within).click(),
     /** For a button that comes in the place of another one: it takes no click in the first half second. */
     async pressNew(name, within) {
@@ -46,7 +49,7 @@ function person(page) {
     heading: (name) => page.getByRole("heading", { level: 1, name, exact: true }).waitFor(),
     async reconcile(name, balance, adjust) {
       await self.press("Reconcile");
-      const form = band(`Reconcile ${name}`);
+      const form = modal(`Reconcile ${name}`);
       await self.type("Real balance", balance, form);
       await self.press("Check", form);
       if (adjust) await self.pressNew(adjust, form);
@@ -54,19 +57,19 @@ function person(page) {
     },
     async addAccount(name, kind, fields, paidFrom) {
       await self.press("Add account");
-      const form = band("Add account");
+      const form = modal("Add account");
       await form.getByRole("radio", { name: kind, exact: true }).check({ force: true });
       for (const [field, value] of Object.entries({ Name: name, ...fields })) {
         await self.type(field, value, form);
       }
-      if (paidFrom) await self.choose("Category", paidFrom, form);
+      if (paidFrom) await self.choose("Payments come out of", paidFrom, form);
       await self.press("Add the account", form);
       await self.heading(name);
     },
-    /** Adds a transaction in the band that N opens. */
+    /** Adds a transaction in the modal that N opens. */
     async spend(amount, fields, kind) {
       await self.press("Add transaction");
-      const form = band("New transaction");
+      const form = modal("New transaction");
       if (kind) await form.getByRole("radio", { name: kind }).check({ force: true });
       await self.type("Amount", amount, form);
       for (const [field, value] of Object.entries(fields)) {
@@ -107,10 +110,12 @@ async function payday(me) {
     await me.press("New group");
     await me.type("Name", group);
     await me.page.keyboard.press("Enter");
+    await me.press("Done");
     for (const category of categories) {
       await me.press(`Add category to ${group}`);
       await me.type("Name", category);
       await me.page.keyboard.press("Enter");
+      await me.press("Done");
       await me.has(category);
     }
   }
@@ -137,7 +142,7 @@ async function payday(me) {
 
   await me.go("Goals");
   await me.press("New goal");
-  const goal = me.band("New goal");
+  const goal = me.modal("New goal");
   await me.choose("Name", "Holiday", goal);
   await me.choose("Group", "Everyday", goal);
   await me.type("Amount", "900", goal);
@@ -160,7 +165,7 @@ async function middle(me) {
   const current = { Account: "Current account" };
   await me.spend("62.40+18.10", { Title: "Supermarket", Category: "Groceries", ...current });
   await me.press("Add transaction");
-  const form = me.band("New transaction");
+  const form = me.modal("New transaction");
   await me.type("Amount", "90", form);
   await me.title("Supermarket", form);
   await me.choose("Account", "Current account", form);
@@ -183,8 +188,8 @@ async function middle(me) {
   await me.pressNew("Move");
   await me.reads("2 365.00 ready to assign");
   await me.press("Savings");
-  await me.type("Real balance", "800", me.band("Savings"));
-  await me.pressNew("Check", me.band("Savings"));
+  await me.type("Real balance", "800", me.part("Savings"));
+  await me.pressNew("Check", me.part("Savings"));
   await me.has("Undo: Reconciled Savings at 800.00");
 
   await me.spend("500", { Title: "Landlord", Category: "Rent", ...current });
@@ -193,7 +198,7 @@ async function middle(me) {
   await me.account(/^Current account/);
   await me.reconcile("Current account", "1867.50");
   await me.account(/^Cash/);
-  await me.reconcile("Cash", "103", "Add an adjustment, −2.00");
+  await me.reconcile("Cash", "103", "Add an adjustment −2.00");
   await me.go("Home");
   await me.reads("Nothing waits for you.");
 }

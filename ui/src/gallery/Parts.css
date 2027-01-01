@@ -6,12 +6,23 @@
   padding: 10px 0 14px;
   border-top: 1px solid var(--line);
 }
-.gallery-fields {
+.gallery-states {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: 120px repeat(5, minmax(0, 1fr));
   align-items: start;
-  gap: 12px;
+  gap: 14px 12px;
   width: 100%;
+  font-size: var(--size-caption);
+  color: var(--slate);
+}
+.gallery-states .labelled,
+.gallery-states .field {
+  width: 100%;
+}
+/* What `Fields.css` does for the one field that has the focus. */
+.in-focus .field {
+  border-color: var(--blue);
+  box-shadow: inset 0 0 0 0.5px var(--blue);
 }
 .gallery-link {
   text-decoration: underline;

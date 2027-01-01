@@ -146,8 +146,8 @@ test("an address that names a record is left with its budget (R52)", async () =>
 test("an undo from a list says what the list had seen (R49)", async () => {
   const { store, call } = await openSwapping("/history?open=667");
   const seen = store.status().version;
-  const band = within(await screen.findByRole("region", { name: /^Moved 300\.00/ }));
-  fireEvent.click(await band.findByRole("button", { name: "Undo this change" }));
+  const drawer = within(await screen.findByRole("region", { name: /^Moved 300\.00/ }));
+  fireEvent.click(await drawer.findByRole("button", { name: "Undo this change" }));
   await waitFor(() => expect(store.waiting()).toBe(0));
   expect(call).toHaveBeenCalledWith(
     "undo",
@@ -187,20 +187,20 @@ test.each([
 ])("what was typed at %s in the form %s is told too (R49)", async (at, form, name) => {
   const { replace } = await openSwapping(at);
   fireEvent.click(await screen.findByRole("button", { name: form }));
-  const band = within(await screen.findByRole("region", { name: form }));
-  fireEvent.change(band.getByRole("textbox", { name }), { target: { value: "12" } });
+  const opened = within(await screen.findByRole("dialog", { name: form }));
+  fireEvent.change(opened.getByRole("textbox", { name }), { target: { value: "12" } });
   await replace();
-  expect(screen.queryByRole("region", { name: form })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: form })).toBeNull();
   expect(told()).toBe(LOST);
 });
 
 test("a late answer of the budget before goes nowhere in the next one (R51, R52)", async () => {
   const { router, call, hold, replace } = await openSwapping("/budget");
   fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
-  const band = within(await screen.findByRole("region", { name: "Add account" }));
-  fireEvent.change(band.getByRole("textbox", { name: "Name" }), { target: { value: "Bank" } });
+  const form = within(await screen.findByRole("dialog", { name: "Add account" }));
+  fireEvent.change(form.getByRole("textbox", { name: "Name" }), { target: { value: "Bank" } });
   const release = hold();
-  fireEvent.click(band.getByRole("button", { name: "Add the account" }));
+  fireEvent.click(form.getByRole("button", { name: "Add the account" }));
   await waitFor(() => expect(call).toHaveBeenCalledWith("manage_setup", expect.anything(), "a-1"));
   await replace();
   await release();
@@ -211,10 +211,10 @@ test("a late answer of the budget before goes nowhere in the next one (R51, R52)
 test("an account that was added is opened (R51)", async () => {
   const { router, startAgain, hold } = await openSwapping("/budget");
   fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
-  const band = within(await screen.findByRole("region", { name: "Add account" }));
-  fireEvent.change(band.getByRole("textbox", { name: "Name" }), { target: { value: "Bank" } });
+  const form = within(await screen.findByRole("dialog", { name: "Add account" }));
+  fireEvent.change(form.getByRole("textbox", { name: "Name" }), { target: { value: "Bank" } });
   const release = hold();
-  fireEvent.click(band.getByRole("button", { name: "Add the account" }));
+  fireEvent.click(form.getByRole("button", { name: "Add the account" }));
   // Another file of the same history gives the number to the same account.
   await startAgain();
   await release();

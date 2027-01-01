@@ -20,7 +20,9 @@ use serde_json::{Map, Value};
 use crate::log::{self, Act, ApplicationKind};
 use crate::numbers::Kept;
 use crate::together::Together;
-use crate::{Applied, ChangeHead, Pending, Result, Store, StoreError, records, write_all};
+use crate::{
+    Applied, ChangeHead, NeededBy, Pending, Result, Store, StoreError, records, write_all,
+};
 
 /// How to undo a change that later ones depend on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,25 +61,46 @@ pub struct Outcome {
     pub versions: u64,
 }
 
-/// The records that stand in the way of taking a change back.
-type Blocked = Vec<(Entity, Id)>;
+type Records = Vec<(Entity, Id)>;
+
+/// Why a whole change cannot be taken back or put back.
+struct Blocked {
+    /// The records that stand in the way.
+    records: Records,
+    /// They do so with the money that they leave in an account, and not by being there or not.
+    by_money: bool,
+}
+
+/// How a change stands at a version.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    Applied,
+    /// Undone with a balancing change, at this version: what it did to its records is still there, and its
+    /// money went back in transactions that were made then.
+    Balanced(u64),
+    /// Undone, or not made yet.
+    Undone,
+}
 
 /// The budget and the transactions as they will be, while several changes are taken back in one go.
 struct Working<'a> {
     store: &'a Store,
     budget: Budget,
     transactions: Pending,
-    /// Whether a field that has its old value again is in the way: a later change gave it back.
+    /// For a redo: whether a field that has its old value again is in the way. An undo asks the log, with
+    /// [`Store::is_stood_on`].
     changed_back_blocks: bool,
 }
 
 /// What is taken back so far, of a change and those that depend on it.
 struct Taken<'a> {
     working: Working<'a>,
+    /// The change that was named, which goes last.
+    named: Id,
     /// Every change that was looked at: each goes once.
     seen: BTreeSet<Id>,
     steps: Vec<Step>,
-    /// The change that could not go.
+    /// The change that could not go, when it may in another order.
     stuck: Option<Id>,
     /// How many changes may go.
     most: usize,
@@ -85,7 +108,7 @@ struct Taken<'a> {
 
 impl Taken<'_> {
     /// Those of these records that the steps so far changed.
-    fn brought_back(&self, records: &[(Entity, Id)]) -> Blocked {
+    fn brought_back(&self, records: &[(Entity, Id)]) -> Records {
         let changes = self.steps.iter().flat_map(|step| &step.changes);
         let changed: BTreeSet<_> = changes.map(|one| (one.entity(), one.id())).collect();
         let records = records.iter().copied();
@@ -107,8 +130,24 @@ fn fields<T: Serialize>(record: &T) -> Result<Map<String, Value>> {
     }
 }
 
+/// The fields of its record that a change replaced, or nothing when it made the record or took it away: then
+/// it is all of them.
+fn replaced(change: &Change) -> Result<Option<BTreeSet<String>>> {
+    let change = fields(change)?;
+    let side = |side: &str| change.get(side).and_then(Value::as_object);
+    let (Some(before), Some(after)) = (side("before"), side("after")) else {
+        return Ok(None);
+    };
+    let names = before.keys().chain(after.keys());
+    let replaced = names.filter(|name| before.get(*name) != after.get(*name));
+    Ok(Some(replaced.cloned().collect()))
+}
+
 /// The change that brings a record back from `delta.after` to `delta.before`, given how it is now.
 /// A field that has its old value again is left, or with `changed_back_blocks` is in the way.
+///
+/// It only compares what is there. A record that looks as the change left it can have later changes on it
+/// that cancel each other out, and [`Store::is_stood_on`] finds those.
 fn back<T: Record + Serialize + DeserializeOwned>(
     delta: Delta<T>,
     now: Option<T>,
@@ -225,14 +264,24 @@ impl Working<'_> {
         }
     }
 
-    /// What takes a whole change back, or the rows that stand in the way: then nothing is.
-    fn back_all(&mut self, rows: Vec<Change>) -> Result<Result<Vec<Change>, Blocked>> {
+    /// What takes a whole change back, or the rows that stand in the way: then nothing is. A row that
+    /// `is_stood_on` is in the way, however its record looks.
+    fn back_all(
+        &mut self,
+        rows: Vec<Change>,
+        is_stood_on: impl Fn(&Change) -> Result<bool>,
+    ) -> Result<Result<Vec<Change>, Blocked>> {
         let before = (self.budget.clone(), self.transactions.clone());
         let mut changes = Vec::new();
         let mut blocked = Vec::new();
+        let mut by_money = false;
         for row in rows.into_iter().rev() {
             let key = (row.entity(), row.id());
-            match self.back_one(row.clone()) {
+            let back = match is_stood_on(&row)? {
+                true => Err(Conflict::Replaced),
+                false => self.back_one(row.clone()),
+            };
+            match back {
                 Ok(None) => {}
                 Err(Conflict::Fault(error)) => return Err(error),
                 Err(Conflict::Replaced) => {
@@ -258,7 +307,8 @@ impl Working<'_> {
         {
             // Closed since, or the money that is too much came or went since.
             let was_closed = before.0.account(account).is_some_and(|one| one.closed);
-            blocked = if unfit == Unfit::Closed && was_closed {
+            by_money = unfit != Unfit::Closed || !was_closed;
+            blocked = if !by_money {
                 vec![(Entity::Account, account)]
             } else {
                 // One that was moved to another account since is no longer in it.
@@ -275,12 +325,15 @@ impl Working<'_> {
             return Ok(Ok(changes));
         }
         (self.budget, self.transactions) = before;
-        Ok(Err(blocked))
+        Ok(Err(Blocked {
+            records: blocked,
+            by_money,
+        }))
     }
 
     /// The transactions that name a record: those of a query on the file, and those that were
     /// brought back to it and are not in the file yet.
-    fn naming(&self, entity: Entity, id: Id, query: &str) -> Result<Blocked> {
+    fn naming(&self, entity: Entity, id: Id, query: &str) -> Result<Records> {
         let mut statement = self.store.connection.prepare_cached(query)?;
         let mut ids: Vec<Id> = statement
             .query_map([id], |row| row.get(0))?
@@ -298,7 +351,7 @@ impl Working<'_> {
     }
 
     /// The records a row names that are not there any more, so that it cannot come back.
-    fn missing(&self, row: &Change) -> Blocked {
+    fn missing(&self, row: &Change) -> Records {
         let budget = &self.budget;
         let mut named = match row {
             Change::Category(delta) => sides(delta).map(|one| (Entity::Group, one.group)).collect(),
@@ -329,7 +382,7 @@ impl Working<'_> {
     }
 
     /// The records that name this one, so that it cannot go.
-    fn users(&self, entity: Entity, id: Id) -> Result<Blocked> {
+    fn users(&self, entity: Entity, id: Id) -> Result<Records> {
         let mut users = Vec::new();
         match entity {
             Entity::Account => {
@@ -424,7 +477,12 @@ impl Store {
     /// The changes made since that stand in the way of undoing this one, newest first.
     pub fn dependents(&self, change: Id) -> Result<Vec<ChangeHead>> {
         match self.plan_undo(change, How::Alone, usize::MAX) {
-            Ok(_) | Err(StoreError::AlreadyUndone(_) | StoreError::InTheWay(_)) => Ok(Vec::new()),
+            Ok(_)
+            | Err(
+                StoreError::AlreadyUndone(_)
+                | StoreError::InTheWay { .. }
+                | StoreError::LostBalance { .. },
+            ) => Ok(Vec::new()),
             Err(StoreError::Depends(later)) => Ok(later),
             Err(error) => Err(error),
         }
@@ -459,6 +517,8 @@ impl Store {
             return Err(StoreError::AlreadyUndone(Box::new(head)));
         }
         if let How::Balance(date) = how {
+            let did = log::rows(&self.connection, self.did_at(&head)?)?;
+            self.needs_no_lost(&did, || NeededBy::Undo)?;
             let changes = self.balance(&mut Working::new(self), &head, date)?;
             return Ok(vec![Step {
                 change,
@@ -470,6 +530,7 @@ impl Store {
         loop {
             let mut taken = Taken {
                 working: Working::new(self),
+                named: change,
                 seen: BTreeSet::from([change]),
                 steps: Vec::new(),
                 stuck: None,
@@ -487,7 +548,7 @@ impl Store {
                 (Ok(()), _) => return Ok(taken.steps),
                 // It gives back what names a record that went before it: a loan that was paid from
                 // another category for a while, and both go. So it goes before.
-                (Err(StoreError::InTheWay(_)), Some(stuck))
+                (Err(StoreError::InTheWay { .. }), Some(stuck))
                     if stuck != change && !first.contains(&stuck) =>
                 {
                     first.insert(0, stuck);
@@ -504,14 +565,26 @@ impl Store {
             return Err(StoreError::TooMany);
         }
         let undo = (ApplicationKind::Undo, self.did_at(head)?);
+        let did = log::rows(&self.connection, undo.1)?;
+        // Before anything is asked: no choice helps.
+        self.needs_no_lost(&did, || match head.id == taken.named {
+            true => NeededBy::Undo,
+            false => NeededBy::UndoOfLater(Box::new(head.clone())),
+        })?;
         // One that was balanced left its records: the balance is lifted, then they go.
         let lift = (!head.applied).then_some((ApplicationKind::Redo, head.version));
         for (kind, version) in lift.into_iter().chain([undo]) {
-            let mut changed_back_blocks = kind == ApplicationKind::Undo;
+            let rows = match kind {
+                ApplicationKind::Undo => did.clone(),
+                _ => log::rows(&self.connection, version)?,
+            };
             loop {
-                taken.working.changed_back_blocks = changed_back_blocks;
-                let rows = log::rows(&self.connection, version)?;
-                let blocked = match taken.working.back_all(rows)? {
+                let seen = &taken.seen;
+                let stands = |one: &ChangeHead| {
+                    Ok(!seen.contains(&one.id) && (one.applied || self.is_balanced(one)?))
+                };
+                let is_stood_on = |row: &Change| self.is_stood_on(row, head.id, version, stands);
+                let blocked = match taken.working.back_all(rows.clone(), is_stood_on)? {
                     Ok(changes) => {
                         taken.steps.push(Step {
                             change: head.id,
@@ -522,29 +595,21 @@ impl Store {
                     }
                     Err(blocked) => blocked,
                 };
-                let seen = &taken.seen;
-                let stands = |one: &ChangeHead| {
-                    Ok(!seen.contains(&one.id) && (one.applied || self.is_balanced(one)?))
-                };
-                let mut later = self.later(&blocked, head.id, version, stands)?;
-                if later.is_empty() && changed_back_blocks {
-                    // No change that stands gave the old value back, so there is nothing to ask.
-                    changed_back_blocks = false;
-                    continue;
-                }
-                if later.is_empty() {
+                let mut later = self.later(&blocked.records, head.id, version, stands)?;
+                // Nothing but a redo brings back what an undo took away, whatever goes before.
+                let lacks = later.is_empty() && self.lacks(&blocked)?;
+                if later.is_empty() && !lacks {
                     // What went already may have brought back an older record that leans on it: a
                     // transaction that was in another category while this one was put back.
-                    let brought_back = taken.brought_back(&blocked);
+                    let brought_back = taken.brought_back(&blocked.records);
                     later = self.later(&brought_back, head.id, 0, stands)?;
                 }
-                let Some(next) = later.first() else {
+                let Some(next) = self.done_last(&later)? else {
                     // Nothing leans on it: what it needs was undone since.
-                    let undone = self.later(&blocked, head.id, version, |one| {
-                        Ok(!seen.contains(&one.id) && self.reversed_since(one, version)?)
-                    })?;
-                    taken.stuck = Some(head.id);
-                    return Err(StoreError::InTheWay(undone));
+                    let mut undone = self.in_the_way(&blocked, head.id, version)?;
+                    undone.retain(|one| !seen.contains(&one.id));
+                    taken.stuck = (!lacks).then_some(head.id);
+                    return Err(self.refusal(undone, version)?);
                 };
                 if how != How::WithLater {
                     return Err(StoreError::Depends(later));
@@ -555,26 +620,252 @@ impl Store {
         Ok(())
     }
 
+    /// The one of these changes, newest first, that did what it does last. A balancing change, and taking it
+    /// out again, give a change a higher version and do not do it again.
+    fn done_last<'a>(&self, changes: &'a [ChangeHead]) -> Result<Option<&'a ChangeHead>> {
+        let mut last: Option<(u64, &ChangeHead)> = None;
+        for one in changes {
+            // None was done after its own version, so the ones that follow were done before this.
+            if last.is_some_and(|(version, _)| version >= one.version) {
+                break;
+            }
+            let version = self.did_at(one)?;
+            if last.is_none_or(|(other, _)| version > other) {
+                last = Some((version, one));
+            }
+        }
+        Ok(last.map(|(_, one)| one))
+    }
+
+    /// Whether a later change that stands replaced a field that this row of a change replaced too. The record
+    /// does not say: another change may have given the field back since, and both still stand. Amounts assigned
+    /// go back by their difference, so nothing stands on them. What made the record does not stand on what was
+    /// done to it, also when it was put back after that.
+    fn is_stood_on(
+        &self,
+        row: &Change,
+        change: Id,
+        version: u64,
+        stands: impl Fn(&ChangeHead) -> Result<bool>,
+    ) -> Result<bool> {
+        let (entity, id) = (row.entity(), row.id());
+        if entity == Entity::Assignment {
+            return Ok(false);
+        }
+        let later = self.later(&[(entity, id)], change, version, stands)?;
+        if later.is_empty() {
+            return Ok(false);
+        }
+        let own = replaced(row)?;
+        let made = self.made(entity, id)?;
+        for one in later {
+            if made == Some(one.id) {
+                continue;
+            }
+            let Some(did) = log::row(&self.connection, self.did_at(&one)?, entity, id)? else {
+                continue;
+            };
+            let shares = match (&own, replaced(&did)?) {
+                (Some(own), Some(other)) => !own.is_disjoint(&other),
+                _ => true,
+            };
+            if shares {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn did_at(&self, head: &ChangeHead) -> Result<u64> {
         let versions = log::versions(&self.connection, head.id)?;
         Ok(did_at(&self.connection, versions, head.applied)?.unwrap_or(head.version))
     }
 
+    /// Whether a record that is in the way is not in the budget, before anything is taken back, and only a redo
+    /// brings it back.
+    fn lacks(&self, blocked: &Blocked) -> Result<bool> {
+        if blocked.by_money {
+            return Ok(false);
+        }
+        for &(entity, id) in &blocked.records {
+            let is_there = match entity {
+                Entity::Account => self.budget.account(id).is_some(),
+                Entity::Group => self.budget.group(id).is_some(),
+                Entity::Category => self.budget.category(id).is_some(),
+                Entity::Loan => self.budget.loan(id).is_some(),
+                Entity::Transaction => records::transaction(&self.connection, id)?.is_some(),
+                _ => true,
+            };
+            if !is_there && !self.comes_back(entity, id)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a record that is not in the budget comes back with an undo: a change that stands took it away. The
+    /// same undo may have brought it back already, be about to, or have taken it away again, and then another
+    /// order can help.
+    fn comes_back(&self, entity: Entity, id: Id) -> Result<bool> {
+        let Some((change, version, _)) = log::last_touch(&self.connection, entity, id)? else {
+            return Ok(false);
+        };
+        let head = log::head(&self.connection, change)?;
+        // A redo that took a balance out again does not count: an undo does not bring that one back.
+        Ok(head.applied && self.did_at(&head)? == version)
+    }
+
     /// Whether a change that is undone was undone by a balancing change.
     fn is_balanced(&self, head: &ChangeHead) -> Result<bool> {
-        match log::versions(&self.connection, head.id)?.as_slice() {
-            &[.., done, undone] if !head.applied => balances(&self.connection, undone, done),
-            _ => Ok(false),
+        let stands = self.stands(head.id, u64::MAX)?;
+        Ok(matches!(stands, Stands::Balanced(_)))
+    }
+
+    /// How a change stood at a version.
+    fn stands(&self, change: Id, version: u64) -> Result<Stands> {
+        if log::stood_at(&self.connection, change, version)? {
+            return Ok(Stands::Applied);
+        }
+        let mut versions = log::versions(&self.connection, change)?;
+        versions.retain(|one| *one <= version);
+        match versions.as_slice() {
+            &[.., done, undone] if balances(&self.connection, undone, done)? => {
+                Ok(Stands::Balanced(undone))
+            }
+            _ => Ok(Stands::Undone),
         }
     }
 
-    /// Whether a change was made or undone since a version, all told: one that was made and undone
-    /// since is not in the way of anything.
-    fn reversed_since(&self, head: &ChangeHead, version: u64) -> Result<bool> {
-        Ok(log::stood_at(&self.connection, head.id, version)? != head.applied)
+    /// The changes other than `change` that left these records another way than they were at a version, newest
+    /// first. One that was made and undone since is not in the way of anything.
+    fn in_the_way(&self, blocked: &Blocked, change: Id, version: u64) -> Result<Vec<ChangeHead>> {
+        let mut touched: BTreeMap<Id, Records> = BTreeMap::new();
+        for &(entity, id) in &blocked.records {
+            for one in self.touching(entity, id, version)? {
+                touched.entry(one).or_default().push((entity, id));
+            }
+        }
+        touched.remove(&change);
+        let mut in_the_way = Vec::new();
+        for (one, records) in touched {
+            if self.differs_since(one, &records, blocked.by_money, version)? {
+                in_the_way.push(one);
+            }
+        }
+        log::newest_first(&self.connection, in_the_way)
     }
 
-    /// The changes other than `change` that touched these records after a version, newest first.
+    /// Whether what a change did to any of these records is there now and was not at a version, or the other
+    /// way round. A balancing change leaves the records and takes the money back, so it depends on which of the
+    /// two is in the way.
+    fn differs_since(
+        &self,
+        change: Id,
+        records: &[(Entity, Id)],
+        by_money: bool,
+        version: u64,
+    ) -> Result<bool> {
+        let then = self.stands(change, version)?;
+        let now = self.stands(change, u64::MAX)?;
+        let money_moved = (then == Stands::Applied) != (now == Stands::Applied);
+        if by_money {
+            return Ok(money_moved);
+        }
+        for &(entity, id) in records {
+            let differs = match (entity, self.balance_with(entity, id)?) {
+                (_, Some((of, made))) if of == change => {
+                    (then == Stands::Balanced(made)) != (now == Stands::Balanced(made))
+                }
+                // Its amount goes back with a balancing change too.
+                (Entity::Assignment, _) => money_moved,
+                _ => (then == Stands::Undone) != (now == Stands::Undone),
+            };
+            if differs {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The change that a transaction took the money back of, and the version that it was made at, when it came
+    /// with a balancing change.
+    fn balance_with(&self, entity: Entity, id: Id) -> Result<Option<(Id, u64)>> {
+        if entity != Entity::Transaction {
+            return Ok(None);
+        }
+        let first = log::first_touch(&self.connection, entity, id)?;
+        // Nothing else that an undo brings back is new.
+        Ok(first.and_then(|(change, version, kind)| {
+            (kind == ApplicationKind::Undo).then_some((change, version))
+        }))
+    }
+
+    /// The change whose balancing change went for good, when this transaction came with it and is not in the
+    /// budget. Another balancing change of the same change has other transactions, so nothing brings it back.
+    fn lost_with(&self, transaction: Id) -> Result<Option<Id>> {
+        let Some((of, made)) = self.balance_with(Entity::Transaction, transaction)? else {
+            return Ok(None);
+        };
+        // It can also be away with its account, and that can be undone.
+        Ok((self.stands(of, u64::MAX)? != Stands::Balanced(made)).then_some(of))
+    }
+
+    /// Refuses when what takes these rows back needs a balancing transaction that is gone.
+    fn needs_no_lost(&self, rows: &[Change], needed_by: impl FnOnce() -> NeededBy) -> Result<()> {
+        for row in rows {
+            let Change::Transaction(Delta { after: Some(_), .. }) = row else {
+                continue;
+            };
+            if records::transaction(&self.connection, row.id())?.is_some() {
+                continue;
+            }
+            if let Some(of) = self.lost_with(row.id())? {
+                return Err(StoreError::LostBalance {
+                    of: Box::new(log::head(&self.connection, of)?),
+                    needed_by: needed_by(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses for what was done since a version.
+    fn refusal(&self, since: Vec<ChangeHead>, version: u64) -> Result<StoreError> {
+        let was_balanced = match since.first() {
+            Some(first) if first.applied => {
+                matches!(self.stands(first.id, version)?, Stands::Balanced(_))
+            }
+            _ => false,
+        };
+        Ok(StoreError::InTheWay {
+            since,
+            was_balanced,
+        })
+    }
+
+    /// The changes that touched a record after a version. Of a balancing transaction that is gone, only the change
+    /// that it was for: what others did to it is gone too, and holds nothing.
+    fn touching(&self, entity: Entity, id: Id, version: u64) -> Result<Vec<Id>> {
+        let mut changes = log::touching(&self.connection, entity, id, version)?;
+        if entity == Entity::Transaction
+            && !changes.is_empty()
+            && records::transaction(&self.connection, id)?.is_none()
+            && let Some(of) = self.lost_with(id)?
+        {
+            changes.retain(|one| *one == of);
+        }
+        Ok(changes)
+    }
+
+    /// The change that touched a record first, which made it.
+    fn made(&self, entity: Entity, id: Id) -> Result<Option<Id>> {
+        let first = log::first_touch(&self.connection, entity, id)?;
+        Ok(first.map(|(change, ..)| change))
+    }
+
+    /// The changes other than `change` that touched these records after a version, newest first. Every other
+    /// one is later than the change that made a record. Up to 0.4.2 an undo of that one left the others, and
+    /// after its redo their versions are lower.
     fn later(
         &self,
         records: &[(Entity, Id)],
@@ -584,7 +875,9 @@ impl Store {
     ) -> Result<Vec<ChangeHead>> {
         let mut touching = Vec::new();
         for &(entity, id) in records {
-            touching.extend(log::touching(&self.connection, entity, id, version)?);
+            let made_it = self.made(entity, id)? == Some(change);
+            let version = if made_it { 0 } else { version };
+            touching.extend(self.touching(entity, id, version)?);
         }
         let mut later = Vec::new();
         for one in log::newest_first(&self.connection, touching)? {
@@ -601,10 +894,19 @@ impl Store {
             return Err(StoreError::NotUndone(Box::new(head)));
         }
         let rows = log::rows(&self.connection, head.version)?;
-        for changed_back_blocks in [true, false] {
+        self.needs_no_lost(&rows, || NeededBy::Redo)?;
+        if self.is_balanced(&head)? {
+            // This redo only takes the balance out. Then an undo takes back what the change did, and a write that
+            // cannot be undone is not made.
+            self.needs_no_lost(&log::rows(&self.connection, self.did_at(&head)?)?, || {
+                NeededBy::RedoOfBalanced
+            })?;
+        }
+        let mut changed_back_blocks = true;
+        loop {
             let mut working = Working::new(self);
             working.changed_back_blocks = changed_back_blocks;
-            let blocked = match working.back_all(rows.clone())? {
+            let blocked = match working.back_all(rows.clone(), |_| Ok(false))? {
                 Ok(changes) => {
                     return Ok(vec![Step {
                         change,
@@ -614,13 +916,13 @@ impl Store {
                 }
                 Err(blocked) => blocked,
             };
-            let since = |one: &ChangeHead| self.reversed_since(one, head.version);
-            let in_the_way = self.later(&blocked, change, head.version, since)?;
-            if !in_the_way.is_empty() || !changed_back_blocks {
-                return Err(StoreError::InTheWay(in_the_way));
+            let in_the_way = self.in_the_way(&blocked, change, head.version)?;
+            if in_the_way.is_empty() && changed_back_blocks {
+                changed_back_blocks = false;
+                continue;
             }
+            return Err(self.refusal(in_the_way, head.version)?);
         }
-        Err(StoreError::InTheWay(Vec::new()))
     }
 
     /// The transactions that take back the money a change moved, while the records it made stay.
@@ -797,7 +1099,7 @@ fn sides<T>(delta: &Delta<T>) -> impl Iterator<Item = &T> {
 }
 
 /// The records a transaction names.
-fn names(transaction: &Transaction) -> Blocked {
+fn names(transaction: &Transaction) -> Records {
     let transfer = transaction.transfer.map(|other| other.account);
     let accounts = [Some(transaction.account), transfer].into_iter().flatten();
     let categories = transaction

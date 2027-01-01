@@ -1,6 +1,3 @@
-:root {
-  --transaction-band: clamp(224px, 22.7cqi, 236px) minmax(0, 1fr) clamp(142px, 18.86cqi, 196px);
-}
 .transactions {
   --transaction-columns: 64px minmax(0, 1fr) 236px 136px 92px;
 }
@@ -16,7 +13,7 @@
   }
 }
 .transaction-day {
-  font-size: 15px;
+  font-size: var(--size-small);
   color: var(--slate);
   font-variant-numeric: tabular-nums;
 }
@@ -29,7 +26,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 15.5px;
+  font-size: var(--size-small);
 }
 .transaction-name,
 .transaction-category > span,
@@ -49,6 +46,11 @@
   color: var(--needs);
   font-weight: 500;
 }
+button.transaction-category > span {
+  text-decoration: underline;
+  text-decoration-color: var(--off);
+  text-underline-offset: 3px;
+}
 button.transaction-category:hover {
   color: var(--ink);
 }
@@ -67,20 +69,22 @@ button.transaction-category:hover .icon {
 }
 .transaction-parts .transaction-category {
   grid-column: 3;
-  font-size: 15px;
+  font-size: var(--size-small);
 }
 .transaction-part {
+  font-family: var(--cond);
   grid-column: -2;
-  font-size: 15px;
+  font-size: var(--size-text);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 .transaction-account,
 .transaction-balance {
-  font-size: 15px;
+  font-size: var(--size-small);
   color: var(--slate);
 }
 .transaction-balance {
+  font-family: var(--cond);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -100,11 +104,12 @@ button.transaction-category:hover .icon {
 .transaction-choose[aria-checked="true"] + .row {
   margin: 0 -10px;
   padding: 0 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--side);
 }
-.transaction-choose[aria-checked="true"] + .row > .row-button:focus-visible {
+.transaction-choose[aria-checked="true"] + .row.opens:not(.selected) > .row-button {
   inset: 0;
+  background: none;
 }
 .transaction-choose i {
   display: grid;
@@ -112,7 +117,7 @@ button.transaction-category:hover .icon {
   width: 14px;
   height: 14px;
   border: 1px solid color-mix(in srgb, var(--ink) 34%, transparent);
-  border-radius: 3px;
+  border-radius: var(--radius-bar);
   color: var(--bg);
 }
 .transaction-choose[aria-checked="true"] i {
@@ -127,7 +132,7 @@ button.transaction-category:hover .icon {
 .older {
   display: inline-block;
   margin-top: 12px;
-  font-size: 15px;
+  font-size: var(--size-text);
   color: var(--slate);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -136,7 +141,7 @@ button.transaction-category:hover .icon {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 16px;
+  font-size: var(--size-text);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -145,28 +150,8 @@ button.transaction-category:hover .icon {
   height: 22px;
   color: var(--slate);
 }
-.transaction-form {
-  display: grid;
-  grid-template-columns: 1.25fr 1.25fr 1fr;
-  gap: 8px 12px;
-}
-/* The title takes what the others leave of its line. */
-.transaction-form > :first-child {
-  grid-column: span 2;
-}
-.transaction-form.of-transfer > :first-child {
-  grid-column: 1 / -1;
-}
-@container page (max-width: 1000px) {
-  .band:has(.transaction-form) {
-    column-gap: 20px;
-  }
-  .transaction-form {
-    grid-template-columns: 1fr 1fr;
-  }
-}
 .transaction-told {
-  font-size: 14.5px;
+  font-size: var(--size-small);
 }
 .transaction-told[role="alert"] {
   color: var(--needs);
@@ -174,33 +159,52 @@ button.transaction-category:hover .icon {
 .transaction-told[role="status"] {
   color: var(--slate);
 }
-.split {
-  max-height: 142px;
-  overflow-y: auto;
-  scrollbar-width: thin;
+.split-heads {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+  font-size: var(--size-caption);
+  color: var(--slate);
+}
+/* As wide as the amounts, and the cross that takes a line away. */
+.split-heads > :last-child {
+  width: 112px;
+}
+.split:has(.icon-button) .split-heads > :last-child {
+  width: 142px;
 }
 .split ul {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
-  margin-bottom: 4px;
 }
 .split li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
+  /* What is under the lines comes into view with the last one. */
+  scroll-margin-bottom: 84px;
 }
 .split .field.select {
-  flex: 0 1 230px;
+  flex: 1;
 }
 .split .field.amount {
-  width: 110px;
+  width: 112px;
+  min-width: 0;
+}
+.split .icon-button {
+  width: 22px;
+  height: var(--control);
+  color: var(--slate);
 }
 .split-memo {
+  flex-basis: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14.5px;
+  font-size: var(--size-small);
   color: var(--slate);
 }
 @container page (max-width: 700px) {
@@ -209,13 +213,5 @@ button.transaction-category:hover .icon {
   }
   .transactions.of-account {
     --transaction-columns: 58px minmax(0, 1fr) 150px 76px 76px;
-  }
-}
-@container page (max-width: 840px) {
-  .band:has(.transaction-form) > :nth-child(3) {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 9px 14px;
   }
 }

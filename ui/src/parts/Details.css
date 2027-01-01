@@ -1,0 +1,93 @@
+.facts {
+  display: flex;
+  gap: 20px;
+  font-size: var(--size-text);
+  color: var(--slate);
+  white-space: nowrap;
+}
+.facts span {
+  display: inline-flex;
+  gap: 4px;
+}
+.facts b {
+  font-family: var(--cond);
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.lead,
+.hint {
+  font-size: var(--size-small);
+  color: var(--slate);
+}
+.hint b {
+  color: var(--ink);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.lead.need {
+  color: var(--needs);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+/* What deletes has a line of its own, under a line. */
+.actions.apart-from {
+  width: 100%;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+/* Behind the last button, so that none of them moves when it goes. */
+.actions > .button-why {
+  order: 1;
+}
+.lines-title {
+  font-size: var(--size-caption);
+  font-weight: 500;
+  color: var(--slate);
+}
+.lines-title span {
+  font-family: var(--text);
+  font-weight: 400;
+  margin-left: 6px;
+}
+.lines li,
+.lines a {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+}
+.lines a {
+  transition: background-color var(--motion-press);
+}
+.lines a:hover {
+  background: var(--hover);
+}
+.lines a:focus-visible {
+  outline-offset: -2px;
+}
+.lines li {
+  height: 27px;
+  border-top: 1px solid var(--line);
+  font-size: var(--size-small);
+  white-space: nowrap;
+}
+.lines span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--slate);
+  font-size: var(--size-caption);
+}
+.lines b {
+  font-family: var(--cond);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}

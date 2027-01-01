@@ -1,8 +1,8 @@
 import { type FormEvent, useState } from "react";
 import { spendingAt } from "../../frame/addresses";
 import { useKeys } from "../../frame/keys";
-import { Actions, Hint, Lead } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Actions, Hint, Lead } from "../../parts/Details";
 import { EmptyState } from "../../parts/EmptyState";
 import { AmountField } from "../../parts/Fields";
 import { GroupHeading } from "../../parts/GroupHeading";
@@ -160,7 +160,6 @@ function PaymentForm({ view, usual, onClose }: PaymentFormProps) {
       </div>
     );
   }
-  const taken = category ? `, taken from ${category.name}` : ". It will need a category";
   const isExtra = paid_this_month && loan.kind === "interest";
   return (
     <form className="loan-pay" aria-label="Record a payment" onSubmit={record}>
@@ -184,22 +183,23 @@ function PaymentForm({ view, usual, onClose }: PaymentFormProps) {
           onChange={(id) => setChosen(Number(id))}
         />
       </Actions>
-      <Hint>
-        {isLent ? "The money goes to Ready to assign." : `A transfer${taken}.`}
-        {isExtra && " This month’s payment is already recorded, so this one is extra."}
-      </Hint>
+      {!isLent && !category && <Hint>It will need a category.</Hint>}
+      {isExtra && <Hint>This month’s payment is already recorded, so this one is extra.</Hint>}
       {notes.length > 1 ? (
         <Says problem={{ message: notes[0] ?? "" }} />
       ) : (
         <Says text={notes[0]} problem={preview.problem} />
       )}
       <Actions>
-        <Button look="dark" type="submit" disabled={!preview.result}>
+        <Button
+          look="main"
+          type="submit"
+          disabled={!preview.result}
+          why={amount.trim() === "" ? "Type an amount" : undefined}
+        >
           Record
         </Button>
-        <Button look="quiet" onClick={onClose}>
-          Cancel
-        </Button>
+        <Button onClick={onClose}>Cancel</Button>
       </Actions>
     </form>
   );

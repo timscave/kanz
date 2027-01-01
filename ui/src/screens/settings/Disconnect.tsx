@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Actions, Band, BandTitle, Hint, Lead } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Hint, Lead } from "../../parts/Details";
+import { Modal } from "../../parts/Modal";
 import { Says } from "../../parts/Says";
 import { type Problem, type SyncView, useMainServer } from "../../store";
 import { changesIn } from "./MainServer";
@@ -43,30 +44,28 @@ export function Disconnect({ sync, onClose }: DisconnectProps) {
   const told = problem?.code === "needs_choice" && queued > 0 ? undefined : problem;
 
   return (
-    <Band label="Disconnect" onClose={onClose}>
-      <div className="about-server">
-        <BandTitle title="Disconnect" />
-        <Hint>This computer keeps the whole budget and goes on by itself.</Hint>
-      </div>
-      <div>
-        {queued > 0 && <Lead need>{queuedOnes(queued)}</Lead>}
-        {told && <Says problem={told} />}
-        <Actions>
-          <Button look="dark" aria-disabled={waits} onClick={disconnect}>
+    <Modal
+      title="Disconnect"
+      onClose={onClose}
+      foot={
+        <>
+          <Button onClick={onClose}>{waits ? "Close" : "Cancel"}</Button>
+          <Button look="main" aria-disabled={waits} onClick={disconnect}>
             {queued > 0 ? "Disconnect all the same" : "Disconnect"}
           </Button>
-          <Button look="quiet" onClick={onClose}>
-            Cancel
-          </Button>
-        </Actions>
-      </div>
-      <div>
+        </>
+      }
+    >
+      <Hint>This computer keeps the whole budget and goes on by itself.</Hint>
+      {queued > 0 && <Lead need>{queuedOnes(queued)}</Lead>}
+      <section>
         <h3 className="lines-title">After that</h3>
         <Hint>
           What is changed here from then on is not on the main server. You can connect again with a
           new file. What only this computer has then comes up under Conflicts.
         </Hint>
-      </div>
-    </Band>
+      </section>
+      {told && <Says problem={told} />}
+    </Modal>
   );
 }

@@ -1,6 +1,5 @@
 import { type ReactNode, useState } from "react";
 import { Page, PageHeader } from "../../frame/Page";
-import { Actions, Band, BandTitle, Facts, Hint, Lead, Lines } from "../../parts/Band";
 import { Bar, Filters } from "../../parts/Bar";
 import { Button } from "../../parts/Button";
 import { Segmented } from "../../parts/Fields";
@@ -9,7 +8,7 @@ import { List } from "../../parts/List";
 import { Row, RowFigure, RowName } from "../../parts/Row";
 import { Strip } from "../../parts/Strip";
 import { GoalTrack, Track, TrackWords } from "../../parts/Track";
-import { categories, groups, type MockCategory, stripParts, totals, transactions } from "../sample";
+import { categories, groups, type MockCategory, stripParts, totals } from "../sample";
 import "./scenes.css";
 
 type Show = "all" | "overspent" | "underfunded" | "available";
@@ -48,7 +47,16 @@ function CategoryTrack({ category }: { readonly category: MockCategory }) {
 
 const tone = (milli: number) => (milli < 0 ? "bad" : milli === 0 ? "zero" : undefined);
 
-interface BudgetSceneProps {
+export interface OpenCategory {
+  readonly category: MockCategory;
+  /** The arrows opened it, and go on in the list. */
+  readonly beside: boolean;
+  readonly onClose: () => void;
+}
+
+export interface BudgetSceneProps {
+  /** Draws the category that is open, as a `Drawer`. */
+  readonly drawer?: (open: OpenCategory) => ReactNode;
   /** The category that is open at the start. */
   readonly open?: string;
   readonly folded?: readonly string[];
@@ -57,13 +65,19 @@ interface BudgetSceneProps {
   readonly over?: ReactNode;
 }
 
-/** The Budget mocks, made of the parts. */
-export function BudgetScene({ open, folded = [], split = 8, over }: BudgetSceneProps) {
+/** Budget, made of the parts. */
+export function BudgetScene({ open, folded = [], split = 8, ...props }: BudgetSceneProps) {
+  const { drawer, over } = props;
   const [show, setShow] = useState<Show>("all");
   const [look, setLook] = useState<"bars" | "figures">("bars");
   const [selected, setSelected] = useState(open);
+  const [beside, setBeside] = useState(false);
   const [closed, setClosed] = useState(folded);
   const category = categories.find(({ name }) => name === selected);
+  const openIt = (name: string, whileWalking: boolean) => {
+    setSelected(name);
+    setBeside(whileWalking);
+  };
 
   const column = (part: typeof groups) => (
     <div>
@@ -89,9 +103,10 @@ export function BudgetScene({ open, folded = [], split = 8, over }: BudgetSceneP
               rows.map((one) => (
                 <Row
                   key={one.name}
+                  id={one.name}
                   colour={one.colour}
                   selected={one.name === selected}
-                  onOpen={() => setSelected(one.name)}
+                  onOpen={() => openIt(one.name, false)}
                 >
                   <RowName>{one.name}</RowName>
                   <CategoryTrack category={one} />
@@ -106,15 +121,7 @@ export function BudgetScene({ open, folded = [], split = 8, over }: BudgetSceneP
 
   return (
     <Page
-      band={
-        category && (
-          <CategoryBand
-            key={category.name}
-            category={category}
-            onClose={() => setSelected(undefined)}
-          />
-        )
-      }
+      drawer={category && drawer?.({ category, beside, onClose: () => setSelected(undefined) })}
     >
       <PageHeader
         title="December 2026"
@@ -140,72 +147,22 @@ export function BudgetScene({ open, folded = [], split = 8, over }: BudgetSceneP
               value={look}
               onChange={setLook}
             />
-            <Button>{"Fund targets, 1\u202f041.00"}</Button>
+            <Button figure={"1\u202f041.00"}>Fund targets</Button>
             <Button>Cover overspending</Button>
           </>
         }
       >
         <Filters label="Show" options={FILTERS} value={show} onChange={setShow} />
       </Bar>
-      <List label="Categories" className="two-columns">
+      <List
+        label="Categories"
+        className="two-columns"
+        onWalk={category && ((name) => openIt(name, true))}
+      >
         {column(groups.slice(0, split))}
         {column(groups.slice(split))}
       </List>
       {over}
     </Page>
-  );
-}
-
-const COVER = ["Emergency fund", "Vacation", "Car insurance"];
-
-function CategoryBand({
-  category,
-  onClose,
-}: {
-  readonly category: MockCategory;
-  readonly onClose: () => void;
-}) {
-  const { name, group, assigned, activity, available } = category;
-  const lines = transactions.filter((one) => one.category?.name === name);
-  return (
-    <Band label={name} columns="292px minmax(0, 1fr) 256px" onClose={onClose}>
-      <div>
-        <BandTitle title={name} words={group} figure={available.text} bad={available.milli < 0} />
-        <Facts
-          facts={[
-            ["Assigned", assigned.text],
-            ["Activity", activity.text],
-          ]}
-        />
-        <Hint>Target: 600.00 every month</Hint>
-        <Actions>
-          <Button>Assign</Button>
-          <Button>Move money</Button>
-          <Button look="quiet">Pin to Home</Button>
-        </Actions>
-      </div>
-      <div>
-        <Lead>Cover 120.00 from</Lead>
-        <Actions>
-          {COVER.map((from) => (
-            <Button key={from} figure={categories.find((one) => one.name === from)?.available.text}>
-              {from}
-            </Button>
-          ))}
-          <Button>Another category</Button>
-        </Actions>
-        <Hint>Left as it is, it comes out of January’s Ready to assign.</Hint>
-      </div>
-      <Lines
-        title="This month"
-        words={`${lines.length} transactions`}
-        lines={lines.map((one) => ({
-          id: one.id,
-          name: one.title,
-          words: `${one.day} Dec · ${one.account}`,
-          figure: one.amount.text,
-        }))}
-      />
-    </Band>
   );
 }

@@ -63,7 +63,7 @@ test("a payment is recorded from the loan, and undone", async () => {
   // This month's payment is there already, so no amount is offered.
   expect((field("Amount") as HTMLInputElement).value).toBe("");
   const form = within(screen.getByRole("form", { name: "Record a payment" }));
-  expect(form.getByText(/^A transfer, taken from Car loan payment\. This month’s/)).toBeTruthy();
+  expect(form.getByText(/^This month’s payment is already recorded/)).toBeTruthy();
   await user.type(field("Amount"), "500");
   await waitFor(() =>
     expect(form.getByRole("status").textContent).toMatch(/^Car loan payment has 0\.00\./),
@@ -121,20 +121,20 @@ test("the terms are changed, with what they do to the plan before they are saved
   await openApp("/accounts/75");
   await title("Car loan");
   await user.click(button("Change: Payment"));
-  const band = within(screen.getByRole("region", { name: "The terms of Car loan" }));
+  const modal = within(screen.getByRole("dialog", { name: "The terms of Car loan" }));
   expect(document.activeElement).toBe(field("Payment each month"));
   expect(button("Save changes").hasAttribute("disabled")).toBe(true);
   await user.clear(field("Payment each month"));
   await user.type(field("Payment each month"), "1950");
-  expect(band.getByRole("status").textContent).toBe("Paid off Mar 2029, 11 months sooner.");
+  expect(modal.getByRole("status").textContent).toBe("Paid off Mar 2029, 11 months sooner.");
   await user.clear(field("Day of the month"));
   await user.type(field("Day of the month"), "40");
-  expect(band.getByRole("status").textContent).toBe("The payment day is between 1 and 31.");
+  expect(modal.getByRole("status").textContent).toBe("The payment day is between 1 and 31.");
   await user.clear(field("Day of the month"));
   await user.type(field("Day of the month"), "12");
   await user.type(field("Owed to"), "The bank");
   await user.click(button("Save changes"));
-  expect(screen.queryByRole("region", { name: "The terms of Car loan" })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: "The terms of Car loan" })).toBeNull();
   expect(document.activeElement).toBe(button("Change: Payment"));
   expect(page()).toContain("On the 12th, from Car loan payment");
   expect(page()).toContain("The bank");
@@ -166,8 +166,8 @@ test("a loan without interest has a month to finish by, and another payment can 
   expect(document.activeElement).toBe(month);
   await user.clear(month);
   await user.type(month, "dec 2027{Enter}");
-  const band = within(screen.getByRole("region", { name: "The target of Family loan" }));
-  expect(band.getByRole("status").textContent).toMatch(/ a month instead of /);
+  const modal = within(screen.getByRole("dialog", { name: "The target of Family loan" }));
+  expect(modal.getByRole("status").textContent).toMatch(/ a month instead of /);
   await user.click(button("Save changes"));
   expect(page()).toContain("to finish by Dec 2027");
   await user.keyboard(undo);
@@ -181,9 +181,10 @@ test("money that was lent comes back as a payment, and the loan is closed and re
   expect(figures()).toBe(n("3 000.00 still owed to you0.00 paid back of 3 000.00"));
   expect(screen.queryByRole("button", { name: "Close the loan" })).toBeNull();
   await user.click(button("Record a payment"));
-  expect(screen.getByRole("form").textContent).toContain("The money goes to Ready to assign.");
+  expect(screen.getByRole("form").querySelector(".hint")).toBeNull();
   await user.type(field("Amount"), "3000{Enter}");
   await user.click(await screen.findByRole("button", { name: "Close the loan" }));
+  expect(screen.queryByText(/^It keeps its payments/)).toBeTruthy();
   await user.click(await screen.findByRole("button", { name: "Reopen the loan" }));
   await user.click(await screen.findByRole("button", { name: "Close the loan" }));
   await screen.findByRole("button", { name: "Reopen the loan" });

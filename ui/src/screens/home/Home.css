@@ -26,10 +26,9 @@
   outline: 0;
 }
 .home-kind {
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-family: var(--cond);
+  font-size: var(--size-caption);
+  font-weight: 500;
   color: var(--slate);
 }
 .home-title {
@@ -37,7 +36,7 @@
   align-items: baseline;
   gap: 16px;
   margin-top: 4px;
-  font-size: 28px;
+  font-size: var(--size-figure);
   font-weight: 700;
   line-height: 1.1;
 }
@@ -50,25 +49,19 @@
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.home-title .bad {
-  color: var(--red);
-}
-.home-title .need {
-  color: var(--needs);
-}
 .home-fact {
   display: flex;
   align-items: center;
   gap: 12px;
   margin-top: 12px;
-  font-size: 16px;
+  font-size: var(--size-text);
   color: var(--slate);
 }
 .home-bar {
   position: relative;
   flex: 0 1 260px;
   height: 12px;
-  border-radius: 2px;
+  border-radius: var(--radius-bar);
   overflow: hidden;
 }
 .home-bar u {
@@ -97,45 +90,40 @@
   font-weight: 500;
 }
 .home-pane .group-action a {
-  font-size: 15px;
+  font-size: var(--size-text);
   font-weight: 500;
 }
-.home-pane .group-action a:hover {
+.home .group-action a {
+  text-decoration: underline;
+  text-decoration-color: var(--off);
+  text-underline-offset: 3px;
+}
+.home .group-action a:hover {
   color: var(--ink);
 }
 .home-changes .group-heading {
   margin-top: 8px;
 }
-.home-line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 31px;
-  border-top: 1px solid var(--line);
-  font-size: 14.5px;
-  color: var(--slate);
-  white-space: nowrap;
-}
-.home-line a {
+.home-change {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 16px;
-  color: var(--ink);
+  font-size: var(--size-text);
 }
-.home-line a:hover {
-  text-decoration: underline;
-  text-decoration-color: var(--off);
-  text-underline-offset: 3px;
-}
-.home-line .undone {
+.home-change.undone {
   color: var(--slate);
 }
-.home-line i {
+.home-change i {
+  margin-left: 10px;
+  font-size: var(--size-small);
   font-style: normal;
 }
-.home-line span {
-  margin-left: auto;
+.home-when {
+  font-size: var(--size-small);
   font-variant-numeric: tabular-nums;
+  color: var(--slate);
+}
+.home-changes .word-button {
+  color: var(--slate);
 }
 .home-pane .conflict-about {
   display: grid;
@@ -143,11 +131,8 @@
   margin-top: 4px;
 }
 .home-pane .conflict-about h2 {
-  font-size: 28px;
+  font-size: var(--size-figure);
   line-height: 1.1;
-}
-.home-pane .conflict-about p {
-  font-size: 16px;
 }
 @container page (max-width: 700px) {
   .home {

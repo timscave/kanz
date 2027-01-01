@@ -9,9 +9,7 @@ import { useRead } from "./hooks";
 import type { Store, StoreNotice } from "./Store";
 
 type Opens = Readonly<Record<string, ComponentType<OverProps>>>;
-const OVER = { search: Search } satisfies Opens;
-/** In the band of the screen that is shown. */
-const IN_BAND = { transaction: AddTransaction, account: AddAccount } satisfies Opens;
+const OVER = { search: Search, transaction: AddTransaction, account: AddAccount } satisfies Opens;
 
 /** The button of a notice in place of Undo, when it is about keeping theirs. */
 const AFTER_ALL = { name: "Keep mine after all", waits: "Keeping mine" };
@@ -31,7 +29,7 @@ export function useFrameData(): FrameData {
   const notice = useFromStore((from) => from.notice());
   const settling = useFromStore((from) => from.settling());
   const view = useFromStore((from) => from.sync());
-  const [over, setOver] = useState<keyof typeof OVER | keyof typeof IN_BAND>();
+  const [over, setOver] = useState<keyof typeof OVER>();
 
   const handlers = useMemo(
     () => ({
@@ -63,7 +61,6 @@ export function useFrameData(): FrameData {
   return useMemo(() => {
     const close = () => setOver(undefined);
     const Over = over && (OVER as Opens)[over];
-    const InBand = over && (IN_BAND as Opens)[over];
     return {
       ...handlers,
       accounts: open,
@@ -80,7 +77,6 @@ export function useFrameData(): FrameData {
         ...(notice.settles === "theirs" && notice.undo && { button: AFTER_ALL, waits: !!settling }),
       },
       over: Over && <Over onClose={close} />,
-      band: InBand && <InBand onClose={close} />,
     };
   }, [store, handlers, open, toDo, sync, conflicts, undid, redo, settling, notice, over]);
 }

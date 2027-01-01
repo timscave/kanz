@@ -1,8 +1,9 @@
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { accountAt, spendingAt } from "../../frame/addresses";
-import { Actions, Hint, Lead } from "../../parts/Band";
-import { classes } from "../../parts/classes";
+import { LinkButton } from "../../parts/Button";
+import { Chip } from "../../parts/Chip";
+import { Actions, Hint, Lead } from "../../parts/Details";
 import { GroupHeading } from "../../parts/GroupHeading";
 import { Row, RowFigure, RowName, RowWords } from "../../parts/Row";
 import { Select } from "../../parts/Select";
@@ -15,8 +16,8 @@ import {
   useRead,
   useWrite,
 } from "../../store";
-import { ReconcileForm, ReconcileWords, useReconcile } from "../account/Reconcile";
-import { Cover, Fund, useMonthLines } from "../budget/CategoryBand";
+import { Differs, ReconcileForm, useReconcile } from "../account/Reconcile";
+import { Cover, Fund, useMonthLines } from "../budget/CategoryDrawer";
 import { MoveForm } from "../budget/forms";
 import { unsigned } from "../transaction/fields";
 import { useCategoryOptions } from "../transaction/useOptions";
@@ -61,7 +62,7 @@ function About({ kind, name, figure, tone, children }: AboutProps) {
       <p className="home-kind">{kind}</p>
       <h2 className="home-title">
         <span>{name}</span>
-        <b className={classes(tone)}>{figure.text}</b>
+        <b>{tone ? <Chip tone={tone}>{figure.text}</Chip> : figure.text}</b>
       </h2>
       <div className="home-fact">{children}</div>
     </>
@@ -176,9 +177,7 @@ function Sort({ one, settle }: { readonly one: TransactionView; readonly settle:
       </About>
       <div className="home-do">
         <div>
-          <Lead>
-            {isSplit ? "It is split, and a part of it has no category." : "Put it in a category"}
-          </Lead>
+          {isSplit && <Lead>It is split, and a part of it has no category.</Lead>}
           <Actions>
             {!isSplit && (
               <Select
@@ -193,9 +192,9 @@ function Sort({ one, settle }: { readonly one: TransactionView; readonly settle:
                 }
               />
             )}
-            <Link className="button plain" to={spendingAt({ open: id })}>
+            <LinkButton icon="receipt" to={spendingAt({ open: id })}>
               Open it in Spending
-            </Link>
+            </LinkButton>
           </Actions>
         </div>
       </div>
@@ -216,15 +215,17 @@ function ToReconcile({ account, settle }: ToReconcileProps) {
         {account.reconciled_text}
       </About>
       <div className="home-do">
-        <div role={check.differs ? "alert" : undefined}>
-          {check.differs && <Lead need>It differs by {unsigned(check.differs.by.text)}</Lead>}
-          <ReconcileWords check={check} />
-        </div>
+        {check.differs && (
+          <div role="alert">
+            <Lead need>It differs by {unsigned(check.differs.by.text)}</Lead>
+            <Differs account={account} real={check.differs.real} />
+          </div>
+        )}
         <ReconcileForm check={check} />
         <Actions>
-          <Link className="button plain" to={accountAt(account.id)}>
+          <LinkButton icon="arrow" to={accountAt(account.id)}>
             Open the account
-          </Link>
+          </LinkButton>
         </Actions>
       </div>
     </>

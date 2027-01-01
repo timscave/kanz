@@ -1,0 +1,59 @@
+/* What a drawer, a modal and a popover share. Each is as wide as itself for what is in it, as the page is for
+   the page: see docs/design/DESIGN.md. */
+.panel-title {
+  min-width: 0;
+  font-size: var(--size-panel);
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.panel-body {
+  --gap: 14px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+  align-content: start;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+/* A part of it: a few things that belong together. */
+.panel-body > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+.panel-body .facts {
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.panel-body .lines {
+  margin-top: 6px;
+}
+/* What a form would say has no room until it says it. In a popover it has, as its buttons are right under it. */
+:is(.modal, .drawer) .panel-body > .says:empty {
+  min-height: 0;
+  margin-top: calc(-1 * var(--gap));
+}
+.panel-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* On the other side, so that no button moves when it goes. */
+.panel-foot > .button-why {
+  flex: 1;
+  order: -1;
+}
+/* It moves a little and is there. Nothing is left of the motion when it ends: a `transform` that stays would
+   take the list of a field in it to another place. */
+@keyframes panel-opens {
+  from {
+    opacity: 0;
+    transform: var(--comes-from, none);
+  }
+}

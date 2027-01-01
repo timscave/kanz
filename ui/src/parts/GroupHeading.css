@@ -3,19 +3,22 @@
   align-items: center;
   gap: 9px;
   padding: 15px 0 6px;
-  font-size: 15px;
+  font-size: var(--size-text);
   color: var(--slate);
   white-space: nowrap;
+}
+.group-heading:where(:has(.button)) {
+  padding-bottom: 10px;
 }
 .group-heading h2,
 .group-heading h2 button {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 15px;
+  font-size: var(--size-row);
   font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  /* As high as the words beside it, so a heading keeps its height. */
+  line-height: 18.75px;
   color: var(--ink);
 }
 .group-heading h2,
@@ -34,6 +37,9 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
+.group-figure {
+  font-family: var(--cond);
+}
 .group-figure,
 .group-action {
   margin-left: auto;
@@ -42,7 +48,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-block: -3px;
+  /* A button in it does not make the heading higher. */
+  margin-block: -7px;
 }
 /* A folded group reads like a row, with the bar of the group. */
 .group-heading.folded {
@@ -51,12 +58,9 @@
   gap: 10px;
   height: 39px;
   padding: 0 0 7px;
-  align-items: end;
+  /* The line is at the bottom, and all that is on it has the same middle. */
+  align-content: end;
   border-bottom: 1px solid var(--line);
-}
-.group-track {
-  align-self: center;
-  margin-bottom: -2px;
 }
 .folded .group-figure {
   min-width: var(--row-figure);
@@ -70,7 +74,6 @@
 .group-heading.figures.folded {
   height: auto;
   padding: 15px 0 6px;
-  align-items: center;
 }
 .figures .group-figure {
   min-width: 0;
@@ -86,8 +89,8 @@
   gap: 9px;
 }
 .column-head {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--size-caption);
+  font-weight: 500;
 }
 .column-head.end {
   text-align: right;

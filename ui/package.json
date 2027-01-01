@@ -1,14 +1,13 @@
 {
   "name": "kanz-ui",
   "private": true,
-  "version": "0.4.2",
+  "version": "0.5.0",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "dev:mock": "vite --mode mock",
     "build": "tsc --noEmit && vite build",
-    "compare": "node scripts/compare.mjs",
     "lint": "biome check . && node scripts/check-colours.mjs && node scripts/types.mjs --check",
     "format": "biome check --write .",
     "types": "node scripts/types.mjs",
@@ -16,6 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
     "@fontsource/barlow-semi-condensed": "^5.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

@@ -1,5 +1,5 @@
 import { type ComponentProps, type ReactNode, useLayoutEffect, useRef } from "react";
-import { RouterProvider } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { FrameContext } from "./frame/FrameData";
 import { Notice } from "./parts/Notice";
 import { FirstRun } from "./screens/first-run/FirstRun";

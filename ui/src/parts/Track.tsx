@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Chip } from "./Chip";
 import { type Amount, hue } from "./types";
 import "./Track.css";
 
@@ -76,5 +77,9 @@ export function TrackWords({
   readonly need?: boolean;
   readonly children: ReactNode;
 }) {
-  return <span className={need ? "track-words need" : "track-words"}>{children}</span>;
+  return (
+    <span className={need ? "track-words need" : "track-words"}>
+      {need ? <Chip tone="need">{children}</Chip> : children}
+    </span>
+  );
 }

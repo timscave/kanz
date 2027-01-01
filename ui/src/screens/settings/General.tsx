@@ -53,16 +53,7 @@ export function General() {
   const isCopy = sync?.role === "copy";
 
   return (
-    <Section
-      id="general"
-      band={
-        open === "connect" ? (
-          <Connect folder={status?.backups.folder} onClose={onClose} />
-        ) : (
-          open === "disconnect" && <Disconnect sync={sync} onClose={onClose} />
-        )
-      }
-    >
+    <Section id="general">
       <div className="settings">
         <GroupHeading name="Formats" />
         <ul>
@@ -75,7 +66,7 @@ export function General() {
         <MainServer sync={sync} status={status} open={open !== null} onOpen={onOpen} />
         <GroupHeading name="Your data" />
         <ul>
-          <Setting name="Export" words="Everything, in one file">
+          <Setting name="Export">
             <a className="button plain" href="/v1/admin/export?format=json" download>
               JSON
             </a>
@@ -105,6 +96,8 @@ export function General() {
         </ul>
         <Updates />
       </div>
+      {open === "connect" && <Connect folder={status?.backups.folder} onClose={onClose} />}
+      {open === "disconnect" && <Disconnect sync={sync} onClose={onClose} />}
     </Section>
   );
 }

@@ -15,7 +15,7 @@ test("a build for use has no gallery and no sample, and asks nothing of the netw
   });
   const names = output.map((file) => file.fileName).join("\n");
   expect(names).not.toMatch(/gallery|mock/i);
-  expect(output.filter((file) => file.fileName.endsWith(".woff2"))).toHaveLength(4);
+  expect(output.filter((file) => file.fileName.endsWith(".woff2"))).toHaveLength(7);
   // A file of its own compiles while it loads, and the policy of the page allows no `data:`.
   expect(output.filter((file) => file.fileName.endsWith(".wasm"))).toHaveLength(1);
 

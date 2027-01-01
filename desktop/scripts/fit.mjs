@@ -2,7 +2,9 @@
  * What does not fit in a window: runs in the page. widths.mjs asks it on every screen.
  *
  * Nothing scrolls sideways, whatever can be used can be brought into view whole and is not covered,
- * and no amount is cut off, shortened or under another text.
+ * and no amount is cut off, shortened or under another text. A drawer and a popover may lie over the page:
+ * what is under them is there again once they are closed. The words on a line of Goals stay in its calendar
+ * and leave the share to be read. The day of a change stays in its column.
  */
 export function fit() {
   const USABLE = "a[href], button, input, select, textarea, [role=button], [role=combobox]";
@@ -20,6 +22,7 @@ export function fit() {
     const words = (text || element.textContent || element.placeholder || "").trim();
     return `${element.tagName.toLowerCase()}.${element.getAttribute("class") ?? ""} "${words.replace(/\s+/g, " ").slice(0, 50)}"`;
   };
+  const layerOf = (element) => element.closest(".drawer, .popover");
   const scrolls = (style) => /auto|scroll/.test(style.overflowX);
   const cuts = (style) => style.overflowX !== "visible";
 
@@ -69,7 +72,7 @@ export function fit() {
   const shown = texts.filter(({ element, box }) => outside(element, box) <= NEAR);
   for (const one of amounts) {
     for (const other of shown) {
-      if (other.node === one.node) continue;
+      if (other.node === one.node || layerOf(other.element) !== layerOf(one.element)) continue;
       const across =
         Math.min(one.box.right, other.box.right) - Math.max(one.box.left, other.box.left);
       const down =
@@ -100,6 +103,22 @@ export function fit() {
         wrong.add(`a bar is over "${text}": ${nameOf(bar)}`);
       }
     }
+  }
+
+  for (const chip of within.querySelectorAll(".goal-line .chip")) {
+    const line = chip.closest(".goal-line").getBoundingClientRect();
+    const share = chip.closest(".goal-line").querySelector("i").getBoundingClientRect();
+    const { left, right } = chip.getBoundingClientRect();
+    if (left < line.left - NEAR || right > line.right + NEAR) {
+      wrong.add(`out of the calendar: ${nameOf(chip)}`);
+    }
+    if (left < share.right - NEAR && right > share.left)
+      wrong.add(`over the share: ${nameOf(chip)}`);
+  }
+
+  for (const { element, box, text } of texts.filter((one) => one.element.matches(".change-day"))) {
+    const out = box.right - element.getBoundingClientRect().right;
+    if (out > NEAR) wrong.add(`out of its column by ${Math.round(out)}: "${text}"`);
   }
 
   const places = [...document.querySelectorAll("*")]

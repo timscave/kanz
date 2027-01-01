@@ -1,6 +1,10 @@
 //! The operations as every door calls them: what they refuse, what they answer, and that nothing
 //! they do is a dead end.
 
+use std::fs;
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
 use jiff::tz::TimeZone;
 use kanz_commands::{Caller, Clock, Commands, Door, Limit, Limits, Who, sample};
 use kanz_core::{Date, Money};
@@ -60,6 +64,17 @@ impl Budget {
             budget.setup(category);
         }
         budget
+    }
+
+    /// Kanz stops, and starts again on the same day.
+    fn starts_again(self) -> Self {
+        let Self { commands, _folder } = self;
+        let (path, today) = (commands.path().to_owned(), commands.clock().now().today);
+        drop(commands);
+        let clock = Clock::fixed(TimeZone::UTC, 0);
+        clock.set(today, 9, 0);
+        let commands = Commands::open(&path, clock, Limits::default()).unwrap();
+        Self { commands, _folder }
     }
 
     /// Changes the setup, and answers with the number of the change.
@@ -1211,6 +1226,51 @@ fn a_change_undone_by_a_balance_does_not_hold_what_it_used() {
 }
 
 #[test]
+fn an_undo_of_several_leaves_a_transaction_that_was_balanced_once() {
+    let budget = Budget::small();
+    let books = budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let made = budget.done("add_transaction", lunch());
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": made["record"], "category": "Books"}),
+    );
+    let made = change(&made);
+    budget.done("undo", json!({"change": made, "choice": "balance"}));
+    budget.done("redo", json!({ "change": made }));
+    budget.done("undo", json!({"change": books, "choice": "undo_later"}));
+    assert_eq!(budget.balance("Current"), "9 920.00");
+}
+
+#[test]
+fn an_undo_of_several_leaves_a_balancing_change_that_is_not_in_the_way() {
+    let budget = Budget::small();
+    let books = budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let made = budget.done("add_transaction", lunch());
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": made["record"], "category": "Books"}),
+    );
+    // The balancing change is in Food, where the lunch was first.
+    budget.done(
+        "undo",
+        json!({"change": change(&made), "choice": "balance"}),
+    );
+    budget.done("undo", json!({"change": books, "choice": "undo_later"}));
+    for title in ["Bakery", "Balancing change"] {
+        let found = budget.done("find_transactions", json!({ "text": title }));
+        assert_eq!(
+            found["transactions"].as_array().unwrap().len(),
+            1,
+            "{title}"
+        );
+    }
+}
+
+#[test]
 fn a_category_that_was_merged_goes_with_what_was_in_it() {
     let budget = Budget::small();
     let books = budget.setup(json!({
@@ -1277,6 +1337,176 @@ fn a_category_that_was_put_back_goes_with_what_comes_back_to_it() {
     assert!(!setup.to_string().contains("Books"));
 }
 
+/// An earlier step of the same undo puts the category back, so what comes back to it is looked for then too.
+#[test]
+fn an_undo_of_several_takes_what_comes_back_to_a_deleted_category() {
+    let budget = Budget::small();
+    let books = budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let mut novel = lunch();
+    novel["category"] = json!("Books");
+    let novel = budget.done("add_transaction", novel)["record"].clone();
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": novel, "category": "Food"}),
+    );
+    budget.undo(books);
+    budget.done("redo", json!({ "change": books }));
+    budget.setup(json!({"action": "delete", "what": "category", "target": "Books"}));
+
+    let all = budget.done("list_changes", json!({"limit": 100}));
+    let mut all = all["changes"].as_array().unwrap().iter();
+    let daily = all
+        .find(|one| one["did"] == "Added the group Daily")
+        .unwrap();
+    budget.done(
+        "undo",
+        json!({"change": daily["id"], "choice": "undo_later"}),
+    );
+    assert_eq!(budget.balance("Current"), "10 000.00");
+}
+
+/// The category that the transaction goes back to is not there yet when it is its turn, and an earlier step has
+/// taken away the one it was in.
+#[test]
+fn an_undo_of_several_waits_for_a_deleted_category() {
+    let budget = Budget::small();
+    let group = budget.setup(json!({"action": "add", "what": "group", "name": "Free time"}));
+    for name in ["Books", "Films"] {
+        budget.setup(json!({
+            "action": "add", "what": "category", "name": name, "group": "Free time"
+        }));
+    }
+    let mut novel = lunch();
+    novel["category"] = json!("Films");
+    let novel = budget.done("add_transaction", novel)["record"].clone();
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": novel, "category": "Books"}),
+    );
+    budget.done("assign", json!({"category": "Books", "amount": 20}));
+    let all = budget.done("find_transactions", json!({}));
+    let mut all = all["transactions"].as_array().unwrap().iter();
+    let opening = &all.find(|one| one["kind"] == "opening").unwrap()["id"];
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": opening, "category": "Books"}),
+    );
+    budget.setup(json!({
+        "action": "delete", "what": "category", "target": "Books", "into": "Films"
+    }));
+    budget.done("undo", json!({"change": group, "choice": "undo_later"}));
+    assert_eq!(budget.balance("Current"), "10 000.00");
+}
+
+/// The loan is paid from a category that the same undo brings back and takes away again.
+#[test]
+fn an_undo_of_several_finds_a_deleted_category_that_it_took_away_again() {
+    let budget = Budget::small();
+    let group = budget.setup(json!({"action": "add", "what": "group", "name": "Free time"}));
+    let add = |name: &str| {
+        budget.setup(json!({
+            "action": "add", "what": "category", "name": name, "group": "Free time"
+        }))
+    };
+    add("Books");
+    add("Films");
+    let trips = add("Trips");
+    budget.undo(trips);
+    budget.setup(json!({
+        "action": "add", "what": "account", "name": "Bike", "balance": 0,
+        "loan": {"payment": 100, "category": "Films"}
+    }));
+    budget.done("set_loan", json!({"loan": "Bike", "category": "Books"}));
+    budget.done("redo", json!({ "change": trips }));
+    budget.done("set_loan", json!({"loan": "Bike", "category": "Films"}));
+    budget.setup(json!({
+        "action": "delete", "what": "category", "target": "Films", "into": "Books"
+    }));
+    budget.done("undo", json!({"change": group, "choice": "undo_later"}));
+    let setup = budget.done("get_setup", json!({}));
+    assert_eq!(setup["accounts"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_deleted_group_goes_with_the_category_that_comes_back_to_it() {
+    let budget = Budget::small();
+    let free = budget.setup(json!({"action": "add", "what": "group", "name": "Free time"}));
+    let to = |group: &str| {
+        budget.setup(json!({
+            "action": "move", "what": "category", "target": "Fun", "group": group
+        }))
+    };
+    to("Free time");
+    let back = to("Daily");
+    budget.undo(free);
+    budget.done("redo", json!({ "change": free }));
+    budget.undo(back);
+    budget.setup(json!({
+        "action": "delete", "what": "group", "target": "Free time", "into": "Daily"
+    }));
+    budget.done("undo", json!({"change": free, "choice": "undo_later"}));
+    let setup = budget.done("get_setup", json!({}));
+    assert!(!setup.to_string().contains("Free time"));
+}
+
+#[test]
+fn a_deleted_loan_goes_with_the_goal_that_comes_back_to_it() {
+    let budget = Budget::small();
+    let bike = budget.setup(json!({
+        "action": "add", "what": "account", "name": "Bike", "balance": 0,
+        "loan": {"payment": 100}
+    }));
+    budget.done(
+        "set_goal",
+        json!({"category": "Debt", "kind": "payment", "loan": "Bike"}),
+    );
+    let other = budget.done(
+        "set_goal",
+        json!({"category": "Debt", "kind": "monthly", "amount": 50}),
+    );
+    budget.undo(bike);
+    budget.done("redo", json!({ "change": bike }));
+    budget.undo(change(&other));
+    budget.setup(json!({"action": "delete", "what": "account", "target": "Bike"}));
+    budget.done("undo", json!({"change": bike, "choice": "undo_later"}));
+    let setup = budget.done("get_setup", json!({}));
+    assert!(!setup.to_string().contains("Bike"));
+}
+
+#[test]
+fn a_deleted_account_goes_with_the_transaction_that_comes_back_to_it() {
+    let budget = Budget::small();
+    let group = budget.setup(json!({"action": "add", "what": "group", "name": "Free time"}));
+    for name in ["Books", "Films"] {
+        budget.setup(json!({
+            "action": "add", "what": "category", "name": name, "group": "Free time"
+        }));
+    }
+    let bike = budget.setup(json!({
+        "action": "add", "what": "account", "name": "Bike", "balance": 0,
+        "loan": {"payment": 100, "category": "Books"}
+    }));
+    let one = budget.done("add_transaction", lunch())["record"].clone();
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": one, "account": "Bike"}),
+    );
+    budget.done(
+        "edit_transaction",
+        json!({
+            "transaction": one, "account": "Current", "category": "Films"
+        }),
+    );
+    budget.undo(bike);
+    budget.done("redo", json!({ "change": bike }));
+    budget.setup(json!({"action": "delete", "what": "account", "target": "Bike"}));
+    budget.done("undo", json!({"change": group, "choice": "undo_later"}));
+    let setup = budget.done("get_setup", json!({}));
+    assert!(!setup.to_string().contains("Bike"));
+}
+
 #[test]
 fn what_was_changed_back_goes_with_the_change_before_it() {
     let budget = Budget::small();
@@ -1337,6 +1567,396 @@ fn what_was_done_again_is_in_the_way_of_a_redo() {
     budget.undo(second);
     budget.done("redo", json!({ "change": first }));
     assert_eq!(budget.balance("Current"), "10 000.00");
+}
+
+/// The changes that a refusal names.
+fn named(problem: &Problem) -> Vec<i64> {
+    problem.changes.iter().map(|one| one.change).collect()
+}
+
+/// A later change that has to go too can need what was undone since. That comes first, and not the change that
+/// made the transaction.
+#[test]
+fn an_undo_of_several_names_what_one_of_them_needs() {
+    let budget = Budget::small();
+    let books = budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let made = budget.done("add_transaction", lunch());
+    let edit = |field: &str, value: &str| {
+        let mut input = json!({ "transaction": made["record"] });
+        input[field] = json!(value);
+        change(&budget.done("edit_transaction", input))
+    };
+    let into = edit("category", "Books");
+    edit("category", "Fun");
+    edit("category", "Food");
+    budget.undo(books);
+
+    let all = json!({"change": into, "choice": "undo_later"});
+    let problem = budget.refused("undo", all.clone());
+    assert_eq!(problem.code, Code::Refused);
+    assert_eq!(named(&problem), [books]);
+    assert_eq!(
+        problem.next.unwrap(),
+        "Redo this one first: Added the category Books in Daily."
+    );
+    budget.done("redo", json!({ "change": books }));
+    budget.done("undo", all);
+    assert_eq!(budget.balance("Current"), "9 920.00");
+}
+
+/// A change that is undone with a balancing change leaves its records. Undone for good it takes them along, and
+/// then a redo that needs them says so.
+#[test]
+fn a_redo_names_what_was_balanced_and_then_undone_for_good() {
+    let budget = Budget::small();
+    let made = budget.done("add_transaction", lunch());
+    let edit = json!({"transaction": made["record"], "amount": 90});
+    let edited = change(&budget.done("edit_transaction", edit));
+    let made = change(&made);
+    budget.done("undo", json!({"change": made, "choice": "balance"}));
+    budget.undo(edited);
+    budget.done("redo", json!({ "change": made }));
+    budget.undo(made);
+
+    let problem = budget.refused("redo", json!({ "change": edited }));
+    assert_eq!(problem.code, Code::Refused);
+    assert_eq!(named(&problem), [made]);
+    assert!(problem.next.unwrap().starts_with("Redo this one first: "));
+    budget.done("redo", json!({ "change": made }));
+    budget.done("redo", json!({ "change": edited }));
+    assert_eq!(budget.balance("Current"), "9 910.00");
+}
+
+/// Nothing brings the transactions of a balancing change back: another one has others.
+#[test]
+fn a_redo_that_needs_a_balancing_transaction_that_is_gone_says_so() {
+    let budget = Budget::small();
+    let made = budget.done("add_transaction", lunch());
+    let edit = |field: &str, value: &str, transaction: &Value| {
+        let mut input = json!({ "transaction": transaction });
+        input[field] = json!(value);
+        change(&budget.done("edit_transaction", input))
+    };
+    let first = edit("amount", "90", &made["record"]);
+    edit("amount", "95", &made["record"]);
+    let balance = json!({"change": first, "choice": "balance"});
+    budget.done("undo", balance.clone());
+    let found = budget.done("find_transactions", json!({"text": "Balancing change"}));
+    let edited = edit("title", "Too much", &found["transactions"][0]["id"]);
+    // The edit is in the way of taking the balance out.
+    let problem = budget.refused("redo", json!({ "change": first }));
+    assert_eq!(named(&problem), [edited]);
+    budget.undo(edited);
+
+    budget.done("redo", json!({ "change": first }));
+    let is_gone = || {
+        let problem = budget.refused("redo", json!({ "change": edited }));
+        assert_eq!(problem.code, Code::Refused);
+        assert_eq!(named(&problem), [first]);
+        let did = &problem.changes[0].did;
+        assert_eq!(
+            said(&problem),
+            format!(
+                "The balancing transaction that it changed is gone. It was for this change: {did}. Make the \
+                 change again if you still need it."
+            )
+        );
+    };
+    is_gone();
+    budget.done("undo", json!({"change": first, "choice": "undo_later"}));
+    is_gone();
+    budget.done("redo", json!({ "change": first }));
+    budget.done("undo", balance);
+    is_gone();
+}
+
+/// The balancing transaction of a change that is undone with one.
+fn balancing(budget: &Budget, made: i64) -> i64 {
+    budget.done("undo", json!({"change": made, "choice": "balance"}));
+    let found = budget.done("find_transactions", json!({"text": "Balancing change"}));
+    found["transactions"][0]["id"].as_i64().unwrap()
+}
+
+/// An undo that needs the balancing transaction of `made`, which is gone: every choice is refused for that, and
+/// none is offered.
+fn cannot_be_undone(budget: &Budget, change: i64, made: i64) {
+    let detail = budget.done("get_change", json!({ "change": change }));
+    assert_eq!(detail["choices"], json!([]));
+    assert_eq!(detail["depends"], json!([]));
+    assert_eq!(detail["taking_back"], "It cannot go back as things are.");
+    for choice in [json!(null), json!("undo_later"), json!("balance")] {
+        let problem = budget.refused("undo", json!({"change": change, "choice": choice}));
+        assert_eq!(problem.code, Code::Refused);
+        assert_eq!(named(&problem), [made]);
+        let did = &problem.changes[0].did;
+        assert_eq!(
+            said(&problem),
+            format!(
+                "The balancing transaction that it changed is gone. It was for this change: {did}. It cannot be \
+                 undone any more. Make a new change if something has to be another way."
+            )
+        );
+    }
+}
+
+#[test]
+fn an_undo_that_needs_a_balancing_transaction_that_is_gone_says_so() {
+    let budget = Budget::small();
+    let made = change(&budget.done("add_transaction", lunch()));
+    let one = json!({ "transaction": balancing(&budget, made) });
+    let deleted = change(&budget.done("delete_transaction", one.clone()));
+    let restored = change(&budget.done("restore_transaction", one));
+    budget.done("redo", json!({ "change": made }));
+    cannot_be_undone(&budget, restored, made);
+    cannot_be_undone(&budget, deleted, made);
+    // No refusal sends to another change: with the lunch undone and put back it is the same.
+    for name in ["undo", "redo"] {
+        budget.done(name, json!({ "change": made }));
+        cannot_be_undone(&budget, restored, made);
+    }
+    // Another balancing change has another transaction.
+    balancing(&budget, made);
+    cannot_be_undone(&budget, restored, made);
+    budget.done("redo", json!({ "change": made }));
+    assert_eq!(budget.balance("Current"), "9 920.00");
+}
+
+/// All that an edit can do to a balancing transaction, and what gives the old value back.
+#[test]
+fn no_edit_of_a_balancing_transaction_that_is_gone_can_be_undone() {
+    let transfer = json!({"from": "Current", "to": "Cash", "amount": 80});
+    let split = json!([{"category": "Food", "amount": 50}, {"category": "Fun", "amount": 30}]);
+    let title = (
+        json!({"title": "Too much"}),
+        json!({"title": "Balancing change"}),
+    );
+    let amount = (json!({"amount": 70}), json!({"amount": 80}));
+    let date = (json!({"date": "2026-12-10"}), json!({"date": "2026-12-15"}));
+    let food = json!({"category": "Food"});
+    let edits = [
+        ("add_transaction", title.clone()),
+        ("add_transaction", amount.clone()),
+        ("add_transaction", date.clone()),
+        (
+            "add_transaction",
+            (json!({"category": "Fun"}), food.clone()),
+        ),
+        (
+            "add_transaction",
+            (json!({ "splits": split }), food.clone()),
+        ),
+        (
+            "add_transaction",
+            (
+                json!({"direction": "spent"}),
+                json!({"direction": "received"}),
+            ),
+        ),
+        (
+            "add_transaction",
+            (json!({"account": "Cash"}), json!({"account": "Current"})),
+        ),
+        ("transfer", title),
+        ("transfer", amount),
+        ("transfer", date),
+    ];
+    for (name, (there, back)) in edits {
+        // Both edits stand, or the one is undone.
+        for both in [true, false] {
+            let budget = Budget::small();
+            budget.setup(json!({
+                "action": "add", "what": "account", "kind": "cash", "name": "Cash"
+            }));
+            let input = if name == "transfer" {
+                transfer.clone()
+            } else {
+                lunch()
+            };
+            let made = change(&budget.done(name, input));
+            let one = balancing(&budget, made);
+            let edit = |fields: &Value| {
+                let mut input = fields.clone();
+                input["transaction"] = json!(one);
+                change(&budget.done("edit_transaction", input))
+            };
+            let first = edit(&there);
+            // It is not as the balancing change left it.
+            let problem = budget.refused("redo", json!({ "change": made }));
+            assert_eq!(named(&problem), [first], "{there}");
+            if both {
+                let second = edit(&back);
+                budget.done("redo", json!({ "change": made }));
+                cannot_be_undone(&budget, first, made);
+                cannot_be_undone(&budget, second, made);
+            } else {
+                budget.undo(first);
+                budget.done("redo", json!({ "change": made }));
+                let problem = budget.refused("redo", json!({ "change": first }));
+                assert_eq!(named(&problem), [made], "{there}");
+            }
+            assert_eq!(budget.balance("Current"), "9 920.00", "{there}");
+        }
+    }
+}
+
+/// The change to the balancing transaction has one of its own. That one stays: without it nothing could undo
+/// the change again.
+#[test]
+fn a_redo_keeps_a_balance_that_no_undo_could_give_again() {
+    let budget = Budget::small();
+    let made = change(&budget.done("add_transaction", lunch()));
+    let one = json!({ "transaction": balancing(&budget, made) });
+    let deleted = change(&budget.done("delete_transaction", one.clone()));
+    let own = json!({ "transaction": balancing(&budget, deleted) });
+    budget.done("restore_transaction", one);
+    budget.done("redo", json!({ "change": made }));
+
+    let problem = budget.refused("redo", json!({ "change": deleted }));
+    assert_eq!(named(&problem), [made]);
+    assert_eq!(
+        problem.next.unwrap(),
+        "Its own balancing transaction stays. Delete that one if you do not need it."
+    );
+    let deleted = change(&budget.done("delete_transaction", own));
+    assert_eq!(budget.balance("Current"), "9 920.00");
+    budget.undo(deleted);
+    assert_eq!(budget.balance("Current"), "10 000.00");
+}
+
+/// One change to a balancing transaction that is gone and to another one, which holds a category.
+#[test]
+fn an_undo_of_several_names_the_one_whose_balancing_transaction_is_gone() {
+    let budget = Budget::small();
+    let made = change(&budget.done("add_transaction", lunch()));
+    let bus = budget.done(
+        "add_transaction",
+        json!({"amount": 5, "account": "Current"}),
+    );
+    let one = balancing(&budget, made);
+    let books = budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let both = json!({"transactions": [one, bus["record"]], "category": "Books"});
+    let moved = change(&budget.done("set_category", both));
+    let back = json!({"transaction": one, "category": "Food"});
+    budget.done("edit_transaction", back);
+    budget.done("redo", json!({ "change": made }));
+
+    cannot_be_undone(&budget, moved, made);
+    let all = json!({"change": books, "choice": "undo_later"});
+    let problem = budget.refused("undo", all.clone());
+    assert_eq!(named(&problem), [moved, made]);
+    let [later, of] = [0, 1].map(|at: usize| &problem.changes[at].did);
+    assert_eq!(
+        said(&problem),
+        format!(
+            "This later change would have to go too: {later}. The balancing transaction that it changed is \
+             gone. It was for this change: {of}. So neither can be undone this way. Make a new change if \
+             something has to be another way."
+        )
+    );
+    // What it says helps: nothing is in the category then.
+    let out = json!({"transaction": bus["record"], "category": "Fun"});
+    budget.done("edit_transaction", out);
+    budget.setup(json!({"action": "delete", "what": "category", "target": "Books"}));
+}
+
+/// A change to a balancing transaction that is gone holds no money, so it is not in the way of what needs room
+/// on a loan.
+#[test]
+fn what_was_done_to_a_balancing_transaction_that_is_gone_holds_no_money() {
+    let budget = Budget::small();
+    budget.setup(json!({
+        "action": "add", "what": "account", "name": "Bike", "balance": 1000,
+        "loan": {"kind": "interest", "rate": 6, "payment": 400, "category": "Debt"}
+    }));
+    let more = json!({"amount": 200, "account": "Bike"});
+    let more = change(&budget.done("add_transaction", more));
+    let pay = |amount| {
+        let input = json!({"loan": "Bike", "amount": amount});
+        change(&budget.done("record_loan_payment", input))
+    };
+    let first = pay(500);
+    let second = pay(600);
+    let one = balancing(&budget, second);
+    for date in ["2026-12-10", "2026-12-15"] {
+        let edit = json!({"transaction": one, "date": date});
+        budget.done("edit_transaction", edit);
+    }
+    budget.done("redo", json!({ "change": second }));
+    assert_eq!(budget.owed("Bike"), "100.00");
+
+    let problem = budget.refused("undo", json!({ "change": more }));
+    assert_eq!(problem.code, Code::NeedsChoice);
+    assert_eq!(named(&problem), [second, first]);
+    budget.done("undo", json!({"change": more, "choice": "undo_later"}));
+    assert_eq!(budget.owed("Bike"), "500.00");
+}
+
+/// The payment may stay when its money is back, so its money is in the way and not the payment.
+#[test]
+fn a_redo_asks_for_the_balancing_change_that_was_there() {
+    let budget = Budget::small();
+    budget.setup(json!({
+        "action": "add", "what": "account", "name": "Bike", "balance": 1000,
+        "loan": {"kind": "interest", "rate": 6, "payment": 400, "category": "Debt"}
+    }));
+    let pay = |amount| {
+        let input = json!({"loan": "Bike", "amount": amount});
+        change(&budget.done("record_loan_payment", input))
+    };
+    let first = pay(600);
+    let paid = budget.done("find_transactions", json!({"account": "Bike"}));
+    let payment = paid["transactions"][0]["id"].clone();
+    let balance = json!({"change": first, "choice": "balance"});
+    budget.done("undo", balance.clone());
+    pay(300);
+    let edit = json!({"transaction": payment, "amount": 1000});
+    let edited = change(&budget.done("edit_transaction", edit));
+    budget.undo(edited);
+    budget.done("redo", json!({ "change": first }));
+
+    let problem = budget.refused("redo", json!({ "change": edited }));
+    assert_eq!(named(&problem), [first]);
+    let next = problem.next.unwrap();
+    let asks = "Undo this one first, with a balancing change: ";
+    assert!(next.starts_with(asks), "{next}");
+    budget.done("undo", balance);
+    budget.done("redo", json!({ "change": edited }));
+    assert_eq!(budget.owed("Bike"), "300.00");
+}
+
+/// A balancing change leaves the transaction in its category, so the category cannot go yet.
+#[test]
+fn a_redo_names_what_a_balancing_change_left_there() {
+    let budget = Budget::small();
+    budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let mut novel = lunch();
+    novel["category"] = json!("Books");
+    let added = change(&budget.done("add_transaction", novel));
+    budget.undo(added);
+    let deleted = budget.setup(json!({
+        "action": "delete", "what": "category", "target": "Books"
+    }));
+    budget.undo(deleted);
+    budget.done("redo", json!({ "change": added }));
+    budget.done("undo", json!({"change": added, "choice": "balance"}));
+
+    for way in ["Redo", "Undo"] {
+        let problem = budget.refused("redo", json!({ "change": deleted }));
+        assert_eq!(named(&problem), [added]);
+        let next = problem.next.unwrap();
+        assert!(
+            next.starts_with(&format!("{way} this one first: ")),
+            "{next}"
+        );
+        budget.done(&way.to_lowercase(), json!({ "change": added }));
+    }
+    budget.done("redo", json!({ "change": deleted }));
 }
 
 /// How many accounts Home asks to reconcile.
@@ -1447,6 +2067,32 @@ fn a_loan_that_lost_a_transaction_since_says_so() {
     assert!(problem.next.unwrap().starts_with("Undo this one first: "));
 }
 
+/// Nobody opened Kanz for two months. The interest is added as it would have been on the first of each.
+#[test]
+fn interest_of_several_months_is_added_month_by_month() {
+    let budget = Budget::small();
+    for name in ["Bike", "Car"] {
+        budget.setup(json!({
+            "action": "add", "what": "account", "name": name, "balance": 1000,
+            "loan": {"kind": "interest", "rate": 6}
+        }));
+    }
+    budget.go_to("2027-02-03");
+    let changes = budget.done("list_changes", json!({"limit": 4}));
+    let said: Vec<_> = (changes["changes"].as_array().unwrap().iter())
+        .map(did)
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "Interest of 5.03 added to Car",
+            "Interest of 5.03 added to Bike",
+            "Interest of 5.00 added to Car",
+            "Interest of 5.00 added to Bike",
+        ]
+    );
+}
+
 #[test]
 fn a_loan_has_interest_from_the_month_it_is_given_a_rate() {
     let budget = Budget::small();
@@ -1481,6 +2127,71 @@ fn interest_that_is_put_back_offers_no_undo() {
     assert_eq!(again["undo"], Value::Null);
 }
 
+/// A loan that is put back has not the interest of this month yet, so that an undo after it is exact. It gets that
+/// the next time Kanz looks: on the next day, or when it starts again. A file that somebody touched is no
+/// reason to look, and changes nothing about what is added.
+#[test]
+fn a_loan_that_is_put_back_gets_its_interest_once_at_the_next_look() {
+    for (starts, is_touched, day) in [
+        (false, false, "2027-01-02"),
+        (false, true, "2027-01-02"),
+        (true, false, "2027-01-01"),
+        (true, true, "2027-01-01"),
+    ] {
+        let mut budget = Budget::small();
+        let bike = budget.setup(json!({
+            "action": "add", "what": "account", "name": "Bike", "balance": 1000,
+            "loan": {"kind": "interest", "rate": 6}
+        }));
+        budget.go_to("2027-01-01");
+        assert_eq!(budget.owed("Bike"), "1 005.00");
+        budget.done("undo", json!({"change": bike, "choice": "undo_later"}));
+        budget.done("redo", json!({ "change": bike }));
+        // Nothing was added since, so this needs no choice.
+        budget.undo(bike);
+        budget.done("redo", json!({ "change": bike }));
+
+        if is_touched {
+            let path = budget.commands.path();
+            let file = fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(SystemTime::now()).unwrap();
+        }
+        assert_eq!(budget.owed("Bike"), "1 000.00", "not before the next look");
+        let before = budget.commands.budget().version;
+        if starts {
+            budget = budget.starts_again();
+            assert_eq!(
+                budget.commands.budget().version,
+                before,
+                "opening adds none"
+            );
+        }
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let hears = Arc::clone(&heard);
+        (budget.commands).follow(move |one| hears.lock().unwrap().push(one.version));
+        budget.go_to(day);
+
+        assert_eq!(budget.owed("Bike"), "1 005.00", "{starts}, {is_touched}");
+        assert_eq!(budget.commands.budget().version, before + 1);
+        assert_eq!(*heard.lock().unwrap(), [before + 1], "the page is told");
+        let last = &budget.done("list_changes", json!({}))["changes"][0];
+        assert_eq!(did(last), "Interest of 5.00 added to Bike");
+        assert_eq!(
+            (&last["automatic"], &last["can_undo"]),
+            (&json!(true), &json!(false))
+        );
+
+        // It is there, so nobody adds it again. It goes with the loan, and nothing else does.
+        let budget = budget.starts_again();
+        budget.go_to("2027-01-03");
+        assert_eq!(budget.commands.budget().version, before + 1, "not twice");
+        let problem = budget.refused("undo", json!({ "change": bike }));
+        assert_eq!(problem.code, Code::NeedsChoice);
+        budget.done("undo", json!({"change": bike, "choice": "undo_later"}));
+        assert_eq!(budget.commands.budget().loans().count(), 0);
+    }
+}
+
 #[test]
 fn money_lent_is_paid_when_some_comes_back() {
     let budget = Budget::small();
@@ -1501,4 +2212,222 @@ fn money_lent_is_paid_when_some_comes_back() {
         said(&problem),
         "That is more than you are owed. Enter 600.00 or less."
     );
+}
+
+#[test]
+fn an_undo_asks_about_a_balance_on_what_it_made() {
+    let budget = Budget::small();
+    let made = budget.done("add_transaction", lunch());
+    let edit = |amount: i64| {
+        let edit = json!({"transaction": made["record"], "amount": amount});
+        change(&budget.done("edit_transaction", edit))
+    };
+    let dearer = edit(90);
+    budget.done("undo", json!({"change": dearer, "choice": "balance"}));
+    edit(80);
+    let problem = budget.refused("undo", json!({ "change": change(&made) }));
+    assert_eq!(problem.code, Code::NeedsChoice);
+}
+
+/// The transactions with a word in their title.
+fn found(budget: &Budget, word: &str) -> Vec<Value> {
+    let found = budget.done("find_transactions", json!({ "text": word }));
+    found["transactions"].as_array().unwrap().clone()
+}
+
+/// What can be done then. A balancing change stays as it was made, whatever comes after it, so the account is
+/// equal again only when the later changes go too.
+#[test]
+fn what_an_undo_offers_leaves_no_balance_for_a_transaction_that_is_gone() {
+    for (choice, balance, lunches, balances) in [
+        ("undo_later", "10 000.00", 0, vec![]),
+        ("balance", "10 010.00", 1, vec!["80.00", "10.00"]),
+    ] {
+        let budget = Budget::small();
+        let made = budget.done("add_transaction", lunch());
+        let edit = |amount: i64| {
+            let edit = json!({"transaction": made["record"], "amount": amount});
+            change(&budget.done("edit_transaction", edit))
+        };
+        let dearer = edit(90);
+        budget.done("undo", json!({"change": dearer, "choice": "balance"}));
+        let back = edit(80);
+        assert_eq!(budget.balance("Current"), "9 930.00");
+
+        let made = change(&made);
+        assert_eq!(
+            named(&budget.refused("undo", json!({ "change": made }))),
+            [back, dearer]
+        );
+        let choices = budget.done("get_change", json!({ "change": made }))["choices"].clone();
+        let choices = choices.as_array().unwrap().iter();
+        assert!(choices.clone().any(|one| one["choice"] == choice));
+        assert_eq!(choices.count(), 2);
+
+        budget.done("undo", json!({"change": made, "choice": choice}));
+        assert_eq!(budget.balance("Current"), balance, "{choice}");
+        assert_eq!(found(&budget, "Bakery").len(), lunches, "{choice}");
+        let left = found(&budget, "Balancing change");
+        let left: Vec<_> = left.iter().map(|one| text(&one["amount"])).collect();
+        assert_eq!(left, balances, "{choice}");
+    }
+}
+
+/// Two later changes that cancel each other out still stand, whatever they changed.
+#[test]
+fn an_undo_names_later_changes_that_cancel_each_other_out() {
+    fn edits(budget: &Budget, made: &Value, two: [Value; 2]) -> [i64; 3] {
+        let [there, back] = two.map(|mut edit| {
+            edit["transaction"] = made["record"].clone();
+            change(&budget.done("edit_transaction", edit))
+        });
+        [change(made), there, back]
+    }
+    fn setup(budget: &Budget, what: &str, add: Value) -> [i64; 3] {
+        let rename = |from: &str, to: &str| {
+            budget.setup(json!({
+                "action": "rename", "what": what, "target": from, "name": to
+            }))
+        };
+        let made = budget.setup(add);
+        [made, rename("Books", "Films"), rename("Films", "Books")]
+    }
+    type Make = fn(&Budget) -> [i64; 3];
+    let all: [(&str, Make); 10] = [
+        ("an amount", |budget| {
+            let made = budget.done("add_transaction", lunch());
+            edits(
+                budget,
+                &made,
+                [json!({"amount": 90}), json!({"amount": 80})],
+            )
+        }),
+        ("an amount, and both are balanced", |budget| {
+            let made = budget.done("add_transaction", lunch());
+            let amounts = [json!({"amount": 90}), json!({"amount": 80})];
+            let [made, there, back] = edits(budget, &made, amounts);
+            for one in [there, back] {
+                budget.done("undo", json!({"change": one, "choice": "balance"}));
+            }
+            [made, there, back]
+        }),
+        ("an account", |budget| {
+            budget.setup(json!({
+                "action": "add", "what": "account", "kind": "cash", "name": "Cash"
+            }));
+            let made = budget.done("add_transaction", lunch());
+            let to = |account: &str| json!({ "account": account });
+            edits(budget, &made, [to("Cash"), to("Current")])
+        }),
+        ("a deletion", |budget| {
+            let made = budget.done("add_transaction", lunch());
+            let one = json!({"transaction": made["record"]});
+            let deleted = change(&budget.done("delete_transaction", one.clone()));
+            let restored = change(&budget.done("restore_transaction", one));
+            [change(&made), deleted, restored]
+        }),
+        ("a split", |budget| {
+            let split = |food: i64, fun: i64| {
+                json!({"amount": food + fun, "splits": [
+                    {"category": "Food", "amount": food}, {"category": "Fun", "amount": fun}
+                ]})
+            };
+            let mut market = split(50, 30);
+            market["account"] = json!("Current");
+            let made = budget.done("add_transaction", market);
+            edits(budget, &made, [split(50, 40), split(50, 30)])
+        }),
+        ("a transfer", |budget| {
+            budget.setup(json!({
+                "action": "add", "what": "account", "kind": "cash", "name": "Cash"
+            }));
+            let move_it = json!({"from": "Current", "to": "Cash", "amount": 80});
+            let made = budget.done("transfer", move_it);
+            edits(
+                budget,
+                &made,
+                [json!({"amount": 90}), json!({"amount": 80})],
+            )
+        }),
+        ("a category", |budget| {
+            let add = json!({
+                "action": "add", "what": "category", "name": "Books", "group": "Daily"
+            });
+            setup(budget, "category", add)
+        }),
+        ("an account of its own", |budget| {
+            let add = json!({
+                "action": "add", "what": "account", "kind": "cash", "name": "Books"
+            });
+            setup(budget, "account", add)
+        }),
+        ("a goal", |budget| {
+            [100, 200, 100].map(|amount| {
+                let goal = json!({"category": "Fun", "kind": "monthly", "amount": amount});
+                change(&budget.done("set_goal", goal))
+            })
+        }),
+        ("a goal that was removed", |budget| {
+            let goal = json!({"category": "Fun", "kind": "monthly", "amount": 100});
+            let remove = json!({"category": "Fun", "remove": true});
+            budget.done("set_goal", goal.clone());
+            [remove.clone(), goal, remove].map(|one| change(&budget.done("set_goal", one)))
+        }),
+    ];
+    for (what, make) in all {
+        let budget = Budget::small();
+        let [made, there, back] = make(&budget);
+        let problem = budget.refused("undo", json!({ "change": made }));
+        assert_eq!(problem.code, Code::NeedsChoice, "{what}");
+        assert_eq!(named(&problem), [back, there], "{what}");
+        budget.done("undo", json!({"change": made, "choice": "undo_later"}));
+        let all = budget.done("list_changes", json!({"limit": 3}));
+        let undone = all["changes"].as_array().unwrap().iter();
+        assert!(undone.clone().all(|one| one["undone"] == true), "{what}");
+        assert_eq!(budget.balance("Current"), "10 000.00", "{what}");
+    }
+}
+
+/// Undo is per field, so what was done to another field is no reason to ask.
+#[test]
+fn an_undo_asks_nothing_when_another_field_was_changed_there_and_back() {
+    let budget = Budget::small();
+    let made = budget.done("add_transaction", lunch());
+    let edit = |field: &str, value: Value| {
+        let mut input = json!({ "transaction": made["record"] });
+        input[field] = value;
+        change(&budget.done("edit_transaction", input))
+    };
+    let named = edit("title", json!("Lunch"));
+    edit("amount", json!(90));
+    edit("amount", json!(80));
+    budget.undo(named);
+    assert_eq!(found(&budget, "Bakery").len(), 1);
+}
+
+/// The balancing transaction goes with the edit it was for. What was done to it goes too.
+#[test]
+fn an_undo_of_several_takes_what_was_done_to_a_balancing_transaction() {
+    let budget = Budget::small();
+    let made = budget.done("add_transaction", lunch());
+    let edit = |field: &str, value: Value, transaction: &Value| {
+        let mut input = json!({ "transaction": transaction });
+        input[field] = value;
+        change(&budget.done("edit_transaction", input))
+    };
+    let dearer = edit("amount", json!(90), &made["record"]);
+    budget.done("undo", json!({"change": dearer, "choice": "balance"}));
+    let balancing = found(&budget, "Balancing change")[0]["id"].clone();
+    let there = edit("title", json!("Too much"), &balancing);
+    let back = edit("title", json!("Balancing change"), &balancing);
+
+    let all = json!({"change": change(&made), "choice": "undo_later"});
+    budget.done("undo", all);
+    assert_eq!(budget.balance("Current"), "10 000.00");
+    let all = budget.done("list_changes", json!({"limit": 10}));
+    let all = all["changes"].as_array().unwrap();
+    for one in [there, back] {
+        let one = all.iter().find(|other| other["id"] == one).unwrap();
+        assert_eq!(one["undone"], true, "{}", one["did"]);
+    }
 }

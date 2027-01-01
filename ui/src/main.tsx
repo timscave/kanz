@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { createHashRouter } from "react-router";
 import rules from "../wasm/kanz.wasm?url";
 import { App } from "./App";
+import { writeAddressAtRest } from "./frame/addressAtRest";
 import { EmptyState } from "./parts/EmptyState";
 import { routes } from "./routes";
 import { NoBudget } from "./screens/no-budget/NoBudget";
@@ -33,12 +34,14 @@ async function open(): Promise<Store> {
   });
 }
 
-// The font is in the bundle. With it there first, nothing moves after the first drawing.
-const weights = [400, 500, 600, 700].map((weight) =>
-  document.fonts.load(`${weight} 16px "Barlow Semi Condensed"`),
-);
-const [store] = await Promise.all([open(), ...weights]);
+// The fonts are in the bundle. With them there first, nothing moves after the first drawing.
+const faces = [
+  ...[400, 500, 600].map((weight) => `${weight} 16px "Barlow"`),
+  ...[400, 500, 600, 700].map((weight) => `${weight} 16px "Barlow Semi Condensed"`),
+].map((face) => document.fonts.load(face));
+const [store] = await Promise.all([open(), ...faces]);
 clearTimeout(waiting);
+writeAddressAtRest(window);
 root.render(
   <StrictMode>
     <App router={createHashRouter(routes)} store={store} />

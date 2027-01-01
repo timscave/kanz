@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useNavigate } from "react-router";
 import { accountAt } from "../../frame/addresses";
 import { Page, PageHeader } from "../../frame/Page";
@@ -9,7 +10,7 @@ import type { Goals as GoalsAnswer } from "../../store";
 import { useMonths, useRead, useWrite } from "../../store";
 import { NEW, type Show, useGoalsAddress } from "./address";
 import { Calendar } from "./Calendar";
-import { GoalBand } from "./GoalBand";
+import { GoalDrawer } from "./GoalDrawer";
 import "./Goals.css";
 import { NewGoal } from "./NewGoal";
 
@@ -33,6 +34,8 @@ function GoalsPage({ goals: all }: { readonly goals: GoalsAnswer }) {
   const navigate = useNavigate();
   const run = useWrite();
   const months = useMonths(MONTHS);
+  /** The arrows opened the goal, and go on in the calendar. */
+  const [beside, setBeside] = useState(false);
 
   const isNeeded = show === "needed";
   const lacking = all.goals.filter(({ target }) => target && target.more_needed.milli > 0);
@@ -50,31 +53,37 @@ function GoalsPage({ goals: all }: { readonly goals: GoalsAnswer }) {
   ];
   const close = () => go({ open: undefined });
 
-  let band = null;
-  if (open === NEW) band = <NewGoal onClose={close} />;
-  else if (opened) {
-    band = (
-      <GoalBand
-        key={opened.id}
-        goal={opened}
-        changing={change ?? false}
-        onChange={(changing) => go({ change: changing })}
-        onClose={close}
-      />
-    );
-  }
+  const walk = (id: number) => {
+    setBeside(true);
+    go({ open: id }, "follow");
+  };
 
   return (
-    <Page band={band}>
+    <Page
+      drawer={
+        opened && (
+          <GoalDrawer
+            key={opened.id}
+            goal={opened}
+            beside={beside}
+            changing={change ?? false}
+            onChange={(changing) => go({ change: changing })}
+            onClose={close}
+          />
+        )
+      }
+    >
       <PageHeader title="Goals" figures={figures(all)} />
       <Bar
         actions={
           <>
             <Button
+              figure={toFund.length === 0 ? undefined : all.more_needed.text}
               disabled={toFund.length === 0}
+              why="All funded"
               onClick={() => run("fund_targets", { categories: toFund })}
             >
-              {toFund.length > 0 ? `Fund targets, ${all.more_needed.text}` : "Fund targets"}
+              Fund targets
             </Button>
             <Button icon="plus" onClick={() => go({ open: NEW })}>
               New goal
@@ -108,10 +117,16 @@ function GoalsPage({ goals: all }: { readonly goals: GoalsAnswer }) {
           payingOff={payingOff}
           owedToYou={owedToYou}
           open={opened?.id}
-          onOpen={(id) => go({ open: id })}
+          onOpen={(id) => {
+            setBeside(false);
+            go({ open: id });
+          }}
+          // What is typed in the form of a goal stays while the arrows go through the calendar.
+          onWalk={opened && !change ? walk : undefined}
           onLoan={(id) => navigate(accountAt(id))}
         />
       )}
+      {open === NEW && <NewGoal onClose={close} />}
     </Page>
   );
 }

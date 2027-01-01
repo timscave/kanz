@@ -37,7 +37,8 @@ first change.**
 
 | Command | What it does |
 |---|---|
-| `scripts/checks.sh` | The fast tier: the pre-push check and CI's `CI passed` |
+| `scripts/checks.sh` | The fast tier: the pre-push check, and what `CI passed` waits for |
+| `scripts/checks.sh <part> [part...]` | Only these parts of it, one after the other, as CI runs them: `lint`, `kanz`, `commands`, `api`, `follow`, `crates`, `times`, `ui`, `desktop` |
 | `scripts/install-hooks.sh` | Installs the pre-push hook that runs it |
 | `scripts/secrets.sh` | gitleaks over the history (needs `gitleaks`) |
 | `scripts/release.sh X.Y.Z prepare`, `branch`, `tag` | The steps of a release: see `docs/RELEASING.md` |
@@ -54,7 +55,6 @@ first change.**
 | `cd ui && npm run lint`, `typecheck`, `test`, `build` | The page's checks, and its build in `ui/dist` |
 | `cd ui && npm run types` | The page's types, made from `docs/openapi.json` |
 | `KANZ_WRITE=1 cargo test -p kanz-wasm --test recorded` | Records the answers of the mock mode again |
-| `cd ui && npm run compare -- budget` | Lays a screen over its mock (needs Chromium): see `docs/architecture/ui.md` |
 | `npm run dev --prefix desktop` | Builds the server, the page and the shell, and opens the app with its data in `.dev-home/` |
 | `npm run smoke --prefix desktop` | Opens the app without a screen and checks it; `-- --fake` uses stand-ins for the server and the page |
 | `npm run package --prefix desktop` | Builds the AppImage and the .deb in `desktop/out/` |

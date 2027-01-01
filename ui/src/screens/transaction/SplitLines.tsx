@@ -1,4 +1,5 @@
-import { Button, IconButton } from "../../parts/Button";
+import { useLayoutEffect, useRef } from "react";
+import { IconButton } from "../../parts/Button";
 import { AmountField } from "../../parts/Fields";
 import { Select, type SelectOption } from "../../parts/Select";
 import type { Part } from "./fields";
@@ -8,6 +9,12 @@ const LEAST = 2;
 /** Two empty lines, the first with the category that was chosen. */
 export const splitFrom = (category: number | null): readonly Part[] =>
   [category, null].map((of, id) => ({ id, category: of, amount: "", memo: "" }));
+
+/** The same lines and an empty one. */
+export const withLine = (parts: readonly Part[]): readonly Part[] => {
+  const id = Math.max(...parts.map((part) => part.id)) + 1;
+  return [...parts, { id, category: null, amount: "", memo: "" }];
+};
 
 interface SplitLinesProps {
   readonly parts: readonly Part[];
@@ -19,14 +26,23 @@ interface SplitLinesProps {
 export function SplitLines({ parts, options, onChange }: SplitLinesProps) {
   const change = (id: number, fields: Partial<Part>) =>
     onChange(parts.map((part) => (part.id === id ? { ...part, ...fields } : part)));
-  const add = () => {
-    const id = Math.max(...parts.map((part) => part.id)) + 1;
-    onChange([...parts, { id, category: null, amount: "", memo: "" }]);
-  };
+  // One that is added comes into view, with the button that adds the next.
+  const lines = useRef<HTMLUListElement>(null);
+  const count = useRef(parts.length);
+  useLayoutEffect(() => {
+    if (parts.length > count.current) {
+      lines.current?.lastElementChild?.scrollIntoView?.({ block: "nearest" });
+    }
+    count.current = parts.length;
+  }, [parts.length]);
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a fieldset cannot scroll in the band
+    // biome-ignore lint/a11y/useSemanticElements: the heads over the columns are no legend
     <div className="split" role="group" aria-label="Categories">
-      <ul>
+      <p className="split-heads" aria-hidden="true">
+        <span>Category</span>
+        <span>Amount</span>
+      </p>
+      <ul ref={lines}>
         {parts.map(({ id, category, amount, memo }, index) => (
           <li key={id}>
             <Select
@@ -56,9 +72,6 @@ export function SplitLines({ parts, options, onChange }: SplitLinesProps) {
           </li>
         ))}
       </ul>
-      <Button look="quiet" icon="plus" onClick={add}>
-        Add a line
-      </Button>
     </div>
   );
 }

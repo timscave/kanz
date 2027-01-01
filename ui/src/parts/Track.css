@@ -17,7 +17,7 @@
   position: relative;
   flex: 0 1 auto;
   height: 12px;
-  border-radius: 2px;
+  border-radius: var(--radius-bar);
   background: color-mix(in srgb, var(--h) 26%, var(--bg));
 }
 .track-bar:only-child {
@@ -26,7 +26,7 @@
 .track-bar i {
   position: absolute;
   inset: 0 auto 0 0;
-  border-radius: 2px;
+  border-radius: var(--radius-bar);
   background: var(--h);
 }
 .track-bar u {
@@ -34,7 +34,7 @@
   top: 0;
   bottom: 0;
   left: 100%;
-  border-radius: 0 2px 2px 0;
+  border-radius: 0 var(--radius-bar) var(--radius-bar) 0;
   background: var(--red);
 }
 .track-bar.goal {
@@ -50,11 +50,13 @@
   height: 1lh;
   overflow: hidden;
   white-space: normal;
-  font-size: 14px;
+  font-size: var(--size-caption);
   color: var(--slate);
 }
+/* Higher, for the ground of its chip, and as much wider: the figure of the row leaves that much free. */
 .track-words.need {
-  color: var(--needs);
+  margin-right: -12px;
+  line-height: 1.5;
 }
 /* One column of groups has room for them again. */
 @container page (max-width: 840px) {

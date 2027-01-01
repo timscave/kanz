@@ -1,10 +1,13 @@
 import { type ReactNode, useId, useLayoutEffect, useRef } from "react";
 import { Link } from "react-router";
+import { Chip } from "./Chip";
 import { classes } from "./classes";
 import { hue } from "./types";
 import "./Row.css";
 
 interface RowProps {
+  /** What `onWalk` of its `List` is told. */
+  readonly id?: string | number;
   /** The widths of the columns, as `grid-template-columns` takes them. */
   readonly columns?: string;
   /** Between the columns, in pixels. */
@@ -33,13 +36,13 @@ interface RowProps {
  */
 export function Row(props: RowProps) {
   const { columns, gap, colour, selected, same, onOpen, to, holds, label } = props;
-  const { expanded, children } = props;
+  const { id: named, expanded, children } = props;
   const id = useId();
   const row = useRef<HTMLDivElement>(null);
   const opens = onOpen !== undefined || to !== undefined;
   const button = {
     className: "row-button",
-    "data-row": "",
+    "data-row": named ?? "",
     "aria-label": label,
     "aria-labelledby": label === undefined ? id : undefined,
     "aria-current": selected ? ("true" as const) : undefined,
@@ -97,5 +100,10 @@ export function RowFigure({
   readonly tone?: "zero" | "debt" | "need" | "bad";
   readonly children?: ReactNode;
 }) {
-  return <span className={classes("row-figure", tone)}>{children}</span>;
+  const isChip = tone === "bad" || tone === "need";
+  return (
+    <span className={classes("row-figure", tone)}>
+      {isChip ? <Chip tone={tone}>{children}</Chip> : children}
+    </span>
+  );
 }

@@ -10,6 +10,13 @@ function Amount() {
   return <AmountField label="Amount" value={value} onChange={setValue} error="Type an amount." />;
 }
 
+function Big() {
+  const [value, setValue] = useState("");
+  return (
+    <AmountField look="big" label="Amount" placeholder="0,00" value={value} onChange={setValue} />
+  );
+}
+
 test("an amount is held as it was typed, and what is wrong is read with it", async () => {
   const user = userEvent.setup();
   render(<Amount />);
@@ -19,6 +26,22 @@ test("an amount is held as it was typed, and what is wrong is read with it", asy
   expect(field.getAttribute("aria-invalid")).toBe("true");
   const error = document.getElementById(field.getAttribute("aria-describedby") ?? "");
   expect(error?.textContent).toBe("Type an amount.");
+});
+
+test("the amount of a transaction has its label in view, and a zero until something is typed", async () => {
+  const user = userEvent.setup();
+  render(<Big />);
+  expect(screen.getByText("Amount", { selector: "label" })).toBeTruthy();
+  const field = screen.getByLabelText<HTMLInputElement>("Amount");
+  expect(field.placeholder).toBe("0,00");
+  expect(field.value).toBe("");
+  await user.type(field, "120");
+  expect(field.value).toBe("120");
+});
+
+test("a day that is not chosen is asked for", () => {
+  render(<DateField label="Date" value="" text="" onChange={() => {}} />);
+  expect(screen.getByText("Choose a day").closest(".unset")).toBeTruthy();
 });
 
 test("a date is given as a plain date, and drawn as the text it came with", () => {

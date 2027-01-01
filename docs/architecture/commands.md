@@ -158,12 +158,20 @@ makes it at once. `settled` says what came of it, once the queue was sent.
 ## By itself
 
 On the first use of a day the budget adds the interest that is due on its loans, a change for each
-loan and month. These changes cannot be undone, but go with a loan that is. When a payment of an
-earlier month is undone, the interest it saved is added on the next day.
+loan and month. These changes cannot be undone, but go with a loan that is.
+
+An undo or a redo can leave interest due on a day that was looked at already: when a payment of an
+earlier month is undone, or when a loan is put back whose interest went with it. That interest is added
+on the next day, so that a redo or an undo before it is exact. Which day was looked at is only in memory.
+So when Kanz starts again before that, the interest is added then, with the first request. It is added
+once, and it is the same change as on the next day. A file that somebody touched is no reason to look.
 
 A device can be a day or two ahead. When it made a change in a month that has not begun here, the
 interest up to that month is added first, in one transaction with the change. A change that is refused
 leaves none. After a change that was made in a month that is over, the interest is looked at again.
+
+When several months are due at once, the earliest month comes first, on every loan that lacks it. So a machine
+that was off for two months has the interest in the same order as one that was on.
 
 ## A copy
 
@@ -263,8 +271,8 @@ the other machine would read or refuse something else:
 
 ## The samples
 
-`sample/budget.json` is the budget of the mocks as 640 operations, each at its day and time.
-`sample::seed` runs them. A test holds the result against every figure the mocks show, except those
+`sample/budget.json` is the sample budget as 640 operations, each at its day and time.
+`sample::seed` runs them. A test holds the result against the figures of `docs/design/sample.json` and of its months, except those
 of [#57](https://github.com/timscave/kanz/issues/57).
 
 `sample::seed_large` makes the budget of the time limits, also by operations and the same every time:
@@ -281,14 +289,28 @@ not, and undo and redo.
   the test, and so does one that is taken and not drawn. The few that this release does not have
   (what belongs to a phone, and conflicts) are listed in the walk with the reason.
 - After each write: `check` finds nothing, a closed account is empty, no loan is overpaid, and a
-  client that started once and applied every patch holds the same budget as the server.
+  client that started once and applied every patch holds the same budget as the server. No change stands that
+  was made to a record which an undo took away: [the undo asks first](store.md#undo).
 - After each change: undo gives back every figure there was, and redo brings back every figure there
   was after it. Whole reads are compared. A refused undo or redo names what comes first, and doing
-  that in turn gets there.
+  that in turn gets there. Two refusals have no way on: interest that the budget added again by itself, and
+  a [balancing change that is gone](store.md#undo), for an undo as for a redo. The walk looks in the log
+  whether the second one is true, and that the undo offers no choice. One walk changes balancing transactions
+  and changes them back before the balance is taken out, and goes on until an undo has met that end.
+- After an undo of several that took out no balancing change, all are put back and undone again. The same
+  changes go and the figures are the same. One walk moves transactions between new categories and makes
+  balancing changes that are taken out again, since there the highest version is often not what was done last.
+- Another walk stays on one transaction. It is given few values, so that they come back, and its changes are
+  undone in any order, also with balancing changes. In the end the transaction is undone with all that was done
+  to it, and every figure is as it was before.
 - At its end the file is opened again, and another machine that has only its log builds the same file.
   Some walks start with a budget of 0.1.0 or 0.2.0.
+- Another walk has somebody touch `kanz.db`. The budget is compared as soon as it is open again, and is
+  the same to the last fact. What Kanz adds after that has to be [interest that was due](#by-itself), held
+  against the rule. Two walks of it that failed are made every time.
 - A walk that fails is made as short as it can be, then told call by call. Put its steps in
-  `tests/operations.rs` with the fix.
+  `tests/operations.rs` with the fix. They can also be written in a test as they are printed, and be made every
+  time: a step has the name of its operation, and `At` is a place in a list that is not known before.
 
 `PROPTEST_CASES=1000 cargo test -p kanz-commands --test lifecycles` walks longer.
 

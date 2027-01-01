@@ -8,6 +8,7 @@ import { Bar, Filters } from "../../parts/Bar";
 import { Button } from "../../parts/Button";
 import { EmptyState } from "../../parts/EmptyState";
 import { Segmented } from "../../parts/Fields";
+import { openRow } from "../../parts/focus";
 import type { HeaderFigure } from "../../parts/Header";
 import { List } from "../../parts/List";
 import {
@@ -20,10 +21,11 @@ import {
   useRead,
   useWrite,
 } from "../../store";
+import { useFromStore } from "../../store/context";
 import { type Show, useBudgetAddress } from "./address";
-import { CategoryBand, type FormKind, type OpenForm } from "./CategoryBand";
+import { CategoryDrawer } from "./CategoryDrawer";
 import { inColumns } from "./columns";
-import { Leaves } from "./forms";
+import { CategoryPopover, type FormKind, type OpenForm } from "./forms";
 import { FigureHeads, Group, type Look } from "./Groups";
 import { useKept } from "./kept";
 import { MonthStrip } from "./MonthStrip";
@@ -91,7 +93,19 @@ const idOf = (element: Element | null, name: "category" | "group"): number | und
   return holder ? Number(holder.dataset[name]) : undefined;
 };
 
-const rowOf = (category: number) => document.querySelector(`[data-category="${category}"] .row`);
+const rowOf = (category: number) =>
+  document.querySelector<HTMLElement>(`[data-category="${category}"] [data-row]`);
+const openDrawer = () => document.querySelector<HTMLElement>(".drawer");
+/** What a form is about: the row, or the open category when a folded group or the filter has no row for it. */
+const placeOf = (category: number) => rowOf(category) ?? openDrawer()?.querySelector("h2") ?? null;
+
+/** The category that is open. Nothing when there is no such category. */
+function useOpenCategory(category: number | undefined, month: string) {
+  const answer = useFromStore((store) =>
+    category === undefined ? undefined : store.read("get_category", { category, month }),
+  );
+  return answer === "unknown" ? undefined : answer?.ok;
+}
 
 interface MonthProps {
   readonly view: MonthView;
@@ -106,22 +120,48 @@ function Month({ view, address }: MonthProps) {
   const run = useWrite();
   const [look, setLook] = useKept<Look>("look", "bars");
   const [folded, setFolded] = useKept<readonly number[]>("folded", []);
+  const detail = useOpenCategory(open, month);
+  /** The arrows opened it, so the focus stays in the list. */
+  const [isBeside, setBeside] = useState(false);
   const [form, setForm] = useState<OpenForm>();
-  const openForm = form?.category === open && form?.month === month ? form : undefined;
+  const openForm = form?.month === month ? form : undefined;
+  const [wasOpen, setWasOpen] = useState(open);
+  // Another month or another category was gone to: the form does not come back with the one it was for. It may
+  // be there a moment before its category, as a new address is drawn when there is time for it.
+  if (form && !openForm) setForm(undefined);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open !== undefined && form?.category !== open) setForm(undefined);
+  }
 
-  // A form makes the band higher, over the row it is about.
+  // It opens on the row it is about, which may be scrolled away.
   useLayoutEffect(() => {
     if (openForm) rowOf(openForm.category)?.scrollIntoView?.({ block: "nearest" });
   }, [openForm]);
 
-  const openCategory = (category: number | undefined, kind?: FormKind) => {
+  const openCategory = (category: number, beside = false) => {
+    setForm(undefined);
+    setBeside(beside);
+    // With the arrows, Back does not go through every row.
+    if (category !== open) go({ open: category }, beside);
+    // It is open, and the focus went back to the list since.
+    else if (!beside && !isBeside) openDrawer()?.focus();
+  };
+  const openWith = (kind: FormKind) => () => {
+    const category = idOf(document.activeElement, "category") ?? form?.category ?? open;
     if (category === undefined) return false;
-    setForm(kind && { kind, category, month });
-    if (category !== open) go({ open: category });
+    if (open !== undefined && category !== open) openCategory(category, true);
+    setForm({ kind, category, month });
     return true;
   };
-  const openWith = (kind: FormKind) => () =>
-    openCategory(idOf(document.activeElement, "category") ?? open, kind);
+  /** Where the arrows go on from, once a category has what it needs. */
+  const backToRow = (category: number) => {
+    flushSync(() => {
+      setForm(undefined);
+      setBeside(true);
+    });
+    (rowOf(category) ?? openDrawer() ?? openRow())?.focus();
+  };
   const step = (to: string | undefined) => (to ? () => go({ month: to }) : undefined);
   const previous = step(names?.previous);
   const next = step(names?.next);
@@ -146,7 +186,7 @@ function Month({ view, address }: MonthProps) {
   useLayoutEffect(() => {
     latest.current = { openCategory, fold };
   });
-  const onOpen = useCallback((id: number) => void latest.current.openCategory(id), []);
+  const onOpen = useCallback((id: number) => latest.current.openCategory(id), []);
   const onFold = useCallback((id: number) => latest.current.fold(id), []);
 
   const covering = usePreview("cover_overspending", overspent.milli > 0 ? { month } : undefined);
@@ -172,7 +212,7 @@ function Month({ view, address }: MonthProps) {
           group={group}
           look={look}
           month={month}
-          open={open}
+          open={open ?? openForm?.category}
           folded={isFolded(group)}
           onOpen={onOpen}
           onFold={show === "all" ? onFold : undefined}
@@ -184,18 +224,16 @@ function Month({ view, address }: MonthProps) {
 
   return (
     <Page
-      band={
-        open !== undefined && (
-          <CategoryBand
+      drawer={
+        detail && (
+          <CategoryDrawer
             key={open}
-            category={open}
+            detail={detail}
             month={view}
-            form={openForm}
-            onForm={(kind) => (kind ? openCategory(open, kind) : setForm(undefined))}
-            onClose={() => {
-              setForm(undefined);
-              go({ open: undefined });
-            }}
+            beside={isBeside}
+            onForm={(kind) => setForm({ kind, category: detail.category.id, month })}
+            onSettled={() => backToRow(detail.category.id)}
+            onClose={() => go({ open: undefined })}
           />
         )
       }
@@ -222,14 +260,17 @@ function Month({ view, address }: MonthProps) {
               <>
                 <Segmented label="Look" options={LOOKS} value={look} onChange={setLook} />
                 <Button
+                  figure={to_fund.milli === 0 ? undefined : to_fund.text}
                   disabled={to_fund.milli === 0}
+                  why="All funded"
                   title={wouldDo(funding)}
                   onClick={() => run("fund_targets", { month })}
                 >
-                  {to_fund.milli === 0 ? "Fund targets" : `Fund targets, ${to_fund.text}`}
+                  Fund targets
                 </Button>
                 <Button
                   disabled={overspent.milli === 0}
+                  why="All covered"
                   title={wouldDo(covering)}
                   onClick={() => run("cover_overspending", { month })}
                 >
@@ -257,11 +298,25 @@ function Month({ view, address }: MonthProps) {
               action={{ name: "Show all", onClick: () => go({ show: "all" }) }}
             />
           )}
-          <List label="Categories" className={`budget-columns ${look}`}>
+          <List
+            label="Categories"
+            className={`budget-columns ${look}`}
+            onWalk={detail && ((id) => openCategory(Number(id), true))}
+          >
             {column(first)}
             {column(second)}
           </List>
         </>
+      )}
+      {openForm && (
+        <CategoryPopover
+          key={`${openForm.kind} ${openForm.category}`}
+          form={openForm}
+          month={view}
+          anchor={() => placeOf(openForm.category)}
+          onClose={() => setForm(undefined)}
+          onDone={() => backToRow(openForm.category)}
+        />
       )}
     </Page>
   );
@@ -279,10 +334,9 @@ function NothingAssigned({ view }: { readonly view: MonthView }) {
     <div className="nothing-assigned">
       <p>Nothing is assigned in {title} yet.</p>
       {preview.result && (
-        <>
-          <Button onClick={() => run("assign", input)}>Assign last month’s amounts</Button>
-          <Leaves of={preview} />
-        </>
+        <Button title={wouldDo(preview)} onClick={() => run("assign", input)}>
+          Assign last month’s amounts
+        </Button>
       )}
     </div>
   );

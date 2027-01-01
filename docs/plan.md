@@ -84,10 +84,14 @@ One word per thing, in the interface, the API, MCP and the command line.
 | Bringing a copy and the main server together | Sync | `sync`, `get_sync` | refresh, update, replicate |
 | The budget as it was on a day, in a file | Backup | `backup` | copy, snapshot |
 
+**A sentence is on the screen when something is wrong, is blocked, or cannot be taken back.** What a thing is, or
+what a button does, is not said at rest. An empty list keeps its one sentence and its action.
+[`design/DESIGN.md`](design/DESIGN.md#when-a-sentence-is-on-the-screen) says what follows from it.
+
 ### The words of syncing
 
 What a person reads about syncing is written once, by the server, and is the same in the app, over MCP
-and in the command line. The mocks are named in [`design/DESIGN.md`](design/DESIGN.md#syncing). A
+and in the command line. The pictures are named in [`design/DESIGN.md`](design/DESIGN.md#syncing). A
 sentence is true in every state it can be shown in, and promises nothing that depends on something
 else.
 
@@ -155,7 +159,7 @@ What is said of a change on a copy:
 | It is in the queue and was made on the budget here, so it has a number | The notice in the app, with Undo | The same as for any change: Assigned 25.00 to Groceries |
 | The same | The first line of the command. An assistant is told by `queued` | Queued until the main server answers: Assigned 25.00 to Groceries |
 | The same | Its line in History, and what a screen reader says after it | Queued. The main server has not confirmed it yet. The line shows the first word |
-| The same | Its band in History | Queued. It is saved on this computer. The main server has not confirmed it yet. |
+| The same | Its drawer in History | Queued. It is saved on this computer. The main server has not confirmed it yet. |
 | It is in the queue, and another computer did the same by now, so nothing is left to do of it | Nowhere but in the count of what is queued | Nothing of its own: the budget is as it would leave it, and History has the change of the other computer. It leaves the count once it was sent. |
 | It is in the queue and could not be put into the budget here, as on a full disk. It has no number yet | The notice in the app, without Undo, and the first line of the command | Queued until the main server answers: Assigned 25.00 to Groceries |
 | Undo was pressed in the app before it was known that the change is only queued | The notice | The change is still queued, so it cannot be taken back yet. Do it in History once the main server has answered. |
@@ -300,7 +304,7 @@ What the page says itself, in the notice, when another budget takes the place of
 | 2 · Store and operations | SQLite, change sets, the registry and every operation |
 | 3 · Doors | The HTTP API, the event stream, MCP, the command line, limits |
 | 4 · The app's frame | The page's skeleton and store, the shared parts, the desktop shell |
-| 5 · Screens | Every screen, compared with its mocks |
+| 5 · Screens | Every screen, as in the design |
 | 6 · Finish | End to end, timing, accessibility, release 0.1.0 |
 | After 0.1.0 | Two machines: a main server and copies ([`architecture/sync.md`](architecture/sync.md)) |
 

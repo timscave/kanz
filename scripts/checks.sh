@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
-# The fast tier: what CI runs as `CI passed` and what the pre-push hook runs.
+# The fast tier: what the pre-push hook runs, and what CI runs in parts for `CI passed`.
+#
+#   scripts/checks.sh                    all of it
+#   scripts/checks.sh <part> [part...]   only these, one after the other
+#
+# The parts are `lint` (format and lint of the Rust code), the Rust tests as `kanz`, `commands`, `api`,
+# `follow` and `crates`, then `times` (the time budgets in a release build), `ui` and `desktop`.
+# KANZ_REQUIRE_TIME_BUDGETS=1 asks for the strict time budgets.
 #
 # What fails does not keep the rest from its turn, and the last lines name all of it.
 set -euo pipefail
@@ -25,16 +32,41 @@ step() {
   }
 }
 
-rust() {
+lint() {
   step cargo fmt --all --check || true
   step cargo clippy --workspace --all-targets --all-features --locked -- -D warnings || true
+}
+
+# The Rust tests that the arguments of cargo choose.
+tests() {
   # Code that does not compile has nothing to run.
-  step cargo test --workspace --locked --no-run || return
-  step cargo test --workspace --locked --no-fail-fast || true
-  if [ -n "${KANZ_REQUIRE_TIME_BUDGETS:-}" ]; then
-    step cargo test --workspace --locked --release --no-fail-fast --test timing -- \
-      --nocapture --test-threads 1 || true
-  fi
+  step cargo test --locked "$@" --no-run || return
+  step cargo test --locked "$@" --no-fail-fast || true
+}
+
+rust() {
+  lint
+  tests --workspace
+}
+
+# The tests of kanz-api but for `follow`, which takes as long as all the others. They are found as cargo
+# finds them, so a new file is never left out.
+api() {
+  local file name chosen=(--lib --bins --examples)
+  for file in crates/kanz-api/tests/*.rs crates/kanz-api/tests/*/main.rs; do
+    name=${file#crates/kanz-api/tests/}
+    name=${name%/main.rs}
+    name=${name%.rs}
+    [ "$name" = follow ] || chosen+=(--test "$name")
+  done
+  tests --package kanz-api "${chosen[@]}" || return
+  # cargo does not take these together with chosen tests.
+  step cargo test --locked --package kanz-api --doc || true
+}
+
+times() {
+  step cargo test --workspace --locked --release --no-fail-fast --test timing -- \
+    --nocapture --test-threads 1 || true
 }
 
 # The page or the shell.
@@ -51,15 +83,33 @@ run() {
   part=$1
   broken=
   case "$part" in
-    rust) rust || return 2 ;;
-    *) package "$part" || return 2 ;;
+    rust | lint | api | times) "$part" || return 2 ;;
+    kanz) tests --package kanz || return 2 ;;
+    commands) tests --package kanz-commands || return 2 ;;
+    follow) tests --package kanz-api --test follow || return 2 ;;
+    # Every crate that has no part of its own.
+    crates)
+      tests --workspace --exclude kanz --exclude kanz-commands --exclude kanz-api || return 2
+      ;;
+    ui | desktop) package "$part" || return 2 ;;
   esac
   [ -z "$broken" ]
 }
 
-parts=(rust ui desktop)
+for name in "$@"; do
+  case "$name" in
+    lint | kanz | commands | api | follow | crates | times | ui | desktop) ;;
+    *)
+      echo "There is no part '$name'. The first lines of scripts/checks.sh name them all." >&2
+      exit 2
+      ;;
+  esac
+done
+
+parts=("$@")
 bad=()
-if [ -n "${KANZ_REQUIRE_TIME_BUDGETS:-}" ]; then
+if [ $# -gt 0 ] || [ -n "${KANZ_REQUIRE_TIME_BUDGETS:-}" ]; then
+  [ $# -gt 0 ] || parts=(rust times ui desktop)
   # The strict time budgets are for CI, and anyone who asks. One thing at a time: what runs beside a
   # measurement slows it.
   for name in "${parts[@]}"; do
@@ -70,6 +120,7 @@ if [ -n "${KANZ_REQUIRE_TIME_BUDGETS:-}" ]; then
     [ "$name$status" != rust2 ] || break
   done
 else
+  parts=(rust ui desktop)
   pids=()
   for name in "${parts[@]}"; do
     (run "$name") >"$logs/$name" 2>&1 &

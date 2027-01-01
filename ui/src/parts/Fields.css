@@ -5,20 +5,21 @@
   min-width: 0;
 }
 .labelled > label {
-  font-size: 13px;
+  font-size: var(--size-caption);
   color: var(--slate);
 }
+/* What is typed is ink, and what stands there before is `--empty`. */
 .field {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 30px;
+  height: var(--control);
   min-width: 0;
   padding: 0 10px;
   border: 1px solid color-mix(in srgb, var(--ink) 34%, transparent);
-  border-radius: 5px;
-  font-size: 13.5px;
-  color: var(--slate);
+  border-radius: var(--radius-control);
+  font-size: var(--size-text);
+  color: var(--ink);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -32,8 +33,12 @@
   background: none;
 }
 .field input::placeholder {
-  color: var(--slate);
+  font-weight: 400;
+  color: var(--empty);
   opacity: 1;
+}
+.field > .icon {
+  color: var(--slate);
 }
 /* The half pixel is a shadow, so that nothing moves when the focus comes. */
 .field:focus-within {
@@ -41,13 +46,18 @@
   box-shadow: inset 0 0 0 0.5px var(--blue);
 }
 .field:has(input:disabled) {
+  border-color: var(--sideline);
+  background: var(--side);
+  color: var(--slate);
+}
+.field:has(input:disabled) > .icon {
   color: var(--off);
 }
 .field:has(input[aria-invalid="true"]) {
   border-color: var(--needs);
 }
 .field-error {
-  font-size: 13px;
+  font-size: var(--size-caption);
   color: var(--needs);
 }
 /* A line of a list of settings: the label, then the field. */
@@ -60,25 +70,18 @@
   white-space: nowrap;
 }
 .row-of-form > label {
-  font-size: 16.5px;
+  font-size: var(--size-text);
   font-weight: 500;
-  color: var(--ink);
 }
 .row-of-form > .field {
   justify-self: start;
   width: 250px;
-  font-size: 16px;
 }
 .row-of-form > .field input {
   font-weight: 600;
-  color: var(--ink);
 }
 .row-of-form > .field.select input {
-  padding: 4px 29px 4px 11px;
   font-weight: 500;
-}
-.row-of-form > .field.select > .icon {
-  right: 9px;
 }
 .row-of-form > .field-error {
   grid-column: 2;
@@ -86,7 +89,7 @@
   white-space: normal;
 }
 .field-unit {
-  font-size: 13.5px;
+  font-size: var(--size-small);
   font-weight: 400;
   color: var(--slate);
 }
@@ -94,35 +97,27 @@
   display: inline-grid;
   gap: 3px;
 }
+.field.amount {
+  font-family: var(--cond);
+}
 .field.amount.look-line {
-  height: 28px;
   min-width: 130px;
   max-width: 260px;
-  font-size: 16px;
-}
-.field.amount.look-line input,
-.field.amount.look-big input {
-  color: var(--ink);
-}
-.field.amount input:disabled {
-  color: var(--slate);
 }
 .field.amount.look-line input {
   width: auto;
   field-sizing: content;
   font-weight: 600;
 }
+/* The largest field of its form, so it is as high as its figure needs. */
 .field.amount.look-big {
   height: auto;
   padding: 4px 12px;
   align-items: baseline;
-  font-size: 26px;
+  font-size: var(--size-figure);
 }
 .field.amount.look-big input {
   font-weight: 700;
-}
-.field.amount.look-big .field-unit {
-  font-size: 14px;
 }
 .field.date {
   position: relative;
@@ -144,6 +139,9 @@
 .field.date .icon {
   pointer-events: none;
 }
+.field.date.unset {
+  color: var(--empty);
+}
 .field.date:not(:focus-within) input {
   opacity: 0;
 }
@@ -151,23 +149,9 @@
   display: none;
 }
 .field.search {
-  height: auto;
   width: 270px;
-  padding: 3px 10px;
-  border-color: color-mix(in srgb, var(--ink) 30%, transparent);
-  font-size: 15.5px;
-}
-.field.search:focus-within {
-  border-color: var(--blue);
-  color: var(--ink);
-}
-/* The icon stands in 15 px, as the others in a bar. */
-.field.search .icon {
-  margin: -1px;
 }
 .field.search input {
-  height: 21.375px;
-  margin-block: -1px;
   appearance: none;
 }
 .field.search input::-webkit-search-cancel-button {
@@ -176,8 +160,9 @@
 .segmented {
   display: inline-flex;
   justify-self: start;
-  border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent);
-  border-radius: 5px;
+  height: var(--control);
+  border: 1px solid color-mix(in srgb, var(--ink) 34%, transparent);
+  border-radius: var(--radius-control);
   overflow: hidden;
 }
 .segmented:has(:focus-visible) {
@@ -186,8 +171,10 @@
 }
 .segmented label {
   position: relative;
-  padding: 3px 11px;
-  font-size: 15.5px;
+  display: flex;
+  align-items: center;
+  padding: 0 11px;
+  font-size: var(--size-text);
   font-weight: 500;
   color: var(--slate);
   white-space: nowrap;
@@ -205,14 +192,11 @@
 .bar .segmented {
   margin-right: 10px;
 }
-.bar .segmented label {
-  padding-block: 4px;
-}
 .switch {
   width: 34px;
   height: 20px;
   padding: 2px;
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   background: var(--off);
 }
 .switch i {
@@ -236,7 +220,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 15.5px;
+  font-size: var(--size-text);
   cursor: pointer;
 }
 .checkbox i {
@@ -245,7 +229,7 @@
   width: 17px;
   height: 17px;
   border: 1px solid color-mix(in srgb, var(--ink) 34%, transparent);
-  border-radius: 4px;
+  border-radius: var(--radius-bar);
   color: var(--bg);
 }
 .checkbox input:checked + i {

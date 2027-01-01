@@ -95,6 +95,13 @@ function helpers() {
 
   const isSeen = (element) =>
     element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  const usableIn = (box) =>
+    [...box.querySelectorAll(USABLE)].filter((one) => !one.disabled && isSeen(one));
+  /**
+   * The modal or the popover that is open, where the walk stays. A popover in a modal comes after it. A
+   * drawer is a part of the page, and its list stays in use, so the walk goes through both.
+   */
+  const openPart = () => [...document.querySelectorAll("dialog[open], .popover")].at(-1);
 
   window.walk = {
     /** What had the focus, by its place, as the element it was the last time. */
@@ -103,11 +110,14 @@ function helpers() {
     /** The lines that the arrows went past. They may not be drawn any more when it is asked. */
     passed: [],
 
-    /** The next Tab goes to the first stop of the page, or of the dialog that is open. */
+    /** The next Tab goes to the first stop of the page, or of the modal or the popover that is open. */
     start() {
+      this.part = openPart();
+      // Tab closes a popover when it leaves it, and then nothing of it is there to be asked.
+      this.inPopover = this.part?.matches(".popover") && usableIn(this.part);
       const mark = document.createElement("i");
       mark.tabIndex = -1;
-      (document.querySelector("dialog[open]") ?? document.body).prepend(mark);
+      (this.part ?? document.body).prepend(mark);
       mark.focus();
       mark.remove();
       this.stops = new Map();
@@ -139,10 +149,11 @@ function helpers() {
       return stop;
     },
 
-    /** What has the focus now, and whether it is where it was. Nothing when it left the page. */
+    /** What has the focus now, and whether it is where it was. Nothing when it left the page or its part. */
     stop() {
       const element = document.activeElement;
       if (!element || element === document.body) return undefined;
+      if (this.part && !this.part.contains(element)) return undefined;
       const place = placeOf(element);
       const isSame = place === this.last;
       const wasSeen = this.stops.has(place);
@@ -177,7 +188,7 @@ function helpers() {
     missed() {
       const wasReached = (element) => this.stops.has(placeOf(element));
       const isMissed = (element) => {
-        if (wasReached(element) || element.disabled || !isSeen(element)) return false;
+        if (wasReached(element)) return false;
         // One of a set has the focus, and the arrows choose another.
         if (element.type === "radio") return false;
         const inLong = [...this.longLists].some((list) => list?.contains(element));
@@ -186,8 +197,8 @@ function helpers() {
         const line = element.closest("li")?.querySelector("[data-row]");
         return !(element.tabIndex === -1 && line && line !== element && wasReached(line));
       };
-      const within = document.querySelector("dialog[open]") ?? document;
-      const missed = [...within.querySelectorAll(USABLE)].filter(isMissed).map(nameOf);
+      const usable = this.inPopover || usableIn(openPart() ?? document);
+      const missed = usable.filter(isMissed).map(nameOf);
       return [...missed, ...this.passed];
     },
 
@@ -236,6 +247,8 @@ async function goDown(page, { arrows, name }, note, isAmongAmounts = false) {
     await page.evaluate((line) => window.walk.back(line), next.name);
   }
   if (moves === LINES) await page.evaluate(() => window.walk.isLong());
+  // A drawer that follows is drawn a moment later, and its row brought into view then.
+  await settle(page);
   await page.evaluate((line) => window.walk.back(line), name);
 }
 
@@ -288,7 +301,7 @@ export const SCREENS = [
   ["Budget", "/budget", "g", "b"],
   ["Budget, with a category open", "/budget?open=", "Tab to Eating out", "Enter"],
   ["Budget, assigning", "/budget?open=", "a"],
-  ["Budget, moving money", "/budget?open=", "Escape", "m"],
+  ["Budget, moving money", "/budget?open=", "m"],
   ["Budget in figures", "/budget", "Escape", "Escape", "Tab to Bars", "ArrowRight"],
   ["Spending", "/spending", "g", "s"],
   ["Spending, with a transaction open", "/spending?open=", "Tab to Marché central", "Enter"],
@@ -316,9 +329,16 @@ export const SCREENS = [
   ["A payment", "/accounts/", "Tab to Record a payment", "Enter"],
   ["Settings", "/settings", "Escape", "Tab to Settings", "Enter"],
   ["Connecting", "/settings?open=", "Tab to Connect to a main server", "Enter"],
+  ["Add account", "/settings", "Escape", "Tab to Add account", "Enter"],
   ["Settings, accounts", "/settings/accounts", "Escape", "Tab to Accounts", "Enter"],
-  ["Settings, categories", "/settings/categories", "Tab to Groups and categories", "Enter"],
-  ["Settings, connected apps", "/settings/apps", "Tab to Connected apps", "Enter"],
+  // The first of the list, after Add account. The sidebar has links of the same names.
+  ["An account in Settings", "/settings/accounts", "Tab to Connected apps", "Tab", "Tab", "Enter"],
+  ["Settings, categories", "/settings/categories", "Escape", "Tab to Groups and cat", "Enter"],
+  ["A category in Settings", "/settings/categories", "Tab to Fuel", "Enter"],
+  ["A group in Settings", "/settings/categories", "Escape", "Tab to Everyday", "Enter"],
+  ["A new group", "/settings/categories", "Escape", "Tab to New group", "Enter"],
+  ["Settings, connected apps", "/settings/apps", "Escape", "Tab to Connected apps", "Enter"],
+  ["A new app", "/settings/apps", "Tab to Connect an app", "Enter"],
 ];
 
 export async function press(page, what) {

@@ -8,11 +8,14 @@
    1000 px, `narrow` up to 840 and `small` up to 700. No other widths: see docs/design/DESIGN.md. */
 .frame > main {
   container: page / inline-size;
+  position: relative;
   grid-column: 2;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* The drawer is in it, so the page is as wide as what is beside the drawer. */
+  padding-right: var(--page-end, 0px);
 }
 .page {
   flex: 1;
@@ -20,12 +23,6 @@
   overflow-y: auto;
   scrollbar-width: thin;
   padding: 20px 36px 28px 28px;
-}
-.page.with-band {
-  padding-bottom: 12px;
-}
-.band-place:not([hidden]) {
-  display: contents;
 }
 @container page (max-width: 700px) {
   .page {

@@ -1,5 +1,6 @@
 import { Button, IconButton } from "./Button";
 import { classes } from "./classes";
+import "./Chip.css";
 import "./Header.css";
 
 /** A figure of the line under the title: "25 289.00 assigned". */
@@ -67,7 +68,10 @@ export function Header(props: HeaderProps) {
       {figures.length > 0 && (
         <div className="header-figures">
           {figures.map(({ value, words, tone }) => (
-            <span key={words} className={tone}>
+            <span
+              key={words}
+              className={classes(tone, tone !== undefined && tone !== "ready" && "chip")}
+            >
               {value !== undefined && <b>{value}</b>}
               {value !== undefined && " "}
               {words}

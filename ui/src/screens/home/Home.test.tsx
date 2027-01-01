@@ -34,7 +34,7 @@ test("an overspent category is covered, and the next thing takes its place", asy
   await openApp(EATING_OUT);
   const open = within(await pane("Eating out"));
   open.getByText("420.00 spent of 300.00");
-  open.getByText("Left as it is, it comes out of January’s Ready to assign.");
+  expect(open.queryByText(/^Left as it is/)).toBeNull();
   await open.findByText("4 transactions");
   await user.click(open.getByRole("button", { name: /^Vacation/ }));
   await pane("Software subscriptions");
@@ -71,7 +71,7 @@ test("a target is funded", async () => {
   await openApp("/");
   await user.click(toDo().getByRole("button", { name: /New laptop/ }));
   const open = within(await pane("New laptop"));
-  await user.click(open.getByRole("button", { name: "Fund this month, 200.00" }));
+  await user.click(open.getByRole("button", { name: "Fund this month 200.00" }));
   await pane("Car insurance");
 });
 
@@ -135,7 +135,7 @@ test("a second click on Check does not add the adjustment that comes there", asy
   const open = within(await pane("Cash"));
   await user.type(open.getByRole("textbox", { name: "Real balance" }), "1920");
   await press(user, open.getByRole("button", { name: "Check" }));
-  const adjust = await open.findByRole("button", { name: "Add an adjustment, 170.00" });
+  const adjust = await open.findByRole("button", { name: "Add an adjustment 170.00" });
   await user.click(adjust);
   expect(current()).toBe("Cash");
   await press(user, adjust);
@@ -159,7 +159,7 @@ test("an account is reconciled in place", async () => {
   const real = () => open.getByRole("textbox", { name: "Real balance" });
   await user.type(real(), "1920{Enter}");
   await open.findByText("It differs by 170.00");
-  open.getByRole("button", { name: "Add an adjustment, 170.00" });
+  open.getByRole("button", { name: "Add an adjustment 170.00" });
   await press(user, open.getByRole("button", { name: "Check again" }));
   await user.clear(real());
   await user.type(real(), "1750{Enter}");

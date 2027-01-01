@@ -7,7 +7,7 @@ import { type Status, type SyncReason, type SyncView, useMainServer } from "../.
 import { Setting } from "./Section";
 import "./MainServer.css";
 
-/** The form that is open in the band. */
+/** The form that is open. */
 export type Open = "connect" | "disconnect";
 
 /** A new file is what helps with these. With the others it is trying again. */

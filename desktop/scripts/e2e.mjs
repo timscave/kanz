@@ -7,15 +7,17 @@
  *   month      a month of budgeting, in the app and through MCP
  *   conflicts  two servers that changed the same, and what a person and an assistant choose
  *   widths     every screen in a window that is made narrower and wider again
+ *   address    the address after an arrow was held, with the limits that Chromium has for a person
  *   times      the time budgets
  */
+import { address } from "./address.mjs";
 import { conflicts } from "./conflicts.mjs";
 import { keyboard } from "./keyboard.mjs";
 import { month } from "./month.mjs";
 import { times } from "./times.mjs";
 import { widths } from "./widths.mjs";
 
-const PARTS = { keyboard, month, conflicts, widths, times };
+const PARTS = { keyboard, month, conflicts, widths, address, times };
 const asked = process.argv.slice(2);
 const parts = asked.length > 0 ? asked : Object.keys(PARTS);
 

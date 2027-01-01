@@ -1,0 +1,30 @@
+/* Its top stays where it is when a line comes or goes. */
+.dialog.modal {
+  --comes-from: translateY(8px);
+  top: max(20px, 12vh);
+  max-height: none;
+  animation: panel-opens var(--motion-open) ease-out;
+}
+.dialog.modal::backdrop {
+  animation: panel-opens var(--motion-open) ease-out;
+}
+.modal > .dialog-inside {
+  padding: 0;
+}
+.modal-inside {
+  container: page / inline-size;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - max(20px, 12vh) - 22px);
+}
+.modal-inside > .panel-title {
+  flex: none;
+  padding: 18px 20px 12px;
+}
+.modal-inside > .panel-body {
+  padding: 2px 20px 18px;
+}
+.modal-inside > .panel-foot {
+  padding: 12px 20px 14px;
+  border-top: 1px solid var(--line);
+}

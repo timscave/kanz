@@ -8,7 +8,7 @@
   position: relative;
   min-width: 3px;
   overflow: hidden;
-  border-radius: 3px;
+  border-radius: var(--radius-bar);
   background: color-mix(in srgb, var(--h) 26%, var(--bg));
 }
 .strip-bars i {
@@ -28,7 +28,7 @@
   position: relative;
   height: 19px;
   margin-top: 7px;
-  font-size: 14.5px;
+  font-size: var(--size-small);
   white-space: nowrap;
 }
 .strip-names div {
@@ -41,13 +41,15 @@
 .strip-names .short span {
   opacity: 0;
 }
+/* At 14 px a bolder Barlow closes the dot of an i onto its stem: "Bills" reads as "BIlls". */
 .strip-names b {
-  font-weight: 600;
+  font-weight: 500;
 }
 .strip-names .ready {
   color: var(--blue);
 }
 .strip-names span {
+  font-family: var(--cond);
   color: var(--slate);
   font-variant-numeric: tabular-nums;
 }

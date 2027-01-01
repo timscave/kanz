@@ -232,21 +232,57 @@ room.
 - When a later change replaced the same field, or uses a record this one made, the undo is refused
   with those changes, and the caller chooses. A later change that gave the old value back is one of
   them: a transaction that was deleted and restored would be deleted again when both are undone, the
-  delete first. The choices:
-  - **undo those too**: each is an application of its own, the newest first. Undoing them can bring
+  delete first.
+- **The log says whether a later change stands on a record. How the record looks does not.** Two later
+  changes can cancel each other out: a transaction of 80.00 gets 90.00 and then 80.00 again. It looks as it
+  did when it was added, but an undo of the change that added it asks, and names both. A change stands when it
+  is applied, or undone with a balancing change. Only a field that both changes replaced counts, and a change
+  that made a record or took it away replaced all of its fields. The change that made a record comes before
+  every other change to it, also when it was put back after them.
+- What uses a record is looked for as it is now. A category that has nothing in it any more goes without a
+  question, also when a transaction was in it for a while.
+- The caller has these choices:
+  - **undo those too**: each is an application of its own, the one that was done last first. The order is
+    that of the versions, and a redo counts as doing it again. A balancing change, and taking it out again,
+    do not: the change is as old as it was. Undoing them can bring
     back a record that leans on this change and is older than it, such as a transaction that was in
-    a category before the category was put back. The change that made that record goes too;
+    a category before the category was put back. The change that made that record goes too. When one of
+    them needs a record that an undo took away, no order helps: the undo is refused with the change to
+    redo first. A record that a change took away, such as a category that was deleted, comes back when
+    that change is undone with the others, so the undo looks for an order that works;
   - **a balancing change**: new transactions take back the money, dated the day they are made, and
     everything after stays. It is the undo of the change, so Redo takes them out again. It exists
-    only for changes that moved money in transactions or assigned it;
+    only for changes that moved money in transactions or assigned it. It is a transaction of its own, and makes
+    the account right at the moment it is made. A later change does not alter it or take it away, so the
+    account can be unequal again. In the example above, when the edit to 90.00 was undone with a balancing
+    change before the edit back to 80.00, a second one for the transaction itself leaves the account 10.00
+    too high. "Undo those too" takes out the balancing changes of the changes that go, and undoes what was
+    done to their transactions since;
   - **keep it**.
 - An account cannot be left with money when it is closed, nor a loan with more paid than was owed
   (`Budget::unfit`). The closing, or the payments since, are then what the undo depends on.
 - When a balancing change uses a record that has to go, it is taken out and its change is undone the
   usual way.
-- **Redo** is the inverse of the undo, by the same rules, but has no choice. When a later change is
-  in the way, or an undo needs a record whose own change was undone since, it is refused with those
-  changes: the first is the one to undo or redo first.
+- **Redo** is the inverse of the undo, by the same rules, but has no choice, and it goes by how the record
+  looks. When a later change is in the way, or an undo needs a record whose own change was undone since, it
+  is refused with those changes: the first is the one to undo or redo first.
+- **What is in the way** is a change that stands another way than it did when the one to redo was undone, and
+  that touched what blocks it. There are three ways to stand: applied, undone, and undone with a balancing
+  change. The last one leaves the records of the change and takes its money back. So for a record it counts
+  as applied, and for the money in an account as undone. When the change had a balancing change then and is
+  applied now, the refusal asks for another one.
+- **A balancing change that was taken out is gone for good.** The next one for the same change has other
+  transactions. A later change that touched the ones that are gone cannot be put back or taken back. A
+  transaction that was changed and changed back looks as it was made, so the redo that takes the balance out
+  does not ask about the two changes, and both still stand.
+  - Its undo and its redo are refused with the change that the balance was for. This comes before any
+    question: there are no later changes to choose about, and a balancing change would take back money that
+    went with the transaction.
+  - When such a change has to go with another one, the undo of that one is refused with both.
+  - Such a change can have a balancing change of its own. Its redo is refused too, since no undo could give
+    that balance again. Its transactions stay, and can be deleted like any other.
+  - It is not in the way of what needs room in an account or on a loan. Only the change that the balance was
+    for is.
 
 ## Tests
 

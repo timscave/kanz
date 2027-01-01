@@ -17,7 +17,7 @@ import { TO_READ } from "./Connect";
 const FIELD = "The file from the main server";
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const field = () => screen.getByLabelText<HTMLInputElement>(FIELD);
-const band = (name: string) => screen.getByRole("region", { name });
+const modal = (name: string) => screen.getByRole("dialog", { name });
 const said = (element: Element) => element.textContent?.replaceAll("\u00a0", " ");
 /** Compared here: what does not have it would be printed with the whole page. */
 const hasFocus = (element: Element) => {
@@ -189,14 +189,14 @@ test("connecting works with the keyboard alone", async () => {
   button("Connect to a main server").focus();
   await user.keyboard("{Enter}");
   hasFocus(field());
-  // Tab goes: Choose the file, Connect, Cancel, Close.
+  // Tab stays in the modal, and comes back to the field after the last button.
   await user.keyboard("/media/usb/notes.txt");
-  const order = ["Choose the file", "Connect", "Cancel", "Close"];
+  const order = ["Choose the file", "Cancel", "Connect"];
   for (const name of order) {
     await user.tab();
-    hasFocus(within(band("Connect to a main server")).getByRole("button", { name }));
+    hasFocus(within(modal("Connect to a main server")).getByRole("button", { name }));
   }
-  for (const _ of order) await user.tab({ shift: true });
+  await user.tab();
   hasFocus(field());
 
   // The refusal: the focus is in the field, and the line under it is what describes it.
@@ -228,7 +228,7 @@ test.each(Object.keys(REFUSALS) as (keyof typeof REFUSALS)[])(
     await connects(`${name}.kanz`);
     const { message, next } = REFUSALS[name];
     await waitFor(() =>
-      expect(said(band("Connect to a main server"))).toContain(
+      expect(said(modal("Connect to a main server"))).toContain(
         `${message} ${next}`.replaceAll("`", ""),
       ),
     );
@@ -255,7 +255,7 @@ test("a dialog that is closed leaves what was typed", async () => {
   await waitFor(() => hasFocus(field()));
 });
 
-test("the band can be closed while it connects, and the notice tells the end", async () => {
+test("the modal can be closed while it connects, and the notice tells the end", async () => {
   const { user, server, connects } = await open({ at: "?open=connect" });
   const { call } = server;
   let go = () => {};
@@ -279,7 +279,7 @@ test("the band can be closed while it connects, and the notice tells the end", a
 test("another budget is replaced only after its size, its age and where it is kept are read", async () => {
   const { user, server, connects } = await open({ at: "?open=connect" });
   await connects("other.kanz");
-  const choice = await screen.findByRole("region", { name: QUESTION });
+  const choice = await screen.findByRole("dialog", { name: QUESTION });
   expect(said(choice)).toContain("6 accounts and 668 changes, last changed today at 09:12.");
   expect(said(choice)).toContain(
     "What only this computer has is not in it. The budget that is here now is kept, in/home/sample",
@@ -290,7 +290,7 @@ test("another budget is replaced only after its size, its age and where it is ke
   await waitFor(() => hasFocus(choice));
   await user.keyboard("{Enter}");
   expect(server.follows.view.role).toBe("main");
-  for (const name of ["Keep this one", "Replace the budget here", "Close"]) {
+  for (const name of ["Keep this one", "Replace the budget here"]) {
     await user.tab();
     hasFocus(within(choice).getByRole("button", { name }));
   }
@@ -311,7 +311,7 @@ test("replacing a budget with a queue and conflicts says what becomes of both", 
     at: "?open=connect",
   });
   await connects("other.kanz");
-  const words = said(await screen.findByRole("region", { name: QUESTION }));
+  const words = said(await screen.findByRole("dialog", { name: QUESTION }));
   expect(words).toContain(
     "3 changes are queued and 2 conflicts are not settled. If you replace the budget, they are never sent and leave the list. To have the 3 changes in this budget first, keep it and disconnect.",
   );
@@ -327,7 +327,7 @@ test("a budget whose file is lost asks for what still waits, and promises nothin
     missing: true,
   });
   await connects("other.kanz");
-  const choice = await screen.findByRole("region", { name: "This computer had another budget" });
+  const choice = await screen.findByRole("dialog", { name: "This computer had another budget" });
   const words = said(choice);
   expect(words).toContain(
     "This computer has another budget, and the file of it is missing or damaged.1 change is queued. If you replace the budget, it is never sent and leaves the list. To keep it, let this computer get its budget from its own main server again first: sync now.",
@@ -362,7 +362,7 @@ test("what is asked is what the server counted, also when the page has not heard
       : answer.call(server.follows, name, input),
   );
   await connects("other.kanz");
-  const words = said(await screen.findByRole("region", { name: QUESTION }));
+  const words = said(await screen.findByRole("dialog", { name: QUESTION }));
   expect(words).toContain("To have the change in this budget first, keep it and disconnect.");
   expect(words).toContain("The budget that is here now is kept without them.");
 });
@@ -370,10 +370,10 @@ test("what is asked is what the server counted, also when the page has not heard
 test("disconnecting says what it means, and what becomes of the queue", async () => {
   const { user, server } = await open({ sync: SYNCS.connected });
   await user.click(button("Disconnect"));
-  const form = band("Disconnect");
+  const form = modal("Disconnect");
   hasFocus(form);
   expect(said(form)).not.toContain("queued");
-  // One is queued after the band was opened: it is told before it is done.
+  // One is queued after the modal was opened: it is told before it is done.
   act(() => server.follows.is({ ...SYNCS.connected, queued: 1 }));
   expect(said(form)).toContain(
     "1 change is still queued. When you disconnect, it is made in the budget here, and is not sent any more.",
@@ -390,19 +390,19 @@ test("a queue that the page has not heard of is not made in the budget without a
   asked.mockReturnValueOnce({
     problem: { code: "needs_choice", message: "2 changes are still queued.", next: "Look again." },
   });
-  await user.click(within(band("Disconnect")).getByRole("button", { name: "Disconnect" }));
+  await user.click(within(modal("Disconnect")).getByRole("button", { name: "Disconnect" }));
   expect(asked).toHaveBeenCalledWith("disconnect_main", { even_if_queued: false });
   await waitFor(() =>
-    expect(said(band("Disconnect"))).toContain("2 changes are still queued. Look again."),
+    expect(said(modal("Disconnect"))).toContain("2 changes are still queued. Look again."),
   );
 });
 
 test("disconnecting without a budget says why it is refused", async () => {
   const { user, server } = await open({ sync: withoutBudget(SYNCS.revoked), missing: true });
   await user.click(button("Disconnect"));
-  await user.click(within(band("Disconnect")).getByRole("button", { name: "Disconnect" }));
+  await user.click(within(modal("Disconnect")).getByRole("button", { name: "Disconnect" }));
   await waitFor(() =>
-    expect(said(band("Disconnect"))).toContain(
+    expect(said(modal("Disconnect"))).toContain(
       "The budget is not on this computer yet, so it cannot go on by itself. Disconnect once the budget is here.",
     ),
   );
@@ -414,10 +414,10 @@ test("a double click on Connect does not answer the question", async () => {
   const asked = vi.spyOn(server, "call");
   await user.type(field(), "/media/usb/other.kanz");
   await user.click(button("Connect"));
-  await screen.findByRole("region", { name: QUESTION });
+  await screen.findByRole("dialog", { name: QUESTION });
   // The second click of a double click, on each of the answers.
   for (const name of ["Replace the budget here", "Keep this one"]) await user.click(button(name));
-  expect(screen.getByRole("region", { name: QUESTION })).toBeTruthy();
+  expect(screen.getByRole("dialog", { name: QUESTION })).toBeTruthy();
   const connects = asked.mock.calls.filter(([name]) => name === "connect_main");
   expect(connects.map(([, input]) => input.replace)).toEqual([false]);
   expect(server.follows.view.role).toBe("main");
@@ -427,15 +427,15 @@ test("the question goes with the form, however that goes, and is asked again", a
   const { server, router, connects } = await open();
   await act(() => router.navigate("/settings?open=connect"));
   await connects("other.kanz");
-  await screen.findByRole("region", { name: QUESTION });
+  await screen.findByRole("dialog", { name: QUESTION });
   // Back, and not the button of the form.
   await act(() => router.navigate(-1));
-  await waitFor(() => expect(screen.queryByRole("region", { name: QUESTION })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: QUESTION })).toBeNull());
   const asked = vi.spyOn(server, "call");
   await act(() => router.navigate("/settings?open=connect"));
   expect(field().value).toBe("");
   await connects("other.kanz");
-  await screen.findByRole("region", { name: QUESTION });
+  await screen.findByRole("dialog", { name: QUESTION });
   expect(asked.mock.calls.map(([name]) => name)).toContain("connect_main");
 });
 
@@ -459,7 +459,7 @@ test("the sample asks in the words of the server", () => {
 test("the question says what is here and where it is kept", async () => {
   const { connects } = await open({ at: "?open=connect" });
   await connects("other.kanz");
-  const question = said(await screen.findByRole("region", { name: QUESTION })) ?? "";
+  const question = said(await screen.findByRole("dialog", { name: QUESTION })) ?? "";
   expect(question).toContain("This computer has another budget: 6 accounts and 668 changes");
   expect(question).toContain("It is not the same as the one on the main server.");
   expect(question).toContain("What only this computer has is not in it.");
@@ -472,7 +472,7 @@ test("nothing is asked about the same budget, and what only this computer has is
   const { server, connects } = await open({ sync: waits, at: "?open=connect" });
   await connects("changed.kanz");
   await waitFor(() => expect(server.follows.view.state).toBe("connected"));
-  expect(screen.queryByRole("region", { name: QUESTION })).toBeNull();
+  expect(screen.queryByRole("dialog", { name: QUESTION })).toBeNull();
   expect(server.follows.view.conflicts).toBe(2);
   const notice = await screen.findByText(
     /1 change that only this computer had is under Conflicts\./,
@@ -482,7 +482,7 @@ test("nothing is asked about the same budget, and what only this computer has is
 
 test("the form says what becomes of what only this computer has", async () => {
   await open({ at: "?open=connect" });
-  expect(said(band("Connect to a main server"))).toContain(
+  expect(said(modal("Connect to a main server"))).toContain(
     "What only this computer has of the same budget comes up under Conflicts.",
   );
 });
@@ -509,7 +509,7 @@ test("a disconnect that is refused after its form was closed is told by the noti
   const { user, server } = await open({ sync: SYNCS.revoked, missing: true });
   const held = hold(server, "disconnect_main");
   await user.click(button("Disconnect"));
-  await user.click(within(band("Disconnect")).getByRole("button", { name: "Disconnect" }));
+  await user.click(within(modal("Disconnect")).getByRole("button", { name: "Disconnect" }));
   await user.click(button("Close"));
   await held.go();
   expect((await screen.findByRole("alert")).textContent).toContain(
@@ -529,7 +529,7 @@ test("a second press while it is under way asks nothing more", async () => {
 
   const leave = hold(server, "disconnect_main");
   await user.click(button("Disconnect"));
-  const press = () => within(band("Disconnect")).getByRole("button", { name: "Disconnect" });
+  const press = () => within(modal("Disconnect")).getByRole("button", { name: "Disconnect" });
   await user.click(press());
   await user.click(press());
   expect(leave.times()).toBe(1);
@@ -572,7 +572,7 @@ test("the lines of offline have their room in every state of a copy", async () =
 
 test("disconnecting says what comes of the changes that are made here", async () => {
   await open({ sync: SYNCS.connected, at: "?open=disconnect" });
-  const words = said(band("Disconnect"));
+  const words = said(modal("Disconnect"));
   expect(words).toContain("What is changed here from then on is not on the main server.");
   expect(words).toContain("What only this computer has then comes up under Conflicts.");
 });

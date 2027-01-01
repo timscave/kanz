@@ -442,9 +442,13 @@ export class Store {
   readonly admin = async <Name extends AdminWrite>(
     name: Name,
     input: Admin[Name]["input"],
+    /** A form that is open tells a refusal itself, and says so with `true`. */
+    tells: (problem: Problem) => boolean = () => false,
   ): Promise<Admin[Name]["result"] | undefined> => {
     const reply = await this.#ask(name, input as Input);
-    if (reply.problem) this.#inform(told(reply.problem), true);
+    if (reply.problem) {
+      if (!tells(reply.problem)) this.#inform(told(reply.problem), true);
+    }
     // Its line says the time in minutes, so a second check would look as if nothing was done.
     else if (name === "check_books") {
       const { text, fine } = reply.result as Admin["check_books"]["result"];

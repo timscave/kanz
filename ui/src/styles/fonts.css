@@ -1,3 +1,23 @@
+/* Names, labels and sentences. */
+@font-face {
+  font-family: "Barlow";
+  font-weight: 400;
+  font-display: block;
+  src: url("@fontsource/barlow/files/barlow-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow";
+  font-weight: 500;
+  font-display: block;
+  src: url("@fontsource/barlow/files/barlow-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Barlow";
+  font-weight: 600;
+  font-display: block;
+  src: url("@fontsource/barlow/files/barlow-latin-600-normal.woff2") format("woff2");
+}
+/* Figures, titles and headings. */
 @font-face {
   font-family: "Barlow Semi Condensed";
   font-weight: 400;

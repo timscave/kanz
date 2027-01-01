@@ -6,7 +6,7 @@
   margin-bottom: 4px;
   padding: 0 12px;
   border-bottom: 1px solid var(--line);
-  font-size: 19px;
+  font-size: var(--size-lead);
   font-weight: 500;
 }
 .search-line .icon {
@@ -24,12 +24,12 @@
   caret-color: var(--blue);
 }
 .search-line input::placeholder {
-  color: var(--slate);
+  color: var(--empty);
   font-weight: 400;
 }
 .search-line kbd {
   font: inherit;
-  font-size: 13px;
+  font-size: var(--size-caption);
   color: var(--slate);
 }
 .hits {
@@ -38,16 +38,15 @@
   scrollbar-width: thin;
 }
 .hits-title {
+  font-family: var(--cond);
   padding: 9px 12px 4px;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: var(--size-caption);
+  font-weight: 500;
   color: var(--slate);
 }
 .hits-none {
   padding: 10px 12px;
-  font-size: 16px;
+  font-size: var(--size-text);
   color: var(--slate);
 }
 .hit {
@@ -57,8 +56,8 @@
   gap: 12px;
   height: 33px;
   padding: 0 12px;
-  border-radius: 5px;
-  font-size: 16.5px;
+  border-radius: var(--radius-control);
+  font-size: var(--size-text);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -73,14 +72,15 @@
   font-weight: 500;
 }
 .hit[aria-selected="true"] b {
-  font-weight: 700;
+  font-weight: 600;
 }
 .hit span {
-  font-size: 14.5px;
+  font-size: var(--size-small);
   color: var(--slate);
 }
 .hit .hit-figure {
-  font-size: 16.5px;
+  font-family: var(--cond);
+  font-size: var(--size-row);
   font-weight: 500;
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -96,7 +96,7 @@
   margin-top: 6px;
   padding: 8px 12px 4px;
   border-top: 1px solid var(--line);
-  font-size: 13.5px;
+  font-size: var(--size-small);
   color: var(--slate);
 }
 .search-keys span {
@@ -104,6 +104,6 @@
   gap: 4px;
 }
 .search-keys b {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink);
 }

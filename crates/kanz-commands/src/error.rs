@@ -1,7 +1,7 @@
 //! The store's refusals, in words.
 
 use kanz_ops::{Code, LaterChange, Problem};
-use kanz_store::{ChangeHead, StoreError};
+use kanz_store::{ChangeHead, NeededBy, StoreError};
 
 fn later(changes: Vec<ChangeHead>) -> Vec<LaterChange> {
     changes
@@ -39,6 +39,41 @@ pub(crate) fn full() -> Problem {
     .next("Nothing was saved. Make room there, then try again.")
 }
 
+/// An undo or a redo needs a balancing transaction that is gone. When that is for a later change, that one is
+/// named first.
+fn lost_balance(of: ChangeHead, needed_by: NeededBy) -> Problem {
+    let gone = format!(
+        "The balancing transaction that it changed is gone. It was for this change: {}.",
+        of.did
+    );
+    let (message, next) = match &needed_by {
+        NeededBy::Undo => (
+            gone,
+            "It cannot be undone any more. Make a new change if something has to be another way.",
+        ),
+        NeededBy::UndoOfLater(later) => (
+            format!(
+                "This later change would have to go too: {}. {gone}",
+                later.did
+            ),
+            "So neither can be undone this way. Make a new change if something has to be another way.",
+        ),
+        NeededBy::Redo => (gone, "Make the change again if you still need it."),
+        NeededBy::RedoOfBalanced => (
+            gone,
+            "Its own balancing transaction stays. Delete that one if you do not need it.",
+        ),
+    };
+    let named = match needed_by {
+        NeededBy::UndoOfLater(later) => vec![*later, of],
+        _ => vec![of],
+    };
+    Problem {
+        changes: later(named),
+        ..Problem::refused(message).next(next)
+    }
+}
+
 pub fn problem(error: StoreError) -> Problem {
     match error {
         full_disk if full_disk.is_full() => full(),
@@ -54,16 +89,22 @@ pub fn problem(error: StoreError) -> Problem {
                  balance.",
             )
         },
-        StoreError::InTheWay(since) => {
+        StoreError::InTheWay {
+            since,
+            was_balanced,
+        } => {
             let refused = Problem::refused("What was done since is in the way.");
             let first = since.first().and_then(|newest| {
-                let word = match (newest.applied, newest.automatic) {
-                    (false, _) => "Redo",
-                    (true, false) => "Undo",
+                let what = match (newest.applied, newest.automatic) {
+                    (false, _) => "Redo this one first",
+                    (true, false) if was_balanced => {
+                        "Undo this one first, with a balancing change"
+                    }
+                    (true, false) => "Undo this one first",
                     // The budget did it again by itself.
                     (true, true) => return None,
                 };
-                Some(format!("{word} this one first: {}.", newest.did))
+                Some(format!("{what}: {}.", newest.did))
             });
             let refused = first.map_or(refused.clone(), |first| refused.first(&first));
             Problem {
@@ -71,6 +112,7 @@ pub fn problem(error: StoreError) -> Problem {
                 ..refused
             }
         }
+        StoreError::LostBalance { of, needed_by } => lost_balance(*of, needed_by),
         StoreError::NoBalance => Problem::refused("A balancing change cannot take this one back.")
             .next("Undo the later changes too, or keep it."),
         StoreError::UnknownChange(id) => {

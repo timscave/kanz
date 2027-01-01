@@ -2,6 +2,42 @@
 
 Every release, newest first. The notes are for the person who uses the app.
 
+## 0.5.0
+
+Kanz looks new, and things open in another place than before. Your budget, and what you can do with it, are
+the same.
+
+- **Where things open.** Nothing opens along the bottom of the window any more.
+  - What you look at opens on the right, beside its list: a category in Budget, a transaction, a goal, a change
+    in History, a conflict. Up and Down go through the list, and what is open follows. In a narrow window it
+    lies over the page.
+  - What you make or fill in opens in the middle: a new transaction, Reconcile, a new goal, the terms of a loan,
+    Add account and the forms of Settings. A click beside it does nothing, so what you typed stays. Cancel or
+    Esc closes it.
+  - Assign, Move money and Cover open right at the row in Budget.
+- **The look.** The sidebar is grey and the main button is dark. Blue is for the money that is ready to assign
+  and for the field you type in. What is overspent has a red ground, and what needs more money a brown one. A row
+  that opens changes its colour under the pointer.
+- **Fewer words.** A sentence is there when something is wrong, is blocked or cannot be taken back. The hints that
+  were always there are gone, and what they said still works: an amount takes a sum, such as 120+35.50, and a
+  title you used before brings its category.
+- **Undo asks more often.** When later changes still stand on what a change made, Kanz names them and asks what
+  to do with them. It asks also when they cancel each other out, such as an amount that was changed and changed
+  back. Before, such an undo went through without a question and could leave a wrong balance.
+- **Undo and Redo say what is in the way.** When one of them is refused, it names the change to undo or redo
+  first. In a few rare cases it still names nothing.
+- **"Undo those too" works where it gave up before,** such as when something was deleted since. And when a
+  balancing change had been made for one of the changes before, it could take back that one without need. It no
+  longer does.
+- **A change to a balancing transaction that is gone cannot be undone,** and Undo says so. Before, it could leave
+  a wrong balance.
+- **Interest of several months** that is added at once is in History month by month, on every loan. The amounts
+  are the same.
+- **Small things.** On Goals in a narrow window, what a loan still needs stays inside the calendar. In History, a
+  day of an earlier year no longer runs into the words beside it.
+
+The app updates with its button. On a main server without a screen it is `kanz update`.
+
 ## 0.4.2
 
 - **A main server without a screen updates with one command.** `kanz update` gets the newest version, checks it,

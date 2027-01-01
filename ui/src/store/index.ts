@@ -29,4 +29,5 @@ export {
 } from "./hooks";
 export type { CalendarMonth, Outcome, Seen, Sent, Settling, WriteOptions } from "./Store";
 export type { Joining } from "./Syncing";
+export { useCommit } from "./useCommit";
 export { type Draft, useDraft } from "./useDraft";

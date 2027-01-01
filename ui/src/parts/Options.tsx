@@ -21,7 +21,8 @@ export interface Option {
 
 /** Drawn at most: past it, typing is the way to the others. */
 export const DRAWN = 100;
-const HEIGHT = 290;
+/** Nine lines, with the edge around them. */
+const HEIGHT = 298;
 const MARGIN = 1.25;
 
 /** Below the field, or above it when there is more room there, whatever it is inside of. */

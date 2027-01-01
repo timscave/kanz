@@ -59,3 +59,15 @@ test("a click takes a line, and Esc closes the list", async () => {
   expect(names()).toEqual([]);
   expect(field().value).toBe("Marke");
 });
+
+test("why it was refused is read with it, and one that is switched off offers nothing", async () => {
+  const user = userEvent.setup();
+  const props = { label: "Title", options: OPTIONS, value: "", onChange: () => {} };
+  const { rerender } = render(<SuggestField {...props} error="Give it a title." />);
+  expect(field().getAttribute("aria-invalid")).toBe("true");
+  const why = document.getElementById(field().getAttribute("aria-describedby") ?? "");
+  expect(why?.textContent).toBe("Give it a title.");
+  rerender(<SuggestField {...props} disabled />);
+  await user.click(field());
+  expect(names()).toEqual([]);
+});

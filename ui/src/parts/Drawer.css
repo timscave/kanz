@@ -1,0 +1,84 @@
+/* Over the right side of the page, until the page beside it has its 640 px. */
+.drawer-place {
+  --comes-from: translateX(24px);
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 3;
+  width: min(var(--drawer), 100%);
+  animation: panel-opens var(--motion-open) ease-out;
+}
+.drawer {
+  container: page / inline-size;
+  height: 100%;
+  border-left: 1px solid var(--ink);
+  background: var(--bg);
+  box-shadow: -10px 0 28px color-mix(in srgb, var(--ink) 16%, transparent);
+}
+.drawer:focus-visible {
+  outline: 0;
+}
+.drawer .panel-foot {
+  anchor-name: --drawer-foot;
+}
+/* 240 of the sidebar, 640 of the page and the 380 of the drawer. */
+@media (min-width: 1260px) {
+  .frame:has(> main > .drawer-place > .drawer) {
+    --page-end: var(--drawer);
+  }
+  .drawer {
+    border-color: var(--sideline);
+    box-shadow: none;
+  }
+  .drawer .panel-foot {
+    anchor-name: none;
+  }
+}
+.drawer-inside {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.drawer-head {
+  display: grid;
+  gap: 4px;
+  flex: none;
+  padding: 20px 20px 14px;
+}
+.drawer-inside:has(> .icon-button) .panel-title {
+  padding-right: 36px;
+}
+/* As high as a button around the cross, with the cross in line with the edge and the title. */
+.drawer-inside > .icon-button {
+  position: absolute;
+  top: 16px;
+  right: 12px;
+  width: var(--control);
+  height: var(--control);
+  color: var(--slate);
+}
+.drawer-inside > .icon-button:hover {
+  background: var(--side);
+}
+.drawer-about {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  color: var(--slate);
+}
+.drawer-about b {
+  margin-left: auto;
+  font-family: var(--cond);
+  font-size: var(--size-lead);
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.drawer .panel-body {
+  flex: 1;
+  padding: 0 20px 20px;
+}
+.drawer .panel-foot {
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--line);
+}

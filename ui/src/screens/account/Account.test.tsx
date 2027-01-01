@@ -7,6 +7,12 @@ const header = () => screen.getByRole("banner").textContent;
 const said = (text: string) =>
   waitFor(() => expect(screen.getByRole("status").textContent).toContain(text));
 const balance = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Real balance" });
+const modal = () => screen.findByRole("dialog", { name: "Reconcile Cash" });
+/** The browser asks an open dialog to close, which jsdom does not. */
+const pressEsc = () =>
+  act(async () => {
+    screen.getByRole("dialog").dispatchEvent(new Event("cancel", { cancelable: true }));
+  });
 const undo = (did: string) => async (user: ReturnType<typeof userEvent.setup>) => {
   await press(user, within(screen.getByRole("status")).getByRole("button", { name: "Undo" }));
   await said(`Undone: ${did}`);
@@ -29,12 +35,13 @@ test("a balance that matches is the day it was last reconciled", async () => {
   const { router } = await openApp("/accounts/1");
   await user.click(await screen.findByRole("button", { name: "Reconcile" }));
   expect(router.state.location.search).toBe("?open=reconcile");
-  await screen.findByRole("region", { name: "Reconcile Cash" });
+  await modal();
   expect(document.activeElement).toBe(balance());
   await user.keyboard("1750{Enter}");
   const did = "Reconciled Cash at 1\u202f750.00";
   await said(did);
-  await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Reconcile" }));
   expect(header()).toContain("Last reconciled 15 Dec");
   await undo(did)(user);
   expect(header()).toContain("Last reconciled 3 Dec");
@@ -43,16 +50,22 @@ test("a balance that matches is the day it was last reconciled", async () => {
 test("a balance that differs says by how much and offers an adjustment", async () => {
   const user = userEvent.setup();
   await openApp("/accounts/1?open=reconcile");
-  await screen.findByRole("region", { name: "Reconcile Cash" });
+  await modal();
   await user.keyboard("1920{Enter}");
   await screen.findByRole("heading", { name: "It differs by 170.00" });
   expect(screen.getByText(/^You have/).textContent).toBe(
     "You have 1\u202f920.00. The budget has 1\u202f750.00.",
   );
+  // The modal has the focus, so the second Enter of somebody in a hurry adds no adjustment.
+  expect(document.activeElement).toBe(await modal());
+  await user.keyboard("{Enter}");
+  await screen.findByRole("heading", { name: "It differs by 170.00" });
+  expect(header()).toContain("1\u202f750.00 balance");
   await press(user, screen.getByRole("button", { name: "Check again" }));
+  expect(document.activeElement).toBe(balance());
   expect(balance().value).toBe("1920");
   await user.type(balance(), "{Enter}");
-  await press(user, await screen.findByRole("button", { name: "Add an adjustment, 170.00" }));
+  await press(user, await screen.findByRole("button", { name: "Add an adjustment 170.00" }));
   const did = "Reconciled Cash at 1\u202f920.00";
   await said(did);
   expect(header()).toContain("1\u202f920.00 balance");
@@ -63,10 +76,10 @@ test("a balance that differs says by how much and offers an adjustment", async (
 test("what is no amount is told, and what was typed is there again later", async () => {
   const user = userEvent.setup();
   await openApp("/accounts/1?open=reconcile");
-  await screen.findByRole("region", { name: "Reconcile Cash" });
+  await modal();
   await user.keyboard("much{Enter}");
   expect((await screen.findByRole("alert")).textContent).toContain('"much" is not an amount.');
-  await user.keyboard("{Escape}");
+  await pressEsc();
   await user.click(screen.getByRole("button", { name: "Reconcile" }));
   await waitFor(() => expect(balance().value).toBe("much"));
 });
@@ -91,9 +104,9 @@ test("an account beside the budget takes no category, and a closed one is not re
   expect(header()).toContain("Beside the budget");
   expect(screen.queryByRole("button", { name: /^Needs a category/ })).toBeNull();
   await user.keyboard("n");
-  await screen.findByText("Shares is beside the budget, so it takes no category.");
+  await screen.findByRole("dialog", { name: "New transaction" });
   expect(screen.queryByRole("combobox", { name: "Category" })).toBeNull();
-  await user.keyboard("{Escape}");
+  await pressEsc();
 
   const emptied = await act(() =>
     store.run("transfer", { from: "Shares", to: "Savings", amount: "1234567.89" }),

@@ -1,21 +1,49 @@
 /* The settled look. Light only for now. */
 :root{
-  --bg:#FFFFFF;      /* the page */
-  --side:#EEF3FD;    /* the sidebar, and the selected row */
-  --line:#E4E6EA;    /* the line between rows */
-  --ink:#1E2430;     /* text, the line under a header, the dark button */
-  --slate:#5F6675;   /* second text */
-  --blue:#2F6BF0;    /* ready to assign, the one main button, the field being typed in, the dot of the current screen */
-  --red:#CC3828;     /* overspent, and nothing else */
-  --needs:#8A5A00;   /* more needed, needs a category */
-  --faint:#A3A9B4;   /* chevrons, zero amounts */
-  --off:#B4B9C2;     /* a button that cannot be used */
-  --rest:#7C8594;    /* the "smaller groups" part of the strip */
-  --mark:#C9CDD4;    /* the dot of a cleared transaction */
-  --ondark:#AEB5C2;  /* second text and icons on the dark notice */
-  --cond:"Barlow Semi Condensed",system-ui,sans-serif;
+  --bg:#FFFFFF;        /* the page */
+  --side:#F3F3F0;      /* the sidebar, the selected row of a list, what the pointer is on in a list to choose from */
+  --hover:#F8F8F6;     /* a row that opens, under the pointer: paler than the selected one */
+  --sideline:#E2E2DC;  /* the line at the right of the sidebar */
+  --current:#E3E3DE;   /* the selected line of the sidebar: the current screen or account */
+  --line:#E4E6EA;      /* the line between rows */
+  --ink:#1E2430;       /* text, the line under a header, the main button, the current filter */
+  --slate:#5F6675;     /* second text */
+  --blue:#2F6BF0;      /* ready to assign, the field being typed in, the focus, and nothing else */
+  --red:#C23323;       /* overspent, and what deletes */
+  --needs:#8A5A00;     /* more needed, needs a category */
+  --fill:#EAEAE6;      /* the ground of a grey button */
+  --edge:#CDD1D8;      /* the outline of a minor button */
+  --redfill:#FBE5E1;   /* the ground of an overspent chip */
+  --rededge:#EBC3BC;   /* the outline of a button that deletes */
+  --needsfill:#F6ECD6; /* the ground of a "more needed" chip */
+  --empty:#6C7381;     /* what stands in a field while nothing is typed */
+  --faint:#A3A9B4;     /* chevrons, zero amounts */
+  --off:#B4B9C2;       /* a button that cannot be used */
+  --rest:#7C8594;      /* the "smaller groups" part of the strip */
+  --mark:#C9CDD4;      /* the dot of a cleared transaction */
+  --ondark:#AEB5C2;    /* second text and icons on the dark notice */
+  --text:"Barlow",system-ui,sans-serif;                /* names, labels, sentences: 400, 500, 600 */
+  --cond:"Barlow Semi Condensed",system-ui,sans-serif; /* figures, titles, headings: 400 to 700 */
+  --size-caption:13px; /* a label over a field, the heading of a column */
+  --size-small:14px;   /* second words of a row, a hint */
+  --size-text:15px;    /* names, sentences, buttons, fields */
+  --size-row:16px;     /* figures of a row, the heading of a list, the screens in the sidebar */
+  --size-lead:19px;    /* the first figure of a screen, the search field */
+  --size-panel:22px;   /* the title of a drawer, a modal or a popover */
+  --size-figure:26px;  /* a large figure, the amount of a transaction */
+  --size-title:32px;   /* the title of a screen */
+  --radius-bar:2px;      /* bars, squares */
+  --radius-control:6px;  /* controls, rows, chips */
+  --radius-panel:10px;   /* panels: a modal, a popover, search */
+  --control:32px;        /* the height of a button and of a field */
+  --motion-press:120ms;  /* hover and press */
+  --motion-open:160ms;   /* a panel that opens */
   color-scheme:light;
 }
-body{background:var(--bg);color:var(--ink);font-family:var(--cond);font-size:15.5px;line-height:1.25}
+@media (prefers-reduced-motion:reduce){
+  :root{--motion-press:0ms;--motion-open:0ms}
+}
+body{background:var(--bg);color:var(--ink);font-family:var(--text);font-size:var(--size-text);line-height:1.25}
+h1,h2,h3{font-family:var(--cond)}
 /* every figure */
-.num{font-variant-numeric:tabular-nums}
+.num{font-family:var(--cond);font-variant-numeric:tabular-nums}

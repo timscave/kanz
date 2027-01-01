@@ -1,12 +1,15 @@
-import { type FormEvent, useState } from "react";
-import { Actions, Band, BandTitle, Hint, Lead } from "../../parts/Band";
+import { useEffect, useRef, useState } from "react";
 import { Button, WordButton } from "../../parts/Button";
+import { Hint, Lead } from "../../parts/Details";
 import { TextField } from "../../parts/Fields";
 import { GroupHeading } from "../../parts/GroupHeading";
+import { Modal } from "../../parts/Modal";
+import { Says } from "../../parts/Says";
 import {
   type Connection,
   type LimitsView,
   type NewConnection,
+  type Problem,
   useAdmin,
   useStatus,
 } from "../../store";
@@ -61,7 +64,7 @@ export function Apps() {
   );
 
   return (
-    <Section id="apps" band={adding && <NewApp onClose={() => setAdding(false)} />}>
+    <Section id="apps">
       {status && (
         <div className="settings">
           <GroupHeading
@@ -87,11 +90,6 @@ export function Apps() {
               </Setting>
             ))}
           </ul>
-          <p className="settings-note">
-            A connected app can read the budget and make the same changes you can. Its changes show
-            in History like yours and can be undone. The assistant on this computer can also do what
-            Settings does: check the books, back up, export, and connect or revoke an app.
-          </p>
           {ofAssistant && isLimited && (
             <>
               <GroupHeading name="Limits for the assistant" />
@@ -102,66 +100,96 @@ export function Apps() {
           <Limits limits={status.limits} />
           <p className="settings-note">
             {ofAssistant && !isLimited && "The assistant on this computer has no limits. "}
-            Limits are set in kanz.toml, the configuration file beside the budget. A script can
-            never change them, export everything or connect another app.
+            Limits are set in kanz.toml, beside the budget.
           </p>
         </div>
       )}
+      {adding && <NewApp onClose={() => setAdding(false)} />}
     </Section>
   );
 }
 
+/** A name, and then the token that was made for it. */
 function NewApp({ onClose }: { readonly onClose: () => void }) {
   const admin = useAdmin();
   const [name, setName] = useState("");
   const [made, setMade] = useState<NewConnection>();
   const [copied, setCopied] = useState(false);
+  const [refused, setRefused] = useState<Problem>();
+  const isOpen = useRef(false);
+  useEffect(() => {
+    isOpen.current = true;
+    return () => {
+      isOpen.current = false;
+    };
+  }, []);
+  const isEmpty = name.trim() === "";
 
-  const connect = async (event: FormEvent) => {
-    event.preventDefault();
-    setMade(await admin("add_connection", { name }));
+  const connect = async () => {
+    if (isEmpty) return;
+    setRefused(undefined);
+    // The notice is behind the modal, so a refusal is told in it while it is open.
+    const tells = (problem: Problem) => {
+      if (isOpen.current) setRefused(problem);
+      return isOpen.current;
+    };
+    setMade(await admin("add_connection", { name }, tells));
   };
   const copy = async (token: string) => {
     await navigator.clipboard.writeText(token);
     setCopied(true);
   };
 
-  return (
-    <Band label="Connect an app" onClose={onClose}>
-      <div>
-        <BandTitle title={made?.name ?? "Connect an app"} />
-        <Hint>It gets a token of its own, which you can revoke here.</Hint>
-      </div>
-      {made ? (
-        <div>
-          <Lead>Its token, shown this once</Lead>
-          <code className="token">{made.token}</code>
-          <Actions>
-            <Button look="dark" autoFocus onClick={() => copy(made.token)}>
+  if (made) {
+    return (
+      <Modal
+        title={made.name}
+        label="Connect an app"
+        width={380}
+        onClose={onClose}
+        foot={
+          <>
+            <Button onClick={onClose}>Done</Button>
+            <Button look="main" autoFocus onClick={() => copy(made.token)}>
               {copied ? "Copied" : "Copy"}
             </Button>
-            <Button look="quiet" onClick={onClose}>
-              Done
-            </Button>
-          </Actions>
-        </div>
-      ) : (
-        <form onSubmit={connect}>
-          <TextField
-            label="Name"
-            placeholder="Spreadsheet script"
-            value={name}
-            onChange={setName}
-            autoFocus
-          />
-          <Actions>
-            <Button type="submit" look="dark" disabled={name.trim() === ""}>
-              Connect
-            </Button>
-          </Actions>
-        </form>
-      )}
-      <div />
-    </Band>
+          </>
+        }
+      >
+        <section>
+          <Lead>Its token, shown this once</Lead>
+          <code className="token">{made.token}</code>
+        </section>
+      </Modal>
+    );
+  }
+  return (
+    <Modal
+      title="Connect an app"
+      width={380}
+      onClose={onClose}
+      onSubmit={connect}
+      foot={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" look="main" disabled={isEmpty} why="Type a name">
+            Connect
+          </Button>
+        </>
+      }
+    >
+      <Hint>It can read the budget and make the changes you can.</Hint>
+      <TextField
+        label="Name"
+        placeholder="Spreadsheet script"
+        value={name}
+        onChange={(next) => {
+          setRefused(undefined);
+          setName(next);
+        }}
+        autoFocus
+      />
+      {refused && <Says problem={refused} />}
+    </Modal>
   );
 }

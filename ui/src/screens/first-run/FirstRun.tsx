@@ -1,7 +1,7 @@
 import { type FormEvent, useMemo, useState } from "react";
-import { Actions } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { currencies } from "../../parts/currencies";
+import { Actions } from "../../parts/Details";
 import { AmountField, TextField } from "../../parts/Fields";
 import { DATES, NUMBERS } from "../../parts/formats";
 import { GroupHeading } from "../../parts/GroupHeading";
@@ -73,7 +73,7 @@ export function FirstRun() {
         ) : (
           <>
             <h1>Set up your budget</h1>
-            <p>Three choices and one account. Everything here can be changed later in Settings.</p>
+            <p>You can change all of this later.</p>
             <form onSubmit={start} noValidate>
               <GroupHeading name="Formats" />
               <Select

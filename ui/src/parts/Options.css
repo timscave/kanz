@@ -6,7 +6,7 @@
   scrollbar-width: thin;
   padding: 4px;
   border: 1px solid var(--ink);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--bg);
   box-shadow: 0 10px 28px color-mix(in srgb, var(--ink) 16%, transparent);
 }
@@ -14,10 +14,10 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 31px;
+  height: var(--control);
   padding: 0 9px;
-  border-radius: 4px;
-  font-size: 16px;
+  border-radius: var(--radius-control);
+  font-size: var(--size-text);
   font-weight: 500;
   color: var(--ink);
   white-space: nowrap;
@@ -28,15 +28,16 @@
   background: var(--side);
 }
 .option > span {
+  font-family: var(--cond);
   margin-left: auto;
-  font-size: 14.5px;
+  font-size: var(--size-small);
   font-weight: 400;
   color: var(--slate);
   font-variant-numeric: tabular-nums;
 }
 .option.fresh {
   border-top: 1px solid var(--line);
-  border-radius: 0 0 4px 4px;
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
   color: var(--slate);
   font-weight: 400;
 }
@@ -45,6 +46,6 @@
 }
 .options-none {
   padding: 6px 9px;
-  font-size: 15px;
+  font-size: var(--size-text);
   color: var(--slate);
 }

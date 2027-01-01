@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { expect, test, vi } from "vitest";
-import { KEYS, type KeyAnswers, useKeys } from "./keys";
+import { KEYS, type KeyAnswers, LevelContext, useKeys, useLevel } from "./keys";
 
 function Answers({ to }: { to: KeyAnswers }) {
   useKeys(to);
@@ -75,18 +76,18 @@ test("while typing in a field only Esc, Enter and Ctrl answer", () => {
 });
 
 test("the newest answers first, and the one before it once it is gone", () => {
-  const [screenClose, bandClose, search] = [vi.fn(), vi.fn(), vi.fn()];
-  const page = (band: boolean) => (
+  const [screenClose, drawerClose, search] = [vi.fn(), vi.fn(), vi.fn()];
+  const page = (isOpen: boolean) => (
     <>
       <Answers to={{ close: screenClose, search }} />
-      {band && <Answers to={{ close: bandClose }} />}
+      {isOpen && <Answers to={{ close: drawerClose }} />}
     </>
   );
   const { rerender } = render(page(false));
   rerender(page(true));
   press("Escape");
   press("k", { ctrlKey: true });
-  expect(bandClose).toHaveBeenCalledOnce();
+  expect(drawerClose).toHaveBeenCalledOnce();
   expect(screenClose).not.toHaveBeenCalled();
   expect(search).toHaveBeenCalledOnce();
   rerender(page(false));
@@ -121,4 +122,57 @@ test("Enter on a button is the button's, and an answer with nothing to do leaves
   press("Enter", {}, screen.getByRole("button"));
   expect(open).not.toHaveBeenCalled();
   expect(press("ArrowDown")).toBe(true);
+});
+
+/** A part that opens, with what is in it. */
+function Over({ kind, to, children }: OverProps) {
+  const level = useLevel(kind);
+  useKeys(to, level);
+  return <LevelContext value={level}>{children}</LevelContext>;
+}
+interface OverProps {
+  readonly kind: "drawer" | "popover" | "dialog";
+  readonly to: KeyAnswers;
+  readonly children?: ReactNode;
+}
+
+test("a popover answers before a drawer, and a drawer before the screen, whichever came last", () => {
+  const [ofScreen, ofDrawer, ofPopover] = [vi.fn(), vi.fn(), vi.fn()];
+  const page = (has: string, drawn = 0) => (
+    <>
+      {has.includes("popover") && <Over kind="popover" to={{ close: ofPopover }} />}
+      {has.includes("drawer") && <Over key={drawn} kind="drawer" to={{ close: ofDrawer }} />}
+      <Answers to={{ close: ofScreen }} />
+    </>
+  );
+  // All of them come at once, and the drawer is drawn anew under the popover.
+  const { rerender } = render(page("drawer popover"));
+  rerender(page("drawer popover", 1));
+  press("Escape");
+  expect(ofPopover).toHaveBeenCalledOnce();
+  rerender(page("drawer", 1));
+  press("Escape");
+  expect(ofDrawer).toHaveBeenCalledOnce();
+  rerender(page(""));
+  press("Escape");
+  expect(ofScreen).toHaveBeenCalledOnce();
+});
+
+test("under an open dialog only what is in it answers", () => {
+  const [ofPopover, ofForm, undo] = [vi.fn(), vi.fn(), vi.fn()];
+  render(
+    <>
+      <Over kind="popover" to={{ close: ofPopover, undo }} />
+      <dialog open>
+        <Over kind="dialog" to={{}}>
+          <Answers to={{ close: ofForm }} />
+        </Over>
+      </dialog>
+    </>,
+  );
+  press("Escape");
+  press("z", { ctrlKey: true });
+  expect(ofForm).toHaveBeenCalledOnce();
+  expect(ofPopover).not.toHaveBeenCalled();
+  expect(undo).not.toHaveBeenCalled();
 });

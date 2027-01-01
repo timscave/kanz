@@ -95,7 +95,7 @@ struct Taken<'a> {
     /// Every change that was looked at: each goes once.
     seen: BTreeSet<Id>,
     steps: Vec<Step>,
-    /// The change that could not go.
+    /// The change that could not go, when it may in another order.
     stuck: Option<Id>,
     /// How many changes may go.
     most: usize,
@@ -557,7 +557,9 @@ impl Store {
                     changed_back_blocks = false;
                     continue;
                 }
-                if later.is_empty() {
+                // Nothing but a redo brings back what is not in the budget, whatever goes before.
+                let lacks = later.is_empty() && self.lacks(&blocked)?;
+                if later.is_empty() && !lacks {
                     // What went already may have brought back an older record that leans on it: a
                     // transaction that was in another category while this one was put back.
                     let brought_back = taken.brought_back(&blocked.records);
@@ -567,7 +569,7 @@ impl Store {
                     // Nothing leans on it: what it needs was undone since.
                     let mut undone = self.in_the_way(&blocked, head.id, version)?;
                     undone.retain(|one| !seen.contains(&one.id));
-                    taken.stuck = Some(head.id);
+                    taken.stuck = (!lacks).then_some(head.id);
                     return Err(self.refusal(undone, version)?);
                 };
                 if how != How::WithLater {
@@ -582,6 +584,27 @@ impl Store {
     fn did_at(&self, head: &ChangeHead) -> Result<u64> {
         let versions = log::versions(&self.connection, head.id)?;
         Ok(did_at(&self.connection, versions, head.applied)?.unwrap_or(head.version))
+    }
+
+    /// Whether a record that is in the way is so because it is not in the budget, before anything is taken back.
+    fn lacks(&self, blocked: &Blocked) -> Result<bool> {
+        if blocked.by_money {
+            return Ok(false);
+        }
+        for &(entity, id) in &blocked.records {
+            let is_there = match entity {
+                Entity::Account => self.budget.account(id).is_some(),
+                Entity::Group => self.budget.group(id).is_some(),
+                Entity::Category => self.budget.category(id).is_some(),
+                Entity::Loan => self.budget.loan(id).is_some(),
+                Entity::Transaction => records::transaction(&self.connection, id)?.is_some(),
+                _ => true,
+            };
+            if !is_there {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether a change that is undone was undone by a balancing change.

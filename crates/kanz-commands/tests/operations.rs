@@ -1359,6 +1359,38 @@ fn named(problem: &Problem) -> Vec<i64> {
     problem.changes.iter().map(|one| one.change).collect()
 }
 
+/// A later change that has to go too can need what was undone since. That comes first, and not the change that
+/// made the transaction.
+#[test]
+fn an_undo_of_several_names_what_one_of_them_needs() {
+    let budget = Budget::small();
+    let books = budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let made = budget.done("add_transaction", lunch());
+    let edit = |field: &str, value: &str| {
+        let mut input = json!({ "transaction": made["record"] });
+        input[field] = json!(value);
+        change(&budget.done("edit_transaction", input))
+    };
+    let into = edit("category", "Books");
+    edit("category", "Fun");
+    edit("category", "Food");
+    budget.undo(books);
+
+    let all = json!({"change": into, "choice": "undo_later"});
+    let problem = budget.refused("undo", all.clone());
+    assert_eq!(problem.code, Code::Refused);
+    assert_eq!(named(&problem), [books]);
+    assert_eq!(
+        problem.next.unwrap(),
+        "Redo this one first: Added the category Books in Daily."
+    );
+    budget.done("redo", json!({ "change": books }));
+    budget.done("undo", all);
+    assert_eq!(budget.balance("Current"), "9 920.00");
+}
+
 /// A change that is undone with a balancing change leaves its records. Undone for good it takes them along, and
 /// then a redo that needs them says so.
 #[test]

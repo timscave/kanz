@@ -1,4 +1,4 @@
-/** What opens from any screen, over the page or in its band. */
+/** What opens from any screen, over the page. */
 export interface OverProps {
   readonly onClose: () => void;
 }

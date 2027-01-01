@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
-import { Facts, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Facts, Hint } from "../../parts/Details";
 import { type LoanFields, LoanTerms, termsOf } from "../../parts/LoanTerms";
 import { Modal } from "../../parts/Modal";
 import { MONTHS_AHEAD, MonthField } from "../../parts/MonthField";
@@ -9,6 +9,7 @@ import {
   type LoanView,
   type Preview,
   type Problem,
+  useCommit,
   useMonths,
   useOpened,
   usePreview,
@@ -16,7 +17,6 @@ import {
   useUnsaved,
   useWrite,
 } from "../../store";
-import { useCommit } from "../goals/useCommit";
 import { PaidFrom } from "./PaidFrom";
 
 interface FormProps {
@@ -70,7 +70,7 @@ export function TermsModal({ view, onClose }: FormProps) {
         startAt={fields.kind === "interest" ? "payment" : "who"}
       />
       {fields.kind !== "lent" && (
-        <PaidFrom value={category} onChange={setCategory} now={loan.category?.id} labelled />
+        <PaidFrom value={category} onChange={setCategory} now={loan.category?.id} />
       )}
     </FormModal>
   );

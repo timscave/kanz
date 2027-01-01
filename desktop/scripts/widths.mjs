@@ -39,7 +39,7 @@ export const atEachWidth = (app) => async (page, screen) => {
 
 /** Forms that the walk with the keys does not open. */
 const FORMS = [
-  ["A split", "/settings/apps", "n", "Tab to Split over categories", "Enter"],
+  ["A split", "/settings/apps", "Escape", "n", "Tab to Split over categories", "Enter"],
   [
     "The terms of a loan",
     "/accounts/",
@@ -49,7 +49,6 @@ const FORMS = [
     "Tab to Change: Payment",
     "Enter",
   ],
-  ["Add account", "/accounts/", "Escape", "Tab to Add account", "Enter"],
 ];
 
 /** From the first account, which has the focus once the sidebar is open. */
@@ -58,6 +57,7 @@ const account = (at) => ["Tab to Accounts", "Enter", ...Array(at).fill("Tab"), "
 const NARROW = {
   "An account": ["Escape", ...account(1)],
   "A loan": ["Escape", ...account(3)],
+  "Add account": ["Escape", ...account(6)],
   "Settings, accounts": ["Escape", "Tab to Groups and categories", "Tab", "Enter"],
 };
 

@@ -329,9 +329,16 @@ export const SCREENS = [
   ["A payment", "/accounts/", "Tab to Record a payment", "Enter"],
   ["Settings", "/settings", "Escape", "Tab to Settings", "Enter"],
   ["Connecting", "/settings?open=", "Tab to Connect to a main server", "Enter"],
+  ["Add account", "/settings", "Escape", "Tab to Add account", "Enter"],
   ["Settings, accounts", "/settings/accounts", "Escape", "Tab to Accounts", "Enter"],
-  ["Settings, categories", "/settings/categories", "Tab to Groups and categories", "Enter"],
-  ["Settings, connected apps", "/settings/apps", "Tab to Connected apps", "Enter"],
+  // The first of the list, after Add account. The sidebar has links of the same names.
+  ["An account in Settings", "/settings/accounts", "Tab to Connected apps", "Tab", "Tab", "Enter"],
+  ["Settings, categories", "/settings/categories", "Escape", "Tab to Groups and cat", "Enter"],
+  ["A category in Settings", "/settings/categories", "Tab to Fuel", "Enter"],
+  ["A group in Settings", "/settings/categories", "Escape", "Tab to Everyday", "Enter"],
+  ["A new group", "/settings/categories", "Escape", "Tab to New group", "Enter"],
+  ["Settings, connected apps", "/settings/apps", "Escape", "Tab to Connected apps", "Enter"],
+  ["A new app", "/settings/apps", "Tab to Connect an app", "Enter"],
 ];
 
 export async function press(page, what) {

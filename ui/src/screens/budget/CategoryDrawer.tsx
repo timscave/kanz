@@ -1,7 +1,7 @@
 import { flushSync } from "react-dom";
 import { spendingAt } from "../../frame/addresses";
-import { Actions, Facts, Hint, Lead, Lines } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Actions, Facts, Hint, Lead, Lines } from "../../parts/Details";
 import { Drawer } from "../../parts/Drawer";
 import {
   type CategoryDetail,

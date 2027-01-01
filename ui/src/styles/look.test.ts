@@ -33,7 +33,7 @@ test("nothing is in capitals", () => {
 
 test("only the name of the app and what is typed in a terminal have wider spacing", () => {
   expect(where(/letter-spacing: 0?\.[0-9]/).sort()).toEqual([
-    ".about-server ~ div .token",
+    ".about-file .token",
     ".brand",
     ".command",
     ".first-run .how-to-get-it .token",
@@ -149,7 +149,6 @@ test("figures are in the condensed face, but in a sentence, a date or a count", 
   expect(words.sort()).toEqual(
     [
       // In a title, which is in the condensed face already.
-      ".band-title b",
       ".home-title b",
       // An amount in a sentence goes with the sentence.
       ".figure p b",

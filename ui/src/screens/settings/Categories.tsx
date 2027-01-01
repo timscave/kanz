@@ -7,10 +7,10 @@ import { Icon } from "../../parts/Icon";
 import { List } from "../../parts/List";
 import { Row, RowName, RowWords } from "../../parts/Row";
 import { type SetupGroup, useRead, useWrite } from "../../store";
-import { CategoryBand, GroupBand, NewBand } from "./CategoryBands";
+import { CategoryModal, GroupModal, NewModal } from "./CategoryForms";
 import { Section } from "./Section";
 
-/** What the band is about. */
+/** What is open in the modal. */
 type Open =
   | { readonly kind: "group" | "category"; readonly id: number }
   | { readonly kind: "new"; readonly group?: SetupGroup };
@@ -73,7 +73,7 @@ export function Categories() {
     const isOver = dragged && over?.id === spot.id && dragged.id !== spot.id;
     const comesDown = dragged?.kind === spot.kind && dragged.group === spot.group;
     return (
-      // biome-ignore lint/a11y/noStaticElementInteractions: the band has the same by keyboard
+      // biome-ignore lint/a11y/noStaticElementInteractions: the modal has the same by keyboard
       <div
         key={spot.id}
         className={classes(
@@ -105,18 +105,17 @@ export function Categories() {
     );
   };
 
-  const band = group ? (
-    <GroupBand key={group.id} group={group} groups={groups} onClose={close} />
+  const modal = group ? (
+    <GroupModal key={group.id} group={group} groups={groups} onClose={close} />
   ) : holder && open?.kind === "category" ? (
-    <CategoryBand key={open.id} id={open.id} group={holder} groups={groups} onClose={close} />
+    <CategoryModal key={open.id} id={open.id} group={holder} groups={groups} onClose={close} />
   ) : open?.kind === "new" ? (
-    <NewBand key={`new ${open.group?.id}`} group={open.group} onClose={close} />
+    <NewModal key={`new ${open.group?.id}`} group={open.group} onClose={close} />
   ) : undefined;
 
   return (
     <Section
       id="categories"
-      band={band}
       actions={
         <Button icon="plus" onClick={() => setOpen({ kind: "new" })}>
           New group
@@ -173,6 +172,7 @@ export function Categories() {
           ))}
         </List>
       )}
+      {modal}
     </Section>
   );
 }

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Facts, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Facts, Hint } from "../../parts/Details";
 import { Drawer } from "../../parts/Drawer";
 import {
   type Problem,

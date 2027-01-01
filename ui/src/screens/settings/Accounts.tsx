@@ -2,14 +2,15 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 import { accountAt } from "../../frame/addresses";
 import { useFrame } from "../../frame/FrameData";
-import { Actions, Band, BandTitle, Hint, Lead } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Actions, Hint, Lead } from "../../parts/Details";
 import { EmptyState } from "../../parts/EmptyState";
 import { List } from "../../parts/List";
 import { Row, RowFigure, RowName, RowWords } from "../../parts/Row";
-import { type AccountKind, type AccountView, useRead, useWrite } from "../../store";
-import { Delete, Rename } from "./Edit";
+import { type AccountKind, type AccountView, useRead } from "../../store";
+import { Delete, Edit, Moves } from "./Edit";
 import { Section } from "./Section";
+import { useAtOnce } from "./useAtOnce";
 
 const KINDS: Readonly<Record<AccountKind, string>> = {
   cash: "Cash",
@@ -34,21 +35,7 @@ export function Accounts() {
   const opened = accounts[at];
 
   return (
-    <Section
-      id="accounts"
-      actions={<Button onClick={onAddAccount}>Add account</Button>}
-      band={
-        opened && (
-          <AccountBand
-            key={opened.id}
-            account={opened}
-            at={at}
-            count={accounts.length}
-            onClose={() => setOpen(undefined)}
-          />
-        )
-      }
-    >
+    <Section id="accounts" actions={<Button onClick={onAddAccount}>Add account</Button>}>
       {accounts.length === 0 ? (
         <EmptyState
           sentence="There are no accounts yet."
@@ -72,60 +59,55 @@ export function Accounts() {
           ))}
         </List>
       )}
+      {opened && (
+        <AccountModal
+          key={opened.id}
+          account={opened}
+          at={at}
+          count={accounts.length}
+          onClose={() => setOpen(undefined)}
+        />
+      )}
     </Section>
   );
 }
 
-interface AccountBandProps {
+interface AccountModalProps {
   readonly account: AccountView;
   readonly at: number;
   readonly count: number;
   readonly onClose: () => void;
 }
 
-function AccountBand({ account, at, count, onClose }: AccountBandProps) {
-  const run = useWrite();
+function AccountModal({ account, at, count, onClose }: AccountModalProps) {
+  const atOnce = useAtOnce();
   const navigate = useNavigate();
-  const { id, name, closed } = account;
-  const move = (position: number) =>
-    run("manage_setup", { action: "move", what: "account", target: id, position });
+  const { id, name, closed, balance } = account;
+  const one = { what: "account", id, atOnce } as const;
   return (
-    <Band label={name} onClose={onClose}>
-      <div>
-        <BandTitle title={name} figure={account.balance.text} />
-        <Rename what="account" id={id} name={name} />
-      </div>
-      <div>
+    <Edit {...one} name={name} about={[["Balance", balance.text]]} onClose={onClose}>
+      <section>
         <Lead>Its place in the list</Lead>
         <Actions>
-          <Button disabled={at === 0} onClick={() => move(at - 1)}>
-            Move up
-          </Button>
-          <Button disabled={at === count - 1} onClick={() => move(at + 1)}>
-            Move down
-          </Button>
+          <Moves {...one} at={at} count={count} />
           <Button look="minor" icon="arrow" onClick={() => navigate(accountAt(id))}>
             Open the account
           </Button>
         </Actions>
-      </div>
-      <div>
+      </section>
+      <section>
         <Actions>
           <Button
             onClick={() =>
-              run("manage_setup", {
-                action: closed ? "reopen" : "close",
-                what: "account",
-                target: id,
-              })
+              atOnce.run({ action: closed ? "reopen" : "close", what: "account", target: id })
             }
           >
             {closed ? "Reopen" : "Close"}
           </Button>
         </Actions>
         <Hint>A closed account keeps its history. One without transactions can be deleted.</Hint>
-        <Delete what="account" id={id} label="" onDone={onClose} />
-      </div>
-    </Band>
+        <Delete {...one} onDone={onClose} />
+      </section>
+    </Edit>
   );
 }

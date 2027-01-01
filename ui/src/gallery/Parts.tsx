@@ -3,10 +3,11 @@ import { Link } from "react-router";
 import { Page, PageHeader } from "../frame/Page";
 import { SyncStatus } from "../frame/SyncStatus";
 import { SYNCS } from "../mock/syncing";
-import { Actions, Band, BandTitle, Facts, Hint, Lead, Lines } from "../parts/Band";
 import { Bar, Filters } from "../parts/Bar";
 import { Button, IconButton, LinkButton, WordButton } from "../parts/Button";
 import { Chip } from "../parts/Chip";
+import { Actions, Facts, Hint, Lead, Lines } from "../parts/Details";
+import { Drawer } from "../parts/Drawer";
 import { EmptyState } from "../parts/EmptyState";
 import { AmountField, Checkbox, SearchField, Segmented, Switch } from "../parts/Fields";
 import { ColumnHeading, GroupHeading } from "../parts/GroupHeading";
@@ -116,7 +117,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
   const [month, setMonth] = useState<string>();
   const [terms, setTerms] = useState(NO_TERMS);
   const [selected, setSelected] = useState("Eating out");
-  const [band, setBand] = useState(false);
+  const [isOpen, setIsOpen] = useState(false);
   const [notice, setNotice] = useState(0);
   const [search, setSearch] = useState(false);
   const opened = categories.find((one) => one.name === selected);
@@ -124,25 +125,24 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
 
   return (
     <Page
-      band={
-        band &&
+      drawer={
+        isOpen &&
         opened && (
-          <Band key={opened.name} label={opened.name} onClose={() => setBand(false)}>
-            <div>
-              <BandTitle
-                title={opened.name}
-                words={opened.group}
-                figure={opened.available.text}
-                bad={opened.available.milli < 0}
-              />
-              <Facts
-                facts={[
-                  ["Assigned", opened.assigned.text],
-                  ["Activity", opened.activity.text],
-                ]}
-              />
-            </div>
-            <div>
+          <Drawer
+            key={opened.name}
+            title={opened.name}
+            words={opened.group}
+            figure={opened.available.text}
+            tone={opened.available.milli < 0 ? "bad" : undefined}
+            onClose={() => setIsOpen(false)}
+          >
+            <Facts
+              facts={[
+                ["Assigned", opened.assigned.text],
+                ["Activity", opened.activity.text],
+              ]}
+            />
+            <section>
               <Lead>Cover 120.00 from</Lead>
               <Actions>
                 <AmountField look="line" label="Amount" value={sum} unit="MAD" onChange={setSum} />
@@ -156,7 +156,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
                 <Button look="main">Move</Button>
               </Actions>
               <Hint>Left as it is, it comes out of January’s Ready to assign.</Hint>
-            </div>
+            </section>
             <Lines
               title="This month"
               words="3 transactions"
@@ -167,7 +167,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
                 figure: one.amount.text,
               }))}
             />
-          </Band>
+          </Drawer>
         )
       }
     >
@@ -346,7 +346,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
               selected={one.name === selected}
               onOpen={() => {
                 setSelected(one.name);
-                setBand(true);
+                setIsOpen(true);
               }}
             >
               <RowName>{one.name}</RowName>
@@ -400,7 +400,7 @@ export function Parts({ scenes }: { readonly scenes: readonly string[] }) {
         heads={[{ name: "Account" }, { name: "Amount", end: true }]}
       />
       <Section name="Things that open">
-        <Button onClick={() => setBand(true)}>Open the band</Button>
+        <Button onClick={() => setIsOpen(true)}>Open the drawer</Button>
         <Button onClick={() => setNotice(notice + 1)}>Show a notice</Button>
         <Button onClick={() => setSearch(true)}>Open the dialog</Button>
       </Section>

@@ -53,16 +53,7 @@ export function General() {
   const isCopy = sync?.role === "copy";
 
   return (
-    <Section
-      id="general"
-      band={
-        open === "connect" ? (
-          <Connect folder={status?.backups.folder} onClose={onClose} />
-        ) : (
-          open === "disconnect" && <Disconnect sync={sync} onClose={onClose} />
-        )
-      }
-    >
+    <Section id="general">
       <div className="settings">
         <GroupHeading name="Formats" />
         <ul>
@@ -105,6 +96,8 @@ export function General() {
         </ul>
         <Updates />
       </div>
+      {open === "connect" && <Connect folder={status?.backups.folder} onClose={onClose} />}
+      {open === "disconnect" && <Disconnect sync={sync} onClose={onClose} />}
     </Section>
   );
 }

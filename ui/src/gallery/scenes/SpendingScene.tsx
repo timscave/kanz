@@ -1,9 +1,9 @@
 import { type ReactNode, useState } from "react";
 import { Page, PageHeader } from "../../frame/Page";
-import { Actions, Hint } from "../../parts/Band";
 import { Bar, Filters } from "../../parts/Bar";
 import { Button } from "../../parts/Button";
 import { classes } from "../../parts/classes";
+import { Actions, Hint } from "../../parts/Details";
 import { Drawer } from "../../parts/Drawer";
 import { AmountField, DateField, SearchField, Segmented } from "../../parts/Fields";
 import { ColumnHeading } from "../../parts/GroupHeading";

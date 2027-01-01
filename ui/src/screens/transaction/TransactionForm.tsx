@@ -1,6 +1,6 @@
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
-import { Actions, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Actions, Hint } from "../../parts/Details";
 import { Drawer } from "../../parts/Drawer";
 import { AmountField, DateField, Segmented } from "../../parts/Fields";
 import { Modal } from "../../parts/Modal";

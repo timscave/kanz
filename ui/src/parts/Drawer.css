@@ -1,5 +1,5 @@
 /* Over the right side of the page, until the page beside it has its 640 px. */
-.drawer-place:not([hidden]) {
+.drawer-place {
   --comes-from: translateX(24px);
   position: absolute;
   inset: 0 0 0 auto;
@@ -22,7 +22,7 @@
 }
 /* 240 of the sidebar, 640 of the page and the 380 of the drawer. */
 @media (min-width: 1260px) {
-  .frame:has(> main > .drawer-place:not([hidden]) > .drawer) {
+  .frame:has(> main > .drawer-place > .drawer) {
     --page-end: var(--drawer);
   }
   .drawer {

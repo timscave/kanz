@@ -17,11 +17,10 @@
   white-space: nowrap;
   box-shadow: 0 8px 24px color-mix(in srgb, var(--ink) 22%, transparent);
 }
-/* Over the band when one is open, and over the foot of a drawer that lies over the page, so that it never
-   covers the buttons of a form. */
+/* Over the foot of a drawer that lies over the page, so that it never covers the buttons of a form. */
 @supports (bottom: anchor(top)) {
   .notice {
-    bottom: calc(max(anchor(--band top, 0px), anchor(--drawer-foot top, 0px)) + 18px);
+    bottom: calc(anchor(--drawer-foot top, 0px) + 18px);
   }
 }
 .notice > span {

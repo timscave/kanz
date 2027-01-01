@@ -1,6 +1,6 @@
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { Actions, Hint } from "../../parts/Band";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../parts/Button";
+import { Hint } from "../../parts/Details";
 import { Labelled } from "../../parts/Fields";
 import { Says } from "../../parts/Says";
 import { type Problem, useMainServer } from "../../store";
@@ -10,37 +10,41 @@ import "./Settings.css";
 export const GETTING = "Getting the budget from the main server. This can take a minute.";
 const LABEL = "The file from the main server";
 
-interface ConnectFormProps {
+interface FileProps {
   readonly file: string | undefined;
   readonly waits: boolean;
   /** The server has not said yet how it ended. */
   readonly unsure: boolean;
   readonly problem: Problem | undefined;
-  /** `page` is the first screen: its heading names the field, and Connect is its main button. */
-  readonly look?: "band" | "page";
-  /** The words of the button that leaves the form. A page has none while the budget may be on its way. */
-  readonly leave?: string;
   readonly onConnect: (file: string) => void;
-  readonly onLeave: () => void;
 }
 
-/** The file from the main server is all that connecting needs. No address and no token is typed. */
-export function ConnectForm(props: ConnectFormProps) {
-  const { file: asked = "", waits, unsure, problem, onConnect, onLeave } = props;
-  const { look = "band", leave = "Cancel" } = props;
+/**
+ * The file from the main server is all that connecting needs. No address and no token is typed. The field
+ * and the button are for the form around them: the modal of Settings, and the first screen.
+ */
+export function useFile({ file: asked = "", waits, unsure, problem, onConnect }: FileProps) {
   const { chooseFile } = useMainServer();
   const [file, setFile] = useState(asked);
   const input = useRef<HTMLInputElement>(null);
-  const id = useId();
   useEffect(() => {
     if (problem) input.current?.focus();
   }, [problem]);
-
   const isEmpty = file.trim() === "";
-  const connect = (event: FormEvent) => {
-    event.preventDefault();
+  const connect = () => {
     if (!isEmpty && !waits && !unsure) onConnect(file.trim());
   };
+  return { file, setFile, input, isEmpty, chooseFile, connect, waits, unsure, problem };
+}
+
+interface PartProps {
+  readonly form: ReturnType<typeof useFile>;
+}
+
+/** `named` is for a page where a heading has the words of the label already. */
+export function FileField({ form, named }: PartProps & { readonly named?: boolean }) {
+  const { file, setFile, input, chooseFile, waits, problem } = form;
+  const id = useId();
   const choose = async () => {
     const chosen = await chooseFile?.();
     if (chosen) setFile(chosen);
@@ -80,33 +84,36 @@ export function ConnectForm(props: ConnectFormProps) {
   );
 
   return (
-    <form onSubmit={connect}>
-      {look === "band" ? (
-        <Labelled label={LABEL} htmlFor={id}>
-          {line}
-        </Labelled>
-      ) : (
+    <>
+      {named ? (
         <>
           <label className="unseen" htmlFor={id}>
             {LABEL}
           </label>
           {line}
         </>
+      ) : (
+        <Labelled label={LABEL} htmlFor={id}>
+          {line}
+        </Labelled>
       )}
       <Says id={`${id}-says`} text={text} problem={waits ? undefined : problem} />
-      <Actions>
-        <Button
-          type="submit"
-          look="main"
-          disabled={isEmpty}
-          why={chooseFile && "Choose the file first"}
-          aria-disabled={waits || unsure}
-        >
-          {waits ? "Connecting" : "Connect"}
-        </Button>
-        {!waits && !(unsure && look === "page") && <Button onClick={onLeave}>{leave}</Button>}
-      </Actions>
-    </form>
+    </>
+  );
+}
+
+export function ConnectButton({ form }: PartProps) {
+  const { chooseFile, isEmpty, waits, unsure } = form;
+  return (
+    <Button
+      type="submit"
+      look="main"
+      disabled={isEmpty}
+      why={chooseFile && "Choose the file first"}
+      aria-disabled={waits || unsure}
+    >
+      {waits ? "Connecting" : "Connect"}
+    </Button>
   );
 }
 

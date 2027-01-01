@@ -76,11 +76,6 @@
 .setup-columns .drop-under::before {
   inset: auto 0 0;
 }
-.band form {
-  display: grid;
-  gap: 9px;
-  align-content: start;
-}
 .hues {
   display: flex;
   flex-wrap: wrap;

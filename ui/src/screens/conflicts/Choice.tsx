@@ -1,6 +1,6 @@
 import { type ComponentProps, useEffect, useId, useLayoutEffect, useState } from "react";
-import { Actions, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Actions, Hint } from "../../parts/Details";
 import { Drawer } from "../../parts/Drawer";
 import { capital } from "../../parts/formats";
 import { useMeant } from "../../parts/useMeant";

@@ -1,9 +1,9 @@
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { accountAt, spendingAt } from "../../frame/addresses";
-import { Actions, Hint, Lead } from "../../parts/Band";
 import { LinkButton } from "../../parts/Button";
 import { Chip } from "../../parts/Chip";
+import { Actions, Hint, Lead } from "../../parts/Details";
 import { GroupHeading } from "../../parts/GroupHeading";
 import { Row, RowFigure, RowName, RowWords } from "../../parts/Row";
 import { Select } from "../../parts/Select";

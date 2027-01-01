@@ -1,15 +1,17 @@
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router";
-import { Actions, Band, BandTitle, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Hint } from "../../parts/Details";
 import { AmountField, Checkbox, Segmented, TextField } from "../../parts/Fields";
 import { LoanTerms, NO_TERMS, termsOf } from "../../parts/LoanTerms";
+import { Modal } from "../../parts/Modal";
 import { Says } from "../../parts/Says";
 import { PaidFrom } from "../../screens/loan/PaidFrom";
 import {
   type AccountKind,
   type ManageSetupInput,
   useAmount,
+  useCommit,
   usePreview,
   useSettings,
   useUnsaved,
@@ -19,8 +21,6 @@ import { accountAt } from "../addresses";
 import type { OverProps } from "./types";
 import "./AddAccount.css";
 
-const COLUMNS =
-  "clamp(150px, 35.2cqi - 136px, 230px) minmax(0, 1fr) clamp(180px, 30.8cqi - 70px, 250px)";
 const KINDS = [
   { id: "current", name: "Current" },
   { id: "savings", name: "Savings" },
@@ -57,57 +57,55 @@ export function AddAccount({ onClose }: OverProps) {
   const preview = usePreview("manage_setup", input);
   const typed = useAmount(balance);
   const wrongAmount = balance.trim() ? typed.problem : undefined;
-  const problem = name.trim() || tried ? preview.problem : wrongAmount;
+  const { commit, problem: refused } = useCommit(input, onClose);
+  const problem = refused ?? (name.trim() || tried ? preview.problem : wrongAmount);
 
-  const add = async (event: FormEvent) => {
-    event.preventDefault();
+  const add = () => {
     setTried(true);
     if (!preview.result) return;
-    // The page shows it when the server has given it its number.
-    const { result } = await run("manage_setup", input);
-    if (!result) return;
-    onClose();
-    if (result.record) navigate(accountAt(result.record));
+    commit((quiet) => {
+      const sent = run("manage_setup", input, { quiet });
+      // Its page can be opened when the server has given it its number. One that is queued has none.
+      sent.then(({ result }) => result?.record && navigate(accountAt(result.record)));
+      return sent;
+    });
   };
 
   return (
-    <Band label="Add account" columns={COLUMNS} onClose={onClose}>
-      <div>
-        <BandTitle title="Add account" />
-        <Hint>
-          {isLoan
-            ? "A loan is beside the budget. Its payments come out of a category."
-            : "What is in it today goes to Ready to assign."}
-        </Hint>
-      </div>
-      <form id="add-account" className="add-account" onSubmit={add} noValidate>
-        <Segmented label="Kind of account" options={KINDS} value={kind} onChange={setKind} />
-        <div className="add-account-fields">
-          <TextField label="Name" value={name} onChange={setName} autoFocus />
-          <AmountField
-            label={
-              isLent ? "Still owed to you" : isLoan ? "Still owed today" : "What is in it today"
-            }
-            value={balance}
-            unit={currency}
-            onChange={setBalance}
-          />
-        </div>
-        {kind === "savings" && (
-          <Checkbox label="Its money is in the budget" checked={onBudget} onChange={setOnBudget} />
-        )}
-        {isLoan && <LoanTerms value={terms} onChange={setTerms} currency={currency} />}
-        {isLoan && !isLent && <PaidFrom value={category} onChange={setCategory} />}
-      </form>
-      <div>
-        <Actions>
-          <Button look="main" type="submit" form="add-account">
+    <Modal
+      title="Add account"
+      onClose={onClose}
+      onSubmit={add}
+      foot={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button look="main" type="submit">
             Add the account
           </Button>
-          <Button onClick={onClose}>Cancel</Button>
-        </Actions>
-        <Says text={preview.result?.effect.notes.join(" ")} problem={problem} />
+        </>
+      }
+    >
+      <Hint>
+        {isLoan
+          ? "A loan is beside the budget. Its payments come out of a category."
+          : "What is in it today goes to Ready to assign."}
+      </Hint>
+      <Segmented label="Kind of account" options={KINDS} value={kind} onChange={setKind} />
+      <div className="add-account-fields">
+        <TextField label="Name" value={name} onChange={setName} autoFocus />
+        <AmountField
+          label={isLent ? "Still owed to you" : isLoan ? "Still owed today" : "What is in it today"}
+          value={balance}
+          unit={currency}
+          onChange={setBalance}
+        />
       </div>
-    </Band>
+      {kind === "savings" && (
+        <Checkbox label="Its money is in the budget" checked={onBudget} onChange={setOnBudget} />
+      )}
+      {isLoan && <LoanTerms value={terms} onChange={setTerms} currency={currency} />}
+      {isLoan && !isLent && <PaidFrom value={category} onChange={setCategory} />}
+      <Says text={preview.result?.effect.notes.join(" ")} problem={problem} />
+    </Modal>
   );
 }

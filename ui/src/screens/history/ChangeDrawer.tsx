@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Actions, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { classes } from "../../parts/classes";
+import { Actions, Hint } from "../../parts/Details";
 import { Drawer } from "../../parts/Drawer";
 import { Icon } from "../../parts/Icon";
 import {

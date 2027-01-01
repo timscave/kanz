@@ -16,11 +16,12 @@ function person(page) {
   const main = page.getByRole("main");
   const button = (name, within = page) =>
     within.getByRole("button", { name, exact: typeof name === "string" }).first();
-  const band = (name) => page.getByRole("region", { name, exact: true });
+  /** What is open beside the list of Home. */
+  const part = (name) => page.getByRole("region", { name, exact: true });
   const modal = (name) => page.getByRole("dialog", { name, exact: true });
   const self = {
     page,
-    band,
+    part,
     modal,
     press: (name, within) => button(name, within).click(),
     /** For a button that comes in the place of another one: it takes no click in the first half second. */
@@ -56,12 +57,12 @@ function person(page) {
     },
     async addAccount(name, kind, fields, paidFrom) {
       await self.press("Add account");
-      const form = band("Add account");
+      const form = modal("Add account");
       await form.getByRole("radio", { name: kind, exact: true }).check({ force: true });
       for (const [field, value] of Object.entries({ Name: name, ...fields })) {
         await self.type(field, value, form);
       }
-      if (paidFrom) await self.choose("Category", paidFrom, form);
+      if (paidFrom) await self.choose("Payments come out of", paidFrom, form);
       await self.press("Add the account", form);
       await self.heading(name);
     },
@@ -109,10 +110,12 @@ async function payday(me) {
     await me.press("New group");
     await me.type("Name", group);
     await me.page.keyboard.press("Enter");
+    await me.press("Done");
     for (const category of categories) {
       await me.press(`Add category to ${group}`);
       await me.type("Name", category);
       await me.page.keyboard.press("Enter");
+      await me.press("Done");
       await me.has(category);
     }
   }
@@ -185,8 +188,8 @@ async function middle(me) {
   await me.pressNew("Move");
   await me.reads("2 365.00 ready to assign");
   await me.press("Savings");
-  await me.type("Real balance", "800", me.band("Savings"));
-  await me.pressNew("Check", me.band("Savings"));
+  await me.type("Real balance", "800", me.part("Savings"));
+  await me.pressNew("Check", me.part("Savings"));
   await me.has("Undo: Reconciled Savings at 800.00");
 
   await me.spend("500", { Title: "Landlord", Category: "Rent", ...current });

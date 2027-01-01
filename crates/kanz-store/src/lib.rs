@@ -47,7 +47,7 @@ pub use conflicts::{MadeOn, Uses};
 pub use connections::{
     AdminEntry, Connected, admin_log, connections, device_hashes, find_connection, is_connected,
 };
-pub use error::{Result, StoreError, twice};
+pub use error::{NeededBy, Result, StoreError, twice};
 pub use formats::{Asks, Told};
 pub use log::{
     Act, Application, ApplicationHead, ApplicationKind, Area, Asked, ChangeHead, Entry, Keyed,

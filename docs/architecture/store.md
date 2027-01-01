@@ -258,8 +258,17 @@ room.
   as applied, and for the money in an account as undone. When the change had a balancing change then and is
   applied now, the refusal asks for another one.
 - **A balancing change that was taken out is gone for good.** The next one for the same change has other
-  transactions. A later change that touched the ones that are gone cannot be put back, and its redo is refused
-  with the change that the balance was for. It has to be made again.
+  transactions. A later change that touched the ones that are gone cannot be put back or taken back. A
+  transaction that was changed and changed back looks as it was made, so the redo that takes the balance out
+  does not ask about the two changes, and both still stand.
+  - Its undo and its redo are refused with the change that the balance was for. This comes before any
+    question: there are no later changes to choose about, and a balancing change would take back money that
+    went with the transaction.
+  - When such a change has to go with another one, the undo of that one is refused with both.
+  - Such a change can have a balancing change of its own. Its redo is refused too, since no undo could give
+    that balance again. Its transactions stay, and can be deleted like any other.
+  - It is not in the way of what needs room in an account or on a loan. Only the change that the balance was
+    for is.
 
 ## Tests
 

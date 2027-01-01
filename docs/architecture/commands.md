@@ -293,7 +293,9 @@ not, and undo and redo.
 - After each change: undo gives back every figure there was, and redo brings back every figure there
   was after it. Whole reads are compared. A refused undo or redo names what comes first, and doing
   that in turn gets there. Two refusals have no way on: interest that the budget added again by itself, and
-  a [balancing change that is gone](store.md#undo). The walk looks in the log whether the second one is true.
+  a [balancing change that is gone](store.md#undo), for an undo as for a redo. The walk looks in the log
+  whether the second one is true, and that the undo offers no choice. One walk changes balancing transactions
+  and changes them back before the balance is taken out, and goes on until an undo has met that end.
 - After an undo of several that took out no balancing change, all are put back and undone again. The same
   changes go and the figures are the same. One walk moves transactions between new categories and makes
   balancing changes that are taken out again, since there the highest version is often not what was done last.

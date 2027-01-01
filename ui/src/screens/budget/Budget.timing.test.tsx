@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter } from "react-router";
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import { App } from "../../App";
@@ -12,6 +12,8 @@ import type { Network } from "../../test/Network";
 import { mockModule } from "../../test/page";
 
 const FRAME = 16;
+/** Up to here a person takes an answer as immediate. */
+const AT_ONCE = 100;
 const CATEGORY = "Category 7 of the budget";
 
 let network: Network;
@@ -50,7 +52,41 @@ test("a key in the form that assigns", async () => {
       fireEvent.change(field, { target: { value: `${at + 1}+0.5` } });
     }),
   );
-  expect(screen.getByText(/^Leaves .* in Category 7 of the budget\.$/)).toBeDefined();
+  const form = within(screen.getByRole("dialog"));
+  expect(form.getByText(/^Leaves .* in Category 7 of the budget\.$/)).toBeDefined();
+});
+
+test("an arrow that the drawer follows, and a form on the row", async () => {
+  await open();
+  const row = screen.getByRole("button", { name: new RegExp(`^${CATEGORY}`) });
+  await act(async () => void fireEvent.click(row));
+  row.focus();
+  /** How long it takes until what the key brings is drawn. */
+  const pressing = async (key: string, drawn: () => boolean) => {
+    const before = performance.now();
+    await act(async () => void fireEvent.keyDown(document.activeElement as Element, { key }));
+    const took = performance.now() - before;
+    expect(drawn()).toBe(true);
+    return took;
+  };
+  const opened = () => document.querySelector(".drawer h2")?.textContent;
+  await withinBudget("An arrow with a category open", AT_ONCE, async () => {
+    const walk: number[] = [];
+    for (let at = 0; at < 15; at += 1) {
+      const was = opened();
+      const key = at % 2 === 0 ? "ArrowDown" : "ArrowUp";
+      walk.push(await pressing(key, () => opened() !== was));
+    }
+    return median(walk.slice(3));
+  });
+  await withinBudget("Opening a form on a row", AT_ONCE, async () => {
+    const form: number[] = [];
+    for (let at = 0; at < 15; at += 1) {
+      form.push(await pressing("a", () => document.querySelector(".popover") !== null));
+      await pressing("Escape", () => document.querySelector(".popover") === null);
+    }
+    return median(form.slice(3));
+  });
 });
 
 test("an amount typed in place, and Enter", async () => {

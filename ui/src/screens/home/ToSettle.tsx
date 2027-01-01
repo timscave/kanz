@@ -17,7 +17,7 @@ import {
   useWrite,
 } from "../../store";
 import { ReconcileForm, ReconcileWords, useReconcile } from "../account/Reconcile";
-import { Cover, Fund, useMonthLines } from "../budget/CategoryBand";
+import { Cover, Fund, useMonthLines } from "../budget/CategoryDrawer";
 import { MoveForm } from "../budget/forms";
 import { unsigned } from "../transaction/fields";
 import { useCategoryOptions } from "../transaction/useOptions";

@@ -489,7 +489,7 @@ typed is not.
 ### Budget
 
 `screens/budget/`, at `/budget/2026-12?show=overspent&open=14`: the month, the filter and the category
-in the band.
+in the drawer. The arrows take the place of the entry, so Back leaves the drawer in one step.
 
 - `Budget.tsx` has the header, the strip, the bar of filters and the two columns. `columns.ts` cuts
   the groups where the columns are nearest to the same height.
@@ -499,8 +499,14 @@ in the band.
 - `AssignedField.tsx` is the amount typed in place. The next field is found by its category, after
   the write: that can move the groups to other columns. Esc goes from an amount to its category,
   where the arrows, Enter, A and M are, and Shift Tab to the group.
-- `CategoryBand.tsx` and `forms.tsx` are the band with its two forms. The page asks `get_category`
-  what covers the category and what happens when it is left as it is.
+- `CategoryDrawer.tsx` is the category that is open. The page asks `get_category` what covers it and what
+  happens when it is left as it is. Home shows the same Cover and Fund.
+- `forms.tsx` has Assign, Move money and Cover, in a popover on the row of the category. A and M open it with
+  nothing else open too. Which one is open is a state of the screen and not in the address. A popover whose
+  category has no row, as its group is folded, is under the title of the drawer. `MoveForm` is the same as a
+  part of the page, for Home.
+- Once a form is done, or a button of the drawer went away with what it did, the focus is on the row, where
+  the arrows go on. After Esc and Cancel it is where it was.
 - `kept.ts` remembers the view and the folded groups on this computer, in `localStorage`. A test
   clears it first.
 
@@ -645,9 +651,10 @@ with `useReconcile` and `ReconcileForm`. A loan is
 - `*.timing.test.tsx`: a keystroke in a select list, in a list of 30 000 lines, in the search of
   History, in the transaction form and in a form with a preview takes less than 16 ms. So does a step
   of the scroll of 30 000 transactions, and showing a write on a budget of five years, on Budget too.
-  Going to another screen and opening the band take less than 100 ms on the same budget, and so does opening
-  a drawer, a modal and a popover in the gallery, and a transaction, the next one and a new one on Spending, on
-  the sample. Of 2 000 conflicts only the lines in view are drawn, and one opens in less than 50 ms. A read of
+  Going to another screen, opening a category, an arrow that its drawer follows and a form on a row take
+  less than 100 ms on the same budget, and so does opening a drawer, a modal and a popover in the gallery, and
+  a transaction, the next one and a new one on Spending, on the sample. Of 2 000 conflicts only the lines in
+  view are drawn, and one opens in less than 50 ms. A read of
   the page takes less than 5 ms. They run one at a time, with the loose bound unless
   `KANZ_REQUIRE_TIME_BUDGETS=1`.
 - `scripts/bundle.test.mjs`: a build for use has no gallery, no sample, no stand-in for the server and

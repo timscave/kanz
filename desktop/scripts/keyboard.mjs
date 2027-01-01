@@ -301,7 +301,7 @@ export const SCREENS = [
   ["Budget", "/budget", "g", "b"],
   ["Budget, with a category open", "/budget?open=", "Tab to Eating out", "Enter"],
   ["Budget, assigning", "/budget?open=", "a"],
-  ["Budget, moving money", "/budget?open=", "Escape", "m"],
+  ["Budget, moving money", "/budget?open=", "m"],
   ["Budget in figures", "/budget", "Escape", "Escape", "Tab to Bars", "ArrowRight"],
   ["Spending", "/spending", "g", "s"],
   ["Spending, with a transaction open", "/spending?open=", "Tab to Marché central", "Enter"],

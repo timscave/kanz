@@ -66,7 +66,7 @@ export function General() {
         <MainServer sync={sync} status={status} open={open !== null} onOpen={onOpen} />
         <GroupHeading name="Your data" />
         <ul>
-          <Setting name="Export" words="Everything, in one file">
+          <Setting name="Export">
             <a className="button plain" href="/v1/admin/export?format=json" download>
               JSON
             </a>

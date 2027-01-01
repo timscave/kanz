@@ -91,10 +91,18 @@ export function Moves({ what, id, atOnce, at, count }: MovesProps) {
   const move = (position: number) => atOnce.run({ action: "move", what, target: id, position });
   return (
     <>
-      <Button disabled={at === 0} onClick={() => move(at - 1)}>
+      <Button
+        disabled={at === 0}
+        why={count === 1 ? "It is the only one" : "It is the first"}
+        onClick={() => move(at - 1)}
+      >
         Move up
       </Button>
-      <Button disabled={at === count - 1} onClick={() => move(at + 1)}>
+      <Button
+        disabled={at === count - 1}
+        why={count === 1 ? undefined : "It is the last"}
+        onClick={() => move(at + 1)}
+      >
         Move down
       </Button>
     </>

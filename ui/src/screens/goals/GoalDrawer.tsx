@@ -1,9 +1,9 @@
-import { type ReactNode, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useNavigate } from "react-router";
 import { budgetAt } from "../../frame/addresses";
 import { Button } from "../../parts/Button";
-import { Actions, Facts, Hint, Lead, Lines } from "../../parts/Details";
+import { Actions, Facts, Hint, Lines } from "../../parts/Details";
 import { Drawer } from "../../parts/Drawer";
 import { AmountField, Checkbox } from "../../parts/Fields";
 import { MONTHS_AHEAD, MonthField } from "../../parts/MonthField";
@@ -21,6 +21,8 @@ import {
   useUnsaved,
   useWrite,
 } from "../../store";
+import { CategoryPopover } from "../budget/forms";
+import { outlookOf } from "./outlook";
 
 const MONTHS_BACK = 4;
 
@@ -74,7 +76,8 @@ interface GoalProps {
 
 /** What is saved of it, what is to go, and when it is due. */
 function HowFar({ goal, target }: GoalProps) {
-  const { amount, to_go, due_text, outlook } = target;
+  const { amount, to_go, due_text, monthly } = target;
+  const outlook = outlookOf(target);
   return (
     <section className="goal-far">
       <GoalTrack saved={goal.available} wanted={amount} colour={goal.colour} />
@@ -83,6 +86,7 @@ function HowFar({ goal, target }: GoalProps) {
           ["Goal", amount.text],
           ...(to_go ? ([["To go", to_go.text]] as const) : []),
           ...(due_text ? ([["Due", due_text]] as const) : []),
+          ...(monthly.milli > 0 ? ([["A month", monthly.text]] as const) : []),
         ]}
       />
       {outlook && <Hint>{outlook}</Hint>}
@@ -115,20 +119,24 @@ function WhatToDo({ goal, target, changed, onChange, onClose }: WhatToDoProps) {
     if (document.activeElement === document.body) buttons.current?.querySelector("button")?.focus();
   };
 
-  let lead: ReactNode;
-  if (available.milli < 0) lead = <Lead need>It is overspent. Cover it on Budget first.</Lead>;
-  else if (fund) lead = <Lead need>{to_fund.text} more needed this month</Lead>;
-  else if (state === "on_track") lead = <Lead>Nothing more is needed this month</Lead>;
+  const isOverspent = available.milli < 0;
+  const [covering, setCovering] = useState(false);
+  const month = useRead("get_month", {}).data;
 
   return (
     <section ref={buttons}>
-      {lead}
       <Actions>
+        {isOverspent && (
+          <Button look="main" onClick={() => setCovering(true)}>
+            Cover
+          </Button>
+        )}
         {fund && (
           <Button
-            look="main"
+            look={isOverspent ? "plain" : "main"}
             figure={to_fund.text}
             disabled={funding.problem !== undefined}
+            why={funding.problem?.message}
             onClick={() => act(() => run("fund_targets", fund))}
           >
             Fund this month
@@ -145,9 +153,7 @@ function WhatToDo({ goal, target, changed, onChange, onClose }: WhatToDoProps) {
           </Button>
         )}
       </Actions>
-      {(funding.problem || notes.length > 0) && (
-        <Says text={notes.join(" ")} problem={funding.problem} />
-      )}
+      {notes.length > 0 && <Says text={notes.join(" ")} />}
       <Actions>
         <Button look="minor" icon="budget" onClick={() => navigate(budgetAt(undefined, id))}>
           Open in Budget
@@ -173,6 +179,15 @@ function WhatToDo({ goal, target, changed, onChange, onClose }: WhatToDoProps) {
             Remove the goal
           </Button>
         </Actions>
+      )}
+      {covering && isOverspent && month && (
+        <CategoryPopover
+          form={{ kind: "cover", category: id, month: month.month }}
+          month={month}
+          anchor={() => buttons.current?.querySelector("button") ?? null}
+          onClose={() => setCovering(false)}
+          onDone={() => act(() => setCovering(false))}
+        />
       )}
     </section>
   );

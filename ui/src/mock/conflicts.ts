@@ -79,7 +79,7 @@ const later = (
   then: becomes,
 });
 
-/** The conflicts of the mocks, the newest first. */
+/** The conflicts of the sample, the newest first. */
 const SEVEN: readonly Conflict[] = [
   conflictOf({
     conflict: 17,
@@ -209,7 +209,7 @@ const another = (at: number): Conflict =>
     about: NOT_THERE,
   });
 
-/** As many as are asked for: the seven of the mocks first, then the same again and again. */
+/** As many as are asked for: the seven of the sample first, then the same again and again. */
 export function conflictsOf(count: number): readonly Conflict[] {
   const chosen = new Set(FIRST.slice(0, count));
   const more = Array.from({ length: Math.max(0, count - SEVEN.length) }, (_, at) => another(at));

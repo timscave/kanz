@@ -160,7 +160,6 @@ function PaymentForm({ view, usual, onClose }: PaymentFormProps) {
       </div>
     );
   }
-  const taken = category ? `, taken from ${category.name}` : ". It will need a category";
   const isExtra = paid_this_month && loan.kind === "interest";
   return (
     <form className="loan-pay" aria-label="Record a payment" onSubmit={record}>
@@ -184,10 +183,8 @@ function PaymentForm({ view, usual, onClose }: PaymentFormProps) {
           onChange={(id) => setChosen(Number(id))}
         />
       </Actions>
-      <Hint>
-        {isLent ? "The money goes to Ready to assign." : `A transfer${taken}.`}
-        {isExtra && " This month’s payment is already recorded, so this one is extra."}
-      </Hint>
+      {!isLent && !category && <Hint>It will need a category.</Hint>}
+      {isExtra && <Hint>This month’s payment is already recorded, so this one is extra.</Hint>}
       {notes.length > 1 ? (
         <Says problem={{ message: notes[0] ?? "" }} />
       ) : (

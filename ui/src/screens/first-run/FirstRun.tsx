@@ -73,7 +73,7 @@ export function FirstRun() {
         ) : (
           <>
             <h1>Set up your budget</h1>
-            <p>Three choices and one account. Everything here can be changed later in Settings.</p>
+            <p>You can change all of this later.</p>
             <form onSubmit={start} noValidate>
               <GroupHeading name="Formats" />
               <Select

@@ -80,7 +80,7 @@ function GoalsPage({ goals: all }: { readonly goals: GoalsAnswer }) {
             <Button
               figure={toFund.length === 0 ? undefined : all.more_needed.text}
               disabled={toFund.length === 0}
-              why="Nothing to fund"
+              why="All funded"
               onClick={() => run("fund_targets", { categories: toFund })}
             >
               Fund targets

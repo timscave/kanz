@@ -100,3 +100,9 @@
 .goal-far .hint {
   line-height: 1.35;
 }
+/* Two and two: what it is, and how it gets there. */
+.goal-far .facts {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  gap: 4px 28px;
+}

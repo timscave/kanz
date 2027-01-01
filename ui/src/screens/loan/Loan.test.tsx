@@ -63,7 +63,7 @@ test("a payment is recorded from the loan, and undone", async () => {
   // This month's payment is there already, so no amount is offered.
   expect((field("Amount") as HTMLInputElement).value).toBe("");
   const form = within(screen.getByRole("form", { name: "Record a payment" }));
-  expect(form.getByText(/^A transfer, taken from Car loan payment\. This month’s/)).toBeTruthy();
+  expect(form.getByText(/^This month’s payment is already recorded/)).toBeTruthy();
   await user.type(field("Amount"), "500");
   await waitFor(() =>
     expect(form.getByRole("status").textContent).toMatch(/^Car loan payment has 0\.00\./),
@@ -181,9 +181,10 @@ test("money that was lent comes back as a payment, and the loan is closed and re
   expect(figures()).toBe(n("3 000.00 still owed to you0.00 paid back of 3 000.00"));
   expect(screen.queryByRole("button", { name: "Close the loan" })).toBeNull();
   await user.click(button("Record a payment"));
-  expect(screen.getByRole("form").textContent).toContain("The money goes to Ready to assign.");
+  expect(screen.getByRole("form").querySelector(".hint")).toBeNull();
   await user.type(field("Amount"), "3000{Enter}");
   await user.click(await screen.findByRole("button", { name: "Close the loan" }));
+  expect(screen.queryByText(/^It keeps its payments/)).toBeTruthy();
   await user.click(await screen.findByRole("button", { name: "Reopen the loan" }));
   await user.click(await screen.findByRole("button", { name: "Close the loan" }));
   await screen.findByRole("button", { name: "Reopen the loan" });

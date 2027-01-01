@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../parts/Button";
-import { Actions, Hint } from "../../parts/Details";
+import { Actions, Facts, Hint } from "../../parts/Details";
 import { AmountField } from "../../parts/Fields";
 import { Modal } from "../../parts/Modal";
 import { useMeant } from "../../parts/useMeant";
@@ -71,20 +71,17 @@ interface CheckProps {
   readonly check: ReturnType<typeof useReconcile>;
 }
 
-/** What to compare: the bank or the wallet with the figure of the app. */
-export function ReconcileWords({ check }: CheckProps) {
-  const { name, kind, balance } = check.account;
-  if (check.differs) {
-    return (
-      <Hint>
-        You have <b>{check.differs.real.text}</b>. The budget has <b>{balance.text}</b>.
-      </Hint>
-    );
-  }
+/** What the bank has beside what the budget has. */
+export function Differs({
+  account,
+  real,
+}: {
+  readonly account: AccountView;
+  readonly real: Amount;
+}) {
   return (
     <Hint>
-      {`${kind === "cash" ? "Count" : "Look up"} what is really in ${name}. The budget has `}
-      <b>{balance.text}</b>.
+      You have <b>{real.text}</b>. The budget has <b>{account.balance.text}</b>.
     </Hint>
   );
 }
@@ -100,7 +97,7 @@ function AfterCheck({ children }: { readonly children: ReactNode }) {
   );
 }
 
-const TO_DO = "Find the missing or wrong transaction, or add an adjustment.";
+const TO_DO = "Find the wrong transaction, or adjust.";
 
 /** Where an adjustment goes. */
 const adjusts = (account: AccountView, by: Amount): string =>
@@ -201,7 +198,7 @@ export function Reconcile({ account, onClose }: ReconcileProps) {
         <section ref={said}>
           <div role="alert">
             <span className="unseen">{by}. </span>
-            <ReconcileWords check={check} />
+            <Differs account={account} real={differs.real} />
           </div>
           <Hint>{TO_DO}</Hint>
           <Hint>{adjusts(account, differs.by)}</Hint>
@@ -223,7 +220,7 @@ export function Reconcile({ account, onClose }: ReconcileProps) {
         </>
       }
     >
-      <ReconcileWords check={check} />
+      <Facts facts={[["Balance", account.balance.text]]} />
       <AmountField
         label="Real balance"
         value={check.balance}

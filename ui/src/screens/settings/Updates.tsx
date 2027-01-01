@@ -141,9 +141,7 @@ function UpdatesOf({ shell }: { readonly shell: UpdatesShell }) {
           <Setting
             name="Look by itself"
             words={
-              settings.forcedOff
-                ? "KANZ_UPDATES=off holds it off"
-                : "Asks GitHub every four hours. Nothing about you or your budget is sent"
+              settings.forcedOff ? "KANZ_UPDATES=off holds it off" : "Asks GitHub every four hours"
             }
           >
             <Switch

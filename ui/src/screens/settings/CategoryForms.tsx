@@ -103,9 +103,7 @@ export function CategoryModal({
     <Edit
       {...one}
       name={name}
-      about={`${uses === 1 ? "1 transaction" : `${uses} transactions`}${
-        target ? `, ${target}` : ""
-      }. Its target is changed in Budget.`}
+      about={`${uses === 1 ? "1 transaction" : `${uses} transactions`}${target ? `, ${target}` : ""}`}
       onClose={onClose}
     >
       <section>

@@ -23,7 +23,6 @@ import {
 } from "../../store";
 
 const TITLE = "New goal";
-const WHAT = "A goal is a category with an amount and a date.";
 const TIMES = [
   { id: "once", name: "Once" },
   { id: "yearly", name: "Every year" },
@@ -121,7 +120,6 @@ export function NewGoal({ onClose }: { readonly onClose: () => void }) {
           </>
         }
       >
-        <Hint>{WHAT}</Hint>
         <Hint>A goal is in a group, and there are no groups yet.</Hint>
       </Modal>
     );
@@ -140,7 +138,6 @@ export function NewGoal({ onClose }: { readonly onClose: () => void }) {
         </>
       }
     >
-      <Hint>{WHAT}</Hint>
       <Select
         label="Name"
         options={categories}
@@ -170,25 +167,8 @@ export function NewGoal({ onClose }: { readonly onClose: () => void }) {
         value={yearly ? "yearly" : "once"}
         onChange={(id) => setYearly(id === "yearly")}
       />
-      <section>
-        <Says text={preview.result?.effect.notes.join(" ")} problem={problem} />
-        <Hint>
-          {existing ? (
-            <>
-              It has <b>{existing.available.text}</b> already.
-            </>
-          ) : (
-            "Nothing is assigned yet."
-          )}
-          {existing?.target && ` Its target, ${existing.target.text}, is replaced.`}
-          {month && (
-            <>
-              {" "}
-              Ready to assign has <b>{month.ready_to_assign.amount.text}</b>.
-            </>
-          )}
-        </Hint>
-      </section>
+      {existing?.target && <Hint>Its target, {existing.target.text}, is replaced.</Hint>}
+      <Says text={preview.result?.effect.notes.join(" ")} problem={problem} />
     </Modal>
   );
 }

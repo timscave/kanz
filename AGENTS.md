@@ -64,7 +64,7 @@ language, no "not X but Y".
 If you hit a problem outside your issue, **file it, do not fix it in passing**: Why, Scope, Out of
 scope, Acceptance criteria, the labels, the milestone, and what it blocks
 (`gh api -X POST repos/timscave/kanz/issues/<blocked>/dependencies/blocked_by -F issue_id=<database id of the blocker>`).
-A question the mocks do not answer: decide in the spirit of the design, write the decision in an
+A question the design does not answer: decide in its spirit, write the decision in an
 issue labelled `area: design`, and go on. Name every issue you filed in your final report.
 
 ## Your final report

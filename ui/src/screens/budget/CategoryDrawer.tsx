@@ -3,6 +3,7 @@ import { spendingAt } from "../../frame/addresses";
 import { Button } from "../../parts/Button";
 import { Actions, Facts, Hint, Lead, Lines } from "../../parts/Details";
 import { Drawer } from "../../parts/Drawer";
+import { Says } from "../../parts/Says";
 import {
   type CategoryDetail,
   type MonthView,
@@ -13,7 +14,7 @@ import {
   useToday,
   useWrite,
 } from "../../store";
-import { type FormKind, Leaves } from "./forms";
+import type { FormKind } from "./forms";
 
 /** The most the server answers with at once, and more than a category has in a month. */
 const LINES = 500;
@@ -85,10 +86,10 @@ interface SettleProps {
   readonly act: (write: () => void) => void;
 }
 
-/** An overspent category: the ones that can cover it, and what happens when nobody does. */
+/** An overspent category: the ones that can cover it. */
 export function Cover(props: SettleProps & { readonly onOther: () => void }) {
   const { detail, act, onOther } = props;
-  const { category, month, overspent, if_left, cover_from } = detail;
+  const { category, month, overspent, cover_from } = detail;
   const run = useWrite();
   const cover = (from: number) => () =>
     act(() => run("cover_overspending", { category: category.id, from, month }));
@@ -103,7 +104,6 @@ export function Cover(props: SettleProps & { readonly onOther: () => void }) {
         ))}
         <Button onClick={onOther}>Another category</Button>
       </Actions>
-      <Hint>{if_left}</Hint>
     </div>
   );
 }
@@ -114,16 +114,21 @@ export function Fund({ detail, act }: SettleProps) {
   const { id, to_fund } = category;
   const run = useWrite();
   const input = { categories: [id], month };
-  const preview = usePreview("fund_targets", input);
+  const { result, problem } = usePreview("fund_targets", input);
+  const notes = result?.effect.notes ?? [];
   return (
     <div className="settles">
-      <Lead need>{to_fund.text} more needed this month</Lead>
       <Actions>
-        <Button figure={to_fund.text} onClick={() => act(() => run("fund_targets", input))}>
+        <Button
+          figure={to_fund.text}
+          disabled={problem !== undefined}
+          why={problem?.message}
+          onClick={() => act(() => run("fund_targets", input))}
+        >
           Fund this month
         </Button>
       </Actions>
-      <Leaves of={preview} />
+      {notes.length > 0 && <Says text={notes.join(" ")} />}
     </div>
   );
 }

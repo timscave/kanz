@@ -84,15 +84,7 @@ export function Spending({ place }: { readonly place: ReportsPlace }) {
               )}
             </div>
             <div>
-              <Figure figure={total.months[chosen]?.text ?? ""}>
-                {report.said[chosen]}
-                {total.average && (
-                  <>
-                    {" "}
-                    The average month is <b>{total.average.text}</b>.
-                  </>
-                )}
-              </Figure>
+              <Figure figure={total.months[chosen]?.text ?? ""}>{report.said[chosen]}</Figure>
               <MonthChart
                 report={report}
                 chosen={chosen}

@@ -4,10 +4,10 @@ import { accounts, categories } from "../sample";
 
 const starts = (name: string, text: string) =>
   text !== "" && name.toLowerCase().startsWith(text.toLowerCase());
-/** The order of the mock. */
+/** The order they are shown in. */
 const FOUND = ["Car insurance", "Car tax", "Car loan payment"];
 
-/** The dialog of the Search mock, over what the scene shows. */
+/** The dialog of Search, over what the scene shows. */
 export function SearchScene() {
   const [text, setText] = useState("ca");
   const [open, setOpen] = useState(true);

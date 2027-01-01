@@ -3,7 +3,7 @@ import { Page, PageHeader } from "../../frame/Page";
 import { Bar, Filters } from "../../parts/Bar";
 import { Button } from "../../parts/Button";
 import { classes } from "../../parts/classes";
-import { Actions, Hint } from "../../parts/Details";
+import { Actions, Facts } from "../../parts/Details";
 import { Drawer } from "../../parts/Drawer";
 import { AmountField, DateField, SearchField, Segmented } from "../../parts/Fields";
 import { ColumnHeading } from "../../parts/GroupHeading";
@@ -87,7 +87,7 @@ export const MANY: readonly MockTransaction[] = Array.from({ length: 30_000 }, (
   id,
 }));
 
-/** The Spending mocks, made of the parts. */
+/** Spending, made of the parts. */
 export function SpendingScene(props: SpendingSceneProps) {
   const { notice, over, drawer, items = transactions } = props;
   const [show, setShow] = useState<"all" | "none">("all");
@@ -306,9 +306,6 @@ export function NewTransaction({ parts, onClose }: ClosesProps & { readonly part
   return (
     <Modal title="New transaction" onClose={onClose} onSubmit={onClose} foot={foot("Add", onClose)}>
       <Fields parts={parts} />
-      <Hint>
-        The amount takes a sum too, like 120+35.50. A title used before brings its category.
-      </Hint>
     </Modal>
   );
 }
@@ -342,9 +339,7 @@ export function ReconcileModal({ onClose }: ClosesProps) {
       onSubmit={onClose}
       foot={foot("Check", onClose)}
     >
-      <Hint>
-        Count what is really in Cash. The budget has <b>1{"\u202f"}750.00</b>.
-      </Hint>
+      <Facts facts={[["Balance", "1\u202f750.00"]]} />
       <AmountField
         label="Real balance"
         value={balance}

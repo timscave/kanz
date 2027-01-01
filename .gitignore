@@ -12,5 +12,4 @@ out/
 test-results/
 playwright-report/
 .worktrees/
-ui/compare/
 ui/wasm/

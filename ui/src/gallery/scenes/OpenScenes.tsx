@@ -85,7 +85,6 @@ function CategoryDrawer({ category, beside, onOpen, onClose }: CategoryDrawerPro
             ))}
             <Button onClick={() => onOpen("move")}>Another category</Button>
           </Actions>
-          <Hint>Left as it is, it comes out of January’s Ready to assign.</Hint>
         </section>
       )}
       <Lines
@@ -234,10 +233,7 @@ function TermsModal({ onClose }: Closes) {
       onSubmit={onClose}
       foot={<Foot commit="Save changes" onClose={onClose} />}
     >
-      <section>
-        <Facts facts={[["Still owed", "48\u202f500.00"]]} />
-        <Hint>The plan is worked out again from what is still owed.</Hint>
-      </section>
+      <Facts facts={[["Still owed", "48\u202f500.00"]]} />
       <LoanTerms
         value={terms}
         onChange={(next) => setTerms({ ...terms, ...next, kind: "interest" })}

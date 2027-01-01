@@ -101,7 +101,6 @@ export function TransactionForm({ one, account, beside, onClose }: TransactionFo
     : from?.on_budget === true;
   const offersReady = now.kind === "income" || now.category === READY;
   const categories = useCategoryOptions(offersReady, one);
-  const category = categories.find((of) => of.id === now.category);
   const day = useDay(now.date);
 
   const write = one ? editOf(one, before, now, takesCategory) : addOf(now, from, to);
@@ -178,22 +177,8 @@ export function TransactionForm({ one, account, beside, onClose }: TransactionFo
         : { parts: splitFrom(now.category) },
     );
 
-  const hint = (): ReactNode => {
-    if (isSplit) return null;
-    if (from && !takesCategory && !isTransfer) {
-      return `${from.name} is beside the budget, so it takes no category.`;
-    }
-    if (!one) {
-      const sum = "The amount takes a sum too, like 120+35.50.";
-      return isTransfer ? sum : `${sum} A title used before brings its category.`;
-    }
-    if (!category?.words || category.id === READY) return null;
-    return (
-      <>
-        {category.name} has <b>{category.words}</b> available this month.
-      </>
-    );
-  };
+  // The category goes when another account is chosen, and this says why.
+  const lost = typed.account !== undefined && from && !takesCategory && !isTransfer;
 
   const foot = (
     <>
@@ -212,7 +197,6 @@ export function TransactionForm({ one, account, beside, onClose }: TransactionFo
       onChange={(id) => change({ [name]: Number(id) })}
     />
   );
-  const explains = hint();
   const fields = (
     <>
       <Segmented<Kind>
@@ -273,7 +257,11 @@ export function TransactionForm({ one, account, beside, onClose }: TransactionFo
         onChange={(date) => change({ date })}
       />
       {!isTransfer && accountField("account", "Account")}
-      {problem ? <Refusal problem={problem} /> : explains && <Hint>{explains}</Hint>}
+      {problem ? (
+        <Refusal problem={problem} />
+      ) : (
+        lost && <Hint>{from.name} is beside the budget, so it takes no category.</Hint>
+      )}
     </>
   );
 

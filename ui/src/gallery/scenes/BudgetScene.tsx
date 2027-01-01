@@ -65,7 +65,7 @@ export interface BudgetSceneProps {
   readonly over?: ReactNode;
 }
 
-/** The Budget mocks, made of the parts. */
+/** Budget, made of the parts. */
 export function BudgetScene({ open, folded = [], split = 8, ...props }: BudgetSceneProps) {
   const { drawer, over } = props;
   const [show, setShow] = useState<Show>("all");

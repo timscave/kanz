@@ -18,7 +18,7 @@ those come from `kanz-core` (D13), as an `Amount` with its text already written.
 | `src/styles/` | the tokens, the fonts, the base styles |
 | `src/mock/`, `src/gallery/` | the mock mode and the gallery, left out of a build for use |
 | `src/test/` | the helpers of the tests |
-| `scripts/` | the build of the rules, the types, the way to `kanz serve`, the colour check, the comparison |
+| `scripts/` | the build of the rules, the types, the way to `kanz serve`, the colour check |
 | `wasm/` | the rules, built by `scripts/wasm.mjs`. Not checked in |
 
 The routes are in the hash and the paths of the files are relative, so one build works from the
@@ -242,7 +242,7 @@ one, and `&missing` leaves out the file of its budget. In the form, the name of 
 and the other names in `REFUSALS` are refused. `?new` opens a budget that was not started, and a connect there
 brings the sample.
 
-`mock/conflicts.ts` has the seven conflicts of the mocks. `?sync=connected&conflicts=7` lists them, and a
+`mock/conflicts.ts` has the seven conflicts of the sample. `?sync=connected&conflicts=7` lists them, and a
 larger number makes a long list. Keep mine makes the change with the rules, so its figures and its Undo
 are real. With `&takes=9000` it takes nine seconds, and with `&elsewhere=14` somebody else settles that one
 after a moment.
@@ -312,7 +312,11 @@ the gallery shows every one in every state.
   that takes new names keeps what was typed when the focus leaves it. `MonthField` is a month to come,
   and `LoanTerms` the terms of a loan, new or not.
 - **Before saving.** `Says` is the line of a form with what a write would do, or why it would be
-  refused: the `notes` of a preview, or its `problem`.
+  refused: the `notes` of a preview, or its `problem`. Empty, it takes no room in a modal and a drawer. In a
+  popover and on the first screen it keeps its line, as the buttons are right under it.
+- **Words.** A screen has a sentence only when something is wrong, is blocked or cannot be taken back:
+  [DESIGN.md](../design/DESIGN.md#when-a-sentence-is-on-the-screen) has the rule. A button that is off gets its
+  `why`, which for a refused preview is `problem.message`.
 
 ## What opens
 
@@ -439,26 +443,6 @@ also when a drawer is drawn anew under a popover.
 While a person types in a field only Esc, Enter and the Ctrl keys answer. A key that a part has used goes no
 further.
 
-## Comparing with the mocks
-
-`npm run compare -- <mock> …` in `ui/` builds the page with the sample budget, and draws it and the
-mock at 1280x800 in Chromium (`KANZ_CHROMIUM`, or `/usr/bin/chromium`). It prints the share of pixels
-that differ and leaves three pictures for each in `ui/compare/`: the page's, the mock's, and the
-differences in red.
-
-| Call | What is compared |
-|---|---|
-| `npm run compare -- budget` | the screen of the mock |
-| `npm run compare -- --frame budget` | the sidebar alone |
-| `npm run compare -- --scene budget-open` | the mock made of the shared parts, from the gallery |
-
-`scripts/compare.mjs` has the address of each mock, and what a person did to reach its state.
-
-The mocks have the look from before #303: a blue sidebar, capitals, one face. So every screen differs from its
-mock by colours and letters, and what is compared is where things are.
-
-A mock longer than the window has Settings lower than the page, which keeps it in view.
-
 ## The screens
 
 What is open or chosen is in the address, so Back works and other screens can link to it. What is
@@ -496,8 +480,7 @@ in the drawer. The arrows take the place of the entry, so Back leaves the drawer
 - `AssignedField.tsx` is the amount typed in place. The next field is found by its category, after
   the write: that can move the groups to other columns. Esc goes from an amount to its category,
   where the arrows, Enter, A and M are, and Shift Tab to the group.
-- `CategoryDrawer.tsx` is the category that is open. The page asks `get_category` what covers it and what
-  happens when it is left as it is. Home shows the same Cover and Fund.
+- `CategoryDrawer.tsx` is the category that is open. The page asks `get_category` what covers it. Home shows the same Cover and Fund.
 - `forms.tsx` has Assign, Move money and Cover, in a popover on the row of the category. A and M open it with
   nothing else open too. Which one is open is a state of the screen and not in the address. A popover whose
   category has no row, as its group is folded, is under the title of the drawer. `MoveForm` is the same as a
@@ -514,7 +497,8 @@ one in a modal. `?show=needed` leaves what needs more this month.
 
 - A line is as long as the months to its goal, of the thirteen from `useMonths`, and is filled by the
   share saved. The page works out those lengths and nothing else: how a goal gets there is the
-  `outlook` of its target, and what a change would ask for is a note of the preview of `set_goal`.
+  `outlook` of its target, which `outlook.ts` gives only when it is behind or paused, and what a change would ask for is a note of the preview of `set_goal`.
+- An overspent goal has Cover in its drawer, the popover of Budget on that button.
 - Fund targets names the categories in the order they are due, so what there is goes to the soonest.
 - With a goal open the arrows open the next one and take the place of its address. A loan opens on its own
   screen, so the last goal stays while they go past one. So does a goal whose form is open, with what is
@@ -552,7 +536,7 @@ goes to the address a moment after the last key, in the same entry, so Back does
 letter by letter.
 
 - `get_change` has all the words of the drawer: `title` and `words` are the sentence in two, `taking_back`
-  says what Undo or Redo does, and `choices` what each choice does when later changes need this one.
+  says why neither Undo nor Redo is there, and is shown only then, and `choices` what each choice does when later changes need this one.
 - A change that came from another device on a later day has `made`, which says when it was made. Its
   line has it after the sentence.
 - A change with `queued` has "Queued" at the end of its line, and its name for a screen reader ends with a

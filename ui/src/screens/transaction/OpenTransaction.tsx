@@ -80,11 +80,7 @@ function DeletedTransaction({ one, deleted, beside, onClose }: DeletedTransactio
           ...(category ? [["Category", category] as const] : []),
         ]}
       />
-      {problem ? (
-        <Refusal problem={problem} />
-      ) : (
-        <Hint>It can be restored for 30 days after it was deleted.</Hint>
-      )}
+      {problem ? <Refusal problem={problem} /> : <Hint>Restorable for 30 days.</Hint>}
     </Drawer>
   );
 }

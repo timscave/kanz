@@ -144,7 +144,7 @@ test("a category opens in a drawer with its facts, its cover and its transaction
   opened.getByText("Target: 600.00 every month");
   opened.getByText("Cover 120.00 from");
   opened.getByRole("button", { name: /^Emergency fund/ });
-  opened.getByText("Left as it is, it comes out of January’s Ready to assign.");
+  expect(opened.queryByText(/^Left as it is/)).toBeNull();
   opened.getByText("4 transactions");
   const link = opened.getByRole("link", { name: /^Pizzeria Roma.*9 Dec.*Current account/ });
   expect(link.getAttribute("href")).toMatch(/\/spending\?open=\d+$/);

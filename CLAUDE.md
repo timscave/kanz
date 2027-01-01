@@ -55,7 +55,6 @@ first change.**
 | `cd ui && npm run lint`, `typecheck`, `test`, `build` | The page's checks, and its build in `ui/dist` |
 | `cd ui && npm run types` | The page's types, made from `docs/openapi.json` |
 | `KANZ_WRITE=1 cargo test -p kanz-wasm --test recorded` | Records the answers of the mock mode again |
-| `cd ui && npm run compare -- budget` | Lays a screen over its mock (needs Chromium): see `docs/architecture/ui.md` |
 | `npm run dev --prefix desktop` | Builds the server, the page and the shell, and opens the app with its data in `.dev-home/` |
 | `npm run smoke --prefix desktop` | Opens the app without a screen and checks it; `-- --fake` uses stand-ins for the server and the page |
 | `npm run package --prefix desktop` | Builds the AppImage and the .deb in `desktop/out/` |

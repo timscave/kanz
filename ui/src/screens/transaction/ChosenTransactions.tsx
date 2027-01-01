@@ -56,7 +56,12 @@ export function ChosenTransactions(props: ChosenTransactionsProps) {
       foot={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button look="main" type="submit" disabled={!giving || problem !== undefined}>
+          <Button
+            look="main"
+            type="submit"
+            disabled={!giving || problem !== undefined}
+            why={giving ? undefined : "Choose a category first"}
+          >
             Give
           </Button>
         </>

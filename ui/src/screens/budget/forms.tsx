@@ -36,7 +36,7 @@ const said = (problem: Problem | undefined): string | undefined =>
   problem && [problem.message, problem.next].filter(Boolean).join(" ");
 
 /** What a write would leave where it gives and where it takes. */
-export function Leaves({ of }: { readonly of: Preview }) {
+function Leaves({ of }: { readonly of: Preview }) {
   const text = of.result?.leaves ?? said(of.problem);
   return (
     <div role="status" className="leaves">
@@ -121,10 +121,7 @@ function AssignPopover({ category, month, lacks, anchor, onClose, onDone }: Amou
         error={tried === text ? said(problem) : undefined}
         autoFocus
       />
-      <Says
-        text={preview.result?.leaves ?? `${month.ready_to_assign.amount.text} is ready to assign.`}
-        problem={refused ?? preview.problem}
-      />
+      <Says text={preview.result?.leaves ?? undefined} problem={refused ?? preview.problem} />
     </Popover>
   );
 }
@@ -198,7 +195,7 @@ function useMove({ category, month, lacks }: MoveProps) {
 
 function MovePopover(props: AmountPopoverProps & { readonly covers: boolean }) {
   const { category, lacks, covers, anchor, onClose, onDone } = props;
-  const { name, available } = category;
+  const { name } = category;
   const { currency } = useSettings();
   const opened = useOpened();
   const run = useWrite();
@@ -240,13 +237,7 @@ function MovePopover(props: AmountPopoverProps & { readonly covers: boolean }) {
         error={move.wrongPlace}
         autoFocus={lacks !== undefined}
       />
-      <Says
-        text={
-          preview.result?.leaves ??
-          (move.hasMoney ? `${available.text} is available in ${name}.` : undefined)
-        }
-        problem={refused ?? preview.problem}
-      />
+      <Says text={preview.result?.leaves ?? undefined} problem={refused ?? preview.problem} />
       {move.hasMoney && (
         <Actions>
           <Button

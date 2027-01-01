@@ -61,6 +61,14 @@ fn units(milli: i64) -> String {
     format!("{}.{:03}", milli / 1000, milli % 1000)
 }
 
+/// A payment that stands.
+struct Payment {
+    change: Id,
+    transaction: Id,
+    /// The changes made to it since. They cancel each other out, and an undo of the payment asks about them.
+    later: Vec<Id>,
+}
+
 struct Loan<'a> {
     world: &'a World,
     diagram: &'a Diagram,
@@ -108,8 +116,8 @@ impl Loan<'_> {
         assert_eq!(self.says(), self.state, "after {words}");
     }
 
-    /// Records a payment, and looks where the money went. Answers with its change.
-    fn pay(&mut self, amount: Option<i64>) -> Id {
+    /// Records a payment, and looks where the money went. Answers with it.
+    fn pay(&mut self, amount: Option<i64>) -> Payment {
         let (world, view) = (self.world, self.view());
         let (owed, ready) = (self.owed(), world.ready());
         let budget = || milli(&world.account("Current")["balance"]);
@@ -139,12 +147,26 @@ impl Loan<'_> {
             _ => "extra payment",
         };
         self.goes("Owing", words);
-        change
+        let view = self.view();
+        let all = view["transactions"].as_array().unwrap().iter();
+        Payment {
+            change,
+            transaction: all.map(|one| one["id"].as_i64().unwrap()).max().unwrap(),
+            later: Vec::new(),
+        }
     }
 
     fn setup(&self, action: &str) -> Value {
         json!({"action": action, "what": "account", "target": "Car loan"})
     }
+}
+
+/// An undo of a payment names what was done to it since, newest first.
+fn asks_about(world: &World, payment: &Payment) {
+    let problem = world.refused("undo", json!({"change": payment.change}));
+    assert_eq!(problem.code, Code::NeedsChoice);
+    let named = problem.changes.iter().map(|one| one.change);
+    assert!(named.eq(payment.later.iter().rev().copied()), "{problem}");
 }
 
 fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
@@ -155,8 +177,8 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
         kind,
         state: OUTSIDE,
     };
-    // The payments that stand, by their change.
-    let mut payments: Vec<Id> = Vec::new();
+    // The payments that stand.
+    let mut payments: Vec<Payment> = Vec::new();
     for step in steps {
         let from = loan.state;
         let today = world.today();
@@ -245,8 +267,15 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
                 let Some(payment) = payments.pop() else {
                     continue;
                 };
-                let undone = world.change("undo", json!({"change": payment}));
-                undone.unwrap_or_else(|problem| panic!("undo: {problem}"));
+                let undo = json!({"change": payment.change});
+                if payment.later.is_empty() {
+                    let undone = world.change("undo", undo);
+                    undone.unwrap_or_else(|problem| panic!("undo: {problem}"));
+                } else {
+                    asks_about(&world, &payment);
+                    let all = json!({"change": payment.change, "choice": "undo_later"});
+                    world.done("undo", all);
+                }
                 if from == "PaidOff" {
                     loan.goes("Owing", "undo the last payment");
                 }
@@ -261,26 +290,44 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
                 let Some(payment) = all.find(|one| one["kind"] == "normal") else {
                     continue;
                 };
-                let one = json!({"transaction": payment["id"]});
+                let id = payment["id"].as_i64().unwrap();
+                let one = json!({ "transaction": id });
                 if from == "Closed" {
                     let problem = world.refused("delete_transaction", one);
                     assert_eq!(problem.message, "Car loan is closed.");
                     continue;
                 }
                 let owed = loan.owed();
-                world.change("delete_transaction", one.clone()).unwrap();
+                let deleted = world.change("delete_transaction", one.clone()).unwrap();
                 assert!(loan.owed() > owed);
-                world.change("restore_transaction", one).unwrap();
+                let restored = world.change("restore_transaction", one).unwrap();
                 assert_eq!(loan.owed(), owed);
+                let mut payments = payments.iter_mut();
+                let payment = payments.find(|one| one.transaction == id).unwrap();
+                payment.later.extend([deleted, restored]);
             }
-            // Its payments lean on the closing.
+            // Its payments lean on the closing, and it goes with them. What was done to a payment since is
+            // asked about first.
             (Step::Undo, "Closed") => {
                 let Some(payment) = payments.last() else {
                     continue;
                 };
-                let problem = world.refused("undo", json!({"change": payment}));
-                assert_eq!(problem.code, Code::NeedsChoice);
-                assert_eq!(problem.changes[0].did, "Closed Car loan");
+                if payment.later.is_empty() {
+                    let problem = world.refused("undo", json!({"change": payment.change}));
+                    assert_eq!(problem.code, Code::NeedsChoice);
+                    assert_eq!(problem.changes[0].did, "Closed Car loan");
+                } else {
+                    asks_about(&world, payment);
+                }
+                let would = world.done(
+                    "undo",
+                    json!({"change": payment.change, "choice": "undo_later", "dry_run": true}),
+                );
+                let notes = would["effect"]["notes"].as_array().unwrap();
+                assert!(
+                    notes.contains(&json!("Also undone: Closed Car loan.")),
+                    "{notes:?}"
+                );
             }
             (Step::Close, "Owing" | "Due") => {
                 world.refused("manage_setup", loan.setup("close"));

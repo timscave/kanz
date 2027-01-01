@@ -794,17 +794,45 @@ pub(crate) fn first_touch(
     entity: Entity,
     id: Id,
 ) -> Result<Option<(Id, u64, ApplicationKind)>> {
-    let first = sql
-        .prepare_cached(
-            "SELECT a.change_id, a.version, a.kind FROM application_rows r
-             JOIN applications a ON a.version = r.version
-             WHERE r.entity = ?1 AND r.record_id = ?2 ORDER BY r.version LIMIT 1",
-        )?
+    touch(
+        sql,
+        entity,
+        id,
+        "SELECT a.change_id, a.version, a.kind FROM application_rows r
+         JOIN applications a ON a.version = r.version
+         WHERE r.entity = ?1 AND r.record_id = ?2 ORDER BY r.version LIMIT 1",
+    )
+}
+
+/// The same for the change that touched a record last.
+pub(crate) fn last_touch(
+    sql: &Connection,
+    entity: Entity,
+    id: Id,
+) -> Result<Option<(Id, u64, ApplicationKind)>> {
+    touch(
+        sql,
+        entity,
+        id,
+        "SELECT a.change_id, a.version, a.kind FROM application_rows r
+         JOIN applications a ON a.version = r.version
+         WHERE r.entity = ?1 AND r.record_id = ?2 ORDER BY r.version DESC LIMIT 1",
+    )
+}
+
+fn touch(
+    sql: &Connection,
+    entity: Entity,
+    id: Id,
+    query: &str,
+) -> Result<Option<(Id, u64, ApplicationKind)>> {
+    let touch = sql
+        .prepare_cached(query)?
         .query_row(params![entity_word(entity)?, id], |row| {
             Ok((row.get(0)?, read_version(row, 1)?, row.get::<_, String>(2)?))
         })
         .optional()?;
-    first
+    touch
         .map(|(change, version, kind)| Ok((change, version, ApplicationKind::read(&kind)?)))
         .transpose()
 }

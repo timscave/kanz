@@ -557,7 +557,7 @@ impl Store {
                     changed_back_blocks = false;
                     continue;
                 }
-                // Nothing but a redo brings back what is not in the budget, whatever goes before.
+                // Nothing but a redo brings back what an undo took away, whatever goes before.
                 let lacks = later.is_empty() && self.lacks(&blocked)?;
                 if later.is_empty() && !lacks {
                     // What went already may have brought back an older record that leans on it: a
@@ -586,7 +586,8 @@ impl Store {
         Ok(did_at(&self.connection, versions, head.applied)?.unwrap_or(head.version))
     }
 
-    /// Whether a record that is in the way is so because it is not in the budget, before anything is taken back.
+    /// Whether a record that is in the way is not in the budget, before anything is taken back, and only a redo
+    /// brings it back.
     fn lacks(&self, blocked: &Blocked) -> Result<bool> {
         if blocked.by_money {
             return Ok(false);
@@ -600,11 +601,23 @@ impl Store {
                 Entity::Transaction => records::transaction(&self.connection, id)?.is_some(),
                 _ => true,
             };
-            if !is_there {
+            if !is_there && !self.comes_back(entity, id)? {
                 return Ok(true);
             }
         }
         Ok(false)
+    }
+
+    /// Whether a record that is not in the budget comes back with an undo: a change that stands took it away. The
+    /// same undo may have brought it back already, be about to, or have taken it away again, and then another
+    /// order can help.
+    fn comes_back(&self, entity: Entity, id: Id) -> Result<bool> {
+        let Some((change, version, _)) = log::last_touch(&self.connection, entity, id)? else {
+            return Ok(false);
+        };
+        let head = log::head(&self.connection, change)?;
+        // A redo that took a balance out again does not count: an undo does not bring that one back.
+        Ok(head.applied && self.did_at(&head)? == version)
     }
 
     /// Whether a change that is undone was undone by a balancing change.

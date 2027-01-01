@@ -236,8 +236,9 @@ room.
   - **undo those too**: each is an application of its own, the newest first. Undoing them can bring
     back a record that leans on this change and is older than it, such as a transaction that was in
     a category before the category was put back. The change that made that record goes too. When one of
-    them needs a record that is not in the budget any more, no order helps: the undo is refused with the
-    change to redo first;
+    them needs a record that an undo took away, no order helps: the undo is refused with the change to
+    redo first. A record that a change took away, such as a category that was deleted, comes back when
+    that change is undone with the others, so the undo looks for an order that works;
   - **a balancing change**: new transactions take back the money, dated the day they are made, and
     everything after stays. It is the undo of the change, so Redo takes them out again. It exists
     only for changes that moved money in transactions or assigned it;

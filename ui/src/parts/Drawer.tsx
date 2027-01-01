@@ -37,9 +37,6 @@ export function Drawer(props: DrawerProps) {
         <PanelInside className="drawer-inside" onSubmit={onSubmit}>
           <div className="drawer-head">
             <h2 className="panel-title">{title}</h2>
-            {!onSubmit && (
-              <IconButton icon="plus" turned size={16} label="Close" onClick={onClose} />
-            )}
             {(words !== undefined || figure !== undefined) && (
               <p className="drawer-about">
                 {words}
@@ -49,6 +46,8 @@ export function Drawer(props: DrawerProps) {
           </div>
           <PanelBody>{children}</PanelBody>
           {foot && <PanelFoot>{foot}</PanelFoot>}
+          {/* At the end, so that Tab comes to what the drawer is for first. */}
+          {!onSubmit && <IconButton icon="plus" turned size={16} label="Close" onClick={onClose} />}
         </PanelInside>
       </section>
     </LevelContext>

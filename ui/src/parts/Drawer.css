@@ -34,31 +34,34 @@
   }
 }
 .drawer-inside {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
 }
 .drawer-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 4px 12px;
+  gap: 4px;
   flex: none;
   padding: 20px 20px 14px;
 }
+.drawer-inside:has(> .icon-button) .panel-title {
+  padding-right: 36px;
+}
 /* As high as a button around the cross, with the cross in line with the edge and the title. */
-.drawer-head > .icon-button {
+.drawer-inside > .icon-button {
+  position: absolute;
+  top: 16px;
+  right: 12px;
   width: var(--control);
   height: var(--control);
-  margin: -4px -8px 0 0;
   color: var(--slate);
 }
-.drawer-head > .icon-button:hover {
+.drawer-inside > .icon-button:hover {
   background: var(--side);
 }
 .drawer-about {
   display: flex;
-  grid-column: 1 / -1;
   align-items: baseline;
   gap: 12px;
   color: var(--slate);

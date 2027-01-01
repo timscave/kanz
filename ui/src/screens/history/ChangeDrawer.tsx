@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { Band, BandTitle, Hint } from "../../parts/Band";
+import { Actions, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { classes } from "../../parts/classes";
+import { Drawer } from "../../parts/Drawer";
 import { Icon } from "../../parts/Icon";
 import {
   type ChangeDetail,
@@ -21,8 +22,12 @@ export const NOT_CONFIRMED = "The main server has not confirmed it yet.";
 /** Some changes have the whole budget after them. */
 const NAMED = 20;
 
-interface ChangeBandProps {
+interface ChangeDrawerProps {
   readonly id: number;
+  /** Its line in the list, when it is there. */
+  readonly line: ChangeView | undefined;
+  /** The arrows of the list brought it here. */
+  readonly beside: boolean;
   /** Told the number that the change has by now. */
   readonly onFound: (id: number, now: number) => void;
   readonly onOpen: (id: number) => void;
@@ -31,68 +36,86 @@ interface ChangeBandProps {
 }
 
 /** A change: what it did, what it changed, and what taking it back would do. */
-export function ChangeBand({ id, onFound, onOpen, onTakeBack, onClose }: ChangeBandProps) {
+export function ChangeDrawer(props: ChangeDrawerProps) {
+  const { id, line, beside, onFound, onOpen, onTakeBack, onClose } = props;
   const { data, problem, seen } = useRead("get_change", { change: id });
   const now = data?.change.id;
   useEffect(() => {
     if (now !== undefined) onFound(id, now);
   }, [id, now, onFound]);
+  // Its line knows whether it can be undone. So the button is there at once, and stays while the arrows
+  // walk the list.
+  const change = data?.change ?? line;
+  const canDo = (change?.can_undo || change?.can_redo) && !data?.depends.length;
   return (
-    <Band
-      label={data?.change.did ?? "Change"}
-      columns="clamp(200px, 27.9cqi, 290px) minmax(0, 1fr) clamp(200px, 24.05cqi, 250px)"
+    <Drawer
+      title={data?.title ?? "Change"}
+      label={data?.change.did}
+      words={data?.words}
+      beside={beside}
       onClose={onClose}
+      foot={
+        change &&
+        canDo && (
+          <Button onClick={() => onTakeBack(change, seen)}>
+            {change.undone ? "Redo this change" : "Undo this change"}
+          </Button>
+        )
+      }
     >
       {data ? (
-        <>
-          <About detail={data} onOpen={onOpen} />
-          <Changed detail={data} />
-          <TakeBack detail={data} seen={seen} onTakeBack={onTakeBack} />
-        </>
+        <About detail={data} seen={seen} onOpen={onOpen} />
       ) : (
-        <div className="change-none">
-          <Hint>
-            {problem?.code === "not_found"
-              ? "This change is not in History."
-              : (problem?.message ?? "Looking it up.")}
-          </Hint>
-        </div>
+        <Hint>
+          {problem?.code === "not_found"
+            ? "This change is not in History."
+            : (problem?.message ?? "Looking it up.")}
+        </Hint>
       )}
-    </Band>
+    </Drawer>
   );
 }
 
-function About({
-  detail,
-  onOpen,
-}: {
+interface AboutProps {
   readonly detail: ChangeDetail;
+  readonly seen: Seen | undefined;
   readonly onOpen: (id: number) => void;
-}) {
-  const { title, words, change, depends } = detail;
-  const more = depends.length - NAMED;
+}
+
+function About({ detail, seen, onOpen }: AboutProps) {
+  const { change, depends, choices, taking_back } = detail;
   return (
-    <div>
-      <BandTitle title={title} />
-      <Hint>{words}</Hint>
+    <>
       <Queued is={change.queued ?? false} />
       {change.reason && <Hint>{change.reason}</Hint>}
-      {depends.length > 0 && (
-        <div className="change-later">
-          <h3 className="lines-title">Later changes that need it</h3>
-          <ul className="change-list">
-            {depends.slice(0, NAMED).map((later) => (
-              <li key={later.change}>
-                <button type="button" onClick={() => onOpen(later.change)}>
-                  {later.did}
-                </button>
-              </li>
-            ))}
-            {more > 0 && <li>And {more} more</li>}
-          </ul>
-        </div>
-      )}
-    </div>
+      <Changed detail={detail} />
+      {depends.length > 0 && <Later depends={depends} onOpen={onOpen} />}
+      {choices.length === 0 ? <Hint>{taking_back}</Hint> : <Choices detail={detail} seen={seen} />}
+    </>
+  );
+}
+
+interface LaterProps {
+  readonly depends: ChangeDetail["depends"];
+  readonly onOpen: (id: number) => void;
+}
+
+function Later({ depends, onOpen }: LaterProps) {
+  const more = depends.length - NAMED;
+  return (
+    <section>
+      <h3 className="lines-title">Later changes that need it</h3>
+      <ul className="change-list">
+        {depends.slice(0, NAMED).map((later) => (
+          <li key={later.change}>
+            <button type="button" onClick={() => onOpen(later.change)}>
+              {later.did}
+            </button>
+          </li>
+        ))}
+        {more > 0 && <li>And {more} more</li>}
+      </ul>
+    </section>
   );
 }
 
@@ -150,62 +173,54 @@ function figuresOf({ effect, details, change }: ChangeDetail): Figure[] {
 function Changed({ detail }: { readonly detail: ChangeDetail }) {
   const figures = figuresOf(detail);
   return (
-    <div>
+    <section>
       <h3 className="lines-title">What it changed</h3>
       {figures.length > 0 && (
         <ul className="change-figures" aria-label="What it changed">
           {figures.map(({ name, of, before, after, bad }, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: two lines can say the same
             <li key={index}>
-              <strong>{name}</strong>
-              <span className="change-of">{of}</span>
-              <b>{before}</b>
-              {before != null && (
-                <>
-                  <Icon name="arrow" size={13} />
-                  <span className="unseen"> to </span>
-                </>
-              )}
-              <b className={classes("after", bad && "bad")}>{after ?? "nothing"}</b>
+              <span className="change-what">
+                {name} <span>{of}</span>
+              </span>
+              <span className="change-amounts">
+                {before != null && (
+                  <>
+                    <b>{before}</b>
+                    <Icon name="arrow" size={13} />
+                    <span className="unseen"> to </span>
+                  </>
+                )}
+                <b className={classes(bad && "bad")}>{after ?? "nothing"}</b>
+              </span>
             </li>
           ))}
         </ul>
       )}
       {detail.stayed && <Hint>{detail.stayed}</Hint>}
-    </div>
+    </section>
   );
 }
 
-function TakeBack({
+/** What can be done when later changes need it, each with what it would do. */
+function Choices({
   detail,
   seen,
-  onTakeBack,
 }: {
   readonly detail: ChangeDetail;
   readonly seen: Seen | undefined;
-  readonly onTakeBack: (one: ChangeView, seen: Seen | undefined) => void;
 }) {
   const run = useWrite();
-  const { change, taking_back, choices, depends } = detail;
-  const canDo = (change.can_undo || change.can_redo) && depends.length === 0;
-  return (
-    <div>
-      {canDo && (
-        <div>
-          <Button onClick={() => onTakeBack(change, seen)}>
-            {change.undone ? "Redo this change" : "Undo this change"}
-          </Button>
-        </div>
-      )}
-      {choices.length === 0 && <Hint>{taking_back}</Hint>}
-      {choices.map(({ choice, would }) => (
-        <div key={choice} className="change-choice">
-          <Button onClick={() => run("undo", { change: change.id, choice }, { basedOn: seen })}>
-            {CHOICES[choice]}
-          </Button>
-          <Hint>{would}</Hint>
-        </div>
-      ))}
-    </div>
-  );
+  return detail.choices.map(({ choice, would }) => (
+    <section key={choice}>
+      <Actions>
+        <Button
+          onClick={() => run("undo", { change: detail.change.id, choice }, { basedOn: seen })}
+        >
+          {CHOICES[choice]}
+        </Button>
+      </Actions>
+      <Hint>{would}</Hint>
+    </section>
+  ));
 }

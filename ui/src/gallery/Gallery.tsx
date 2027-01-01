@@ -3,6 +3,7 @@ import { useParams } from "react-router";
 import { Frame } from "../frame/Frame";
 import { Parts } from "./Parts";
 import { BudgetScene } from "./scenes/BudgetScene";
+import { ConflictScene } from "./scenes/ConflictScene";
 import { OpenScene, TransactionDrawerScene } from "./scenes/OpenScenes";
 import { SearchScene } from "./scenes/SearchScene";
 import { MANY, NewTransaction, ReconcileModal, SpendingScene } from "./scenes/SpendingScene";
@@ -57,6 +58,10 @@ const SCENES: Readonly<Record<string, { readonly path: string; readonly page: Re
   popover: { path: "/budget", page: <OpenScene open="Groceries" starts="assign" /> },
   "popover-refused": { path: "/budget", page: <OpenScene open="Groceries" starts="refused" /> },
   "popover-select": { path: "/budget", page: <OpenScene open="Eating out" starts="move" /> },
+  conflict: { path: "/conflicts", page: <ConflictScene open={14} /> },
+  "conflict-waits": { path: "/conflicts", page: <ConflictScene open={14} waits /> },
+  "conflict-changed": { path: "/conflicts", page: <ConflictScene open={14} is="changed" /> },
+  "conflict-gone": { path: "/conflicts", page: <ConflictScene open={14} is="gone" /> },
   "popover-at-the-end": { path: "/budget", page: <OpenScene open="New laptop" starts="move" /> },
 };
 

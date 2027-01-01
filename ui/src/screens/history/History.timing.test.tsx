@@ -18,3 +18,22 @@ test("a keystroke in the search over the changes", async () => {
     return median(times.slice(5));
   });
 });
+
+test("the arrows bring another change to the drawer", async () => {
+  await openApp("/history?open=667");
+  await waitFor(() => expect(document.querySelectorAll("[data-row]").length).toBeGreaterThan(20));
+  await screen.findByRole("button", { name: "Undo this change" });
+  act(() => document.querySelector<HTMLElement>("[data-row][aria-current]")?.focus());
+  await withinBudget("Another change in the drawer of History", 50, async () => {
+    const times: number[] = [];
+    for (let at = 0; at < 12; at += 1) {
+      const before = performance.now();
+      await act(async () => {
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: "ArrowDown" });
+      });
+      times.push(performance.now() - before);
+    }
+    return median(times.slice(2));
+  });
+  expect(document.querySelector("section.drawer")).not.toBeNull();
+});

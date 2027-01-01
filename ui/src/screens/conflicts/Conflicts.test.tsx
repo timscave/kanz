@@ -8,12 +8,12 @@ import { openApp, press } from "../../test/page";
 const CAFE = "Changed −84.00 for Café du coin in Eating out, it was −60.00";
 const list = () => within(screen.getByRole("list", { name: "Conflicts" }));
 const line = (name: RegExp | string) => list().getByRole("button", { name });
-const band = () => {
-  const open = document.querySelector<HTMLElement>("section.band");
-  if (!open) throw new Error("No band is open.");
+const drawer = () => {
+  const open = document.querySelector<HTMLElement>("section.drawer");
+  if (!open) throw new Error("No drawer is open.");
   return open;
 };
-const button = (name: string) => within(band()).getByRole("button", { name });
+const button = (name: string) => within(drawer()).getByRole("button", { name });
 /** Compared here: what does not have it would be printed with the whole page. */
 const hasFocus = (element: Element | null | undefined) => {
   const { activeElement: is } = document;
@@ -22,7 +22,7 @@ const hasFocus = (element: Element | null | undefined) => {
   }
 };
 const titled = (title: string) =>
-  waitFor(() => within(band()).getByRole("heading", { level: 2, name: title }));
+  waitFor(() => within(drawer()).getByRole("heading", { level: 2, name: title }));
 const notice = () => document.querySelector(".notice");
 
 async function open(conflicts = 7, at = "/conflicts") {
@@ -60,8 +60,8 @@ test("a conflict has both sides, what each leaves, and what becomes of the later
   const { user } = await open();
   await user.click(await waitFor(() => line(/^Changed −84\.00/)));
   await titled("The same thing was changed twice.");
-  hasFocus(band());
-  expect(band().getAttribute("aria-label")).toBe(
+  hasFocus(drawer());
+  expect(drawer().getAttribute("aria-label")).toBe(
     "The same thing was changed twice. Keep mine to make your change on top of the budget as it is, or keep theirs to go on without it.",
   );
   const says = (name: string) => {
@@ -74,17 +74,17 @@ test("a conflict has both sides, what each leaves, and what becomes of the later
   expect(says("Keep theirs")).toBe(
     "Theirs in the budget nowChanged −64.00 for Café du coin in Eating out, it was −60.00 Yesterday at 22:05Leaves 150.00 in Activities and −120.00 in Eating out.",
   );
-  within(band()).getByRole("heading", { name: "Later changes that need it" });
-  within(band()).getByText("It is made with mine, and dropped with theirs.");
+  within(drawer()).getByRole("heading", { name: "Later changes that need it" });
+  within(drawer()).getByText("It is made with mine, and dropped with theirs.");
 });
 
 test("a change of theirs that was made here says so, and one that waits here has its own words", async () => {
   const { lists } = await open(7, "/conflicts?open=16");
   await titled("The same thing was changed twice.");
-  within(band()).getByText("Today at 08:52, on this computer");
-  within(band()).getByText("Today at 08:40");
+  within(drawer()).getByText("Today at 08:52, on this computer");
+  within(drawer()).getByText("Today at 08:40");
   await lists((one) => ({ ...one, mine: { ...one.mine, here: false } }));
-  expect(band().textContent).toContain("Mine not in the budget");
+  expect(drawer().textContent).toContain("Mine not in the budget");
 });
 
 test("Keep mine is never missing without a sentence in its place", async () => {
@@ -92,12 +92,12 @@ test("Keep mine is never missing without a sentence in its place", async () => {
   await waitFor(() => line(/^Added the account/));
   for (const { conflict, mine, choices, cannot_keep } of server.follows.conflicts) {
     await user.click(line(new RegExp(`^${mine.did.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`)));
-    await waitFor(() => expect(band().textContent).toContain(mine.did));
-    const isThere = within(band()).queryByRole("button", { name: "Keep mine" }) !== null;
+    await waitFor(() => expect(drawer().textContent).toContain(mine.did));
+    const isThere = within(drawer()).queryByRole("button", { name: "Keep mine" }) !== null;
     expect(isThere, `${conflict}`).toBe(choices.includes("mine"));
     if (isThere) continue;
     expect(cannot_keep).toBeTruthy();
-    within(band()).getByText(cannot_keep ?? "");
+    within(drawer()).getByText(cannot_keep ?? "");
     button("Keep theirs");
   }
 });
@@ -111,7 +111,7 @@ test("Keep mine makes the change, the next one opens, and Undo takes all of it b
   await user.keyboard("{Enter}");
   await titled("The budget does not have this change.");
   // None of its buttons, so a second Enter settles nothing.
-  hasFocus(band());
+  hasFocus(drawer());
   await user.keyboard("{Enter}");
   expect(server.follows.conflicts).toHaveLength(6);
   expect(list().getAllByRole("button")).toHaveLength(6);
@@ -153,7 +153,7 @@ test("a second click in the same place does not settle the conflict that comes t
   await user.click(next);
   await user.click(button("Keep mine"));
   // The focus is on no button after it, so Enter settles nothing either.
-  hasFocus(band());
+  hasFocus(drawer());
   await user.keyboard("{Enter}");
   expect(choices()).toEqual([14]);
   // It looks as it always does, and is there for the keyboard.
@@ -162,7 +162,7 @@ test("a second click in the same place does not settle the conflict that comes t
   await user.keyboard("{Enter}");
   await waitFor(() => expect(choices()).toEqual([14, 12]));
   // The same where Next conflict was, and where it comes.
-  await waitFor(() => expect(band().textContent).toContain("Added the category Sports"));
+  await waitFor(() => expect(drawer().textContent).toContain("Added the category Sports"));
   await settledElsewhere(11);
   await titled("This conflict was settled elsewhere.");
   await user.click(button("Next conflict"));
@@ -230,10 +230,10 @@ test("a slow Keep mine says that it waits, and cannot be pressed twice", async (
   hasFocus(button("Keeping mine"));
   await user.keyboard("{Enter} ");
   await press(user, button("Keep theirs"));
-  await within(band()).findByText("Waiting for the main server. This can take a few seconds.");
+  await within(drawer()).findByText("Waiting for the main server. This can take a few seconds.");
   answers();
   await waitFor(() => expect(server.follows.conflicts).toHaveLength(6));
-  await waitFor(() => hasFocus(band()));
+  await waitFor(() => hasFocus(drawer()));
   expect(sent.mock.calls.filter(([name]) => name === "settle_conflict")).toHaveLength(1);
 });
 
@@ -245,7 +245,7 @@ test("after the last one the list says that it is empty, and the title has the f
   );
   screen.getByText("Nothing to settle");
   // The choice ends once the list was read.
-  await waitFor(() => expect(document.querySelector("section.band") === null).toBe(true));
+  await waitFor(() => expect(document.querySelector("section.drawer") === null).toBe(true));
   hasFocus(screen.getByRole("heading", { level: 1 }));
   expect(router.state.location.search).toBe("");
 });
@@ -263,19 +263,19 @@ test("one that was settled elsewhere says so and takes the focus off its buttons
   await waitFor(() => button("Keep theirs").focus());
   await settledElsewhere(14);
   await titled("This conflict was settled elsewhere.");
-  hasFocus(band());
-  within(band()).getByText(`There is nothing left to choose for “${CAFE}”.`);
-  expect(within(band()).queryByRole("button", { name: /^Keep/ })).toBeNull();
+  hasFocus(drawer());
+  within(drawer()).getByText(`There is nothing left to choose for “${CAFE}”.`);
+  expect(within(drawer()).queryByRole("button", { name: /^Keep/ })).toBeNull();
   await user.keyboard("{Enter}");
   expect(server.follows.conflicts).toHaveLength(6);
   await press(user, button("Next conflict"));
   await titled("The budget does not have this change.");
-  hasFocus(band());
+  hasFocus(drawer());
   // The last one that is left has no next one.
   for (const { conflict } of server.follows.conflicts) await settledElsewhere(conflict);
   await titled("This conflict was settled elsewhere.");
-  hasFocus(band());
-  expect(within(band()).queryByRole("button", { name: "Next conflict" })).toBeNull();
+  hasFocus(drawer());
+  expect(within(drawer()).queryByRole("button", { name: "Next conflict" })).toBeNull();
   await user.keyboard("{Escape}");
   hasFocus(screen.getByRole("heading", { level: 1 }));
 });
@@ -287,10 +287,10 @@ test("one that changed says so and takes the focus off its buttons", async () =>
   await lists((one) =>
     one.conflict === 16 ? { ...one, mine: { ...one.mine, leaves: now } } : one,
   );
-  await within(await waitFor(band)).findByText("This conflict has changed. Look at it again.");
-  hasFocus(band());
-  within(band()).getByText(now);
-  expect(band().getAttribute("aria-label")).toMatch(/^This conflict has changed\./);
+  await within(await waitFor(drawer)).findByText("This conflict has changed. Look at it again.");
+  hasFocus(drawer());
+  within(drawer()).getByText(now);
+  expect(drawer().getAttribute("aria-label")).toMatch(/^This conflict has changed\./);
 });
 
 test("nothing is drawn anew for the words of a moment, nor for what changed about another one", async () => {
@@ -302,9 +302,9 @@ test("nothing is drawn anew for the words of a moment, nor for what changed abou
       ? undefined
       : { ...one, mine: { ...one.mine, when: { ...one.mine.when, text: "yesterday at 08:35" } } },
   );
-  await within(band()).findByText("Yesterday at 08:35");
+  await within(drawer()).findByText("Yesterday at 08:35");
   hasFocus(had);
-  expect(band().textContent).not.toContain("This conflict has changed.");
+  expect(drawer().textContent).not.toContain("This conflict has changed.");
 });
 
 test("a refused Keep mine leaves the conflict, with the refusal in the notice", async () => {
@@ -331,7 +331,7 @@ test("one that comes back after Keep mine is settled anew, or says that somebody
   const comesBack = async () => {
     await act(() => server.follows.lists([groceries, ...server.follows.conflicts]));
     await user.click(await waitFor(() => line(/^Changed what is assigned to Groceries/)));
-    await waitFor(() => expect(band().textContent).toContain(groceries.mine.did));
+    await waitFor(() => expect(drawer().textContent).toContain(groceries.mine.did));
   };
   await press(user, await waitFor(() => button("Keep mine")));
   await waitFor(() => expect(server.follows.conflicts).toHaveLength(6));
@@ -355,8 +355,8 @@ test("a choice whose answer was lost blames nobody else, and theirs can be taken
   });
   await press(user, await waitFor(() => button("Keep theirs")));
   await screen.findByText("Kanz did not answer. Theirs may have been kept.");
-  await waitFor(() => expect(band().textContent).toContain(CAFE));
-  expect(band().textContent).not.toContain("elsewhere");
+  await waitFor(() => expect(drawer().textContent).toContain(CAFE));
+  expect(drawer().textContent).not.toContain("elsewhere");
   lost.mockRestore();
   await press(user, await screen.findByRole("button", { name: "Keep mine after all" }));
   await waitFor(() => expect(notice()?.textContent).toMatch(/Groceries.*Undo/));
@@ -367,7 +367,43 @@ test("closing it goes back to its line", async () => {
   await user.click(await waitFor(() => line(/^Changed −84\.00/)));
   await titled("The same thing was changed twice.");
   await user.keyboard("{Escape}");
-  expect(document.querySelector("section.band")).toBeNull();
+  expect(document.querySelector("section.drawer")).toBeNull();
   hasFocus(line(/^Changed −84\.00/));
   expect(router.state.location.search).toBe("");
+});
+
+test("the arrows bring the drawer along, and Enter goes into it", async () => {
+  const { user, router } = await open();
+  await user.click(await waitFor(() => line(/^Changed −84\.00/)));
+  await titled("The same thing was changed twice.");
+  act(() => line(/^Changed −84\.00/).focus());
+  await user.keyboard("{ArrowDown}");
+  await titled("The budget does not have this change.");
+  hasFocus(line(/^Added −230\.00/));
+  expect(router.state.location.search).toBe("?open=12");
+  await user.keyboard("{Enter}");
+  hasFocus(drawer());
+  // Back goes through none of the lines.
+  await act(() => router.navigate(-1));
+  expect(router.state.location.search).toBe("");
+  expect(document.querySelector("section.drawer")).toBeNull();
+});
+
+test("one that changes while the arrows walk the list takes the focus, to be read", async () => {
+  const { user, lists } = await open();
+  await user.click(await waitFor(() => line(/^Added the account/)));
+  act(() => line(/^Added the account/).focus());
+  await user.keyboard("{ArrowDown}");
+  await waitFor(() => expect(drawer().textContent).toContain("Groceries"));
+  await lists((one) => (one.conflict === 16 ? { ...one, theirs: [] } : one));
+  await within(await waitFor(drawer)).findByText("This conflict has changed. Look at it again.");
+  hasFocus(drawer());
+});
+
+test("both buttons look the same and are in the foot, in one line", async () => {
+  await open(7, "/conflicts?open=16");
+  const mine = await waitFor(() => button("Keep mine"));
+  expect(mine.className).toBe(button("Keep theirs").className);
+  expect(mine.closest(".panel-foot")).not.toBeNull();
+  expect(mine.parentElement).toBe(button("Keep theirs").parentElement);
 });

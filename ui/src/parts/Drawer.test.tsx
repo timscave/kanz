@@ -115,6 +115,25 @@ test("the focus goes into the drawer, and back to the row on Esc and with the cr
   expect(document.activeElement).toBe(row("Groceries"));
 });
 
+test("Tab comes to what the drawer is for first, and to the cross at the end", async () => {
+  const user = userEvent.setup();
+  show(
+    <Page
+      drawer={
+        <Drawer title="Fuel" onClose={() => {}} foot={<Button>Change it</Button>}>
+          <Button>Assign</Button>
+        </Drawer>
+      }
+    >
+      {null}
+    </Page>,
+  );
+  for (const name of ["Assign", "Change it", "Close"]) {
+    await user.keyboard("{Tab}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name }));
+  }
+});
+
 test("opening another in its place goes back to that one", async () => {
   const user = userEvent.setup();
   show(<Screen />);

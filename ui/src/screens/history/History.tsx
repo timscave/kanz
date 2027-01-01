@@ -10,7 +10,7 @@ import { Row } from "../../parts/Row";
 import { Select } from "../../parts/Select";
 import { VirtualList } from "../../parts/VirtualList";
 import { type Area, type ChangeView, useLines, useToday } from "../../store";
-import { ChangeBand, NOT_CONFIRMED } from "./ChangeBand";
+import { ChangeDrawer, NOT_CONFIRMED } from "./ChangeDrawer";
 import { useTakeBack } from "./useTakeBack";
 import "./History.css";
 
@@ -26,7 +26,7 @@ type Fields = { readonly [Name in Field]?: string };
 function useAddress() {
   const [fields, setFields] = useSearchParams();
   const change = useCallback(
-    (changed: Fields, replace = false) =>
+    (changed: Fields, replace = false, flushSync = false) =>
       setFields(
         (before) => {
           const next = new URLSearchParams(before);
@@ -36,7 +36,7 @@ function useAddress() {
           }
           return next;
         },
-        { replace },
+        { replace, flushSync },
       ),
     [setFields],
   );
@@ -79,12 +79,19 @@ export function History() {
   });
   const [typed, setTyped] = useTyped(text, (text) => change({ text }, true));
 
-  // Another change takes the place of the open one, so that Back closes the band at once.
+  // Another change takes the place of the open one, so that Back closes the drawer at once.
   const isOpen = open !== undefined;
-  const onOpen = useCallback(
-    (id: number) => change({ open: String(id) }, isOpen),
+  /** The one that the arrows brought to the drawer. The focus stays in the list then. */
+  const [walked, setWalked] = useState<number>();
+  const bring = useCallback(
+    (id: number, beside: boolean) => {
+      setWalked(beside ? id : undefined);
+      // At once, or the next arrow is there before the drawer, and the list goes back to this line.
+      change({ open: String(id) }, isOpen, beside);
+    },
     [change, isOpen],
   );
+  const onOpen = useCallback((id: number) => bring(id, false), [bring]);
   const takeBack = useTakeBack(onOpen);
 
   // A queued change gets another number once the main server has it. The address may still have the
@@ -116,11 +123,13 @@ export function History() {
 
   return (
     <Page
-      band={
+      drawer={
         open !== undefined && (
-          <ChangeBand
+          <ChangeDrawer
             key={open}
             id={open}
+            line={lines.find(({ id }) => id === selected)}
+            beside={walked === open}
             onFound={onFound}
             onOpen={onOpen}
             onTakeBack={takeBack}
@@ -175,6 +184,7 @@ export function History() {
           keyOf={idOf}
           row={row}
           selected={selected}
+          onWalk={isOpen ? ({ id }) => bring(id, true) : undefined}
           onEnd={more}
         />
       </div>

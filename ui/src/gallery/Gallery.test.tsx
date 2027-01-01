@@ -13,7 +13,7 @@ test("the gallery and each of its scenes are drawn", async () => {
   let panels = 0;
   for (const scene of scenes) {
     await act(async () => router.navigate(scene));
-    await screen.findByRole("heading", { level: 1, name: /December 2026|Spending/ });
+    await screen.findByRole("heading", { level: 1, name: /December 2026|Spending|Conflicts/ });
     // One way out: a cross, or Cancel in the foot of a form.
     for (const panel of document.querySelectorAll<HTMLElement>(".drawer, .modal, .popover")) {
       const names = [...panel.querySelectorAll("button")].map(

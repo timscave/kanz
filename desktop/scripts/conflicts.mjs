@@ -92,12 +92,19 @@ const SCREENS = [
   ["A conflict", "/conflicts?open=", "Tab to Changed what is assigned to Fuel", "Enter"],
 ];
 
-/** The band of another conflict than before has the focus, and none of its buttons. */
+/** The drawer of another conflict than before has the focus, and none of its buttons. */
 const isOpen = (page, title) =>
-  until(`“${title}” in the band`, async () => {
+  until(`“${title}” in the drawer`, async () => {
     const { tag, name } = await focused(page);
     return tag === "SECTION" && name.startsWith(title);
   });
+
+/** Tab from the drawer, which has the focus, until the button has it: Keep mine, Keep theirs, Close. */
+async function tabTo(page, name, tabs) {
+  for (let at = 0; at < tabs; at += 1) await page.keyboard.press("Tab");
+  const words = await page.evaluate(() => document.activeElement.textContent);
+  assert.equal(words, name);
+}
 
 async function settleThem(app, page, session) {
   const sides = async (did) => {
@@ -106,7 +113,7 @@ async function settleThem(app, page, session) {
     assert(one?.mine.leaves && one.theirs_leaves, `${did}: ${JSON.stringify(conflicts)}`);
     // What is chosen is what the page has in front of the person.
     for (const leaves of [one.mine.leaves, one.theirs_leaves]) {
-      await page.locator(".band").getByText(leaves, { exact: true }).waitFor();
+      await page.locator(".drawer").getByText(leaves, { exact: true }).waitFor();
     }
     return one;
   };
@@ -120,14 +127,14 @@ async function settleThem(app, page, session) {
   await page.keyboard.press("Enter");
   await isOpen(page, twice);
   const groceries = await sides("Groceries");
-  await press(page, "Tab to Keep mine");
+  await tabTo(page, "Keep mine", 1);
   await page.keyboard.press("Enter");
 
   await page.getByRole("main").getByText("2 to settle").waitFor();
   await isOpen(page, twice);
   await isAs(session, groceries.mine.leaves);
   const cafe = await sides("Café du coin");
-  await press(page, "Tab to Keep theirs");
+  await tabTo(page, "Keep theirs", 2);
   await page.keyboard.press("Space");
 
   await page.getByRole("main").getByText("1 to settle").waitFor();
@@ -135,7 +142,7 @@ async function settleThem(app, page, session) {
   await isAs(session, cafe.theirs_leaves);
 
   const fuel = await sides("Fuel");
-  await press(page, "Tab to Keep mine");
+  await tabTo(page, "Keep mine", 1);
   await session.call("settle_conflict", { conflict: fuel.conflict, keep: "theirs" });
   await isOpen(page, "This conflict was settled elsewhere.");
   await page.getByText("Nothing to settle").waitFor();

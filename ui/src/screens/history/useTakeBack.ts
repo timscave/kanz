@@ -5,7 +5,7 @@ const needsChoice = ({ code }: Problem) => code === "needs_choice";
 
 /**
  * Undoes a change, or redoes one that is undone, as the list that shows it has `seen` it. When later changes depend on it, it is opened: the
- * band has the choice.
+ * drawer has the choice.
  */
 export function useTakeBack(onChoice: (id: number) => void) {
   const run = useWrite();

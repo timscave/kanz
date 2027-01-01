@@ -29,20 +29,20 @@ function Books({ account }: { readonly account: AccountView }) {
   const { place, go } = usePlace();
   const isReconciling = place.open === "reconcile" && !account.closed;
   return (
-    <Transactions
-      title={account.name}
-      account={account}
-      figures={[
-        { value: account.balance.text, words: "balance" },
-        { words: account.closed ? "Closed" : account.reconciled_text },
-        ...(account.on_budget ? [] : [{ words: "Beside the budget" }]),
-      ]}
-      action={
-        !account.closed && <Button onClick={() => go({ open: "reconcile" })}>Reconcile</Button>
-      }
-      band={
-        isReconciling && <Reconcile account={account} onClose={() => go({ open: undefined })} />
-      }
-    />
+    <>
+      <Transactions
+        title={account.name}
+        account={account}
+        figures={[
+          { value: account.balance.text, words: "balance" },
+          { words: account.closed ? "Closed" : account.reconciled_text },
+          ...(account.on_budget ? [] : [{ words: "Beside the budget" }]),
+        ]}
+        action={
+          !account.closed && <Button onClick={() => go({ open: "reconcile" })}>Reconcile</Button>
+        }
+      />
+      {isReconciling && <Reconcile account={account} onClose={() => go({ open: undefined })} />}
+    </>
   );
 }

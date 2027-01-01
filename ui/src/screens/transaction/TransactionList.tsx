@@ -30,9 +30,11 @@ interface TransactionListProps {
   readonly months: readonly MonthCount[];
   /** Shows what the account held after each, in place of its account. */
   readonly balance?: boolean;
-  /** The one open in the band. */
+  /** The one open in the drawer. */
   readonly open?: number;
   readonly onOpen: (id: number) => void;
+  /** The arrows went to another line. Given while one is open, for the drawer to follow. */
+  readonly onWalk?: (id: number) => void;
   /** The ones to do something with together. */
   readonly chosen: ReadonlySet<number>;
   readonly onChoose: (chosen: ReadonlySet<number>) => void;
@@ -45,7 +47,8 @@ interface TransactionListProps {
  * parts under it with a click on its words, or with Right, and Left puts them away.
  */
 export function TransactionList(props: TransactionListProps) {
-  const { lines, months, balance = false, open, onOpen, chosen, onChoose, onEnd } = props;
+  const { lines, months, balance = false, open, onOpen, chosen, onChoose } = props;
+  const { onWalk, onEnd } = props;
   const today = useToday();
   /** Where a choice of several starts. */
   const anchor = useRef<number>(undefined);
@@ -156,6 +159,7 @@ export function TransactionList(props: TransactionListProps) {
         row={row}
         under={under}
         selected={open}
+        onWalk={onWalk && ((one: TransactionView) => onWalk(one.id))}
         onEnd={onEnd}
       />
     </div>

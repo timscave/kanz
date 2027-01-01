@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import { Actions, Facts, Hint, Lead, Lines } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { Drawer } from "../../parts/Drawer";
-import { AmountField, DateField, Segmented, TextField } from "../../parts/Fields";
+import { AmountField, TextField } from "../../parts/Fields";
 import { openRow } from "../../parts/focus";
 import { LoanTerms } from "../../parts/LoanTerms";
 import { Modal } from "../../parts/Modal";
@@ -10,10 +10,9 @@ import { MonthField } from "../../parts/MonthField";
 import { Popover } from "../../parts/Popover";
 import { Says } from "../../parts/Says";
 import { Select } from "../../parts/Select";
-import { SuggestField } from "../../parts/SuggestField";
-import { accounts, categories, dayText, type MockCategory, transactions } from "../sample";
+import { categories, type MockCategory, transactions } from "../sample";
 import { BudgetScene, COVER } from "./BudgetScene";
-import { SpendingScene, TITLES } from "./SpendingScene";
+import { NewTransaction, SpendingScene, TransactionDrawer } from "./SpendingScene";
 
 /** What is open in the scene when it starts. */
 type Starts = "goal" | "assign" | "move" | "refused" | ModalName;
@@ -25,7 +24,6 @@ const OPTIONS = categories.map(({ name, colour, available }) => ({
   colour,
   words: available.text,
 }));
-const ACCOUNTS = accounts.map(({ name, balance }) => ({ id: name, name, words: balance.text }));
 const MONTHS = [
   { month: "2027-06", text: "Jun 2027" },
   { month: "2027-07", text: "Jul 2027" },
@@ -210,66 +208,6 @@ function Foot({ commit, why, onClose }: Closes & { readonly commit: string; why?
   );
 }
 
-function TransactionModal({ parts = 0, onClose }: Closes & { readonly parts?: number }) {
-  const [kind, setKind] = useState<"spending" | "income" | "transfer">("spending");
-  const [amount, setAmount] = useState("");
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState<string | number | null>(null);
-  const [date, setDate] = useState("2026-12-15");
-  const [account, setAccount] = useState<string | number>("Cash");
-  return (
-    <Modal
-      title="New transaction"
-      onClose={onClose}
-      onSubmit={onClose}
-      foot={<Foot commit="Add" onClose={onClose} />}
-    >
-      <Segmented
-        label="Kind"
-        options={[
-          { id: "spending", name: "Spending" },
-          { id: "income", name: "Income" },
-          { id: "transfer", name: "Transfer" },
-        ]}
-        value={kind}
-        onChange={setKind}
-      />
-      <AmountField
-        look="big"
-        label="Amount"
-        placeholder="0.00"
-        value={amount}
-        unit="MAD"
-        onChange={setAmount}
-        autoFocus
-      />
-      <SuggestField
-        label="Title"
-        placeholder="Optional"
-        options={TITLES}
-        value={title}
-        onChange={setTitle}
-      />
-      <Select label="Category" options={OPTIONS} value={category} onChange={setCategory} />
-      {categories.slice(0, parts).map((one) => (
-        <AmountField
-          key={one.name}
-          label={one.name}
-          value={one.assigned.text}
-          onChange={() => {}}
-        />
-      ))}
-      <DateField
-        label="Date"
-        value={date}
-        text={date === "2026-12-15" ? "Today, 15 Dec" : date}
-        onChange={setDate}
-      />
-      <Select label="Account" options={ACCOUNTS} value={account} onChange={setAccount} />
-    </Modal>
-  );
-}
-
 function TermsModal({ onClose }: Closes) {
   const [terms, setTerms] = useState({
     kind: "interest" as const,
@@ -342,8 +280,8 @@ function QuestionModal({ onClose }: Closes) {
 
 const MODALS: Readonly<Record<ModalName, (onClose: () => void) => ReactNode>> = {
   question: (onClose) => <QuestionModal onClose={onClose} />,
-  transaction: (onClose) => <TransactionModal onClose={onClose} />,
-  split: (onClose) => <TransactionModal parts={12} onClose={onClose} />,
+  transaction: (onClose) => <NewTransaction onClose={onClose} />,
+  split: (onClose) => <NewTransaction parts={12} onClose={onClose} />,
   terms: (onClose) => <TermsModal onClose={onClose} />,
   unready: (onClose) => <UnreadyModal onClose={onClose} />,
 };
@@ -398,33 +336,7 @@ export function TransactionDrawerScene({ notice }: { readonly notice?: boolean }
   return (
     <SpendingScene
       notice={notice}
-      drawer={({ one, beside, onClose }) => (
-        <Drawer
-          key={one.id}
-          title={one.title}
-          words={`${dayText(one.day)}, ${one.account}`}
-          figure={one.amount.text}
-          beside={beside}
-          onClose={onClose}
-          foot={<Button look="main">Change it</Button>}
-        >
-          <Facts facts={[["Category", one.category?.name ?? "None"]]} />
-          <Lines
-            title="The same title before"
-            lines={transactions.map((other) => ({
-              id: other.id,
-              name: other.title,
-              words: dayText(other.day),
-              figure: other.amount.text,
-            }))}
-          />
-          <Actions apart>
-            <Button look="danger" icon="trash">
-              Delete
-            </Button>
-          </Actions>
-        </Drawer>
-      )}
+      drawer={(open) => <TransactionDrawer key={open.one.id} {...open} />}
     />
   );
 }

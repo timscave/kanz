@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import type { Found } from "../../store";
@@ -9,14 +9,21 @@ const SUPERMARCHE = 501;
 const PHARMACIE = 503;
 const TO_SAVINGS = "Transferred 500.00 from Cash to Savings";
 
-const band = (name: string) => screen.findByRole("region", { name });
+const drawer = (name: string) => screen.findByRole("region", { name });
+const NEW = { name: "New transaction" };
+const modal = () => screen.findByRole("dialog", NEW);
+const isAdding = () => screen.queryByRole("dialog", NEW) !== null;
+/** The browser asks an open dialog to close, which jsdom does not. */
+const pressEsc = () =>
+  act(async () => {
+    screen.getByRole("dialog", NEW).dispatchEvent(new Event("cancel", { cancelable: true }));
+  });
 const field = (name: string) => screen.getByRole<HTMLInputElement>("textbox", { name });
-/** In the band: Home has a field for the category too. */
+/** In what is open: Home has a field for the category too. */
 const choice = (name: string) =>
-  within(document.querySelector<HTMLElement>(".band") as HTMLElement).getByRole<HTMLInputElement>(
-    "combobox",
-    { name },
-  );
+  within(
+    document.querySelector<HTMLElement>(".modal, .drawer") as HTMLElement,
+  ).getByRole<HTMLInputElement>("combobox", { name });
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
 const said = (text: string) =>
   waitFor(() => expect(screen.getByRole("status").textContent).toContain(text));
@@ -37,7 +44,7 @@ async function open(at: string) {
 test("N opens the form on any screen, and it adds what was spent from the keyboard alone", async () => {
   const { user, undo } = await open("/");
   await user.keyboard("n");
-  await band("New transaction");
+  await modal();
   expect(document.activeElement).toBe(field("Amount"));
   await user.keyboard("120+35.50");
   expect(screen.getByText("155.50 MAD")).toBeDefined();
@@ -48,7 +55,7 @@ test("N opens the form on any screen, and it adds what was spent from the keyboa
   await user.keyboard("{Enter}");
   const did = "Added −155.50 for Café du coin in Eating out";
   await said(did);
-  expect(screen.queryByRole("region", { name: "New transaction" })).toBeNull();
+  expect(isAdding()).toBe(false);
   expect(cash()).toBe("Cash 1\u202f594.50");
   await undo(did);
   expect(cash()).toBe("Cash 1\u202f750.00");
@@ -57,7 +64,7 @@ test("N opens the form on any screen, and it adds what was spent from the keyboa
 test("the amount says what it is before anything is typed, in the format of Settings", async () => {
   const { user, store } = await open("/spending");
   await user.click(button("Add transaction"));
-  expect(screen.getByText("Amount", { selector: ".band label" })).toBeDefined();
+  expect(screen.getByText("Amount", { selector: ".modal label" })).toBeDefined();
   expect(field("Amount").value).toBe("");
   expect(field("Amount").placeholder).toBe("0.00");
   await act(async () => {
@@ -106,17 +113,17 @@ test("what was typed stays when the form closes, until it is cancelled", async (
   const { user } = await open("/spending");
   await user.keyboard("n45");
   await user.type(choice("Title"), "Lunch");
-  await user.keyboard("{Escape}");
-  expect(screen.queryByRole("region")).toBeNull();
+  await pressEsc();
+  expect(isAdding()).toBe(false);
   await user.keyboard("gb");
   await screen.findByRole("heading", { level: 1, name: /Budget|2026/ });
   await user.keyboard("n");
-  await band("New transaction");
+  await modal();
   expect(field("Amount").value).toBe("45");
   expect(choice("Title").value).toBe("Lunch");
   await user.click(button("Cancel"));
   await user.keyboard("n");
-  await band("New transaction");
+  await modal();
   expect(field("Amount").value).toBe("");
 });
 
@@ -156,7 +163,7 @@ test("a split tells what is left until its lines make the amount", async () => {
 
 test("a transaction opens as the form, and only what changed is sent", async () => {
   const { user, undo, server, router } = await open(`/spending?open=${CAFE}`);
-  await band("Café du coin");
+  await drawer("Café du coin");
   expect(field("Amount").value).toBe("64.00");
   expect(screen.getByText(/available this month/).textContent).toBe(
     "Eating out has −120.00 available this month.",
@@ -176,7 +183,7 @@ test("a transaction opens as the form, and only what changed is sent", async () 
 
 test("saving a transaction as it was closes it and changes nothing", async () => {
   const { user, store } = await open(`/spending?open=${CAFE}`);
-  await band("Café du coin");
+  await drawer("Café du coin");
   const { version } = store.status();
   await user.click(button("Save"));
   expect(screen.queryByRole("region")).toBeNull();
@@ -185,7 +192,7 @@ test("saving a transaction as it was closes it and changes nothing", async () =>
 
 test("one that needs a category opens at that field", async () => {
   const { user, undo } = await open(`/spending?open=${PHARMACIE}`);
-  await band("Pharmacie Atlas");
+  await drawer("Pharmacie Atlas");
   expect(document.activeElement).toBe(choice("Category"));
   await user.keyboard("med{Enter}{Enter}");
   const did = "Put −85.00 for Pharmacie Atlas in Medical";
@@ -195,7 +202,7 @@ test("one that needs a category opens at that field", async () => {
 
 test("one of before its account was reconciled is deleted like any other", async () => {
   const { user, undo } = await open(`/spending?open=${SUPERMARCHE}`);
-  await band("Supermarché");
+  await drawer("Supermarché");
   expect(field("Amount").disabled).toBe(false);
   await user.click(button("Delete"));
   const did = "Deleted −642.50 for Supermarché, split over Groceries and Household";
@@ -205,7 +212,7 @@ test("one of before its account was reconciled is deleted like any other", async
 
 test("a split is put in one category", async () => {
   const { user, undo } = await open(`/spending?open=${SUPERMARCHE}`);
-  await band("Supermarché");
+  await drawer("Supermarché");
   await user.click(button("Use one category"));
   expect(choice("Category").value).toBe("Groceries");
   await user.click(button("Save"));
@@ -216,7 +223,7 @@ test("a split is put in one category", async () => {
 
 test("a transaction is deleted, found among the deleted ones and restored", async () => {
   const { user, server, router } = await open(`/spending?open=${CAFE}`);
-  await band("Café du coin");
+  await drawer("Café du coin");
   // The recorded lists do not change with a write, so the test says what the server would.
   let deleted: string | null = null;
   const call = server.call;
@@ -240,7 +247,7 @@ test("a transaction is deleted, found among the deleted ones and restored", asyn
 
 test("a change of somebody else is told before it is written over", async () => {
   const { user, server, store, router } = await open(`/spending?open=${CAFE}`);
-  await band("Café du coin");
+  await drawer("Café du coin");
   await server.call("edit_transaction", { transaction: CAFE, title: "Café du coin with a friend" });
   await waitFor(() => expect(store.status().undo?.did).toContain("Café du coin"));
   await user.clear(field("Amount"));
@@ -248,18 +255,51 @@ test("a change of somebody else is told before it is written over", async () => 
   // The form had closed already, so the notice tells it, and what was typed is there again.
   await screen.findByRole("alert");
   await act(() => router.navigate(`/spending?open=${CAFE}`));
-  await band("Café du coin");
+  await drawer("Café du coin");
   expect(field("Amount").value).toBe("70");
   await user.click(button("Save"));
   await said("Changed −70.00 for Café du coin");
 });
 
-test("what is opened in the screen takes the place of the form that adds", async () => {
-  const { user } = await open("/spending");
-  const row = await screen.findByRole("button", { name: /^Yesterday.*Pharmacie Atlas/ });
-  await user.keyboard("n45");
-  await band("New transaction");
-  fireEvent.click(row);
-  await band("Pharmacie Atlas");
-  expect(screen.queryByRole("region", { name: "New transaction" })).toBeNull();
+test("one is added from another screen with the keyboard alone, and the focus is back", async () => {
+  const { user, undo } = await open("/goals");
+  const row = await screen.findByRole("button", { name: /^Vacation/ });
+  row.focus();
+  await user.keyboard("n");
+  await modal();
+  // In the order they are typed: the amount, the title, the category, the split, the date, the account.
+  await user.keyboard("42{Tab}Bread{Tab}groc{Enter}");
+  expect(choice("Category").value).toBe("Groceries");
+  await user.keyboard("{Tab}");
+  expect(document.activeElement).toBe(button("Split over categories"));
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByLabelText("Date"));
+  choice("Account").focus();
+  await user.keyboard("curr{Enter}{Enter}");
+  const did = "Added −42.00 for Bread in Groceries";
+  await said(did);
+  expect(isAdding()).toBe(false);
+  expect(document.activeElement).toBe(row);
+  await undo(did);
+});
+
+test("what is typed in the screen's own form is there after one was added over it", async () => {
+  const { user, undo } = await open(`/spending?open=${CAFE}`);
+  await drawer("Café du coin");
+  const title = choice("Title");
+  await user.clear(title);
+  await user.type(title, "Breakfast");
+  await user.tab();
+  await user.click(button("Split over categories"));
+  await user.click(button("Use one category"));
+  await user.keyboard("n");
+  await modal();
+  await user.keyboard("9{Enter}");
+  const did = "Added −9.00, with no category yet";
+  await said(did);
+  // The same field, and not one that was filled again.
+  expect(title.isConnected).toBe(true);
+  expect(title.value).toBe("Breakfast");
+  expect(document.activeElement).toBe(button("Split over categories"));
+  await undo(did);
 });

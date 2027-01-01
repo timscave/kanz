@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { Actions, Band, BandTitle, Facts, Hint } from "../../parts/Band";
+import { Facts, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Drawer } from "../../parts/Drawer";
 import {
   type Problem,
   type Sent,
@@ -15,36 +16,35 @@ interface OpenTransactionProps {
   readonly id: number;
   /** The same one from the list, when it is there: it is shown until the server gave its own. */
   readonly line?: TransactionView;
+  /** The arrows opened it and go on in the list. */
+  readonly beside: boolean;
   readonly onClose: () => void;
 }
 
-/** A transaction in the band, by its number, whatever the list shows. */
-export function OpenTransaction({ id, line, onClose }: OpenTransactionProps) {
+/** The drawer of a transaction, by its number, whatever the list shows. */
+export function OpenTransaction({ id, line, beside, onClose }: OpenTransactionProps) {
   const { data, problem } = useRead("find_transactions", { transaction: id });
   const one = data?.transactions.find((found) => found.id === id) ?? line;
-  if (one?.deleted) return <DeletedTransaction one={one} deleted={one.deleted} onClose={onClose} />;
-  if (one) return <TransactionForm one={one} onClose={onClose} />;
+  if (one?.deleted) {
+    return <DeletedTransaction one={one} deleted={one.deleted} beside={beside} onClose={onClose} />;
+  }
+  if (one) return <TransactionForm one={one} beside={beside} onClose={onClose} />;
   if (!problem) return null;
   return (
-    <Band label="Transaction" onClose={onClose}>
-      <div>
-        <BandTitle title="Transaction" />
-      </div>
-      <div>
-        <Refusal problem={problem} />
-      </div>
-      <div />
-    </Band>
+    <Drawer title="Transaction" beside={beside} onClose={onClose}>
+      <Refusal problem={problem} />
+    </Drawer>
   );
 }
 
 interface DeletedTransactionProps {
   readonly one: TransactionView;
   readonly deleted: string;
+  readonly beside: boolean;
   readonly onClose: () => void;
 }
 
-function DeletedTransaction({ one, deleted, onClose }: DeletedTransactionProps) {
+function DeletedTransaction({ one, deleted, beside, onClose }: DeletedTransactionProps) {
   const run = useWrite();
   const [problem, setProblem] = useState<Problem>();
   const on = useDay(deleted)?.short;
@@ -61,32 +61,30 @@ function DeletedTransaction({ one, deleted, onClose }: DeletedTransactionProps) 
     else onClose();
   };
   return (
-    <Band label={one.title} onClose={onClose}>
-      <div>
-        <BandTitle title={one.title} figure={one.amount.text} />
-        <Hint>Deleted {on}</Hint>
-      </div>
-      <div>
-        <Facts
-          facts={[
-            ["Date", day],
-            ["Account", one.account.name],
-            ...(category ? [["Category", category] as const] : []),
-          ]}
-        />
-        {problem ? (
-          <Refusal problem={problem} />
-        ) : (
-          <Hint>It can be restored for 30 days after it was deleted.</Hint>
-        )}
-      </div>
-      <div>
-        <Actions>
-          <Button look="main" onClick={restore}>
-            Restore
-          </Button>
-        </Actions>
-      </div>
-    </Band>
+    <Drawer
+      title={one.title}
+      words={`Deleted ${on}`}
+      figure={one.amount.text}
+      beside={beside}
+      onClose={onClose}
+      foot={
+        <Button look="main" onClick={restore}>
+          Restore
+        </Button>
+      }
+    >
+      <Facts
+        facts={[
+          ["Date", day],
+          ["Account", one.account.name],
+          ...(category ? [["Category", category] as const] : []),
+        ]}
+      />
+      {problem ? (
+        <Refusal problem={problem} />
+      ) : (
+        <Hint>It can be restored for 30 days after it was deleted.</Hint>
+      )}
+    </Drawer>
   );
 }

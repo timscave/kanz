@@ -1,18 +1,21 @@
 import { type ReactNode, useState } from "react";
 import { Page, PageHeader } from "../../frame/Page";
-import { Actions, Band, BandTitle, Hint } from "../../parts/Band";
+import { Actions, Hint } from "../../parts/Band";
 import { Bar, Filters } from "../../parts/Bar";
 import { Button } from "../../parts/Button";
 import { classes } from "../../parts/classes";
+import { Drawer } from "../../parts/Drawer";
 import { AmountField, DateField, SearchField, Segmented } from "../../parts/Fields";
 import { ColumnHeading } from "../../parts/GroupHeading";
 import { Icon } from "../../parts/Icon";
+import { Modal } from "../../parts/Modal";
 import { Notice } from "../../parts/Notice";
 import { Row, RowFigure, RowName } from "../../parts/Row";
 import { Select } from "../../parts/Select";
 import { Square } from "../../parts/Square";
 import { SuggestField } from "../../parts/SuggestField";
 import { VirtualList } from "../../parts/VirtualList";
+import { SplitLines } from "../../screens/transaction/SplitLines";
 import { accounts, categories, dayText, type MockTransaction, transactions } from "../sample";
 import "../../screens/transaction/transaction.css";
 import "./scenes.css";
@@ -65,7 +68,8 @@ export function TransactionRow({
 interface SpendingSceneProps {
   readonly notice?: boolean;
   readonly items?: readonly MockTransaction[];
-  readonly band?: (onClose: () => void) => ReactNode;
+  /** What is open over the page, such as a `Modal`. */
+  readonly over?: (onClose: () => void) => ReactNode;
   /** Draws the transaction that is open as a `Drawer`. */
   readonly drawer?: (open: OpenTransaction) => ReactNode;
 }
@@ -85,7 +89,7 @@ export const MANY: readonly MockTransaction[] = Array.from({ length: 30_000 }, (
 
 /** The Spending mocks, made of the parts. */
 export function SpendingScene(props: SpendingSceneProps) {
-  const { notice, band, drawer, items = transactions } = props;
+  const { notice, over, drawer, items = transactions } = props;
   const [show, setShow] = useState<"all" | "none">("all");
   const [text, setText] = useState("");
   const [account, setAccount] = useState(ALL);
@@ -97,10 +101,7 @@ export function SpendingScene(props: SpendingSceneProps) {
   const one = items.find(({ id }) => id === selected);
   const close = () => setSelected(undefined);
   return (
-    <Page
-      band={open && band?.(() => setOpen(false))}
-      drawer={one && drawer?.({ one, beside, onClose: close })}
-    >
+    <Page drawer={one && drawer?.({ one, beside, onClose: close })}>
       <PageHeader
         title="Spending"
         figures={[{ value: "48\u202f070.00", words: "in the budget accounts" }]}
@@ -184,6 +185,7 @@ export function SpendingScene(props: SpendingSceneProps) {
           onDismiss={() => setTold(false)}
         />
       )}
+      {open && over?.(() => setOpen(false))}
     </Page>
   );
 }
@@ -202,116 +204,154 @@ export const TITLES = [
   words: name.startsWith("Caf") ? "usually Eating out" : undefined,
 }));
 
-export function TransactionForm({ onClose }: { readonly onClose: () => void }) {
+interface ClosesProps {
+  readonly onClose: () => void;
+}
+
+/** Cancel, then what commits. */
+const foot = (commit: string, onClose: () => void) => (
+  <>
+    <Button onClick={onClose}>Cancel</Button>
+    <Button look="main" type="submit">
+      {commit}
+    </Button>
+  </>
+);
+
+/** The fields of a transaction in the order they are typed. With `parts` it is split over as many lines. */
+function Fields({ one, parts = 0 }: { readonly one?: MockTransaction; readonly parts?: number }) {
   const [kind, setKind] = useState<"spending" | "income" | "transfer">("spending");
-  const [sum, setSum] = useState("45.00");
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState<string>();
+  const [sum, setSum] = useState(one?.amount.text.replace("\u2212", "") ?? "");
+  const [title, setTitle] = useState(one?.title ?? "");
+  const [category, setCategory] = useState<string | number | null>(one?.category?.name ?? null);
   const [date, setDate] = useState("2026-12-15");
-  const [account, setAccount] = useState("Cash");
+  const [account, setAccount] = useState<string | number>(one?.account ?? "Cash");
+  const options = categories.map(({ name, colour, available }) => ({
+    id: name,
+    name,
+    colour,
+    words: available.text,
+  }));
   return (
-    <Band
-      label="New transaction"
-      columns="clamp(224px, 22.7cqi, 236px) minmax(0, 1fr) clamp(150px, 18.86cqi, 196px)"
-      onClose={onClose}
-    >
-      <div>
-        <BandTitle title="New transaction" />
-        <Segmented
-          label="Kind"
-          options={[
-            { id: "spending", name: "Spending" },
-            { id: "income", name: "Income" },
-            { id: "transfer", name: "Transfer" },
-          ]}
-          value={kind}
-          onChange={setKind}
-        />
-        <AmountField look="big" label="Amount" value={sum} unit="MAD" onChange={setSum} autoFocus />
-      </div>
-      <div>
-        <div className="transaction-form">
-          <SuggestField
-            label="Title"
-            placeholder="Optional"
-            options={TITLES}
-            value={title}
-            onChange={setTitle}
-          />
-          <Select
-            label="Category"
-            options={categories.map(({ name, colour, available }) => ({
-              id: name,
-              name,
-              colour,
-              words: available.text,
+    <>
+      <Segmented
+        label="Kind"
+        options={[
+          { id: "spending", name: "Spending" },
+          { id: "income", name: "Income" },
+          { id: "transfer", name: "Transfer" },
+        ]}
+        value={kind}
+        onChange={setKind}
+      />
+      <AmountField
+        look="big"
+        label="Amount"
+        placeholder="0.00"
+        value={sum}
+        unit="MAD"
+        onChange={setSum}
+        autoFocus={!one}
+      />
+      <SuggestField
+        label="Title"
+        placeholder="Optional"
+        options={TITLES}
+        value={title}
+        onChange={setTitle}
+      />
+      <section>
+        {parts > 0 ? (
+          <SplitLines
+            parts={categories.slice(0, parts).map(({ assigned }, id) => ({
+              id,
+              category: id,
+              amount: assigned.text,
+              memo: "",
             }))}
-            value={category ?? null}
-            onChange={(id) => setCategory(String(id))}
+            options={options.map((option, id) => ({ ...option, id }))}
+            onChange={() => {}}
           />
-          <DateField
-            label="Date"
-            value={date}
-            text={date === "2026-12-15" ? "Today, 15 Dec" : date}
-            onChange={setDate}
-          />
-          <Select
-            label="Account"
-            options={accounts.map(({ name, balance }) => ({ id: name, name, words: balance.text }))}
-            value={account}
-            onChange={(id) => setAccount(String(id))}
-          />
-        </div>
-        <Hint>
-          The amount takes a sum too, like 120+35.50. A title used before brings its category.
-        </Hint>
-      </div>
-      <div>
+        ) : (
+          <Select label="Category" options={options} value={category} onChange={setCategory} />
+        )}
         <Actions>
-          <Button look="main">Add</Button>
-          <Button onClick={onClose}>Cancel</Button>
-        </Actions>
-        <Actions>
+          {parts > 0 && (
+            <Button look="minor" icon="plus">
+              Add a line
+            </Button>
+          )}
           <Button look="minor" icon="split">
-            Split over categories
+            {parts > 0 ? "Use one category" : "Split over categories"}
           </Button>
         </Actions>
-      </div>
-    </Band>
+      </section>
+      <DateField
+        label="Date"
+        value={date}
+        text={date === "2026-12-15" ? "Today, 15 Dec" : date}
+        onChange={setDate}
+      />
+      <Select
+        label="Account"
+        options={accounts.map(({ name, balance }) => ({ id: name, name, words: balance.text }))}
+        value={account}
+        onChange={setAccount}
+      />
+    </>
   );
 }
 
-export function ReconcileForm({ onClose }: { readonly onClose: () => void }) {
+export function NewTransaction({ parts, onClose }: ClosesProps & { readonly parts?: number }) {
+  return (
+    <Modal title="New transaction" onClose={onClose} onSubmit={onClose} foot={foot("Add", onClose)}>
+      <Fields parts={parts} />
+      <Hint>
+        The amount takes a sum too, like 120+35.50. A title used before brings its category.
+      </Hint>
+    </Modal>
+  );
+}
+
+/** The transaction that is open. The arrows walk the list and it follows. */
+export function TransactionDrawer({ one, beside, onClose }: OpenTransaction) {
+  return (
+    <Drawer
+      title={one.title}
+      beside={beside}
+      onClose={onClose}
+      onSubmit={onClose}
+      foot={foot("Save", onClose)}
+    >
+      <Fields one={one} />
+      <Actions apart>
+        <Button look="danger" icon="trash">
+          Delete
+        </Button>
+      </Actions>
+    </Drawer>
+  );
+}
+
+export function ReconcileModal({ onClose }: ClosesProps) {
   const [balance, setBalance] = useState("1\u202f920.00");
   return (
-    <Band
-      label="Reconcile Cash"
-      columns="clamp(224px, 33.3cqi, 340px) minmax(0, 1fr)"
+    <Modal
+      title="Reconcile Cash"
       onClose={onClose}
+      onSubmit={onClose}
+      foot={foot("Check", onClose)}
     >
-      <div>
-        <BandTitle title="Reconcile Cash" />
-        <Hint>
-          Count what is really in Cash. The budget has <b>1{"\u202f"}750.00</b>.
-        </Hint>
-      </div>
-      <form onSubmit={(event) => event.preventDefault()}>
-        <Hint>Real balance</Hint>
-        <Actions>
-          <AmountField
-            look="line"
-            label="Real balance"
-            value={balance}
-            unit="MAD"
-            onChange={setBalance}
-            autoFocus
-          />
-          <Button look="main" type="submit">
-            Check
-          </Button>
-          <Button onClick={onClose}>Cancel</Button>
-        </Actions>
-      </form>
-    </Band>
+      <Hint>
+        Count what is really in Cash. The budget has <b>1{"\u202f"}750.00</b>.
+      </Hint>
+      <AmountField
+        label="Real balance"
+        value={balance}
+        unit="MAD"
+        onChange={setBalance}
+        autoFocus
+      />
+    </Modal>
   );
 }

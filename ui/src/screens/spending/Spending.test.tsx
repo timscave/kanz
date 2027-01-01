@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { openApp, press } from "../../test/page";
@@ -110,6 +110,35 @@ test("Enter opens a line, Esc closes it and the focus is back on it", async () =
   await user.keyboard("{Escape}");
   await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
   expect(document.activeElement).toBe(await row(/^Sun 13.*Café du coin/));
+});
+
+test("the arrows walk the list and the drawer follows, and Enter goes into it", async () => {
+  const user = userEvent.setup();
+  const { router } = await openApp("/spending");
+  await user.click(await row(/^Today.*Marché central/));
+  await screen.findByRole("region", { name: "Marché central" });
+  const amount = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Amount" });
+  expect(document.activeElement).toBe(amount());
+
+  const first = await row(/^Today.*Marché central/);
+  first.focus();
+  await user.keyboard("{ArrowDown}{ArrowDown}");
+  await screen.findByRole("region", { name: "Café du coin" });
+  expect(router.state.location.search).toBe("?open=502");
+  const cafe = await row(/^Sun 13.*Café du coin/);
+  expect(document.activeElement).toBe(cafe);
+  await user.keyboard("{Enter}");
+  expect(document.activeElement).toBe(amount());
+  expect(amount().value).toBe("64.00");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
+  expect(document.activeElement).toBe(cafe);
+
+  // The lines that were walked are one step of Back.
+  await act(() => router.navigate(-1));
+  await screen.findByRole("region", { name: "Café du coin" });
+  await act(() => router.navigate(-1));
+  await waitFor(() => expect(screen.queryByRole("region")).toBeNull());
 });
 
 test("a split shows its parts in place, by mouse and by keyboard", async () => {

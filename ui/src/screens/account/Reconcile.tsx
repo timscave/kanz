@@ -1,7 +1,8 @@
-import { type FormEvent, useLayoutEffect, useState } from "react";
-import { Actions, Band, BandTitle, Hint } from "../../parts/Band";
+import { type FormEvent, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { Actions, Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { AmountField } from "../../parts/Fields";
+import { Modal } from "../../parts/Modal";
 import { useMeant } from "../../parts/useMeant";
 import {
   type AccountView,
@@ -15,8 +16,7 @@ import {
 } from "../../store";
 import { unsigned } from "../transaction/fields";
 import { Refusal } from "../transaction/TransactionForm";
-
-const COLUMNS = "clamp(224px, 33.3cqi, 340px) minmax(0, 1fr)";
+import "./account.css";
 
 /** Compares what is really in an account with its balance here. `onDone` when it is reconciled. */
 export function useReconcile(account: AccountView, onDone: () => void) {
@@ -89,45 +89,45 @@ export function ReconcileWords({ check }: CheckProps) {
   );
 }
 
-/**
- * What can be done when it differs. It comes where Check was, so a second click there is not for the
- * adjustment.
- */
-function Differs({ check, by }: CheckProps & { readonly by: Amount }) {
-  const { account, sending, send } = check;
+/** Around what comes where Check was, so that a second click there is not for the adjustment. */
+function AfterCheck({ children }: { readonly children: ReactNode }) {
   const { begins, guard } = useMeant();
   useLayoutEffect(begins, [begins]);
   return (
-    <div {...guard}>
-      <Hint>Find the missing or wrong transaction, or add an adjustment.</Hint>
-      <Actions>
-        <Button figure={by.text} disabled={sending} onClick={() => send(true)}>
-          Add an adjustment
-        </Button>
-        <Button onClick={check.checkAgain}>Check again</Button>
-      </Actions>
-      <Hint>
-        {!account.on_budget
-          ? `${account.name} is beside the budget, so an adjustment changes no category.`
-          : by.milli < 0
-            ? "An adjustment comes out of Ready to assign."
-            : "An adjustment goes to Ready to assign."}
-      </Hint>
+    <div className="after-check" {...guard}>
+      {children}
     </div>
   );
 }
 
-interface ReconcileFormProps extends CheckProps {
-  readonly autoFocus?: boolean;
-  /** Where the form can be left, it has Cancel. */
-  readonly onCancel?: () => void;
-}
+const TO_DO = "Find the missing or wrong transaction, or add an adjustment.";
 
-/** The field for the real balance, and what can be done when it differs. */
-export function ReconcileForm({ check, autoFocus, onCancel }: ReconcileFormProps) {
-  const { differs, problem, sending, send } = check;
+/** Where an adjustment goes. */
+const adjusts = (account: AccountView, by: Amount): string =>
+  !account.on_budget
+    ? `${account.name} is beside the budget, so an adjustment changes no category.`
+    : by.milli < 0
+      ? "An adjustment comes out of Ready to assign."
+      : "An adjustment goes to Ready to assign.";
+
+/** The field for the real balance, and what can be done when it differs. In the page, as on Home. */
+export function ReconcileForm({ check }: CheckProps) {
+  const { account, differs, problem, sending, send } = check;
   const { currency } = useSettings();
-  if (differs) return <Differs check={check} by={differs.by} />;
+  if (differs) {
+    return (
+      <AfterCheck>
+        <Hint>{TO_DO}</Hint>
+        <Actions>
+          <Button figure={differs.by.text} disabled={sending} onClick={() => send(true)}>
+            Add an adjustment
+          </Button>
+          <Button onClick={check.checkAgain}>Check again</Button>
+        </Actions>
+        <Hint>{adjusts(account, differs.by)}</Hint>
+      </AfterCheck>
+    );
+  }
   const submit = (event: FormEvent) => {
     event.preventDefault();
     send(false);
@@ -141,13 +141,11 @@ export function ReconcileForm({ check, autoFocus, onCancel }: ReconcileFormProps
           label="Real balance"
           value={check.balance}
           unit={currency}
-          autoFocus={autoFocus}
           onChange={check.type}
         />
         <Button look="main" type="submit" disabled={sending}>
           Check
         </Button>
-        {onCancel && <Button onClick={onCancel}>Cancel</Button>}
       </Actions>
       {problem && <Refusal problem={problem} />}
     </form>
@@ -159,22 +157,81 @@ interface ReconcileProps {
   readonly onClose: () => void;
 }
 
-/** The band of an account that is reconciled. */
+/** The modal that compares an account with the bank, and says what can be done when it differs. */
 export function Reconcile({ account, onClose }: ReconcileProps) {
   const check = useReconcile(account, onClose);
-  const { differs, clear } = check;
+  const { differs, problem, sending, send, clear } = check;
+  const { currency } = useSettings();
   const title = `Reconcile ${account.name}`;
-  const cancel = () => {
+  const leave = () => {
     clear();
     onClose();
   };
+  const cancel = <Button onClick={leave}>Cancel</Button>;
+
+  // The field that had the focus is gone. The modal has it then, so Enter adds no adjustment.
+  const said = useRef<HTMLElement>(null);
+  const isOff = differs !== undefined;
+  useLayoutEffect(() => {
+    if (isOff) said.current?.closest("dialog")?.focus();
+  }, [isOff]);
+
+  if (differs) {
+    const by = `It differs by ${unsigned(differs.by.text)}`;
+    return (
+      <Modal
+        title={by}
+        label={title}
+        onClose={onClose}
+        foot={
+          <AfterCheck>
+            {cancel}
+            <Button onClick={check.checkAgain}>Check again</Button>
+            <Button
+              look="main"
+              figure={differs.by.text}
+              disabled={sending}
+              onClick={() => send(true)}
+            >
+              Add an adjustment
+            </Button>
+          </AfterCheck>
+        }
+      >
+        <section ref={said}>
+          <div role="alert">
+            <span className="unseen">{by}. </span>
+            <ReconcileWords check={check} />
+          </div>
+          <Hint>{TO_DO}</Hint>
+          <Hint>{adjusts(account, differs.by)}</Hint>
+        </section>
+      </Modal>
+    );
+  }
   return (
-    <Band label={title} columns={COLUMNS} onClose={onClose}>
-      <div role={differs ? "alert" : undefined}>
-        <BandTitle title={differs ? `It differs by ${unsigned(differs.by.text)}` : title} />
-        <ReconcileWords check={check} />
-      </div>
-      <ReconcileForm check={check} autoFocus onCancel={cancel} />
-    </Band>
+    <Modal
+      title={title}
+      onClose={onClose}
+      onSubmit={() => send(false)}
+      foot={
+        <>
+          {cancel}
+          <Button look="main" type="submit" disabled={sending}>
+            Check
+          </Button>
+        </>
+      }
+    >
+      <ReconcileWords check={check} />
+      <AmountField
+        label="Real balance"
+        value={check.balance}
+        unit={currency}
+        onChange={check.type}
+        autoFocus
+      />
+      {problem && <Refusal problem={problem} />}
+    </Modal>
   );
 }

@@ -5,7 +5,7 @@ import { Parts } from "./Parts";
 import { BudgetScene } from "./scenes/BudgetScene";
 import { OpenScene, TransactionDrawerScene } from "./scenes/OpenScenes";
 import { SearchScene } from "./scenes/SearchScene";
-import { MANY, ReconcileForm, SpendingScene, TransactionForm } from "./scenes/SpendingScene";
+import { MANY, NewTransaction, ReconcileModal, SpendingScene } from "./scenes/SpendingScene";
 
 /** Mocks made of the parts, to be laid over their pictures by `scripts/compare.mjs --scene`. */
 const SCENES: Readonly<Record<string, { readonly path: string; readonly page: ReactNode }>> = {
@@ -35,11 +35,11 @@ const SCENES: Readonly<Record<string, { readonly path: string; readonly page: Re
   "long-list": { path: "/spending", page: <SpendingScene items={MANY} /> },
   "spending-add": {
     path: "/spending",
-    page: <SpendingScene band={(onClose) => <TransactionForm onClose={onClose} />} />,
+    page: <SpendingScene over={(onClose) => <NewTransaction onClose={onClose} />} />,
   },
   "account-reconcile": {
     path: "/accounts/1",
-    page: <SpendingScene band={(onClose) => <ReconcileForm onClose={onClose} />} />,
+    page: <SpendingScene over={(onClose) => <ReconcileModal onClose={onClose} />} />,
   },
   search: { path: "/budget", page: <BudgetScene over={<SearchScene />} /> },
   drawer: { path: "/budget", page: <OpenScene open="Eating out" /> },

@@ -9,12 +9,12 @@ import { MANY, NewTransaction, ReconcileModal, SpendingScene } from "./scenes/Sp
 
 /** Mocks made of the parts, to be laid over their pictures by `scripts/compare.mjs --scene`. */
 const SCENES: Readonly<Record<string, { readonly path: string; readonly page: ReactNode }>> = {
-  budget: { path: "/budget", page: <BudgetScene /> },
-  "budget-open": { path: "/budget", page: <BudgetScene open="Eating out" /> },
+  budget: { path: "/budget", page: <OpenScene /> },
+  "budget-open": { path: "/budget", page: <OpenScene open="Eating out" /> },
   "budget-folded": {
     path: "/budget",
     page: (
-      <BudgetScene
+      <OpenScene
         split={7}
         folded={[
           "Health",

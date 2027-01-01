@@ -21,7 +21,6 @@ test("layouts change at the widths that have a name, and at no other", () => {
     "@container page (max-width: 1000px)",
     "@container page (max-width: 700px)",
     "@container page (max-width: 840px)",
-    "@container page (min-width: 1000.02px)",
     "@media (max-width: 1079px)",
     // From here on a drawer is beside the page.
     "@media (min-width: 1260px)",

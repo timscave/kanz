@@ -11,7 +11,7 @@ import { Popover } from "../../parts/Popover";
 import { Says } from "../../parts/Says";
 import { Select } from "../../parts/Select";
 import { categories, type MockCategory, transactions } from "../sample";
-import { BudgetScene, COVER } from "./BudgetScene";
+import { BudgetScene, type BudgetSceneProps } from "./BudgetScene";
 import { NewTransaction, SpendingScene, TransactionDrawer } from "./SpendingScene";
 
 /** What is open in the scene when it starts. */
@@ -24,6 +24,7 @@ const OPTIONS = categories.map(({ name, colour, available }) => ({
   colour,
   words: available.text,
 }));
+const COVER = ["Emergency fund", "Vacation", "Car insurance"];
 const MONTHS = [
   { month: "2027-06", text: "Jun 2027" },
   { month: "2027-07", text: "Jul 2027" },
@@ -288,19 +289,18 @@ const MODALS: Readonly<Record<ModalName, (onClose: () => void) => ReactNode>> = 
 const isModal = (what: Starts | undefined): what is ModalName =>
   what !== undefined && what in MODALS;
 
-interface OpenSceneProps {
-  /** The category that is open. */
-  readonly open?: string;
+interface OpenSceneProps extends Omit<BudgetSceneProps, "drawer" | "over"> {
   readonly starts?: Starts;
 }
 
 /** Budget with a drawer, and what opens over it. */
-export function OpenScene({ open, starts }: OpenSceneProps) {
+export function OpenScene({ open, starts, ...scene }: OpenSceneProps) {
   const [what, setWhat] = useState(starts);
   const [name, setName] = useState(open ?? "");
   const close = () => setWhat(undefined);
   return (
     <BudgetScene
+      {...scene}
       open={open}
       drawer={({ category, beside, onClose }) =>
         what === "goal" ? (

@@ -100,18 +100,10 @@
   max-width: 200px;
   field-sizing: content;
 }
-.month-lines {
-  height: 133.25px;
-}
-.month-lines > div {
+/* What settles a category is a part of the drawer. */
+.panel-body > .settles {
   display: grid;
   gap: 9px;
-}
-/* Four lines, and the others under them. */
-.month-lines .lines {
-  max-height: 108px;
-  overflow-y: auto;
-  scrollbar-width: thin;
 }
 .nothing-assigned {
   display: flex;
@@ -121,12 +113,6 @@
   padding-top: 12px;
   font-size: var(--size-text);
   color: var(--slate);
-}
-/* The lines go on under the cross, so that the name of an account fits. */
-@container page (min-width: 1000.02px) {
-  .month-lines {
-    margin-right: -24px;
-  }
 }
 @container page (max-width: 1000px) {
   .budget-columns.figures {
@@ -139,8 +125,5 @@
 @container page (max-width: 840px) {
   .budget-columns {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .month-lines {
-    height: auto;
   }
 }

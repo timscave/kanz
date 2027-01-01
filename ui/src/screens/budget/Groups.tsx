@@ -47,7 +47,7 @@ const CategoryRow = memo(function CategoryRow(props: CategoryProps) {
   const cut = <span className="category-name">{name}</span>;
   if (look === "bars") {
     return (
-      <Row colour={colour} selected={selected} onOpen={() => onOpen(id)}>
+      <Row id={id} colour={colour} selected={selected} onOpen={() => onOpen(id)}>
         <RowName>{cut}</RowName>
         <CategoryTrack category={category} />
         <RowFigure tone={tone}>{available.text}</RowFigure>
@@ -55,7 +55,7 @@ const CategoryRow = memo(function CategoryRow(props: CategoryProps) {
     );
   }
   return (
-    <Row columns={FIGURES} gap={8} selected={selected} holds onOpen={() => onOpen(id)}>
+    <Row id={id} columns={FIGURES} gap={8} selected={selected} holds onOpen={() => onOpen(id)}>
       <RowName>{cut}</RowName>
       <AssignedField category={category} month={month} />
       <span className={classes("figure", activity.milli === 0 && "zero")}>{activity.text}</span>

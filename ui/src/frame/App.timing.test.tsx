@@ -66,14 +66,14 @@ test("from one screen to another", async () => {
   }
 });
 
-test("a category that opens in the band", async () => {
+test("a category that opens in a drawer", async () => {
   await open("/budget/2026-12");
   const row = await screen.findByRole("button", { name: new RegExp(`^${CATEGORY}`) });
-  await withinBudget("Opening the band", AT_ONCE, async () => {
+  await withinBudget("Opening a category", AT_ONCE, async () => {
     const times: number[] = [];
     for (let at = 0; at < 15; at += 1) {
-      const band = () => screen.queryByRole("region", { name: new RegExp(CATEGORY) });
-      times.push(await timed(() => void fireEvent.click(row), band));
+      const drawer = () => screen.queryByRole("region", { name: new RegExp(CATEGORY) });
+      times.push(await timed(() => void fireEvent.click(row), drawer));
       await act(async () => void fireEvent.keyDown(document.body, { key: "Escape" }));
     }
     return median(times.slice(3));

@@ -1292,6 +1292,176 @@ fn a_category_that_was_put_back_goes_with_what_comes_back_to_it() {
     assert!(!setup.to_string().contains("Books"));
 }
 
+/// An earlier step of the same undo puts the category back, so what comes back to it is looked for then too.
+#[test]
+fn an_undo_of_several_takes_what_comes_back_to_a_deleted_category() {
+    let budget = Budget::small();
+    let books = budget.setup(json!({
+        "action": "add", "what": "category", "name": "Books", "group": "Daily"
+    }));
+    let mut novel = lunch();
+    novel["category"] = json!("Books");
+    let novel = budget.done("add_transaction", novel)["record"].clone();
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": novel, "category": "Food"}),
+    );
+    budget.undo(books);
+    budget.done("redo", json!({ "change": books }));
+    budget.setup(json!({"action": "delete", "what": "category", "target": "Books"}));
+
+    let all = budget.done("list_changes", json!({"limit": 100}));
+    let mut all = all["changes"].as_array().unwrap().iter();
+    let daily = all
+        .find(|one| one["did"] == "Added the group Daily")
+        .unwrap();
+    budget.done(
+        "undo",
+        json!({"change": daily["id"], "choice": "undo_later"}),
+    );
+    assert_eq!(budget.balance("Current"), "10 000.00");
+}
+
+/// The category that the transaction goes back to is not there yet when it is its turn, and an earlier step has
+/// taken away the one it was in.
+#[test]
+fn an_undo_of_several_waits_for_a_deleted_category() {
+    let budget = Budget::small();
+    let group = budget.setup(json!({"action": "add", "what": "group", "name": "Free time"}));
+    for name in ["Books", "Films"] {
+        budget.setup(json!({
+            "action": "add", "what": "category", "name": name, "group": "Free time"
+        }));
+    }
+    let mut novel = lunch();
+    novel["category"] = json!("Films");
+    let novel = budget.done("add_transaction", novel)["record"].clone();
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": novel, "category": "Books"}),
+    );
+    budget.done("assign", json!({"category": "Books", "amount": 20}));
+    let all = budget.done("find_transactions", json!({}));
+    let mut all = all["transactions"].as_array().unwrap().iter();
+    let opening = &all.find(|one| one["kind"] == "opening").unwrap()["id"];
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": opening, "category": "Books"}),
+    );
+    budget.setup(json!({
+        "action": "delete", "what": "category", "target": "Books", "into": "Films"
+    }));
+    budget.done("undo", json!({"change": group, "choice": "undo_later"}));
+    assert_eq!(budget.balance("Current"), "10 000.00");
+}
+
+/// The loan is paid from a category that the same undo brings back and takes away again.
+#[test]
+fn an_undo_of_several_finds_a_deleted_category_that_it_took_away_again() {
+    let budget = Budget::small();
+    let group = budget.setup(json!({"action": "add", "what": "group", "name": "Free time"}));
+    let add = |name: &str| {
+        budget.setup(json!({
+            "action": "add", "what": "category", "name": name, "group": "Free time"
+        }))
+    };
+    add("Books");
+    add("Films");
+    let trips = add("Trips");
+    budget.undo(trips);
+    budget.setup(json!({
+        "action": "add", "what": "account", "name": "Bike", "balance": 0,
+        "loan": {"payment": 100, "category": "Films"}
+    }));
+    budget.done("set_loan", json!({"loan": "Bike", "category": "Books"}));
+    budget.done("redo", json!({ "change": trips }));
+    budget.done("set_loan", json!({"loan": "Bike", "category": "Films"}));
+    budget.setup(json!({
+        "action": "delete", "what": "category", "target": "Films", "into": "Books"
+    }));
+    budget.done("undo", json!({"change": group, "choice": "undo_later"}));
+    let setup = budget.done("get_setup", json!({}));
+    assert_eq!(setup["accounts"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_deleted_group_goes_with_the_category_that_comes_back_to_it() {
+    let budget = Budget::small();
+    let free = budget.setup(json!({"action": "add", "what": "group", "name": "Free time"}));
+    let to = |group: &str| {
+        budget.setup(json!({
+            "action": "move", "what": "category", "target": "Fun", "group": group
+        }))
+    };
+    to("Free time");
+    let back = to("Daily");
+    budget.undo(free);
+    budget.done("redo", json!({ "change": free }));
+    budget.undo(back);
+    budget.setup(json!({
+        "action": "delete", "what": "group", "target": "Free time", "into": "Daily"
+    }));
+    budget.done("undo", json!({"change": free, "choice": "undo_later"}));
+    let setup = budget.done("get_setup", json!({}));
+    assert!(!setup.to_string().contains("Free time"));
+}
+
+#[test]
+fn a_deleted_loan_goes_with_the_goal_that_comes_back_to_it() {
+    let budget = Budget::small();
+    let bike = budget.setup(json!({
+        "action": "add", "what": "account", "name": "Bike", "balance": 0,
+        "loan": {"payment": 100}
+    }));
+    budget.done(
+        "set_goal",
+        json!({"category": "Debt", "kind": "payment", "loan": "Bike"}),
+    );
+    let other = budget.done(
+        "set_goal",
+        json!({"category": "Debt", "kind": "monthly", "amount": 50}),
+    );
+    budget.undo(bike);
+    budget.done("redo", json!({ "change": bike }));
+    budget.undo(change(&other));
+    budget.setup(json!({"action": "delete", "what": "account", "target": "Bike"}));
+    budget.done("undo", json!({"change": bike, "choice": "undo_later"}));
+    let setup = budget.done("get_setup", json!({}));
+    assert!(!setup.to_string().contains("Bike"));
+}
+
+#[test]
+fn a_deleted_account_goes_with_the_transaction_that_comes_back_to_it() {
+    let budget = Budget::small();
+    let group = budget.setup(json!({"action": "add", "what": "group", "name": "Free time"}));
+    for name in ["Books", "Films"] {
+        budget.setup(json!({
+            "action": "add", "what": "category", "name": name, "group": "Free time"
+        }));
+    }
+    let bike = budget.setup(json!({
+        "action": "add", "what": "account", "name": "Bike", "balance": 0,
+        "loan": {"payment": 100, "category": "Books"}
+    }));
+    let one = budget.done("add_transaction", lunch())["record"].clone();
+    budget.done(
+        "edit_transaction",
+        json!({"transaction": one, "account": "Bike"}),
+    );
+    budget.done(
+        "edit_transaction",
+        json!({
+            "transaction": one, "account": "Current", "category": "Films"
+        }),
+    );
+    budget.undo(bike);
+    budget.done("redo", json!({ "change": bike }));
+    budget.setup(json!({"action": "delete", "what": "account", "target": "Bike"}));
+    budget.done("undo", json!({"change": group, "choice": "undo_later"}));
+    let setup = budget.done("get_setup", json!({}));
+    assert!(!setup.to_string().contains("Bike"));
+}
+
 #[test]
 fn what_was_changed_back_goes_with_the_change_before_it() {
     let budget = Budget::small();

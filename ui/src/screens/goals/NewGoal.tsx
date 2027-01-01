@@ -1,8 +1,8 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { settingsAt } from "../../frame/addresses";
-import { Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Hint } from "../../parts/Details";
 import { AmountField } from "../../parts/Fields";
 import { Modal } from "../../parts/Modal";
 import { MONTHS_AHEAD, MonthField } from "../../parts/MonthField";
@@ -12,6 +12,7 @@ import {
   type GroupView,
   type SetGoalInput,
   useAmount,
+  useCommit,
   useMonths,
   useOpened,
   usePreview,
@@ -20,7 +21,6 @@ import {
   useUnsaved,
   useWrite,
 } from "../../store";
-import { useCommit } from "./useCommit";
 
 const TITLE = "New goal";
 const WHAT = "A goal is a category with an amount and a date.";

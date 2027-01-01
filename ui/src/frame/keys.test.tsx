@@ -76,18 +76,18 @@ test("while typing in a field only Esc, Enter and Ctrl answer", () => {
 });
 
 test("the newest answers first, and the one before it once it is gone", () => {
-  const [screenClose, bandClose, search] = [vi.fn(), vi.fn(), vi.fn()];
-  const page = (band: boolean) => (
+  const [screenClose, drawerClose, search] = [vi.fn(), vi.fn(), vi.fn()];
+  const page = (isOpen: boolean) => (
     <>
       <Answers to={{ close: screenClose, search }} />
-      {band && <Answers to={{ close: bandClose }} />}
+      {isOpen && <Answers to={{ close: drawerClose }} />}
     </>
   );
   const { rerender } = render(page(false));
   rerender(page(true));
   press("Escape");
   press("k", { ctrlKey: true });
-  expect(bandClose).toHaveBeenCalledOnce();
+  expect(drawerClose).toHaveBeenCalledOnce();
   expect(screenClose).not.toHaveBeenCalled();
   expect(search).toHaveBeenCalledOnce();
   rerender(page(false));

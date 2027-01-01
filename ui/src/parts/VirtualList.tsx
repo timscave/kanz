@@ -31,7 +31,7 @@ interface VirtualListProps<Item> {
   readonly heading?: (item: Item, index: number) => ReactNode;
   /** How high what the item shows under its row is, in pixels. Asked of every item. */
   readonly under?: (item: Item) => number;
-  /** The item to have in view, such as the one open in the band. */
+  /** The item to have in view, such as the one open in the drawer. */
   readonly selected?: string | number;
   /**
    * A key went to another line. Give it while something is open beside the list, to open that line there

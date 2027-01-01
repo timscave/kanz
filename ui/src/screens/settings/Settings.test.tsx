@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter } from "react-router";
 import { expect, test, vi } from "vitest";
@@ -77,10 +77,15 @@ test("a category is renamed, moved and hidden", async () => {
   await user.clear(field("Name"));
   await user.type(field("Name"), "Petrol{Enter}");
   expect(names("Everyday")).toEqual(["Groceries", "Petrol", "Eating out", "Household"]);
-  const band = within(screen.getByRole("region", { name: "Petrol" }));
-  await user.click(band.getByRole("button", { name: "Move up" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await user.click(button(/^Petrol/));
+  const modal = within(screen.getByRole("dialog", { name: "Petrol" }));
+  await user.click(modal.getByRole("button", { name: "Move up" }));
   expect(names("Everyday")?.[0]).toBe("Petrol");
-  expect(band.getByRole<HTMLButtonElement>("button", { name: "Move up" }).disabled).toBe(true);
+  // The notice is behind the modal, and Cancel would not take the move back.
+  expect(modal.getByRole("status").textContent).toMatch(/Petrol/);
+  expect(modal.getByRole("button", { name: "Done" })).toBeTruthy();
+  expect(modal.getByRole<HTMLButtonElement>("button", { name: "Move up" }).disabled).toBe(true);
   await user.click(field("Group"));
   await user.keyboard("Bills{Enter}");
   expect(names("Bills")?.at(-1)).toBe("Petrol");
@@ -102,11 +107,13 @@ test("what a deleted category holds goes to another", async () => {
   const { user, groups } = await open("categories");
   await user.click(button(/^Fuel/));
   await user.click(button("Delete"));
-  await screen.findByText(/Fuel has transactions or money/);
+  const modal = within(screen.getByRole("dialog", { name: "Fuel" }));
+  await modal.findByText(/Fuel has transactions or money/);
+  expect(document.querySelector(".notice")).toBeNull();
   await user.click(field("Delete it, and put what it holds in"));
   await user.keyboard("Groceries{Enter}");
   await user.click(button("Delete"));
-  await waitFor(() => expect(screen.queryByRole("region", { name: "Fuel" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Fuel" })).toBeNull());
   expect(groups().flatMap((one) => one.categories.map((other) => other.name))).not.toContain(
     "Fuel",
   );
@@ -117,6 +124,7 @@ test("a group and its categories are added, one after the other", async () => {
   await user.click(button("New group"));
   await user.type(field("Name"), "Garden{Enter}");
   expect(groups().at(-1)?.name).toBe("Garden");
+  await user.click(button("Done"));
   await user.click(button("Add category to Garden"));
   await user.type(field("Name"), "Seeds{Enter}Tools{Enter}");
   expect(
@@ -124,6 +132,7 @@ test("a group and its categories are added, one after the other", async () => {
       .at(-1)
       ?.categories.map((one) => one.name),
   ).toEqual(["Seeds", "Tools"]);
+  await user.click(button("Done"));
   await user.click(button("Garden"));
   await user.click(button("Colour 3"));
   expect(button("Colour 3").getAttribute("aria-pressed")).toBe("true");
@@ -156,10 +165,11 @@ test("an account is renamed and put in another place, and one that holds money s
   const accounts = screen.getByRole("navigation", { name: "Accounts" });
   const first = () => within(accounts).getAllByRole("link")[0]?.textContent;
   expect(first()).toMatch(/^Wallet/);
+  await user.click(button(/^Wallet/));
   await user.click(button("Move down"));
   expect(first()).toMatch(/^Current account/);
-  await user.click(within(screen.getByRole("region", { name: "Wallet" })).getByText("Close"));
-  await screen.findByText(/Wallet still holds/);
+  await user.click(within(screen.getByRole("dialog", { name: "Wallet" })).getByText("Close"));
+  await within(screen.getByRole("dialog")).findByText(/Wallet still holds/);
 });
 
 test("the assistant is cut off and let in again", async () => {
@@ -183,6 +193,30 @@ test("a new app gets a token, shown once", async () => {
   await user.click(button("Done"));
   expect(screen.queryByText("a-token-of-the-sample")).toBeNull();
   expect(line("My script").textContent).toContain("Not used yet");
+});
+
+test("a new app that is refused says why in its form, and in the notice once that is closed", async () => {
+  const { user, server } = await open("apps");
+  const { call } = server;
+  let go = () => {};
+  vi.spyOn(server, "call").mockImplementation(async (name, input) => {
+    if (name !== "add_connection") return call(name, input);
+    await new Promise<void>((done) => (go = done));
+    return { problem: { code: "refused", message: "That name is taken." } };
+  });
+  const refused = async () => {
+    await user.click(await screen.findByRole("button", { name: "Connect an app" }));
+    await user.type(field("Name"), "My script{Enter}");
+  };
+  await refused();
+  await act(async () => go());
+  await within(screen.getByRole("dialog")).findByText("That name is taken.");
+  expect(document.querySelector(".notice")).toBeNull();
+  await user.click(button("Cancel"));
+  await refused();
+  await user.click(button("Cancel"));
+  await act(async () => go());
+  expect((await screen.findByRole("alert")).textContent).toContain("That name is taken.");
 });
 
 test("the limits are shown, and nothing there changes them", async () => {

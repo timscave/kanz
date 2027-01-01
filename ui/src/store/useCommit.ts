@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { Problem, Sent } from "../../store";
+import type { Problem } from "../api/generated";
+import type { Sent } from "./Store";
 
 /**
  * Sends what a form in a modal commits, and closes it. The notice is behind a modal, so a refusal is told in

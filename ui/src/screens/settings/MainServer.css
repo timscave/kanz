@@ -32,20 +32,14 @@
   line-height: 1.35;
   color: var(--slate);
 }
-.band:has(> .about-server) {
-  --band-columns: clamp(210px, 24.62cqi, 256px) minmax(0, 1fr) clamp(240px, 28.3077cqi, 296px);
-}
-.about-server .band-title .band-name {
-  white-space: normal;
-}
-.about-server ~ div .token {
+.about-file .token {
   padding: 6px 9px;
   font-family: inherit;
   font-variant-ligatures: none;
   letter-spacing: 0.035em;
   color: var(--slate);
 }
-.about-server ~ div .hint {
+.about-file .hint {
   line-height: 1.35;
 }
 .setting-more > * {
@@ -57,10 +51,6 @@
 }
 .setting-more > [data-room] {
   visibility: hidden;
-}
-.apart .button.main,
-.apart .button:only-child {
-  margin-left: auto;
 }
 .file-line {
   display: flex;

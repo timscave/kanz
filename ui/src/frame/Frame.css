@@ -24,12 +24,6 @@
   scrollbar-width: thin;
   padding: 20px 36px 28px 28px;
 }
-.page.with-band {
-  padding-bottom: 12px;
-}
-.band-place:not([hidden]) {
-  display: contents;
-}
 @container page (max-width: 700px) {
   .page {
     padding-right: 24px;

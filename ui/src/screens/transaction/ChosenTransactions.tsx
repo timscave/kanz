@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Hint } from "../../parts/Details";
 import { Drawer } from "../../parts/Drawer";
 import { Select } from "../../parts/Select";
 import { usePreview, useWrite } from "../../store";

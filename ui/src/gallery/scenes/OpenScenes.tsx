@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from "react";
-import { Actions, Facts, Hint, Lead, Lines } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Actions, Facts, Hint, Lead, Lines } from "../../parts/Details";
 import { Drawer } from "../../parts/Drawer";
 import { AmountField, Checkbox, TextField } from "../../parts/Fields";
 import { openRow } from "../../parts/focus";

@@ -12,7 +12,7 @@ const layerOf = (file: string, selector: string) => {
 
 /** The table is in docs/architecture/ui.md. A modal is over all of these, as the browser's dialog. */
 test("what lies over what", () => {
-  const drawer = layerOf("parts/Drawer.css", ".drawer-place:not([hidden])");
+  const drawer = layerOf("parts/Drawer.css", ".drawer-place");
   const popover = layerOf("parts/Popover.css", ".popover");
   const notice = layerOf("parts/Notice.css", ".notice");
   const options = layerOf("parts/Options.css", ".options");

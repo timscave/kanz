@@ -1,13 +1,5 @@
-.add-account {
-  display: grid;
-  gap: 10px;
-  justify-items: start;
-}
 .add-account-fields {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 14px;
-}
-.add-account-fields > .labelled {
-  width: 220px;
 }

@@ -1,8 +1,8 @@
 import { type FormEvent, useState } from "react";
 import { spendingAt } from "../../frame/addresses";
 import { useKeys } from "../../frame/keys";
-import { Actions, Hint, Lead } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Actions, Hint, Lead } from "../../parts/Details";
 import { EmptyState } from "../../parts/EmptyState";
 import { AmountField } from "../../parts/Fields";
 import { GroupHeading } from "../../parts/GroupHeading";

@@ -1,7 +1,7 @@
 import { type ReactNode, useRef } from "react";
-import { Hint } from "../../parts/Band";
 import { Button } from "../../parts/Button";
 import { classes } from "../../parts/classes";
+import { Hint } from "../../parts/Details";
 import { AmountField } from "../../parts/Fields";
 import { GroupHeading } from "../../parts/GroupHeading";
 import type { AccountView, LoanView, WhatIf } from "../../store";

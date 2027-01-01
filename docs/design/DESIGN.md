@@ -146,7 +146,7 @@ queries on `main`, and a test holds that there are no others.
 | The page is at most | Its name | What changes |
 |---|---|---|
 | 1000 px | close | Shorter bars, by one share for all. Less room between columns. The figures of Budget in one column. The sides of a conflict under each other on Home |
-| 840 px | narrow | One column of groups on Budget and in Settings, with the bars as long as before. The third part of a band under the other two, and a band takes at most 62% of the height and scrolls. The payments of a loan under its plan |
+| 840 px | narrow | One column of groups on Budget and in Settings, with the bars as long as before. The payments of a loan under its plan |
 | 700 px | small | Add transaction is a plus. What a setting is now goes under its name. The figure and the chart of a report over its list. Smaller columns in the lists of transactions |
 
 - An amount is never shortened and never under something else. A title, a category or a sentence may end

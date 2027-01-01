@@ -50,15 +50,12 @@ over the page. The elements are the same, so it is CSS but for being open. `main
 and the layouts in it change at 1000, 840 and 700 px of **its** width: `@container page (max-width: 840px)`.
 [DESIGN.md](../design/DESIGN.md#a-narrower-window) says what changes at each. The width is that of what is beside
 a drawer: the drawer is in `main`, in its padding. In a screen a share of the
-width is written in `cqi`. `styles/widths.test.ts` holds both. The columns of a band go through
-`--band-columns`, so that `Band.css` can put the third part under the others.
+width is written in `cqi`. `styles/widths.test.ts` holds both.
 
 A screen is a `Page` with a `PageHeader` in it. A [`Drawer`](#what-opens) goes in the `drawer` of the
-`Page`, on the right of what scrolls. A `Band` goes in its `band`: it stays at the bottom while the rest
-scrolls. A band that opens over any screen is the `band` of `FrameData`, as Add account is. The
-screen's own band or drawer waits behind it with what was typed in it. A `Modal` that opens over any
-screen goes in the `over` of `FrameData`, as Search and Add transaction do, and nothing has to wait for it:
-it lies over all.
+`Page`, on the right of what scrolls. A `Modal` of a screen is drawn anywhere
+in it. One that opens over any screen is the `over` of `FrameData`, as Search, Add transaction and Add account
+are. It lies over all, and the drawer behind it stays as it is.
 
 ## The store
 
@@ -295,16 +292,16 @@ the gallery shows every one in every state.
   `WordButton` an underlined word at the end of a line. What deletes is in `<Actions apart>`, a line of its
   own. No stylesheet but `Button.css` gives a button a size: `look.test.ts` holds that, and the rest of this.
 - **Chips.** `Chip` is the tinted ground of an overspent figure (`bad`) or of what is more needed (`need`).
-  `RowFigure`, `TrackWords`, `BandTitle` and the figures of the header bring it with their tone.
+  `RowFigure`, `TrackWords` and the figures of the header bring it with their tone.
 - **Rows.** `Row` is a line of any list. A button under the whole line opens it, so that a row can
   also hold a field or another button: say so with `holds`, or a screen reader will not find it.
   `RowName`, `RowWords` and `RowFigure` are its usual cells. With `to` it is a link instead.
 - **Lists.** `List` is for rows that are all drawn, headings among them. `VirtualList` is for long
   ones, and draws only the lines in view. In both, Tab stops once, and Up, Down, Home and End walk. `onWalk`
   is told the row a key went to: by its item in a `VirtualList`, by the `id` of the `Row` in a `List`.
-- **What opens** is [a drawer, a modal or a popover](#what-opens). The band is where things open until the last
-  screen has left it (#308 to #312). It takes the focus when it opens and gives it back when it closes. Give
-  it the `key` of what is open.
+- **What opens** is [a drawer, a modal or a popover](#what-opens).
+- **Small parts.** `Details.tsx` has what stands in those three and on Home: `Facts`, `Lead`, `Hint`, `Actions` and
+  `Lines`.
 - **Fields.** `Fields.css` makes every field as high as `--control`, with ink for what is typed and `--empty` for
   a placeholder, so a screen sets neither. The look `big` of an `AmountField`, for a transaction, is the one that
   is higher, and it shows its label. Its `placeholder` is a zero that `useAmount("0")` writes. `FieldStates.tsx` in
@@ -337,7 +334,7 @@ them.
   the open row of the list (`openRow` in `parts/focus.ts`) when that is gone. Nothing happens when it is
   elsewhere by then.
 - **In it**, things are 14 px apart. A `<section>` is a part whose things are closer together. `Facts`, `Lead`,
-  `Hint`, `Actions` and `Lines` are used as in the band. Each one is a container named `page` of its own, so
+  `Hint`, `Actions` and `Lines` are the same as on Home. Each one is a container named `page` of its own, so
   a layout in it follows **its** width: a drawer, a modal and a popover are always `small`.
 - **A field** in it shows its list over it. That holds as long as no element around the field has a
   `transform`, a `filter` or a `contain`: the list is placed in the window and would go elsewhere. The motion
@@ -392,6 +389,7 @@ them.
 - **The notice is behind it** and cannot be used or heard from there. So a form in a modal tells a refusal
   itself: `run(name, input, { quiet: true })` leaves it out of the notice, and the problem goes in `Says` or is
   the `error` of its field. What was done is still in the notice, which is there once the modal is closed.
+  `useCommit` of the store does this, and closes the modal when the write is made.
 
 ### A popover
 
@@ -437,7 +435,6 @@ also when a drawer is drawn anew under a popover.
 - A part that opens calls `useLevel("drawer")`, or `"popover"` or `"dialog"`, gives the level to its own
   `useKeys`, and to what is in it with `LevelContext`. `Drawer`, `Popover` and `Dialog` do.
 - While a dialog is open, only what is in it answers. Its Esc comes from the browser.
-- The band is at the level of the screen, and one of the frame at that of a drawer.
 
 While a person types in a field only Esc, Enter and the Ctrl keys answer. A key that a part has used goes no
 further.
@@ -483,7 +480,7 @@ typed is not.
 - The conflicts come first. They are no part of the budget in the page, so `conflicts` of `to_do` is 0 there,
   and the page counts them by `get_sync`. The part beside the list waits for `list_conflicts` before it opens
   the first thing, on a main server too. Ten are in the list, and "All of them" leads to their own screen.
-- A conflict that somebody else settled stays open and says so, as in the band of its screen. `ToChoose.tsx`
+- A conflict that somebody else settled stays open and says so, as in the drawer of its screen. `ToChoose.tsx`
   draws both states with the parts of that screen.
 
 ### Budget
@@ -522,8 +519,6 @@ one in a modal. `?show=needed` leaves what needs more this month.
 - With a goal open the arrows open the next one and take the place of its address. A loan opens on its own
   screen, so the last goal stays while they go past one. So does a goal whose form is open, with what is
   typed in it.
-- `useCommit` sends what a form in a modal commits, here and on a loan: a refusal is told in the form while
-  it is open, and by the notice once it is closed.
 
 ### A loan
 
@@ -607,14 +602,20 @@ letter by letter.
 `/settings/:section?`. General has "Where the budget lives" (`MainServer.tsx`). `#main-server` in the
 address takes the focus there, as the status in the sidebar does.
 
-- `?open=connect` is the form in the band (`Connect.tsx`), and what is asked before another budget is
-  replaced. `?open=disconnect` is the other one (`Disconnect.tsx`).
+- Each form is a modal. `?open=connect` is `Connect.tsx`, with what is asked before another budget is replaced:
+  that comes in the same modal, which then has the focus. `?open=disconnect` is `Disconnect.tsx`. Closing either
+  stops nothing that is under way, so its button says Close then.
+- `ConnectForm.tsx` has the field and the button of the file. The first screen uses them too, in a form of its
+  own.
+- `Edit.tsx` is the modal of a group, a category and an account. Rename commits the name and closes it. What else
+  is in it is done at once (`useAtOnce.ts`), and the modal tells how it went, as the notice is behind it. Once
+  something was done, its Cancel says Done, as it takes nothing back. A new group or category stays open in
+  the same way, for the next one.
 - The page sends the path of the file and never reads it. "Choose the file" is there only in the desktop
   window, which can tell a path: see [Desktop](desktop.md#kanzapp). In a browser a line under the
   field asks for the whole path.
 - `file_version` of `get_status` is 0 while a copy has no budget. Settings then promises nothing about
   changes that are kept.
-- In a page of 840 pixels or less the third part of these bands is under the other two.
 
 ### Transactions
 

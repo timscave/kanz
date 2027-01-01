@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { Actions, Hint, Lead } from "../../parts/Band";
 import { Button } from "../../parts/Button";
+import { Actions, Hint, Lead } from "../../parts/Details";
 import { AmountField } from "../../parts/Fields";
 import { Popover } from "../../parts/Popover";
 import { Says } from "../../parts/Says";

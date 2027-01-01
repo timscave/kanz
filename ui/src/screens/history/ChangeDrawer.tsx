@@ -24,6 +24,8 @@ const NAMED = 20;
 
 interface ChangeDrawerProps {
   readonly id: number;
+  /** Its line in the list, when it is there. */
+  readonly line: ChangeView | undefined;
   /** The arrows of the list brought it here. */
   readonly beside: boolean;
   /** Told the number that the change has by now. */
@@ -35,33 +37,25 @@ interface ChangeDrawerProps {
 
 /** A change: what it did, what it changed, and what taking it back would do. */
 export function ChangeDrawer(props: ChangeDrawerProps) {
-  const { id, beside, onFound, onOpen, onTakeBack, onClose } = props;
+  const { id, line, beside, onFound, onOpen, onTakeBack, onClose } = props;
   const { data, problem, seen } = useRead("get_change", { change: id });
   const now = data?.change.id;
   useEffect(() => {
     if (now !== undefined) onFound(id, now);
   }, [id, now, onFound]);
-  if (!data) {
-    return (
-      <Drawer title="Change" beside={beside} onClose={onClose}>
-        <Hint>
-          {problem?.code === "not_found"
-            ? "This change is not in History."
-            : (problem?.message ?? "Looking it up.")}
-        </Hint>
-      </Drawer>
-    );
-  }
-  const { title, words, change, depends, choices, taking_back } = data;
-  const canDo = (change.can_undo || change.can_redo) && depends.length === 0;
+  // Its line knows whether it can be undone. So the button is there at once, and stays while the arrows
+  // walk the list.
+  const change = data?.change ?? line;
+  const canDo = (change?.can_undo || change?.can_redo) && !data?.depends.length;
   return (
     <Drawer
-      title={title}
-      label={change.did}
-      words={words}
+      title={data?.title ?? "Change"}
+      label={data?.change.did}
+      words={data?.words}
       beside={beside}
       onClose={onClose}
       foot={
+        change &&
         canDo && (
           <Button onClick={() => onTakeBack(change, seen)}>
             {change.undone ? "Redo this change" : "Undo this change"}
@@ -69,13 +63,35 @@ export function ChangeDrawer(props: ChangeDrawerProps) {
         )
       }
     >
+      {data ? (
+        <About detail={data} seen={seen} onOpen={onOpen} />
+      ) : (
+        <Hint>
+          {problem?.code === "not_found"
+            ? "This change is not in History."
+            : (problem?.message ?? "Looking it up.")}
+        </Hint>
+      )}
+    </Drawer>
+  );
+}
+
+interface AboutProps {
+  readonly detail: ChangeDetail;
+  readonly seen: Seen | undefined;
+  readonly onOpen: (id: number) => void;
+}
+
+function About({ detail, seen, onOpen }: AboutProps) {
+  const { change, depends, choices, taking_back } = detail;
+  return (
+    <>
       <Queued is={change.queued ?? false} />
       {change.reason && <Hint>{change.reason}</Hint>}
-      <Changed detail={data} />
+      <Changed detail={detail} />
       {depends.length > 0 && <Later depends={depends} onOpen={onOpen} />}
-      {choices.length === 0 && <Hint>{taking_back}</Hint>}
-      {choices.length > 0 && <Choices detail={data} seen={seen} />}
-    </Drawer>
+      {choices.length === 0 ? <Hint>{taking_back}</Hint> : <Choices detail={detail} seen={seen} />}
+    </>
   );
 }
 

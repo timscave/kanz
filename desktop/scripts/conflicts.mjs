@@ -99,6 +99,13 @@ const isOpen = (page, title) =>
     return tag === "SECTION" && name.startsWith(title);
   });
 
+/** Tab from the drawer, which has the focus, until the button has it: Keep mine, Keep theirs, Close. */
+async function tabTo(page, name, tabs) {
+  for (let at = 0; at < tabs; at += 1) await page.keyboard.press("Tab");
+  const words = await page.evaluate(() => document.activeElement.textContent);
+  assert.equal(words, name);
+}
+
 async function settleThem(app, page, session) {
   const sides = async (did) => {
     const { conflicts } = await session.call("list_conflicts");
@@ -120,14 +127,14 @@ async function settleThem(app, page, session) {
   await page.keyboard.press("Enter");
   await isOpen(page, twice);
   const groceries = await sides("Groceries");
-  await press(page, "Tab to Keep mine");
+  await tabTo(page, "Keep mine", 1);
   await page.keyboard.press("Enter");
 
   await page.getByRole("main").getByText("2 to settle").waitFor();
   await isOpen(page, twice);
   await isAs(session, groceries.mine.leaves);
   const cafe = await sides("Café du coin");
-  await press(page, "Tab to Keep theirs");
+  await tabTo(page, "Keep theirs", 2);
   await page.keyboard.press("Space");
 
   await page.getByRole("main").getByText("1 to settle").waitFor();
@@ -135,7 +142,7 @@ async function settleThem(app, page, session) {
   await isAs(session, cafe.theirs_leaves);
 
   const fuel = await sides("Fuel");
-  await press(page, "Tab to Keep mine");
+  await tabTo(page, "Keep mine", 1);
   await session.call("settle_conflict", { conflict: fuel.conflict, keep: "theirs" });
   await isOpen(page, "This conflict was settled elsewhere.");
   await page.getByText("Nothing to settle").waitFor();

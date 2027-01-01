@@ -26,7 +26,7 @@ type Fields = { readonly [Name in Field]?: string };
 function useAddress() {
   const [fields, setFields] = useSearchParams();
   const change = useCallback(
-    (changed: Fields, replace = false) =>
+    (changed: Fields, replace = false, flushSync = false) =>
       setFields(
         (before) => {
           const next = new URLSearchParams(before);
@@ -36,7 +36,7 @@ function useAddress() {
           }
           return next;
         },
-        { replace },
+        { replace, flushSync },
       ),
     [setFields],
   );
@@ -86,7 +86,8 @@ export function History() {
   const bring = useCallback(
     (id: number, beside: boolean) => {
       setWalked(beside ? id : undefined);
-      change({ open: String(id) }, isOpen);
+      // At once, or the next arrow is there before the drawer, and the list goes back to this line.
+      change({ open: String(id) }, isOpen, beside);
     },
     [change, isOpen],
   );
@@ -127,6 +128,7 @@ export function History() {
           <ChangeDrawer
             key={open}
             id={open}
+            line={lines.find(({ id }) => id === selected)}
             beside={walked === open}
             onFound={onFound}
             onOpen={onOpen}

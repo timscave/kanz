@@ -30,7 +30,8 @@ export function Conflicts() {
   const bring = useCallback(
     (id: number | undefined, beside: boolean) => {
       setWalked(beside ? id : undefined);
-      navigate(conflictsAt(id), { replace: isOpen });
+      // At once, or the next arrow is there before the drawer, and the list goes back to this line.
+      navigate(conflictsAt(id), { replace: isOpen, flushSync: beside });
     },
     [navigate, isOpen],
   );

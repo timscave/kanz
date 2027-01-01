@@ -569,7 +569,8 @@ letter by letter.
 - Undo or Redo is in the foot of the drawer, and the choices are in its body, each with its words. A long
   before and after goes under its name.
 - `walked` is the change that the arrows brought to the drawer: the focus stays in the list then. Conflicts
-  has the same.
+  has the same. The arrows navigate with `flushSync`, which needs the `RouterProvider` of `react-router/dom`:
+  without it the address comes a moment later, and a held arrow is ahead of the drawer and of the list.
 - Undo in a line is out of the tab order, which would stop at thousands of them. From the keyboard,
   Enter opens the change, where the same button is.
 

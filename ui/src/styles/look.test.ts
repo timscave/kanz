@@ -66,6 +66,20 @@ test("a button that cannot be used has a ground and no outline, whatever its loo
   expect(css.indexOf(`${off} {`)).toBeGreaterThan(css.lastIndexOf(":active"));
 });
 
+/** The tests of the page have no layout, so this holds the rules that put them there. */
+test("the bar of a folded group stands on the middle of its name", () => {
+  const of = (name: string) => rules.find(({ selector }) => selector === name)?.body ?? "";
+  expect(of(".group-heading")).toContain("align-items: center");
+  expect(of(".group-heading.folded")).toContain("align-content: end");
+  const moved = rules.filter(
+    ({ selector, body }) =>
+      /\.folded|^\.track$/.test(selector) &&
+      /(align-self|margin(-top|-bottom|-block)?):/.test(body),
+  );
+  expect(moved).toEqual([]);
+  expect(of(".group-heading.folded")).not.toContain("align-items");
+});
+
 test("what deletes is on a line of its own", () => {
   const of = (pattern: RegExp) => sources.flatMap((name) => read(name).match(pattern) ?? []).length;
   expect(of(/look="danger"/g)).toBeGreaterThan(3);

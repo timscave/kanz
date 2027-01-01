@@ -58,12 +58,9 @@
   gap: 10px;
   height: 39px;
   padding: 0 0 7px;
-  align-items: end;
+  /* The line is at the bottom, and all that is on it has the same middle. */
+  align-content: end;
   border-bottom: 1px solid var(--line);
-}
-.group-track {
-  align-self: center;
-  margin-bottom: -2px;
 }
 .folded .group-figure {
   min-width: var(--row-figure);
@@ -77,7 +74,6 @@
 .group-heading.figures.folded {
   height: auto;
   padding: 15px 0 6px;
-  align-items: center;
 }
 .figures .group-figure {
   min-width: 0;

@@ -3,11 +3,10 @@
 use kanz_core::{Date, Id};
 use kanz_ops::Code;
 use proptest::prelude::*;
-use proptest::sample::Index;
 use serde_json::{Value, json};
 
 use crate::diagram::{Diagram, OUTSIDE};
-use crate::world::{World, milli};
+use crate::world::{At, World, at, milli};
 
 #[derive(Clone, Copy, Debug)]
 enum Kind {
@@ -27,8 +26,8 @@ enum Step {
     Amount,
     Title,
     /// Any change made on it, not only the last.
-    Undo(Index),
-    Redo(Index),
+    Undo(At),
+    Redo(At),
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -39,8 +38,8 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (1..40_u8).prop_map(Step::Wait),
         2 => Just(Step::Amount),
         1 => Just(Step::Title),
-        3 => any::<Index>().prop_map(Step::Undo),
-        2 => any::<Index>().prop_map(Step::Redo),
+        3 => at().prop_map(Step::Undo),
+        2 => at().prop_map(Step::Redo),
     ]
 }
 
@@ -165,7 +164,8 @@ fn walk(diagram: &Diagram, kind: Kind, steps: &[Step]) {
                 if could.is_empty() {
                     continue;
                 }
-                let one = at.get_mut(&mut could);
+                let at = at.of(could.len());
+                let one = &mut could[at];
                 let name = if undo { "undo" } else { "redo" };
                 let done = world.change(name, json!({"change": one.change}));
                 let after = world.transaction(id);

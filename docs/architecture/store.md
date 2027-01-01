@@ -247,6 +247,14 @@ room.
 - **Redo** is the inverse of the undo, by the same rules, but has no choice. When a later change is
   in the way, or an undo needs a record whose own change was undone since, it is refused with those
   changes: the first is the one to undo or redo first.
+- **What is in the way** is a change that stands another way than it did when the one to redo was undone, and
+  that touched what blocks it. There are three ways to stand: applied, undone, and undone with a balancing
+  change. The last one leaves the records of the change and takes its money back. So for a record it counts
+  as applied, and for the money in an account as undone. When the change had a balancing change then and is
+  applied now, the refusal asks for another one.
+- **A balancing change that was taken out is gone for good.** The next one for the same change has other
+  transactions. A later change that touched the ones that are gone cannot be put back, and its redo is refused
+  with the change that the balance was for. It has to be made again.
 
 ## Tests
 

@@ -93,6 +93,22 @@ impl Seen for World {
     }
 }
 
+/// Which one of a list, however long it turns out to be: as proptest's own `Index`, but one that can be
+/// written in a test as it is printed.
+#[derive(Clone, Copy, Debug)]
+pub struct At(pub u64);
+
+impl At {
+    pub fn of(self, length: usize) -> usize {
+        let at = (length as u128 * u128::from(self.0)) >> u64::BITS;
+        usize::try_from(at).unwrap()
+    }
+}
+
+pub fn at() -> impl Strategy<Value = At> {
+    any::<u64>().prop_map(At)
+}
+
 /// The random numbers of one input.
 pub fn rolls() -> impl Strategy<Value = Rolls> {
     prop::collection::vec(any::<u8>(), 16)

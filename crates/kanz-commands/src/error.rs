@@ -54,21 +54,37 @@ pub fn problem(error: StoreError) -> Problem {
                  balance.",
             )
         },
-        StoreError::InTheWay(since) => {
+        StoreError::InTheWay {
+            since,
+            was_balanced,
+        } => {
             let refused = Problem::refused("What was done since is in the way.");
             let first = since.first().and_then(|newest| {
-                let word = match (newest.applied, newest.automatic) {
-                    (false, _) => "Redo",
-                    (true, false) => "Undo",
+                let what = match (newest.applied, newest.automatic) {
+                    (false, _) => "Redo this one first",
+                    (true, false) if was_balanced => {
+                        "Undo this one first, with a balancing change"
+                    }
+                    (true, false) => "Undo this one first",
                     // The budget did it again by itself.
                     (true, true) => return None,
                 };
-                Some(format!("{word} this one first: {}.", newest.did))
+                Some(format!("{what}: {}.", newest.did))
             });
             let refused = first.map_or(refused.clone(), |first| refused.first(&first));
             Problem {
                 changes: later(since),
                 ..refused
+            }
+        }
+        StoreError::LostBalance(of) => {
+            let message = format!(
+                "It needs the balancing change of this one, and that is gone: {}.",
+                of.did
+            );
+            Problem {
+                changes: later(vec![*of]),
+                ..Problem::refused(message).next("Make the change again if you still need it.")
             }
         }
         StoreError::NoBalance => Problem::refused("A balancing change cannot take this one back.")

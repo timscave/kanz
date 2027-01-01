@@ -292,14 +292,16 @@ not, and undo and redo.
   client that started once and applied every patch holds the same budget as the server.
 - After each change: undo gives back every figure there was, and redo brings back every figure there
   was after it. Whole reads are compared. A refused undo or redo names what comes first, and doing
-  that in turn gets there.
+  that in turn gets there. Two refusals have no way on: interest that the budget added again by itself, and
+  a [balancing change that is gone](store.md#undo). The walk looks in the log whether the second one is true.
 - At its end the file is opened again, and another machine that has only its log builds the same file.
   Some walks start with a budget of 0.1.0 or 0.2.0.
 - Another walk has somebody touch `kanz.db`. The budget is compared as soon as it is open again, and is
   the same to the last fact. What Kanz adds after that has to be [interest that was due](#by-itself), held
   against the rule. Two walks of it that failed are made every time.
 - A walk that fails is made as short as it can be, then told call by call. Put its steps in
-  `tests/operations.rs` with the fix.
+  `tests/operations.rs` with the fix. They can also be written in a test as they are printed, and be made every
+  time: a step has the name of its operation, and `At` is a place in a list that is not known before.
 
 `PROPTEST_CASES=1000 cargo test -p kanz-commands --test lifecycles` walks longer.
 

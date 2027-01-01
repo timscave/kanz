@@ -512,18 +512,23 @@ in the drawer. The arrows take the place of the entry, so Back leaves the drawer
 
 ### Goals
 
-`/goals?open=<category>` opens the band of a goal, with `&change=yes` its form, and `?open=new` a new
-one. `?show=needed` leaves what needs more this month.
+`/goals?open=<category>` opens a goal in a drawer, with `&change=yes` its form there, and `?open=new` a new
+one in a modal. `?show=needed` leaves what needs more this month.
 
 - A line is as long as the months to its goal, of the thirteen from `useMonths`, and is filled by the
   share saved. The page works out those lengths and nothing else: how a goal gets there is the
   `outlook` of its target, and what a change would ask for is a note of the preview of `set_goal`.
 - Fund targets names the categories in the order they are due, so what there is goes to the soonest.
+- With a goal open the arrows open the next one and take the place of its address. A loan opens on its own
+  screen, so the last goal stays while they go past one. So does a goal whose form is open, with what is
+  typed in it.
+- `useCommit` sends what a form in a modal commits, here and on a loan: a refusal is told in the form while
+  it is open, and by the notice once it is closed.
 
 ### A loan
 
 `screens/loan/` is what `/accounts/:id` shows for a loan. `?open=payment` opens the form of a payment,
-`?open=terms` and `?open=target` a band, and `?all=yes` lists every payment.
+`?open=terms` and `?open=target` a modal, and `?all=yes` lists every payment.
 
 - The curve is the `history` and the `plan` of `get_loan`, and the ink line its `what_if`. A table
   beside it has the start, each January, today and the end for a screen reader.

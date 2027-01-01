@@ -182,15 +182,15 @@ test("a field that was put back as it was has nothing to lose (R49)", async () =
 });
 
 test.each([
-  ["/budget", "Add account", "Name"],
-  ["/goals", "New goal", "Amount"],
-])("what was typed at %s in the form %s is told too (R49)", async (at, form, name) => {
+  ["/budget", "Add account", "Name", "region"],
+  ["/goals", "New goal", "Amount", "dialog"],
+])("what was typed at %s in the form %s is told too (R49)", async (at, form, name, role) => {
   const { replace } = await openSwapping(at);
   fireEvent.click(await screen.findByRole("button", { name: form }));
-  const band = within(await screen.findByRole("region", { name: form }));
-  fireEvent.change(band.getByRole("textbox", { name }), { target: { value: "12" } });
+  const opened = within(await screen.findByRole(role, { name: form }));
+  fireEvent.change(opened.getByRole("textbox", { name }), { target: { value: "12" } });
   await replace();
-  expect(screen.queryByRole("region", { name: form })).toBeNull();
+  expect(screen.queryByRole(role, { name: form })).toBeNull();
   expect(told()).toBe(LOST);
 });
 

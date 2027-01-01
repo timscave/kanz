@@ -13,7 +13,7 @@ interface MonthFieldProps {
   readonly autoFocus?: boolean;
 }
 
-/** A month to come, in a row of a form. It is found by typing "jun 2027". */
+/** A month to come, with its label over it. It is found by typing "jun 2027". */
 export function MonthField({ label, months, value, onChange, autoFocus }: MonthFieldProps) {
   const options = useMemo(
     () => months.map(({ month, text }) => ({ id: month, name: text })),
@@ -21,12 +21,10 @@ export function MonthField({ label, months, value, onChange, autoFocus }: MonthF
   );
   return (
     <Select
-      look="line"
-      minWidth={130}
       label={label}
       options={options}
       value={value ?? null}
-      placeholder="a month"
+      placeholder="A month"
       onChange={(month) => onChange(String(month))}
       autoFocus={autoFocus}
     />

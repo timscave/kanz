@@ -139,7 +139,7 @@ async function payday(me) {
 
   await me.go("Goals");
   await me.press("New goal");
-  const goal = me.band("New goal");
+  const goal = me.modal("New goal");
   await me.choose("Name", "Holiday", goal);
   await me.choose("Group", "Everyday", goal);
   await me.type("Amount", "900", goal);

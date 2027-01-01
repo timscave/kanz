@@ -892,6 +892,54 @@ fn log_of(one: &Budgeted) -> Vec<Logged> {
     whole_after(&open_reader(one.store.path()).unwrap(), 0).unwrap()
 }
 
+/// Up to 0.4.2 an undo of what made a transaction asked nothing when two later changes cancelled each other out,
+/// and both were left without it. Such a budget can be put right: what made the transaction comes before them,
+/// also when it is put back after them.
+#[test]
+fn what_an_older_version_left_without_its_transaction_can_go() {
+    let lunch = spent(10, "2026-12-13", Some(FUN), units(-80));
+    let mut dearer = lunch.clone();
+    (dearer.amount, dearer.lines[0].amount) = (units(-90), units(-90));
+    let left = || {
+        let mut one = Budgeted::new();
+        let start = facts(&one.budget());
+        let added = one.make("Added", vec![Change::new(lunch.clone())]);
+        // The undo that the older version made is the one of a budget without the two later changes.
+        let mut undone = {
+            let mut without = Budgeted::new();
+            without.make("Added", vec![Change::new(lunch.clone())]);
+            without.undo(added, How::Alone).unwrap();
+            log_of(&without).pop().unwrap()
+        };
+        let there = Change::replace(lunch.clone(), dearer.clone());
+        let there = one.make("Dearer", vec![there]);
+        one.undo(there, How::Balance(date("2026-12-14"))).unwrap();
+        let back = Change::replace(dearer.clone(), lunch.clone());
+        let back = one.make("Back", vec![back]);
+        undone.version = one.budget().version + 1;
+        one.store.accept(&undone).unwrap();
+        assert_eq!(one.budget().balance(CASH), units(10), "as it was left");
+        one.store.redo(added, &Act::default()).unwrap();
+        (one, start, [added, there, back])
+    };
+
+    let (mut one, start, [added, ..]) = left();
+    let asks = one.undo(added, How::Alone).unwrap_err();
+    assert_eq!(names(asks), ["Back", "Dearer"]);
+    one.undo(added, How::WithLater).unwrap();
+    assert_eq!(facts(&one.budget()), start);
+    one.sound();
+
+    // Or one after the other.
+    let (mut one, start, [added, there, back]) = left();
+    one.undo(back, How::Alone).unwrap();
+    one.store.redo(there, &Act::default()).unwrap();
+    one.undo(there, How::Alone).unwrap();
+    one.undo(added, How::Alone).unwrap();
+    assert_eq!(facts(&one.budget()), start);
+    one.sound();
+}
+
 /// A budget with some changes, and an empty one that has the first of its log.
 fn two() -> (Budgeted, Vec<Logged>, Budgeted) {
     let mut there = Budgeted::new();

@@ -289,7 +289,8 @@ not, and undo and redo.
   the test, and so does one that is taken and not drawn. The few that this release does not have
   (what belongs to a phone, and conflicts) are listed in the walk with the reason.
 - After each write: `check` finds nothing, a closed account is empty, no loan is overpaid, and a
-  client that started once and applied every patch holds the same budget as the server.
+  client that started once and applied every patch holds the same budget as the server. No change stands that
+  was made to a record which an undo took away: [the undo asks first](store.md#undo).
 - After each change: undo gives back every figure there was, and redo brings back every figure there
   was after it. Whole reads are compared. A refused undo or redo names what comes first, and doing
   that in turn gets there. Two refusals have no way on: interest that the budget added again by itself, and
@@ -297,6 +298,9 @@ not, and undo and redo.
 - After an undo of several that took out no balancing change, all are put back and undone again. The same
   changes go and the figures are the same. One walk moves transactions between new categories and makes
   balancing changes that are taken out again, since there the highest version is often not what was done last.
+- Another walk stays on one transaction. It is given few values, so that they come back, and its changes are
+  undone in any order, also with balancing changes. In the end the transaction is undone with all that was done
+  to it, and every figure is as it was before.
 - At its end the file is opened again, and another machine that has only its log builds the same file.
   Some walks start with a budget of 0.1.0 or 0.2.0.
 - Another walk has somebody touch `kanz.db`. The budget is compared as soon as it is open again, and is

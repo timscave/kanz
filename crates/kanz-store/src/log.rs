@@ -326,6 +326,27 @@ pub fn rows(sql: &Connection, version: u64) -> Result<Vec<Change>> {
     Ok(changes)
 }
 
+/// What an application did to one record.
+pub(crate) fn row(
+    sql: &Connection,
+    version: u64,
+    entity: Entity,
+    id: Id,
+) -> Result<Option<Change>> {
+    let word = entity_word(entity)?;
+    let mut statement = sql.prepare_cached(
+        "SELECT before, after FROM application_rows
+         WHERE entity = ?1 AND record_id = ?2 AND version = ?3",
+    )?;
+    let mut rows = statement.query(params![word, id, number(version)])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    let before = row.get_ref(0)?.as_str_or_null().unwrap_or_default();
+    let after = row.get_ref(1)?.as_str_or_null().unwrap_or_default();
+    read_change(&word, before, after).map(Some)
+}
+
 /// What was done at once with the application at a version, in order. An undo that takes later changes
 /// with it is several applications.
 pub fn rows_of_all(sql: &Connection, version: u64) -> Result<Vec<Change>> {

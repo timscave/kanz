@@ -419,6 +419,7 @@ impl World {
                 assert!(!owed.is_negative(), "{} is overpaid", account.name);
             }
         }
+        self.stands_on_what_is_there();
         let mut page = self.page.borrow_mut();
         for one in self.heard.lock().unwrap().drain(..) {
             assert_eq!(one.version, page.version + 1, "in order, none missing");
@@ -427,6 +428,46 @@ impl World {
             self.told.borrow_mut().push(one);
         }
         assert_eq!(page.snapshot(), self.commands.budget().snapshot());
+    }
+
+    /// No change stands that was made to a record which an undo took away. That undo has to ask first. By the
+    /// log alone: an undo did the last that was done to the record, and left nothing of it.
+    ///
+    /// A balancing transaction is left out, since it also goes with a redo (#351).
+    fn stands_on_what_is_there(&self) {
+        let store = self.commands.store();
+        let sql = "WITH touched AS (
+                       SELECT r.entity, r.record_id, r.version, a.change_id, a.kind, r.after
+                       FROM application_rows r JOIN applications a ON a.version = r.version
+                       WHERE r.entity IN ('transaction', 'account', 'group', 'category')
+                   ),
+                   gone AS (
+                       SELECT last.entity, last.record_id FROM touched last
+                       JOIN touched first USING (entity, record_id)
+                       WHERE last.kind = 'undo' AND last.after IS NULL AND first.kind <> 'undo'
+                           AND last.version = (SELECT max(version) FROM touched
+                               WHERE entity = last.entity AND record_id = last.record_id)
+                           AND first.version = (SELECT min(version) FROM touched
+                               WHERE entity = last.entity AND record_id = last.record_id)
+                   )
+                   SELECT DISTINCT c.did, gone.entity, gone.record_id FROM gone
+                   JOIN touched USING (entity, record_id) JOIN changes c ON c.id = touched.change_id
+                   WHERE touched.kind <> 'undo' AND (c.applied
+                       -- Undone with a balancing change: that made transactions.
+                       OR EXISTS (SELECT 1 FROM touched made
+                           WHERE made.entity = 'transaction' AND made.version = c.version
+                           AND made.version = (SELECT min(version) FROM touched
+                               WHERE entity = 'transaction' AND record_id = made.record_id)))";
+        let mut standing = store.connection().prepare(sql).unwrap();
+        let standing = standing.query_map([], |row| {
+            let (did, entity, id): (String, String, Id) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            Ok(format!("{did}: the {entity} {id}"))
+        });
+        let standing: Vec<_> = standing.unwrap().map(Result::unwrap).collect();
+        assert!(
+            standing.is_empty(),
+            "These stand, and what they changed is gone: {standing:#?}"
+        );
     }
 
     /// Somebody touches `kanz.db`, and then somebody asks, writes or stops Kanz. Nobody is told, and nothing is

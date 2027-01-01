@@ -468,8 +468,7 @@ fn walk(diagram: &Diagram, steps: &[Step]) {
                 }
             }
             Step::Touch { one, how, back } => {
-                // When one is changed twice and more, an undo is not exact (#359) and two redos send to each other
-                // (#360).
+                // When one is changed twice and more, two redos can send from one to the other (#360).
                 let all = untouched(&world);
                 if all.is_empty() {
                     continue;
@@ -605,4 +604,107 @@ fn what_is_in_the_way_is_named() {
     for steps in walks {
         walk(&diagram, &steps);
     }
+}
+
+/// Something done to one transaction, or to a change of it. There are few values, so they come back often.
+#[derive(Clone, Debug)]
+enum OnOne {
+    Edit(&'static str, &'static str),
+    Delete,
+    Restore,
+    /// The choice is made without being asked.
+    Undo(At, Option<&'static str>),
+    Redo(At),
+}
+
+fn on_one() -> impl Strategy<Value = OnOne> {
+    let edit = prop_oneof![
+        3 => Just(("amount", "80")),
+        3 => Just(("amount", "90")),
+        1 => Just(("category", "Food")),
+        1 => Just(("category", "Fun")),
+        1 => Just(("title", "Bakery")),
+        1 => Just(("title", "Lunch")),
+    ];
+    let choice = prop_oneof![
+        3 => Just(None),
+        2 => Just(Some("balance")),
+        1 => Just(Some("undo_later")),
+    ];
+    prop_oneof![
+        5 => edit.prop_map(|(field, value)| OnOne::Edit(field, value)),
+        1 => Just(OnOne::Delete),
+        1 => Just(OnOne::Restore),
+        5 => (at(), choice).prop_map(|(at, choice)| OnOne::Undo(at, choice)),
+        1 => at().prop_map(OnOne::Redo),
+    ]
+}
+
+/// What is done to one transaction, and undone in any order and in every way. The world looks after each step
+/// that no change stands on a transaction that is gone. In the end the transaction goes, and nothing of it is left.
+fn walk_on_one(steps: &[OnOne]) {
+    let world = World::started();
+    let start = world.figures();
+    let added = world.done(
+        "add_transaction",
+        json!({"amount": 80, "account": "Current", "title": "Bakery", "category": "Food"}),
+    );
+    let one = json!({"transaction": added["record"]});
+    let added = added["change"].as_i64().unwrap();
+    let changes = |undone: bool| -> Vec<Id> {
+        let all = history(&world).into_iter();
+        let of_it = all.filter(|other| other.id >= added && other.undone == undone);
+        of_it.map(|other| other.id).collect()
+    };
+    for step in steps {
+        // Much of it is refused, such as an edit that changes nothing.
+        let _ = match step {
+            OnOne::Edit(field, value) => {
+                let mut input = one.clone();
+                input[field] = json!(value);
+                world.call("edit_transaction", input)
+            }
+            OnOne::Delete => world.call("delete_transaction", one.clone()),
+            OnOne::Restore => world.call("restore_transaction", one.clone()),
+            OnOne::Undo(at, choice) => {
+                let standing = changes(false);
+                if standing.is_empty() {
+                    continue;
+                }
+                let change = standing[at.of(standing.len())];
+                world.call("undo", json!({"change": change, "choice": choice}))
+            }
+            OnOne::Redo(at) => {
+                let undone = changes(true);
+                if undone.is_empty() {
+                    continue;
+                }
+                world.call("redo", json!({"change": undone[at.of(undone.len())]}))
+            }
+        };
+    }
+    // Put back first: it may be undone with a balancing change.
+    if changes(true).contains(&added) {
+        world.done("redo", json!({ "change": added }));
+    }
+    let all = json!({"change": added, "choice": "undo_later"});
+    world.done("undo", all);
+    same(&start, &world.figures(), "undoing all of it");
+}
+
+#[test]
+fn nothing_stands_on_a_transaction_that_is_gone() {
+    let steps = prop::collection::vec(on_one(), 1..12);
+    walk_until(120, steps, |steps| walk_on_one(steps), Vec::new);
+}
+
+/// The walk of #350: an edit is undone with a balancing change, and another one gives the old amount back.
+#[test]
+fn a_balance_on_an_edit_goes_with_the_transaction() {
+    walk_on_one(&[
+        OnOne::Edit("amount", "90"),
+        OnOne::Undo(At(0), Some("balance")),
+        OnOne::Edit("amount", "80"),
+        OnOne::Undo(At(u64::MAX), None),
+    ]);
 }

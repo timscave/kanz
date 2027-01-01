@@ -4,7 +4,7 @@
  * Nothing scrolls sideways, whatever can be used can be brought into view whole and is not covered,
  * and no amount is cut off, shortened or under another text. A drawer and a popover may lie over the page:
  * what is under them is there again once they are closed. The words on a line of Goals stay in its calendar
- * and leave the share to be read.
+ * and leave the share to be read. The day of a change stays in its column.
  */
 export function fit() {
   const USABLE = "a[href], button, input, select, textarea, [role=button], [role=combobox]";
@@ -114,6 +114,11 @@ export function fit() {
     }
     if (left < share.right - NEAR && right > share.left)
       wrong.add(`over the share: ${nameOf(chip)}`);
+  }
+
+  for (const { element, box, text } of texts.filter((one) => one.element.matches(".change-day"))) {
+    const out = box.right - element.getBoundingClientRect().right;
+    if (out > NEAR) wrong.add(`out of its column by ${Math.round(out)}: "${text}"`);
   }
 
   const places = [...document.querySelectorAll("*")]

@@ -38,9 +38,16 @@ impl Server {
         Self::within(tempfile::tempdir().unwrap(), make)
     }
 
-    /// Stops it, and starts another one on its folder. `make` opens the budget again.
+    /// Stops it unless it was asked to already, and starts another one on its folder once it is over. `make`
+    /// opens the budget again.
+    ///
+    /// A server that stops still puts the last changes into `kanz.db`. The next one would take that for
+    /// somebody else's write, so the first has to end before it, as `kanz serve` does before it lets go of
+    /// the lock.
     pub fn start_again(mut self, make: impl FnOnce(&std::path::Path) -> Commands) -> Self {
-        self.stop();
+        if self.stop.is_some() {
+            self.stop();
+        }
         let Self {
             commands,
             api,
@@ -48,7 +55,11 @@ impl Server {
             folder,
             ..
         } = self;
-        drop((runtime, api, commands));
+        // It waits for what is being written.
+        drop(runtime);
+        drop(api);
+        let commands = Arc::into_inner(commands);
+        drop(commands.expect("something still has the budget of the server that stopped"));
         Self::within(folder, make)
     }
 
@@ -221,7 +232,8 @@ impl Server {
         stream
     }
 
-    /// Asks to stop. Returns once every answer has ended.
+    /// Asks to stop, and waits for nothing: the server still answers and writes after this. Before its
+    /// budget is opened again it has to be over, which is what [`Self::start_again`] is for.
     pub fn stop(&mut self) {
         let _ = self.stop.take().unwrap().send(());
     }

@@ -1,5 +1,7 @@
 # Kanz
 
+**[`INTENT.md`](INTENT.md) says why Kanz exists. Read it first: every feature has to serve it.**
+
 A personal budgeting app for one person, in the style of envelope budgeting: every amount gets a
 job, categories roll over, goals and loans are part of the budget. A Rust server holds the budget; a
 React page in an Electron window, an MCP server and a command line are its clients. The design is in
